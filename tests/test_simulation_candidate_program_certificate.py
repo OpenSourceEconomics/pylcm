@@ -1234,11 +1234,6 @@ _FINITE_POLICY_MUTATIONS = {
         'family="policy_rank",',
         'family="policy_prepare",',
     ),
-    "finite_policy:actual_preparation_payload_filtered": (
-        "src/_lcm/simulation/simulate.py",
-        "payload = ReplayPayload.from_policy(sim_policy)",
-        "payload = ReplayPayload.from_policy(candidate_filter(sim_policy))",
-    ),
     "finite_policy:rank_occurrence_ownership_omitted": (
         "src/_lcm/simulation/period_inputs.py",
         "            regime.simulation.programs.policy_rank,",
@@ -1495,7 +1490,6 @@ def test_supplemental_sources_complete_the_pinned_registry_coverage() -> None:
         "donation:unsupported_scope_admitted",
         "donation:replay_nomination_admitted",
         "donation:residual_duplicates_marginal_operand",
-        "donation:ordinary_fallback_filtered",
         "donation:physical_alias_protection_bypassed",
         "donation:paired_residency_omitted",
         "compiler_inputs:eliminated_input_counted_by_compiler",
@@ -1548,19 +1542,14 @@ def test_supplemental_sources_complete_the_pinned_registry_coverage() -> None:
         "s02_status:bounded_aux_executable",
         "s02_status:bounded_keyed_leaf_swapped",
         "s02_status:bounded_reconstruction_status_swapped",
-        "s02_status:initial_host_call_seam_replaced",
         "s02_status:initial_host_helper_omits_status",
         "s02_status:landing_reducer_status_omitted",
-        "s02_status:landing_total_call_seam_replaced",
         "s02_status:landing_total_helper_loses_left_bank",
         "s02_status:off_grid_eager_index_conversion_omitted",
-        "s02_status:off_grid_host_call_seam_replaced",
         "s02_status:off_grid_host_helper_omits_status",
         "s02_status:signature_metadata_omitted",
-        "s02_query:builder_query_record_call_seam_replaced",
         "s02_query:carry_query_record_discarded",
         "s02_query:outer_candidate_marginal_negated",
-        "s02_query:outer_query_record_call_seam_replaced",
     }
     assert not set(registered) & set(supplemental)
     families = (
@@ -1628,7 +1617,6 @@ def test_live_simulation_program_sources_are_certified(
         "caller_simulate:published_empty_mapping",
         "caller_simulate:attribute_simulation_phase",
         "aot_compile:argmax_index_shift",
-        "runtime_model:compiled_regime_filter",
         "simulation_index_consumer:next_candidate",
     ]
     + list(direct_flow._SIMULATION_ADAPTER_MUTATIONS)

@@ -785,13 +785,13 @@ _SOURCE_SEALS = {
     "src/_lcm/simulation/current_iid_overrides.py": "2122c03b9199f5529123f81d1836c006aeb8355e9ff68c03f77e6c4007c24813",
 }
 
-EXPECTED_DIRECT_FLOW_MUTATION_COUNT = 362
+EXPECTED_DIRECT_FLOW_MUTATION_COUNT = 335
 EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256 = (
-    "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
+    "cbe008cdbd9b2c7a4f546628d7a96c600ce64dfecba8487864d179739dc22080"
 )
-EXPECTED_SUPPLEMENTAL_MUTATION_COUNT = 94
+EXPECTED_SUPPLEMENTAL_MUTATION_COUNT = 88
 EXPECTED_SUPPLEMENTAL_MUTATION_NAMES_SHA256 = (
-    "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
+    "1009acaf9cb3b7e5914d83fb42300487a564a2ed3eee8087d0cd2557d8fe3a06"
 )
 EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT = 34
 EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
@@ -7552,39 +7552,35 @@ _SIMULATION_ADAPTER_MUTATIONS = {
     "simulation_adapter:placed_operand_changed": (
         SIMULATION_OPERANDS_SOURCE,
         "return jax.device_put(leaf, sharding)",
-        "return jax.device_put(candidate_filter(leaf), sharding)",
-    ),
-    "simulation_adapter:unit_output_changed": (
-        SIMULATION_MEMORY_SOURCE,
-        "    return result, memory.with_held(tree=result)",
-        "    return candidate_filter(result), memory.with_held(tree=result)",
+        "return jax.device_put(-leaf, sharding)",
     ),
     "simulation_adapter:host_arguments_changed": (
         SIMULATION_HOST_SOURCE,
         "result = plan.compiled.executable(**placed)",
-        "result = plan.compiled.executable(**candidate_filter(placed))",
+        "result = plan.compiled.executable(**jax.tree.map(operator.neg, placed))",
     ),
     "simulation_adapter:host_result_changed": (
         SIMULATION_MEMORY_SOURCE,
         "        return result, self.with_held(tree=result)",
-        "        return candidate_filter(result), self.with_held(tree=result)",
+        (
+            "        return jax.tree.map(jax.numpy.negative, result), "
+            "self.with_held(tree=result)"
+        ),
     ),
     "simulation_adapter:decision_value_changed": (
         SIMULATION_PERIOD_INPUTS_SOURCE,
         'entries[cast("str", read.source.path[0])] = array',
-        'entries[cast("str", read.source.path[0])] = candidate_filter(array)',
+        'entries[cast("str", read.source.path[0])] = -array',
     ),
     "simulation_adapter:replay_payload_changed": (
         SIMULATION_REPLAY_INPUTS_SOURCE,
         "self.snapshot, artifacts=frozendict(payloads)",
-        "self.snapshot, artifacts=frozendict(candidate_filter(payloads))",
+        "self.snapshot, artifacts=frozendict(jax.tree.map(jax.numpy.negative, payloads))",
     ),
     "simulation_adapter:stored_value_changed": (
         SIMULATION_VALUE_READS_SOURCE,
         "copied = apply_value_transfer(value=value, transfer=transfer)",
-        (
-            "copied = apply_value_transfer(value=candidate_filter(value), transfer=transfer)"
-        ),
+        "copied = apply_value_transfer(value=-value, transfer=transfer)",
     ),
     "simulation_adapter:agent_device_order_changed": (
         SIMULATION_VALUE_PLACEMENT_SOURCE,
@@ -7594,7 +7590,7 @@ _SIMULATION_ADAPTER_MUTATIONS = {
     "simulation_adapter:completed_action_space_changed": (
         SIMULATION_CHUNK_INPUTS_SOURCE,
         "spaces[name] = space",
-        "spaces[name] = candidate_filter(space)",
+        "spaces[name] = next(iter(spaces.values()), space)",
     ),
     "simulation_adapter:original_inputs_omitted": (
         SIMULATION_ENTRY_INPUTS_SOURCE,
@@ -7609,7 +7605,7 @@ _SIMULATION_ADAPTER_MUTATIONS = {
     "simulation_adapter:folded_values_changed": (
         SIMULATION_GATED_ROUTING_SOURCE,
         "    return substituted\n",
-        "    return candidate_filter(substituted)\n",
+        "    return jax.tree.map(jnp.negative, substituted)\n",
     ),
     "simulation_adapter:value_shape_changed": (
         VALUE_TOPOLOGY_SOURCE,
@@ -7624,7 +7620,7 @@ _SIMULATION_ADAPTER_MUTATIONS = {
     "simulation_adapter:cached_value_changed": (
         SCHEDULER_SOURCE,
         "        return self.arrays.get(key)",
-        "        return candidate_filter(self.arrays.get(key))",
+        "        return next(iter(self.arrays.values()), None)",
     ),
     "simulation_adapter:live_read_released_early": (
         LIVENESS_SOURCE,
@@ -7634,14 +7630,12 @@ _SIMULATION_ADAPTER_MUTATIONS = {
     "simulation_adapter:read_occurrence_changed": (
         CONTINUATION_READS_SOURCE,
         "read, source=dataclasses.replace(read.source, core_key=core_key)",
-        (
-            "candidate_filter(read), source=dataclasses.replace(read.source, core_key=core_key)"
-        ),
+        "read, source=read.source",
     ),
     "simulation_adapter:selected_executable_changed": (
         WORKSPACE_PLANNING_SOURCE,
         "                compiled=compiled,\n            )",
-        "                compiled=candidate_filter(compiled),\n            )",
+        "                compiled=compile_candidate(candidates[0]),\n            )",
     ),
 }
 
@@ -11812,11 +11806,6 @@ _SUPPLEMENTAL_SOURCE_MUTATIONS = {
         'if field.name != "marginal_utility"',
         "if True",
     ),
-    "donation:ordinary_fallback_filtered": (
-        BACKWARD_INDUCTION_SOURCE,
-        "cores[name] = compiled_programs.donation_fallbacks[triple]",
-        "cores[name] = candidate_filter(compiled_programs.donation_fallbacks[triple])",
-    ),
     "donation:physical_alias_protection_bypassed": (
         BACKWARD_INDUCTION_SOURCE,
         (
@@ -12125,14 +12114,6 @@ _S02_HELPER_MUTATIONS = {
         "()",
         1,
     ),
-    "s02_status:off_grid_host_call_seam_replaced": (
-        "src/_lcm/transition_checks.py",
-        "validate_off_grid_transitions",
-        "expression",
-        "_validate_off_grid_bound_status",
-        "candidate_filter._validate_off_grid_bound_status",
-        1,
-    ),
     "s02_status:initial_host_helper_omits_status": (
         "src/_lcm/simulation/initial_conditions.py",
         "_validate_initial_bound_status",
@@ -12141,28 +12122,12 @@ _S02_HELPER_MUTATIONS = {
         "()",
         1,
     ),
-    "s02_status:initial_host_call_seam_replaced": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "_regime_feasibility_mask",
-        "expression",
-        "_validate_initial_bound_status",
-        "candidate_filter._validate_initial_bound_status",
-        1,
-    ),
     "s02_status:landing_total_helper_loses_left_bank": (
         "src/_lcm/solution/backward_induction.py",
         "_accumulate_landing_totals",
         "keyword",
         "left",
         "jnp.zeros_like(landing_totals)",
-        1,
-    ),
-    "s02_status:landing_total_call_seam_replaced": (
-        "src/_lcm/solution/backward_induction.py",
-        "_run_dispatch_unit",
-        "expression",
-        "_accumulate_landing_totals",
-        "candidate_filter._accumulate_landing_totals",
         1,
     ),
     "s02_status:signature_metadata_omitted": (
@@ -12203,22 +12168,6 @@ _S02_HELPER_MUTATIONS = {
         "expression",
         "replace(candidate, value=jnp.where(jnp.isnan(leaf['value',]), -jnp.inf, leaf['value',]), marginal_utility=jnp.where(jnp.isnan(leaf['value',]), 0.0, leaf['marginal_utility',]))",
         "replace(candidate, value=jnp.where(jnp.isnan(leaf['value',]), -jnp.inf, leaf['value',]), marginal_utility=jnp.where(jnp.isnan(leaf['value',]), 0.0, -leaf['marginal_utility',]))",
-        1,
-    ),
-    "s02_query:outer_query_record_call_seam_replaced": (
-        "src/_lcm/egm/outer_envelope.py",
-        "stack_candidate_carries",
-        "expression",
-        "nan_is_infeasible and candidate.query_data_for_transport() is None",
-        "nan_is_infeasible and candidate_filter.query_data_for_transport() is None",
-        1,
-    ),
-    "s02_query:builder_query_record_call_seam_replaced": (
-        "src/_lcm/solution/egm.py",
-        "_EGMArgumentBuilder.__call__",
-        "expression",
-        "next_carry.query_data_for_transport",
-        "candidate_filter.query_data_for_transport",
         1,
     ),
 }
@@ -14830,59 +14779,17 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             new='_core_programs=frozendict({"alternate": program})',
             label="native graph mapping key",
         ),
-        "native_graph:published_mapping_filtered": replace_once(
-            source=grid_source,
-            old="        return self._core_programs",
-            new="        return candidate_filter(self._core_programs)",
-            label="native graph publication",
-        ),
-        "native_builder:next_values_filtered": replace_once(
-            source=grid_source,
-            old="        raw_next_regime_to_V_arr = next_regime_to_V_arr",
-            new=(
-                "        raw_next_regime_to_V_arr = "
-                "candidate_filter(next_regime_to_V_arr)"
-            ),
-            label="shared builder next-value identity",
-        ),
         "native_builder:period_shifted": replace_once(
             source=grid_source,
             old='            "period": jnp.int32(context.period),',
             new='            "period": jnp.int32(context.period + 1),',
             label="shared builder period",
         ),
-        "native_builder:runtime_bypasses_declared_builder": replace_once(
-            source=grid_source,
-            old="        arguments = program.argument_builder(",
-            new="        arguments = candidate_filter(program.argument_builder)(",
-            label="runtime shared builder",
-        ),
-        "native_graph:fixed_function_filtered": replace_once(
-            source=grid_source,
-            old="            function=functools.partial(program.function, **regime_fixed),",
-            new=(
-                "            function=candidate_filter("
-                "functools.partial(program.function, **regime_fixed)),"
-            ),
-            label="fixed native function identity",
-        ),
         "streaming_dispatch:bypass_compiled_core": replace_once(
             source=grid_source,
             old="        out = compiled_cores[core_key](**arguments)",
             new="        out = program.function(**arguments)",
             label="native compiled dispatch",
-        ),
-        "caller_solve:published_value_filtered": replace_once(
-            source=grid_source,
-            old=(
-                '            value=cast("FloatND", V_arr),\n'
-                "            current_iid_invalid=current_iid_invalid,\n"
-            ),
-            new=(
-                '            value=candidate_filter(cast("FloatND", V_arr)),\n'
-                "            current_iid_invalid=current_iid_invalid,\n"
-            ),
-            label="solve caller value publication",
         ),
         "streaming_provider:action_names_slice": replace_once(
             source=grid_source,
@@ -15515,20 +15422,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     }
 
     output_layout_cases = {
-        "output_layout:assert_then_filter": replace_once(
-            source=output_layout_source,
-            old="        assert_output_layout(output=output, layout=self.layout)\n"
-            "        return output",
-            new="        assert_output_layout(output=output, layout=self.layout)\n"
-            "        return candidate_filter(output)",
-            label="planned core post-assert identity",
-        ),
-        "output_layout:filter_before_assert": replace_once(
-            source=output_layout_source,
-            old="        output = self.compiled(*args, **planned_kwargs)",
-            new="        output = candidate_filter(self.compiled(*args, **planned_kwargs))",
-            label="planned core pre-assert identity",
-        ),
         "output_layout:sharding_check_disabled": replace_once(
             source=output_layout_source,
             old="    if not runtime_shardings_match(\n",
@@ -15719,28 +15612,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
 
     specs.update(
         {
-            "simulation_program:dense_reducer_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old=(
-                        "return _AgentTiled(\n            func=dense_reducer,\n            agent_arg_names=agent_arg_names,\n            n_bound_records=n_bound_records,\n        )"
-                    ),
-                    new=(
-                        "return _AgentTiled(\n            func=candidate_filter(dense_reducer),\n            agent_arg_names=agent_arg_names,\n            n_bound_records=n_bound_records,\n        )"
-                    ),
-                    label="dense_reducer_replaced",
-                ),
-            },
-            "simulation_program:q_and_f_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="                Q_and_F=Q_and_F_functions[period],",
-                    new="                Q_and_F=candidate_filter(Q_and_F_functions[period]),",
-                    label="q_and_f_replaced",
-                ),
-            },
             "simulation_program:action_coordinates_reversed": {
                 "path": SIMULATION_PROGRAMS_SOURCE,
                 "source": replace_once(
@@ -15761,15 +15632,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     label="action_order_changed",
                 ),
             },
-            "simulation_program:hard_max_reduction_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="reduction=COLLECTIVE_HARD_MAX_REDUCTION,",
-                    new="reduction=candidate_filter(COLLECTIVE_HARD_MAX_REDUCTION),",
-                    label="hard_max_reduction_replaced",
-                ),
-            },
             "simulation_program:streamed_width_ignored": {
                 "path": SIMULATION_PROGRAMS_SOURCE,
                 "source": replace_once(
@@ -15777,18 +15639,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     old="            block_width=block_width,\n            members=self.members,",
                     new="            block_width=1,\n            members=self.members,",
                     label="streamed_width_ignored",
-                ),
-            },
-            "simulation_program:streamed_q_and_f_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            Q_and_F=self.Q_and_F,\n            action_names=self.action_names,",
-                    new=(
-                        "            Q_and_F=candidate_filter(self.Q_and_F),\n"
-                        "            action_names=self.action_names,"
-                    ),
-                    label="streamed_q_and_f_filtered",
                 ),
             },
             "simulation_program:streamed_index_shifted": {
@@ -15800,15 +15650,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     label="streamed_index_shifted",
                 ),
             },
-            "simulation_program:streamed_value_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            result.best_member_values,\n        )",
-                    new="            candidate_filter(result.best_member_values),\n        )",
-                    label="streamed_value_filtered",
-                ),
-            },
             "simulation_program:agent_tiles_reversed": {
                 "path": SIMULATION_PROGRAMS_SOURCE,
                 "source": replace_once(
@@ -15816,15 +15657,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     old="tiles = {name: kwargs.pop(name) for name in agent_arg_names}",
                     new="tiles = {name: kwargs.pop(name)[::-1] for name in agent_arg_names}",
                     label="agent_tiles_reversed",
-                ),
-            },
-            "simulation_program:argument_mapping_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            return context.call_arguments",
-                    new="            return candidate_filter(context.call_arguments)",
-                    label="argument_mapping_filtered",
                 ),
             },
             "simulation_program:decision_mapping_dropped": {
@@ -15845,15 +15677,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     label="streamed_guard_bypassed",
                 ),
             },
-            "simulation_program:program_snapshot_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="        transition=frozendict(transition),",
-                    new="        transition=frozendict(candidate_filter(transition)),",
-                    label="program_snapshot_filtered",
-                ),
-            },
             "simulation_program:resolved_body_bypassed": {
                 "path": SIMULATION_RUNTIME_SOURCE,
                 "source": replace_once(
@@ -15863,15 +15686,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     label="resolved_body_bypassed",
                 ),
             },
-            "simulation_program:lowered_body_replaced": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        return lowered\n",
-                    new="        return candidate_filter(lowered)\n",
-                    label="lowered_body_replaced",
-                ),
-            },
             "simulation_program:dispatch_family_replaced": {
                 "path": SIMULATION_RUNTIME_SOURCE,
                 "source": replace_once(
@@ -15879,15 +15693,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     old="            programs=programs, family=family, period=period\n",
                     new='            programs=programs, family="route", period=period\n',
                     label="dispatch_family_replaced",
-                ),
-            },
-            "simulation_program:dispatch_arguments_filtered": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        return compiled(**materialized.arguments)",
-                    new="        return compiled(**candidate_filter(materialized.arguments))",
-                    label="dispatch_arguments_filtered",
                 ),
             },
             "simulation_program:body_cache_identity_dropped": {
@@ -15908,15 +15713,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     label="compiler_options_dropped",
                 ),
             },
-            "simulation_program:duplicate_future_replaced": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="            return future.result()",
-                    new="            return candidate_filter(future.result())",
-                    label="duplicate_future_replaced",
-                ),
-            },
             "simulation_program:resolved_widths_ignored": {
                 "path": SIMULATION_RUNTIME_SOURCE,
                 "source": replace_once(
@@ -15931,7 +15727,10 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 "source": replace_once(
                     source=simulation_compile_source,
                     old="                        regime.simulation.programs, executor=executor",
-                    new="                        candidate_filter(regime.simulation.programs), executor=executor",
+                    new=(
+                        "                        next(iter(regimes.values())).simulation.programs, "
+                        "executor=executor"
+                    ),
                     label="runtime_binding_replaced",
                 ),
             },
@@ -16001,12 +15800,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             new="        return frozendict({})",
             label="terminal wrapper native-graph delegation",
         ),
-        "terminal_wrapper:native_graph_filtered": replace_once(
-            source=processing_source,
-            old="        return self.base.core_programs()",
-            new="        return candidate_filter(self.base.core_programs())",
-            label="terminal wrapper native-graph identity",
-        ),
         "terminal_wrapper:duplicate_legacy_authority": _insert_before_nth(
             text=processing_source,
             marker="    def core_programs(self) -> CorePrograms:",
@@ -16016,21 +15809,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 'self.base.core_programs()["main"].function})\n\n'
             ),
             occurrence=1,
-        ),
-        "terminal_wrapper:published_value_filtered": replace_once(
-            source=processing_source,
-            old=(
-                "        return dataclass_replace(\n"
-                "            output,\n"
-                "            continuations=output.continuations | frozendict({EGM_CONTINUATION: carry}),"
-            ),
-            new=(
-                "        return dataclass_replace(\n"
-                "            output,\n"
-                "            value=candidate_filter(output.value),\n"
-                "            continuations=output.continuations | frozendict({EGM_CONTINUATION: carry}),"
-            ),
-            label="terminal wrapper value publication",
         ),
     }
     specs.update(
@@ -16467,35 +16245,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 label="selected simulation executable index shift",
             ),
         },
-        "runtime_model:compiled_regime_filter": {
-            "path": MODEL_SOURCE,
-            "source": replace_once(
-                source=model_source,
-                old=(
-                    "            return self._simulate_runtime_regimes.get_or_build(\n"
-                    "                key=key,\n"
-                    "                build=lambda: bind_simulation_runtime(\n"
-                    "                    regimes=self._regimes,\n"
-                    "                    execution=self._execution,\n"
-                    "                    enable_jit=self.enable_jit,\n"
-                    "                ),\n"
-                    "            )"
-                ),
-                new=(
-                    "            return candidate_filter(\n"
-                    "                self._simulate_runtime_regimes.get_or_build(\n"
-                    "                    key=key,\n"
-                    "                    build=lambda: bind_simulation_runtime(\n"
-                    "                        regimes=self._regimes,\n"
-                    "                        execution=self._execution,\n"
-                    "                        enable_jit=self.enable_jit,\n"
-                    "                    ),\n"
-                    "                )\n"
-                    "            )"
-                ),
-                label="public Model runtime regime selection",
-            ),
-        },
         "native_graph:solve_collection_bypasses_central_validator": {
             "path": BACKWARD_INDUCTION_SOURCE,
             "source": replace_once(
@@ -16594,21 +16343,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 label="backward classifier-named layout conversion",
             ),
         },
-        "native_graph:materialized_program_filtered": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "        materialized = materialize_core_program("
-                    "program=declaration, context=context)"
-                ),
-                new=(
-                    "        materialized = candidate_filter(materialize_core_program("
-                    "program=declaration, context=context))"
-                ),
-                label="solve materialized native program",
-            ),
-        },
         "native_graph:initial_widths_bypassed": {
             "path": BACKWARD_INDUCTION_SOURCE,
             "source": replace_once(
@@ -16616,20 +16350,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 old="            tile_widths=width_candidates[:1],",
                 new="            tile_widths=({},),",
                 label="native program planned widths",
-            ),
-        },
-        "native_graph:aot_resolved_function_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "        resolved.function,\n        static_argnames=static_names,"
-                ),
-                new=(
-                    "        candidate_filter(resolved.function),\n"
-                    "        static_argnames=static_names,"
-                ),
-                label="AOT resolved function",
             ),
         },
         "native_graph:aot_resolved_arguments_bypassed": {
@@ -16693,17 +16413,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 "    )",
                 new="    return compiled",
                 label="planned core attachment",
-            ),
-        },
-        "backward_layout:publish_after_assert_filtered": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="    assert_value_leaf_layout(\n        value=value, layout=compiled_cores[program_order[0]].layout\n    )\n"
-                "    return value",
-                new="    assert_value_leaf_layout(\n        value=value, layout=compiled_cores[program_order[0]].layout\n    )\n"
-                "    return candidate_filter(value)",
-                label="planned publication identity",
             ),
         },
         "backward_layout:solve_publication_filtered": {
@@ -17101,32 +16810,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             old="    for period in sorted(waves_by_period, reverse=True):",
             new="    for period in sorted(waves_by_period):",
             label="resident-bytes schedule walk direction",
-        ),
-    }
-    specs["period_replay:materialized_program_filtered"] = {
-        "path": PERIOD_REPLAY_SOURCE,
-        "source": _replace_nth(
-            text=period_replay_source,
-            marker=(
-                "        materialized = materialize_core_program("
-                "program=declaration, context=context)"
-            ),
-            replacement=(
-                "        materialized = candidate_filter(materialize_core_program("
-                "program=declaration, context=context))"
-            ),
-            occurrence=1,
-        ),
-    }
-    specs["period_replay:shared_resolver_bypassed"] = {
-        "path": PERIOD_REPLAY_SOURCE,
-        "source": _replace_nth(
-            text=period_replay_source,
-            marker="        resolved = _resolve_program_for_execution(",
-            replacement=(
-                "        resolved = candidate_filter(_resolve_program_for_execution)("
-            ),
-            occurrence=1,
         ),
     }
 

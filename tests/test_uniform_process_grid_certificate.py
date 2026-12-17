@@ -58,19 +58,22 @@ def test_uniform_controls_preserve_both_historical_mutation_populations() -> Non
     # and argmax_and_max controls with their reducers and moved the singleton
     # rank and gap filters onto the household routes.
     # Removing the single hard max's dead fold deleted its three
-    # streaming_hard_max filter, merge and signed-zero controls.
-    assert len(historical) == 345
+    # streaming_hard_max filter, merge and signed-zero controls. Retiring the
+    # controls that injected the unbound `candidate_filter` placeholder deleted 26
+    # registered and 6 supplemental controls whose bodies only the AST pin checks;
+    # iid.py leaving the corridor deleted public_shell:drop_iid_removed_keyword_guard.
+    assert len(historical) == 319
     assert (
         _name_digest(historical)
-        == "beec45a5615b3b5e9f48bfa84169d60aa238955c3f27021e6020e7fff336bdd3"
+        == "a3238ef661e8e63a12b9ecead4f16065036028510259ebf7b7424289d521bb6f"
     )
-    assert len(registered) == 362
+    assert len(registered) == 335
     assert _name_digest(registered) == (
-        "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
+        "cbe008cdbd9b2c7a4f546628d7a96c600ce64dfecba8487864d179739dc22080"
     )
-    assert len(supplemental) == 94
+    assert len(supplemental) == 88
     assert _name_digest(supplemental) == (
-        "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
+        "1009acaf9cb3b7e5914d83fb42300487a564a2ed3eee8087d0cd2557d8fe3a06"
     )
     # Making the process supports a value deleted binding_cleanup_omitted (one
     # value holds supports and bindings, so one cleanup control covers both) and

@@ -993,7 +993,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "simulation_state_action_space:caller_drops_inherited_candidates",
         "simulation_index_consumer:next_candidate",
         "aot_compile:argmax_index_shift",
-        "runtime_model:compiled_regime_filter",
         "shared_dedup_key:collapse_plain_callables",
         "simulation_publication:shift_padded_actions",
         "simulation_result:shift_raw_actions",
@@ -1034,11 +1033,7 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "native_graph:duplicate_unwrapped_core_authority",
         "native_graph:program_name_rebound",
         "native_graph:mapping_key_rebound",
-        "native_graph:published_mapping_filtered",
-        "native_graph:fixed_function_filtered",
-        "native_builder:next_values_filtered",
         "native_builder:period_shifted",
-        "native_builder:runtime_bypasses_declared_builder",
         "streaming_provider:action_names_slice",
         "streaming_provider:action_extents_slice",
         "streaming_width_selector:suffix_search_truncated",
@@ -1069,7 +1064,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "streaming_collective:builder_dissolution_inverted",
         "streaming_collective:builder_member_axis_sliced",
         "terminal_wrapper:native_graph_dropped",
-        "terminal_wrapper:native_graph_filtered",
         "terminal_wrapper:duplicate_legacy_authority",
         "streaming_resolver:bypass_static_width_binding",
         "streaming_resolver:candidate_validation_bypassed",
@@ -1086,9 +1080,7 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "streaming_collective_blocks:objective_uses_first_member",
         "streaming_hard_max:semantic_key_changed",
         "native_graph:solve_collection_bypasses_central_validator",
-        "native_graph:materialized_program_filtered",
         "native_graph:initial_widths_bypassed",
-        "native_graph:aot_resolved_function_bypassed",
         "streaming_collective_hard_max:filter_last_identity",
         "streaming_collective_hard_max:ignore_right_partial",
         "streaming_collective_hard_max:signed_zero_normalization_bypassed",
@@ -1099,8 +1091,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "native_graph:specialization_dropped",
         "native_graph:eager_resolved_function_bypassed",
         "period_replay:central_graph_validator_bypassed",
-        "period_replay:materialized_program_filtered",
-        "period_replay:shared_resolver_bypassed",
         "value_access:grid_reachable_targets_dropped",
         "value_access:grid_gated_kind_bypassed",
         "value_access:grid_edge_reference_omitted",
@@ -1158,10 +1148,10 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         for name in names
         if not name.startswith(("simulation_adapter:", "public_shell:"))
     }
-    assert len(original_names) == 327
+    assert len(original_names) == 302
     assert (
         hashlib.sha256(("\n".join(sorted(original_names)) + "\n").encode()).hexdigest()
-        == "66d817f877b0ef3da4269807395d1ea96a20c8d03daef3df49e88b43eefda0bc"
+        == "4a3d13d52ea45758be4561e7634aa96a3b33e77409ffc2b6fa604649269a2674"
     )
     historical_names = {
         name
@@ -1172,17 +1162,17 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
             ("simulation_adapter:initial_physical_", "public_shell:")
         )
     }
-    assert len(historical_names) == 345
+    assert len(historical_names) == 319
     assert (
         hashlib.sha256(
             ("\n".join(sorted(historical_names)) + "\n").encode()
         ).hexdigest()
-        == "beec45a5615b3b5e9f48bfa84169d60aa238955c3f27021e6020e7fff336bdd3"
+        == "a3238ef661e8e63a12b9ecead4f16065036028510259ebf7b7424289d521bb6f"
     )
-    assert len(names) == 362
+    assert len(names) == 335
     assert (
         hashlib.sha256(("\n".join(sorted(names)) + "\n").encode()).hexdigest()
-        == "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
+        == "cbe008cdbd9b2c7a4f546628d7a96c600ce64dfecba8487864d179739dc22080"
     )
 
 
