@@ -1056,20 +1056,40 @@ def normalize_declarations(snapshot,production_contract=None):
                                          callbacks=[] if law is None else [normal.callback(law,pointer(lp,'transition'))])
                 joint=declaration.get('joint_transitions',{}).get(target,{})
                 produced=set()
-                # Relation ids follow the target's declared state order (first
-                # output of each joint transition), never the order of the mapping.
                 target_order=by_id[target_id]['state_order']
                 if not isinstance(target_order,list) or not all(isinstance(axis,str) for axis in target_order):
                     raise DeclarationError('Target state layout must contain state names')
-                def first_output(item,target_order=target_order,target=target):
-                    outputs=(fields(_select(item[1],phase,period,date)) or {}).get('outputs',{})
-                    places=[place for place,axis in enumerate(target_order) if axis in outputs]
-                    if not places:raise DeclarationError(f'Joint transition {item[0]!r} into {target!r} has no output among the target states')
-                    return places[0]
-                firsts=[first_output(item) for item in joint.items()]  # noqa: MOR002 - each entry's own key; the order is set by the sort below
-                if len(set(firsts))!=len(firsts):
-                    raise DeclarationError(f'Two joint transitions into {target!r} produce the same state')
-                for joint_name,value in sorted(joint.items(),key=first_output):  # noqa: MOR002 - sorted by the target's declared state order; equal keys are refused above
+                def explicit_transition(axis,declaration=declaration,target=target):
+                    value=_select(declaration.get('state_transitions',{}).get(axis),phase,period,date)
+                    if isinstance(value,dict) and 'kind' not in value:value=value.get(target)
+                    return _select(value,phase,period,date)
+                def transition_arguments(axis):
+                    metadata=resolve_callable(explicit_transition(axis),normal.callable_records)
+                    if isinstance(metadata,dict) and metadata.get('kind') in {'callable','primitive'}:return set(metadata.get('arguments',[]))
+                    return set()
+                def joint_key(item,target_order=target_order,target=target,cell=cell):
+                    """Order joint transitions by declarations, never by the mapping.
+
+                    First the joints that reach a target state, directly or through
+                    explicit transitions that read `next_<output>` (followed to a
+                    fixed point), by the declared places of the target states they
+                    reach; then the others, by the declared places of their outputs
+                    among the source states. Two joints get one key only if they
+                    have the same outputs, which the semantic check refuses as a
+                    duplicated producer; their relations then differ in name only.
+                    """
+                    joint_name,value=item
+                    outputs=set((fields(_select(value,phase,period,date)) or {}).get('outputs',{}))
+                    reached=outputs&set(target_order);grew=True
+                    while grew:
+                        readers={axis for axis in target_order if axis not in reached and transition_arguments(axis)&{'next_'+name for name in outputs|reached}}
+                        grew=bool(readers);reached|=readers
+                    stray=outputs-set(target_order)-set(cell['state_order'])
+                    if stray:raise DeclarationError(f'Joint transition {joint_name!r} into {target!r} has outputs that are neither target nor source states: {sorted(stray)}')
+                    return (not reached,tuple(place for place,axis in enumerate(target_order) if axis in reached),
+                            tuple(place for place,axis in enumerate(cell['state_order']) if axis in outputs-set(target_order)))
+                # Relation ids follow declared orders, never the order of the mapping.
+                for joint_name,value in sorted(joint.items(),key=joint_key):  # noqa: MOR002 - sorted by declared state places; equal keys only for joints with equal outputs
                     jp=pointer(pointer(pointer(fp,'joint_transitions'),target),joint_name);selected=_select(value,phase,period,date);jf=fields(selected) or {}
                     outputs={axis:normal.callback(_select(cb,phase,period,date),pointer(pointer(jp,'outputs'),axis)) for axis,cb in jf.get('outputs',{}).items()}
                     callbacks=[normal.callback(jf[k],pointer(jp,k)) for k in ('probabilities','support') if isinstance(jf.get(k),dict) and jf[k].get('kind')=='callable']
@@ -1085,9 +1105,7 @@ def normalize_declarations(snapshot,production_contract=None):
                 target_axes=[axis for axis in axis_order if axis in target_states and (phase!='solve' or normal.domains[target_states[axis]].get('solve_axis',True))]
                 for axis in target_axes:
                     if axis in produced:continue
-                    value=_select(declaration.get('state_transitions',{}).get(axis),phase,period,date)
-                    if isinstance(value,dict) and 'kind' not in value:value=value.get(target)
-                    value=_select(value,phase,period,date)
+                    value=explicit_transition(axis)
                     if value is not None:
                         relation['state_updates'][axis]=normal.callback(value,pointer(pointer(fp,'state_transitions'),axis))
                     else:

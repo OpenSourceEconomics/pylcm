@@ -29,6 +29,7 @@ from _lcm_regime_finder.graph_scope import apply_scope
 from _lcm_regime_finder.model_snapshot import read_model
 from _lcm_regime_finder.production import MetadataAnalysis
 from _lcm_regime_finder.records import JSONValue
+from _lcm_regime_finder.semantic_check import check_semantics
 from _lcm_regime_finder.model_snapshot import source_function
 from lcm import Model
 from lcm_examples import precautionary_savings_health, stochastic_volatility
@@ -340,8 +341,10 @@ def _joint_reason(
     reverse: bool,
     direct: str | None = None,
     targets: tuple[tuple[str, str], ...] = _JOINT_TARGETS,
-) -> tuple[str, str, str]:
-    """Return the source identity, the reason that keeps `x` and the option id.
+    names: tuple[str, ...] | None = None,
+) -> tuple[str, str, str, frozenset[str]]:
+    """Return the source identity, the reason that keeps `x`, the option id and the
+    kinds of the semantic check's errors.
 
     The late regime declares `a`, `b`, `c` in this order and reads all of them.
     Each of the first `n_joints` of them is the output of its own joint transition
@@ -358,7 +361,12 @@ def _joint_reason(
     late_states = list(dict.fromkeys(axis for _, axis in pairs))
     if direct == "transition":
         late_states = ["d", *late_states]
-    joints = {draw: _joint(draw, axis) for draw, axis in pairs}
+    joints = {
+        name: _joint(draw, axis)
+        for name, (draw, axis) in zip(
+            names or tuple(draw for draw, _ in pairs), pairs, strict=True
+        )
+    }
     if reverse:
         joints = dict(reversed(joints.items()))
     early: dict[str, JSONValue] = {
@@ -394,7 +402,13 @@ def _joint_reason(
     (option,) = result["interfaces"][early_id]["options"]
     (reason,) = option["witnesses"][0]["retained"]["x"]
     assert result["dependency_closure"][early_id] == ["x"]
-    return declarations["source_identity"], reason, option["id"]
+    errors = check_semantics(graph, declarations, result)["errors"]
+    return (
+        declarations["source_identity"],
+        reason,
+        option["id"],
+        frozenset(row["kind"] for row in errors),
+    )
 
 
 @pytest.mark.parametrize("n_joints", [1, 2, 3])
@@ -442,6 +456,90 @@ def test_a_cell_without_a_state_order_is_refused() -> None:
         MetadataAnalysis(declarations, facts_backend="metadata").run()
 
 
-def test_two_joint_transitions_that_produce_one_state_are_refused() -> None:
-    with pytest.raises(DeclarationError, match="produce the same state"):
+def test_two_joint_transitions_that_produce_one_state_differently_are_refused() -> None:
+    with pytest.raises(ValueError, match="Conflicting original next-state providers"):
         _joint_reason(n_joints=2, reverse=False, targets=(("u", "a"), ("v", "a")))
+
+
+def test_two_equal_joint_transitions_give_one_answer_and_are_refused() -> None:
+    """Two joint transitions with equal outputs share their sort key. Their
+    relations differ in the name only, so the reason and the option id do not
+    depend on which is written first, and the semantic check refuses the pair."""
+    declared, reversed_ = (
+        _joint_reason(
+            n_joints=2,
+            reverse=reverse,
+            targets=(("u", "a"), ("u", "a")),
+            names=("first", "second"),
+        )
+        for reverse in (False, True)
+    )
+
+    assert declared == reversed_
+    assert "original joint producer output duplicated" in declared[3]
+
+
+def _joint_draw(draw: str, axis: str) -> JSONValue:
+    return {
+        "kind": "dataclass",
+        "type": "lcm.JointTransition",
+        "fields": {
+            "support_size": 2,
+            "support": [0, 1],
+            "probabilities": _callback("probabilities", [], "[0.5, 0.5]"),
+            "outputs": {axis: _callback("draw_" + axis, [draw], draw)},
+            "output_order": [axis],
+        },
+    }
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_joint_draws_that_reach_target_states_through_transitions_keep_their_order(
+    reverse: bool,
+) -> None:
+    """Draws `z` and `w` are early states; the transitions of the late states `a`
+    and `b` read `next_w` and `next_z`. The joint whose draw reaches `a`, declared
+    first, is numbered first, whatever the order of the mapping."""
+    grid: JSONValue = {
+        "kind": "object",
+        "type": "lcm.DiscreteGrid",
+        "fields": {"values": [0, 1], "codes": [0, 1], "categories": ["zero", "one"]},
+    }
+    joints = {"draws_z": _joint_draw("u", "z"), "draws_w": _joint_draw("v", "w")}
+    if reverse:
+        joints = dict(reversed(joints.items()))
+    early: JSONValue = {
+        "states": {"x": grid, "z": grid, "w": grid},
+        "state_order": ["x", "z", "w"],
+        "functions": {"utility": _callback("now", [], "0")},
+        "state_transitions": {
+            "a": _callback("next_a", ["x", "next_w"], "x * next_w"),
+            "b": _callback("next_b", ["x", "next_z"], "x * next_z"),
+        },
+        "joint_transitions": {"late": joints},
+    }
+    late: JSONValue = {
+        "states": {"a": grid, "b": grid},
+        "state_order": ["a", "b"],
+        "functions": {"utility": _callback("payoff", ["a", "b"], "a + b")},
+    }
+    graph: JSONValue = {
+        "regimes": {"early": early, "late": late},
+        "initial_nodes": [[0, "early"]],
+        "n_periods": 2,
+        "admissions": [[0, "early"], [1, "late"]],
+        "phase_targets": {p: [{"early": ["late"]}] for p in ("solve", "simulation")},
+    }
+    declarations = normalize_declarations(graph)
+    joint_names = [
+        (row["phase"], row["joint_name"])
+        for row in declarations["relations"]
+        if row["kind"] == "joint"
+    ]
+
+    assert joint_names == [
+        ("solve", "draws_w"),
+        ("solve", "draws_z"),
+        ("simulation", "draws_w"),
+        ("simulation", "draws_z"),
+    ]
