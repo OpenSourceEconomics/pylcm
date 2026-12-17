@@ -2,6 +2,7 @@
 
 import dataclasses
 import inspect
+import itertools
 from abc import ABCMeta
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -1115,6 +1116,106 @@ class _Utility(Protocol):
 
 class _Carrier(Protocol):
     def __call__(self, *, config: _Carried, reader: _CarrierReader) -> _Utility: ...
+
+
+type _SetMember = _EntriesConfig | int
+
+
+def _gain_first() -> _EntriesConfig:
+    return Phased(solve={}, simulate={"gain": 1, "loss": -1})
+
+
+def _loss_first() -> _EntriesConfig:
+    return Phased(solve={}, simulate={"loss": -1, "gain": 1})
+
+
+def _opposite_walks(
+    *, first: Callable[[], _EntriesConfig], second: Callable[[], _EntriesConfig]
+) -> tuple[_EntriesConfig, _EntriesConfig]:
+    """Return two members whose two-member frozensets walk in opposite orders.
+
+    `Phased` hashes by identity. When two such members share a hash bucket, the set
+    keeps their insertion order, so `frozenset((a, b))` and `frozenset((b, a))` are
+    equal sets that a loop walks in opposite orders.
+    """
+    firsts = tuple(first() for _ in range(64))
+    seconds = tuple(second() for _ in range(64))
+    for a, b in itertools.product(firsts, seconds):
+        if tuple(frozenset((a, b))) != tuple(frozenset((b, a))):
+            return a, b
+    raise AssertionError("no pair of members walks in opposite orders")
+
+
+def _counts_captured(captured: frozenset[_SetMember]) -> _Utility:
+    def utility(*, wealth: float) -> float:
+        return len(captured) * wealth
+
+    return utility
+
+
+def _first_simulate_entry_in_set(captured: frozenset[_SetMember]) -> _Utility:
+    def utility(*, wealth: float) -> float:
+        return (
+            min(
+                next(iter(member.simulate.values()))
+                for member in captured
+                if isinstance(member, Phased)
+            )
+            * wealth
+        )
+
+    return utility
+
+
+def test_equal_captured_sets_of_phased_values_agree_in_either_walk() -> None:
+    """Two members whose canonical keys tie still sort by what is emitted for them,
+    so an equal set gives one fingerprint whatever its iteration order."""
+    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
+    walks = (frozenset((a, b)), frozenset((b, a)))
+    assert walks[0] == walks[1]
+    assert tuple(walks[0]) != tuple(walks[1])
+
+    digests = {
+        fingerprints._semantic_fingerprint(_counts_captured(walk)) for walk in walks
+    }
+
+    assert len(digests) == 1
+
+
+def test_captured_sets_whose_members_differ_in_entry_order_separate() -> None:
+    """A member that reads its entries in another order makes another set, in
+    either walk of the set."""
+    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
+    other = _loss_first()
+
+    for walk in (frozenset((a, b)), frozenset((b, a))):
+        changed = frozenset(other if member is a else member for member in walk)
+        assert fingerprints._semantic_fingerprint(
+            _first_simulate_entry_in_set(walk)
+        ) != fingerprints._semantic_fingerprint(_first_simulate_entry_in_set(changed))
+
+
+def test_equal_captured_sets_of_ints_agree_in_either_walk() -> None:
+    """`4` and `-4` share a hash bucket, so the two sets walk in insertion order.
+    A set is identified by its members: a callback whose result depends on the
+    walk should capture a tuple."""
+    walks = (frozenset((4, -4)), frozenset((-4, 4)))
+    assert tuple(walks[0]) != tuple(walks[1])
+
+    digests = {
+        fingerprints._semantic_fingerprint(_counts_captured(walk)) for walk in walks
+    }
+
+    assert len(digests) == 1
+
+
+class _Unorderable:
+    pass
+
+
+def test_unordered_member_without_a_fingerprint_raises_naming_its_type() -> None:
+    with pytest.raises(TypeError, match=r"unordered container.*_Unorderable"):
+        fingerprints._semantic_sort_key(_Unorderable())
 
 
 def _first_solve_entry(config: _Carried) -> float:

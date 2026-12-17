@@ -1726,8 +1726,13 @@ class _SemanticHasher:
             if _has_exact_type(
                 value=value, candidates=(tuple, list, frozenset, set)
             ) and isinstance(value, tuple | list | frozenset | set):
+                # Members sort by the digest of what is emitted for them, in the
+                # same context, so an equal set gives one digest in every walk.
                 children = (
-                    sorted(value, key=_semantic_sort_key)
+                    sorted(
+                        value,
+                        key=_executable_sort_key if executable else _semantic_sort_key,
+                    )
                     if isinstance(value, frozenset | set)
                     else value
                 )
@@ -4211,16 +4216,39 @@ def _referenced_global_attribute_paths(  # noqa: C901
 
 
 def _semantic_sort_key(value: _Reachable) -> tuple[str, str]:
-    """Stable ordering key for unordered containers."""
+    """Return the ordering key of a member of an unordered declaration container."""
+    return _member_sort_key(value=value, executable=False)
+
+
+def _executable_sort_key(value: _Reachable) -> tuple[str, str]:
+    """Return the ordering key of a member of a set a callback can observe."""
+    return _member_sort_key(value=value, executable=True)
+
+
+def _member_sort_key(*, value: _Reachable, executable: bool) -> tuple[str, str]:
+    """Return the ordering key of a member of an unordered container.
+
+    Args:
+        value: The member.
+        executable: Whether the member is emitted in executable context.
+
+    Returns:
+        The member's type name and the digest of what is emitted for it.
+
+    Raises:
+        TypeError: If the member has no durable fingerprint.
+    """
     type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+    hasher = _SemanticHasher()
     try:
-        digest = _semantic_fingerprint(value)
-    except TypeError, ValueError:
-        # Keys in pylcm's semantic mappings are strings, ints, tuples and small
-        # frozen dataclasses. This fallback keeps diagnostics possible for an
-        # unsupported user key without feeding its repr into the fingerprint.
-        digest = type_name
-    return type_name, digest
+        hasher.visit(value=value, executable=executable)
+    except TypeError as error:
+        msg = (
+            "Cannot order a member of an unordered container: a member of type "
+            f"{type_name} has no durable fingerprint ({error})"
+        )
+        raise TypeError(msg) from error
+    return type_name, hasher.hexdigest()
 
 
 __all__ = [

@@ -58,7 +58,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   results when the model fingerprint changes. For a durable callback, prefer
   direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
   establish what a receiver contributes, for example through dynamic
-  `getattr(self, name)`, it raises an error during model construction.
+  `getattr(self, name)`, it raises an error during model construction. A set a
+  callback captures is identified by its members, not by the order in which it is
+  walked: two callbacks that capture equal sets share a fingerprint. A callback
+  whose result depends on that order should capture a tuple.
 - `CertaintyEquivalent.aggregate` and `aggregate_scaled` now receive `params` as a
   `frozendict`. A subclass that overrides either method annotates `params` as
   `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.
