@@ -5,6 +5,7 @@ from _lcm.regime_law import RegimeLaw
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import (
+    _DECOMPOSED_FUNCTIONS,
     ActionEntry,
     ConstraintEntry,
     FunctionEntry,
@@ -84,6 +85,8 @@ class MockRegime(UserRegime):
         object.__setattr__(self, "joint_transitions", frozendict({}))
         object.__setattr__(self, "composition_action", None)
         object.__setattr__(self, "description", "")
+        # `Regime.__post_init__` stores the decomposed view; mirror that here.
+        object.__setattr__(self, _DECOMPOSED_FUNCTIONS, self._decompose_functions())
 
     # keyword-only-exempt: primary-argument=phase
     def get_all_functions(

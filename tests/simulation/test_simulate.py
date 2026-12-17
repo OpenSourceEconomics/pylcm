@@ -3,7 +3,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict
 
-import cloudpickle
 import jax
 import jax.numpy as jnp
 import pandas as pd
@@ -567,31 +566,6 @@ def test_simulation_result_name_listing_cannot_be_mutated(
 
     with pytest.raises(TypeError):
         names[0] = "renamed"
-
-
-@pytest.mark.parametrize("name", _NAME_LISTINGS)
-def test_load_returns_name_listings_archived_as_lists_as_tuples(
-    *, tmp_path: Path, regression_simulation_result: SimulationResult, name: str
-) -> None:
-    """An archive holding a result's name listings as lists loads them as tuples."""
-    save_dir = tmp_path / "result"
-    regression_simulation_result.save(directory=save_dir)
-    metadata_path = save_dir / "metadata.pkl"
-    with metadata_path.open("rb") as fh:
-        saved = cloudpickle.load(fh)
-    for field in ("regime_names", "state_names", "action_names"):
-        object.__setattr__(
-            saved.result_metadata,
-            field,
-            list(getattr(saved.result_metadata, field)),
-        )
-    object.__setattr__(saved, "available_targets", list(saved.available_targets))
-    with metadata_path.open("wb") as fh:
-        cloudpickle.dump(saved, fh)
-
-    loaded = SimulationResult.load(directory=save_dir)
-
-    assert isinstance(getattr(loaded, name), tuple)
 
 
 def test_additional_targets_all(

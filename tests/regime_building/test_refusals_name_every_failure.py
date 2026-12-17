@@ -14,7 +14,6 @@ import pytest
 
 from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.egm.regime_introspection import _annotation_of_arg
-from _lcm.gated_edge import GatedEdge
 from _lcm.params.processing import create_params_template
 from _lcm.params.regime_template import (
     _fail_if_an_argument_names_another_regimes_variable,
@@ -40,11 +39,13 @@ from _lcm.typing import DataclassInstance, TransitionFunction
 from lcm import (
     CollectiveUtility,
     DiscreteGrid,
+    Gate,
     LinSpacedGrid,
     MemberRoute,
     ParetoObjective,
     ProjectedRegimeValue,
     Regime,
+    Transition,
     categorical,
     fixed_transition,
 )
@@ -65,6 +66,7 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
+from tests.conftest import bind_laws
 from tests.regime_building.test_process_params import MockRegime
 
 
@@ -199,16 +201,18 @@ def _weight_reads_choice(choice: DiscreteAction) -> FloatND:
     return jnp.where(choice == _Choice.a, 0.9, 0.1)
 
 
-@pytest.mark.parametrize("members", [("f", "m"), ("m", "f")])
-def test_pareto_weight_check_names_every_member(members: tuple[str, str]) -> None:
+@pytest.mark.parametrize("member_names", [("f", "m"), ("m", "f")])
+def test_pareto_weight_check_names_every_member(
+    member_names: tuple[str, str],
+) -> None:
     regime = Regime(
         actions={"choice": DiscreteGrid(category_class=_Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities=dict.fromkeys(members, _zero_utility),
+                utilities=dict.fromkeys(member_names, _zero_utility),
                 tie_order=("f", "m"),
                 objective=ParetoObjective(
-                    weights=dict.fromkeys(members, _weight_reads_choice)
+                    weights=dict.fromkeys(member_names, _weight_reads_choice)
                 ),
             )
         },
@@ -256,6 +260,10 @@ def _always_open() -> BoolND:
     return jnp.ones((), dtype=bool)
 
 
+def _half() -> FloatND:
+    return jnp.asarray(0.5)
+
+
 def _identity_wage(wage: ContinuousState) -> ContinuousState:
     return wage
 
@@ -264,17 +272,15 @@ def _identity_wage(wage: ContinuousState) -> ContinuousState:
 def test_gated_edge_check_names_every_edge(
     targets: tuple[RegimeName, RegimeName],
 ) -> None:
-    edge = GatedEdge(
-        gate=_always_open,
-        legs=frozendict(
-            {
-                "self": MemberRoute(
-                    fallback=ProjectedRegimeValue(
-                        regime="src", projection={"wage": _identity_wage}
-                    )
+    gate = Gate(
+        predicate=_always_open,
+        routes={
+            "self": MemberRoute(
+                fallback=ProjectedRegimeValue(
+                    regime="src", projection={"wage": _identity_wage}
                 )
-            }
-        ),
+            )
+        },
     )
     with pytest.raises(
         ModelInitializationError,
@@ -284,11 +290,11 @@ def test_gated_edge_check_names_every_edge(
             user_regimes=frozendict(
                 {"src": Regime(functions={"utility": _zero_utility})}
             ),
-            laws=frozendict(
+            laws=bind_laws(
                 {
-                    "src": RegimeLaw(
-                        transition="src",
-                        gated_edges=frozendict(dict.fromkeys(targets, edge)),
+                    "src": Transition(
+                        law=dict.fromkeys(targets, _half),
+                        gates=dict.fromkeys(targets, gate),
                     )
                 }
             ),
@@ -419,15 +425,19 @@ class _Large:
     high: ScalarInt
 
 
-@pytest.mark.parametrize("members", [("a", "b"), ("b", "a")])
-def test_composite_members_check_names_every_member(members: tuple[str, str]) -> None:
+@pytest.mark.parametrize("member_names", [("a", "b"), ("b", "a")])
+def test_composite_members_check_names_every_member(
+    member_names: tuple[str, str],
+) -> None:
     def _regime(category_class: type[DataclassInstance]) -> Regime:
         return Regime(
             states={
                 member: DiscreteGrid(category_class=category_class)
-                for member in members
+                for member in member_names
             },
-            state_transitions={member: fixed_transition(member) for member in members},
+            state_transitions={
+                member: fixed_transition(member) for member in member_names
+            },
             functions={"utility": _zero_utility},
         )
 
@@ -436,7 +446,7 @@ def test_composite_members_check_names_every_member(members: tuple[str, str]) ->
     ):
         _fail_if_members_are_unsupported(
             name="ab",
-            members=members,
+            members=member_names,
             regimes=frozendict({"r": _regime(_Small), "s": _regime(_Large)}),
         )
 

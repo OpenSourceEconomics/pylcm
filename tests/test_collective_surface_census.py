@@ -40,6 +40,7 @@ _ENGINE_LEVEL_MODULES = frozenset(
         "tests/regime_building/test_decomposed_views.py",
         "tests/regime_building/test_gate_reads_value_error.py",
         "tests/regime_building/test_gated_edge_arg_provenance.py",
+        "tests/regime_building/test_refusals_name_every_failure.py",
         "tests/regime_building/test_simulate_gate_param_and_leg_selection.py",
         "tests/regime_building/test_simulate_guards.py",
         "tests/regime_building/test_terminal_collective_solve.py",
@@ -251,9 +252,11 @@ def _writes_a_decomposed_name(source: PythonSource) -> list[str]:
 
 
 #: Callables that take a decomposed name legitimately: the engine helpers a
-#: unit test drives directly.
+#: unit test drives directly, and the composite-state check whose `members` are
+#: a `CompositeState`'s own.
 _ENGINE_CONSTRUCTORS = frozenset(
     {
+        "_fail_if_members_are_unsupported",
         "_weighted_sum",
         "collective_readout",
         "collective_argmax_and_readout",
