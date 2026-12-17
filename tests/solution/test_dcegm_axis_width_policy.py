@@ -123,7 +123,7 @@ def utility(*, consumption: ContinuousAction, health: DiscreteState) -> FloatND:
     return jnp.log(consumption) - jnp.where(health == Health.bad, 0.2, 0.0)
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

@@ -443,7 +443,7 @@ def _next_wage(work: DiscreteAction) -> ContinuousState:
     return 40.0 * work + 8.0 * (1.0 - work)
 
 
-def _shock_utility(*, wage_shock: FloatND, work: DiscreteAction) -> FloatND:
+def _shock_utility(*, wage_shock: ContinuousState, work: DiscreteAction) -> FloatND:
     """Working earns the base wage plus the shock; leisure earns nothing."""
     return work * (10.0 + wage_shock)
 

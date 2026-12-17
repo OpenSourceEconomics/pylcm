@@ -63,6 +63,7 @@ from lcm.solvers import (
     solve_context,
 )
 from lcm.typing import (
+    ContinuousState,
     Float1D,
     Float2D,
     FloatND,
@@ -138,12 +139,12 @@ class _ReadableCounter[Count: FloatND | StateAxesLeading]:
         return frozendict({("count",): self.count})
 
 
-def _utility(wealth: ScalarFloat) -> ScalarFloat:
+def _utility(wealth: ContinuousState) -> ScalarFloat:
     """Report flow utility equal to wealth, so the fixture stays arithmetic."""
     return wealth
 
 
-def _next_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _next_wealth(wealth: ContinuousState) -> ScalarFloat:
     """Keep wealth where it is, so every period sees the same grid."""
     return wealth
 

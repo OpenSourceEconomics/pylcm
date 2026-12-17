@@ -38,7 +38,14 @@ from lcm import (
     categorical,
 )
 from lcm.regime import FunctionEntry, StateTransitionEntry
-from lcm.typing import DiscreteAction, FloatND, FunctionName, ScalarInt, StateName
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    FunctionName,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=True)
@@ -60,7 +67,7 @@ class RegimeId:
 
 
 def _service_flow(
-    *, new_stock: FloatND, move: DiscreteAction, stock: FloatND
+    *, new_stock: FloatND, move: DiscreteAction, stock: DiscreteState
 ) -> FloatND:
     """Within-period utility reading the CHOSEN stock (NEGM service flow).
 
@@ -80,7 +87,7 @@ def _carry_new_stock(new_stock: FloatND) -> FloatND:
     return new_stock
 
 
-def _flat_utility(*, stock: FloatND, move: DiscreteAction) -> FloatND:
+def _flat_utility(*, stock: DiscreteState, move: DiscreteAction) -> FloatND:
     """Terminal utility FLAT in the state, so continuation cannot drive the argmax."""
     return 0.0 * stock + 0.0 * move
 

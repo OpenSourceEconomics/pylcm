@@ -48,6 +48,9 @@ from lcm import (
 )
 from lcm.regime import RegimeReplacement, StateTransitionEntry
 from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
     FloatND,
     ReferenceName,
     RegimeName,
@@ -113,23 +116,27 @@ _INITIAL_CONDITIONS = {
 }
 
 
-def _utility_from_consumption(consumption: float) -> FloatND:
+def _utility_from_consumption(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _bequest(wealth: float) -> FloatND:
+def _bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_with_health(*, wealth: float, health: int) -> FloatND:
+def _bequest_with_health(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * health)
 
 
-def _bequest_with_pension(*, wealth: float, pension: int) -> FloatND:
+def _bequest_with_pension(
+    *, wealth: ContinuousState, pension: DiscreteState
+) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.2 * pension)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
@@ -137,13 +144,13 @@ def _even_split() -> ScalarFloat:
     return jnp.asarray(0.5)
 
 
-def _entry_from_endowment(endowment: float) -> FloatND:
+def _entry_from_endowment(endowment: ContinuousState) -> FloatND:
     """Probabilities over a two-category grid, richer endowments arriving high."""
     high = jnp.clip(endowment, 0.0, 1.0)
     return jnp.stack([1.0 - high, high], axis=-1)
 
 
-def _entry_from_wealth(wealth: float) -> FloatND:
+def _entry_from_wealth(wealth: ContinuousState) -> FloatND:
     """Probabilities over a two-category grid, richer agents arriving high."""
     high = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - high, high], axis=-1)
@@ -426,13 +433,13 @@ def test_a_target_keeps_only_the_state_its_own_payoff_reads(
     )
 
 
-def _entry_flag_from_flag(flag: int) -> FloatND:
+def _entry_flag_from_flag(flag: DiscreteState) -> FloatND:
     return jnp.where(
         flag == _Flag.high, jnp.asarray([0.2, 0.8]), jnp.asarray([0.8, 0.2])
     )
 
 
-def _bequest_with_flag(*, wealth: float, late_flag: int) -> FloatND:
+def _bequest_with_flag(*, wealth: ContinuousState, late_flag: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.3 * late_flag)
 
 

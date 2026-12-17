@@ -37,7 +37,14 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import DiscreteAction, FloatND, Period, ScalarInt, UserFunction
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    Period,
+    ScalarInt,
+    UserFunction,
+)
 
 
 @categorical(ordered=True)
@@ -88,7 +95,11 @@ def next_tag_calling_the_simulate_helper(move: DiscreteAction) -> FloatND:
 
 
 def service_flow(
-    *, new_stock: FloatND, move: DiscreteAction, stock: FloatND, tag: FloatND
+    *,
+    new_stock: FloatND,
+    move: DiscreteAction,
+    stock: DiscreteState,
+    tag: DiscreteState,
 ) -> FloatND:
     """Within-period utility reading the CHOSEN stock (NEGM service flow).
 
@@ -100,7 +111,9 @@ def service_flow(
     return 1.0 * new_stock + 0.0 * move + 0.0 * stock + 0.0 * tag
 
 
-def flat_utility(*, stock: FloatND, move: DiscreteAction, tag: FloatND) -> FloatND:
+def flat_utility(
+    *, stock: DiscreteState, move: DiscreteAction, tag: DiscreteState
+) -> FloatND:
     """Terminal utility FLAT in the states, so continuation cannot drive the argmax."""
     return 0.0 * stock + 0.0 * move + 0.0 * tag
 

@@ -419,7 +419,7 @@ def test_digraph_reads_cached_age_factories_without_rebuilding() -> None:
     )
 
 
-def _draw_value(x: FloatND) -> FloatND:
+def _draw_value(x: ContinuousState) -> FloatND:
     return x
 
 

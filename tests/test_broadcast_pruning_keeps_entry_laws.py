@@ -33,7 +33,16 @@ from lcm.regime import (
     StateEntry,
     StateTransitionEntry,
 )
-from lcm.typing import ActionName, FloatND, FunctionName, ScalarInt, StateName
+from lcm.typing import (
+    ActionName,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    FunctionName,
+    ScalarInt,
+    StateName,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -59,23 +68,25 @@ _INITIAL_CONDITIONS = {
 }
 
 
-def _utility_without_health(consumption: float) -> FloatND:
+def _utility_without_health(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _bequest_utility(wealth: float) -> FloatND:
+def _bequest_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _utility_with_health(*, wealth: float, health: int) -> FloatND:
+def _utility_with_health(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * health)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _entry_health(wealth: float) -> FloatND:
+def _entry_health(wealth: ContinuousState) -> FloatND:
     """Probabilities over `_Health`, richer agents arriving healthier."""
     good = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - good, good], axis=-1)
@@ -283,7 +294,7 @@ def test_a_keyed_law_is_dropped_when_no_target_retains_the_state() -> None:
 def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
     """Everything a retained entry law reads survives pruning in the source."""
 
-    def _entry_health_from_endowment(endowment: float) -> FloatND:
+    def _entry_health_from_endowment(endowment: ContinuousState) -> FloatND:
         good = jnp.clip(endowment, 0.0, 1.0)
         return jnp.stack([1.0 - good, good], axis=-1)
 
@@ -319,7 +330,7 @@ def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
 def test_an_entry_law_reading_the_state_itself_keeps_the_state() -> None:
     """A law that reads the state it enters forces the source to carry it."""
 
-    def _persistent_health(health: int) -> FloatND:
+    def _persistent_health(health: DiscreteState) -> FloatND:
         return jnp.where(
             health == _Health.good,
             jnp.asarray([0.2, 0.8]),

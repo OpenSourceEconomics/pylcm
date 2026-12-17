@@ -56,7 +56,7 @@ def _utility_clone(consumption: ContinuousAction) -> FloatND:
 
 
 def _durable_transition_clone(
-    new_illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
 ) -> ContinuousState:
     """Semantically equal to the toy durable law, but a distinct object."""
     return new_illiquid

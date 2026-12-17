@@ -325,6 +325,7 @@ from _lcm.time import (
     coordinate_kind,
     describe_step,
     period_of_step,
+    specialization_coordinate_at,
     stage_of_step,
     stage_position,
 )
@@ -376,6 +377,11 @@ from _lcm.value_grid_inputs import (
     value_grids_by_regime,
 )
 from _lcm.variables import carried_state_grids, from_regime, get_grids
+from lcm._role_annotations import (
+    RegimeRoles,
+    declared_roles,
+    fail_if_role_annotations_are_missing,
+)
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.contract import ArtifactContractValue
 from lcm._solver_api.shared_cache import SharedCache
@@ -1416,11 +1422,18 @@ class Model:
                 conditions name the members. At most one composite state.
 
         """
+        ordered_regimes = _regimes_in_declared_order(
+            regimes=frozendict(regimes), regime_id_class=regime_id_class
+        )
+        # Roles come from the declarations as written, before the engine turns
+        # shocks into node states or factors and combines declared states.
+        roles = declared_roles(
+            regimes=ordered_regimes,
+            states=frozendict(states),
+            actions=frozendict(actions),
+        )
         regimes, shocks, self._node_axis_adapter = adapt_declaration(
-            regimes=_regimes_in_declared_order(
-                regimes=frozendict(regimes), regime_id_class=regime_id_class
-            ),
-            shocks=frozendict(shocks),
+            regimes=ordered_regimes, shocks=frozendict(shocks)
         )
         self._constructor_inputs = _ModelConstructorInputs(
             description=description,
@@ -1457,6 +1470,7 @@ class Model:
         inputs.check_retained()
         prepared = self._init_declarations(
             model_order=inputs._slot_order,  # noqa: SLF001 - the model reads its own constructor record
+            roles=roles,
             description=inputs.description,
             ages=inputs.ages,
             n_periods=inputs.n_periods,
@@ -1501,6 +1515,7 @@ class Model:
         self,
         *,
         model_order: ModelSlotOrder,
+        roles: frozendict[RegimeName, RegimeRoles],
         description: str = "",
         ages: AgeGrid | None = None,
         n_periods: int | None = None,
@@ -1830,6 +1845,42 @@ class Model:
             active_periods_by_regime=schedules.context_periods_by_regime,
             visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             discrete_names=discrete_names,
+        )
+        # Every state left after pruning has its law, so each function of each
+        # phase can be collected.
+        fail_if_role_annotations_are_missing(
+            roles=roles,
+            regime_names=tuple(
+                by_position(
+                    items=regime_names_to_ids, position=regime_names_to_ids.__getitem__
+                )
+            ),
+            regimes=pruned_regimes,
+            laws=laws,
+            # A function built per age or period is read where each phase first
+            # evaluates it: simulation at the first period agents are there.
+            coordinates=frozendict(
+                {
+                    name: frozendict(
+                        {
+                            "solve": specialization_coordinate_at(
+                                ages=self._time, step=periods[0]
+                            ),
+                            "simulate": specialization_coordinate_at(
+                                ages=self._time,
+                                step=(
+                                    schedules.simulation_context_periods_by_regime.get(
+                                        name, ()
+                                    )
+                                    or periods
+                                )[0],
+                            ),
+                        }
+                    )
+                    for name, periods in schedules.context_periods_by_regime.items()
+                    if periods
+                }
+            ),
         )
         state_orders = frozendict(
             {name: regime.state_order for name, regime in pruned_regimes.items()}

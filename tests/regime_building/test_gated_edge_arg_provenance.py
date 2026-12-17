@@ -1095,7 +1095,7 @@ def _entry_x() -> FloatND:
 
 
 def _u_src_reads_x_param(
-    *, y: ContinuousState, work: DiscreteAction, x: FloatND
+    *, y: ContinuousState, work: DiscreteAction, x: ContinuousState
 ) -> FloatND:
     """Source utility reads param `x`, which also names the target's state."""
     return jnp.zeros_like(y) * work + 0.0 * x
@@ -1105,7 +1105,7 @@ def _u_src_no_param(*, y: ContinuousState, work: DiscreteAction) -> FloatND:
     return jnp.zeros_like(y) * work
 
 
-def _gate_reads_x(x: FloatND) -> BoolND:
+def _gate_reads_x(x: ContinuousState) -> BoolND:
     return x > 0.5
 
 
@@ -1279,7 +1279,7 @@ def _identity_v_arg_state(
     return same_period_regime_to_V_arr
 
 
-def _gate_reads_v_arg_state(same_period_regime_to_V_arr: FloatND) -> BoolND:
+def _gate_reads_v_arg_state(same_period_regime_to_V_arr: ContinuousState) -> BoolND:
     return same_period_regime_to_V_arr > 0.5
 
 

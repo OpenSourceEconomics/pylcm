@@ -264,7 +264,12 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -279,7 +284,9 @@ class LaborSupply:
     work: ScalarInt
 
 
-def next_wealth(*, wealth, consumption, interest_rate):
+def next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, interest_rate
+):
     return (wealth - consumption) * (1 + interest_rate)
 
 
@@ -291,11 +298,13 @@ def next_regime(*, labor_supply, age):
     )
 
 
-def utility(*, consumption, labor_supply, disutility_of_work):
+def utility(
+    *, consumption: ContinuousAction, labor_supply: DiscreteAction, disutility_of_work
+):
     return jnp.log(consumption) - disutility_of_work * labor_supply
 
 
-def terminal_utility(wealth):
+def terminal_utility(wealth: ContinuousState):
     return jnp.log(wealth)
 
 

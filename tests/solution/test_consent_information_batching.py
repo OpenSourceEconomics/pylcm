@@ -36,7 +36,14 @@ from lcm import (
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.shocks import Discrete, GaussHermite, Law, Normal, Product, ShockGroup
 from lcm.solver_api import KernelOutput
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 
 # Cells per query chunk; the source regime has two chunks of four cells.
@@ -53,20 +60,24 @@ class _Regimes:
     couple_terminal: ScalarInt
 
 
-def _single_f(*, experience: IntND, work: IntND, wage_f: FloatND) -> FloatND:
+def _single_f(
+    *, experience: DiscreteState, work: DiscreteAction, wage_f: FloatND
+) -> FloatND:
     return 1 + work * (2 + 0.2 * experience + wage_f) + 2.45 * (1 - work)
 
 
-def _single_m(*, experience: IntND, work: IntND, wage_m: FloatND) -> FloatND:
+def _single_m(
+    *, experience: DiscreteState, work: DiscreteAction, wage_m: FloatND
+) -> FloatND:
     return 1 + work * (3 + 0.2 * experience + wage_m) + 2.45 * (1 - work)
 
 
 def _consumption(
     *,
-    experience_f: IntND,
-    experience_m: IntND,
-    work_f: IntND,
-    work_m: IntND,
+    experience_f: DiscreteState,
+    experience_m: DiscreteState,
+    work_f: DiscreteAction,
+    work_m: DiscreteAction,
     wage_f: FloatND,
     wage_m: FloatND,
     match: FloatND,
@@ -79,12 +90,12 @@ def _consumption(
     )
 
 
-def _couple_f(*, consumption: FloatND, work_f: IntND) -> FloatND:
+def _couple_f(*, consumption: FloatND, work_f: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.45 * (1 - work_f) + 1
 
 
 def _poisoned_couple_f(
-    *, consumption: FloatND, work_f: IntND, experience_f: IntND
+    *, consumption: FloatND, work_f: DiscreteAction, experience_f: DiscreteState
 ) -> FloatND:
     """Finite on the couple grid, -inf at the unavailable sentinel -1."""
     return _couple_f(consumption=consumption, work_f=work_f) + 0.1 * jnp.log1p(
@@ -93,7 +104,7 @@ def _poisoned_couple_f(
 
 
 def _divergent_couple_f(
-    *, consumption: FloatND, work_f: IntND, experience_f: IntND
+    *, consumption: FloatND, work_f: DiscreteAction, experience_f: DiscreteState
 ) -> FloatND:
     """Counts up to experience; at the unavailable sentinel -1 it never stops."""
     target = experience_f.astype(consumption.dtype)
@@ -108,36 +119,36 @@ def _divergent_couple_f(
     return _couple_f(consumption=consumption, work_f=work_f) + 0 * steps
 
 
-def _couple_m(*, consumption: FloatND, work_m: IntND) -> FloatND:
+def _couple_m(*, consumption: FloatND, work_m: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.5 * (1 - work_m) + 1
 
 
-def _experience(experience: IntND) -> IntND:
+def _experience(experience: DiscreteState) -> IntND:
     return experience
 
 
-def _sentinel_experience(experience: IntND) -> IntND:
+def _sentinel_experience(experience: DiscreteState) -> IntND:
     """The couple state only where the formation composition action is available."""
     return jnp.where(experience > 0, experience, -1)
 
 
-def _experienced(experience: IntND) -> BoolND:
+def _experienced(experience: DiscreteState) -> BoolND:
     return experience > 0
 
 
-def _next_experience(*, experience: IntND, work: IntND) -> IntND:
+def _next_experience(*, experience: DiscreteState, work: DiscreteAction) -> IntND:
     return jnp.minimum(experience + work, 5)
 
 
-def _next_f(*, experience_f: IntND, work_f: IntND) -> IntND:
+def _next_f(*, experience_f: DiscreteState, work_f: DiscreteAction) -> IntND:
     return jnp.minimum(experience_f + work_f, 5)
 
 
-def _next_m(*, experience_m: IntND, work_m: IntND) -> IntND:
+def _next_m(*, experience_m: DiscreteState, work_m: DiscreteAction) -> IntND:
     return jnp.minimum(experience_m + work_m, 5)
 
 
-def _match_sigma(experience_f: IntND) -> FloatND:
+def _match_sigma(experience_f: DiscreteState) -> FloatND:
     return 0.3 + 0.01 * experience_f
 
 
@@ -276,11 +287,11 @@ class _DissolvingRegimes:
     alone_m_terminal: ScalarInt
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
-def _experience_m(experience_m: IntND) -> IntND:
+def _experience_m(experience_m: DiscreteState) -> IntND:
     return experience_m
 
 

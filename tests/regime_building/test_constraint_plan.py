@@ -67,7 +67,7 @@ def terminal_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(jnp.clip(wealth, 1e-8))
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

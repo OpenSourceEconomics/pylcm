@@ -40,7 +40,13 @@ from lcm import (
 )
 from lcm.exceptions import InvalidParamsError
 from lcm.regime import Regime as UserRegime
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.simulation.initial_conditions._models import (
     make_heterogeneous_health_model,
 )
@@ -197,10 +203,15 @@ def test_convert_series_next_function_no_outcome_axis() -> None:
         a: ScalarInt
         dead: ScalarInt
 
-    def _next_wealth(*, wealth: float, rate: float, period: int) -> float:  # noqa: ARG001
+    def _next_wealth(
+        *,
+        wealth: ContinuousState,
+        rate: float,
+        period: int,  # noqa: ARG001 - a law reads the period it is given
+    ) -> ContinuousState:
         return wealth * rate
 
-    def _utility(wealth: float) -> float:
+    def _utility(wealth: ContinuousState) -> FloatND:
         return wealth
 
     def _dead_utility() -> float:
@@ -1221,7 +1232,7 @@ def test_convert_series_with_derived_categoricals() -> None:
 def test_convert_series_per_target_transition() -> None:
     """Per-target state transitions should be convertible."""
     from lcm import AgeGrid, StochasticTransition  # noqa: PLC0415
-    from lcm.typing import DiscreteState, Period  # noqa: PLC0415
+    from lcm.typing import Period  # noqa: PLC0415
 
     @categorical(ordered=False)
     class _RId:
@@ -1233,10 +1244,10 @@ def test_convert_series_per_target_transition() -> None:
     ) -> FloatND:
         return probs_array[period, health]
 
-    def _utility(*, health: DiscreteState, wealth: float) -> FloatND:
+    def _utility(*, health: DiscreteState, wealth: ContinuousState) -> FloatND:
         return wealth + health
 
-    def _next_wealth(wealth: float) -> float:
+    def _next_wealth(wealth: ContinuousState) -> ContinuousState:
         return wealth
 
     working = UserRegime(
@@ -1349,19 +1360,19 @@ def test_convert_series_structured_derived_categoricals() -> None:
     # "derived" is a DAG function output used as an index in both regimes,
     # but with different cardinalities (2 vs 3 categories). Since it's a
     # function output (not a state/action), it needs external categoricals.
-    def func_a(*, wealth: float, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
+    def func_a(*, wealth: ContinuousState, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
         return rates[derived]
 
-    def func_b(*, wealth: float, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
+    def func_b(*, wealth: ContinuousState, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
         return rates[derived]
 
-    def _derived_a(wealth: float) -> FloatND:
+    def _derived_a(wealth: ContinuousState) -> FloatND:
         return jnp.where(wealth > 5, 1, 0)
 
-    def _derived_b(wealth: float) -> FloatND:
+    def _derived_b(wealth: ContinuousState) -> FloatND:
         return jnp.where(wealth > 7, 2, jnp.where(wealth > 3, 1, 0))
 
-    def _next_wealth_sc(wealth: float) -> float:
+    def _next_wealth_sc(wealth: ContinuousState) -> ContinuousState:
         return wealth
 
     regime_a = UserRegime(
@@ -1409,6 +1420,20 @@ def test_convert_series_structured_derived_categoricals() -> None:
     assert cast("Array", result_both["regime_b"]["utility__rates"]).shape == (3,)
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _wealth_plus_health_utility(
+    *, health: DiscreteState, wealth: ContinuousState
+) -> FloatND:
+    return wealth + health
+
+
 def test_convert_series_runtime_grid_param() -> None:
     """Runtime grid points should be convertible or give a clear error."""
     from lcm import AgeGrid, IrregSpacedGrid  # noqa: PLC0415
@@ -1420,12 +1445,12 @@ def test_convert_series_runtime_grid_param() -> None:
 
     alive = UserRegime(
         states={"wealth": IrregSpacedGrid(n_points=4)},
-        state_transitions={"wealth": lambda wealth: wealth},
-        functions={"utility": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
+        functions={"utility": _wealth_utility},
     )
     dead = UserRegime(
         states={"wealth": IrregSpacedGrid(n_points=4)},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
     model = Model(
         regimes={"alive": alive, "dead": dead},
@@ -1510,7 +1535,7 @@ def test_convert_series_cross_grid_transition() -> None:
     match the target's grid size (2), not the source's (3).
     """
     from lcm import StochasticTransition  # noqa: PLC0415
-    from lcm.typing import DiscreteState, Period  # noqa: PLC0415
+    from lcm.typing import Period  # noqa: PLC0415
 
     @categorical(ordered=True)
     class _HealthPre:
@@ -1548,16 +1573,16 @@ def test_convert_series_cross_grid_transition() -> None:
                 "pre65": StochasticTransition(func=_health_probs_same),
                 "post65": StochasticTransition(func=_health_probs_cross),
             },
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
-        functions={"utility": lambda health, wealth: wealth + health},
+        functions={"utility": _wealth_plus_health_utility},
     )
     post65 = UserRegime(
         states={
             "health": DiscreteGrid(category_class=_HealthPost),
             "wealth": LinSpacedGrid(start=0, stop=10, n_points=5),
         },
-        functions={"utility": lambda health, wealth: wealth + health},
+        functions={"utility": _wealth_plus_health_utility},
     )
     model = Model(
         regimes={"pre65": pre65, "post65": post65},
@@ -1634,11 +1659,11 @@ def test_resolve_categoricals_includes_derived_when_no_regime_name() -> None:
     assert "extra" in grids
 
 
-def _impute_occupation() -> ScalarInt:
+def _impute_occupation() -> DiscreteState:
     return jnp.int32(0)
 
 
-def _evolve_occupation(occupation: ScalarInt) -> ScalarInt:
+def _evolve_occupation(occupation: DiscreteState) -> ScalarInt:
     return occupation
 
 
@@ -1652,10 +1677,10 @@ def _occupation_pair_regime() -> UserRegime:
             ),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
             "occupation": _evolve_occupation,
         },
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
 
 
@@ -1734,7 +1759,7 @@ def test_convert_series_resolves_joint_support_probability_and_output_roles() ->
     )
     target = UserRegime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11)},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
     ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
     age_index = pd.Index([20.0, 21.0], name="age")

@@ -26,7 +26,14 @@ from lcm.exceptions import InvalidParamsError
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
 from lcm.transition import TransitionLaw
-from lcm.typing import FloatND, RegimeName, ScalarInt, UserFacingRegimeParamsTemplate
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserFacingRegimeParamsTemplate,
+)
 
 
 @categorical(ordered=False)
@@ -36,15 +43,19 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _next_wealth_taxed(*, wealth: float, consumption: float, exit_tax: float) -> float:
+def _next_wealth_taxed(
+    *, wealth: ContinuousState, consumption: ContinuousAction, exit_tax: float
+) -> ContinuousState:
     return (wealth - consumption) * (1.0 - exit_tax)
 
 
@@ -52,12 +63,14 @@ def _prob_dead(*, age: float, hazard: float) -> FloatND:
     return jnp.clip(hazard * age, 0.0, 1.0)
 
 
+def _prob_retired(*, age: float, hazard: float) -> FloatND:
+    return 1.0 - _prob_dead(age=age, hazard=hazard)
+
+
 _WORK_LAW = ByAge(
     cases={
         AgeRange(exclusive_stop=2): {
-            "retired": StochasticTransition(
-                func=lambda age, hazard: 1.0 - _prob_dead(age=age, hazard=hazard)
-            ),
+            "retired": StochasticTransition(func=_prob_retired),
             "dead": StochasticTransition(func=_prob_dead),
         }
     }
@@ -175,14 +188,17 @@ def test_broadcast_state_law_params_bind_granular_in_canonical_params() -> None:
     leaf; the coarse spelling does not appear there."""
 
     def _next_wealth_growth(
-        *, wealth: float, consumption: float, growth: float
-    ) -> float:
+        *, wealth: ContinuousState, consumption: ContinuousAction, growth: float
+    ) -> ContinuousState:
         return (wealth - consumption) * growth
+
+    def _dead_utility(wealth: ContinuousState) -> FloatND:
+        return 0.1 * wealth
 
     work = _work_regime(state_transitions={"wealth": _next_wealth_growth})
     dead = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10)},
-        functions={"utility": lambda wealth: 0.1 * wealth},
+        functions={"utility": _dead_utility},
     )
     model = Model(
         regimes={"work": work, "retired": _retired_regime(), "dead": dead},

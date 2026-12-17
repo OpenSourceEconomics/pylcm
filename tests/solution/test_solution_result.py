@@ -70,8 +70,10 @@ from lcm.solver_api import (
 )
 from lcm.typing import (
     ActionName,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
     FloatND,
-    IntND,
     RegimeName,
     ScalarInt,
     UserInitialConditions,
@@ -1747,7 +1749,7 @@ def test_value_frame_labels_grid_nodes(
     class Alive:
         alive: ScalarInt
 
-    def utility(*, wealth: FloatND, kind: ScalarInt) -> FloatND:
+    def utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
         return wealth + 10 * kind
 
     model = Model(
@@ -1874,7 +1876,9 @@ def test_value_frame_preserves_state_named_member(
         low: ScalarInt
         high: ScalarInt
 
-    def utility(*, member: FloatND | IntND) -> FloatND:
+    member_alias = DiscreteState if categorical_state else ContinuousState
+
+    def utility(*, member: member_alias) -> FloatND:  # ty: ignore[invalid-type-form]
         return member.astype(float)
 
     grid = (
@@ -1924,7 +1928,7 @@ def _age_signature(age: float) -> float:
     return age
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -1986,10 +1990,10 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
     class Alive:
         alive: ScalarInt
 
-    def utility_f(*, member: ScalarInt) -> FloatND:
+    def utility_f(*, member: DiscreteAction) -> FloatND:
         return 3.0 + member
 
-    def utility_m(*, member: ScalarInt) -> FloatND:
+    def utility_m(*, member: DiscreteAction) -> FloatND:
         return 5.0 + member
 
     model = Model(
@@ -2016,19 +2020,19 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
     }
 
 
-def _choice_from_action(*, choice: ScalarInt) -> ScalarInt:
+def _choice_from_action(*, choice: DiscreteAction) -> ScalarInt:
     return choice
 
 
-def _choice_from_member(*, member: ScalarInt) -> ScalarInt:
+def _choice_from_member(*, member: DiscreteAction) -> ScalarInt:
     return member
 
 
-def _collective_utility_f(*, wealth: FloatND, selected: ScalarInt) -> FloatND:
+def _collective_utility_f(*, wealth: ContinuousState, selected: ScalarInt) -> FloatND:
     return wealth + 3.0 * selected
 
 
-def _collective_utility_m(*, wealth: FloatND, selected: ScalarInt) -> FloatND:
+def _collective_utility_m(*, wealth: ContinuousState, selected: ScalarInt) -> FloatND:
     return 2.0 * wealth + 5.0 * selected
 
 
@@ -2179,7 +2183,7 @@ def _solve_labelled_model() -> SolutionResult:
     class Alive:
         alive: ScalarInt
 
-    def utility(*, wealth: FloatND, kind: ScalarInt) -> FloatND:
+    def utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
         return wealth + 10 * kind
 
     model = Model(

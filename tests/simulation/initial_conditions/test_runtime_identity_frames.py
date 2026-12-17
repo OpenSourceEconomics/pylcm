@@ -17,7 +17,14 @@ from lcm.exceptions import (
     UnsupportedOperationError,
 )
 from lcm.shocks import BaseInnovations, MonteCarlo, Normal, PhysicalValues, ShockGroup
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -125,16 +132,22 @@ def _location(*, age: FloatND, period: ScalarInt, shift: FloatND) -> FloatND:
     return age + period + shift
 
 
-def _utility(*, consumption: FloatND) -> FloatND:
+def _utility(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
-def _affordable(*, wealth: FloatND, consumption: FloatND, eps: FloatND) -> BoolND:
+def _affordable(
+    *, wealth: ContinuousState, consumption: ContinuousAction, eps: FloatND
+) -> BoolND:
     return consumption <= wealth + eps
 
 
 def _affordable_with_other(
-    *, wealth: FloatND, consumption: FloatND, eps: FloatND, other: FloatND
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    eps: FloatND,
+    other: FloatND,
 ) -> BoolND:
     return consumption <= wealth + eps + other
 

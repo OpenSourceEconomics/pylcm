@@ -49,7 +49,6 @@ from lcm.typing import (
     DiscreteAction,
     FloatND,
     FunctionName,
-    IntND,
     ScalarInt,
 )
 from tests.conftest import assert_agrees_to_ulp
@@ -502,22 +501,28 @@ def test_condition_on_large_integer_values_admits_no_neighbour(
 
 
 def _array_annotated_utility(
-    *, consumption: FloatND, hours: FloatND, labor: IntND, disutility: FloatND
+    *,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    labor: DiscreteAction,
+    disutility: FloatND,
 ) -> FloatND:
     return jnp.log(consumption) - disutility * (hours / 40.0) - 0.1 * labor
 
 
-def _array_annotated_pin(*, labor: IntND, hours: FloatND) -> BoolND:
+def _array_annotated_pin(*, labor: DiscreteAction, hours: ContinuousAction) -> BoolND:
     return (labor == Labor.yes) | (hours == 0.0)
 
 
 def _array_annotated_next_wealth(
-    *, wealth: FloatND, consumption: FloatND, hours: FloatND
+    *, wealth: ContinuousState, consumption: ContinuousAction, hours: ContinuousAction
 ) -> FloatND:
     return 1.03 * (wealth - consumption) + 0.1 * hours
 
 
-def _array_annotated_borrowing(*, consumption: FloatND, wealth: FloatND) -> BoolND:
+def _array_annotated_borrowing(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -660,11 +665,13 @@ def test_saved_solution_is_accepted_only_by_the_same_declaration(
             )
 
 
-def _annotated_utility(*, labor: IntND, hours: FloatND) -> FloatND:
+def _annotated_utility(*, labor: DiscreteAction, hours: ContinuousAction) -> FloatND:
     return 100.0 * (1 - labor) + hours
 
 
-def _scaled_utility(*, labor: IntND, hours: FloatND, scale: float) -> FloatND:
+def _scaled_utility(
+    *, labor: DiscreteAction, hours: ContinuousAction, scale: float
+) -> FloatND:
     return scale * (1 - labor) + hours
 
 
@@ -690,7 +697,9 @@ class _UtilityAt:
         return _annotated_utility
 
 
-def _array_annotated_hours_pin(*, labor: IntND, hours: FloatND) -> BoolND:
+def _array_annotated_hours_pin(
+    *, labor: DiscreteAction, hours: ContinuousAction
+) -> BoolND:
     return (labor == Labor.yes) | (hours == 0.0)
 
 
@@ -815,10 +824,26 @@ def _age_specialized_outputs(
 def test_age_specialized_reader_solves_looks_up_and_simulates_like_the_pin(
     *, model_level: bool, reader: _Reader, coordinate: _Coordinate
 ) -> None:
-    """When the only reader of the actions is built per age or period, whether it
-    annotates them as plain arrays, is a partial or is unannotated, the declaration
-    matches the hand-written constraint in the value function, `lookup_policy` and
-    the simulated panel."""
+    """When the only reader of the actions is built per age or period, annotated
+    with the role aliases or a partial of such a function, the declaration matches
+    the hand-written constraint in the value function, `lookup_policy` and the
+    simulated panel. An unannotated reader is refused when the model is built."""
+    if reader == "unannotated":
+        with pytest.raises(
+            ModelInitializationError,
+            match=(
+                r"(?s)function 'utility', argument 'labor': no annotation, "
+                r"expected DiscreteAction.*argument 'hours': no annotation, "
+                r"expected ContinuousAction"
+            ),
+        ):
+            _age_specialized_model(
+                conditional=True,
+                model_level=model_level,
+                reader=reader,
+                coordinate=coordinate,
+            )
+        return
     values, actions, panel = _age_specialized_outputs(
         conditional=True, model_level=model_level, reader=reader, coordinate=coordinate
     )
@@ -851,7 +876,7 @@ class _VisitRegimeId:
 
 
 def _period_utility(period: int) -> Callable[..., FloatND]:
-    def utility(*, labor: IntND, hours: FloatND) -> FloatND:
+    def utility(*, labor: DiscreteAction, hours: ContinuousAction) -> FloatND:
         return (100.0 + period) * (1 - labor) + hours
 
     return utility

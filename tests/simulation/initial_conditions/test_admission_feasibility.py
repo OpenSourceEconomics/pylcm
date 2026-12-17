@@ -28,7 +28,15 @@ from lcm.exceptions import ExecutionPlanningError, InvalidInitialConditionsError
 from lcm.params import MappingLeaf, as_leaf
 from lcm.persistence import load_solution
 from lcm.solver_api import SolutionResult
-from lcm.typing import BoolND, FloatND, ScalarInt, UserInitialConditions, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserInitialConditions,
+    UserParams,
+)
 
 
 @categorical(ordered=False)
@@ -37,26 +45,28 @@ class _RegimeId:
     done: ScalarInt
 
 
-def _utility(*, wealth: FloatND, saving: FloatND) -> FloatND:
+def _utility(*, wealth: ContinuousState, saving: ContinuousAction) -> FloatND:
     return wealth + saving
 
 
-def _terminal_utility(*, wealth: FloatND) -> FloatND:
+def _terminal_utility(*, wealth: ContinuousState) -> FloatND:
     return wealth * 0.0
 
 
-def _costly_constraint(*, wealth: FloatND, saving: FloatND, cutoff: FloatND) -> BoolND:
+def _costly_constraint(
+    *, wealth: ContinuousState, saving: ContinuousAction, cutoff: FloatND
+) -> BoolND:
     """Sorting requires real workspace while its reduced predicate is scalar."""
     sample = jnp.sin(jnp.arange(4096, dtype=wealth.dtype) + wealth + saving)
     return jnp.sort(sample)[2048] > cutoff
 
 
-def _costly_action_constraint(*, saving: FloatND, cutoff: FloatND) -> BoolND:
+def _costly_action_constraint(*, saving: ContinuousAction, cutoff: FloatND) -> BoolND:
     sample = jnp.sin(jnp.arange(4096, dtype=saving.dtype) + saving)
     return jnp.sort(sample)[2048] > cutoff
 
 
-def _reject_every_action(*, wealth: FloatND) -> BoolND:
+def _reject_every_action(*, wealth: ContinuousState) -> BoolND:
     return wealth < 0
 
 
@@ -65,7 +75,7 @@ def _parameter_constraint(*, cutoff: FloatND) -> BoolND:
 
 
 def _mapping_constraint(
-    *, wealth: FloatND, saving: FloatND, cutoff: MappingLeaf
+    *, wealth: ContinuousState, saving: ContinuousAction, cutoff: MappingLeaf
 ) -> BoolND:
     limits = cast("FloatND", cutoff.data["limits"])
     return wealth + saving > limits.sum()

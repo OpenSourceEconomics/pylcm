@@ -167,7 +167,7 @@ def utility_with_work(
     return jnp.log(consumption) - jnp.where(labor_supply == LaborChoice.work, 0.3, 0.0)
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

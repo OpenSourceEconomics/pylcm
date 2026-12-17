@@ -425,12 +425,14 @@ def _build_partial_coverage_model(
 
     def _utility(
         *,
-        consumption: float,
+        consumption: ContinuousAction,
         health: DiscreteState,
     ) -> FloatND:
         return jnp.log(consumption)
 
-    def _next_wealth(*, consumption: float, wealth: float) -> float:
+    def _next_wealth(
+        *, consumption: ContinuousAction, wealth: ContinuousState
+    ) -> ContinuousState:
         return wealth - consumption
 
     work = UserRegime(

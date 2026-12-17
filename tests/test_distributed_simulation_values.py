@@ -34,7 +34,13 @@ from lcm import (
 from lcm.regime import Regime
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
-from lcm.typing import ContinuousState, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.conftest import (
     PrepareMaterializedKwargs,
 )
@@ -241,12 +247,14 @@ class _FourTypes:
 
 
 def _utility(
-    *, wealth: ContinuousState, consumption: ScalarFloat, preference: ScalarInt
+    *, wealth: ContinuousState, consumption: ContinuousAction, preference: DiscreteState
 ) -> ScalarFloat:
     return jnp.log(consumption) + (preference + 1) * wealth * 0.001
 
 
-def _next_wealth(*, wealth: ContinuousState, consumption: ScalarFloat) -> ScalarFloat:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ScalarFloat:
     return wealth - consumption
 
 

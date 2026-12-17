@@ -38,7 +38,14 @@ from lcm.ages import AgeGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction, AgeSpecializedGrid
-from lcm.typing import Float1D, RegimeName, ScalarInt, UserFunction
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    Float1D,
+    RegimeName,
+    ScalarInt,
+    UserFunction,
+)
 from tests.conftest import bind_laws
 
 
@@ -51,7 +58,9 @@ def _utility(*, consumption: float, extra: float) -> float:
     return consumption + extra
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 

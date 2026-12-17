@@ -65,7 +65,16 @@ from lcm.model import Model
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
-from lcm.typing import RegimeName, ScalarFloat, ScalarInt, StateName
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    RegimeName,
+    ScalarFloat,
+    ScalarInt,
+    StateName,
+)
 from tests import conftest as test_config
 from tests.conftest import AttachResolvedOutputLayoutKwargs
 from tests.simulation._profile_comparison import (
@@ -147,25 +156,31 @@ def test_importing_this_module_after_jax_init_leaves_the_platform_unpinned() -> 
 
 
 def _log_consumption_utility(
-    *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    type1: DiscreteState,
+    type2: DiscreteState,
 ) -> ScalarFloat:
     return (jnp.log(consumption) + wealth * 0.001) * type1 * type2
 
 
-def _spend_consumption(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+def _spend_consumption(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ScalarFloat:
     return wealth - consumption
 
 
-def _flip_type2(*, type2: ScalarInt) -> ScalarInt:
+def _flip_type2(*, type2: DiscreteState) -> ScalarInt:
     return 1 - type2
 
 
-def _half_wealth_utility(*, wealth: ScalarFloat) -> ScalarFloat:
+def _half_wealth_utility(*, wealth: ContinuousState) -> ScalarFloat:
     return wealth * 0.5
 
 
 def _half_wealth_by_types_utility(
-    *, wealth: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *, wealth: ContinuousState, type1: DiscreteState, type2: DiscreteState
 ) -> ScalarFloat:
     return (wealth * 0.5) * type1 * type2
 
@@ -225,7 +240,7 @@ def _make_correct_distributed_model(
     )
 
     def retirement_utility_without_type2(
-        *, wealth: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, type1: DiscreteState
     ) -> ScalarFloat:
         return (wealth * 0.5) * type1
 
@@ -283,7 +298,11 @@ def _make_correct_distributed_model(
 
 
 def _calculate_exact_layout_utility(
-    *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    type1: DiscreteState,
+    type2: DiscreteState,
 ) -> ScalarFloat:
     """Keep layout witnesses independent of floating-point contraction choices."""
     return (wealth + consumption) * type1 * type2
@@ -505,19 +524,19 @@ def _make_one_axis_collective_model(
         highest: ScalarInt
 
     def utility_f(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return jnp.log(consumption) + 0.01 * wealth + 0.1 * type1
 
     def utility_m(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return 1.1 * jnp.log(consumption) + 0.02 * wealth + 0.2 * type1
 
-    def terminal_f(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def terminal_f(*, wealth: ContinuousState, type1: DiscreteState) -> ScalarFloat:
         return 0.5 * wealth + 0.1 * type1
 
-    def terminal_m(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def terminal_m(*, wealth: ContinuousState, type1: DiscreteState) -> ScalarFloat:
         return 0.4 * wealth + 0.2 * type1
 
     return Model(
@@ -1076,11 +1095,13 @@ def _make_two_source_distributed_model() -> Model:
         highest: ScalarInt
 
     def working_utility(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return (jnp.log(consumption) + wealth * 0.001) * type1
 
-    def next_wealth(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+    def next_wealth(
+        *, wealth: ContinuousState, consumption: ContinuousAction
+    ) -> ScalarFloat:
         return wealth - consumption
 
     def to_retirement(age: ScalarInt) -> ScalarInt:
@@ -1089,7 +1110,9 @@ def _make_two_source_distributed_model() -> Model:
     def to_retirement_b(age: ScalarInt) -> ScalarInt:
         return jnp.where(age >= 4, RegimeId.retirement, RegimeId.working_life_b)
 
-    def retirement_utility(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def retirement_utility(
+        *, wealth: ContinuousState, type1: DiscreteState
+    ) -> ScalarFloat:
         return (wealth * 0.5) * type1
 
     working = UserRegime(
@@ -1654,10 +1677,10 @@ def test_execution_config_cannot_shard_an_action() -> None:
         alive: ScalarInt
         dead: ScalarInt
 
-    def utility(*, wealth: ScalarFloat, choice: ScalarInt) -> ScalarFloat:
+    def utility(*, wealth: ContinuousState, choice: DiscreteAction) -> ScalarFloat:
         return wealth + choice
 
-    def next_wealth(*, wealth: ScalarFloat, choice: ScalarInt) -> ScalarFloat:
+    def next_wealth(*, wealth: ContinuousState, choice: DiscreteAction) -> ScalarFloat:
         return wealth - choice
 
     def dead_utility() -> ScalarFloat:
@@ -1744,11 +1767,13 @@ def _make_two_source_partially_distributed_model() -> Model:
         highest: ScalarInt
 
     def working_utility(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return (jnp.log(consumption) + wealth * 0.001) * type1
 
-    def next_wealth(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+    def next_wealth(
+        *, wealth: ContinuousState, consumption: ContinuousAction
+    ) -> ScalarFloat:
         return wealth - consumption
 
     def to_retirement(age: ScalarInt) -> ScalarInt:
@@ -1757,7 +1782,7 @@ def _make_two_source_partially_distributed_model() -> Model:
     def to_retirement_b(age: ScalarInt) -> ScalarInt:
         return jnp.where(age >= 4, RegimeId.retirement, RegimeId.working_life_b)
 
-    def retirement_utility(*, wealth: ScalarFloat) -> ScalarFloat:
+    def retirement_utility(*, wealth: ContinuousState) -> ScalarFloat:
         return wealth * 0.5
 
     working = UserRegime(
@@ -2124,11 +2149,11 @@ class _FourCodes:
     highest: ScalarInt
 
 
-def _code_flow(*, z: ScalarInt) -> ScalarFloat:
+def _code_flow(*, z: DiscreteState) -> ScalarFloat:
     return jnp.asarray(z, dtype=float)
 
 
-def _flip_code(*, z: ScalarInt) -> ScalarInt:
+def _flip_code(*, z: DiscreteState) -> ScalarInt:
     return 3 - z
 
 
@@ -2151,7 +2176,9 @@ def _code_model(*, flipped: bool, budget: int | None = None) -> Model:
     )
 
 
-def _code_and_wealth_utility(*, z: ScalarInt, wealth: ScalarFloat) -> ScalarFloat:
+def _code_and_wealth_utility(
+    *, z: DiscreteState, wealth: ContinuousState
+) -> ScalarFloat:
     return z + wealth
 
 

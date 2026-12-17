@@ -400,12 +400,12 @@ def _project_career(wage: ContinuousState) -> FloatND:
     return 2.0 * wage
 
 
-def _impute_career() -> FloatND:
+def _impute_career() -> ContinuousState:
     """Career while `fallback` is solved: a constant, never a grid axis."""
     return jnp.asarray(0.0)
 
 
-def _next_career(career: FloatND) -> FloatND:
+def _next_career(career: ContinuousState) -> FloatND:
     """Career law once simulation runs: one more year per period."""
     return career + 1.0
 
@@ -416,7 +416,7 @@ def _utility_src(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
 
 
 def _utility_fallback(
-    *, wage: ContinuousState, work: DiscreteAction, career: FloatND
+    *, wage: ContinuousState, work: DiscreteAction, career: ContinuousState
 ) -> FloatND:
     """Payoff in the fallback regime, reading its carried career."""
     return wage * work + 0.0 * career

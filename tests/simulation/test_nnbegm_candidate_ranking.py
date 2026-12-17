@@ -42,7 +42,7 @@ def _state_dependent_affine_outer_target(
     *,
     illiquid: ContinuousState,
     illiquid_investment: ContinuousAction,
-) -> ContinuousState:
+) -> ContinuousAction:
     """Map the outer action affinely with a slope that varies by state."""
     return illiquid + (1.0 + 0.1 * illiquid) * illiquid_investment
 

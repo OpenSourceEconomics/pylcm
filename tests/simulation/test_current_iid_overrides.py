@@ -38,7 +38,13 @@ from lcm.shocks import (
     ShockGroup,
     Uniform,
 )
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.test_shock_overrides import _keys, _plan
 
 
@@ -55,7 +61,7 @@ class _Actions:
     on: ScalarInt
 
 
-def _utility(*, eps: FloatND, action: IntND) -> FloatND:
+def _utility(*, eps: FloatND, action: DiscreteAction) -> FloatND:
     return eps * (2 * action - 1)
 
 
@@ -602,7 +608,7 @@ class _OfferRegime:
     done: ScalarInt
 
 
-def _offer_utility(*, eps: IntND, action: IntND) -> FloatND:
+def _offer_utility(*, eps: IntND, action: DiscreteAction) -> FloatND:
     return jnp.where(action == eps, 2.0, -1.0)
 
 

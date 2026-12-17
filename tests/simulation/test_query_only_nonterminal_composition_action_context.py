@@ -20,7 +20,11 @@ from lcm import (
     categorical,
 )
 from lcm.composition_actions import PCOnActions
-from lcm.typing import FloatND, IntND, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -37,7 +41,7 @@ def _source_flow() -> float:
     return 1.0
 
 
-def _incoming_flow(*, work: IntND) -> FloatND:
+def _incoming_flow(*, work: DiscreteAction) -> FloatND:
     return 3.0 - work
 
 

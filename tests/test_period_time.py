@@ -341,7 +341,7 @@ def _use_payment(*, payment: FloatND) -> FloatND:
     return payment
 
 
-def _next_unused(*, unused: FloatND) -> FloatND:
+def _next_unused(*, unused: ContinuousState) -> FloatND:
     return unused
 
 
@@ -446,7 +446,7 @@ def _grid_for_period(period: int) -> lcm.LinSpacedGrid:
     return lcm.LinSpacedGrid(start=period, stop=period + 2, n_points=3)
 
 
-def _wealth_utility(*, wealth: FloatND) -> FloatND:
+def _wealth_utility(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -1092,7 +1092,7 @@ _SKIP_ULP = 8
 
 
 @lcm.time_varying_params("wage")
-def _earnings(*, labor: DiscreteAction, wage: FloatND) -> FloatND:
+def _earnings(*, labor: DiscreteAction, wage: ContinuousState) -> FloatND:
     return labor * wage
 
 
@@ -2353,26 +2353,28 @@ def _match_quality(*, wealth: ContinuousState, love: FloatND) -> FloatND:
     return love - 0.05 * wealth
 
 
-def _shared_consumption(*, wealth: ContinuousState, share: ContinuousAction) -> FloatND:
+def _shared_consumption(
+    *, wealth: ContinuousState, share: ContinuousAction
+) -> ContinuousAction:
     return share * wealth
 
 
-def _half_of_consumption_utility(*, consumption: FloatND) -> FloatND:
+def _half_of_consumption_utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(0.5 * consumption)
 
 
-def _single_consumption_utility(*, consumption: FloatND) -> FloatND:
+def _single_consumption_utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
 def _next_couple_wealth(
-    *, wealth: ContinuousState, consumption: FloatND
+    *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> ContinuousState:
     return jnp.minimum(1.05 * (wealth - consumption) + 1.0, 12.0)
 
 
 def _next_single_wealth(
-    *, wealth: ContinuousState, consumption: FloatND
+    *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> ContinuousState:
     return jnp.minimum(1.05 * (wealth - consumption) + 0.5, 6.0)
 
@@ -3777,7 +3779,7 @@ def _couple_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _paid(*, share: FloatND) -> FloatND:
+def _paid(*, share: ContinuousAction) -> FloatND:
     return 4.0 * share
 
 

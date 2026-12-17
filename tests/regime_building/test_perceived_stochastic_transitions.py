@@ -36,7 +36,9 @@ from lcm.exceptions import InvalidStateTransitionProbabilitiesError
 from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEntry
 from lcm.typing import (
     ActionName,
+    ContinuousState,
     DiscreteAction,
+    DiscreteState,
     FloatND,
     FunctionName,
     Period,
@@ -69,7 +71,7 @@ class RegimeId:
     last: ScalarInt
 
 
-def utility(*, good: DiscreteAction, move: DiscreteAction) -> FloatND:
+def utility(*, good: DiscreteState, move: DiscreteAction) -> FloatND:
     # Flow utility is FLAT in the action (`move` enters with a zero weight, only so that
     # every action is "used"), so the argmax is decided purely by the law that weights
     # next period's V. That is what makes the belief/truth wedge observable in `move`.
@@ -221,7 +223,7 @@ def test_markov_and_process_states_coexist() -> None:
     """
 
     def utility_with_shock(
-        *, good: DiscreteAction, move: DiscreteAction, shock: FloatND
+        *, good: DiscreteState, move: DiscreteAction, shock: ContinuousState
     ) -> FloatND:
         return 1.0 * good + 0.0 * move + 0.0 * shock
 

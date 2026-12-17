@@ -53,6 +53,8 @@ from lcm.exceptions import ExecutionPlanningError
 from lcm.persistence import load_solution
 from lcm.solver_api import SolutionResult
 from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
     FloatND,
     Intermediate,
     PolicyActionGrids,
@@ -116,12 +118,12 @@ def _isolated_grid_profile_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _utility(*, income: FloatND, saving: FloatND) -> FloatND:
+def _utility(*, income: ContinuousState, saving: ContinuousAction) -> FloatND:
     return income + saving
 
 
 def _utility_with_companion(
-    *, income: FloatND, saving: FloatND, companion: FloatND
+    *, income: ContinuousState, saving: ContinuousAction, companion: ContinuousState
 ) -> FloatND:
     return income + saving + 0 * companion
 

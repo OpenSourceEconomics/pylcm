@@ -106,7 +106,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_reading_xi(*, consumption: ContinuousAction, xi: FloatND) -> FloatND:
+def _utility_reading_xi(
+    *, consumption: ContinuousAction, xi: ContinuousState
+) -> FloatND:
     return jnp.log(consumption) + 0.1 * xi
 
 
@@ -115,12 +117,12 @@ def _utility_reading_cost(*, consumption: ContinuousAction, cost: FloatND) -> Fl
 
 
 def _utility_reading_next_xi(
-    *, consumption: ContinuousAction, next_xi: FloatND
+    *, consumption: ContinuousAction, next_xi: ContinuousState
 ) -> FloatND:
     return jnp.log(consumption) - next_xi
 
 
-def _cost_is_affordable(*, wealth: ContinuousState, next_xi: FloatND) -> BoolND:
+def _cost_is_affordable(*, wealth: ContinuousState, next_xi: ContinuousState) -> BoolND:
     return wealth >= 0.4 * jnp.exp(0.5 * next_xi)
 
 

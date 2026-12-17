@@ -439,9 +439,9 @@ def test_a_body_with_no_per_agent_argument_is_called_once() -> None:
 def _toy_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return a toy action value and its feasibility at one state cell."""
     value = (
@@ -490,9 +490,9 @@ def _reducers() -> tuple[ArgmaxQOverAFunction, _StreamedArgmaxQOverA]:
 def _work_bonus_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy action value plus a bonus `sin(work)` that reads only `work`."""
     value, feasible = _toy_Q_and_F(
@@ -507,9 +507,9 @@ def _work_bonus_Q_and_F(
 def _tied_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return a value every consumption level ties on, feasible from 0.4 up to wealth.
 
@@ -524,9 +524,9 @@ def _tied_Q_and_F(
 def _nan_where_feasible_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy value with NaN at the feasible action `work = 1, c = 1.3`."""
     value, feasible = _toy_Q_and_F(
@@ -542,9 +542,9 @@ def _nan_where_feasible_Q_and_F(
 def _nan_where_infeasible_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy value with NaN at every action above wealth, all infeasible."""
     value, feasible = _toy_Q_and_F(
@@ -681,9 +681,9 @@ def test_full_width_decision_publishes_the_identity_each_rule_names(
 def _vector_valued_Q_and_F(
     *,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    consumption: FloatND,
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy action value three times over, one vector per action."""
     value, feasible = _toy_Q_and_F(

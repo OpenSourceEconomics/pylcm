@@ -65,18 +65,18 @@ def _identity_wage(wage: ContinuousState) -> ContinuousState:
     return wage
 
 
-def _impute_career() -> FloatND:
+def _impute_career() -> ContinuousState:
     """Solve-phase career: a constant imputation (never a solve grid axis)."""
     return jnp.asarray(0.0)
 
 
-def _next_career(career: FloatND) -> FloatND:
+def _next_career(career: ContinuousState) -> FloatND:
     """Simulate-phase carried law: accumulates +1 each period, uncapped."""
     return career + 1.0
 
 
 def _u_src_repeat(
-    *, wage: ContinuousState, work: DiscreteAction, career: FloatND
+    *, wage: ContinuousState, work: DiscreteAction, career: ContinuousState
 ) -> FloatND:
     # `career` enters with a ZERO coefficient: the DAG reads it (so it is a used
     # state) but the value function is numerically identical to the carried-free

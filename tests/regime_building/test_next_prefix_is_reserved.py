@@ -31,7 +31,14 @@ from lcm import (
 from lcm.exceptions import InvalidNameError
 from lcm.phased import Phased
 from lcm.regime import FunctionEntry, StateEntry, StateTransitionEntry
-from lcm.typing import FunctionName, ScalarFloat, ScalarInt, StateName, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    FunctionName,
+    ScalarFloat,
+    ScalarInt,
+    StateName,
+    UserFunction,
+)
 
 _WEALTH = LinSpacedGrid(start=0.0, stop=4.0, n_points=5)
 _SHOCK = NormalIIDProcess(n_points=3, gauss_hermite=False, mu=1.0, sigma=0.5, n_std=2.0)
@@ -43,11 +50,13 @@ class RegimeId:
     target: ScalarInt
 
 
-def _keep_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _keep_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _wealth_and_shock(*, wealth: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _wealth_and_shock(
+    *, wealth: ContinuousState, shock: ContinuousState
+) -> ScalarFloat:
     return wealth + shock
 
 
@@ -84,7 +93,7 @@ def _build(
 
 
 def _utility_of_a_moved_state(
-    *, wealth: ScalarFloat, next_wealth: ScalarFloat
+    *, wealth: ContinuousState, next_wealth: ScalarFloat
 ) -> ScalarFloat:
     return wealth + next_wealth
 
@@ -105,7 +114,7 @@ def _constraint_of_a_next_name(next_shock: ScalarFloat) -> ScalarFloat:
     return next_shock > 0
 
 
-def _plain_utility(wealth: ScalarFloat) -> ScalarFloat:
+def _plain_utility(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
@@ -190,17 +199,17 @@ def test_a_koopmans_aggregator_may_not_read_a_next_name(
         _build(functions={"utility": _plain_utility}, koopmans_aggregator=aggregator)
 
 
-def _next_aime(wealth: ScalarFloat) -> ScalarFloat:
+def _next_aime(wealth: ContinuousState) -> ScalarFloat:
     return 0.1 * wealth
 
 
 def _next_wealth_reading_a_sibling(
-    *, wealth: ScalarFloat, next_aime: ScalarFloat
+    *, wealth: ContinuousState, next_aime: ScalarFloat
 ) -> ScalarFloat:
     return 0.5 * wealth + next_aime
 
 
-def _wealth_and_aime(*, wealth: ScalarFloat, aime: ScalarFloat) -> ScalarFloat:
+def _wealth_and_aime(*, wealth: ContinuousState, aime: ContinuousState) -> ScalarFloat:
     return wealth + aime
 
 
@@ -249,7 +258,7 @@ def _law_reading_a_shared_helper(shared: ScalarFloat) -> ScalarFloat:
 
 
 def _utility_of_a_shared_helper(
-    *, shared: ScalarFloat, wealth: ScalarFloat
+    *, shared: ScalarFloat, wealth: ContinuousState
 ) -> ScalarFloat:
     return shared + wealth
 
@@ -292,7 +301,7 @@ def test_a_next_name_is_found_however_deep_the_helper_chain() -> None:
         )
 
 
-def _plain_helper(wealth: ScalarFloat) -> ScalarFloat:
+def _plain_helper(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 

@@ -30,7 +30,15 @@ from lcm.exceptions import (
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import ModelEdges
-from lcm.typing import BoolND, DataclassInstance, FloatND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DataclassInstance,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.hash_seed import run_with_hash_seed
 from tests.test_models import n_nbegm_toy
 
@@ -42,23 +50,23 @@ class _GraphRegimeId:
     realized: ScalarInt
 
 
-def _invest(investment: float) -> float:
+def _invest(investment: ContinuousAction) -> FloatND:
     return investment
 
 
-def _keep_wealth(wealth: float) -> float:
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 
-def _zero_wealth_utility(wealth: float) -> float:
+def _zero_wealth_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 
-def _wealth_utility(wealth: float) -> float:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _negative_wealth_utility(wealth: float) -> float:
+def _negative_wealth_utility(wealth: ContinuousState) -> FloatND:
     return -wealth
 
 
@@ -532,7 +540,9 @@ def test_declared_edge_mapping_is_read_only() -> None:
         cast("dict[str, dict[str, int]]", model.edges)["work"]["realized"] = 0
 
 
-def _pension_wealth_utility(*, wealth: float, pension: float) -> float:
+def _pension_wealth_utility(
+    *, wealth: ContinuousState, pension: ContinuousState
+) -> FloatND:
     return wealth + pension
 
 

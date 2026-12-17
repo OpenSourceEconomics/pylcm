@@ -10,7 +10,10 @@ from typing import Literal, cast
 from beartype import beartype, BeartypeConf, BeartypeStrategy
 import pytest
 from lcm.declarations import FunctionDeclaration
-from lcm.typing import UserFunction
+from lcm.typing import (
+    DiscreteState,
+    UserFunction,
+)
 from _lcm_regime_finder import find_regimes, verify_production_result
 from _lcm_regime_finder.callable_identity import (
     _beartype_interface,
@@ -23,7 +26,7 @@ from _lcm_regime_finder.semantic_check import SourceProof
 from tests.regime_finder.test_metadata_independent import captured_snapshot
 
 
-def typed_history(history: int) -> int:
+def typed_history(history: DiscreteState) -> int:
     raise AssertionError("Export must never evaluate an economic callback")
 
 
@@ -68,7 +71,7 @@ def test_native_model_export_keeps_beartyped_utility_and_default_aggregator() ->
     def terminal() -> float:
         return 0.0
 
-    def next_history(history: int) -> int:
+    def next_history(history: DiscreteState) -> DiscreteState:
         return history
 
     model = Model(

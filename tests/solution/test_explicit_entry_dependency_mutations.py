@@ -22,7 +22,14 @@ from lcm import (
     StochasticTransition,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -74,15 +81,15 @@ def _good_probs(next_shock: ScalarFloat) -> FloatND:
     )
 
 
-def _two_process_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+def _two_process_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
     return shock + 10.0 * other
 
 
-def _good_utility(*, good: DiscreteState, shock: ScalarFloat) -> FloatND:
+def _good_utility(*, good: DiscreteState, shock: ContinuousState) -> FloatND:
     return good + 0.0 * shock
 
 
-def _wealth_utility(*, wealth: ScalarFloat, shock: ScalarFloat) -> FloatND:
+def _wealth_utility(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
     return wealth + 0.0 * shock
 
 

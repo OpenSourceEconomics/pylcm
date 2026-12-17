@@ -243,7 +243,9 @@ def _savings_from_resources(
     return resources - consumption
 
 
-def _skill_alive_utility(*, consumption: FloatND, skill: ContinuousState) -> FloatND:
+def _skill_alive_utility(
+    *, consumption: ContinuousAction, skill: ContinuousState
+) -> FloatND:
     # `skill` rides along as a passive state; the flow utility keeps it in the
     # DAG (0.0 * skill) without changing the consumption optimum.
     return jnp.log(consumption) + 0.0 * skill

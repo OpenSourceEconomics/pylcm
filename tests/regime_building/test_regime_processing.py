@@ -508,7 +508,7 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
     def next_wealth(wealth: float) -> float:
         return wealth
 
-    def next_health_working(health: float) -> float:
+    def next_health_working(health: ContinuousState) -> ContinuousState:
         return health
 
     def next_regime(_age: float) -> ScalarInt:

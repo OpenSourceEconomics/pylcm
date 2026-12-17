@@ -31,6 +31,7 @@ from lcm import (
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     ContinuousState,
+    DiscreteState,
     FloatND,
     FunctionName,
     ScalarFloat,
@@ -73,7 +74,9 @@ def _income_from_helper(scaled_draw: ScalarFloat) -> ScalarFloat:
     return scaled_draw
 
 
-def _income_plus_shock(*, income: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _income_plus_shock(
+    *, income: ContinuousState, shock: ContinuousState
+) -> ScalarFloat:
     return income + shock
 
 
@@ -128,13 +131,13 @@ def _wealth_from_fixed_draw(next_shock: ContinuousState) -> ScalarFloat:
     return 2.0 * next_shock
 
 
-def _utility_reading_the_noise(noise: ScalarFloat) -> ScalarFloat:
+def _utility_reading_the_noise(noise: ContinuousState) -> ScalarFloat:
     """Keeps the carried process alive without changing any value."""
     return 0.0 * noise
 
 
 def _wealth_and_shock(
-    *, wealth: ScalarFloat, shock: ScalarFloat, noise: ScalarFloat
+    *, wealth: ContinuousState, shock: ContinuousState, noise: ContinuousState
 ) -> ScalarFloat:
     return wealth + shock + 0.0 * noise
 
@@ -199,7 +202,7 @@ def _income_between_two_nodes(next_shock: ContinuousState) -> ScalarFloat:
     return next_shock + 0.5
 
 
-def _income_only(*, income: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _income_only(*, income: ContinuousState, shock: ContinuousState) -> ScalarFloat:
     return income + 0.0 * shock
 
 
@@ -265,7 +268,7 @@ def _health_probs_from_a_draw(next_shock: ContinuousState) -> FloatND:
     return jnp.stack([1.0 - next_shock / 4.0, next_shock / 4.0])
 
 
-def _health_and_shock(*, health: ScalarInt, shock: ScalarFloat) -> ScalarFloat:
+def _health_and_shock(*, health: DiscreteState, shock: ContinuousState) -> ScalarFloat:
     return health + shock
 
 

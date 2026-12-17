@@ -24,7 +24,7 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ScalarFloat, ScalarInt, UserParams
+from lcm.typing import ContinuousState, ScalarFloat, ScalarInt, UserParams
 from tests.conftest import bind_laws
 
 type SourceText = str
@@ -369,6 +369,18 @@ def test_fixed_zero_probability_removes_target_problem(
 
         return jnp.asarray(1.0)
 
+    def zero_utility() -> float:
+        return 0.0
+
+    def one_utility() -> float:
+        return 1.0
+
+    def next_wealth(unused_entry_param: float) -> float:
+        return unused_entry_param
+
+    def wealth_utility(wealth: ContinuousState) -> ContinuousState:
+        return wealth
+
     model = Model(
         edges={
             "source": Transition(
@@ -381,15 +393,13 @@ def test_fixed_zero_probability_removes_target_problem(
         },
         regimes={
             "source": Regime(
-                functions={"utility": lambda: 0.0},
-                state_transitions={
-                    "wealth": {"high": lambda unused_entry_param: unused_entry_param}
-                },
+                functions={"utility": zero_utility},
+                state_transitions={"wealth": {"high": next_wealth}},
             ),
-            "low": Regime(functions={"utility": lambda: 1.0}),
+            "low": Regime(functions={"utility": one_utility}),
             "high": Regime(
                 states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-                functions={"utility": lambda wealth: wealth},
+                functions={"utility": wealth_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

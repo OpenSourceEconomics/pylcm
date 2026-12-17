@@ -48,7 +48,16 @@ from lcm import (
     categorical,
 )
 from lcm._solver_api.shared_cache import SharedCache
-from lcm.typing import DiscreteState, FloatND, ScalarInt, UserFunction, ValueND
+from lcm.exceptions import ModelInitializationError
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+    ValueND,
+)
 
 
 @categorical(ordered=False)
@@ -69,7 +78,11 @@ def _shared_payoff(*, z: ValueND, k_code: DiscreteState) -> FloatND:
     return -((z - 10.0) ** 2) + 0.0 * k_code
 
 
-def _distinct_payoff(*, z: ValueND, k_code: DiscreteState) -> FloatND:
+def _process_payoff(*, z: ContinuousState, k_code: DiscreteState) -> FloatND:
+    return -((z - 10.0) ** 2) + 0.0 * k_code
+
+
+def _distinct_payoff(*, z: DiscreteAction, k_code: DiscreteState) -> FloatND:
     return -((z - 10.0) ** 2) + 0.0 * k_code
 
 
@@ -92,7 +105,7 @@ def _discrete_code_payoff(z_code: DiscreteState) -> FloatND:
 def _model(*, reader_mode: str, reverse: bool, enable_jit: bool) -> Model:
     readers = {
         "shared": (_shared_payoff, _shared_payoff),
-        "distinct": (_shared_payoff, _distinct_payoff),
+        "distinct": (_process_payoff, _distinct_payoff),
         "plain": (_plain_payoff, _plain_payoff),
         "local_codes": (_process_code_payoff, _discrete_code_payoff),
     }
@@ -137,6 +150,20 @@ def _model(*, reader_mode: str, reverse: bool, enable_jit: bool) -> Model:
 def test_complete_read_context_survives_callable_reuse(
     *, reader_mode: str, reverse: bool, enable_jit: bool
 ) -> None:
+    if reader_mode != "distinct":
+        # One callable cannot read `z` as a continuous process in `a` and as a
+        # discrete action in `b`: each reader needs its role alias.
+        with pytest.raises(
+            ModelInitializationError,
+            match=(
+                r"(?s)regime 'a', function 'utility', argument 'z': ValueND, "
+                r"expected ContinuousState.*"
+                r"regime 'b', function 'utility', argument 'z': ValueND, "
+                r"expected DiscreteAction"
+            ),
+        ):
+            _model(reader_mode=reader_mode, reverse=reverse, enable_jit=enable_jit)
+        return
     model = _model(reader_mode=reader_mode, reverse=reverse, enable_jit=enable_jit)
     template = str(model.get_params_template())
     assert "k_code" not in template

@@ -44,7 +44,14 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
-from lcm.typing import ContinuousState, DiscreteAction, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -170,7 +177,7 @@ def test_current_iid_execution_requires_declared_group_parameters() -> None:
         model.solve(params={}, log_level="off")
 
 
-def _shock_utility(eps: float) -> float:
+def _shock_utility(eps: ContinuousState) -> FloatND:
     return eps
 
 
@@ -337,7 +344,7 @@ def test_state_law_draw_is_not_an_ordinary_parameter() -> None:
 
 
 def test_transitive_action_dependency_is_refused() -> None:
-    def current_scale(choice: FloatND) -> FloatND:
+    def current_scale(choice: ContinuousAction) -> FloatND:
         return choice + 1.0
 
     def sigma(current_scale: FloatND) -> FloatND:
@@ -449,7 +456,7 @@ def test_physical_name_cannot_shadow_generated_collective_function() -> None:
         )
 
 
-def _shock_regime_transition(eps: FloatND) -> ScalarInt:
+def _shock_regime_transition(eps: ContinuousState) -> ScalarInt:
     return jnp.asarray(0.0 * eps, dtype=jnp.int32)
 
 
@@ -488,7 +495,9 @@ _EPS_MEAN = {"solve": 0.5, "simulate": 3.0}
 _N_AGENTS = 10_000
 
 
-def _luck_utility(*, work: DiscreteAction, luck: IntND, eps: FloatND) -> FloatND:
+def _luck_utility(
+    *, work: DiscreteAction, luck: IntND, eps: ContinuousState
+) -> FloatND:
     return jnp.where(luck == Luck.good, 2.0, -1.0) * work + eps
 
 

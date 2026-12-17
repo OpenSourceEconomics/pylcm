@@ -564,7 +564,7 @@ def _savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
     return resources - consumption
 
 
-def _resources(*, wealth: FloatND) -> FloatND:
+def _resources(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 

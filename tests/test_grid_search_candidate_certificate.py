@@ -1248,7 +1248,11 @@ def _simulate_dedup_model(*, model: Model, params: _ModelParams) -> pd.DataFrame
 
 
 def _solve_acting(
-    *, model: Model, work: float, consumption: float, function_name: FunctionName
+    *,
+    model: Model,
+    work: float,
+    consumption: float,
+    function_name: FunctionName,
 ) -> FloatND:
     """Solve for one named target candidate and return the acting regime's value.
 
@@ -1376,7 +1380,10 @@ def test_every_declared_candidate_can_be_the_only_feasible_one(
 
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_every_declared_candidate_can_win_the_maximization(
-    *, unique_maximizer_model: Model, work: float, consumption: float
+    *,
+    unique_maximizer_model: Model,
+    work: float,
+    consumption: float,
 ) -> None:
     """With everything feasible, the search finds whichever candidate peaks.
 
@@ -1419,7 +1426,11 @@ def test_every_declared_candidate_can_be_the_household_choice(
 
 
 def _simulate_acting(
-    *, model: Model, work: float, consumption: float, function_name: FunctionName
+    *,
+    model: Model,
+    work: float,
+    consumption: float,
+    function_name: FunctionName,
 ) -> dict[str, list[float]]:
     """Simulate one target candidate and return the actions it published at period 0.
 
@@ -1671,6 +1682,10 @@ def _runtime_action_utility(
     return wealth - (jnp.asarray(choice, dtype=float) - target_choice) ** 2
 
 
+def _runtime_action_done_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
 def _build_runtime_action_model(
     *,
     fixed_points: FloatND | None = None,
@@ -1701,7 +1716,7 @@ def _build_runtime_action_model(
                         n_points=len(_WEALTH_VALUES),
                     )
                 },
-                functions={"utility": lambda wealth: wealth},
+                functions={"utility": _runtime_action_done_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -2027,7 +2042,9 @@ def _fold_source_utility(*, work: DiscreteAction, wealth: ContinuousState) -> Fl
     return 0.5 * (1.0 - jnp.asarray(work, dtype=float)) + 0.0 * wealth
 
 
-def _folded_terminal_utility(*, folded_shock: FloatND, work: DiscreteAction) -> FloatND:
+def _folded_terminal_utility(
+    *, folded_shock: ContinuousState, work: DiscreteAction
+) -> FloatND:
     return 1.0 + folded_shock + 0.0 * jnp.asarray(work, dtype=float)
 
 

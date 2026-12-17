@@ -832,7 +832,7 @@ def _case_regime(*, nodes: tuple[float, float], value_side: str) -> UserRegime:
     def constant() -> FloatND:
         return jnp.asarray(7.0, dtype=float)
 
-    def utility(*, income: FloatND, wealth: ContinuousState) -> FloatND:
+    def utility(*, income: DiscreteState, wealth: ContinuousState) -> FloatND:
         return income + 0.0 * wealth
 
     when_func, otherwise_func = (
@@ -887,7 +887,7 @@ def _bonus_regime(kind: str) -> UserRegime:
     def float_bonus() -> FloatND:
         return jnp.asarray(20.0)
 
-    def utility(*, bonus: FloatND) -> FloatND:
+    def utility(*, bonus: DiscreteState) -> FloatND:
         return bonus + 0.0
 
     return UserRegime(
@@ -952,11 +952,11 @@ def test_one_derived_name_with_one_kind_of_values_solves_in_either_order(
     ) == (40.0, 20.0)
 
 
-def _earnings_utility(*, earnings: FloatND) -> FloatND:
+def _earnings_utility(*, earnings: ContinuousState) -> FloatND:
     return earnings
 
 
-def _hours_as_float(*, hours: DiscreteState) -> FloatND:
+def _hours_as_float(*, hours: DiscreteState) -> ContinuousState:
     return jnp.asarray(hours, dtype=float)
 
 
@@ -968,7 +968,7 @@ def _impute_high_code() -> DiscreteState:
     return jnp.int32(1)
 
 
-def _hours_of_code_as_float(*, hours: DiscreteState) -> FloatND:
+def _hours_of_code_as_float(*, hours: DiscreteState) -> ContinuousState:
     return jnp.asarray(jnp.asarray([10.0, 20.0])[hours], dtype=float)
 
 
@@ -1026,7 +1026,7 @@ def _imputation_regime(
 ) -> UserRegime:
     if category_control:
 
-        def impute(*, hours: DiscreteState) -> FloatND:
+        def impute(*, hours: DiscreteState) -> ContinuousState:
             return jnp.asarray(jnp.where(hours == 0, nodes[0], nodes[1]), dtype=float)
 
         grid = DiscreteGrid(category_class=_HoursCodes)

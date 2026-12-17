@@ -69,7 +69,12 @@ from lcm.execution import ExecutionConfig, WidthSearchPolicy
 from lcm.params import as_leaf
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.solvers import SolutionResult
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 
 _GRID = LinSpacedGrid(start=0.0, stop=1.0, n_points=5)
 
@@ -456,7 +461,9 @@ class _EntryHealth:
     good: ScalarInt
 
 
-def _entry_utility(*, wealth: float, consumption: float) -> float:
+def _entry_utility(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return wealth + consumption
 
 
@@ -464,7 +471,9 @@ def _entry_terminal_utility() -> float:
     return 0.0
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 

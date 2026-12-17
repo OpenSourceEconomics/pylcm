@@ -33,7 +33,13 @@ from lcm.regime import Regime
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import DCEGM, STOCHASTIC_NODE_AXIS, RFCEnvelope
 from lcm.transition import AgeCaseLaw, AgeSelector
-from lcm.typing import FloatND, RegimeName, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import assert_agrees_to_ulp
 from tests.solution._nbegm_direct_oracle import ride_along_kernel
 from tests.solution.test_dcegm_axis_width_policy import (
@@ -116,7 +122,7 @@ def two_health() -> FloatND:
     return jnp.asarray([0.4, 0.6])
 
 
-def final_bequest(wealth: FloatND) -> FloatND:
+def final_bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth + 1.0)
 
 

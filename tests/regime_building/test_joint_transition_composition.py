@@ -33,7 +33,13 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.regime import FunctionEntry
-from lcm.typing import FloatND, FunctionName, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    FunctionName,
+    ScalarInt,
+    UserParams,
+)
 
 
 @categorical(ordered=False)
@@ -47,6 +53,32 @@ class _TwoTargetRegimeId:
     source: ScalarInt
     target_a: ScalarInt
     target_b: ScalarInt
+
+
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _value_utility(value: ContinuousState) -> FloatND:
+    return value
+
+
+def _value_a_utility(value_a: ContinuousState) -> FloatND:
+    return value_a
+
+
+def _value_b_utility(value_b: ContinuousState) -> FloatND:
+    return value_b
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _wealth_plus_income_utility(
+    *, wealth: ContinuousState, income: ContinuousState
+) -> FloatND:
+    return wealth + income
 
 
 def _certain_target() -> FloatND:
@@ -98,7 +130,7 @@ def test_joint_output_order_requires_each_output_once(order: tuple[str, ...]) ->
 def _helper_model() -> Model:
     source = Regime(
         functions={
-            "utility": lambda: jnp.asarray(0.0),
+            "utility": _zero_utility,
             "matched_wealth": _read_match,
             "matched_income": _read_income,
         },
@@ -125,7 +157,7 @@ def _helper_model() -> Model:
             "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
             "income": LinSpacedGrid(start=0.0, stop=2.0, n_points=3),
         },
-        functions={"utility": lambda wealth, income: wealth + income},
+        functions={"utility": _wealth_plus_income_utility},
     )
     return Model(
         edges={"source": {"target": 0}},
@@ -213,7 +245,7 @@ def test_nontransition_consumers_cannot_read_a_joint_node(
     )
     target = Regime(
         states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-        functions={"utility": lambda value: value},
+        functions={"utility": _value_utility},
     )
 
     with pytest.raises(
@@ -237,7 +269,7 @@ def _probabilities_reading_match(match: FloatND) -> FloatND:
 def test_joint_probabilities_cannot_read_a_joint_node() -> None:
     """Sibling-conditional lotteries remain unsupported and fail at construction."""
     source = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={
             "target": {
                 "match": JointTransition(
@@ -251,7 +283,7 @@ def test_joint_probabilities_cannot_read_a_joint_node() -> None:
     )
     target = Regime(
         states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-        functions={"utility": lambda value: value},
+        functions={"utility": _value_utility},
     )
 
     with pytest.raises(
@@ -280,7 +312,7 @@ def _next_b(*, match_a: FloatND, match_b: FloatND) -> FloatND:
 def test_joint_node_is_scoped_to_its_declared_target() -> None:
     """A node on source→A is unavailable to an output on source→B."""
     source = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={
             "target_a": {
                 "match_a": JointTransition(
@@ -302,11 +334,11 @@ def test_joint_node_is_scoped_to_its_declared_target() -> None:
     )
     target_a = Regime(
         states={"value_a": LinSpacedGrid(start=0.0, stop=2.0, n_points=3)},
-        functions={"utility": lambda value_a: value_a},
+        functions={"utility": _value_a_utility},
     )
     target_b = Regime(
         states={"value_b": LinSpacedGrid(start=0.0, stop=4.0, n_points=5)},
-        functions={"utility": lambda value_b: value_b},
+        functions={"utility": _value_b_utility},
     )
 
     with pytest.raises(
@@ -347,7 +379,7 @@ def _phase_kernel(probabilities: Callable[..., FloatND]) -> JointTransition:
 def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
     """Phase-sensitive policy reuse sees `Phased` nested below target and kernel."""
     regime = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={
             "target": {
                 "match": Phased(
@@ -368,7 +400,7 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
     """One shared kernel object is replay-invariant across both phases."""
     kernel = _phase_kernel(_one_node_probabilities)
     regime = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={"target": {"match": Phased(solve=kernel, simulate=kernel)}},
     )
     law = bind_regime_law(
@@ -378,7 +410,7 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
     assert not regime_declares_phased(user_regime=regime, law=law)
 
 
-def _support_reading_wealth(wealth: FloatND) -> FloatND:
+def _support_reading_wealth(wealth: ContinuousState) -> FloatND:
     return jnp.asarray([wealth])
 
 
@@ -404,7 +436,7 @@ def test_joint_support_cannot_read_runtime_transition_values(
     source = Regime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         state_transitions={"wealth": fixed_transition("wealth")},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
         joint_transitions={
             "target": {
                 "match": JointTransition(
@@ -418,7 +450,7 @@ def test_joint_support_cannot_read_runtime_transition_values(
     )
     target = Regime(
         states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-        functions={"utility": lambda value: value},
+        functions={"utility": _value_utility},
     )
 
     with pytest.raises(InvalidNameError, match=message):
@@ -440,7 +472,7 @@ def _probabilities_reading_next_value(next_value: FloatND) -> FloatND:
 def test_joint_probabilities_cannot_read_a_next_output() -> None:
     """Weights are formed before output realization and cannot condition on it."""
     source = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={
             "target": {
                 "match": JointTransition(
@@ -454,7 +486,7 @@ def test_joint_probabilities_cannot_read_a_next_output() -> None:
     )
     target = Regime(
         states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-        functions={"utility": lambda value: value},
+        functions={"utility": _value_utility},
     )
 
     with pytest.raises(
@@ -488,7 +520,7 @@ def _phase_schema_output(match: frozendict[str, FloatND]) -> FloatND:
 def test_callable_phased_support_keeps_one_static_schema() -> None:
     """Params-bound preflight compares callable support schemas across phases."""
     source = Regime(
-        functions={"utility": lambda: jnp.asarray(0.0)},
+        functions={"utility": _zero_utility},
         joint_transitions={
             "target": {
                 "match": Phased(
@@ -510,7 +542,7 @@ def test_callable_phased_support_keeps_one_static_schema() -> None:
     )
     target = Regime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=4)},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
     model = Model(
         edges={"source": {"target": 0}},
@@ -568,7 +600,7 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
         from lcm import (
             AgeGrid, JointTransition, LinSpacedGrid, Model, Regime, categorical,
         )
-        from lcm.typing import FloatND, ScalarInt
+        from lcm.typing import ContinuousState, FloatND, ScalarInt
         from _lcm import transition_checks
         from _lcm.regime_building import Q_and_F
 
@@ -583,6 +615,12 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
             return alpha
         def beta_output(beta: FloatND) -> FloatND:
             return beta
+        def source_utility() -> float:
+            return 0.0
+        def target_utility(
+            *, g: ContinuousState, a: ContinuousState, b: ContinuousState
+        ) -> FloatND:
+            return g + 2*a + 3*b
         def p4() -> FloatND:
             return jnp.asarray([0.125, 0.125, 0.25, 0.5])
         def p2() -> FloatND:
@@ -613,13 +651,13 @@ def test_joint_lottery_axes_follow_the_target_state_layout(
                 edges={'source': {'target': 0}},
                 regimes={
                     'source': Regime(
-                        functions={'utility': lambda: 0.0},
+                        functions={'utility': source_utility},
                         joint_transitions={'target': {
                             name: kernels[name] for name in WRITTEN_ORDER
                         }},
                     ),
                     'target': Regime(
-                        functions={'utility': lambda g, a, b: g + 2*a + 3*b},
+                        functions={'utility': target_utility},
                         states={
                             'g': LinSpacedGrid(start=0, stop=3, n_points=4),
                             'a': LinSpacedGrid(start=0, stop=1, n_points=2),

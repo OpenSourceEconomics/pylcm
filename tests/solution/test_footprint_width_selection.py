@@ -53,7 +53,14 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import FloatND, ScalarInt, UserParamsNode
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+    UserParamsNode,
+)
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
 from tests.solution._candidate_census import _CompilationKwargs
 
@@ -96,12 +103,14 @@ class Work:
     working: ScalarInt
 
 
-def _utility(*, consumption: float, work: ScalarInt, wealth: float) -> FloatND:
+def _utility(
+    *, consumption: ContinuousAction, work: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
     """Value one action cell at one wealth node."""
     return jnp.log(consumption) - 0.1 * work + 0.01 * wealth
 
 
-def _terminal_utility(*, wealth: float) -> float:
+def _terminal_utility(*, wealth: ContinuousState) -> FloatND:
     """Value the terminal regime by its wealth."""
     return wealth
 

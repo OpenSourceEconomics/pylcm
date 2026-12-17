@@ -30,7 +30,14 @@ from lcm import (
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime, StateTransitionEntry
 from lcm.transition import AgeSelector, ModelEdges
-from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 WEALTH_GRID = LinSpacedGrid(start=1.0, stop=10.0, n_points=5)
@@ -55,7 +62,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_with_skill(*, consumption: ContinuousAction, skill: ScalarInt) -> FloatND:
+def _utility_with_skill(
+    *, consumption: ContinuousAction, skill: DiscreteState
+) -> FloatND:
     return jnp.log(consumption) + 0.1 * skill
 
 
@@ -69,20 +78,20 @@ def _bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_with_skill(*, wealth: ContinuousState, skill: ScalarInt) -> FloatND:
+def _bequest_with_skill(*, wealth: ContinuousState, skill: DiscreteState) -> FloatND:
     return jnp.log(wealth) + 0.1 * skill
 
 
-def _carry_skill(skill: ScalarInt) -> ScalarInt:
+def _carry_skill(skill: DiscreteState) -> ScalarInt:
     return skill
 
 
-def _reset_skill() -> ScalarInt:
+def _reset_skill() -> DiscreteState:
     return jnp.asarray(_Skill.low)
 
 
 def _utility_with_skill_action(
-    *, consumption: ContinuousAction, skill: ScalarInt
+    *, consumption: ContinuousAction, skill: DiscreteAction
 ) -> FloatND:
     return jnp.log(consumption) + 0.1 * skill
 

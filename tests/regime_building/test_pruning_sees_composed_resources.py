@@ -27,7 +27,13 @@ from lcm.solvers import (
     DCEGM,
     FUESEnvelope,
 )
-from lcm.typing import ContinuousState, DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -46,7 +52,7 @@ _WEALTH = LinSpacedGrid(start=1.0, stop=5.0, n_points=4)
 _CONSUMPTION = LinSpacedGrid(start=0.5, stop=4.5, n_points=4)
 
 
-def utility(consumption: FloatND) -> FloatND:
+def utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
@@ -59,7 +65,7 @@ def adjustment_cost(*, tier: DiscreteState, fee: float = 0.1) -> FloatND:
     return fee * tier
 
 
-def savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
+def savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
     return resources - consumption
 
 

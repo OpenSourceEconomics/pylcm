@@ -25,7 +25,11 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidRegimeTransitionProbabilitiesError
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _WEALTH = LinSpacedGrid(start=1.0, stop=4.0, n_points=4)
 _PARAMS = {"source": {"koopmans_aggregator": {"discount_factor": 1.0}}}
@@ -48,15 +52,15 @@ def _no_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _keep(wealth: ScalarFloat) -> ScalarFloat:
+def _keep(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _pays_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _pays_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _pays_ten_times(wealth: ScalarFloat) -> ScalarFloat:
+def _pays_ten_times(wealth: ContinuousState) -> ScalarFloat:
     return 10.0 * wealth
 
 

@@ -37,6 +37,7 @@ from lcm import (
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.typing import (
+    ContinuousAction,
     ContinuousState,
     DiscreteState,
     FloatND,
@@ -58,7 +59,7 @@ class RegimeId:
     dead: ScalarInt
 
 
-def _utility(*, shock: ContinuousState, choice: ScalarFloat) -> ScalarFloat:
+def _utility(*, shock: ContinuousState, choice: ContinuousAction) -> ScalarFloat:
     return -((choice - shock) ** 2)
 
 
@@ -204,11 +205,11 @@ def test_discrete_paths_reject_non_codes(health_model: Model) -> None:
         )
 
 
-def _wealth_utility(wealth: ScalarFloat) -> ScalarFloat:
+def _wealth_utility(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _next_wealth(*, wealth: ScalarFloat, next_cost: ContinuousState) -> ScalarFloat:
+def _next_wealth(*, wealth: ContinuousState, next_cost: ContinuousState) -> ScalarFloat:
     return wealth - next_cost
 
 
@@ -446,7 +447,7 @@ def test_unknown_path_is_rejected() -> None:
 
 
 def _utility_with_noise(
-    *, shock: ContinuousState, noise: ContinuousState, choice: ScalarFloat
+    *, shock: ContinuousState, noise: ContinuousState, choice: ContinuousAction
 ) -> ScalarFloat:
     return _utility(shock=shock, choice=choice) + noise
 

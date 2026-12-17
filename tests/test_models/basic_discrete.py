@@ -9,7 +9,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.typing import ScalarInt
+from lcm.typing import ContinuousState, DiscreteState, FloatND, ScalarInt
 
 
 @categorical(ordered=True)
@@ -25,16 +25,28 @@ class RegimeId:
     dead: ScalarInt
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _utility(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
+    return wealth + health
+
+
+def _dead_utility() -> float:
+    return 0.0
+
+
 working_life = UserRegime(
     states={
         "wealth": LinSpacedGrid(start=0, stop=100, n_points=10, off_grid="extrapolate"),
         "health": DiscreteGrid(category_class=Health),
     },
     state_transitions={
-        "wealth": lambda wealth: wealth,
+        "wealth": _keep_wealth,
         "health": fixed_transition("health"),
     },
-    functions={"utility": lambda wealth, health: wealth + health},
+    functions={"utility": _utility},
 )
 
 retirement = UserRegime(
@@ -43,14 +55,14 @@ retirement = UserRegime(
         "health": DiscreteGrid(category_class=Health),
     },
     state_transitions={
-        "wealth": lambda wealth: wealth,
+        "wealth": _keep_wealth,
         "health": fixed_transition("health"),
     },
-    functions={"utility": lambda wealth, health: wealth + health},
+    functions={"utility": _utility},
 )
 
 dead = UserRegime(
-    functions={"utility": lambda: 0.0},
+    functions={"utility": _dead_utility},
 )
 
 

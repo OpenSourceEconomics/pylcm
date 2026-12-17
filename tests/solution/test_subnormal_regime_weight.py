@@ -40,7 +40,12 @@ from lcm import (
 )
 from lcm.certainty_equivalent import CertaintyEquivalent, QuasiArithmeticMean
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -83,12 +88,12 @@ def _common_payoff() -> ScalarFloat:
     return jnp.asarray(1.0, dtype=_active_dtype())
 
 
-def _finite_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _finite_rare_payoff(shock: ContinuousState) -> FloatND:
     """A payoff differing from the common target's, read at every shock node."""
     return jnp.asarray(5.0, dtype=_active_dtype()) + 0.0 * shock
 
 
-def _infeasible_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _infeasible_rare_payoff(shock: ContinuousState) -> FloatND:
     """The ordinary value of a state at which no action is feasible."""
     return jnp.asarray(-jnp.inf, dtype=_active_dtype()) + 0.0 * shock
 
@@ -277,7 +282,7 @@ def test_a_negative_weight_below_the_normal_range_is_refused_at_unit_mass() -> N
     assert bool(jnp.all(jnp.isnan(_source_value(model=model, runtime_checks=False))))
 
 
-def _pays_the_smallest_normal(shock: ScalarFloat) -> FloatND:
+def _pays_the_smallest_normal(shock: ContinuousState) -> FloatND:
     """A payoff a harmonic transform sends to the top of the dtype's range."""
     return (
         jnp.asarray(_active_dtype().type(np.finfo(_active_dtype()).tiny)) + 0.0 * shock
@@ -318,7 +323,7 @@ def test_a_user_written_certainty_equivalent_prices_a_weight_the_dtype_cannot_us
     np.testing.assert_allclose(float(value), float(exact), rtol=1e-5, atol=0)
 
 
-def _pays_the_top_of_the_range(shock: ScalarFloat) -> FloatND:
+def _pays_the_top_of_the_range(shock: ContinuousState) -> FloatND:
     """A payoff whose product with a subnormal probability is order one."""
     dtype = _active_dtype()
     return (

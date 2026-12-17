@@ -61,7 +61,14 @@ from lcm.shocks import (
     ShockGroup,
 )
 from lcm.solver_api import ValueStore
-from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.simulation._callback_types import HostDispatch, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
@@ -183,7 +190,7 @@ def _five() -> float:
     return 5.0
 
 
-def _shock_location(*, wealth: FloatND) -> FloatND:
+def _shock_location(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -316,7 +323,7 @@ def test_composition_action_source_observations_keep_discrete_codes_and_labels(
     assert frame.loc[frame["agent_id"] == 2, "source__offer"].isna().all()
 
 
-def _target(*, offer: ScalarInt, choice: ScalarInt) -> FloatND:
+def _target(*, offer: ScalarInt, choice: DiscreteAction) -> FloatND:
     return offer + choice * (2.0 * offer - 1.0)
 
 
@@ -610,7 +617,7 @@ def test_unread_target_history_does_not_replace_fresh_target_draws() -> None:
 
 
 def _correlated_override_utility(
-    *, first_signal: FloatND, second_signal: FloatND, choice: ScalarInt
+    *, first_signal: FloatND, second_signal: FloatND, choice: DiscreteAction
 ) -> FloatND:
     return first_signal + second_signal + choice * (first_signal - 3)
 
@@ -1029,27 +1036,27 @@ def _zero() -> float:
     return 0.0
 
 
-def _x_flow(x: FloatND) -> FloatND:
+def _x_flow(x: ContinuousState) -> FloatND:
     return x
 
 
-def _y_flow(y: FloatND) -> FloatND:
+def _y_flow(y: ContinuousState) -> FloatND:
     return y
 
 
-def _into_target(x: FloatND) -> FloatND:
+def _into_target(x: ContinuousState) -> FloatND:
     return 10.0 + 0.5 * x
 
 
-def _into_source(y: FloatND) -> FloatND:
+def _into_source(y: ContinuousState) -> FloatND:
     return 20.0 + 0.5 * y
 
 
-def _next_x(x: FloatND) -> FloatND:
+def _next_x(x: ContinuousState) -> FloatND:
     return jnp.minimum(x + 1.0, 100.0)
 
 
-def _next_y(y: FloatND) -> FloatND:
+def _next_y(y: ContinuousState) -> FloatND:
     return jnp.minimum(y + 2.0, 100.0)
 
 
@@ -1198,7 +1205,7 @@ _MULTI_TILE_AGENT_COUNT = 2 * BOOTSTRAP_TILE_WIDTH_CAP + 2
 
 def _branching_agent(
     *,
-    x: FloatND,
+    x: ContinuousState,
     threefry_key: jax.Array,
     rbg_key: jax.Array,
     empty: FloatND,

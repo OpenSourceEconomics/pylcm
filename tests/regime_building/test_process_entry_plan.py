@@ -17,7 +17,11 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -30,7 +34,7 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousAction) -> ScalarFloat:
     return shock
 
 

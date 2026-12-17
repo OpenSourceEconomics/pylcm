@@ -25,7 +25,12 @@ from lcm import (
 )
 from lcm.exceptions import InvalidStateTransitionProbabilitiesError
 from lcm.regime import Regime
-from lcm.typing import DiscreteAction, FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+)
 
 _SUPPORT = jnp.asarray([1.0, 2.0])
 
@@ -46,7 +51,7 @@ def _next_regime(age: float) -> ScalarInt:
     return jnp.where(age < 61, RegimeId.working, RegimeId.dead)
 
 
-def _utility(*, wealth: float, effort: DiscreteAction) -> FloatND:
+def _utility(*, wealth: ContinuousState, effort: DiscreteAction) -> FloatND:
     return jnp.asarray(wealth) - 0.1 * effort
 
 

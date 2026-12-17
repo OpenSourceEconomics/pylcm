@@ -41,6 +41,7 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.typing import (
+    ContinuousState,
     FloatND,
     ScalarFloat,
     ScalarInt,
@@ -105,7 +106,7 @@ def _utility() -> ScalarFloat:
     return jnp.asarray(0, dtype=_FLOAT_DTYPE)
 
 
-def _target_utility(*, wealth: ScalarFloat, income: ScalarFloat) -> ScalarFloat:
+def _target_utility(*, wealth: ContinuousState, income: ContinuousState) -> ScalarFloat:
     return wealth + income
 
 

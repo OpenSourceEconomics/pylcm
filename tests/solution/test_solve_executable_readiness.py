@@ -45,7 +45,13 @@ from lcm.solvers import (
     StateAxesLeading,
     solve_context,
 )
-from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ReferenceName,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 from tests.solution import test_donation_solve as counter_fixture
 from tests.test_models.initial_nodes import initial_nodes_of
@@ -78,15 +84,15 @@ class _RegimeId:
     terminal: ScalarInt
 
 
-def _utility(*, wealth: jax.Array, work: jax.Array) -> jax.Array:
+def _utility(*, wealth: ContinuousState, work: jax.Array) -> jax.Array:
     return wealth + jnp.sum(work @ work) / work.size
 
 
-def _next_wealth(wealth: jax.Array) -> jax.Array:
+def _next_wealth(wealth: ContinuousState) -> jax.Array:
     return wealth
 
 
-def _terminal_utility(wealth: jax.Array) -> jax.Array:
+def _terminal_utility(wealth: ContinuousState) -> jax.Array:
     return wealth
 
 

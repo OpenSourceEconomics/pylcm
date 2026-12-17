@@ -28,6 +28,22 @@ from lcm.typing import (
 from tests.test_models.basic_discrete import Health
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _keep_health(health: DiscreteState) -> DiscreteState:
+    return health
+
+
+def _zero_utility() -> float:
+    return 0.0
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
 def make_minimal_model() -> Model:
     """Minimal model with two states (wealth, health) for initial states tests."""
 
@@ -54,13 +70,13 @@ def make_minimal_model() -> Model:
             "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
-            "health": lambda health: health,
+            "wealth": _keep_wealth,
+            "health": _keep_health,
         },
     )
 
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
 
     return Model(
@@ -110,7 +126,7 @@ def make_constraint_model(
         functions={"utility": utility},
     )
     dead_regime = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
         regimes={"working_life": working_regime, "dead": dead_regime},
@@ -172,7 +188,7 @@ def make_constrained_asymmetric_model() -> Model:
     )
 
     dead = UserRegime(
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
@@ -225,13 +241,13 @@ def make_asymmetric_state_model() -> Model:
             "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
-            "health": lambda health: health,
+            "wealth": _keep_wealth,
+            "health": _keep_health,
         },
     )
 
     dead = UserRegime(
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
@@ -358,7 +374,7 @@ def make_period_constraint_model() -> Model:
         constraints={"affordable": affordable},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
         regimes={"dead": dead, "alive": alive},
@@ -414,7 +430,7 @@ def make_joint_constraint_model() -> Model:
         constraints={"at_least": at_least, "borrowing": borrowing},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
         regimes={"dead": dead, "alive": alive},
@@ -444,11 +460,13 @@ class HetRegimeId:
     dead: ScalarInt
 
 
-def _het_utility(*, wealth: float, health: int, bonus: float) -> float:
+def _het_utility(
+    *, wealth: ContinuousState, health: DiscreteState, bonus: float
+) -> FloatND:
     return wealth + health + bonus
 
 
-def _het_next_wealth(wealth: float) -> float:
+def _het_next_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 

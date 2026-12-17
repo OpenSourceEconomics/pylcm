@@ -1375,7 +1375,9 @@ def test_raise_refuses_every_represented_positive_regime_mass(
         np.testing.assert_array_equal(result.values[0]["source"], 1.0)
 
 
-def _exterior_sum_point(*, x: FloatND, y: FloatND, z: FloatND, limit: float) -> IntND:
+def _exterior_sum_point(
+    *, x: ContinuousState, y: FloatND, z: ContinuousState, limit: float
+) -> IntND:
     return jnp.stack([jnp.stack([(x + y + z > limit).astype(jnp.int32), jnp.int32(0)])])
 
 
@@ -1572,7 +1574,7 @@ def test_off_grid_count_loop_hides_its_trip_count_from_the_compiler(
     assert "known_trip_count" not in str(hlo)
 
 
-def _exterior_sum_point_xy(*, x: FloatND, y: FloatND, limit: float) -> IntND:
+def _exterior_sum_point_xy(*, x: ContinuousState, y: FloatND, limit: float) -> IntND:
     return jnp.stack([jnp.stack([(x + y > limit).astype(jnp.int32), jnp.int32(0)])])
 
 

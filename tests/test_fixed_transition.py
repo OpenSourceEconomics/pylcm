@@ -27,7 +27,13 @@ from lcm import (
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=True)
@@ -42,11 +48,13 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _utility(*, consumption: float, health: float) -> FloatND:
+def _utility(*, consumption: ContinuousAction, health: DiscreteState) -> FloatND:
     return jnp.log(consumption) + health
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 

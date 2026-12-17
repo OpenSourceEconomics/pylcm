@@ -85,6 +85,7 @@ from lcm.typing import (
     BoolND,
     ContinuousState,
     DiscreteAction,
+    DiscreteState,
     FloatND,
     IntND,
     OffGrid,
@@ -114,7 +115,7 @@ class _Singles:
     single_m: ScalarInt
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -126,27 +127,37 @@ def _incumbent() -> int:
     return 1
 
 
-def _single(wealth: FloatND) -> FloatND:
+def _single(wealth: ContinuousState) -> FloatND:
     return 5.0 + 0 * wealth
 
 
-def _female(*, action: IntND, wealth: FloatND, married_last_period: IntND) -> FloatND:
+def _female(
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+) -> FloatND:
     return 20.0 - 14.0 * action + 0 * wealth + 0 * married_last_period
 
 
-def _male(*, action: IntND, wealth: FloatND, married_last_period: IntND) -> FloatND:
+def _male(
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+) -> FloatND:
     return 4.0 + 2.0 * action + 0 * wealth + 0 * married_last_period
 
 
-def _cost(*, married_last_period: IntND, cost: FloatND) -> FloatND:
+def _cost(*, married_last_period: DiscreteState, cost: FloatND) -> FloatND:
     return -cost * married_last_period
 
 
-def _school_single(wealth: FloatND) -> FloatND:
+def _school_single(wealth: ContinuousState) -> FloatND:
     return 5.0 + 2 * wealth
 
 
-def _school_projection(married_last_period: IntND) -> FloatND:
+def _school_projection(married_last_period: DiscreteState) -> FloatND:
     return 1.0 - married_last_period
 
 
@@ -273,9 +284,9 @@ def test_public_formation_uses_mapped_lagged_state_and_selected_policy(
 
 def _dated_female(
     *,
-    action: IntND,
-    wealth: FloatND,
-    married_last_period: IntND,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
     period: Period,
     solve_bonus: FloatND,
 ) -> FloatND:
@@ -288,9 +299,9 @@ def _dated_female(
 @lcm.time_varying_params("replay_bonus")
 def _dated_replay_female(
     *,
-    action: IntND,
-    wealth: FloatND,
-    married_last_period: IntND,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
     replay_bonus: FloatND,
 ) -> FloatND:
     return (
@@ -376,13 +387,15 @@ def test_query_only_temporal_params_cover_the_consuming_phase_date(
 
 
 def _dated_raw_spouse(
-    *, wealth: FloatND, period: Period, solve_outside: FloatND
+    *, wealth: ContinuousState, period: Period, solve_outside: FloatND
 ) -> FloatND:
     return solve_outside[period] + 0 * wealth
 
 
 @lcm.time_varying_params("replay_outside")
-def _dated_replay_raw_spouse(*, wealth: FloatND, replay_outside: FloatND) -> FloatND:
+def _dated_replay_raw_spouse(
+    *, wealth: ContinuousState, replay_outside: FloatND
+) -> FloatND:
     return replay_outside + 0 * wealth
 
 
@@ -460,23 +473,25 @@ def test_raw_counterparty_temporal_params_require_the_queried_date(
             evaluate()
 
 
-def _hidden_offer(*, offer_code: IntND, action: IntND, wealth: FloatND) -> FloatND:
+def _hidden_offer(
+    *, offer_code: IntND, action: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
     return offer_code + action * (2 * offer_code - 1) + 0 * wealth
 
 
-def _stay(wealth: FloatND) -> FloatND:
+def _stay(wealth: ContinuousState) -> FloatND:
     return 0.5 + 0 * wealth
 
 
-def _stay_with_offer(*, wealth: FloatND, offer_code: IntND) -> FloatND:
+def _stay_with_offer(*, wealth: ContinuousState, offer_code: IntND) -> FloatND:
     return 0.5 + 0 * wealth + 0 * offer_code
 
 
-def _opposite(wealth: FloatND) -> FloatND:
+def _opposite(wealth: ContinuousState) -> FloatND:
     return 1 - wealth
 
 
-def _offer_probs(wealth: FloatND) -> FloatND:
+def _offer_probs(wealth: ContinuousState) -> FloatND:
     return jnp.stack([0.8 - 0.6 * wealth, 0.2 + 0.6 * wealth])
 
 
@@ -623,19 +638,19 @@ def test_scalar_query_prices_hidden_frame_without_hindsight(*, observed: bool) -
         assert bool(valid)
 
 
-def _positive(wealth: FloatND) -> BoolND:
+def _positive(wealth: ContinuousState) -> BoolND:
     return wealth > 0
 
 
-def _transfer(wealth: FloatND) -> FloatND:
+def _transfer(wealth: ContinuousState) -> FloatND:
     return 2 * wealth - 1
 
 
-def _taste_target(*, action: IntND, wealth: FloatND) -> FloatND:
+def _taste_target(*, action: DiscreteAction, wealth: ContinuousState) -> FloatND:
     return jnp.log(3.0) * action + 0 * wealth
 
 
-def _taste_stay(wealth: FloatND) -> FloatND:
+def _taste_stay(wealth: ContinuousState) -> FloatND:
     return 1.2 + 0 * wealth
 
 
@@ -719,11 +734,13 @@ def test_hidden_target_taste_is_priced_at_logsum_then_drawn_when_acting() -> Non
     assert bool(valid)
 
 
-def _joint_value(*, action: IntND, x: FloatND, y: FloatND, wealth: FloatND) -> FloatND:
+def _joint_value(
+    *, action: DiscreteAction, x: FloatND, y: FloatND, wealth: ContinuousState
+) -> FloatND:
     return action * (x + y) + 0 * wealth
 
 
-def _quarter(wealth: FloatND) -> FloatND:
+def _quarter(wealth: ContinuousState) -> FloatND:
     return 0.25 + 0 * wealth
 
 
@@ -893,7 +910,7 @@ def test_raw_counterparty_omits_unread_formation_params(*, preserve: bool) -> No
     np.testing.assert_allclose(result.values[0]["single_f"], 6.0)
 
 
-def _strict_stay(*, action: IntND, wealth: FloatND) -> FloatND:
+def _strict_stay(*, action: DiscreteAction, wealth: ContinuousState) -> FloatND:
     return action + 0 * wealth
 
 
@@ -935,7 +952,7 @@ def _rule_model(
     )
 
 
-def _single_tie(wealth: FloatND) -> FloatND:
+def _single_tie(wealth: ContinuousState) -> FloatND:
     return 1.0 + 0 * wealth
 
 
@@ -1016,7 +1033,11 @@ def test_public_availability_accepts_python_scalar_but_refuses_vector_reduction(
 
 
 def _female_offer(
-    *, action: IntND, wealth: FloatND, married_last_period: IntND, offer_code: IntND
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+    offer_code: IntND,
 ) -> FloatND:
     return (
         _female(action=action, wealth=wealth, married_last_period=married_last_period)
@@ -1025,7 +1046,11 @@ def _female_offer(
 
 
 def _male_offer(
-    *, action: IntND, wealth: FloatND, married_last_period: IntND, offer_code: IntND
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+    offer_code: IntND,
 ) -> FloatND:
     return (
         _male(action=action, wealth=wealth, married_last_period=married_last_period)
@@ -1120,7 +1145,7 @@ def test_statically_false_composition_needs_no_inactive_destination_context() ->
     np.testing.assert_allclose(result.values[1]["single_m"], 1.9)
 
 
-def _unsafe_available(wealth: FloatND) -> BoolND:
+def _unsafe_available(wealth: ContinuousState) -> BoolND:
     return jnp.sqrt(wealth) > 0
 
 
@@ -1214,7 +1239,7 @@ def test_outside_choice_ignores_padded_query_lanes(*, n_points: int) -> None:
     )
 
 
-def _ancestor_transfer(*, wealth: FloatND, ancestor_shift: FloatND) -> FloatND:
+def _ancestor_transfer(*, wealth: ContinuousState, ancestor_shift: FloatND) -> FloatND:
     return wealth + ancestor_shift
 
 
@@ -1222,15 +1247,17 @@ def _descendant_transfer(descendant_shift: FloatND) -> FloatND:
     return descendant_shift
 
 
-def _ancestor_available(*, wealth: FloatND, ancestor_threshold: FloatND) -> BoolND:
+def _ancestor_available(
+    *, wealth: ContinuousState, ancestor_threshold: FloatND
+) -> BoolND:
     return wealth >= ancestor_threshold
 
 
-def _information_wealth(*, wealth: FloatND, middle_draw: FloatND) -> FloatND:
+def _information_wealth(*, wealth: ContinuousState, middle_draw: FloatND) -> FloatND:
     return 10.0 + wealth + middle_draw
 
 
-def _information_benchmark(*, wealth: FloatND, leaf_draw: FloatND) -> FloatND:
+def _information_benchmark(*, wealth: ContinuousState, leaf_draw: FloatND) -> FloatND:
     return wealth + leaf_draw
 
 
@@ -1413,7 +1440,7 @@ def test_leaf_composition_action_projection_does_not_capture_a_dag() -> None:
 def test_destination_projection_keeps_computed_inputs_and_parameter_aliases() -> None:
     """Computed dependencies and their caller-owned aliases retain their values."""
 
-    def resources(wealth: FloatND) -> FloatND:
+    def resources(wealth: ContinuousState) -> FloatND:
         return 2 * wealth
 
     def projection(resources: FloatND) -> FloatND:
@@ -1740,15 +1767,15 @@ def test_the_kernel_owns_its_shared_evaluations_and_releases_them(
     assert all(ref() is None for ref in released)
 
 
-def _shifted_single(*, wealth: FloatND, level: FloatND) -> FloatND:
+def _shifted_single(*, wealth: ContinuousState, level: FloatND) -> FloatND:
     return level + 2 * wealth
 
 
-def _positive_wealth(wealth: FloatND) -> BoolND:
+def _positive_wealth(wealth: ContinuousState) -> BoolND:
     return wealth > 0
 
 
-def _reversed_wealth(wealth: FloatND) -> FloatND:
+def _reversed_wealth(wealth: ContinuousState) -> FloatND:
     return 1.0 - wealth
 
 

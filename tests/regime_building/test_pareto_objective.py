@@ -512,7 +512,7 @@ def test_declaration_order_does_not_decide_a_three_party_household(
     )
 
 
-def _impute_power() -> ScalarInt:
+def _impute_power() -> DiscreteState:
     """Backward induction assumes she holds the bargaining power."""
     return Power.high
 
@@ -522,7 +522,7 @@ def _power_signal() -> ScalarInt:
     return Power.high
 
 
-def _impute_power_from_signal(power_signal: ScalarInt) -> ScalarInt:
+def _impute_power_from_signal(power_signal: ScalarInt) -> DiscreteState:
     """Resolve the carried state through an ordinary regime-function output."""
     return power_signal
 

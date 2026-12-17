@@ -26,6 +26,10 @@ def _utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
 def _model(*, ages: AgeGrid, initial_nodes: UserInitialNodes) -> Model:
     wealth = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
     exit_age = ages.exact_values[-2]
@@ -33,7 +37,7 @@ def _model(*, ages: AgeGrid, initial_nodes: UserInitialNodes) -> Model:
         regimes={
             "working": Regime(
                 states={"wealth": wealth},
-                state_transitions={"wealth": lambda wealth: wealth},
+                state_transitions={"wealth": _keep_wealth},
                 functions={"utility": _utility},
             ),
             "dead": Regime(

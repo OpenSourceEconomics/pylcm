@@ -718,7 +718,9 @@ class _Type:
     high: ScalarInt
 
 
-def _constant_retired_value(*, wealth: jax.Array, type1: jax.Array) -> jax.Array:
+def _constant_retired_value(
+    *, wealth: ContinuousState, type1: DiscreteState
+) -> jax.Array:
     """Declare both state axes without reading either in the numerical body."""
     del wealth, type1
     return jnp.asarray(2.0)
@@ -2228,12 +2230,12 @@ class _UniformPlacementRegimeId:
 
 
 def _uniform_placement_utility(
-    *, income: ScalarFloat, saving: ScalarFloat, kind: ScalarInt
+    *, income: ContinuousState, saving: ContinuousAction, kind: DiscreteState
 ) -> ScalarFloat:
     return income + saving + 0 * kind
 
 
-def _uniform_placement_terminal(*, kind: ScalarInt) -> ScalarFloat:
+def _uniform_placement_terminal(*, kind: DiscreteState) -> ScalarFloat:
     return 0.0 * kind
 
 

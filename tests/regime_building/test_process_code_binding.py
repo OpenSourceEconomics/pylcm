@@ -441,7 +441,7 @@ def _authored_code_like_name(z: ContinuousState) -> FloatND:
     return 10.0 + z
 
 
-def _utility_from_authored_function(z_code: FloatND) -> FloatND:
+def _utility_from_authored_function(z_code: DiscreteState) -> FloatND:
     return z_code
 
 

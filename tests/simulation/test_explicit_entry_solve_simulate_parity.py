@@ -18,7 +18,12 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 _ENTRY = 1.5
@@ -43,7 +48,7 @@ def _double_the_entry(next_shock: ScalarFloat) -> ScalarFloat:
     return 2.0 * next_shock
 
 
-def _wealth_utility(*, wealth: ScalarFloat, shock: ScalarFloat) -> FloatND:
+def _wealth_utility(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
     return wealth + 0.0 * shock
 
 

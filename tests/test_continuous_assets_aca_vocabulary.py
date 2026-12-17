@@ -35,7 +35,15 @@ from lcm import (
 )
 from lcm.exceptions import ExecutionPlanningError
 from lcm.regime import StateEntry
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 
 
@@ -60,13 +68,13 @@ class _RegimeId:
 
 def _utility(
     *,
-    assets: FloatND,
-    aime: FloatND,
-    decision: FloatND,
-    pref_type: FloatND,
-    shock: FloatND,
-    persistent: FloatND,
-    pension: FloatND,
+    assets: ContinuousState,
+    aime: ContinuousState,
+    decision: DiscreteAction,
+    pref_type: DiscreteState,
+    shock: ContinuousState,
+    persistent: ContinuousState,
+    pension: ContinuousState,
 ) -> FloatND:
     return (
         -100
@@ -79,23 +87,23 @@ def _utility(
     )
 
 
-def _terminal(*, assets: FloatND, pref_type: FloatND) -> FloatND:
+def _terminal(*, assets: ContinuousState, pref_type: DiscreteState) -> FloatND:
     return -40 - (assets - 5) ** 2 / 8 + pref_type
 
 
-def _impute(aime: FloatND) -> FloatND:
+def _impute(aime: ContinuousState) -> ContinuousState:
     return aime / 2
 
 
-def _carry(pension: FloatND) -> FloatND:
+def _carry(pension: ContinuousState) -> FloatND:
     return pension + 2
 
 
-def _next_assets(*, assets: FloatND, decision: FloatND) -> FloatND:
+def _next_assets(*, assets: ContinuousState, decision: DiscreteAction) -> FloatND:
     return 15 - assets + (decision - 1) / 4
 
 
-def _next_aime(aime: FloatND) -> FloatND:
+def _next_aime(aime: ContinuousState) -> FloatND:
     return 3 - aime / 2
 
 
@@ -271,10 +279,10 @@ def test_middle_assets_axis_retains_named_coordinates(
     def q(
         *,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-        pref_type: IntND,
-        assets: FloatND,
-        aime: FloatND,
-        decision: IntND,
+        pref_type: DiscreteState,
+        assets: ContinuousState,
+        aime: ContinuousState,
+        decision: DiscreteAction,
     ) -> tuple[FloatND, BoolND]:
         del next_regime_to_V_arr
         return -4000.0 + 100 * pref_type + 10 * assets + aime - (

@@ -7,7 +7,14 @@ from numpy.testing import assert_array_almost_equal
 
 from lcm import ExecutionConfig, InitialNodes, Model, Regime, categorical
 from lcm.shocks import Discrete, Product, ShockGroup
-from lcm.typing import BoolND, DiscreteAction, DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -128,11 +135,11 @@ def test_continuous_physical_shock_has_no_code_alias(*, where: str) -> None:
         )
 
 
-def _impute_status(wealth: FloatND) -> FloatND:
+def _impute_status(wealth: ContinuousState) -> FloatND:
     return 10.0 + 10.0 * wealth
 
 
-def _status_location(status: FloatND) -> FloatND:
+def _status_location(status: DiscreteState) -> FloatND:
     return status / 40
 
 
@@ -140,19 +147,19 @@ def _status_code_location(status_code: ScalarInt) -> FloatND:
     return 0.25 + 0.25 * status_code
 
 
-def _shock_payoff(eps: FloatND) -> FloatND:
+def _shock_payoff(eps: DiscreteState) -> FloatND:
     return 1.0 * eps
 
 
-def _fixed_wealth(wealth: FloatND) -> FloatND:
+def _fixed_wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _fixed_status(status: FloatND) -> FloatND:
+def _fixed_status(status: DiscreteState) -> FloatND:
     return status
 
 
-def _impute_status_code(wealth: FloatND) -> ScalarInt:
+def _impute_status_code(wealth: ContinuousState) -> ScalarInt:
     return jnp.where(wealth == 0, jnp.int32(0), jnp.int32(1))
 
 
@@ -160,7 +167,7 @@ def _class_location(status: ScalarInt) -> FloatND:
     return 0.25 + 0.25 * status
 
 
-def _status_probabilities(status: FloatND) -> FloatND:
+def _status_probabilities(status: DiscreteState) -> FloatND:
     high = _status_location(status)
     return jnp.stack((1 - high, high))
 
@@ -175,11 +182,11 @@ def _status_code_probabilities(status_code: ScalarInt) -> FloatND:
     return jnp.stack((1 - high, high))
 
 
-def _flip_status(status: FloatND) -> FloatND:
+def _flip_status(status: DiscreteState) -> FloatND:
     return 30.0 - status
 
 
-def _flip_status_code(status: ScalarInt) -> ScalarInt:
+def _flip_status_code(status: DiscreteState) -> ScalarInt:
     return jnp.int32(1) - status
 
 
@@ -305,12 +312,14 @@ def test_carried_categorical_law_uses_its_canonical_domain(
         np.testing.assert_array_equal(rows["value"], rows["eps"])
 
 
-def _current_probabilities(*, state: FloatND, period: ScalarInt, p: FloatND) -> FloatND:
+def _current_probabilities(
+    *, state: ContinuousState, period: ScalarInt, p: FloatND
+) -> FloatND:
     high = p + state / 8 + period / 8
     return jnp.stack((1 - high, high))
 
 
-def _next_state(state: FloatND) -> FloatND:
+def _next_state(state: ContinuousState) -> FloatND:
     return 2.0 - state
 
 
@@ -393,7 +402,7 @@ def test_categorical_law_uses_current_date_and_original_uniform(width: int) -> N
         np.testing.assert_array_equal(rows["state"], state)
 
 
-def _impute_invalid_status(wealth: FloatND) -> FloatND:
+def _impute_invalid_status(wealth: ContinuousState) -> DiscreteState:
     return wealth * 0 + 15.0
 
 
@@ -468,7 +477,7 @@ def _ordinary_code_helper(shift: FloatND) -> FloatND:
     return shift
 
 
-def _unread_ordinary_helper(shift: FloatND) -> FloatND:  # noqa: ARG001 - must remain unread
+def _unread_ordinary_helper(shift: FloatND) -> ContinuousState:  # noqa: ARG001 - must remain unread
     raise AssertionError("Unrelated ordinary helper must not run inside a shock law.")
 
 
@@ -593,7 +602,7 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
     np.testing.assert_array_equal(destination["wealth"], source["eps"])
 
 
-def _shock_plus_scale(*, eps: FloatND, scale: FloatND) -> FloatND:
+def _shock_plus_scale(*, eps: DiscreteState, scale: ContinuousState) -> FloatND:
     return eps + scale
 
 

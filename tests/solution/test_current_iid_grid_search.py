@@ -181,7 +181,7 @@ class _TwoId:
     last: ScalarInt
 
 
-def _squared_shock(eps: FloatND) -> FloatND:
+def _squared_shock(eps: ContinuousState) -> FloatND:
     return eps * eps
 
 
@@ -1246,7 +1246,7 @@ def test_native_scalar_law_allows_vector_helper_inputs() -> None:
     assert np.isfinite(simulated.to_dataframe()["eps"]).all()
 
 
-def _impute_years(*, wealth: ContinuousState) -> FloatND:
+def _impute_years(*, wealth: ContinuousState) -> ContinuousState:
     return wealth * 0.0
 
 
@@ -1890,7 +1890,7 @@ def test_current_iid_refuses_uncomposed_action_partitions() -> None:
         )
 
 
-def _sharded_flow(*, wealth: FloatND, eps: FloatND) -> FloatND:
+def _sharded_flow(*, wealth: ContinuousState, eps: ContinuousState) -> FloatND:
     return wealth + eps**2
 
 
@@ -1946,7 +1946,7 @@ def test_current_iid_preserves_native_state_and_agent_sharding() -> None:
     )
 
 
-def _rounded_physical_utility(*, eps: FloatND) -> FloatND:
+def _rounded_physical_utility(*, eps: ContinuousState) -> FloatND:
     return eps - 1e20
 
 

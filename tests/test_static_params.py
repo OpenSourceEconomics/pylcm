@@ -45,6 +45,14 @@ def _next_wealth(
     return (1 + interest_rate) * (wealth - consumption)
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _dead_utility() -> float:
+    return 0.0
+
+
 def _borrowing_constraint(
     *, consumption: ContinuousAction, wealth: ContinuousState
 ) -> FloatND:
@@ -79,7 +87,7 @@ def _make_model(
         constraints={"borrowing_constraint": _borrowing_constraint},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
     )
 
     fixed_params = extra_fixed_params or {}
@@ -366,7 +374,7 @@ def test_series_fixed_param_with_derived_categoricals() -> None:
     alive = UserRegime(
         functions={"utility": _utility_with_group, "wealth_group": _wealth_group},
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=5, n_points=5)},
         constraints={"borrowing_constraint": _borrowing_constraint},
         derived_categoricals={
@@ -374,7 +382,7 @@ def test_series_fixed_param_with_derived_categoricals() -> None:
         },
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
     )
     model = Model(
         regimes={"alive": alive, "dead": dead},
@@ -402,12 +410,12 @@ def test_model_broadcast_merges_into_regimes() -> None:
     alive = UserRegime(
         functions={"utility": _utility_with_group, "wealth_group": _wealth_group},
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=5, n_points=5)},
         constraints={"borrowing_constraint": _borrowing_constraint},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
     )
     model = Model(
         regimes={"alive": alive, "dead": dead},
@@ -435,13 +443,13 @@ def test_model_broadcast_same_name_at_both_levels_raises() -> None:
     alive = UserRegime(
         functions={"utility": _utility_with_group, "wealth_group": _wealth_group},
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=5, n_points=5)},
         constraints={"borrowing_constraint": _borrowing_constraint},
         derived_categoricals={"wealth_group": wg_grid},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
     )
     with pytest.raises(Exception, match="Ambiguous"):
         Model(
@@ -466,13 +474,13 @@ def test_model_broadcast_conflicting_grids_raise() -> None:
     alive = UserRegime(
         functions={"utility": _utility_with_group, "wealth_group": _wealth_group},
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=5, n_points=5)},
         constraints={"borrowing_constraint": _borrowing_constraint},
         derived_categoricals={"wealth_group": DiscreteGrid(category_class=_OtherGroup)},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
     )
     with pytest.raises(Exception, match="Ambiguous"):
         Model(
@@ -506,11 +514,11 @@ def test_different_regime_derived_categoricals_with_model_broadcast() -> None:
         hi: ScalarInt
 
     alive = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
         derived_categoricals={"group_a": DiscreteGrid(category_class=_GroupA)},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _dead_utility},
         derived_categoricals={"group_b": DiscreteGrid(category_class=_GroupB)},
     )
     model = Model(

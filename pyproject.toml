@@ -419,6 +419,14 @@ per-file-ignores."tests/test_Q_and_F.py" = [
 per-file-ignores."tests/test_temporal_aggregation.py" = [
   "ARG001", # Unused function argument (x64_enabled fixture)
 ]
+per-file-ignores."tools/*.py" = [
+  # Command-line migration tools run from a project root, not library code.
+  "C901",    # Complex structure
+  "INP001",  # Implicit namespace package
+  "PLR0912", # Too many branches
+  "S603",    # subprocess call without shell=True check
+  "T201",    # print found
+]
 # Preserve suppression codes for precise annotations and mapping order.
 external = [ "IMM", "MOR", "PAN" ]  # codespell:ignore
 pydocstyle.convention = "google"

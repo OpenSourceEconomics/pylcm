@@ -29,6 +29,7 @@ from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEn
 from lcm.typing import (
     ActionName,
     DiscreteAction,
+    DiscreteState,
     FloatND,
     FunctionName,
     Period,
@@ -61,7 +62,7 @@ class RegimeId:
     last: ScalarInt
 
 
-def utility(*, good: DiscreteAction, move: DiscreteAction) -> FloatND:
+def utility(*, good: DiscreteState, move: DiscreteAction) -> FloatND:
     return 1.0 * good + 0.0 * move
 
 

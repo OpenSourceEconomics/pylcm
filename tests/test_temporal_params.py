@@ -1040,7 +1040,7 @@ def _joint_output(*, match: FloatND, shift: FloatND) -> FloatND:
     return match + shift
 
 
-def _wealth_value(*, wealth: FloatND) -> FloatND:
+def _wealth_value(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 

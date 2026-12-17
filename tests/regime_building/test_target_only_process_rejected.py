@@ -19,7 +19,13 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -32,8 +38,12 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
+
+
+def _discrete_shock_utility(shock: DiscreteState) -> ScalarFloat:
+    return shock.astype(jnp.float32)
 
 
 def _next_target() -> ScalarInt:
@@ -227,7 +237,7 @@ def test_process_only_target_matches_equivalent_target_with_inert_nonprocess_law
         )
 
     def _shock_and_inert_utility(
-        *, shock: ScalarFloat, extra: ScalarFloat
+        *, shock: ContinuousState, extra: ContinuousState
     ) -> ScalarFloat:
         return shock + jnp.float32(0) * extra
 
@@ -407,7 +417,7 @@ def test_target_only_discrete_state_on_a_nonterminal_target_is_rejected() -> Non
                     # completeness; it says nothing about the incoming
                     # (source -> target) edge under test.
                     state_transitions={"shock": fixed_transition("shock")},
-                    functions={"utility": _shock_utility},
+                    functions={"utility": _discrete_shock_utility},
                 ),
                 "source": Regime(
                     functions={"utility": _zero_utility},

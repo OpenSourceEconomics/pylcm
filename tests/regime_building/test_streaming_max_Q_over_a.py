@@ -1107,7 +1107,7 @@ _COUPLE = ("f", "m")
 def _interpolated_Q_and_F(
     *,
     consumption: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Log consumption plus a continuation interpolated linearly on a wealth grid."""
@@ -1122,7 +1122,7 @@ def _interpolated_Q_and_F(
 def _interpolated_couple_Q_and_F(
     *,
     consumption: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Two members' values of the interpolated kernel, on a trailing member axis."""
@@ -1205,7 +1205,9 @@ def _decision_kernel(
 
     # keyword-only-exempt: library-callback=jax.vmap
     def decide(
-        wealth: FloatND, consumption: FloatND, V_arr: Mapping[RegimeName, FloatND]
+        wealth: ContinuousState,
+        consumption: FloatND,
+        V_arr: Mapping[RegimeName, FloatND],
     ) -> tuple[IntND, FloatND]:
         result = cast(
             "CollectiveHardMaxResult",
@@ -1317,7 +1319,7 @@ _N_WEALTH_NODES = 50
 # keyword-only-exempt: library-callback=jax.vmap
 def _lottery_action_value(
     consumption: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
     transition_row: IntND,
     next_values: FloatND,
     transition_probs: FloatND,
@@ -1347,7 +1349,7 @@ def _lottery_action_value(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _lottery_cell_value(
-    wealth: FloatND,
+    wealth: ContinuousState,
     transition_row: IntND,
     consumption: FloatND,
     next_values: FloatND,

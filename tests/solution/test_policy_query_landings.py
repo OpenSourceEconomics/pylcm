@@ -20,7 +20,13 @@ from lcm import (
 )
 from lcm.exceptions import OffGridStateError
 from lcm.shocks import Normal, ShockGroup, UserNodes
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 type LandingCase = Literal[
@@ -99,35 +105,37 @@ class _Regimes:
     destination: ScalarInt
 
 
-def _female(*, wealth: FloatND, action: IntND, eps: FloatND) -> FloatND:
+def _female(
+    *, wealth: ContinuousState, action: DiscreteAction, eps: FloatND
+) -> FloatND:
     return wealth + action + eps
 
 
-def _male(*, wealth: FloatND, action: IntND, eps: FloatND) -> FloatND:
+def _male(*, wealth: ContinuousState, action: DiscreteAction, eps: FloatND) -> FloatND:
     return wealth + action - eps
 
 
-def _terminal(wealth: FloatND) -> FloatND:
+def _terminal(wealth: ContinuousState) -> FloatND:
     return 2.0 * wealth
 
 
-def _admit_zero(action: IntND) -> BoolND:
+def _admit_zero(action: DiscreteAction) -> BoolND:
     return action == 0
 
 
-def _on_grid(action: IntND) -> FloatND:
+def _on_grid(action: DiscreteAction) -> FloatND:
     return 1.0 * action
 
 
-def _double(action: IntND) -> FloatND:
+def _double(action: DiscreteAction) -> FloatND:
     return 2.0 * action
 
 
-def _shock_tail(*, action: IntND, eps: FloatND) -> FloatND:
+def _shock_tail(*, action: DiscreteAction, eps: FloatND) -> FloatND:
     return 1.0 * action + 2.0 * (eps > 0)
 
 
-def _bad_loser(action: IntND) -> FloatND:
+def _bad_loser(action: DiscreteAction) -> FloatND:
     return jnp.where(action == 0, -1.0, 1.0)
 
 

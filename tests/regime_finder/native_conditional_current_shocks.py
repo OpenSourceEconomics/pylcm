@@ -16,7 +16,12 @@ from lcm import (
     categorical,
 )
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 from _lcm_regime_finder import analyze_production, verify_production_result
 from _lcm_regime_finder.model_snapshot import read_model
@@ -52,7 +57,7 @@ def stay() -> float:
     return 0.5
 
 
-def payoff(offer: DiscreteState, choice: DiscreteState) -> FloatND:
+def payoff(offer: DiscreteState, choice: DiscreteAction) -> FloatND:
     return offer + choice * (2.0 * offer - 1.0)
 
 

@@ -64,7 +64,7 @@ class RegimeId:
     last: ScalarInt
 
 
-def _flat_utility(*, stock: FloatND, move: DiscreteAction) -> FloatND:
+def _flat_utility(*, stock: DiscreteState, move: DiscreteAction) -> FloatND:
     return 0.0 * stock + 0.0 * move
 
 

@@ -311,7 +311,7 @@ def test_get_params_template_omits_fixed_near_miss_parameters() -> None:
 
 
 def _template_threshold_utility(
-    *, abcde: FloatND, abxde: FloatND, abxyf: FloatND
+    *, abcde: ContinuousState, abxde: FloatND, abxyf: FloatND
 ) -> FloatND:
     return abcde + abxde + abxyf
 

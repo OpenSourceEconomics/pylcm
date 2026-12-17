@@ -40,7 +40,12 @@ from lcm.exceptions import (
 
 # `mu=1, sigma=0.5, n_std=2` at three points puts equidistant nodes on
 # `(0, 1, 2)`, so entering at the process's own law is worth `mu`.
-from lcm.typing import ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 
 _MU = 1.0
 _LAW = {"mu": _MU, "sigma": 0.5, "n_std": 2.0}
@@ -57,16 +62,16 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
-def _impute_carried(wealth: ScalarFloat) -> ScalarFloat:
+def _impute_carried(wealth: ContinuousState) -> ContinuousState:
     """Solve-phase value of the carried state, imputed rather than gridded."""
     return wealth * 0.5
 
 
-def _evolve_carried(carried: ScalarFloat) -> ScalarFloat:
+def _evolve_carried(carried: ContinuousState) -> ScalarFloat:
     return carried
 
 

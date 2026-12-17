@@ -42,7 +42,14 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionRule
 from lcm.exceptions import ExecutionPlanningError, RegimeInitializationError
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 
 
@@ -104,7 +111,7 @@ _SEPARATES = {
 class _StayValue:
     member: int
 
-    def __call__(self, *, case: IntND, choice: IntND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, choice: DiscreteAction) -> FloatND:
         return jnp.asarray(_STAY)[case, choice, self.member]
 
 
@@ -116,11 +123,11 @@ class _Constant:
         return self.value
 
 
-def _feasible(*, case: IntND) -> BoolND:
+def _feasible(*, case: DiscreteState) -> BoolND:
     return case != _INFEASIBLE
 
 
-def _available(*, case: IntND) -> BoolND:
+def _available(*, case: DiscreteState) -> BoolND:
     return case != _UNAVAILABLE
 
 
@@ -251,7 +258,7 @@ class _Singleton:
     target: ScalarInt
 
 
-def _choice(*, choice: IntND) -> FloatND:
+def _choice(*, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(choice, dtype=float)
 
 
@@ -432,7 +439,7 @@ def _settled_values(*, tie: Literal["stay", "leave"]) -> np.ndarray:
 class _CellValue:
     values: tuple[float, ...]
 
-    def __call__(self, *, case: IntND) -> FloatND:
+    def __call__(self, *, case: DiscreteState) -> FloatND:
         return jnp.asarray(self.values)[case]
 
 
@@ -443,7 +450,7 @@ class _Divided:
     intercepts: tuple[float, ...]
     slope: float
 
-    def __call__(self, *, case: IntND, share: FloatND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, share: FloatND) -> FloatND:
         return jnp.asarray(self.intercepts)[case] + self.slope * share
 
 
@@ -454,11 +461,11 @@ def _divided(member: int) -> _Divided:
     )
 
 
-def _settle_available(*, case: IntND) -> BoolND:
+def _settle_available(*, case: DiscreteState) -> BoolND:
     return case != _SETTLE_UNAVAILABLE
 
 
-def _assets(*, assets: FloatND) -> FloatND:
+def _assets(*, assets: ContinuousState) -> FloatND:
     return assets
 
 
@@ -585,7 +592,7 @@ class _Poisoned:
     cells: tuple[int, ...]
     point: float
 
-    def __call__(self, *, case: IntND, share: FloatND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, share: FloatND) -> FloatND:
         slope = 4.0 if self.member == 0 else -4.0
         # Candidates are a quarter apart, so the band holds exactly one of them.
         poisoned = jnp.isin(case, jnp.asarray(self.cells)) & (
@@ -897,7 +904,7 @@ def _published(
 class _CellFlag:
     values: tuple[bool, ...]
 
-    def __call__(self, *, case: IntND) -> BoolND:
+    def __call__(self, *, case: DiscreteState) -> BoolND:
         return jnp.asarray(self.values)[case]
 
 
@@ -905,7 +912,7 @@ class _CellFlag:
 _FLOOR_F = 2.0
 
 
-def _solvent(*, assets: FloatND) -> BoolND:
+def _solvent(*, assets: ContinuousState) -> BoolND:
     return assets >= _FLOOR_F
 
 
@@ -1138,27 +1145,27 @@ def test_transfer_searches_the_candidates_past_an_unsupported_default() -> None:
 _UNDEFINED_STAY = ((3.0, -np.inf), (0.0, -np.inf))
 
 
-def _undefined_stay_f(*, case: IntND, choice: IntND) -> FloatND:
+def _undefined_stay_f(*, case: DiscreteState, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(_UNDEFINED_STAY)[case, 0] + 0.0 * choice
 
 
-def _undefined_stay_m(*, case: IntND, choice: IntND) -> FloatND:
+def _undefined_stay_m(*, case: DiscreteState, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(_UNDEFINED_STAY)[case, 1] + 0.0 * choice
 
 
-def _only_the_first_action(*, choice: IntND) -> BoolND:
+def _only_the_first_action(*, choice: DiscreteAction) -> BoolND:
     return choice == 0
 
 
-def _below_the_grid(*, case: IntND) -> FloatND:
+def _below_the_grid(*, case: DiscreteState) -> FloatND:
     return -1.0 + 0.0 * case
 
 
-def _nonnegative_assets(*, assets: FloatND) -> BoolND:
+def _nonnegative_assets(*, assets: ContinuousState) -> BoolND:
     return assets >= 0.0
 
 
-def _own_assets(*, assets: FloatND, c: IntND) -> FloatND:
+def _own_assets(*, assets: ContinuousState, c: DiscreteAction) -> FloatND:
     return assets + 0.0 * c
 
 
@@ -1166,7 +1173,7 @@ def _paid(*, t: FloatND) -> FloatND:
     return t
 
 
-def _no_default(*, case: IntND) -> FloatND:
+def _no_default(*, case: DiscreteState) -> FloatND:
     return 0.0 * case
 
 

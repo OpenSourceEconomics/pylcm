@@ -56,7 +56,16 @@ from lcm.shocks import (
     QuasiMonteCarlo,
     ShockGroup,
 )
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 
 _N_EXP = 3
@@ -101,7 +110,11 @@ class _Offered:
 
 
 def _single_f(
-    *, experience: IntND, work: IntND, wage_f: FloatND, taste_f: FloatND
+    *,
+    experience: DiscreteState,
+    work: DiscreteAction,
+    wage_f: FloatND,
+    taste_f: FloatND,
 ) -> FloatND:
     return (
         1 + work * (2 + 0.2 * experience + wage_f) + (2.45 + 0.1 * taste_f) * (1 - work)
@@ -109,27 +122,35 @@ def _single_f(
 
 
 def _single_m(
-    *, experience: IntND, work: IntND, wage_m: FloatND, taste_m: FloatND
+    *,
+    experience: DiscreteState,
+    work: DiscreteAction,
+    wage_m: FloatND,
+    taste_m: FloatND,
 ) -> FloatND:
     return (
         1 + work * (3 + 0.2 * experience + wage_m) + (2.45 + 0.1 * taste_m) * (1 - work)
     )
 
 
-def _alone_f(*, experience: IntND, work: IntND, wage_f: FloatND) -> FloatND:
+def _alone_f(
+    *, experience: DiscreteState, work: DiscreteAction, wage_f: FloatND
+) -> FloatND:
     return 1 + work * (2 + 0.2 * experience + wage_f) + 2.4 * (1 - work)
 
 
-def _alone_m(*, experience: IntND, work: IntND, wage_m: FloatND) -> FloatND:
+def _alone_m(
+    *, experience: DiscreteState, work: DiscreteAction, wage_m: FloatND
+) -> FloatND:
     return 1 + work * (3 + 0.2 * experience + wage_m) + 2.4 * (1 - work)
 
 
 def _consumption(
     *,
-    experience_f: IntND,
-    experience_m: IntND,
-    work_f: IntND,
-    work_m: IntND,
+    experience_f: DiscreteState,
+    experience_m: DiscreteState,
+    work_f: DiscreteAction,
+    work_m: DiscreteAction,
     wage_f: FloatND,
     wage_m: FloatND,
     match: FloatND,
@@ -144,14 +165,14 @@ def _consumption(
 
 def _lasting_consumption(
     *,
-    experience_f: IntND,
-    experience_m: IntND,
-    work_f: IntND,
-    work_m: IntND,
+    experience_f: DiscreteState,
+    experience_m: DiscreteState,
+    work_f: DiscreteAction,
+    work_m: DiscreteAction,
     wage_f: FloatND,
     wage_m: FloatND,
     match: FloatND,
-    last_match: FloatND,
+    last_match: ContinuousState,
 ) -> FloatND:
     return last_match + _consumption(
         experience_f=experience_f,
@@ -168,23 +189,23 @@ def _carry_match(*, match: FloatND) -> FloatND:
     return match
 
 
-def _couple_f(*, consumption: FloatND, work_f: IntND) -> FloatND:
+def _couple_f(*, consumption: FloatND, work_f: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.45 * (1 - work_f) + 1
 
 
-def _couple_m(*, consumption: FloatND, work_m: IntND) -> FloatND:
+def _couple_m(*, consumption: FloatND, work_m: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.5 * (1 - work_m) + 1
 
 
-def _experience(experience: IntND) -> IntND:
+def _experience(experience: DiscreteState) -> IntND:
     return experience
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
-def _experience_m(experience_m: IntND) -> IntND:
+def _experience_m(experience_m: DiscreteState) -> IntND:
     return experience_m
 
 
@@ -204,15 +225,15 @@ def _offer_m(offer_m: IntND) -> BoolND:
     return offer_m == 1
 
 
-def _next_experience(*, experience: IntND, work: IntND) -> IntND:
+def _next_experience(*, experience: DiscreteState, work: DiscreteAction) -> IntND:
     return jnp.minimum(experience + work, _N_EXP - 1)
 
 
-def _next_f(*, experience_f: IntND, work_f: IntND) -> IntND:
+def _next_f(*, experience_f: DiscreteState, work_f: DiscreteAction) -> IntND:
     return jnp.minimum(experience_f + work_f, _N_EXP - 1)
 
 
-def _next_m(*, experience_m: IntND, work_m: IntND) -> IntND:
+def _next_m(*, experience_m: DiscreteState, work_m: DiscreteAction) -> IntND:
     return jnp.minimum(experience_m + work_m, _N_EXP - 1)
 
 

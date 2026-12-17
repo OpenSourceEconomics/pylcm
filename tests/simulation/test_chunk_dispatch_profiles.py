@@ -21,7 +21,10 @@ from lcm import (
     categorical,
 )
 from lcm.ages import AgeGrid
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    DiscreteState,
+    ScalarInt,
+)
 from tests.simulation._callback_types import ChunkResults
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
@@ -36,15 +39,15 @@ class _Flag:
     one: ScalarInt
 
 
-def _flag_utility(flag: jax.Array) -> jax.Array:
+def _flag_utility(flag: DiscreteState) -> jax.Array:
     return flag + 1.0
 
 
-def _promote_flag(flag: jax.Array) -> jax.Array:
+def _promote_flag(flag: DiscreteState) -> jax.Array:
     return flag.astype(jnp.int64)
 
 
-def _keep_flag(flag: jax.Array) -> jax.Array:
+def _keep_flag(flag: DiscreteState) -> jax.Array:
     return flag
 
 

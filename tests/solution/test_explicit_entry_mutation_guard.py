@@ -33,7 +33,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _RISK_AVERSION = 2.0
 # Nodes `(0, 1, 2)` under payoff `shock**2` give `V = (0, 1, 4)`; entering at
@@ -52,7 +57,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _squared_shock_utility(shock: ScalarFloat) -> FloatND:
+def _squared_shock_utility(shock: ContinuousState) -> FloatND:
     return shock**2
 
 

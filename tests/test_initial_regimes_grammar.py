@@ -24,7 +24,14 @@ from lcm.exceptions import ModelInitializationError
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import AgeCaseLaw, AgeSelector
-from lcm.typing import FloatND, RegimeName, ScalarInt, UserAge, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserAge,
+    UserFunction,
+)
 
 AGES = AgeGrid(start=25, inclusive_stop=75, step="10Y")
 
@@ -36,14 +43,22 @@ class RegimeId:
     dead: ScalarInt
 
 
-def _utility(*, wealth: FloatND) -> FloatND:
+def _utility(*, wealth: ContinuousState) -> FloatND:
     return wealth
+
+
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _zero_utility() -> float:
+    return 0.0
 
 
 def _regime() -> Regime:
     return Regime(
         states={"wealth": LinSpacedGrid(start=0, stop=100, n_points=3)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         functions={"utility": _utility},
     )
 
@@ -76,7 +91,7 @@ def _regimes() -> dict[RegimeName, Regime]:
     return {
         "working": _regime(),
         "retirement": _regime(),
-        "dead": Regime(functions={"utility": lambda: 0.0}),
+        "dead": Regime(functions={"utility": _zero_utility}),
     }
 
 

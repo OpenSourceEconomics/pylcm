@@ -94,7 +94,7 @@ def borrowing_constraint(
     return consumption <= wealth
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     """End-of-period savings (the post-decision state)."""
     return wealth - consumption
 

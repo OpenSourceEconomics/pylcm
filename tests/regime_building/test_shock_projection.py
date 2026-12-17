@@ -705,31 +705,35 @@ def _husband_from_offer(offer_edu: ScalarInt) -> ScalarInt:
     return offer_edu
 
 
-def _stay_job(edu_f: ScalarInt) -> FloatND:
+def _stay_job(edu_f: DiscreteState) -> FloatND:
     return 1.8 + 0.0 * edu_f
 
 
-def _stay_wage(edu_f: ScalarInt) -> FloatND:
+def _stay_wage(edu_f: DiscreteState) -> FloatND:
     return 1.0 + 0.0 * edu_f
 
 
-def _single_man(edu: ScalarInt) -> FloatND:
+def _single_man(edu: DiscreteState) -> FloatND:
     return 0.5 + 0.0 * edu
 
 
-def _wife_job(*, edu_f: ScalarInt, edu_m: ScalarInt, job_m: ScalarInt) -> FloatND:
+def _wife_job(
+    *, edu_f: DiscreteState, edu_m: DiscreteState, job_m: ScalarInt
+) -> FloatND:
     return 1.0 + 1.5 * job_m + 0.0 * edu_f + 0.0 * edu_m
 
 
-def _husband_job(*, edu_m: ScalarInt, job_m: ScalarInt) -> FloatND:
+def _husband_job(*, edu_m: DiscreteState, job_m: ScalarInt) -> FloatND:
     return 1.0 + 2.0 * job_m + 0.0 * edu_m
 
 
-def _wife_wage(*, edu_f: ScalarInt, edu_m: ScalarInt, wage_m: FloatND) -> FloatND:
+def _wife_wage(
+    *, edu_f: DiscreteState, edu_m: DiscreteState, wage_m: FloatND
+) -> FloatND:
     return wage_m + 0.0 * edu_f + 0.0 * edu_m
 
 
-def _husband_wage(*, edu_m: ScalarInt, wage_m: FloatND) -> FloatND:
+def _husband_wage(*, edu_m: DiscreteState, wage_m: FloatND) -> FloatND:
     return 10.0 + 0.0 * wage_m + 0.0 * edu_m
 
 
@@ -872,11 +876,11 @@ def _g_by_level(level: FloatND) -> FloatND:
     return jnp.stack((1.0 - level, level))
 
 
-def _level(x: ScalarInt) -> FloatND:
+def _level(x: DiscreteState) -> FloatND:
     return jnp.where(x == 0, 2.0 / 3.0, 1.0 / 3.0)
 
 
-def _same_level(x: ScalarInt) -> FloatND:
+def _same_level(x: DiscreteState) -> FloatND:
     return jnp.where(x < 1, 2.0 / 3.0, 1.0 / 3.0)
 
 
@@ -884,15 +888,15 @@ def _stay() -> FloatND:
     return jnp.asarray(0.5)
 
 
-def _land(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+def _land(*, g: ScalarInt, x: DiscreteState) -> FloatND:
     return 1.0 * g + 0.0 * x
 
 
-def _land_f(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+def _land_f(*, g: ScalarInt, x: DiscreteState) -> FloatND:
     return 1.0 * g + 0.0 * x
 
 
-def _land_m(*, g: ScalarInt, x: ScalarInt) -> FloatND:
+def _land_m(*, g: ScalarInt, x: DiscreteState) -> FloatND:
     return 1.0 * g + 0.0 * x
 
 

@@ -302,9 +302,17 @@ def _keeper_no_adjustment_function(
     annotation-consistency check (which requires every consumer of a leaf to
     agree) stays satisfied.
     """
-    annotation = _annotation_of_arg(functions=functions, arg_name=durable_state)
+    # The keeper replaces the outer post-decision's producer, so it returns the
+    # annotation that value's readers give it.
     keep_outer_post_decision = with_signature(
-        args={durable_state: annotation}, return_annotation=annotation
+        args={
+            durable_state: _annotation_of_arg(
+                functions=functions, arg_name=durable_state
+            )
+        },
+        return_annotation=_annotation_of_arg(
+            functions=functions, arg_name=outer_post_decision
+        ),
     )(
         _KeeperNoAdjustment(
             durable_state=durable_state, no_adjustment_func=no_adjustment_func

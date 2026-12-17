@@ -2728,11 +2728,11 @@ def _halfway(x: ContinuousState) -> ContinuousState:
     return 0.5 * x
 
 
-def _left_value(x: ContinuousState) -> FloatND:
+def _left_value(x: DiscreteState) -> FloatND:
     return 1.0 + 2.0 * x
 
 
-def _right_value(x: ContinuousState) -> FloatND:
+def _right_value(x: DiscreteState) -> FloatND:
     return 3.0 + 2.0 * x
 
 
@@ -2915,12 +2915,12 @@ class _ShockRegimeId:
     last: ScalarInt
 
 
-def _shock_flow(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
+def _shock_flow(*, wealth: DiscreteState, action: DiscreteAction) -> FloatND:
     return wealth + 2.0 * action
 
 
 def _current_shock_flow(
-    *, wealth: ContinuousState, action: DiscreteAction, eps: FloatND
+    *, wealth: DiscreteState, action: DiscreteAction, eps: FloatND
 ) -> FloatND:
     return wealth + 2.0 * action + eps * (2 * action - 1)
 
@@ -2929,7 +2929,7 @@ def _land_at_action(*, action: DiscreteAction) -> ContinuousState:
     return 1.0 * action
 
 
-def _last_value(*, wealth: ContinuousState) -> FloatND:
+def _last_value(*, wealth: DiscreteState) -> FloatND:
     return 1.0 + wealth
 
 

@@ -8,7 +8,11 @@ import pytest
 from lcm import JointTransition, LinSpacedGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
-from lcm.typing import FloatND, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    UserFunction,
+)
 
 
 class _JointKwargs(TypedDict):
@@ -26,7 +30,7 @@ def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _utility(wealth: float) -> FloatND:
+def _utility(wealth: ContinuousState) -> FloatND:
     return jnp.asarray(wealth)
 
 

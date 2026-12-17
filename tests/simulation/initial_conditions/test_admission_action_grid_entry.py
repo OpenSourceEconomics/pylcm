@@ -37,6 +37,9 @@ from lcm.exceptions import ExecutionPlanningError, InvalidInitialConditionsError
 from lcm.solver_api import SolutionResult
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
     FloatND,
     IntND,
     ScalarInt,
@@ -53,15 +56,19 @@ class _Choice:
     high: ScalarInt
 
 
-def _utility(*, wealth: FloatND, choice: ScalarInt, saving: FloatND) -> FloatND:
+def _utility(
+    *, wealth: ContinuousState, choice: DiscreteAction, saving: ContinuousAction
+) -> FloatND:
     return wealth + 3 * choice + saving
 
 
-def _feasible(*, wealth: FloatND, choice: ScalarInt, saving: FloatND) -> BoolND:
+def _feasible(
+    *, wealth: ContinuousState, choice: DiscreteAction, saving: ContinuousAction
+) -> BoolND:
     return choice + saving <= wealth
 
 
-def _terminal_utility(wealth: FloatND) -> FloatND:
+def _terminal_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 

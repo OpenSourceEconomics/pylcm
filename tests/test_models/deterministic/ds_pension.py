@@ -71,7 +71,7 @@ class RegimeId:
     dead: ScalarInt
 
 
-def _crra(*, consumption: FloatND, crra: float) -> FloatND:
+def _crra(*, consumption: ContinuousAction, crra: float) -> FloatND:
     # `jnp.where` evaluates both branches, so the unselected one must stay
     # finite: at `crra == 1` the power branch is `c**0 / 0`, and while that
     # infinity is discarded from the primal it reaches the derivative as

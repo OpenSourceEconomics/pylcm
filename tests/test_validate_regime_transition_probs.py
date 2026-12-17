@@ -24,7 +24,17 @@ from lcm.exceptions import (
     InvalidStateTransitionProbabilitiesError,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.typing import DiscreteAction, FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from lcm_examples.mortality import RegimeId as MortalityRegimeId
 from lcm_examples.mortality import get_model, get_params
 
@@ -252,6 +262,24 @@ def _next_regime_only_fails_for_leave(action: DiscreteAction) -> FloatND:
     )
 
 
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _budget(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+    return consumption <= wealth
+
+
+def _active_utility(consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _terminal_utility(wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
 def _build_action_dependent_model() -> tuple[Model, UserParams]:
     """Build a minimal model whose transition bug only shows for the second action."""
     active = UserRegime(
@@ -260,13 +288,13 @@ def _build_action_dependent_model() -> tuple[Model, UserParams]:
             "consumption": LinSpacedGrid(start=1, stop=10, n_points=5),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth, consumption: wealth - consumption},
-        constraints={"budget": lambda consumption, wealth: consumption <= wealth},
-        functions={"utility": lambda consumption: jnp.log(consumption)},  # noqa: PLW0108
+        state_transitions={"wealth": _next_wealth},
+        constraints={"budget": _budget},
+        functions={"utility": _active_utility},
     )
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={"utility": lambda wealth: jnp.log(wealth)},  # noqa: PLW0108
+        functions={"utility": _terminal_utility},
     )
     model = Model(
         regimes={"active": active, "terminal": terminal},
@@ -319,13 +347,13 @@ def test_regime_transition_validation_passes_period_as_int32() -> None:
             "consumption": LinSpacedGrid(start=1, stop=10, n_points=5),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth, consumption: wealth - consumption},
-        constraints={"budget": lambda consumption, wealth: consumption <= wealth},
-        functions={"utility": lambda consumption: jnp.log(consumption)},  # noqa: PLW0108
+        state_transitions={"wealth": _next_wealth},
+        constraints={"budget": _budget},
+        functions={"utility": _active_utility},
     )
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={"utility": lambda wealth: jnp.log(wealth)},  # noqa: PLW0108
+        functions={"utility": _terminal_utility},
     )
     model = Model(
         regimes={"active": active, "terminal": terminal},
@@ -447,6 +475,10 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
+def _aux_is_valid(aux: DiscreteState) -> BoolND:
+    return aux >= 0
+
+
 def _malformed_aux_probs() -> FloatND:
     """Deliberately invalid: [0.5, 0.6] does not sum to 1."""
     return jnp.array([0.5, 0.6])
@@ -466,7 +498,7 @@ def test_coarse_state_transition_is_checked_with_empty_period_targets() -> None:
                 state_transitions={
                     "aux": StochasticTransition(func=_malformed_aux_probs)
                 },
-                constraints={"aux_is_valid": lambda aux: aux >= 0},
+                constraints={"aux_is_valid": _aux_is_valid},
                 functions={"utility": _zero_utility},
             ),
             "term": UserRegime(

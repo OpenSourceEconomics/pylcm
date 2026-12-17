@@ -41,7 +41,11 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+)
 from tests.simulation._callback_types import OperandPlacement, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
 from tests.simulation.test_current_composition_actions import (
@@ -188,16 +192,18 @@ def test_tagged_current_paths_keep_original_rows_on_agent_mesh(
 
 
 def _composition_mesh_target_flow(
-    *, shared_signal: FloatND, choice: ScalarInt
+    *, shared_signal: FloatND, choice: DiscreteAction
 ) -> FloatND:
     return 20.0 + (2 * choice - 1) * shared_signal
 
 
-def _composition_mesh_source_next(*, location: FloatND) -> FloatND:
+def _composition_mesh_source_next(*, location: ContinuousState) -> FloatND:
     return location + 100
 
 
-def _composition_mesh_target_next(*, location: FloatND, choice: ScalarInt) -> FloatND:
+def _composition_mesh_target_next(
+    *, location: ContinuousState, choice: DiscreteAction
+) -> FloatND:
     return location + 1 + choice
 
 

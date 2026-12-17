@@ -31,7 +31,13 @@ from lcm.exceptions import (
     UnsupportedOperationError,
 )
 from lcm.shocks import PhysicalValues, ShockGroup, Uniform, UserNodes
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.simulation.test_current_composition_actions import _hidden_offer_model
 
 
@@ -41,28 +47,30 @@ class _RegimeId:
     target: ScalarInt
 
 
-def _stay(*, x: FloatND) -> FloatND:
+def _stay(*, x: ContinuousState) -> FloatND:
     return 0.5 + 0.0 * x
 
 
-def _mapped_y(*, x: FloatND) -> FloatND:
+def _mapped_y(*, x: ContinuousState) -> FloatND:
     """The target state `y` is the source state `x`, on the same grid."""
     return x
 
 
-def _available(*, x: FloatND) -> BoolND:
+def _available(*, x: ContinuousState) -> BoolND:
     return x > 10
 
 
-def _lower(*, y: FloatND, age: FloatND, period: IntND) -> FloatND:
+def _lower(*, y: ContinuousState, age: FloatND, period: IntND) -> FloatND:
     return jnp.where(period.dtype == jnp.int32, y + age + period, jnp.nan)
 
 
-def _upper(*, y: FloatND, age: FloatND, period: IntND, width: FloatND) -> FloatND:
+def _upper(
+    *, y: ContinuousState, age: FloatND, period: IntND, width: FloatND
+) -> FloatND:
     return _lower(y=y, age=age, period=period) + width
 
 
-def _target(*, signal: FloatND, y: FloatND) -> FloatND:
+def _target(*, signal: FloatND, y: ContinuousState) -> FloatND:
     return signal + 0.0 * y
 
 

@@ -45,7 +45,16 @@ from lcm.exceptions import (
     ShockDeclarationError,
     UnsupportedOperationError,
 )
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt, StateName
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=False)
@@ -75,7 +84,7 @@ class _Weight:
 class _Payoff:
     values: tuple[int, ...]
 
-    def __call__(self, *, mu: IntND, choice: IntND) -> FloatND:
+    def __call__(self, *, mu: DiscreteState, choice: DiscreteAction) -> FloatND:
         return jnp.asarray(self.values, dtype=float)[mu] - 3.0 * (choice - mu) ** 2
 
 
@@ -412,7 +421,7 @@ def test_budgeted_composition_action_replay_reports_the_unbudgeted_raw_results()
     _assert_same_raw_results(actual=actual, expected=expected)
 
 
-def _reset_weight(*, mu: IntND) -> IntND:
+def _reset_weight(*, mu: DiscreteState) -> IntND:
     return jnp.zeros_like(mu)
 
 
@@ -463,15 +472,15 @@ def test_renegotiation_is_part_of_the_durable_solution_identity() -> None:
     )
 
 
-def _female_tradeoff(*, choice: IntND) -> FloatND:
+def _female_tradeoff(*, choice: DiscreteAction) -> FloatND:
     return jnp.where(choice == 0, 3.0, 0.0)
 
 
-def _male_tradeoff(*, choice: IntND) -> FloatND:
+def _male_tradeoff(*, choice: DiscreteAction) -> FloatND:
     return jnp.where(choice == 0, -1.0, 2.0)
 
 
-def _state_weight(*, mu: IntND) -> FloatND:
+def _state_weight(*, mu: DiscreteState) -> FloatND:
     return 2.0 ** (1 - jnp.asarray(mu, dtype=float))
 
 
@@ -545,23 +554,23 @@ def _unreachable_landing() -> float:
     return 99.0
 
 
-def _female_retirement(*, assets: FloatND) -> FloatND:
+def _female_retirement(*, assets: ContinuousState) -> FloatND:
     return assets / 2
 
 
-def _male_retirement(*, assets: FloatND) -> FloatND:
+def _male_retirement(*, assets: ContinuousState) -> FloatND:
     return 2 * assets
 
 
-def _low_assets_gate(*, assets: FloatND) -> BoolND:
+def _low_assets_gate(*, assets: ContinuousState) -> BoolND:
     return assets < 3
 
 
-def _open_female(*, assets: FloatND) -> FloatND:
+def _open_female(*, assets: ContinuousState) -> FloatND:
     return assets / 2 + 1
 
 
-def _open_male(*, assets: FloatND) -> FloatND:
+def _open_male(*, assets: ContinuousState) -> FloatND:
     return 2 * assets - 1
 
 
@@ -772,7 +781,7 @@ class TableUtility:
     values: tuple[tuple[float, ...], ...]
     overflow: bool = False
 
-    def __call__(self, *, mu: IntND, choice: IntND) -> FloatND:
+    def __call__(self, *, mu: DiscreteState, choice: DiscreteAction) -> FloatND:
         value = jnp.asarray(self.values, dtype=float)[mu, choice]
         return value * jnp.exp(jnp.asarray(1000.0)) if self.overflow else value
 
@@ -781,7 +790,7 @@ class TableUtility:
 class Feasibility:
     values: tuple[tuple[bool, ...], ...]
 
-    def __call__(self, *, mu: IntND, choice: IntND) -> BoolND:
+    def __call__(self, *, mu: DiscreteState, choice: DiscreteAction) -> BoolND:
         return jnp.asarray(self.values, dtype=bool)[mu, choice]
 
 

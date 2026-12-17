@@ -93,7 +93,7 @@ def utility_retirement(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def savings_post(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings_post(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

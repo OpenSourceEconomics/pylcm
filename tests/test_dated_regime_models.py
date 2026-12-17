@@ -48,6 +48,7 @@ from lcm.transition import (
 )
 from lcm.typing import (
     BoolND,
+    ContinuousState,
     DiscreteState,
     FloatND,
     Period,
@@ -93,8 +94,12 @@ def _die(health: DiscreteState) -> FloatND:
     return 1 - _stay(health)
 
 
-def _utility(*, wealth: FloatND, health: DiscreteState) -> FloatND:
+def _utility(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
     return wealth + health
+
+
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
 
 
 def _regime() -> Regime:
@@ -105,13 +110,17 @@ def _regime() -> Regime:
         },
         state_transitions={
             "health": fixed_transition("health"),
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
         functions={"utility": _utility},
     )
 
 
-DEAD = Regime(functions={"utility": lambda: 0.0})
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+DEAD = Regime(functions={"utility": _zero_utility})
 
 
 def _working_law() -> ByAge:
@@ -534,8 +543,8 @@ def test_invalid_regime_selection_raises_at_every_log_level(
 def test_shared_state_law_may_name_targets_outside_the_declared_support() -> None:
     """Support comes from the graph; extra per-target state laws go unused."""
     shared_wealth_law = {
-        "working": lambda wealth: wealth,
-        "retirement": lambda wealth: wealth,
+        "working": _keep_wealth,
+        "retirement": _keep_wealth,
     }
     retirement = Regime(
         states={
@@ -573,7 +582,7 @@ def test_scheduled_cells_keep_the_annotations_of_the_laws_they_wrap() -> None:
         },
         state_transitions={
             "health": fixed_transition("health"),
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
         functions={"utility": _utility, "is_healthy": _is_healthy},
     )
@@ -766,10 +775,6 @@ def test_laws_may_read_age_ranges_from_module_constants() -> None:
 class _VectorRegimeId:
     alive: ScalarInt
     done: ScalarInt
-
-
-def _zero_utility() -> FloatND:
-    return jnp.asarray(0.0)
 
 
 def _support_only_vector() -> FloatND:

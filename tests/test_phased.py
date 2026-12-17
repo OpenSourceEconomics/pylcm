@@ -37,7 +37,24 @@ from lcm.persistence import load_solution
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement, StateEntry, StateTransitionEntry
 from lcm.transition import TransitionLaw
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserFunction, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserFunction,
+    UserParams,
+)
+
+
+def _keep_aime(aime: ContinuousState) -> ContinuousState:
+    return aime
+
+
+def _zero_utility() -> float:
+    return 0.0
 
 
 def _solve_variant(wealth: float) -> FloatND:
@@ -80,7 +97,7 @@ def test_phased_accepts_grid_and_callable() -> None:
     assert phased.simulate is grid
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
@@ -92,15 +109,17 @@ def _next_regime_probs(age: float) -> FloatND:  # noqa: ARG001
     return jnp.asarray([1.0, 0.0])
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _impute_pension_wealth(aime: float) -> float:
+def _impute_pension_wealth(aime: ContinuousState) -> ContinuousState:
     return aime * 0.1
 
 
-def _evolve_pension_wealth(pension_wealth: float) -> float:
+def _evolve_pension_wealth(pension_wealth: ContinuousState) -> ContinuousState:
     return pension_wealth * 1.03
 
 
@@ -147,7 +166,7 @@ def _carried_states() -> dict[str, StateEntry]:
 def _carried_state_transitions() -> dict[str, StateTransitionEntry]:
     return {
         "wealth": _next_wealth,
-        "aime": lambda aime: aime,
+        "aime": _keep_aime,
         "pension_wealth": _evolve_pension_wealth,
     }
 
@@ -304,7 +323,7 @@ def test_carried_state_without_law_of_motion_is_rejected() -> None:
     when the model finalizes its regimes."""
     regime, law = _build_regime(
         states=_carried_states(),
-        state_transitions={"wealth": _next_wealth, "aime": lambda aime: aime},
+        state_transitions={"wealth": _next_wealth, "aime": _keep_aime},
     )
     with pytest.raises(RegimeInitializationError, match="state_transitions"):
         finalize_regimes(
@@ -411,15 +430,21 @@ def _next_regime_working(age: float) -> ScalarInt:
     return jnp.where(age < 62, _RegimeId.working, _RegimeId.dead)
 
 
-def _belief_next_wealth(*, wealth: float, consumption: float) -> float:
+def _belief_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return wealth - consumption
 
 
-def _true_next_wealth(*, wealth: float, consumption: float) -> float:
+def _true_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return (wealth - consumption) * 1.1
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -429,7 +454,7 @@ def _exit_at_62(*, law: TransitionLaw) -> dict[str, Transition]:
 
 
 def _build_phased_law_model(*, phased_law: bool) -> Model:
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10)},
         state_transitions={
@@ -512,17 +537,19 @@ def test_phased_law_solution_matches_bare_solve_law() -> None:
             assert bool(jnp.allclose(phased_solution[period][regime_name], expected_V))
 
 
-def _belief_drift_law(*, wealth: float, belief_drift: float) -> float:
+def _belief_drift_law(
+    *, wealth: ContinuousState, belief_drift: float
+) -> ContinuousState:
     return wealth * belief_drift
 
 
-def _true_drift_law(*, wealth: float, true_drift: float) -> float:
+def _true_drift_law(*, wealth: ContinuousState, true_drift: float) -> ContinuousState:
     return wealth * true_drift
 
 
 def test_phased_law_params_template_unions_both_variants() -> None:
     """The params template lists both laws' parameters under `next_<state>`."""
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10)},
         state_transitions={
@@ -543,13 +570,21 @@ def test_phased_law_params_template_unions_both_variants() -> None:
     assert "true_drift" in template["working"]["next_wealth"]
 
 
-def _income_law(*, income: float, rho: float, sigma: float) -> float:
+def _income_law(
+    *, income: ContinuousState, rho: float, sigma: float
+) -> ContinuousState:
     return rho * income + sigma
+
+
+def _wrong_beliefs_utility(
+    *, consumption: ContinuousAction, income: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption + 0.1 * income)
 
 
 def _build_wrong_beliefs_model() -> Model:
     """One shared law, `rho` renamed apart per phase, `sigma` shared."""
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"income": LinSpacedGrid(start=0.0, stop=10.0, n_points=11)},
         state_transitions={
@@ -559,9 +594,7 @@ def _build_wrong_beliefs_model() -> Model:
             ),
         },
         actions={"consumption": LinSpacedGrid(start=0.1, stop=1.0, n_points=3)},
-        functions={
-            "utility": lambda consumption, income: jnp.log(consumption + 0.1 * income)
-        },
+        functions={"utility": _wrong_beliefs_utility},
     )
     return Model(
         regimes={"working": working, "dead": dead},
@@ -812,7 +845,7 @@ def _realized_next_regime(age: float) -> ScalarInt:  # noqa: ARG001
 
 
 def _build_phased_transition_model(*, phased_transition: bool) -> Model:
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     law = (
         Phased(solve=_plan_next_regime, simulate=_realized_next_regime)
         if phased_transition
@@ -880,7 +913,9 @@ def test_phased_regime_transition_solution_matches_bare_solve_variant() -> None:
             assert bool(jnp.allclose(phased_solution[period][regime_name], expected_V))
 
 
-def _retire_when_pension_rich(*, pension_wealth: float, age: float) -> ScalarInt:
+def _retire_when_pension_rich(
+    *, pension_wealth: ContinuousState, age: float
+) -> ScalarInt:
     return jnp.where(
         (pension_wealth > 10.0) | (age >= 62), _RegimeId.dead, _RegimeId.working
     )
@@ -894,7 +929,7 @@ def test_regime_draw_reads_carried_value() -> None:
     reads the carried state; the decision itself still follows the policy
     solved on the imputation.
     """
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10),
@@ -905,7 +940,7 @@ def test_regime_draw_reads_carried_value() -> None:
         },
         state_transitions={
             "wealth": _next_wealth,
-            "aime": lambda aime: aime,
+            "aime": _keep_aime,
             "pension_wealth": _evolve_pension_wealth,
         },
         actions={"consumption": LinSpacedGrid(start=1.0, stop=10.0, n_points=5)},
@@ -952,19 +987,19 @@ def test_model_builds_when_a_transition_reads_a_phased_function() -> None:
         dead: ScalarInt
 
     def solve_adjustment(
-        *, wealth: ScalarFloat, solve_rate: ScalarFloat
+        *, wealth: ContinuousState, solve_rate: ScalarFloat
     ) -> ScalarFloat:
         return wealth * solve_rate
 
     def simulate_adjustment(
-        *, wealth: ScalarFloat, simulate_rate: ScalarFloat
+        *, wealth: ContinuousState, simulate_rate: ScalarFloat
     ) -> ScalarFloat:
         return wealth * simulate_rate
 
     def next_wealth(adjustment: ScalarFloat) -> ScalarFloat:
         return adjustment
 
-    def utility(wealth: ScalarFloat) -> ScalarFloat:
+    def utility(wealth: ContinuousState) -> ScalarFloat:
         return wealth
 
     wealth_grid = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)

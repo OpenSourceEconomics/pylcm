@@ -461,7 +461,7 @@ def next_spouse_income_node(spouse_income_weights: FloatND) -> FloatND:
 def spouse_income(
     *,
     family_status: DiscreteState,
-    spouse_income_node: FloatND,
+    spouse_income_node: DiscreteState,
     spouse_log_income_mean: FloatND,
     spouse_log_income_sd: FloatND,
 ) -> FloatND:

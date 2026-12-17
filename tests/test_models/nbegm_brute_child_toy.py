@@ -29,6 +29,7 @@ from lcm.regime import Regime
 from lcm.solvers import NBEGM, GridSearch
 from lcm.typing import (
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     ScalarInt,
@@ -93,7 +94,7 @@ def coh_with_work(
     kind: DiscreteState,
     tax: FloatND,
     base_income: FloatND,
-    work: DiscreteState,
+    work: DiscreteAction,
     wage: float,
 ) -> FloatND:
     """Cash-on-hand with a discrete work choice adding `work * wage` earnings."""

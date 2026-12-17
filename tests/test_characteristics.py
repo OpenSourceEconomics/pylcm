@@ -25,6 +25,8 @@ from lcm.exceptions import CategoricalDefinitionError
 from lcm.regime import Regime
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
+    ContinuousState,
     DiscreteAction,
     DiscreteState,
     FloatND,
@@ -638,12 +640,14 @@ def _next_pattern_status(
     )
 
 
-def _next_wealth(*, wealth: FloatND, consumption: FloatND, income: FloatND) -> FloatND:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, income: FloatND
+) -> FloatND:
     return wealth - consumption + income
 
 
 def _utility(
-    *, consumption: FloatND, wealth: FloatND, apply: DiscreteAction
+    *, consumption: ContinuousAction, wealth: ContinuousState, apply: DiscreteAction
 ) -> FloatND:
     return jnp.log(consumption) + 0.1 * wealth - 0.1 * (apply == _Apply.yes)
 

@@ -45,7 +45,6 @@ from lcm.typing import (
     ContinuousState,
     DiscreteState,
     FloatND,
-    IntND,
     ScalarInt,
 )
 from tests.simulation._callback_types import (
@@ -107,7 +106,9 @@ def _next_regime(age: FloatND) -> ScalarInt:
     return jnp.where(age < 1, _RegimeId.working, _RegimeId.retired)
 
 
-def _consumption_values(*, wealth: FloatND, kind: IntND, age: int) -> FloatND:
+def _consumption_values(
+    *, wealth: ContinuousState, kind: DiscreteState, age: int
+) -> FloatND:
     """Value of each consumption node at a discount factor of one half.
 
     Both utilities are linear in wealth, so the interpolated continuation is

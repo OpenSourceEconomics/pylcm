@@ -22,7 +22,14 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import FloatND, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+    UserParams,
+)
 from tests.solution._callback_types import filled_toy_params
 
 _PHASES = (
@@ -70,12 +77,14 @@ def _next_regime(*, age: int) -> ScalarInt:
     return jnp.where(age < 2, RegimeId.acting, RegimeId.done)
 
 
-def _utility(*, consumption: float, work: ScalarInt, wealth: float) -> FloatND:
+def _utility(
+    *, consumption: ContinuousAction, work: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
     """Value one action cell at one wealth node."""
     return jnp.log(consumption) - 0.1 * work + 0.01 * wealth
 
 
-def _terminal_utility(*, wealth: float) -> float:
+def _terminal_utility(*, wealth: ContinuousState) -> FloatND:
     """Value the terminal regime by its wealth."""
     return wealth
 

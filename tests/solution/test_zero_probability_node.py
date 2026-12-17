@@ -28,7 +28,13 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import DiscreteState, FloatND, IntND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 
 _PARAMS = {"source": {"koopmans_aggregator": {"discount_factor": 1.0}}}
 # The entry names 10.0 at the middle node, outside income's support.
@@ -53,7 +59,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _income_utility(*, income: ScalarFloat, health: DiscreteState) -> FloatND:
+def _income_utility(*, income: ContinuousState, health: DiscreteState) -> FloatND:
     return income + 0.0 * health
 
 

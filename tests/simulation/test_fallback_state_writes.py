@@ -514,12 +514,12 @@ def _project_career(wage: ContinuousState) -> FloatND:
     return _CAREER_PER_WAGE * wage
 
 
-def _impute_career() -> FloatND:
+def _impute_career() -> ContinuousState:
     """Career while `single_f` is solved: a constant, never a grid axis."""
     return jnp.asarray(0.0)
 
 
-def _next_career(career: FloatND) -> FloatND:
+def _next_career(career: ContinuousState) -> FloatND:
     """Career law once simulation runs: one more year per period."""
     return career + 1.0
 
@@ -540,7 +540,7 @@ def _utility_single_f(*, wage: ContinuousState, work: DiscreteAction) -> FloatND
 
 
 def _utility_single_f_with_career(
-    *, wage: ContinuousState, work: DiscreteAction, career: FloatND
+    *, wage: ContinuousState, work: DiscreteAction, career: ContinuousState
 ) -> FloatND:
     """Wife's payoff in her own regime, reading her career at a zero weight.
 

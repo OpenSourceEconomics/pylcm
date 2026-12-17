@@ -226,13 +226,14 @@ from lcm import (
     PCOnWeight,
     fixed_transition,
 )
+from lcm.typing import DiscreteState
 
 
-def her_weight(*, weight):
+def her_weight(*, weight: DiscreteState):
     return weight
 
 
-def his_weight(*, weight):
+def his_weight(*, weight: DiscreteState):
     return 1.0 - weight
 
 

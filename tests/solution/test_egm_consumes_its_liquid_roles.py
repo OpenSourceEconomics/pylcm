@@ -16,7 +16,10 @@ from lcm import Model
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
 from lcm.exceptions import ModelInitializationError
 from lcm.solvers import EGM
-from lcm.typing import FloatND
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+)
 from tests.solution.test_egm_solver import _SAVINGS_GRID, _model
 
 
@@ -47,7 +50,7 @@ def test_the_liquid_state_can_fill_the_resources_role_directly() -> None:
 def test_resources_reading_beyond_the_state_are_refused() -> None:
     """`resources = wealth + transfer` reaches a leaf the kernel never applies."""
 
-    def resources(*, wealth: FloatND, transfer: float = 1.0) -> FloatND:
+    def resources(*, wealth: ContinuousState, transfer: float = 1.0) -> FloatND:
         return wealth + transfer
 
     with pytest.raises(ModelInitializationError, match="must be exactly a function"):
@@ -62,7 +65,7 @@ def test_resources_that_rescale_the_state_are_refused() -> None:
     Euler equation against `wealth` and quietly ignore the factor.
     """
 
-    def resources(wealth: FloatND) -> FloatND:
+    def resources(wealth: ContinuousState) -> FloatND:
         return 2.0 * wealth
 
     with pytest.raises(ModelInitializationError, match="must equal the liquid state"):

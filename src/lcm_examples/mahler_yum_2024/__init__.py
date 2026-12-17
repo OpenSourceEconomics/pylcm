@@ -327,7 +327,7 @@ def consumption(
     saving: ContinuousAction,
     gross_interest_rate: FloatND,
     min_consumption: FloatND,
-) -> FloatND:
+) -> ContinuousAction:
     """Consumption, with the government's consumption floor `c_tilde`.
 
     The floor is a *free top-up*: paired with `savings_constraint` (which only
@@ -350,7 +350,7 @@ def consumption(
 def consumption_utility(
     *,
     health: DiscreteState,
-    consumption: FloatND,
+    consumption: ContinuousAction,
     health_consumption_penalty: FloatND,
     sigma: FloatND,
     utility_constant: FloatND,

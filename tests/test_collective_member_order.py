@@ -34,8 +34,8 @@ from lcm import (
 from lcm.exceptions import RegimeInitializationError
 from lcm.typing import (
     DiscreteAction,
+    DiscreteState,
     FloatND,
-    IntND,
     MemberName,
     RegimeName,
     ScalarInt,
@@ -166,7 +166,7 @@ _STAY: Mapping[MemberName, tuple[int, ...]] = {"f": (-3, -1, 1, 2), "m": (4, 3, 
 class _Payoff:
     values: tuple[int, ...]
 
-    def __call__(self, *, mu: IntND, choice: IntND) -> FloatND:
+    def __call__(self, *, mu: DiscreteState, choice: DiscreteAction) -> FloatND:
         return jnp.asarray(self.values, dtype=float)[mu] - 3.0 * (choice - mu) ** 2
 
 

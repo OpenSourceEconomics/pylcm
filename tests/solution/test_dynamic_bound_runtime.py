@@ -73,6 +73,9 @@ from lcm.transition import AgeSpecializedFunction, StochasticTransition
 from lcm.typing import (
     ActionName,
     BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
     FloatND,
     Intermediate,
     IntND,
@@ -121,7 +124,7 @@ def test_public_policy_lookup_keeps_integrity_with_retained_action_parts(
     publication.
     """
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(
@@ -171,7 +174,7 @@ def test_public_policy_lookup_keeps_integrity_with_retained_action_parts(
         )
 
 
-def identity(*, wealth: FloatND) -> FloatND:
+def identity(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -189,25 +192,37 @@ def _floor_landing_model(
     invariant: bool = False,
     raised: bool = True,
 ) -> Model:
-    def floor(*, income: FloatND | IntND) -> FloatND:
+    # The income grid is discrete or continuous by parametrization, and its
+    # readers carry the role alias of that kind.
+    income_alias = DiscreteState if invariant else ContinuousState
+
+    def floor(*, income: income_alias) -> FloatND:  # ty: ignore[invalid-type-form]
         return jnp.where(invalid & (income == 1.0), jnp.nan, 0.0)
 
-    def resources(*, wealth: FloatND) -> FloatND:
+    def resources(*, wealth: ContinuousState) -> FloatND:
         return wealth
 
-    def savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
+    def savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
         return resources - consumption
 
-    def utility(*, consumption: FloatND, income: FloatND | IntND) -> FloatND:
+    def utility(
+        *,
+        consumption: ContinuousAction,
+        income: income_alias,  # ty: ignore[invalid-type-form]
+    ) -> FloatND:
         return consumption + 0.0 * income
 
     def next_wealth(*, savings: FloatND) -> FloatND:
         return savings + 3.0
 
-    def terminal(*, wealth: FloatND, income: FloatND | IntND) -> FloatND:
+    def terminal(
+        *,
+        wealth: ContinuousState,
+        income: income_alias,  # ty: ignore[invalid-type-form]
+    ) -> FloatND:
         return wealth + 0.0 * income
 
-    def gate(*, wealth: FloatND) -> BoolND:
+    def gate(*, wealth: ContinuousState) -> BoolND:
         return wealth >= -jnp.inf
 
     def certain(*, age: FloatND) -> FloatND:
@@ -474,13 +489,13 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
     exchange.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -542,7 +557,7 @@ def test_decorated_floor_cohorts_never_use_wrong_period_evaluator(
     """Decorated floors reject nonfinite values at actual agent decision periods."""
 
     def build(coordinate: float) -> UserFunction:
-        def floor(*, income: FloatND) -> FloatND:
+        def floor(*, income: ContinuousState) -> FloatND:
             return jnp.where((coordinate == 1) & (income == 0.5), jnp.nan, 0.0)
 
         return floor
@@ -580,16 +595,16 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
 ) -> None:
     """Zero household weight cannot hide invalid shared bound arithmetic."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility_a(*, consumption: FloatND) -> FloatND:
+    def utility_a(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def utility_b(*, consumption: FloatND) -> FloatND:
+    def utility_b(*, consumption: ContinuousAction) -> FloatND:
         return 3.0 * consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -639,13 +654,13 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
 def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     """The canonical EV1 reduction transports validity independently of logsum mass."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -694,13 +709,13 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     value.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -749,7 +764,7 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
     actions.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -787,7 +802,7 @@ def test_simulation_rejects_invalid_floor_only_at_actual_agent(
 ) -> None:
     """A valid solve grid cannot authorize a nonfinite floor at an actual agent."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -823,7 +838,7 @@ def test_later_agent_decision_rejects_invalid_floor_before_empty_actions(
 ) -> None:
     """A floor valid at entry remains mandatory at the agent's later decision."""
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(lower_function=floor, handwritten=handwritten)
@@ -856,13 +871,13 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
         "Agent tile owners need explicit mandatory-summary declarations."
     )
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -930,13 +945,13 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
 ) -> None:
     """Co-maps produce scalar summaries that keep each cell's invalidity."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -992,13 +1007,13 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
 ) -> None:
     """An infeasible action's nonfinite RHS survives action and state reductions."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
@@ -1145,7 +1160,7 @@ def _marked_stream(
             weights=weights,
         )
 
-        def run_partitioned(income: FloatND) -> _MarkedStreamResult:
+        def run_partitioned(income: ContinuousState) -> _MarkedStreamResult:
             return jax.vmap(
                 lambda _: partitioned(
                     next_regime_to_V_arr=frozendict({}),
@@ -1169,7 +1184,7 @@ def _marked_stream(
         weights=weights,
     )
 
-    def run(income: FloatND) -> _MarkedStreamResult:
+    def run(income: ContinuousState) -> _MarkedStreamResult:
         return stream(
             next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
@@ -1185,19 +1200,19 @@ def _marked_stream(
 def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
     """Build a terminal kernel whose utility carries a single rounding marker."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, work: FloatND, consumption: FloatND) -> FloatND:
+    def utility(*, work: FloatND, consumption: ContinuousAction) -> FloatND:
         rounded = jax.lax.round(
             4.0 * consumption, jax.lax.RoundingMethod.TO_NEAREST_EVEN
         )
         return rounded - 0.1 * consumption * consumption + 0.5 * work
 
-    def utility_b(*, consumption: FloatND) -> FloatND:
+    def utility_b(*, consumption: ContinuousAction) -> FloatND:
         return 2.0 - consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     constraints = frozendict({"borrowing": cast("ConstraintFunction", borrowing)})
@@ -1240,7 +1255,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
 ) -> None:
     """External actions retain valid holder scores and refuse an actual bad floor."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -1252,7 +1267,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
     )
     if fixed_parameter:
 
-        def utility(*, consumption: FloatND, multiplier: float) -> FloatND:
+        def utility(*, consumption: ContinuousAction, multiplier: float) -> FloatND:
             return multiplier * consumption
 
         declared = model.user_regimes["done"]

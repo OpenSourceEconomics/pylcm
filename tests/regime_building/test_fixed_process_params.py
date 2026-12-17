@@ -26,7 +26,13 @@ from lcm.exceptions import InvalidParamsError
 # `mu=1, sigma=0.5, n_std=2` at three points puts equidistant nodes on
 # `(0, 1, 2)`, so the unconditional mean is `mu` and a dropped continuation
 # would publish `0.0` instead.
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 
 _MU = 1.0
 _PROCESS_LAW = {"mu": _MU, "sigma": 0.5, "n_std": 2.0}
@@ -51,7 +57,7 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 

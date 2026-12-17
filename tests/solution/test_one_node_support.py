@@ -17,7 +17,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import ScalarFloat, ScalarInt, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+    UserFunction,
+)
 
 _ONE_NODE = UniformIIDProcess(n_points=1, start=0.0, stop=2.0)
 
@@ -36,23 +41,25 @@ def _no_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_plus_ten(shock: ScalarFloat) -> ScalarFloat:
+def _shock_plus_ten(shock: ContinuousState) -> ScalarFloat:
     return shock + 10.0
 
 
 _WEALTH = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
 
 
-def _keep_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _keep_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _enter_at_the_node_from_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _enter_at_the_node_from_wealth(wealth: ContinuousState) -> ScalarFloat:
     del wealth
     return jnp.float32(0)
 
 
-def _shock_and_wealth(*, shock: ScalarFloat, wealth: ScalarFloat) -> ScalarFloat:
+def _shock_and_wealth(
+    *, shock: ContinuousState, wealth: ContinuousState
+) -> ScalarFloat:
     return shock + wealth
 
 

@@ -49,6 +49,7 @@ from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     ActionName,
     BoolND,
+    ContinuousAction,
     ContinuousState,
     FloatND,
     FunctionName,
@@ -66,15 +67,15 @@ LIQUID = LiquidMargin(
 )
 
 
-def savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
+def savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
     return resources - consumption
 
 
-def resources(*, wealth: FloatND) -> FloatND:
+def resources(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def floor_helper(*, income: FloatND, floor_scale: FloatND) -> FloatND:
+def floor_helper(*, income: ContinuousState, floor_scale: FloatND) -> FloatND:
     return income * floor_scale
 
 
@@ -124,7 +125,7 @@ class RegimeId:
     done: ScalarInt
 
 
-def utility(*, consumption: FloatND, income: FloatND) -> FloatND:
+def utility(*, consumption: ContinuousAction, income: ContinuousState) -> FloatND:
     return consumption + 0.0 * income
 
 
@@ -166,8 +167,20 @@ def _model(
     )
 
 
+# The role alias of each state and action a generated helper may read.
+_ROLE_ALIASES = {
+    "wealth": "ContinuousState",
+    "income": "ContinuousState",
+    "consumption": "ContinuousAction",
+    "work": "ContinuousAction",
+    "chosen_outer": "ContinuousAction",
+}
+
+
 def _helper_reading(name: str) -> UserFunction:
-    @with_signature(args={name: "FloatND"}, return_annotation="FloatND")
+    @with_signature(
+        args={name: _ROLE_ALIASES.get(name, "FloatND")}, return_annotation="FloatND"
+    )
     def helper(**kwargs: FloatND) -> FloatND:
         return kwargs[name]
 
@@ -327,7 +340,7 @@ def _temporal_model(
     def next_wealth(*, savings: FloatND) -> FloatND:
         return savings
 
-    def terminal(*, wealth: FloatND, income: FloatND) -> FloatND:
+    def terminal(*, wealth: ContinuousState, income: ContinuousState) -> FloatND:
         return 0.0 * (wealth + income)
 
     saving = ConsumptionSavingsRegime(
@@ -380,7 +393,7 @@ def test_generated_floor_preserves_age_specialization(*, handwritten: bool) -> N
     """Named age-resolved floors keep their period-specific values in GridSearch."""
 
     def build(age: float) -> UserFunction:
-        def floor(*, income: FloatND) -> FloatND:
+        def floor(*, income: ContinuousState) -> FloatND:
             return 0.0 * income + 0.25 * age
 
         return floor
@@ -460,7 +473,7 @@ def test_floor_marker_keeps_its_clock_kind(
     """A named floor obeys the declared age or period clock."""
 
     def build(coordinate: float) -> UserFunction:
-        def floor(*, income: FloatND) -> FloatND:
+        def floor(*, income: ContinuousState) -> FloatND:
             return 0.0 * income + 0.25 * coordinate
 
         return floor
@@ -788,11 +801,14 @@ def test_literal_floor_is_finite_at_model_construction(value: float) -> None:
 def test_helper_named_resources_is_legal_when_its_leaves_are_fixed() -> None:
     """A helper's input domain determines legality, rather than its spelling."""
 
-    def resource(*, income: FloatND) -> FloatND:
+    def resource(*, income: ContinuousState) -> FloatND:
         return income + 1.0
 
     def uses_wealth(
-        *, wealth: FloatND, income: FloatND, consumption: FloatND
+        *,
+        wealth: ContinuousState,
+        income: ContinuousState,
+        consumption: ContinuousAction,
     ) -> FloatND:
         return consumption + 0.0 * (wealth + income)
 
@@ -807,7 +823,7 @@ def test_helper_named_resources_is_legal_when_its_leaves_are_fixed() -> None:
 def test_period_leaf_is_an_integer_in_abstract_floor_tracing() -> None:
     """Computational period supports integer operations in a floor DAG."""
 
-    def floor(*, period: int, income: FloatND) -> FloatND:
+    def floor(*, period: int, income: ContinuousState) -> FloatND:
         return 0.25 * (period & 1) + 0.0 * income
 
     model = _temporal_model(lower_function=floor, clock="period")
@@ -916,11 +932,11 @@ def test_adaptive_outer_mesh_refuses_a_callable_floor(floor: UserFunction) -> No
 
 
 @beartype
-def _shock_income(*, eps: ContinuousState) -> FloatND:
+def _shock_income(*, eps: ContinuousState) -> ContinuousState:
     return 1.25 + 0.5 * eps
 
 
-def _shock_floor(*, income: FloatND) -> FloatND:
+def _shock_floor(*, income: ContinuousState) -> FloatND:
     return -0.5 * income
 
 

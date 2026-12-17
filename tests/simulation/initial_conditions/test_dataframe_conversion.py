@@ -14,7 +14,12 @@ from lcm import (
     fixed_transition,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.simulation.initial_conditions._models import (
     HetRegimeId,
     make_heterogeneous_health_model,
@@ -393,10 +398,12 @@ def test_initial_conditions_heterogeneous_state_sets() -> None:
         low: ScalarInt
         high: ScalarInt
 
-    def _utility_with_status(*, wealth: float, status: int) -> float:
+    def _utility_with_status(
+        *, wealth: ContinuousState, status: DiscreteState
+    ) -> FloatND:
         return wealth + status
 
-    def _utility_without_status(wealth: float) -> float:
+    def _utility_without_status(wealth: ContinuousState) -> FloatND:
         return wealth
 
     with_status = UserRegime(
@@ -468,10 +475,10 @@ def test_initial_conditions_process_grid_heterogeneous_state_sets() -> None:
         retiree: ScalarInt
         dead: ScalarInt
 
-    def _earner_utility(*, wealth: float, income: float) -> float:
+    def _earner_utility(*, wealth: ContinuousState, income: ContinuousState) -> FloatND:
         return wealth + income
 
-    def _retiree_utility(wealth: float) -> float:
+    def _retiree_utility(wealth: ContinuousState) -> FloatND:
         return wealth
 
     earner = UserRegime(

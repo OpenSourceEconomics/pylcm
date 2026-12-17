@@ -512,7 +512,7 @@ def _doomed_utility(
     )
 
 
-def _savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def _savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

@@ -37,25 +37,29 @@ from lcm.solver_api import (
     ValueArraySchema,
     _snapshot_artifact_template_once,
 )
-from lcm.typing import FloatND
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+)
 from tests.constraints.test_dynamic_lower_bound import LIQUID, RegimeId, _model, lower
 
 
-def _outer_target(*, adjustment: FloatND) -> FloatND:
+def _outer_target(*, adjustment: ContinuousAction) -> FloatND:
     return adjustment
 
 
 def _outer_utility(
     *,
-    consumption: FloatND,
-    adjustment: FloatND,
+    consumption: ContinuousAction,
+    adjustment: ContinuousAction,
     outer_target: FloatND,
     outer_cost: FloatND,
 ) -> FloatND:
     return consumption - adjustment + 0.0 * (outer_target + outer_cost)
 
 
-def _outer_cost(*, adjustment: FloatND, income: FloatND) -> FloatND:
+def _outer_cost(*, adjustment: ContinuousAction, income: ContinuousState) -> FloatND:
     return adjustment + income
 
 
@@ -394,7 +398,7 @@ def test_query_authority_authenticates_canonical_context(*, change: str) -> None
         def foreign_resources(*, wealth: FloatND) -> FloatND:
             return 2.0 * wealth
 
-        def foreign_input(*, consumption: FloatND) -> FloatND:
+        def foreign_input(*, consumption: ContinuousAction) -> FloatND:
             return consumption
 
         phase = replace(
@@ -717,7 +721,7 @@ def test_query_authority_authenticates_period_lower_dependencies(
     target = bound.lower_target if change == "lower" else "floor_helper"
     assert target is not None
 
-    def foreign_floor(*, income: FloatND) -> FloatND:
+    def foreign_floor(*, income: ContinuousState) -> FloatND:
         return 3.0 * income
 
     assert target in functions
@@ -759,7 +763,7 @@ def test_query_authority_authenticates_lower_dependencies_in_every_context(
     target = bound.lower_target if change == "lower" else "floor_helper"
     assert target is not None
 
-    def foreign_floor(*, income: FloatND) -> FloatND:
+    def foreign_floor(*, income: ContinuousState) -> FloatND:
         return 3.0 * income
 
     if pool == "base":

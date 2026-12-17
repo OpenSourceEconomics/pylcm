@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from benchmarks.asv import _gpu_mem
+from lcm.typing import ContinuousAction, ContinuousState, DiscreteState
 
 if TYPE_CHECKING:
     from _lcm.typing import DataclassInstance
@@ -224,16 +225,21 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         high: ScalarInt
         highest: ScalarInt
 
-    def working_utility(*, wealth, consumption, permanent_type):
+    def working_utility(
+        *,
+        wealth: ContinuousState,
+        consumption: ContinuousAction,
+        permanent_type: DiscreteState,
+    ):
         return jnp.log(consumption) + 0.001 * wealth + 0.1 * permanent_type
 
-    def retired_utility(*, wealth, permanent_type):
+    def retired_utility(*, wealth: ContinuousState, permanent_type: DiscreteState):
         return 0.5 * wealth + 0.1 * permanent_type
 
-    def next_wealth(*, wealth, consumption):
+    def next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction):
         return wealth - consumption
 
-    def affordable(*, wealth, consumption):
+    def affordable(*, wealth: ContinuousState, consumption: ContinuousAction):
         return consumption <= wealth
 
     def next_regime(*, age):

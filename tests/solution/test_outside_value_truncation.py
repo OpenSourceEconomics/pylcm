@@ -38,7 +38,13 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import RegimeInitializationError
-from lcm.typing import ContinuousState, DiscreteState, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -66,19 +72,19 @@ class _TwoEntries:
     couple: ScalarInt
 
 
-def _identity(wealth: FloatND) -> FloatND:
+def _identity(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _one(wealth: FloatND) -> FloatND:
+def _one(wealth: ContinuousState) -> FloatND:
     return 1.0 + 0 * wealth
 
 
-def _three_per_choice(*, choice: IntND, wealth: FloatND) -> FloatND:
+def _three_per_choice(*, choice: DiscreteAction, wealth: ContinuousState) -> FloatND:
     return 3.0 * choice + 0 * wealth
 
 
-def _two_plus_two_wealth(wealth: FloatND) -> FloatND:
+def _two_plus_two_wealth(wealth: ContinuousState) -> FloatND:
     return 2.0 + 2.0 * wealth
 
 
@@ -155,15 +161,15 @@ def _eight() -> float:
     return 8.0
 
 
-def _female(*, action: IntND) -> FloatND:
+def _female(*, action: DiscreteAction) -> FloatND:
     return 20.0 - 14.0 * action
 
 
-def _male(*, action: IntND) -> FloatND:
+def _male(*, action: DiscreteAction) -> FloatND:
     return 4.0 + 2.0 * action
 
 
-def _seven_per_choice(*, choice: IntND) -> FloatND:
+def _seven_per_choice(*, choice: DiscreteAction) -> FloatND:
     return 7.0 * choice
 
 
@@ -369,11 +375,11 @@ class _Match:
     good: ScalarInt
 
 
-def _wife(*, action: IntND, match: DiscreteState) -> FloatND:
+def _wife(*, action: DiscreteAction, match: DiscreteState) -> FloatND:
     return 1.0 + 6.0 * match + 2.0 * action
 
 
-def _husband(*, action: IntND, match: DiscreteState) -> FloatND:
+def _husband(*, action: DiscreteAction, match: DiscreteState) -> FloatND:
     return 6.0 + match - 2.0 * action
 
 

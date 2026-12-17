@@ -37,6 +37,7 @@ from lcm import (
 )
 from lcm.regime import Regime
 from lcm.typing import (
+    ContinuousAction,
     ContinuousState,
     FloatND,
     Int1D,
@@ -227,11 +228,13 @@ def observe_turnover_lifetimes(  # noqa: C901, PLR0915 - one closure per observe
     )
 
 
-def _utility(*, wealth: ContinuousState, consumption: ScalarFloat) -> FloatND:
+def _utility(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption) + wealth * 0.001
 
 
-def _next_wealth(*, wealth: ContinuousState, consumption: ScalarFloat) -> ScalarFloat:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ScalarFloat:
     return wealth - consumption
 
 

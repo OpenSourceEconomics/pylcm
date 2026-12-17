@@ -12,12 +12,21 @@ from _lcm.grids import Grid
 from lcm import CompositionAction, Consent, Counterparty, Destination, Model
 from lcm.composition_actions import CompositionRule, PCOnActions
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
-from lcm.typing import BoolND, FloatND, IntND, StateName, UserFunction, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    IntND,
+    StateName,
+    UserFunction,
+    UserParams,
+)
 
 _UNILATERAL = PCOnActions()
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return wealth / 2
 
 
@@ -91,15 +100,15 @@ def test_collective_composition_action_names_every_source_member() -> None:
         )
 
 
-def _transfer(*, wealth: FloatND, share: FloatND) -> FloatND:
+def _transfer(*, wealth: ContinuousState, share: FloatND) -> FloatND:
     return wealth * share
 
 
-def _realized_transfer(*, wealth: FloatND, realized_share: FloatND) -> FloatND:
+def _realized_transfer(*, wealth: ContinuousState, realized_share: FloatND) -> FloatND:
     return wealth * realized_share
 
 
-def _available(*, wealth: FloatND, threshold: FloatND) -> BoolND:
+def _available(*, wealth: ContinuousState, threshold: FloatND) -> BoolND:
     return wealth > threshold
 
 
@@ -107,7 +116,11 @@ def _cost(cost: FloatND) -> FloatND:
     return -cost
 
 
-def _wealth_utility(wealth: FloatND) -> FloatND:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _value_grid_wealth_utility(wealth: DiscreteState) -> FloatND:
     return wealth
 
 
@@ -187,7 +200,7 @@ def test_bound_composition_action_model_cannot_silently_run_a_stay_only_problem(
     np.testing.assert_array_equal(solution.values[0]["source"][..., 0], [1.0, 1.0, 2.0])
 
 
-def _switch_wealth(wealth: FloatND) -> FloatND:
+def _switch_wealth(wealth: ContinuousState) -> FloatND:
     import jax.numpy as jnp  # noqa: PLC0415
 
     return jnp.where(wealth > 15, 10.0, 20.0)
@@ -207,7 +220,7 @@ def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
 
     model = Model(
         regimes={
-            "target": Regime(functions={"utility": _wealth_utility}),
+            "target": Regime(functions={"utility": _value_grid_wealth_utility}),
             "source": Regime(
                 functions={"utility": _utility},
                 composition_action=CompositionAction(
@@ -566,7 +579,7 @@ def _kind(kind: IntND) -> IntND:
     return kind
 
 
-def _double(wealth: FloatND) -> FloatND:
+def _double(wealth: ContinuousState) -> FloatND:
     return 2 * wealth
 
 
@@ -641,11 +654,11 @@ def test_without_pruned_states_drops_a_phased_projection_by_phase() -> None:
     )
 
 
-def _gain_utility(gain: FloatND) -> FloatND:
+def _gain_utility(gain: ContinuousState) -> FloatND:
     return gain
 
 
-def _other_gain_utility(gain: FloatND) -> FloatND:
+def _other_gain_utility(gain: ContinuousState) -> FloatND:
     return 2.0 * gain
 
 
@@ -653,11 +666,11 @@ def _zero_utility() -> float:
     return 0.0
 
 
-def _penalty(gain: FloatND) -> FloatND:
+def _penalty(gain: ContinuousState) -> FloatND:
     return -gain
 
 
-def _other_penalty(gain: FloatND) -> FloatND:
+def _other_penalty(gain: ContinuousState) -> FloatND:
     return -2.0 * gain
 
 
@@ -697,11 +710,11 @@ def _lands_other_division(division: FloatND) -> FloatND:
     return 2.0 * division
 
 
-def _keep_gain(gain: FloatND) -> FloatND:
+def _keep_gain(gain: ContinuousState) -> FloatND:
     return gain
 
 
-def _halve_gain(gain: FloatND) -> FloatND:
+def _halve_gain(gain: ContinuousState) -> FloatND:
     return 0.5 * gain
 
 

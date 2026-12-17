@@ -63,7 +63,14 @@ from lcm import (
 )
 from lcm.execution import ExecutionConfig
 from lcm.solver_api import SolutionResult
-from lcm.typing import FloatND, RegimeName, ScalarInt, StateName
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    StateName,
+)
 from tests.conftest import AttachResolvedOutputLayoutKwargs, ResidentInventoryKwargs
 
 
@@ -215,39 +222,43 @@ _WEALTH = LinSpacedGrid(start=1.0, stop=100.0, n_points=_N_WEALTH)
 _CONSUMPTION = LinSpacedGrid(start=1.0, stop=10.0, n_points=4)
 
 
-def _next_wealth(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
-def _utility(*, consumption: FloatND) -> FloatND:
+def _utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_of_a(*, consumption: FloatND, a: ScalarInt) -> FloatND:
+def _utility_of_a(*, consumption: ContinuousAction, a: ScalarInt) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a)
 
 
-def _utility_of_b(*, consumption: FloatND, b: ScalarInt) -> FloatND:
+def _utility_of_b(*, consumption: ContinuousAction, b: ScalarInt) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.2 * b)
 
 
-def _utility_of_a_and_b(*, consumption: FloatND, a: ScalarInt, b: ScalarInt) -> FloatND:
+def _utility_of_a_and_b(
+    *, consumption: ContinuousAction, a: ScalarInt, b: ScalarInt
+) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a + 0.2 * b)
 
 
-def _bequest(*, wealth: FloatND) -> FloatND:
+def _bequest(*, wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_of_a(*, wealth: FloatND, a: ScalarInt) -> FloatND:
+def _bequest_of_a(*, wealth: ContinuousState, a: ScalarInt) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a)
 
 
-def _bequest_of_b(*, wealth: FloatND, b: ScalarInt) -> FloatND:
+def _bequest_of_b(*, wealth: ContinuousState, b: ScalarInt) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.2 * b)
 
 
-def _bequest_of_a_and_b(*, wealth: FloatND, a: ScalarInt, b: ScalarInt) -> FloatND:
+def _bequest_of_a_and_b(
+    *, wealth: ContinuousState, a: ScalarInt, b: ScalarInt
+) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a + 0.2 * b)
 
 
@@ -266,7 +277,7 @@ _RETIRED_UTILITY = {
 }
 
 
-def _enter_b(*, wealth: FloatND) -> FloatND:
+def _enter_b(*, wealth: ContinuousState) -> FloatND:
     """Probabilities over `_B`, richer entrants arriving in higher categories."""
     high = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - high, 0.5 * high, 0.5 * high], axis=-1)

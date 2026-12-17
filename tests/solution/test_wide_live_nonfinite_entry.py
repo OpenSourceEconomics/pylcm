@@ -32,7 +32,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 _PARAMS = {"source": {"koopmans_aggregator": {"discount_factor": 1.0}}}
 
@@ -83,7 +88,7 @@ def _zero_utility() -> FloatND:
 
 def _income_utility_of_three_draws(
     *,
-    income: ScalarFloat,
+    income: ContinuousState,
     draw_0: DiscreteState,
     draw_1: DiscreteState,
     draw_2: DiscreteState,
@@ -94,7 +99,7 @@ def _income_utility_of_three_draws(
 
 def _income_utility_of_four_draws(
     *,
-    income: ScalarFloat,
+    income: ContinuousState,
     draw_0: DiscreteState,
     draw_1: DiscreteState,
     draw_2: DiscreteState,

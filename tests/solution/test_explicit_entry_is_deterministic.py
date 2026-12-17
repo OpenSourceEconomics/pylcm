@@ -40,7 +40,14 @@ from lcm import (
 )
 from lcm.exceptions import InvalidValueFunctionError, ModelInitializationError
 from lcm.solvers import FactoredGridSearch, GridSearch, Solver
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 # `mu=1, sigma=0.5, n_std=2` at three points puts the target's nodes on
@@ -60,7 +67,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _squared_shock_utility(shock: ScalarFloat) -> FloatND:
+def _squared_shock_utility(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
@@ -191,7 +198,7 @@ def test_a_state_dependent_entry_outside_the_support_fails_loudly() -> None:
     surface here as a missing argument rather than as the NaN report.
     """
 
-    def _enter_at_wealth(wealth: ScalarFloat) -> ScalarFloat:
+    def _enter_at_wealth(wealth: ContinuousState) -> ScalarFloat:
         return wealth
 
     model = Model(
@@ -245,7 +252,7 @@ def test_a_linear_payoff_entry_interpolates_to_its_own_value(
     worth `1.4`, while the correct `1.5` is above it.
     """
 
-    def _one_plus_shock(shock: ScalarFloat) -> FloatND:
+    def _one_plus_shock(shock: ContinuousState) -> FloatND:
         return 1.0 + shock
 
     def _enter_at_half() -> ScalarFloat:
@@ -350,7 +357,7 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
     def _enter_second() -> ScalarFloat:
         return jnp.asarray(0.5)
 
-    def _product_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+    def _product_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
         return shock**2 + 10.0 * other
 
     model = Model(
@@ -415,7 +422,7 @@ def test_a_declared_entry_and_a_drawn_process_are_aggregated_differently() -> No
     def _enter_at() -> ScalarFloat:
         return jnp.asarray(1.5)
 
-    def _sum_utility(*, shock: ScalarFloat, extra: ScalarFloat) -> FloatND:
+    def _sum_utility(*, shock: ContinuousState, extra: ContinuousState) -> FloatND:
         return shock**2 + extra
 
     model = Model(
@@ -469,7 +476,7 @@ def test_the_entry_representation_decides_the_action() -> None:
     choice, which no tolerance can absorb.
     """
 
-    def _stay_utility(wealth: ScalarFloat) -> FloatND:
+    def _stay_utility(wealth: ContinuousState) -> FloatND:
         return 2.0 + 0.0 * wealth
 
     def _enter_at() -> ScalarFloat:
@@ -481,7 +488,7 @@ def test_the_entry_representation_decides_the_action() -> None:
         stay: ScalarInt
         enter: ScalarInt
 
-    def _choose(go: ScalarInt) -> ScalarInt:
+    def _choose(go: ContinuousAction) -> ScalarInt:
         return jnp.where(go == 1, _ThreeRegimeId.enter, _ThreeRegimeId.stay)
 
     model = Model(
@@ -533,7 +540,9 @@ def test_the_entry_representation_decides_the_action() -> None:
     np.testing.assert_almost_equal(got, 2.5, decimal=DECIMAL_PRECISION)
 
 
-def _wealth_squared_plus_extra(*, wealth: ScalarFloat, extra: ScalarFloat) -> FloatND:
+def _wealth_squared_plus_extra(
+    *, wealth: ContinuousState, extra: ContinuousState
+) -> FloatND:
     return wealth**2 + extra
 
 

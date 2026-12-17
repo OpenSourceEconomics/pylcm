@@ -37,7 +37,15 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 def _kind(
@@ -294,7 +302,7 @@ class Work:
     work: ScalarInt
 
 
-def _work_utility(health: DiscreteState, work: DiscreteState) -> FloatND:
+def _work_utility(health: DiscreteState, work: DiscreteAction) -> FloatND:
     return jnp.where(health == Health.good, 1.0 + work, 0.0)
 
 
@@ -330,23 +338,25 @@ def test_layouts_run_with_default_limits_on_a_model_with_a_discrete_action() -> 
     assert result["curve"][0]["evaluations"] == 2 * 2 + 2
 
 
-def _impute_pension(aime: float) -> float:
+def _impute_pension(aime: ContinuousState) -> ContinuousState:
     return aime * 0.1
 
 
-def _keep_aime(aime: float) -> float:
+def _keep_aime(aime: ContinuousState) -> ContinuousState:
     return aime
 
 
-def _next_cash(*, cash: float, consumption: float, pension: float) -> float:
+def _next_cash(
+    *, cash: ContinuousState, consumption: ContinuousAction, pension: ContinuousState
+) -> ContinuousState:
     return cash - consumption + pension
 
 
-def _log_utility(consumption: float) -> FloatND:
+def _log_utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _affordable(*, consumption: float, cash: float) -> bool:
+def _affordable(*, consumption: ContinuousAction, cash: ContinuousState) -> BoolND:
     return consumption <= cash
 
 
@@ -385,11 +395,11 @@ def _carried_model() -> Model:
     )
 
 
-def _keep_noise(noise: float) -> float:
+def _keep_noise(noise: ContinuousState) -> ContinuousState:
     return noise
 
 
-def _grow_pension(pension: float) -> float:
+def _grow_pension(pension: ContinuousState) -> ContinuousState:
     return pension * 1.03
 
 
@@ -565,7 +575,7 @@ class _Flag:
     on: ScalarInt
 
 
-def _flag_utility(*, consumption: float, flag: DiscreteState) -> FloatND:
+def _flag_utility(*, consumption: ContinuousAction, flag: DiscreteState) -> FloatND:
     return jnp.log(consumption) + 0.5 * flag
 
 
@@ -573,7 +583,7 @@ def _keep_flag(flag: DiscreteState) -> DiscreteState:
     return flag
 
 
-def _keep_cash(cash: float) -> float:
+def _keep_cash(cash: ContinuousState) -> ContinuousState:
     return cash
 
 
@@ -707,7 +717,7 @@ class WideWork:
     full: ScalarInt
 
 
-def _effort_utility(health: DiscreteState, work: float) -> FloatND:
+def _effort_utility(health: DiscreteState, work: ContinuousAction) -> FloatND:
     return jnp.where(health == Health.good, 1.0, 0.0) - (work - 1.5) ** 2
 
 

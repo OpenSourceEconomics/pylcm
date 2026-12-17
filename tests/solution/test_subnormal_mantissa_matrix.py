@@ -29,7 +29,12 @@ from lcm import (
 )
 from lcm.certainty_equivalent import CertaintyEquivalent
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -81,17 +86,17 @@ def _common_payoff() -> ScalarFloat:
     return jnp.asarray(1.0, dtype=_active_dtype())
 
 
-def _finite_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _finite_rare_payoff(shock: ContinuousState) -> FloatND:
     """A payoff differing from the common target's, read at every shock node."""
     return jnp.asarray(5.0, dtype=_active_dtype()) + 0.0 * shock
 
 
-def _infeasible_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _infeasible_rare_payoff(shock: ContinuousState) -> FloatND:
     """The ordinary value of a state at which no action is feasible."""
     return jnp.asarray(-jnp.inf, dtype=_active_dtype()) + 0.0 * shock
 
 
-def _largest_finite_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _largest_finite_rare_payoff(shock: ContinuousState) -> FloatND:
     """The largest finite value that still leaves room to average over the nodes.
 
     `finfo.max` itself cannot be used: the target's own weighted average over its
@@ -105,7 +110,7 @@ def _largest_finite_rare_payoff(shock: ScalarFloat) -> FloatND:
     return jnp.asarray(largest_with_headroom, dtype=_active_dtype()) + 0.0 * shock
 
 
-def _smallest_normal_rare_payoff(shock: ScalarFloat) -> FloatND:
+def _smallest_normal_rare_payoff(shock: ContinuousState) -> FloatND:
     """A finite positive value for the nonlinear harmonic-mean boundary."""
     return (
         jnp.asarray(np.finfo(_active_dtype()).tiny, dtype=_active_dtype()) + 0.0 * shock

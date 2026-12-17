@@ -11,6 +11,7 @@ from _lcm_regime_finder.semantic_check import (
     _original_inputs_unresolved,
 )
 from _lcm_regime_finder.structural_store import final_input_check
+from lcm.typing import DiscreteState
 
 
 def test_native_public_interfaces_cover_transition_wrappers() -> None:
@@ -37,11 +38,11 @@ def test_native_public_interfaces_cover_transition_wrappers() -> None:
         final: ScalarInt
 
     @beartype
-    def utility(*, history: ScalarInt) -> float:
+    def utility(*, history: DiscreteState) -> float:
         raise AssertionError("Inspection must not evaluate economic functions")
 
     @beartype
-    def probabilities(*, history: ScalarInt) -> FloatND:
+    def probabilities(*, history: DiscreteState) -> FloatND:
         raise AssertionError("Inspection must not evaluate transition laws")
 
     model = Model(

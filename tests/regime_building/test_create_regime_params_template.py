@@ -8,7 +8,13 @@ from _lcm.typing import DataclassInstance
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm import Phased, fixed_transition
 from lcm.grids import DiscreteGrid, IrregSpacedGrid
-from lcm.typing import ContinuousAction, DiscreteAction, DiscreteState, FloatND
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+)
 from tests.mock_regime import MockRegime
 
 
@@ -290,7 +296,7 @@ def test_state_transition_consuming_other_next_state_is_not_a_param(
     single dict before calling `concatenate_functions`).
     """
 
-    def next_wealth(*, wealth: float, next_aime: float) -> float:
+    def next_wealth(*, wealth: DiscreteState, next_aime: float) -> ContinuousState:
         return wealth + next_aime
 
     regime = MockRegime(

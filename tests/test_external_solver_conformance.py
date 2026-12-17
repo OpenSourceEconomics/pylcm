@@ -574,8 +574,8 @@ _OPAQUE_SHIFT_MARKER = object()
 
 def _opaque_shifted_values_core(
     *,
-    wealth: FloatND,
-    productivity: FloatND,
+    wealth: ContinuousState,
+    productivity: ContinuousState,
     consumption: FloatND,  # noqa: ARG001
     next_count: FloatND,
     candidate_width: int,  # noqa: ARG001

@@ -25,7 +25,12 @@ from lcm import CollectiveUtility, DiscreteGrid, LinSpacedGrid, categorical
 from lcm.ages import AgeGrid
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.regime import Regime
-from lcm.typing import DiscreteAction, FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import bind_laws, build_prepared_structure
 
 
@@ -35,13 +40,13 @@ class Work:
     work: ScalarInt  # code 1
 
 
-def _utility_f(*, wage: FloatND, work: DiscreteAction) -> FloatND:
+def _utility_f(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
     """Wife: values her own leisure highly, also sees household consumption."""
     consumption = wage * work
     return consumption + 30.0 * (1.0 - work)
 
 
-def _utility_m(*, wage: FloatND, work: DiscreteAction) -> FloatND:
+def _utility_m(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
     """Husband: values household consumption, indifferent to leisure."""
     consumption = wage * work
     return 2.0 * consumption

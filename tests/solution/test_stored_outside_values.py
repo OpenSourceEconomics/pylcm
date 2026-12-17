@@ -72,7 +72,15 @@ from lcm.shocks import (
     ShockName,
 )
 from lcm.solver_api import KernelOutput
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.solution.test_formation_read_classes import _model as _formation_model
 from tests.solution.test_formation_read_classes import _solve
@@ -321,37 +329,41 @@ def _gauss(*, name: str, n: int, sigma: float) -> ShockGroup:
     )
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return 0.5 + 0 * wealth
 
 
-def _keep_wealth(wealth: FloatND) -> FloatND:
+def _keep_wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _source_utility(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _source_utility(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * seen
 
 
-def _plain_source_utility(wealth: FloatND) -> FloatND:
+def _plain_source_utility(wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
-def _earnings(*, wealth: FloatND, work: IntND, unseen: FloatND) -> FloatND:
+def _earnings(
+    *, wealth: ContinuousState, work: DiscreteAction, unseen: FloatND
+) -> FloatND:
     return wealth + work * (0.8 + unseen) + (1 - work) * 0.6 + unseen**2
 
 
 def _seen_earnings(
-    *, wealth: FloatND, work: IntND, seen: FloatND, unseen: FloatND
+    *, wealth: ContinuousState, work: DiscreteAction, seen: FloatND, unseen: FloatND
 ) -> FloatND:
     return wealth + work * (1.0 + seen) + (1 - work) * 0.5 + unseen**2
 
 
-def _fragile_earnings(*, wealth: FloatND, work: IntND, unseen: FloatND) -> FloatND:
+def _fragile_earnings(
+    *, wealth: ContinuousState, work: DiscreteAction, unseen: FloatND
+) -> FloatND:
     return jnp.sqrt(wealth - 0.25) + work * 0.3 + unseen**2
 
 
@@ -799,22 +811,29 @@ class _Luck:
     good: ScalarInt
 
 
-def _offer_source_utility(*, wealth: FloatND, offer: IntND) -> FloatND:
+def _offer_source_utility(*, wealth: ContinuousState, offer: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * offer
 
 
 def _offer_earnings(
-    *, wealth: FloatND, work: IntND, offer: IntND, unseen: FloatND
+    *, wealth: ContinuousState, work: DiscreteAction, offer: IntND, unseen: FloatND
 ) -> FloatND:
     return wealth + work * (0.3 + 0.4 * offer) + (1 - work) * 0.5 + unseen**2
 
 
-def _luck_source_utility(*, wealth: FloatND, luck: IntND, seen: FloatND) -> FloatND:
+def _luck_source_utility(
+    *, wealth: ContinuousState, luck: IntND, seen: FloatND
+) -> FloatND:
     return 1.0 + wealth + 0.1 * luck + 0.1 * seen
 
 
 def _luck_earnings(
-    *, wealth: FloatND, work: IntND, luck: IntND, seen: FloatND, unseen: FloatND
+    *,
+    wealth: ContinuousState,
+    work: DiscreteAction,
+    luck: IntND,
+    seen: FloatND,
+    unseen: FloatND,
 ) -> FloatND:
     return wealth + work * (0.7 + 0.3 * luck + seen) + (1 - work) * 0.5 + unseen**2
 
@@ -1001,33 +1020,37 @@ def _signed(code: IntND) -> FloatND:
     return 2.0 * code - 1.0
 
 
-def _seen_source_utility_codes(*, wealth: FloatND, seen: IntND) -> FloatND:
+def _seen_source_utility_codes(*, wealth: ContinuousState, seen: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * _signed(seen)
 
 
 def _two_seen_source_utility(
-    *, wealth: FloatND, seen: FloatND, other: FloatND
+    *, wealth: ContinuousState, seen: FloatND, other: FloatND
 ) -> FloatND:
     return 1.0 + wealth + 0.1 * seen + 0.05 * other
 
 
-def _root_payoff(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _root_payoff(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen)
 
 
-def _root_payoff_codes(*, wealth: FloatND, seen: IntND) -> FloatND:
+def _root_payoff_codes(*, wealth: ContinuousState, seen: IntND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(_signed(seen))
 
 
-def _two_root_payoff(*, wealth: FloatND, seen: FloatND, other: FloatND) -> FloatND:
+def _two_root_payoff(
+    *, wealth: ContinuousState, seen: FloatND, other: FloatND
+) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen) + 0.2 * other
 
 
-def _hidden_root_payoff(*, wealth: FloatND, seen: FloatND, unseen: FloatND) -> FloatND:
+def _hidden_root_payoff(
+    *, wealth: ContinuousState, seen: FloatND, unseen: FloatND
+) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen) + unseen**2
 
 
-def _absolute_root_payoff(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _absolute_root_payoff(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(jnp.abs(seen))
 
 
@@ -1259,19 +1282,19 @@ class _Leaving:
     elsewhere_terminal: ScalarInt
 
 
-def _past_the_top(wealth: FloatND) -> FloatND:
+def _past_the_top(wealth: ContinuousState) -> FloatND:
     return jnp.where(wealth > 0.75, 1.5, wealth)
 
 
-def _poor_at_the_top(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return 2.0 + wealth + 0.1 * work - 10.0 * (wealth > 0.75)
 
 
-def _poor_at_the_top_f(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top_f(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return _poor_at_the_top(wealth=wealth, work=work)
 
 
-def _poor_at_the_top_m(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top_m(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return 1.0 + 0.5 * _poor_at_the_top(wealth=wealth, work=work)
 
 
@@ -1414,7 +1437,7 @@ def test_the_leaving_destination_on_the_grid_solves_both_modes_alike(
     _assert_agree(got=stored.values, expected=point.values)
 
 
-def _positive_wealth(wealth: FloatND) -> BoolND:
+def _positive_wealth(wealth: ContinuousState) -> BoolND:
     return wealth > 0
 
 
@@ -1426,7 +1449,7 @@ def _read_supports(
     original = policy_queries._QueryCore.__call__
 
     # keyword-only-exempt: library-callback=jax.debug.callback
-    def record(wealth: FloatND, live: BoolND, support: BoolND) -> None:
+    def record(wealth: ContinuousState, live: BoolND, support: BoolND) -> None:
         records.append((np.asarray(wealth), np.asarray(live), np.asarray(support)))
 
     # keyword-only-exempt: library-callback=Python.descriptor_binding

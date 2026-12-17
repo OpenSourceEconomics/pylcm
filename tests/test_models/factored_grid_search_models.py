@@ -1509,7 +1509,7 @@ def _capped_by_effort(
 
 
 def _utility_shock_term(
-    *, consumption: ContinuousAction, work: DiscreteAction, income: FloatND
+    *, consumption: ContinuousAction, work: DiscreteAction, income: ContinuousState
 ) -> FloatND:
     return jnp.log(consumption) - 0.4 * work + 2.0 * income * work
 

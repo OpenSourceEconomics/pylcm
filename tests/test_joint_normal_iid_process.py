@@ -17,6 +17,7 @@ from lcm.exceptions import (
     InvalidParamsError,
 )
 from lcm.processes import JointNormalIIDProcess
+from lcm.typing import ContinuousState
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -42,7 +43,7 @@ def _utility_with_unrelated(
 
 
 def _manual_utility(
-    *, z_1: lcm.typing.ContinuousState, z_2: lcm.typing.ContinuousState
+    *, z_1: ContinuousState, z_2: ContinuousState
 ) -> lcm.typing.FloatND:
     return z_1 * (0.4 * z_1 + jnp.sqrt(1.84) * z_2) + z_1 * z_1
 
@@ -789,7 +790,7 @@ def _joint_carried_terminal_utility(
     *,
     x: lcm.typing.ContinuousState,
     y: lcm.typing.ContinuousState,
-    lag: lcm.typing.ContinuousState,
+    lag: ContinuousState,
 ) -> lcm.typing.FloatND:
     return x * y + x * x + lag
 

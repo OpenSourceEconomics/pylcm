@@ -52,7 +52,16 @@ from lcm import (
 )
 from lcm.shocks import Normal, ShockGroup, UserNodes
 from lcm.solvers import EGM, GridSearch
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.collective_fixtures import SHARE_GRID_POINTS, make_tied_shares_model
 from tests.conftest import DECIMAL_PRECISION
 from tests.simulation._callback_types import WorkspacePlanning
@@ -103,7 +112,7 @@ class _NarrowClosureKwargs(TypedDict):
     error: backward._CellBudgetError
 
 
-def _identity(wealth: FloatND) -> FloatND:
+def _identity(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -294,27 +303,31 @@ class _CaptureGridSearch(GridSearch):
         return super().build_period_kernels(context=context)
 
 
-def _target_f(*, wealth: FloatND, action: IntND) -> FloatND:
+def _target_f(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return 4 * (1 - action) * (1 - wealth) + action * wealth
 
 
-def _target_m(*, wealth: FloatND, action: IntND) -> FloatND:
+def _target_m(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return (1 - action) * (1 - wealth) + 4 * action * wealth
 
 
-def _root_f(*, wealth: FloatND, action: IntND) -> FloatND:
+def _root_f(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return wealth + 2 * (1 - action)
 
 
-def _root_m(*, wealth: FloatND, action: IntND) -> FloatND:
+def _root_m(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return wealth + 0.5 * (1 - action) + 3 * action
 
 
-def _root_f_gain(*, wealth: FloatND, action: IntND, gain: FloatND) -> FloatND:
+def _root_f_gain(
+    *, wealth: ContinuousState, action: DiscreteAction, gain: FloatND
+) -> FloatND:
     return _root_f(wealth=wealth, action=action) + gain
 
 
-def _root_m_gain(*, wealth: FloatND, action: IntND, gain: FloatND) -> FloatND:
+def _root_m_gain(
+    *, wealth: ContinuousState, action: DiscreteAction, gain: FloatND
+) -> FloatND:
     return _root_m(wealth=wealth, action=action) + gain
 
 
@@ -324,19 +337,19 @@ class _TargetWealth:
     high: ScalarInt
 
 
-def _target_code_f(*, wealth_code: IntND, action: IntND) -> FloatND:
+def _target_code_f(*, wealth_code: IntND, action: DiscreteAction) -> FloatND:
     return _target_f(wealth=jnp.where(wealth_code == 0, 0.0, 1.0), action=action)
 
 
-def _target_code_m(*, wealth_code: IntND, action: IntND) -> FloatND:
+def _target_code_m(*, wealth_code: IntND, action: DiscreteAction) -> FloatND:
     return _target_m(wealth=jnp.where(wealth_code == 0, 0.0, 1.0), action=action)
 
 
-def _invalid_code(wealth: FloatND) -> IntND:
+def _invalid_code(wealth: ContinuousState) -> IntND:
     return jnp.int32(99) + jnp.int32(0) * wealth.astype(jnp.int32)
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return jnp.asarray(0.5) + 0 * wealth
 
 
@@ -1256,7 +1269,7 @@ def test_one_planning_pass_narrows_every_refused_cell(
     assert (narrowed, len(passes)) == ([("root", 0)], 2)
 
 
-def _vector_projection(wealth: FloatND) -> FloatND:
+def _vector_projection(wealth: ContinuousState) -> FloatND:
     return jnp.stack((wealth, wealth))
 
 
@@ -1305,11 +1318,11 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
         model.solve(params={}, log_level="off", runtime_checks=False)
 
 
-def _log_consumption(consumption: FloatND) -> FloatND:
+def _log_consumption(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _savings(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -1361,7 +1374,11 @@ def test_participation_callback_reads_mapped_state_and_current_params() -> None:
     assert isinstance(kernel, queries._PolicyQueryKernel)
 
     def adjusted_keep(
-        *, q: FloatND, outside: PolicyAnswer, wealth: FloatND, utility_f__gain: FloatND
+        *,
+        q: FloatND,
+        outside: PolicyAnswer,
+        wealth: ContinuousState,
+        utility_f__gain: FloatND,
     ) -> jax.Array:
         return jnp.all(q >= outside[0] + wealth * utility_f__gain)
 
@@ -1449,23 +1466,23 @@ def _information_mesh_inputs(
     """Bind a real terminal GridSearch reader and a state-dependent Normal law."""
     _CONTEXTS.clear()
 
-    def mean(wealth: FloatND) -> FloatND:
+    def mean(wealth: ContinuousState) -> FloatND:
         return wealth
 
-    def observed_mean(wealth: FloatND) -> FloatND:
+    def observed_mean(wealth: ContinuousState) -> FloatND:
         jax.debug.callback(lambda value: events["law"].append(float(value)), wealth)
         return mean(wealth)
 
-    def transfer(wealth: FloatND) -> FloatND:
+    def transfer(wealth: ContinuousState) -> FloatND:
         jax.debug.callback(
             lambda value: events["projection"].append(float(value)), wealth
         )
         return jnp.sqrt(wealth)
 
-    def utility(*, wealth: FloatND, eps: FloatND) -> FloatND:
+    def utility(*, wealth: ContinuousState, eps: FloatND) -> FloatND:
         return wealth + eps
 
-    def available(wealth: FloatND) -> BoolND:
+    def available(wealth: ContinuousState) -> BoolND:
         return wealth >= 0
 
     model = Model(
@@ -1812,7 +1829,7 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
         information_arguments=frozendict({"producer": fixed}),
     )
 
-    def local(wealth: FloatND) -> tuple[FloatND, BoolND, FloatND]:
+    def local(wealth: ContinuousState) -> tuple[FloatND, BoolND, FloatND]:
         frame, weights, _ = cell._observer_row(
             observer=observer,
             target=producer,

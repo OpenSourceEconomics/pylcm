@@ -37,7 +37,17 @@ from lcm import (
 )
 from lcm.exceptions import RegimeInitializationError, UnsupportedOperationError
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt, StateName
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+    StateName,
+)
 from lcm_examples.iskhakov_et_al_2017 import WEALTH_GRID, dead
 from tests.test_models.deterministic.dcegm_variants import dcegm_retirement
 from tests.test_models.deterministic.retirement_only import retirement_edges
@@ -89,51 +99,53 @@ def _knots() -> IrregSpacedGrid:
     return IrregSpacedGrid(points=jnp.asarray(_KNOTS))
 
 
-def _kind_utility(kind: IntND) -> FloatND:
+def _kind_utility(kind: DiscreteState) -> FloatND:
     return 1.0 + 0.5 * kind
 
 
-def _kind_utility_of_experience(experience: IntND) -> FloatND:
+def _kind_utility_of_experience(experience: DiscreteState) -> FloatND:
     return 1.0 + 0.5 * experience
 
 
-def _wealth_utility(wealth: FloatND) -> FloatND:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
-def _code_utility(code: IntND) -> FloatND:
+def _code_utility(code: DiscreteState) -> FloatND:
     return 1.0 + 0.1 * code
 
 
-def _experience_utility(experience: FloatND) -> FloatND:
+def _experience_utility(experience: ContinuousState) -> FloatND:
     return jnp.sqrt(experience)
 
 
-def _experience_f_utility(experience_f: IntND) -> FloatND:
+def _experience_f_utility(experience_f: DiscreteState) -> FloatND:
     return 1.0 + 0.1 * experience_f
 
 
-def _offer_utility(*, wealth: FloatND, offer: IntND) -> FloatND:
+def _offer_utility(*, wealth: ContinuousState, offer: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * offer
 
 
-def _eps_utility(*, wealth: FloatND, eps: FloatND) -> FloatND:
+def _eps_utility(*, wealth: ContinuousState, eps: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * eps
 
 
-def _pair_utility(*, wealth: FloatND, first: FloatND) -> FloatND:
+def _pair_utility(*, wealth: ContinuousState, first: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * first
 
 
-def _both_utility(*, wealth: FloatND, first: FloatND, second: FloatND) -> FloatND:
+def _both_utility(
+    *, wealth: ContinuousState, first: FloatND, second: FloatND
+) -> FloatND:
     return 1.0 + wealth + 0.1 * first + 0.2 * second
 
 
-def _kind(kind: IntND) -> IntND:
+def _kind(kind: DiscreteState) -> IntND:
     return kind
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -145,23 +157,23 @@ def _offer(offer: IntND) -> IntND:
     return offer
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return 0.5 + 0 * wealth
 
 
-def _quarter(wealth: FloatND) -> FloatND:
+def _quarter(wealth: ContinuousState) -> FloatND:
     return 0.25 + 0 * wealth
 
 
-def _on_knots(code: IntND) -> FloatND:
+def _on_knots(code: DiscreteState) -> FloatND:
     return jnp.asarray([0.0, 1.5, 3.5, 7.5])[code]
 
 
-def _off_knots(code: IntND) -> FloatND:
+def _off_knots(code: DiscreteState) -> FloatND:
     return jnp.asarray([1.0, 4.0, 8.0, 12.0])[code]
 
 
-def _shifted(*, wealth: FloatND, shift: FloatND) -> FloatND:
+def _shifted(*, wealth: ContinuousState, shift: FloatND) -> FloatND:
     return wealth + shift
 
 
@@ -476,7 +488,7 @@ def _experience_f_state(experience_f: FloatND) -> FloatND:
     return experience_f
 
 
-def _experience_m_state(experience_m: FloatND) -> FloatND:
+def _experience_m_state(experience_m: ContinuousState) -> FloatND:
     return experience_m
 
 
@@ -488,11 +500,11 @@ def _has_offer(offer: IntND) -> BoolND:
     return offer == 1
 
 
-def _wife(*, experience_f: FloatND, work: IntND) -> FloatND:
+def _wife(*, experience_f: ContinuousState, work: DiscreteAction) -> FloatND:
     return jnp.sqrt(experience_f) + work
 
 
-def _husband(*, experience_m: FloatND, work: IntND) -> FloatND:
+def _husband(*, experience_m: ContinuousState, work: DiscreteAction) -> FloatND:
     return jnp.sqrt(experience_m) + 1 - work
 
 
@@ -619,11 +631,11 @@ def _to_dead() -> ScalarInt:
     return _Retirement.dead
 
 
-def _log_wealth(wealth: FloatND) -> FloatND:
+def _log_wealth(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _richer(wealth: FloatND) -> FloatND:
+def _richer(wealth: ContinuousState) -> FloatND:
     return wealth + 1.0
 
 

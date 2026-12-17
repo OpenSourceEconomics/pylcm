@@ -82,7 +82,7 @@ class _CostRegimeId:
     done: ScalarInt
 
 
-def _total_costs(*, hcc_transitory: FloatND, cost_scale: float) -> FloatND:
+def _total_costs(*, hcc_transitory: ContinuousState, cost_scale: float) -> FloatND:
     return cost_scale * hcc_transitory
 
 
@@ -120,7 +120,9 @@ def _log_wealth(*, wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _cost_shifted_floor(*, hcc_transitory: FloatND, floor_scale: float) -> FloatND:
+def _cost_shifted_floor(
+    *, hcc_transitory: ContinuousState, floor_scale: float
+) -> FloatND:
     """A floor on savings that moves with this period's health-cost draw."""
     return 2.0 - floor_scale * hcc_transitory
 
@@ -426,7 +428,7 @@ class _CareerRegimeId:
 
 def _consumption(
     *, wealth: ContinuousState, saving: ContinuousAction, income: FloatND
-) -> FloatND:
+) -> ContinuousAction:
     return wealth + income - saving
 
 
@@ -451,12 +453,15 @@ def _adjustment_cost_penalty(
 
 
 def _effort_utility(
-    *, consumption: FloatND, effort: DiscreteAction, adjustment_cost_penalty: FloatND
+    *,
+    consumption: ContinuousAction,
+    effort: DiscreteAction,
+    adjustment_cost_penalty: FloatND,
 ) -> FloatND:
     return jnp.log(consumption) - 0.1 * effort - adjustment_cost_penalty
 
 
-def _positive_consumption(*, consumption: FloatND) -> BoolND:
+def _positive_consumption(*, consumption: ContinuousAction) -> BoolND:
     return consumption > 0
 
 
@@ -603,7 +608,7 @@ class _Health:
 
 
 def _health_resources_less_cost(
-    *, wealth: ContinuousState, good_health: DiscreteState, cost: FloatND
+    *, wealth: ContinuousState, good_health: DiscreteState, cost: ContinuousState
 ) -> FloatND:
     return wealth + 1.5 + 0.5 * good_health - 0.2 * cost
 
@@ -749,15 +754,19 @@ class _Work:
     yes: ScalarInt
 
 
-def _log_normal_costs(*, hcc_transitory: FloatND) -> FloatND:
+def _log_normal_costs(*, hcc_transitory: ContinuousState) -> FloatND:
     return 0.5 * jnp.exp(0.3 * hcc_transitory)
 
 
-def _scaled_log_normal_costs(*, hcc_transitory: FloatND, hcc_scale: FloatND) -> FloatND:
+def _scaled_log_normal_costs(
+    *, hcc_transitory: ContinuousState, hcc_scale: ContinuousState
+) -> FloatND:
     return hcc_scale * 0.5 * jnp.exp(0.3 * hcc_transitory)
 
 
-def _health_costs(*, hcc_transitory: FloatND, good_health: DiscreteState) -> FloatND:
+def _health_costs(
+    *, hcc_transitory: ContinuousState, good_health: DiscreteState
+) -> FloatND:
     return (0.7 - 0.3 * good_health) * jnp.exp(0.3 * hcc_transitory)
 
 
@@ -772,13 +781,13 @@ def _work_utility(*, consumption: ContinuousAction, work: DiscreteAction) -> Flo
 
 
 def _hcc_shocked_utility(
-    *, consumption: ContinuousAction, hcc_transitory: FloatND
+    *, consumption: ContinuousAction, hcc_transitory: ContinuousState
 ) -> FloatND:
     return (1.0 + 0.2 * hcc_transitory) * jnp.log(consumption)
 
 
 def _hcc_shocked_inverse_marginal_utility(
-    *, marginal_continuation: FloatND, hcc_transitory: FloatND
+    *, marginal_continuation: FloatND, hcc_transitory: ContinuousState
 ) -> FloatND:
     return (1.0 + 0.2 * hcc_transitory) / marginal_continuation
 
@@ -1733,7 +1742,7 @@ class _ChildRegimeId:
 
 
 def _simulate_finite_nnbegm(
-    *, model: Model, regime: RegimeName, wealth: FloatND, eps: FloatND | None
+    *, model: Model, regime: RegimeName, wealth: ContinuousState, eps: FloatND | None
 ) -> SimulationResult:
     """Simulate from `regime`; `eps` is the entry draw of a start in the child."""
     n_agents = wealth.shape[0]

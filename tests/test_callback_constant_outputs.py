@@ -507,7 +507,7 @@ def _source_utility() -> FloatND:
     return jnp.asarray(1.0)
 
 
-def _stay(*, wealth: FloatND) -> FloatND:
+def _stay(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -729,7 +729,7 @@ def test_constant_composition_action_availability(
     def constant() -> BoolND:
         return raw  # ty: ignore[invalid-explicit-return]
 
-    def by_state(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
+    def by_state(*, wealth: ContinuousState) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(
@@ -744,7 +744,7 @@ def test_numeric_composition_action_availability_is_refused(*, form: str) -> Non
     """An availability `1` is a number, not a Boolean, and is refused."""
     raw = _constant(form=form, value=1)
 
-    def availability(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
+    def availability(*, wealth: ContinuousState) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(adjustment=_no_adjustment, available=availability)
@@ -1010,7 +1010,7 @@ def test_constant_joint_transition_output(*, form: str) -> None:
     """A joint output `1` lands every agent on wealth 1.0."""
     raw = _constant(form=form, value=1)
 
-    def wealth() -> FloatND:
+    def wealth() -> ContinuousState:
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _joint_model(wealth=wealth, probabilities=_uniform_match)

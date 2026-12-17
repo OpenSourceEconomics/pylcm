@@ -761,7 +761,7 @@ def test_state_validator_rejects_invalid_law_reading_function_output() -> None:
         model.solve(log_level="debug", params={"discount_factor": 0.95})
 
 
-def _half() -> FloatND:
+def _half() -> ContinuousState:
     return jnp.asarray(0.5)
 
 

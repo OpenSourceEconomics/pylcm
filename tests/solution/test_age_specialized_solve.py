@@ -35,6 +35,8 @@ from lcm.exceptions import (
 from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
+    BoolND,
+    ContinuousAction,
     ContinuousState,
     DiscreteAction,
     DiscreteState,
@@ -356,19 +358,23 @@ def test_simulation_continuation_resolves_age_specialized_helper_per_age() -> No
     assert specialized == baseline
 
 
-def _utility_of_consumption(consumption: float) -> FloatND:
+def _utility_of_consumption(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _feasible_consumption(*, consumption: float, wealth: float) -> bool:
+def _feasible_consumption(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
-def _next_wealth_spend(*, wealth: float, consumption: float) -> float:
+def _next_wealth_spend(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption + 1.0
 
 
-def _cap_of_age(age: float) -> Callable[..., bool]:
+def _cap_of_age(age: float) -> Callable[..., BoolND]:
     """Return the age's concrete feasibility constraint (an `AgeSpecializedFunction`).
 
     `wealth_cap` is slack for every grid cell (age >= 60, wealth <= 100), so the
@@ -376,7 +382,7 @@ def _cap_of_age(age: float) -> Callable[..., bool]:
     specialized *constraint* node exists in the target pool.
     """
 
-    def wealth_cap(*, consumption: float, wealth: float) -> bool:
+    def wealth_cap(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
         return consumption <= wealth + age
 
     return wealth_cap
@@ -440,7 +446,7 @@ def test_additional_targets_all_rejects_age_specialized_constraint() -> None:
         result.to_dataframe(additional_targets="all")
 
 
-def _cap_falling_with_age(age: float) -> Callable[..., bool]:
+def _cap_falling_with_age(age: float) -> Callable[..., BoolND]:
     """Return the age's consumption cap, one unit of wealth tighter per year past 25.
 
     At 25 it coincides with `consumption <= wealth`; at 45 it demands twenty units
@@ -448,7 +454,7 @@ def _cap_falling_with_age(age: float) -> Callable[..., bool]:
     age's closure judges it.
     """
 
-    def wealth_cap(*, consumption: float, wealth: float) -> bool:
+    def wealth_cap(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
         return consumption <= wealth - (age - 25.0)
 
     return wealth_cap
@@ -487,7 +493,7 @@ def test_initial_feasibility_judges_a_late_starter_by_its_start_ages_constraint(
         _simulate_with_falling_cap(ages=[45.0], wealth=[10.0], log_level=log_level)
 
 
-def _cap_binding_at_age(age: float) -> Callable[..., bool]:
+def _cap_binding_at_age(age: float) -> Callable[..., BoolND]:
     """Return the age's concrete consumption cap, chosen to bind on the grid.
 
     The cap rises from the lowest action node at the first active age to the
@@ -496,7 +502,7 @@ def _cap_binding_at_age(age: float) -> Callable[..., bool]:
     """
     cap = 1.0 + (age - 25.0) * 0.225
 
-    def wealth_cap(consumption: float) -> bool:
+    def wealth_cap(consumption: ContinuousAction) -> BoolND:
         return consumption <= cap
 
     return wealth_cap

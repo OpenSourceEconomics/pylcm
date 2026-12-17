@@ -39,6 +39,7 @@ from lcm.solvers import CELL_AXIS, DCEGM, RFCEnvelope
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     ScalarInt,
@@ -121,7 +122,7 @@ def utility(*, consumption: ContinuousAction, health: DiscreteState) -> FloatND:
     return jnp.log(consumption) - penalty
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -278,7 +279,7 @@ class Work:
 
 
 def utility_with_action(
-    *, consumption: ContinuousAction, health: DiscreteState, works: DiscreteState
+    *, consumption: ContinuousAction, health: DiscreteState, works: DiscreteAction
 ) -> FloatND:
     penalty = jnp.where(
         health == Health.bad, 0.2, jnp.where(health == Health.fair, 0.1, 0.0)

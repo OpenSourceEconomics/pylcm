@@ -56,7 +56,7 @@ def resources(
     *,
     wealth: ContinuousState,
     illiquid: ContinuousState,
-    new_illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
     buy_private: DiscreteAction,
     premium: float,
 ) -> FloatND:

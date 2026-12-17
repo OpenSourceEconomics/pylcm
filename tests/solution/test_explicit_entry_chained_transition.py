@@ -20,7 +20,12 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -45,7 +50,7 @@ def _process() -> NormalIIDProcess:
     )
 
 
-def _target_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+def _target_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
     return shock + 10.0 * other
 
 

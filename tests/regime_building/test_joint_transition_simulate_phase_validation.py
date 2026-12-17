@@ -29,7 +29,13 @@ from lcm import (
 )
 from lcm.exceptions import InvalidStateTransitionProbabilitiesError, PyLCMError
 from lcm.regime import Regime
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 
 _SUPPORT = jnp.asarray([1.0, 2.0])
 
@@ -44,20 +50,22 @@ def _next_regime(age: float) -> ScalarInt:
     return jnp.where(age < 61, RegimeId.working, RegimeId.dead)
 
 
-def _impute_experience(wealth: float) -> float:
+def _impute_experience(wealth: ContinuousState) -> ContinuousState:
     """Solve-phase experience: imputed, so it never becomes a grid axis."""
     return wealth * 0.1
 
 
-def _evolve_experience(experience: float) -> float:
+def _evolve_experience(experience: ContinuousState) -> ContinuousState:
     return experience + 1.0
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -66,7 +74,7 @@ def _valid_probabilities() -> FloatND:
     return jnp.asarray([0.5, 0.5])
 
 
-def _invalid_probabilities_from_carried_state(experience: float) -> FloatND:
+def _invalid_probabilities_from_carried_state(experience: ContinuousState) -> FloatND:
     """Simulate-phase law reading the carried state, and not a distribution."""
     return jnp.asarray([1.2, -0.2]) + 0.0 * experience
 
@@ -84,7 +92,7 @@ def _kernel(probabilities: Callable[..., FloatND]) -> JointTransition:
     )
 
 
-def _valid_probabilities_from_carried_state(experience: float) -> FloatND:
+def _valid_probabilities_from_carried_state(experience: ContinuousState) -> FloatND:
     """A distribution that also reads the carried state, for the control."""
     return jnp.asarray([0.5, 0.5]) + 0.0 * experience
 
@@ -96,7 +104,9 @@ def _params() -> dict[str, dict[str, dict[str, float]]]:
     }
 
 
-def _build_model(*, simulate_probabilities: Callable[[float], FloatND]) -> Model:
+def _build_model(
+    *, simulate_probabilities: Callable[[ContinuousState], FloatND]
+) -> Model:
     working = Regime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=3),

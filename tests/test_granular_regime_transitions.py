@@ -32,7 +32,14 @@ from lcm.exceptions import (
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
 from lcm.transition import AgeSelector
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserFacingRegimeParamsTemplate
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserFacingRegimeParamsTemplate,
+)
 
 
 @categorical(ordered=False)
@@ -42,11 +49,13 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
@@ -106,23 +115,23 @@ def _realized_probability(realized_mass: float) -> FloatND:
     return jnp.asarray(realized_mass)
 
 
-def _keep_wealth(wealth: float) -> float:
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 
-def _invest(investment: float) -> float:
+def _invest(investment: ContinuousAction) -> FloatND:
     return investment
 
 
-def _zero_wealth_utility(wealth: float) -> float:
+def _zero_wealth_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 
-def _wealth_utility(wealth: float) -> float:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _negative_wealth_utility(wealth: float) -> float:
+def _negative_wealth_utility(wealth: ContinuousState) -> FloatND:
     return -wealth
 
 
@@ -334,10 +343,14 @@ def test_disjoint_phase_targets_price_perceived_choice_and_realize_composition_a
     """Price investment using work's payoff and realize retired's opposite payoff."""
     grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
 
-    def price_handoff(*, investment: float, perceived_scale: float) -> float:
+    def price_handoff(
+        *, investment: ContinuousAction, perceived_scale: float
+    ) -> FloatND:
         return investment * perceived_scale
 
-    def realized_handoff(*, investment: float, realized_scale: float) -> float:
+    def realized_handoff(
+        *, investment: ContinuousAction, realized_scale: float
+    ) -> FloatND:
         return investment * realized_scale
 
     state_law = (

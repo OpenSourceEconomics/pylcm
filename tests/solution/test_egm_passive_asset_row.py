@@ -145,7 +145,7 @@ def pension_income(aime: ContinuousState) -> FloatND:
     return PENSION_RATE * aime
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

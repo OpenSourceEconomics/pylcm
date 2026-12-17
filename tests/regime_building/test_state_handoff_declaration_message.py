@@ -34,6 +34,7 @@ from lcm.typing import (
     ActionName,
     ContinuousAction,
     ContinuousState,
+    DiscreteState,
     FloatND,
     ScalarInt,
 )
@@ -56,7 +57,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _retired_utility(*, wealth: ContinuousState, pension_group: ScalarInt) -> FloatND:
+def _retired_utility(
+    *, wealth: ContinuousState, pension_group: DiscreteState
+) -> FloatND:
     return wealth + pension_group
 
 

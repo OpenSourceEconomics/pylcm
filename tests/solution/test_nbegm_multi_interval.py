@@ -68,13 +68,13 @@ def test_multi_interval_step_matches_brute_through_a_continuous_tax_kink() -> No
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid + base - rate * jnp.maximum(liquid - exemption, 0.0)
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     # Below the kink: coh = liquid + base (slope 1). Above: coh = (1-rate)*liquid +
@@ -133,17 +133,17 @@ def test_multi_interval_step_matches_brute_through_a_convex_kink() -> None:
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         return (
             base
             + slope_low * jnp.minimum(liquid, knot)
             + slope_high * jnp.maximum(liquid - knot, 0.0)
         )
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([slope_low, slope_high])
@@ -199,7 +199,7 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks() -> Non
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         return (
             liquid
             + base
@@ -207,10 +207,10 @@ def test_multi_interval_step_matches_brute_through_two_continuous_kinks() -> Non
             - rate_high * jnp.maximum(liquid - knot_high, 0.0)
         )
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     # The first bracket stops accruing at knot_high. Beyond that point only
@@ -283,13 +283,13 @@ def test_multi_interval_step_matches_brute_through_a_hard_constraint_floor() -> 
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         return jnp.maximum(liquid + base, floor)
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     coh_slopes = jnp.asarray([0.0, 1.0])
@@ -343,14 +343,14 @@ def test_jump_step_matches_brute_through_two_additive_cliffs() -> None:
     liquid_grid = jnp.linspace(0.1, 30.0, 200)
     savings_grid = jnp.linspace(0.0, 28.0, 220)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         interval = jnp.searchsorted(jump_breakpoints, liquid, side="right")
         return liquid + subsidy_levels[interval]
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     (value, _marginal, _policy), _ = nbegm_recurring_jump_step(
@@ -406,15 +406,15 @@ def test_unified_step_matches_brute_through_a_jump_then_a_kink() -> None:
     liquid_grid = jnp.linspace(0.1, 30.0, 200)
     savings_grid = jnp.linspace(0.0, 28.0, 220)
 
-    def coh_of_liquid(liquid: FloatND) -> FloatND:
+    def coh_of_liquid(liquid: ContinuousState) -> FloatND:
         subsidy = jnp.where(liquid < cliff, sub_high, sub_low)
         tax = rate * jnp.maximum(liquid - exemption, 0.0)
         return liquid + subsidy - tax
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     # Intervals: [0,cliff): coh=liquid+sub_high; [cliff,exemption): liquid+sub_low;
@@ -474,16 +474,16 @@ def test_discrete_envelope_step_matches_brute_over_a_binary_choice() -> None:
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def coh_yes(liquid: FloatND) -> FloatND:
+    def coh_yes(liquid: ContinuousState) -> FloatND:
         return liquid + base_yes
 
-    def coh_no(liquid: FloatND) -> FloatND:
+    def coh_no(liquid: ContinuousState) -> FloatND:
         return liquid + base_no
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     choices = (
@@ -555,10 +555,10 @@ def test_discrete_envelope_step_smooths_with_an_ev1_taste_shock() -> None:
     liquid_grid = jnp.linspace(0.1, 30.0, 160)
     savings_grid = jnp.linspace(0.0, 28.0, 200)
 
-    def next_value_of_liquid(liquid: FloatND) -> FloatND:
+    def next_value_of_liquid(liquid: ContinuousState) -> FloatND:
         return crra_utility(consumption=liquid, crra=crra)
 
-    def next_marginal_of_liquid(liquid: FloatND) -> FloatND:
+    def next_marginal_of_liquid(liquid: ContinuousState) -> FloatND:
         return liquid ** (-crra)
 
     choices = (

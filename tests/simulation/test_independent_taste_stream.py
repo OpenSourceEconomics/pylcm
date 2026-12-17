@@ -25,10 +25,26 @@ from lcm import (
 )
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.taste_shocks import ExtremeValueTasteShocks
-from lcm.typing import ReferenceName, UserSeed
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ReferenceName,
+    UserSeed,
+)
 from tests.test_models import taste_shocks_toy
 
 simulation = importlib.import_module("_lcm.simulation.simulate")
+
+
+def _shock_utility(shock: ContinuousState) -> FloatND:
+    return shock
+
+
+def _shock_plus_work_utility(
+    *, shock: ContinuousState, work: DiscreteAction
+) -> FloatND:
+    return shock + work
 
 
 def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
@@ -40,14 +56,14 @@ def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
             regimes={
                 "done": Regime(
                     states={"shock": process},
-                    functions={"utility": lambda shock: shock},
+                    functions={"utility": _shock_utility},
                 ),
                 "alive": Regime(
                     states={"shock": process},
                     actions={
                         "work": DiscreteGrid(category_class=taste_shocks_toy.WorkChoice)
                     },
-                    functions={"utility": lambda shock, work: shock + work},
+                    functions={"utility": _shock_plus_work_utility},
                     taste_shocks=ExtremeValueTasteShocks() if enabled else None,
                 ),
             },

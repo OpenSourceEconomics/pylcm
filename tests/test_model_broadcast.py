@@ -14,6 +14,7 @@ from typing import TypedDict, Unpack
 import jax.numpy as jnp
 import pytest
 
+from _lcm.grids import ContinuousGrid
 from _lcm.model_graph import bind_edge_laws
 from _lcm.regime_building.broadcast import ModelSlotOrder, ModelSlots, merge_model_slots
 from lcm import (
@@ -43,6 +44,11 @@ from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     ActionName,
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
     FloatND,
     FunctionName,
     RegimeName,
@@ -64,15 +70,25 @@ class _Skill:
     high: ScalarInt
 
 
-def _utility_with_skill(*, consumption: float, skill: int) -> FloatND:
+def _utility_with_skill(
+    *, consumption: ContinuousAction, skill: DiscreteState
+) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * skill)
 
 
-def _utility_plain(consumption: float) -> FloatND:
+def _utility_with_continuous_skill(
+    *, consumption: ContinuousAction, skill: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption) * (1.0 + 0.1 * skill)
+
+
+def _utility_plain(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
@@ -163,7 +179,7 @@ def _income(wealth: float) -> float:
     return 0.05 * wealth
 
 
-def _within_wealth(*, consumption: float, wealth: float) -> bool:
+def _within_wealth(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
     return consumption <= wealth
 
 
@@ -305,7 +321,7 @@ def test_model_level_utility_satisfies_completeness() -> None:
     the terminal one — to share the broadcast utility.
     """
 
-    def _bequest_compatible_utility(wealth: float) -> FloatND:
+    def _bequest_compatible_utility(wealth: ContinuousState) -> FloatND:
         return jnp.log(wealth)
 
     model = _build_model(
@@ -348,7 +364,9 @@ def test_none_masks_the_model_entry() -> None:
 def test_dead_regime_can_mask_a_model_level_constraint() -> None:
     """A terminal regime can opt out of a constraint shared by living regimes."""
 
-    def _borrowing_constraint(*, wealth: float, consumption: float) -> bool:
+    def _borrowing_constraint(
+        *, wealth: ContinuousState, consumption: ContinuousAction
+    ) -> BoolND:
         return consumption <= wealth
 
     model = _build_model(
@@ -412,7 +430,9 @@ def test_cross_regime_rescue_keeps_handover_state() -> None:
 def test_broadcast_action_prunes_where_unused() -> None:
     """A broadcast action survives only in regimes whose DAG reads it."""
 
-    def _utility_with_effort(*, consumption: float, effort: int) -> FloatND:
+    def _utility_with_effort(
+        *, consumption: ContinuousAction, effort: DiscreteAction
+    ) -> FloatND:
         return jnp.log(consumption) - 0.1 * effort
 
     model = _build_model(
@@ -438,22 +458,32 @@ def test_broadcast_state_read_only_through_age_specialized_function_survives() -
     """
 
     def build_policy_bonus(age: float) -> Callable[[FloatND], FloatND]:
-        return lambda bonus_base: bonus_base + age
+        def policy_bonus(bonus_base: ContinuousState) -> FloatND:
+            return bonus_base + age
+
+        return policy_bonus
+
+    def policy_bonus_signature(age: float) -> float:
+        return age
+
+    def utility(*, consumption: ContinuousAction, policy_bonus: FloatND) -> FloatND:
+        return jnp.log(consumption) + policy_bonus
+
+    def zero_utility() -> float:
+        return 0.0
 
     model = _build_model(
         regimes={
             "work": _work_regime(
                 functions={
-                    "utility": lambda consumption, policy_bonus: (
-                        jnp.log(consumption) + policy_bonus
-                    ),
+                    "utility": utility,
                     "policy_bonus": AgeSpecializedFunction(
-                        build=build_policy_bonus, signature=lambda age: age
+                        build=build_policy_bonus, signature=policy_bonus_signature
                     ),
                 }
             ),
             "retired": _retired_regime(),
-            "dead": UserRegime(functions={"utility": lambda: 0.0}),
+            "dead": UserRegime(functions={"utility": zero_utility}),
         },
         states=frozendict(
             {"bonus_base": LinSpacedGrid(start=0.0, stop=1.0, n_points=3)}
@@ -501,6 +531,11 @@ def test_unsupported_sharded_state_combinations_are_refused(
     *, grid: StateEntry
 ) -> None:
     """Unsupported and runtime grids are refused with the offending state name."""
+    utility = (
+        _utility_with_continuous_skill
+        if isinstance(grid, ContinuousGrid)
+        else _utility_with_skill
+    )
     with pytest.raises(
         ExecutionPlanningError,
         match=(
@@ -511,8 +546,8 @@ def test_unsupported_sharded_state_combinations_are_refused(
             states=frozendict({"skill": grid}),
             state_transitions=frozendict({"skill": fixed_transition("skill")}),
             regimes={
-                "work": _work_regime(),
-                "retired": _retired_regime(functions={"utility": _utility_with_skill}),
+                "work": _work_regime(functions={"utility": utility}),
+                "retired": _retired_regime(functions={"utility": utility}),
                 "dead": UserRegime(
                     states={"skill": None},
                     functions={"utility": lambda: 0.0},

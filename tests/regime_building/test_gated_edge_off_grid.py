@@ -203,7 +203,7 @@ def _project_zero_shock(x: ContinuousState) -> FloatND:
 
 
 def _utility_categorical_fallback(
-    *, category: DiscreteState, shock: FloatND
+    *, category: DiscreteState, shock: ContinuousState
 ) -> FloatND:
     return 12.0 * category + shock
 

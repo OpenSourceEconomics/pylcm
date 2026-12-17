@@ -30,7 +30,14 @@ from lcm import (
 )
 from lcm.exceptions import InvalidInitialConditionsError, ModelInitializationError
 from lcm.regime import Regime as UserRegime
-from lcm.typing import DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -51,29 +58,36 @@ WORKING_EDGES = {
 }
 
 
-def _impute_pension_wealth(aime: float) -> float:
+def _impute_pension_wealth(aime: ContinuousState) -> ContinuousState:
     """Solve-phase pension wealth: imputed from AIME."""
     return aime * 0.1
 
 
-def _evolve_pension_wealth(pension_wealth: float) -> float:
+def _evolve_pension_wealth(pension_wealth: ContinuousState) -> ContinuousState:
     """Simulate-phase pension wealth: grows by a fixed factor each period."""
     return pension_wealth * 1.03
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float, pension_wealth: float) -> float:
+def _next_wealth(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    pension_wealth: ContinuousState,
+) -> ContinuousState:
     return wealth - consumption + pension_wealth
 
 
-def _next_aime(aime: float) -> float:
+def _next_aime(aime: ContinuousState) -> ContinuousState:
     return aime
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -260,11 +274,11 @@ class _ThreeRegimeId:
     dead: ScalarInt
 
 
-def _retired_imputed_pension_wealth() -> float:
-    return 12.0
+def _retired_imputed_pension_wealth() -> ContinuousState:
+    return jnp.asarray(12.0)
 
 
-def _retired_utility(pension_wealth: float) -> FloatND:
+def _retired_utility(pension_wealth: ContinuousState) -> FloatND:
     return jnp.log(pension_wealth)
 
 
@@ -362,7 +376,7 @@ def test_solve_V_axis_order_follows_canonical_state_order() -> None:
             assert regime_to_V["working"].shape == (10, 5, 1)
 
 
-def _pension_double(pension_wealth: float) -> float:
+def _pension_double(pension_wealth: ContinuousState) -> FloatND:
     return pension_wealth * 2.0
 
 
@@ -409,7 +423,7 @@ def test_additional_targets_read_carried_value() -> None:
     )
 
 
-def _pension_leq_four(pension_wealth: float) -> bool:
+def _pension_leq_four(pension_wealth: ContinuousState) -> BoolND:
     return pension_wealth <= 4.0
 
 

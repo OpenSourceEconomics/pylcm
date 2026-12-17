@@ -165,7 +165,7 @@ def utility_with_skill(
     return jnp.log(consumption) + SKILL_WEIGHT * skill
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

@@ -28,7 +28,13 @@ from lcm import (
     StochasticTransition,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _WEALTH = LinSpacedGrid(start=1.0, stop=4.0, n_points=4)
 _WEALTH_VALUES = np.array([1.0, 2.0, 3.0, 4.0])
@@ -51,12 +57,12 @@ def _no_utility(*, health: DiscreteState, mood: DiscreteState) -> FloatND:
 
 
 def _wealth_utility(
-    *, wealth: ScalarFloat, health: DiscreteState, mood: DiscreteState
+    *, wealth: ContinuousState, health: DiscreteState, mood: DiscreteState
 ) -> FloatND:
     return wealth + 0.0 * health + 0.0 * mood
 
 
-def _keep_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _keep_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
