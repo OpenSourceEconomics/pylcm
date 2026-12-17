@@ -92,11 +92,12 @@ def characteristics(
             characteristic mixes types, or two categories share all characteristics.
 
     """
-    # The keys only: each row's entries get the table's own messages below.
+    # Each row must be a mapping with string keys: a row of pairs would drop a
+    # repeated key. The values get the table's own messages below.
     fail_if_mistyped(
         label="characteristics(by_category=...)",
         value=by_category,
-        hint=Mapping[str, object],
+        hint=Mapping[str, Mapping[str, object]],
         error=CategoricalDefinitionError,
     )
     class_errors = validate_category_class(category_class)

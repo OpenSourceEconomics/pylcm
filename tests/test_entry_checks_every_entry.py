@@ -1,0 +1,154 @@
+"""The entry layer checks every entry it is handed, not the one beartype samples."""
+
+import re
+from collections.abc import Mapping
+from operator import attrgetter
+from typing import NamedTuple
+
+import pytest
+
+import lcm
+from lcm import (
+    ConsumptionSavingsRegime,
+    DiscreteGrid,
+    LinSpacedGrid,
+    LiquidMargin,
+    NestedConsumptionSavingsRegime,
+    OuterContinuousMargin,
+    Regime,
+    categorical,
+    characteristics,
+)
+from lcm.exceptions import (
+    CategoricalDefinitionError,
+    InvalidParamsError,
+    RegimeInitializationError,
+)
+from lcm.params import as_leaf
+from lcm.solvers import SolverExecutionCapabilities
+from lcm.typing import ScalarInt, StateName
+
+
+@categorical(ordered=False)
+class _Status:
+    a: ScalarInt
+    b: ScalarInt
+
+
+@categorical(ordered=False)
+class _Health:
+    good: ScalarInt
+    bad: ScalarInt
+
+
+class _Axes(NamedTuple):
+    state: StateName
+
+
+@pytest.mark.parametrize(
+    ("data", "path"),
+    [
+        ({"ok": 1.0, "bad": "typo"}, "['bad']"),
+        ({"ok": 1.0, "bad": None}, "['bad']"),
+        ((1.0, None), "[1]"),
+        ([1.0, "typo"], "[1]"),
+    ],
+    ids=["mapping-str", "mapping-none", "tuple-none", "list-str"],
+)
+def test_as_leaf_refuses_an_entry_outside_the_leaf_types_naming_its_path(
+    *,
+    data: dict[str, float | str | None] | tuple[float | None, ...] | list[float | str],
+    path: str,
+) -> None:
+    """A wrong entry is refused wherever it sits, with its key or position."""
+    expected = re.escape(f"as_leaf(data=...){path}")
+    with pytest.raises(InvalidParamsError, match=expected):
+        as_leaf(data=data)  # ty: ignore[no-matching-overload]
+
+
+def _public_regime_classes() -> tuple[type[Regime], ...]:
+    return tuple(
+        value
+        for name in lcm.__all__
+        if isinstance(value := getattr(lcm, name), type) and issubclass(value, Regime)
+    )
+
+
+_LIQUID = LiquidMargin(
+    state="wealth", action="c", resources="wealth", post_decision_state="savings"
+)
+_OUTER = OuterContinuousMargin(
+    state="durable",
+    action="d",
+    post_decision_state="durable_after",
+    no_adjustment="keep",
+)
+
+
+def _regime_of_kind(
+    *, cls: type[Regime], derived_categoricals: Mapping[str, DiscreteGrid]
+) -> Regime:
+    """Build a regime of kind `cls`, with what that kind needs beside its slots."""
+    if cls is NestedConsumptionSavingsRegime:
+        return NestedConsumptionSavingsRegime(
+            liquid=_LIQUID,
+            outer_continuous=_OUTER,
+            derived_categoricals=derived_categoricals,
+        )
+    if cls is ConsumptionSavingsRegime:
+        return ConsumptionSavingsRegime(
+            liquid=_LIQUID, derived_categoricals=derived_categoricals
+        )
+    return cls(derived_categoricals=derived_categoricals)
+
+
+def test_every_public_regime_class_is_covered_here() -> None:
+    """A new public regime class must join the entry check below."""
+    assert set(_public_regime_classes()) == {
+        Regime,
+        ConsumptionSavingsRegime,
+        NestedConsumptionSavingsRegime,
+    }
+
+
+@pytest.mark.parametrize("cls", _public_regime_classes(), ids=attrgetter("__name__"))
+@pytest.mark.parametrize("bad_first", [True, False], ids=["bad-first", "bad-second"])
+def test_every_public_regime_class_checks_every_slot_entry(
+    *, cls: type[Regime], bad_first: bool
+) -> None:
+    """No regime kind skips the check, and its message does not depend on order."""
+    entries = (
+        ("h", DiscreteGrid(category_class=_Health)),
+        ("k", LinSpacedGrid(start=0.0, stop=1.0, n_points=2)),
+    )
+    with pytest.raises(
+        RegimeInitializationError, match=r"derived_categoricals\['k'\] is LinSpacedGrid"
+    ):
+        _regime_of_kind(
+            cls=cls,
+            derived_categoricals=dict(entries[::-1] if bad_first else entries),  # ty: ignore[invalid-argument-type]
+        )
+
+
+def test_pairs_row_with_a_repeated_key_is_refused_naming_its_category() -> None:
+    """A row given as pairs could drop a repeated key; a row must be a mapping."""
+    with pytest.raises(CategoricalDefinitionError, match=r"\['b'\]"):
+        characteristics(
+            category_class=_Status,
+            by_category={"a": {"x": 0}, "b": (("x", 1), ("x", 2))},  # ty: ignore[invalid-argument-type]
+        )
+
+
+def test_named_tuple_of_axes_is_stored_as_a_plain_tuple() -> None:
+    """A tuple subclass is a tuple; the record keeps a plain one."""
+    capabilities = SolverExecutionCapabilities(
+        required_declaration="Regime",
+        problem_shape="Discrete",
+        prerequisites="Grid",
+        main_tradeoff="Memory",
+        reduced_axes=_Axes(state="asset"),
+    )
+    assert (type(capabilities.reduced_axes), capabilities.reduced_axes) == (
+        tuple,
+        ("asset",),
+    )

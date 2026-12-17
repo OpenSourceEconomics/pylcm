@@ -62,8 +62,11 @@ class SolverExecutionCapabilities:
             "donation_candidates",
         ):
             values = getattr(self, name)
-            if type(values) is not tuple:
+            if not isinstance(values, tuple):
                 raise TypeError(f"SolverExecutionCapabilities.{name} needs a tuple.")
+            # A tuple subclass, such as a `NamedTuple`, is stored as a plain tuple.
+            values = tuple(values)
+            object.__setattr__(self, name, values)
             if any(type(value) is not str or not value for value in values):
                 raise ValueError(
                     f"SolverExecutionCapabilities.{name} needs nonempty names."

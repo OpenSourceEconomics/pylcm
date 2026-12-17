@@ -18,6 +18,7 @@ from lcm.temporal import (
     UnlabelledTimeParameterWarning,
     time_varying_params,
 )
+lazy import lcm.typing as public_typing
 lazy from _lcm.entry_validation import fail_if_mistyped
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
@@ -158,10 +159,13 @@ def as_leaf(
     output of `cast_params_to_canonical_dtypes`.
 
     """
+    # Read here, at the call: `lcm.typing` defines the leaf types after importing
+    # this module, so the annotation above stands for `object`.
+    leaf = public_typing.UserParamsLeaf
     fail_if_mistyped(
         label="as_leaf(data=...)",
         value=data,
-        hint=Mapping[str, UserParamsLeaf] | Sequence[UserParamsLeaf],
+        hint=Mapping[str, leaf] | Sequence[leaf],
         error=InvalidParamsError,
     )
     if isinstance(data, Mapping):

@@ -331,6 +331,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `JointTransition(support=...)` accepts a writable NumPy array again.
 - `CompositeState.start_codes` is stored as a `frozendict`; a later change to the
   caller's mapping no longer reaches the declaration.
+- `as_leaf` holds every entry to the leaf types of a parameter; a string or `None`,
+  such as `as_leaf(data={"ok": 1.0, "bad": "typo"})`, is refused with
+  `InvalidParamsError` naming `['bad']`.
+- `ConsumptionSavingsRegime` and `NestedConsumptionSavingsRegime` check every entry of
+  their regime slots as `Regime` does, and any other subclass of `Regime` is checked
+  when it is created.
+- Each row of `characteristics(by_category=...)` must be a mapping with string keys. A
+  row of pairs, which could drop a repeated key, is refused with
+  `CategoricalDefinitionError` naming its category.
+- `SolverExecutionCapabilities` accepts a tuple subclass, such as a `NamedTuple`, for
+  its axis and program names again, and stores a plain tuple.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 

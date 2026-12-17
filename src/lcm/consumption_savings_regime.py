@@ -22,6 +22,7 @@ from _lcm.beartype_conf import REGIME_CONF
 # an attribute of this module. Same reason `lcm.solvers` itself is bound as
 # `_solvers` above.
 from _lcm.egm import branch_aggregation as _branch_aggregation
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids import ContinuousGrid
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.solution.contract import _BoundLiquidMargin, _BoundOuterContinuousMargin
@@ -36,7 +37,7 @@ from _lcm.utils.containers import find_duplicates
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
-from lcm.regime import Regime
+from lcm.regime import ENTRY_CHECKED_FIELDS, Regime
 from lcm.transition import AgeSpecializedGrid
 from lcm.typing import UserFunction
 
@@ -369,6 +370,7 @@ class _EGMFamilyRegime(Regime):
             )
 
 
+@check_fields_first(fields=ENTRY_CHECKED_FIELDS, error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ConsumptionSavingsRegime(_EGMFamilyRegime):
@@ -396,6 +398,7 @@ class ConsumptionSavingsRegime(_EGMFamilyRegime):
             )
 
 
+@check_fields_first(fields=ENTRY_CHECKED_FIELDS, error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class NestedConsumptionSavingsRegime(_EGMFamilyRegime):

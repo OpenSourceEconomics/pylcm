@@ -18,7 +18,7 @@ from beartype import beartype
 import lcm.solvers as _solvers
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.processed import ConstraintLike
-from _lcm.entry_validation import check_fields_first
+from _lcm.entry_validation import check_fields_first, fail_if_fields_mistyped
 from _lcm.grids import Grid
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.processes.joint_normal_lowering import lower_joint_normal_processes
@@ -145,25 +145,26 @@ def _declaration_order[V](
     return order
 
 
-@check_fields_first(
-    fields=(
-        "states",
-        "state_transitions",
-        "joint_transitions",
-        "actions",
-        "functions",
-        "constraints",
-        "output_only_functions",
-        "derived_categoricals",
-        "koopmans_aggregator",
-        "certainty_equivalent",
-        "shocks",
-        "state_order",
-        "action_order",
-        "constraint_order",
-    ),
-    error=RegimeInitializationError,
+# The mapping and tuple fields whose every entry is held to its annotation.
+ENTRY_CHECKED_FIELDS = (
+    "states",
+    "state_transitions",
+    "joint_transitions",
+    "actions",
+    "functions",
+    "constraints",
+    "output_only_functions",
+    "derived_categoricals",
+    "koopmans_aggregator",
+    "certainty_equivalent",
+    "shocks",
+    "state_order",
+    "action_order",
+    "constraint_order",
 )
+
+
+@check_fields_first(fields=ENTRY_CHECKED_FIELDS, error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Regime:
@@ -469,6 +470,16 @@ class Regime:
         object.__setattr__(self, name, value)
 
     def __post_init__(self) -> None:
+        # A subclass's `@dataclass` writes its own `__init__`, which the check above
+        # does not wrap: every regime kind passes here.
+        fail_if_fields_mistyped(
+            cls=type(self),
+            fields=ENTRY_CHECKED_FIELDS,
+            arguments=frozendict(
+                {name: getattr(self, name) for name in ENTRY_CHECKED_FIELDS}
+            ),
+            error=RegimeInitializationError,
+        )
         if len(set(self.shocks)) != len(self.shocks) or any(
             not name.isidentifier()
             or path_segment_name_errors(kind="Shock group", names=(name,))
@@ -988,40 +999,48 @@ class Regime:
         A transformation adding names supplies their full layout. Validate it
         before the new regime can run any nested lowering or validation.
         """
-        if "states" in kwargs:
-            states = frozendict(kwargs["states"])
-            kwargs["states"] = states
-            if "state_order" not in kwargs:
-                kwargs["state_order"] = tuple(
-                    name for name in self.state_order if name in states
-                )
-            if len(kwargs["state_order"]) != len(states):
-                raise RegimeInitializationError(
-                    "Rebuilding states requires a complete layout."
-                )
-        if "actions" in kwargs:
-            actions = frozendict(kwargs["actions"])
-            kwargs["actions"] = actions
-            if "action_order" not in kwargs:
-                kwargs["action_order"] = tuple(
-                    name for name in self.action_order if name in actions
-                )
-            if len(kwargs["action_order"]) != len(actions):
-                raise RegimeInitializationError(
-                    "Rebuilding actions requires a complete layout."
-                )
-        if "constraints" in kwargs:
-            constraints = frozendict(kwargs["constraints"])
-            kwargs["constraints"] = constraints
-            if "constraint_order" not in kwargs:
-                kwargs["constraint_order"] = tuple(
-                    name for name in self.constraint_order if name in constraints
-                )
-            if len(kwargs["constraint_order"]) != len(constraints):
-                raise RegimeInitializationError(
-                    "Rebuilding constraints requires a complete layout."
-                )
-        return dataclasses.replace(self, **kwargs)
+        layouts: RegimeReplacement = {
+            **self._rebuilt_states(kwargs),
+            **self._rebuilt_actions(kwargs),
+            **self._rebuilt_constraints(kwargs),
+        }
+        return dataclasses.replace(self, **{**kwargs, **layouts})
+
+    def _rebuilt_states(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt states and their layout, if `kwargs` replaces the states."""
+        if "states" not in kwargs:
+            return {}
+        states, order = _rebuilt_layout(
+            slot=frozendict(kwargs["states"]),
+            order=kwargs.get("state_order"),
+            previous=self.state_order,
+            kind="states",
+        )
+        return {"states": states, "state_order": order}
+
+    def _rebuilt_actions(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt actions and their layout, if `kwargs` replaces the actions."""
+        if "actions" not in kwargs:
+            return {}
+        actions, order = _rebuilt_layout(
+            slot=frozendict(kwargs["actions"]),
+            order=kwargs.get("action_order"),
+            previous=self.action_order,
+            kind="actions",
+        )
+        return {"actions": actions, "action_order": order}
+
+    def _rebuilt_constraints(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt constraints and their layout, if `kwargs` replaces them."""
+        if "constraints" not in kwargs:
+            return {}
+        constraints, order = _rebuilt_layout(
+            slot=frozendict(kwargs["constraints"]),
+            order=kwargs.get("constraint_order"),
+            previous=self.constraint_order,
+            kind="constraints",
+        )
+        return {"constraints": constraints, "constraint_order": order}
 
     def replace(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
         """Replace the attributes of the regime.
@@ -1044,18 +1063,40 @@ class Regime:
             A new regime with the replaced attributes.
 
         """
-        if "states" in kwargs:
-            kwargs.setdefault("state_order", ())
-        if "actions" in kwargs:
-            kwargs.setdefault("action_order", ())
-        if "constraints" in kwargs:
-            kwargs.setdefault("constraint_order", ())
+        # A new mapping declares a new order unless a layout is supplied with it.
+        fresh_layouts: RegimeReplacement = {
+            **({"state_order": ()} if "states" in kwargs else {}),
+            **({"action_order": ()} if "actions" in kwargs else {}),
+            **({"constraint_order": ()} if "constraints" in kwargs else {}),
+        }
         try:
-            return dataclasses.replace(self, **kwargs)
+            return dataclasses.replace(self, **{**fresh_layouts, **kwargs})
         except (TypeError, ValueError) as e:
             raise RegimeInitializationError(
                 f"Failed to replace attributes of the regime. The error was: {e}"
             ) from e
+
+
+def _rebuilt_layout[V](
+    *,
+    slot: frozendict[str, V],
+    order: tuple[str, ...] | None,
+    previous: tuple[str, ...],
+    kind: str,
+) -> tuple[frozendict[str, V], tuple[str, ...]]:
+    """Return a rebuilt slot and its layout, keeping the saved order of its names.
+
+    Without a supplied `order`, the names of `previous` still in `slot` keep
+    their place; a name it lacks makes the layout incomplete.
+    """
+    layout = (
+        tuple(name for name in previous if name in slot) if order is None else order
+    )
+    if len(layout) != len(slot):
+        raise RegimeInitializationError(
+            f"Rebuilding {kind} requires a complete layout."
+        )
+    return slot, layout
 
 
 def decompose_functions(

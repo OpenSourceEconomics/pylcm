@@ -487,31 +487,51 @@ def check_fields_first[C: type[DataclassInstance]](
     """
 
     def decorate(cls: C) -> C:
-        hints = {item.name: item.type for item in dataclasses.fields(cls)}
-
         def check(
             *,
             arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
             signature: inspect.Signature,
         ) -> None:
             del signature  # the fields' annotations are the declared types
-            if messages := tuple(
-                message
-                for name in fields
-                if name in arguments
-                for message in mistyped_entries(
-                    label=f"{cls.__name__}.{name}",
-                    value=arguments[name],
-                    hint=hints[name],
-                )
-            ):
-                raise error(format_messages(messages))
+            fail_if_fields_mistyped(
+                cls=cls, fields=fields, arguments=arguments, error=error
+            )
 
         # ty reads the decorated `__init__` as a plain callable of the same signature.
         cls.__init__ = checked_first(check)(cls.__init__)  # ty: ignore[invalid-assignment]
         return cls
 
     return decorate
+
+
+def fail_if_fields_mistyped(
+    *,
+    cls: type[DataclassInstance],
+    fields: tuple[str, ...],
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    error: type[Exception],
+) -> None:
+    """Raise `error` naming every wrong entry of the named fields of `cls`.
+
+    Each supplied field value is held to the field's annotation; a field missing
+    from `arguments` is not checked.
+    """
+    hints = _field_hints(cls)
+    if messages := tuple(
+        message
+        for name in fields
+        if name in arguments
+        for message in mistyped_entries(
+            label=f"{cls.__name__}.{name}", value=arguments[name], hint=hints[name]
+        )
+    ):
+        raise error(format_messages(messages))
+
+
+@functools.cache
+def _field_hints(cls: type[DataclassInstance]) -> frozendict[str, object]:  # noqa: PAN001 - annotation objects
+    """The annotation of each field of the dataclass `cls`, read once per class."""
+    return frozendict({item.name: item.type for item in dataclasses.fields(cls)})
 
 
 def fail_if_arguments_mistyped(
