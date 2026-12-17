@@ -225,6 +225,74 @@ def test_template_has_per_target_regime_transition_keys() -> None:
     assert "hazard" in template["edges"]["work"]["work"]
 
 
+def test_template_edges_follow_the_regime_ids() -> None:
+    """Sources and targets of the `edges` branch are in regime-id order.
+
+    The ids declare `work`, `retired`, `dead`; sorted names would put `retired`
+    before `work` and `dead` before `work`.
+    """
+
+    def _prob_dead_with_param(*, age: int, hazard: float) -> ScalarFloat:
+        return jnp.clip(hazard * (1.0 + age), 0.0, 1.0)
+
+    def _prob_work_with_param(*, age: int, hazard: float) -> ScalarFloat:
+        return 1.0 - _prob_dead_with_param(age=age, hazard=hazard)
+
+    def _retired_dead_with_param(*, age: int, death_rate: float) -> ScalarFloat:
+        return jnp.clip(death_rate * (1.0 + age), 0.0, 1.0)
+
+    def _retired_stay_with_param(*, age: int, death_rate: float) -> ScalarFloat:
+        return 1.0 - _retired_dead_with_param(age=age, death_rate=death_rate)
+
+    model = Model(
+        regimes={
+            "dead": UserRegime(functions={"utility": _zero_utility}),
+            "retired": _build_regime(),
+            "work": _build_regime(),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "work"},
+        edges={
+            "work": Transition(
+                targets={"work": (0, 1), "dead": (0, 1, 2)},
+                law=ByAge(
+                    cases={
+                        (0, 1): {
+                            "work": StochasticTransition(func=_prob_work_with_param),
+                            "dead": StochasticTransition(func=_prob_dead_with_param),
+                        },
+                        2: {"dead": StochasticTransition(func=_prob_dead_with_param)},
+                    }
+                ),
+            ),
+            "retired": Transition(
+                targets={"retired": (0, 1), "dead": (0, 1, 2)},
+                law=ByAge(
+                    cases={
+                        (0, 1): {
+                            "retired": StochasticTransition(
+                                func=_retired_stay_with_param
+                            ),
+                            "dead": StochasticTransition(func=_retired_dead_with_param),
+                        },
+                        2: {
+                            "dead": StochasticTransition(func=_retired_dead_with_param)
+                        },
+                    }
+                ),
+            ),
+        },
+    )
+    edges = cast(
+        "dict[str, UserFacingRegimeParamsTemplate]", model.get_params_template()
+    )["edges"]
+
+    assert list(edges) == ["work", "retired"]
+    assert list(edges["work"]) == ["work", "dead"]
+    assert list(edges["retired"]) == ["retired", "dead"]
+
+
 def test_plain_callable_cell_is_rejected() -> None:
     """Granular cells must be `StochasticTransition`-wrapped."""
     with pytest.raises(RegimeInitializationError, match=r"StochasticTransition"):

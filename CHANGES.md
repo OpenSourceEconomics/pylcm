@@ -34,6 +34,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   to be one-dimensional and all of them to have the same length. It raises
   `InvalidInitialConditionsError` otherwise. It used to take the length of the first
   state.
+- The NB-EGM validation probe reads only the probed regime's own parameters. A
+  parameter the regime does not supply raises `InvalidParamsError` naming the regime
+  and the parameter. The probe used to take a value that the other regimes agreed on.
 - An NB-EGM piece whose case boundary is declared in `functions` under several names is
   refused with `NBEGMCaseError`. Declare each boundary that a piece references under
   one name.
@@ -110,6 +113,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The other columns stay where they were: `agent_id`, `period`, `stage`, `regime_name`,
   `own_member`, `value` and the `value_<member>` columns come before the states, and
   `nested_policy_fallback`, `age` and the additional targets come after the actions.
+- The `edges` branch of `Model.get_params_template()` lists its sources and each
+  source's targets in the order of the regime ids, a gate's routes in the source's
+  member order, and a fallback's states in the reference regime's `state_order`. The
+  targets, routes and states used to be sorted by name. The flat parameter order of the
+  engine is unchanged.
 - `available_targets` is still sorted by name, because a regime declares no order for
   its functions.
 - `model.graph.pruned_edges` lists the removed targets of a source in the order of the

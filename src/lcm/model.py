@@ -83,7 +83,7 @@ from _lcm.pandas_utils import (
     initial_conditions_from_dataframe,
     initial_conditions_from_dataframe_with_writer,
 )
-from _lcm.params.edges import regime_kernel_params
+from _lcm.params.edges import EDGES, FALLBACK, ROUTES, regime_kernel_params
 from _lcm.params.numeric_roles import NumericRole, template_roles
 from _lcm.params.processing import (
     broadcast_to_template,
@@ -2599,10 +2599,12 @@ class Model:
 
         Return a nested dict showing which parameters each function in each
         regime expects. The `edges` branch lists each edge parameter at its
-        declaration path, the most specific level. Any single level may supply a
-        slot instead: the declaration path, `params["edges"][source][arg]`, or
-        the model level. Each call returns a fresh copy of plain dicts that the
-        caller may fill in.
+        declaration path, the most specific level, in declared order: sources and
+        targets in regime-id order, a gate's routes in its source's member order,
+        and a fallback's states in its reference regime's `state_order`. Any single
+        level may supply a slot instead: the declaration path,
+        `params["edges"][source][arg]`, or the model level. Each call returns a
+        fresh copy of plain dicts that the caller may fill in.
 
         Referenced current-IID groups add direct `template[group][slot]`
         annotations. Fixed group slots are omitted.
@@ -2615,6 +2617,16 @@ class Model:
             }
             for regime_name, regime_template in self._params_template.items()
         }
+        if EDGES in template:
+            template[EDGES] = _edges_in_declared_order(
+                edges=template[EDGES],
+                regimes=self._user_regimes,
+                regime_order=by_position(
+                    items=frozenset(self.regime_names_to_ids),
+                    position=self.regime_names_to_ids.__getitem__,
+                ),
+                transitions=self._declared_transitions,
+            )
         finalized_candidates = _get_param_name_candidates(self._user_regimes)
         for regime_name, regime in self._user_regimes.items():
             for name, branch in template[regime_name].items():
@@ -7297,6 +7309,100 @@ def _as_float_denotation(value: UserParamsNode) -> UserParamsNode:
     if isinstance(value, np.ndarray | jax.Array) and value.dtype.kind in "iuf":
         return np.asarray(value, dtype=np.float64)
     return value
+
+
+def _edges_in_declared_order(
+    *,
+    edges: UserFacingRegimeParamsTemplate,
+    regimes: frozendict[RegimeName, FinalizedUserRegime],
+    regime_order: tuple[RegimeName, ...],
+    transitions: frozendict[RegimeName, tuple[Transition, ...]],
+) -> UserFacingRegimeParamsTemplate:
+    """Return the template's `edges` branch with its keys in declared order.
+
+    The keys a declaration orders (regimes, members, states) take its order in the
+    slots they hold; every other key keeps its place.
+    """
+    return {
+        source: {
+            key: _edge_node_in_declared_order(
+                node=edges[source][key],
+                path=(source, key),
+                regimes=regimes,
+                regime_order=regime_order,
+                transitions=transitions,
+            )
+            for key in _in_order(keys=tuple(edges[source]), order=regime_order)
+        }
+        for source in _in_order(keys=tuple(edges), order=regime_order)
+    }
+
+
+def _edge_node_in_declared_order(
+    *,
+    node: _UserFacingTemplateNode,
+    path: tuple[str, ...],
+    regimes: frozendict[RegimeName, FinalizedUserRegime],
+    regime_order: tuple[RegimeName, ...],
+    transitions: frozendict[RegimeName, tuple[Transition, ...]],
+) -> _UserFacingTemplateNode:
+    """Return a node below a source's `edges` branch, keys in declared order."""
+    if isinstance(node, str):
+        return node
+    order = _edge_key_order(
+        path=path, regimes=regimes, regime_order=regime_order, transitions=transitions
+    )
+    return {
+        key: _edge_node_in_declared_order(
+            node=node[key],
+            path=(*path, key),
+            regimes=regimes,
+            regime_order=regime_order,
+            transitions=transitions,
+        )
+        for key in _in_order(keys=tuple(node), order=order)
+    }
+
+
+def _in_order(*, keys: tuple[str, ...], order: tuple[str, ...]) -> tuple[str, ...]:
+    """`keys` with those named in `order` in that order, in the slots they hold."""
+    ranked = iter(sorted((key for key in keys if key in order), key=order.index))
+    return tuple(next(ranked) if key in order else key for key in keys)
+
+
+def _edge_key_order(
+    *,
+    path: tuple[str, ...],
+    regimes: frozendict[RegimeName, FinalizedUserRegime],
+    regime_order: tuple[RegimeName, ...],
+    transitions: frozendict[RegimeName, tuple[Transition, ...]],
+) -> tuple[str, ...]:
+    """The declared order of the keys below `path` in the `edges` branch.
+
+    Below `[source][target]["routes"]` the source's members; below a route's
+    `"fallback"` (and its phase, when declared per phase) the reference regime's
+    `state_order`; everywhere else the regime ids.
+    """
+    match path:
+        case (source, _, segment) if segment == ROUTES:
+            return regimes[source].members
+        case (source, target, segment, route_name, last, *phase) if (
+            segment == ROUTES and last == FALLBACK and len(phase) <= 1
+        ):
+            route = next(
+                transition.gates[target]
+                for transition in transitions[source]
+                if target in transition.gates
+            ).routes[route_name]
+            if route.fallback_is_phased != bool(phase):
+                return ()
+            reference = (
+                route.simulate_fallback
+                if phase == ["simulate"]
+                else route.solve_fallback
+            )
+            return regimes[reference.regime].state_order
+    return regime_order
 
 
 def _readable_template(node: RegimeParamsTemplateNode) -> _UserFacingTemplateNode:
