@@ -1536,6 +1536,9 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                     )
                     solution.update(written_values)
                     simulation_policies.update(written_policies)
+                # The period's mappings now own its host copies, or a written
+                # period's disk entries replaced them: no local outlives the write.
+                del stored_values, stored_policies
                 if period_generated_replay_authorities:
                     generated_replay_authorities[step] = frozendict(
                         period_generated_replay_authorities
