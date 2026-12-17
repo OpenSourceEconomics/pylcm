@@ -57,7 +57,7 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
             "done": Regime(functions={"utility": _flag_utility}),
             "alive": Regime(functions={"utility": _flag_utility}),
         },
-        states={"flag": DiscreteGrid(_Flag)},
+        states={"flag": DiscreteGrid(category_class=_Flag)},
         state_transitions={
             "flag": _promote_flag if jax.config.x64_enabled else _keep_flag
         },

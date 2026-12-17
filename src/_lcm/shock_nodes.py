@@ -183,7 +183,7 @@ def _enumerate_categories(
     continuous: tuple[ShockName, ...],
 ) -> tuple[HostArray, HostArray, frozendict[ShockName, HostArray]]:
     discrete = {
-        name: DiscreteGrid(law.categories).codes
+        name: DiscreteGrid(category_class=law.categories).codes
         for name, law in _ordered_laws(group=group)
         if isinstance(law, Discrete)
     }

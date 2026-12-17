@@ -145,7 +145,7 @@ def _model(
     *,
     koopmans_aggregator: UserFunction | lcm.Phased | lcm.Decoupled = PRESENT_BIAS,
 ) -> lcm.Model:
-    wealth = lcm.DiscreteGrid(Wealth)
+    wealth = lcm.DiscreteGrid(category_class=Wealth)
     return lcm.Model(
         n_periods=3,
         regimes={
@@ -153,7 +153,7 @@ def _model(
                 states={"wealth": wealth}, functions={"utility": terminal_utility}
             ),
             "decide": lcm.Regime(
-                actions={"choice": lcm.DiscreteGrid(Choice)},
+                actions={"choice": lcm.DiscreteGrid(category_class=Choice)},
                 states={"wealth": wealth},
                 state_transitions={"wealth": next_wealth},
                 constraints={"can_afford": can_afford},
@@ -464,7 +464,7 @@ def _household_model(single: lcm.Model) -> lcm.Model:
         n_periods=3,
         regimes={
             "end": lcm.Regime(
-                states={"wealth": lcm.DiscreteGrid(Wealth)},
+                states={"wealth": lcm.DiscreteGrid(category_class=Wealth)},
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={"m": terminal_utility, "f": terminal_utility},
@@ -538,14 +538,14 @@ def _mood_model(
         n_periods=3,
         regimes={
             "end": lcm.Regime(
-                states={"wealth": lcm.DiscreteGrid(Wealth)},
+                states={"wealth": lcm.DiscreteGrid(category_class=Wealth)},
                 functions={"utility": terminal_utility},
             ),
             "decide": lcm.Regime(
-                actions={"choice": lcm.DiscreteGrid(Choice)},
+                actions={"choice": lcm.DiscreteGrid(category_class=Choice)},
                 states={
-                    "wealth": lcm.DiscreteGrid(Wealth),
-                    "mood": lcm.DiscreteGrid(Mood),
+                    "wealth": lcm.DiscreteGrid(category_class=Wealth),
+                    "mood": lcm.DiscreteGrid(category_class=Mood),
                 },
                 state_transitions={
                     "wealth": next_wealth,
@@ -666,8 +666,8 @@ def test_simulation_rejects_an_objective_with_no_feasible_action(
         regimes={
             "end": lcm.Regime(functions={"utility": zero_utility}),
             "decide": lcm.Regime(
-                actions={"choice": lcm.DiscreteGrid(Choice)},
-                states={"funds": lcm.DiscreteGrid(Funds)},
+                actions={"choice": lcm.DiscreteGrid(category_class=Choice)},
+                states={"funds": lcm.DiscreteGrid(category_class=Funds)},
                 state_transitions={
                     "funds": lcm.Phased(
                         solve=perceived_next_funds, simulate=realized_next_funds
@@ -938,7 +938,7 @@ def _tie_model(
             "decide": lcm.Regime(
                 actions={
                     "c": lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                    "alternative": lcm.DiscreteGrid(Alternative),
+                    "alternative": lcm.DiscreteGrid(category_class=Alternative),
                 },
                 states={"s": s},
                 state_transitions={"s": lands_at_c},
@@ -1063,7 +1063,7 @@ def _ev1_model(
         n_periods=3,
         regimes={
             "end": lcm.Regime(
-                states={"wealth": lcm.DiscreteGrid(Wealth)},
+                states={"wealth": lcm.DiscreteGrid(category_class=Wealth)},
                 functions={"utility": terminal_utility},
             ),
             "decide": model.user_regimes["decide"].replace(
@@ -1243,7 +1243,7 @@ def _gate_model(*, objective: UserFunction, enable_jit: bool) -> lcm.Model:
         regimes={
             "end": lcm.Regime(functions={"utility": zero_utility}),
             "decide": lcm.Regime(
-                actions={"choice": lcm.DiscreteGrid(Gate)},
+                actions={"choice": lcm.DiscreteGrid(category_class=Gate)},
                 functions={"utility": gate_utility},
                 constraints={"gate_is_open": gate_is_open},
                 koopmans_aggregator=lcm.Decoupled(objective=objective, value=additive),
@@ -1619,7 +1619,7 @@ def _composition_action_model(
         regimes={
             "couple": lcm.Regime(
                 actions={"c": c},
-                states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
+                states={"s": s, "mu": lcm.DiscreteGrid(category_class=_Weight)},
                 state_transitions={"s": _s_is_c, "mu": lcm.fixed_transition("mu")},
                 functions={
                     "utility": lcm.CollectiveUtility(
@@ -1633,7 +1633,7 @@ def _composition_action_model(
             "single_f": single(mover=forms),
             "single_m": single(mover=False),
             "end": lcm.Regime(
-                states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
+                states={"s": s, "mu": lcm.DiscreteGrid(category_class=_Weight)},
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={"m": _end_s_mu, "f": _end_s_mu}, tie_order=("f", "m")
@@ -1751,7 +1751,7 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
     """
     s = lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
     c = lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=3)
-    actions = {"c": c, "alternative": lcm.DiscreteGrid(Alternative)}
+    actions = {"c": c, "alternative": lcm.DiscreteGrid(category_class=Alternative)}
     forms = rule == "formation"
 
     def aggregator(name: str) -> UserFunction | lcm.Decoupled:
@@ -1790,7 +1790,7 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
         regimes={
             "couple": lcm.Regime(
                 actions=actions,
-                states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
+                states={"s": s, "mu": lcm.DiscreteGrid(category_class=_Weight)},
                 state_transitions={"s": _s_is_c, "mu": lcm.fixed_transition("mu")},
                 functions={
                     "utility": lcm.CollectiveUtility(
@@ -1806,7 +1806,7 @@ def _read_model(*, rule: str, read: str, taste_shocks: bool) -> lcm.Model:
             "single_f": single("single_f"),
             "single_m": single("single_m"),
             "end": lcm.Regime(
-                states={"s": s, "mu": lcm.DiscreteGrid(_Weight)},
+                states={"s": s, "mu": lcm.DiscreteGrid(category_class=_Weight)},
                 functions={
                     "utility": lcm.CollectiveUtility(
                         utilities={
@@ -1984,7 +1984,7 @@ def _bounded_decoupled_model(*, taste_shocks: bool, invalid_income: float) -> lc
         states=states,
         actions={
             "consumption": lcm.LinSpacedGrid(start=0.25, stop=2.0, n_points=8),
-            "choice": lcm.DiscreteGrid(Choice),
+            "choice": lcm.DiscreteGrid(category_class=Choice),
         },
         state_transitions={
             "wealth": next_wealth,
@@ -2239,7 +2239,7 @@ def _entry_model(
         target_utility = deciders_utility
         end_utility = zero_utility
     actions: dict[str, lcm.DiscreteGrid | lcm.LinSpacedGrid] = {
-        "alternative": lcm.DiscreteGrid(Alternative)
+        "alternative": lcm.DiscreteGrid(category_class=Alternative)
     }
     if continuous:
         actions["c"] = lcm.LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
@@ -2253,7 +2253,7 @@ def _entry_model(
         n_periods=2,
         regimes={
             "source": lcm.Regime(
-                actions={"alternative": lcm.DiscreteGrid(Alternative)},
+                actions={"alternative": lcm.DiscreteGrid(category_class=Alternative)},
                 functions={"utility": _source_utility},
                 constraints={"cannot_stay": _cannot_stay},
                 koopmans_aggregator=additive,

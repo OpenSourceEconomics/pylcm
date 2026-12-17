@@ -214,7 +214,7 @@ def lower_composite_states(
             }
         ),
     )
-    grid = DiscreteGrid(_category_class(name=name, n_codes=len(codes)))
+    grid = DiscreteGrid(category_class=_category_class(name=name, n_codes=len(codes)))
     period_masks = _period_masks(
         lowering=lowering,
         n_steps=len(dense._time.exact_values),  # noqa: SLF001

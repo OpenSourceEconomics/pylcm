@@ -287,7 +287,7 @@ def test_phased_process_conditioning_is_an_intrinsic_state_dependency() -> None:
             "alive": Regime(
                 states={
                     "income": Phased(solve=process(0.1), simulate=process(0.3)),
-                    "health": DiscreteGrid(Health),
+                    "health": DiscreteGrid(category_class=Health),
                 },
                 state_transitions={"health": fixed_transition("health")},
                 functions={"utility": _utility},
@@ -683,8 +683,10 @@ def test_simulation_conditioning_codes_must_agree_across_regimes() -> None:
         _work_retired_model(
             work=income,
             retired=income,
-            extra_work_states={"health": DiscreteGrid(_CodedHealth)},
-            extra_retired_states={"health": DiscreteGrid(_RecodedHealth)},
+            extra_work_states={"health": DiscreteGrid(category_class=_CodedHealth)},
+            extra_retired_states={
+                "health": DiscreteGrid(category_class=_RecodedHealth)
+            },
         )
 
 

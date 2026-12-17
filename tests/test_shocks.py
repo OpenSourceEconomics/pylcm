@@ -367,7 +367,9 @@ def test_conditioning_uses_category_codes() -> None:
         },
         nodes=sh.Product(eps=sh.GaussHermite(3)),
     )
-    bound = group.bind_conditioning(state_grids={"offer": lcm.DiscreteGrid(Offer)})
+    bound = group.bind_conditioning(
+        state_grids={"offer": lcm.DiscreteGrid(category_class=Offer)}
+    )
     result = bound.transform(
         base_nodes=jnp.asarray([[1.0], [1.0]]),
         inputs={"offer": jnp.asarray([0, 1], dtype=jnp.int32)},

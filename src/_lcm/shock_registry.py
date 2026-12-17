@@ -151,7 +151,7 @@ class ShockRegistry:
         """Mark physical categorical codes for the ordinary user-function adapter."""
         return frozendict(
             {
-                name: DiscreteGrid(law.categories)
+                name: DiscreteGrid(category_class=law.categories)
                 for group in self.groups.values()
                 for name, law in group.shocks.items()
                 if isinstance(law, Discrete)

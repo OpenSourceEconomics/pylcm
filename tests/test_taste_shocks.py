@@ -551,10 +551,10 @@ def _doom_model(*, solver: str) -> Model:
     worth minus infinity at every consumption."""
     states = {
         "wealth": LinSpacedGrid(start=0.5, stop=5.0, n_points=10),
-        "doomed": DiscreteGrid(_Doomed),
+        "doomed": DiscreteGrid(category_class=_Doomed),
     }
     actions = {
-        "work": DiscreteGrid(_Work),
+        "work": DiscreteGrid(category_class=_Work),
         "consumption": LinSpacedGrid(start=0.1, stop=5.0, n_points=50),
     }
     decide = (
@@ -599,7 +599,7 @@ def _doom_model(*, solver: str) -> Model:
             "done": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=20),
-                    "doomed": DiscreteGrid(_Doomed),
+                    "doomed": DiscreteGrid(category_class=_Doomed),
                 },
                 functions={"utility": _terminal_wealth},
             ),

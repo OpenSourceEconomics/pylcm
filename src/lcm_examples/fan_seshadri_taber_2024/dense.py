@@ -69,11 +69,11 @@ def create_dense_model(
         **primitives.create_common_states(calibration=calibration, grids=grids),
         "aime_monthly_dollars": primitives.create_aime_grid(grids),
         "annual_ss_benefit": primitives.create_benefit_grid(grids),
-        "claim_status": DiscreteGrid(ClaimStatus),
+        "claim_status": DiscreteGrid(category_class=ClaimStatus),
     }
     actions = {
         **primitives.create_common_actions(grids),
-        "claim_decision": DiscreteGrid(ClaimDecision),
+        "claim_decision": DiscreteGrid(category_class=ClaimDecision),
     }
     functions = {
         "type_leisure_intercept": primitives.type_leisure_intercept,

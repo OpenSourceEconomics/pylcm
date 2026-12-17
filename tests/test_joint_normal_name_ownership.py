@@ -789,7 +789,7 @@ def test_coordinate_spelling_of_a_discrete_state_is_rejected_at_model_build() ->
                     functions={"utility": _joint_utility},
                 ),
                 "B": lcm.Regime(
-                    states={"wages_normal_0": lcm.DiscreteGrid(_Level)},
+                    states={"wages_normal_0": lcm.DiscreteGrid(category_class=_Level)},
                     functions={"utility": _discrete_utility},
                 ),
             },

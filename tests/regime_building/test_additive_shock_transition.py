@@ -208,7 +208,7 @@ def _model(
         actions={"consumption": IrregSpacedGrid(points=np.array(CONSUMPTION_NODES))},
         states={
             "wealth": _wealth_grid(off_grid=off_grid),
-            "health": DiscreteGrid(_Health),
+            "health": DiscreteGrid(category_class=_Health),
         },
         shocks=("bill_shock",),
         state_transitions={

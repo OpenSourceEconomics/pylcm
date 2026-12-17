@@ -607,8 +607,12 @@ def _create_splits(
             rest_of_code[codes] = rest
         splits[name] = FixedComponentSplit(
             grids=frozendict(grids),
-            rest_grid=DiscreteGrid(_labels(prefix=f"{name}_rest", n=table.shape[0])),
-            fixed_grid=DiscreteGrid(_labels(prefix=f"{name}_fixed", n=table.shape[1])),
+            rest_grid=DiscreteGrid(
+                category_class=_labels(prefix=f"{name}_rest", n=table.shape[0])
+            ),
+            fixed_grid=DiscreteGrid(
+                category_class=_labels(prefix=f"{name}_fixed", n=table.shape[1])
+            ),
             rest_of_code=tuple(int(code) for code in rest_of_code),
             fixed_of_code=grouping,
         )

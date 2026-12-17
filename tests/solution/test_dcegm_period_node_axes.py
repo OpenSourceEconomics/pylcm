@@ -153,7 +153,7 @@ def _model(
         if (selected := tuple(age for age in ages if age in parent_ages))
     }
     parent = ConsumptionSavingsRegime(
-        states={"wealth": grid, "health": DiscreteGrid(Health)},
+        states={"wealth": grid, "health": DiscreteGrid(category_class=Health)},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=20.0, n_points=5)},
         state_transitions={
             "wealth": next_wealth,
@@ -188,7 +188,10 @@ def _model(
                 state_transitions={"wealth": next_wealth, "health": {}},
             ),
             "old": parent.replace(
-                states={"wealth": grid, "health": DiscreteGrid(old_domain)},
+                states={
+                    "wealth": grid,
+                    "health": DiscreteGrid(category_class=old_domain),
+                },
                 state_transitions={"wealth": next_wealth, "health": {}},
             ),
             "dead": Regime(

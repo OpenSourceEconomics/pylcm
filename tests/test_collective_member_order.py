@@ -123,7 +123,7 @@ def _tie_model(*, dict_order: _Order, tie_order: _Order) -> np.ndarray:
     return _solve(
         regimes={
             "couple": Regime(
-                actions={"work": DiscreteGrid(_Work)},
+                actions={"work": DiscreteGrid(category_class=_Work)},
                 functions={
                     "utility": CollectiveUtility(
                         utilities=_ordered_utilities(
@@ -180,8 +180,8 @@ def _weight_model(
     return _solve(
         regimes={
             "couple": Regime(
-                states={"mu": DiscreteGrid(_Weight)},
-                actions={"choice": DiscreteGrid(_Weight)},
+                states={"mu": DiscreteGrid(category_class=_Weight)},
+                actions={"choice": DiscreteGrid(category_class=_Weight)},
                 functions={
                     "utility": CollectiveUtility(
                         utilities=_ordered_utilities(

@@ -2572,7 +2572,9 @@ def _sibling_values(
     declares them as `(a, z, w)`, or `(a, z)` without `w`. Return the source regime's
     first-period values.
     """
-    grids = {s: DiscreteGrid(_Bit) for s in ("a", "z", "w") if s in order}
+    grids = {
+        s: DiscreteGrid(category_class=_Bit) for s in ("a", "z", "w") if s in order
+    }
     three = "w" in order
     laws = {
         "a": _complement_of_next_z,

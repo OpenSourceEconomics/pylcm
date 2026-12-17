@@ -39,7 +39,7 @@ HEALTH_GRID = LinSpacedGrid(start=-1, stop=1, n_points=4)
 
 V_INTERPOLATION_INFO = VInterpolationInfo(
     state_names=("work", "wealth", "health"),
-    discrete_states=frozendict({"work": DiscreteGrid(Work)}),
+    discrete_states=frozendict({"work": DiscreteGrid(category_class=Work)}),
     continuous_states=frozendict({"wealth": WEALTH_GRID, "health": HEALTH_GRID}),
 )
 

@@ -426,8 +426,7 @@ class DiscreteGrid(_DiscreteGrid):
 
     Args:
         category_class: The category class representing the grid categories. Must
-            be a dataclass with fields that have unique int values. The legacy
-            single-positional-argument form remains supported for compatibility.
+            be a dataclass with fields that have unique int values.
         values: The numbers the variable takes, as a one-dimensional NumPy or JAX
             array of integer or floating dtype: strictly ascending and finite.
             Integers are stored as int32, floats at the canonical float dtype.
@@ -446,19 +445,11 @@ class DiscreteGrid(_DiscreteGrid):
     @beartype(conf=GRID_CONF)
     def __init__(
         self,
-        *legacy_category_class: type[DataclassInstance],
+        *,
         category_class: type[DataclassInstance] | None = None,
         values: UserVector | None = None,
         tolerance: float = 0.0,
     ) -> None:
-        if len(legacy_category_class) > 1:
-            msg = "DiscreteGrid accepts at most one positional argument."
-            raise TypeError(msg)
-        if legacy_category_class:
-            if category_class is not None:
-                msg = "DiscreteGrid got multiple values for 'category_class'."
-                raise TypeError(msg)
-            category_class = legacy_category_class[0]
         super().__init__(
             category_class=category_class, values=values, tolerance=float(tolerance)
         )

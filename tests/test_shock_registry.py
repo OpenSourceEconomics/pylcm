@@ -515,7 +515,7 @@ def test_phase_specific_law_parameters_split_solution_and_draws() -> None:
         regime_id_class=Status,
         regimes={
             "alive": Regime(
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": _luck_utility,
                     "p_good": Phased(solve=_p_good_solve, simulate=_p_good_simulate),

@@ -135,17 +135,15 @@ def test_discrete_grid_creation() -> None:
     assert np.allclose(grid.to_jax(), np.arange(3))
 
 
-def test_discrete_grid_accepts_category_class_as_legacy_positional_argument() -> None:
-    """The long-standing public constructor form remains supported."""
+def test_discrete_grid_refuses_a_positional_category_class() -> None:
     category_class = _make_dc(
         "Category",
         ("a", jnp.int32(0)),
         ("b", jnp.int32(1)),
     )
 
-    grid = DiscreteGrid(category_class)
-
-    assert grid.categories == ("a", "b")
+    with pytest.raises(TypeError):
+        DiscreteGrid(category_class)  # ty: ignore[too-many-positional-arguments]
 
 
 def test_discrete_grid_invalid_category_class() -> None:

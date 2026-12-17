@@ -1756,7 +1756,7 @@ def test_value_frame_labels_grid_nodes(
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1, stop=3, n_points=3),
-                    "kind": DiscreteGrid(Kind),
+                    "kind": DiscreteGrid(category_class=Kind),
                 },
                 functions={"utility": utility},
             )
@@ -1879,7 +1879,7 @@ def test_value_frame_preserves_state_named_member(
         return member.astype(float)
 
     grid = (
-        DiscreteGrid(Kind)
+        DiscreteGrid(category_class=Kind)
         if categorical_state
         else LinSpacedGrid(start=1, stop=3, n_points=3)
     )
@@ -1996,7 +1996,7 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
     model = Model(
         regimes={
             "alive": Regime(
-                actions={"member": DiscreteGrid(Choice)},
+                actions={"member": DiscreteGrid(category_class=Choice)},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
@@ -2112,7 +2112,7 @@ def test_value_frame_categorical_action_does_not_relabel_members(
         regimes={
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
-                actions={action_name: DiscreteGrid(Choice)},
+                actions={action_name: DiscreteGrid(category_class=Choice)},
                 functions={
                     "selected": (
                         _choice_from_member
@@ -2188,7 +2188,7 @@ def _solve_labelled_model() -> SolutionResult:
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1, stop=3, n_points=3),
-                    "kind": DiscreteGrid(Kind),
+                    "kind": DiscreteGrid(category_class=Kind),
                 },
                 functions={"utility": utility},
             )

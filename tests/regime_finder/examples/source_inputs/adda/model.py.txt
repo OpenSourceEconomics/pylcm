@@ -769,10 +769,10 @@ def _common_states(cal: Calibration) -> dict:
         "assets": LinSpacedGrid(
             start=0, stop=cal.grid.assets_max, n_points=cal.grid.n_assets
         ),
-        "family": DiscreteGrid(Family),
-        "occupation": DiscreteGrid(Occupation),
-        "married": DiscreteGrid(MaritalStatus),
-        "utype": DiscreteGrid(Type),
+        "family": DiscreteGrid(category_class=Family),
+        "occupation": DiscreteGrid(category_class=Occupation),
+        "married": DiscreteGrid(category_class=MaritalStatus),
+        "utype": DiscreteGrid(category_class=Type),
         "last_earnings": LinSpacedGrid(
             start=0,
             stop=cal.grid.last_earnings_max,
@@ -917,21 +917,21 @@ def create_model(cal: Calibration, *, enable_jit: bool = True) -> Model:
             # Fertility affects working-life births; retired family states are fixed.
             # Terminal regimes cannot carry a state into a subsequent period.
             "fecundity": Phased(
-                solve=perceived_fecundity, simulate=DiscreteGrid(Fecundity)
+                solve=perceived_fecundity, simulate=DiscreteGrid(category_class=Fecundity)
             ),
             "skills": IrregSpacedGrid(points=jnp.asarray(cal.grid.skills_nodes)),
-            "l_prev": DiscreteGrid(Labor),
+            "l_prev": DiscreteGrid(category_class=Labor),
             "wage_shock": NormalIIDProcess(
                 n_points=cal.grid.n_wage_nodes,
                 gauss_hermite=True,
                 mu=0.0,
                 sigma=cal.sigma_wage,
             ),
-            "opportunity": DiscreteGrid(Opportunity),
+            "opportunity": DiscreteGrid(category_class=Opportunity),
         },
         actions={
-            "move": DiscreteGrid(Move),
-            "conceive": DiscreteGrid(Conception),
+            "move": DiscreteGrid(category_class=Move),
+            "conceive": DiscreteGrid(category_class=Conception),
             "consumption": c_grid,
         },
         functions={

@@ -99,7 +99,7 @@ def _role_model() -> Model:
     return Model(
         regimes={
             "single": Regime(
-                states={"w": DiscreteGrid(_Binary)},
+                states={"w": DiscreteGrid(category_class=_Binary)},
                 functions={"utility": _stay},
                 composition_action=CompositionAction(
                     destinations={
@@ -111,7 +111,7 @@ def _role_model() -> Model:
                 ),
             ),
             "couple": Regime(
-                states={"x": DiscreteGrid(_Binary)},
+                states={"x": DiscreteGrid(category_class=_Binary)},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={"f": _wife, "m": _husband}, tie_order=("f", "m")
@@ -258,7 +258,7 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
         regimes[name] = replace(
             couple,
             state_order=(*couple.state_order, "theta"),
-            states={**couple.states, "theta": DiscreteGrid(grid)},
+            states={**couple.states, "theta": DiscreteGrid(category_class=grid)},
             functions={
                 "utility": CollectiveUtility(
                     utilities={"f": _renegotiating_wife, "m": _twin_husband},

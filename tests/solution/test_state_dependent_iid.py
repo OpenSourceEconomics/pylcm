@@ -225,7 +225,7 @@ def test_carried_categorical_law_uses_its_canonical_domain(
                         solve=_impute_status if value_grid else _impute_status_code,
                         simulate=DiscreteGrid(values=np.array([10.0, 20.0]))
                         if value_grid
-                        else DiscreteGrid(_Outcome),
+                        else DiscreteGrid(category_class=_Outcome),
                     ),
                 },
                 functions={"utility": _shock_payoff},
@@ -456,7 +456,7 @@ def test_conditioned_lookup_cannot_wrap_an_invalid_code(code: int) -> None:
             )
         },
         nodes=Product(eps=GaussHermite(n=1)),
-    ).bind_conditioning(state_grids={"status": DiscreteGrid(_Outcome)})
+    ).bind_conditioning(state_grids={"status": DiscreteGrid(category_class=_Outcome)})
     realised = group.transform(
         base_nodes=jnp.zeros((1, 1)),
         inputs={"status": jnp.asarray(code, dtype=jnp.int32)},
@@ -546,7 +546,7 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
                 functions={"utility": _fixed_wealth},
             ),
             "alive": Regime(
-                actions={"action": DiscreteGrid(_Outcome)},
+                actions={"action": DiscreteGrid(category_class=_Outcome)},
                 functions={
                     "utility": _coded_choice_utility,
                     "marker": Phased(solve=_solve_marker, simulate=_simulate_marker),

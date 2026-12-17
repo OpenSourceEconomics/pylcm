@@ -54,7 +54,7 @@ def _model(*, devices: tuple[int, ...]) -> Model:
                 functions={"utility": _utility_retired},
             ),
         },
-        states={"kind": DiscreteGrid(_Kind)},
+        states={"kind": DiscreteGrid(category_class=_Kind)},
         state_transitions={"kind": fixed_transition("kind")},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,

@@ -177,7 +177,7 @@ def _model(
     work_states: dict[str, DiscreteGrid] = {}
     work_laws: dict[str, StochasticTransition] = {}
     if typed_health:
-        work_states["health"] = DiscreteGrid(_Health)
+        work_states["health"] = DiscreteGrid(category_class=_Health)
         work_laws["health"] = StochasticTransition(func=_next_health)
     return Model(
         edges={
@@ -208,7 +208,7 @@ def _model(
         regime_id_class=_RegimeId,
         states={
             "wealth": LinSpacedGrid(start=1, stop=10, n_points=5),
-            "pref_type": DiscreteGrid(_PrefType),
+            "pref_type": DiscreteGrid(category_class=_PrefType),
         },
         state_transitions={
             "wealth": _next_wealth,
@@ -255,7 +255,7 @@ def _entry_model(*, drop_and_reenter: bool) -> Model:
             state_transitions={"wealth": _next_wealth, "pref_type": entry_law},
         ),
         "work": Regime(
-            states={"pref_type": DiscreteGrid(_PrefType)},
+            states={"pref_type": DiscreteGrid(category_class=_PrefType)},
             actions=consumption,
             functions={"utility": _work_utility},
             constraints={"feasible": _feasible},

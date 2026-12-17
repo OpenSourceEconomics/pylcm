@@ -64,7 +64,7 @@ def model(*, shock_group: ShockGroup | None = None) -> Model:
         edges={},
         regimes={
             "source": Regime(
-                states={"lagged_school": DiscreteGrid(Binary)},
+                states={"lagged_school": DiscreteGrid(category_class=Binary)},
                 functions={"utility": stay},
                 composition_action=CompositionAction(
                     destinations={
@@ -78,8 +78,8 @@ def model(*, shock_group: ShockGroup | None = None) -> Model:
                 ),
             ),
             "target": Regime(
-                states={"lagged_school": DiscreteGrid(Binary)},
-                actions={"choice": DiscreteGrid(Binary)},
+                states={"lagged_school": DiscreteGrid(category_class=Binary)},
+                actions={"choice": DiscreteGrid(category_class=Binary)},
                 functions={"utility": payoff},
                 shocks=("offers",),
             ),

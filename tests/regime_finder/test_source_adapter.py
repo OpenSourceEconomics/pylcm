@@ -597,6 +597,22 @@ def test_source_without_matching_regime_id_class_is_refused(
         adapt_source(revised, config)
 
 
+def test_positional_discrete_grid_is_refused(tmp_path: Path) -> None:
+    config = json.loads((PROJECT / "examples/fetter-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = path.read_text()
+    assert "DiscreteGrid(category_class=LaborSupply)" in source
+    revised = tmp_path / "model.py"
+    revised.write_text(
+        source.replace(
+            "DiscreteGrid(category_class=LaborSupply)", "DiscreteGrid(LaborSupply)"
+        )
+    )
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    with pytest.raises(SourceAdapterError, match="Unsupported positional DiscreteGrid"):
+        adapt_source(revised, config)
+
+
 _ADAPTER_CLI_SCRIPT = """
 import sys
 import tempfile

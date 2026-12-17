@@ -305,11 +305,11 @@ def create_common_states(
             mu=0.0,
             sigma=calibration.leisure_shock_sd,
         ),
-        "family_status": DiscreteGrid(FamilyStatus),
+        "family_status": DiscreteGrid(category_class=FamilyStatus),
         "spouse_income_node": DiscreteGrid(
             values=create_spouse_income_quadrature(calibration)[0]
         ),
-        "heterogeneity_type": DiscreteGrid(heterogeneity_type),
+        "heterogeneity_type": DiscreteGrid(category_class=heterogeneity_type),
     }
 
 
@@ -330,7 +330,7 @@ def create_benefit_grid(grids: Grids) -> LinSpacedGrid:
 def create_common_actions(grids: Grids) -> dict[str, LinSpacedGrid | DiscreteGrid]:
     """Create the actions every regime of both layouts carries."""
     return {
-        "leisure": DiscreteGrid(Leisure),
+        "leisure": DiscreteGrid(category_class=Leisure),
         "investment": LinSpacedGrid(
             start=0.0, stop=1.0, n_points=grids.investment_points
         ),

@@ -44,7 +44,9 @@ def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
                 ),
                 "alive": Regime(
                     states={"shock": process},
-                    actions={"work": DiscreteGrid(taste_shocks_toy.WorkChoice)},
+                    actions={
+                        "work": DiscreteGrid(category_class=taste_shocks_toy.WorkChoice)
+                    },
                     functions={"utility": lambda shock, work: shock + work},
                     taste_shocks=ExtremeValueTasteShocks() if enabled else None,
                 ),

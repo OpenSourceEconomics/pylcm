@@ -97,7 +97,7 @@ def _validate_declaration(decl):
     actual = {kw.arg for kw in decl.node.keywords}
     if None in actual or actual-allowed:
         raise SourceAdapterError(f"Unsupported {decl.kind} keywords/consumer roots: {sorted(str(x) for x in actual-allowed)}")
-    positional = 1 if decl.kind in {"DiscreteGrid", "fixed_transition"} else 0
+    positional = 1 if decl.kind == "fixed_transition" else 0
     if len(decl.node.args) > positional:
         raise SourceAdapterError(f"Unsupported positional {decl.kind} declaration")
     if decl.kind == "fixed_transition" and len(decl.node.args) != 1:
@@ -418,8 +418,6 @@ def _grid(decl):
               "kind": decl.kind, "source_anchor": decl.scope.module.anchor(decl.node)}
     if decl.kind == "DiscreteGrid":
         cat = decl.keyword("category_class")
-        if cat is None and decl.node.args:
-            cat = decl.scope.evaluate(decl.node.args[0])
         if isinstance(cat, Category):
             result.update(values=list(range(len(cat.members))), decoded_values=list(cat.members))
         else:

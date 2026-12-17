@@ -573,7 +573,9 @@ def _scalar_W_model(
         regimes={
             "couple_terminal": Regime(functions={"utility": declare(2)}),
             "couple": Regime(
-                actions={"work": DiscreteGrid(Work)} if with_action else {},
+                actions={"work": DiscreteGrid(category_class=Work)}
+                if with_action
+                else {},
                 functions={"utility": declare(flow_index)},
                 koopmans_aggregator=koopmans_aggregator,
                 certainty_equivalent=LinearExpectation() if with_ce else None,
@@ -700,7 +702,10 @@ def test_a_labelled_parameter_of_a_member_aggregator_is_read_by_label(
                 },
             ),
             "couple": Regime(
-                states={"wealth": _INVESTED_WEALTH_GRID, "mood": DiscreteGrid(Mood)},
+                states={
+                    "wealth": _INVESTED_WEALTH_GRID,
+                    "mood": DiscreteGrid(category_class=Mood),
+                },
                 state_transitions={
                     "wealth": _grow,
                     "mood": fixed_transition("mood"),

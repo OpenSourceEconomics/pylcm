@@ -216,7 +216,7 @@ def _likes_leisure(work: DiscreteAction) -> FloatND:
 
 def _couple(tie_order: tuple[str, str]) -> Regime:
     return Regime(
-        actions={"work": DiscreteGrid(_Work)},
+        actions={"work": DiscreteGrid(category_class=_Work)},
         functions={
             "utility": CollectiveUtility(
                 utilities={"m": _likes_leisure, "f": _likes_work}, tie_order=tie_order

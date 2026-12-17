@@ -132,8 +132,8 @@ def _alive_regime(
     state_transitions: Mapping[StateName, StateTransitionEntry] | None = None,
     constraints: Mapping[FunctionName, ConstraintEntry] | None = None,
 ) -> Regime:
-    states = {name: DiscreteGrid(_Count) for name in _COUNTERS} | {
-        "offer": DiscreteGrid(_Offer),
+    states = {name: DiscreteGrid(category_class=_Count) for name in _COUNTERS} | {
+        "offer": DiscreteGrid(category_class=_Offer),
         "wealth": LinSpacedGrid(start=1, stop=4, n_points=4),
     }
     transitions = {
@@ -148,7 +148,7 @@ def _alive_regime(
         state_transitions=transitions | dict(state_transitions or {}),
         actions={
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
-            "choice": DiscreteGrid(_Choice),
+            "choice": DiscreteGrid(category_class=_Choice),
         },
         functions={"utility": _utility},
         constraints={
@@ -167,7 +167,7 @@ def _model(*, alive: Regime | None = None, n_periods: int = 6) -> Model:
     `dead` the last.
     """
     retired = Regime(
-        states={name: DiscreteGrid(_Count) for name in _COUNTERS},
+        states={name: DiscreteGrid(category_class=_Count) for name in _COUNTERS},
         state_transitions={name: fixed_transition(name) for name in _COUNTERS},
         functions={"utility": _retired_utility},
     )

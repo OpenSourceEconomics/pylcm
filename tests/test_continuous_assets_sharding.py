@@ -314,7 +314,7 @@ def _regime(
         return (pref_type + 1 + source) % 3
 
     return Regime(
-        actions={"decision": DiscreteGrid(_Three)},
+        actions={"decision": DiscreteGrid(category_class=_Three)},
         functions={
             "utility": CollectiveUtility(
                 utilities={"b": partner, "a": utility}, tie_order=("a", "b")
@@ -385,8 +385,8 @@ def _model(
             "assets": LinSpacedGrid(start=-4, stop=19, n_points=24)
             if grid is None
             else grid,
-            "pref_type": DiscreteGrid(_Three),
-            "spousal_income": DiscreteGrid(_Three),
+            "pref_type": DiscreteGrid(category_class=_Three),
+            "spousal_income": DiscreteGrid(category_class=_Three),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
@@ -1296,8 +1296,8 @@ def test_renamed_trailing_axis_maps_blocks_in_mesh_order() -> None:
     regime = Regime(
         states={
             "liquid": LinSpacedGrid(start=-4, stop=19, n_points=24),
-            "pref_type": DiscreteGrid(_Three),
-            "spousal_income": DiscreteGrid(_Three),
+            "pref_type": DiscreteGrid(category_class=_Three),
+            "spousal_income": DiscreteGrid(category_class=_Three),
         },
         functions={"utility": _liquid_utility},
     )

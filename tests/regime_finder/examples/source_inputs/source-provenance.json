@@ -3,9 +3,12 @@
     {
       "path": "fetter/model.py",
       "original_bundle_path": "project/examples/fetterGovernmentOldAgeSupport2018/original/src/lcm_zoo/fetterGovernmentOldAgeSupport2018/model.py",
-      "sha256": "962cd222a615f20522405289d0e44cdb6dada951238af41123e1c38c34bdbf81",
-      "bytes": 27845,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "75292457065a8321e8caa98f93a1e7b277d9678d985c0217800ff81d2413f37f",
+      "bytes": 27860,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "962cd222a615f20522405289d0e44cdb6dada951238af41123e1c38c34bdbf81",
+      "original_bytes": 27845,
+      "adaptation": "Spelled DiscreteGrid(X) as DiscreteGrid(category_class=X), the current keyword-only API; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "fetter/calibration.py",
@@ -17,9 +20,12 @@
     {
       "path": "adda/model.py",
       "original_bundle_path": "project/examples/addaCareerCostsChildren2017/original/src/lcm_zoo/addaCareerCostsChildren2017/model.py",
-      "sha256": "e2f3bae49059abf9913ccac086a772005e1616b52c4b1b83cbcfc9352566a0f6",
-      "bytes": 33340,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "dbe2b9d5bc44c2be53992a1d2e5af0736796523b4834b7bc6d5bb760e923e064",
+      "bytes": 33475,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "e2f3bae49059abf9913ccac086a772005e1616b52c4b1b83cbcfc9352566a0f6",
+      "original_bytes": 33340,
+      "adaptation": "Spelled DiscreteGrid(X) as DiscreteGrid(category_class=X), the current keyword-only API; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "adda/calibration.py",

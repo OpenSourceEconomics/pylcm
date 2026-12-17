@@ -182,7 +182,7 @@ def _model(
 
     """
     wealth = LinSpacedGrid(start=1, stop=10, n_points=6)
-    pref_type = DiscreteGrid(_PrefType)
+    pref_type = DiscreteGrid(category_class=_PrefType)
     consumption = {"consumption": LinSpacedGrid(start=1, stop=3, n_points=5)}
     laws = {
         "work": StochasticTransition(
@@ -194,7 +194,7 @@ def _model(
             states={
                 "wealth": wealth,
                 "pref_type": pref_type,
-                "health": DiscreteGrid(_Health),
+                "health": DiscreteGrid(category_class=_Health),
             },
             state_transitions={
                 "wealth": _next_wealth,

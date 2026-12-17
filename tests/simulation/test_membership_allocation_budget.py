@@ -375,7 +375,10 @@ def _assert_public_membership_inventory(
                     else regime.state_order
                 ),
                 states=(
-                    {**regime.states, "kind": DiscreteGrid(_MembershipKind)}
+                    {
+                        **regime.states,
+                        "kind": DiscreteGrid(category_class=_MembershipKind),
+                    }
                     if base.graph.laws[name].terminal
                     else regime.states
                 ),

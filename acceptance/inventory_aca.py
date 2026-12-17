@@ -131,7 +131,7 @@ def _construct(packet_root: Path) -> dict[str, Any]:
         wage_params=inputs.wage,
         derived_categoricals=_derived_categoricals(),
         grid_config=grid,
-        pref_type_grid=DiscreteGrid(PrefType),
+        pref_type_grid=DiscreteGrid(category_class=PrefType),
         execution_config=policy,
         solver="brute_force",
         consumption_dollars_points=None,

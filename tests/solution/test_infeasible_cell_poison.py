@@ -484,7 +484,7 @@ def _build_model(
         "consumption": consumption_grid
     }
     if domain == "discrete":
-        actions["work"] = DiscreteGrid(_Work)
+        actions["work"] = DiscreteGrid(category_class=_Work)
     if solver_kind == "grid":
         alive = Regime(
             states={"wealth": wealth_grid},
@@ -703,7 +703,7 @@ def _bill_shock() -> ShockGroup:
 
 def _post_decision_model() -> Model:
     wealth_grid = LinSpacedGrid(start=3.0, stop=15.0, n_points=13)
-    health_grid = DiscreteGrid(_Health)
+    health_grid = DiscreteGrid(category_class=_Health)
     alive = Regime(
         states={"wealth": wealth_grid, "health": health_grid},
         shocks=("bill_shock",),
@@ -966,14 +966,14 @@ def _dead_branch_model(*, forbid_work: bool) -> Model:
     every savings node.
     """
     wealth_grid = LinSpacedGrid(start=3.0, stop=15.0, n_points=13)
-    status_grid = DiscreteGrid(_Status)
+    status_grid = DiscreteGrid(category_class=_Status)
     constraints: dict[FunctionName, UserFunction] = {"status_ok": _status_ok}
     if forbid_work:
         constraints["no_work"] = _no_work
     alive = ConsumptionSavingsRegime(
         states={"wealth": wealth_grid, "status": status_grid},
         actions={
-            "work": DiscreteGrid(_Work),
+            "work": DiscreteGrid(category_class=_Work),
             "consumption": LinSpacedGrid(start=0.25, stop=20.0, n_points=40),
         },
         state_transitions={"wealth": _next_wealth, "status": _next_status},

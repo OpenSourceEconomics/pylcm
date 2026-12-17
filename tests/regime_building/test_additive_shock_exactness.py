@@ -359,8 +359,8 @@ def _rare_event_model(
     alive = Regime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
-            "u": DiscreteGrid(_Binary),
-            "v": DiscreteGrid(_Binary),
+            "u": DiscreteGrid(category_class=_Binary),
+            "v": DiscreteGrid(category_class=_Binary),
         },
         actions={"safe": IrregSpacedGrid(points=np.array([0.0, 1.0]))},
         state_transitions={
@@ -490,8 +490,8 @@ def _rare_finite_model(
     alive = Regime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
-            "u": DiscreteGrid(_Binary),
-            "v": DiscreteGrid(_Binary),
+            "u": DiscreteGrid(category_class=_Binary),
+            "v": DiscreteGrid(category_class=_Binary),
         },
         actions={"safe": IrregSpacedGrid(points=np.array([0.0, 1.0]))},
         state_transitions={

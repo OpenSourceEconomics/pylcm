@@ -74,7 +74,7 @@ def test_native_model_export_keeps_beartyped_utility_and_default_aggregator() ->
     model = Model(
         regimes={
             "alive": Regime(
-                states={"history": DiscreteGrid(Binary)},
+                states={"history": DiscreteGrid(category_class=Binary)},
                 functions={"utility": beartype(conf=CONF)(typed_history)},
                 state_transitions={"history": next_history},
             ),

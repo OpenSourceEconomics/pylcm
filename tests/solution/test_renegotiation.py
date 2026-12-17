@@ -122,8 +122,8 @@ def _model(
     return Model(
         regimes={
             "couple": Regime(
-                states={"mu": DiscreteGrid(_Weight)},
-                actions={"choice": DiscreteGrid(_Weight)},
+                states={"mu": DiscreteGrid(category_class=_Weight)},
+                actions={"choice": DiscreteGrid(category_class=_Weight)},
                 state_transitions={
                     "mu": fixed_transition("mu") if mu_law is None else mu_law
                 }
@@ -272,7 +272,7 @@ def test_renegotiation_refuses_an_unordered_or_continuous_state(
     grid = (
         LinSpacedGrid(start=0, stop=3, n_points=4)
         if continuous
-        else DiscreteGrid(_Household)
+        else DiscreteGrid(category_class=_Household)
     )
     with pytest.raises(
         RegimeInitializationError, match=r"discrete grid state|ordered discrete state"
@@ -573,8 +573,8 @@ def _gated_outside_model(
     return Model(
         regimes={
             "couple": Regime(
-                states={"mu": DiscreteGrid(_Weight), "assets": assets},
-                actions={"choice": DiscreteGrid(_Weight)},
+                states={"mu": DiscreteGrid(category_class=_Weight), "assets": assets},
+                actions={"choice": DiscreteGrid(category_class=_Weight)},
                 state_transitions={
                     "mu": fixed_transition("mu"),
                     "assets": fixed_transition("assets"),
@@ -1006,7 +1006,9 @@ def build_model(
             "single_f": Regime(functions={"utility": outside}),
             "couple": Regime(
                 states={
-                    "mu": DiscreteGrid({1: OneNode, 2: TwoNodes, 4: FourNodes}[case.n])
+                    "mu": DiscreteGrid(
+                        category_class={1: OneNode, 2: TwoNodes, 4: FourNodes}[case.n]
+                    )
                 },
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 functions={"utility": collective},

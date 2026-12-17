@@ -116,7 +116,7 @@ def _stay(health: DiscreteState) -> DiscreteState:
 
 
 def life_model() -> Model:
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     return Model(
         n_periods=3,
         regime_id_class=Stages,
@@ -307,14 +307,14 @@ class Ends:
 def test_layouts_run_with_default_limits_on_a_model_with_a_discrete_action() -> None:
     from _lcm_regime_finder.layout_search import analyze_layouts
 
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=2,
         regime_id_class=Ends,
         regimes={
             "young": Regime(
                 states=states,
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _work_utility},
                 state_transitions={"health": _stay},
             ),
@@ -418,14 +418,14 @@ def test_a_block_records_the_values_it_excludes_for_an_action_its_members_lack()
     """(E3) with the fill rule: a member without `work` can only take its first value."""
     from _lcm_regime_finder.layout_search import analyze_layouts
 
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=3,
         regime_id_class=Stages,
         regimes={
             "young": Regime(
                 states=states,
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _work_utility},
                 state_transitions={"health": _stay},
             ),
@@ -484,22 +484,23 @@ def _cover_model() -> Model:
         regimes={
             "young": Regime(
                 states={
-                    "health": DiscreteGrid(Health),
-                    "cover": DiscreteGrid(WideCover),
+                    "health": DiscreteGrid(category_class=Health),
+                    "cover": DiscreteGrid(category_class=WideCover),
                 },
                 functions={"utility": _covered_utility},
                 state_transitions={"health": _stay, "cover": {"old": _no_cover}},
             ),
             "old": Regime(
                 states={
-                    "health": DiscreteGrid(Health),
-                    "cover": DiscreteGrid(NarrowCover),
+                    "health": DiscreteGrid(category_class=Health),
+                    "cover": DiscreteGrid(category_class=NarrowCover),
                 },
                 functions={"utility": _covered_utility},
                 state_transitions={"health": _stay, "cover": _no_cover},
             ),
             "dead": Regime(
-                states={"health": DiscreteGrid(Health)}, functions={"utility": _utility}
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": _utility},
             ),
         },
         initial_nodes=InitialNodes(by_period={0: "young"}),
@@ -608,7 +609,7 @@ def _phased_regime(slot: str) -> Regime:
     return Regime(
         states={
             "cash": LinSpacedGrid(start=1.0, stop=4.0, n_points=3),
-            "flag": DiscreteGrid(_Flag),
+            "flag": DiscreteGrid(category_class=_Flag),
         },
         state_transitions={"cash": _keep_cash, "flag": _keep_flag},
         actions={"consumption": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
@@ -711,7 +712,11 @@ def _effort_utility(health: DiscreteState, work: float) -> FloatND:
 
 
 _UNEQUAL_ACTION_GRIDS = {
-    "categories": (DiscreteGrid(WideWork), DiscreteGrid(Work), _work_utility),
+    "categories": (
+        DiscreteGrid(category_class=WideWork),
+        DiscreteGrid(category_class=Work),
+        _work_utility,
+    ),
     "points": (
         LinSpacedGrid(start=1.0, stop=2.0, n_points=3),
         LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
@@ -733,7 +738,7 @@ def test_regimes_with_unequal_grids_of_one_action_do_not_pool(case: str) -> None
     two, and the layout check of the genuine declarations rejects them.
     """
     young, old, utility = _UNEQUAL_ACTION_GRIDS[case]
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=3,
         regime_id_class=Stages,

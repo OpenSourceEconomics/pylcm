@@ -181,7 +181,7 @@ class _ConsumptionChoice:
     high: ScalarInt
 
 
-_DISCRETE_ACTION_GRID = DiscreteGrid(_ConsumptionChoice)
+_DISCRETE_ACTION_GRID = DiscreteGrid(category_class=_ConsumptionChoice)
 
 
 class _HostileEquality:

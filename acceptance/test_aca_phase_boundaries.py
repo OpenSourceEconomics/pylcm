@@ -73,7 +73,7 @@ def production_grids() -> Grids:
         grid_config=A40_GRID_CONFIG,
         fixed_params=fixed,
         wage_params=inputs.wage,
-        pref_type_grid=DiscreteGrid(PrefType),
+        pref_type_grid=DiscreteGrid(category_class=PrefType),
         consumption_dollars_points=None,
     )
     assert grids.assets.to_jax().shape == (24,)

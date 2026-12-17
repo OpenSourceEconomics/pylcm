@@ -705,12 +705,18 @@ def test_conditioned_persistent_process_preserves_original_phase_inputs(
         regime_id_class=GraphRegimes,
         regimes={
             "alive": Regime(
-                states={"z": process, "history": DiscreteGrid(ProcessConditionHistory)},
+                states={
+                    "z": process,
+                    "history": DiscreteGrid(category_class=ProcessConditionHistory),
+                },
                 functions={"utility": _conditional_process_utility},
                 state_transitions={"history": _carry_process_history},
             ),
             "final": Regime(
-                states={"z": process, "history": DiscreteGrid(ProcessConditionHistory)},
+                states={
+                    "z": process,
+                    "history": DiscreteGrid(category_class=ProcessConditionHistory),
+                },
                 functions={"utility": _conditional_process_utility},
             ),
         },
@@ -781,7 +787,7 @@ def test_target_conditioned_process_preserves_needed_source_history() -> None:
             "alive": Regime(
                 states={
                     "z": source_process,
-                    "history": DiscreteGrid(ProcessConditionHistory),
+                    "history": DiscreteGrid(category_class=ProcessConditionHistory),
                 },
                 functions={"utility": _current_process_payoff},
                 state_transitions={"history": _reset_process_history},
@@ -789,7 +795,7 @@ def test_target_conditioned_process_preserves_needed_source_history() -> None:
             "final": Regime(
                 states={
                     "z": target_process,
-                    "history": DiscreteGrid(ProcessConditionHistory),
+                    "history": DiscreteGrid(category_class=ProcessConditionHistory),
                 },
                 functions={"utility": _terminal_process_payoff},
             ),

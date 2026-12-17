@@ -517,7 +517,7 @@ def _categorical(name: str, n_options: int) -> DiscreteGrid:
         "__annotations__": {f"o{index}": ScalarInt for index in range(n_options)},
         "__doc__": f"Ordered categorical grid with {n_options} codes.",
     }
-    return DiscreteGrid(categorical(ordered=True)(type(name, (), namespace)))
+    return DiscreteGrid(category_class=categorical(ordered=True)(type(name, (), namespace)))
 
 
 def stakeholder_names(resolution: Resolution) -> tuple[str, ...]:

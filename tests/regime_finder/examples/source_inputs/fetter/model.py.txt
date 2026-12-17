@@ -394,7 +394,7 @@ def create_model(
         states={"assets": assets_grid, "disutility": disutility_grid},
         state_transitions={"assets": next_assets, "disutility": next_disutility},
         actions={
-            "labor_supply": DiscreteGrid(LaborSupply),
+            "labor_supply": DiscreteGrid(category_class=LaborSupply),
             "consumption": consumption_grid,
         },
         constraints={"borrowing_constraint": borrowing_constraint},

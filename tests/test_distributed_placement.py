@@ -2307,7 +2307,7 @@ def _uniform_placement_model(
                 },
             ),
         },
-        states={"kind": DiscreteGrid(_TwoValuedType)},
+        states={"kind": DiscreteGrid(category_class=_TwoValuedType)},
         state_transitions={"kind": fixed_transition("kind")},
         regime_id_class=_UniformPlacementRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

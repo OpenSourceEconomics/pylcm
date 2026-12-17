@@ -73,6 +73,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   model again with this version.
 - The durable fingerprint of every model changes, because a regime's members are
   hashed under the name `members`. Rebuild results saved from any model.
+- `DiscreteGrid` takes keyword arguments only. Write
+  `DiscreteGrid(category_class=Health)` instead of `DiscreteGrid(Health)`; the
+  positional form raises `TypeError`. The regime finder refuses it in model source
+  too.
 
 ### Public records type their frozen mappings as `frozendict`
 

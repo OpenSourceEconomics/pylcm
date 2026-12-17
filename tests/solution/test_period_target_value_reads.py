@@ -102,7 +102,7 @@ def _borrowing_constraint(
 def _states() -> dict[str, LinSpacedGrid | DiscreteGrid]:
     return {
         "wealth": LinSpacedGrid(start=1.0, stop=5.0, n_points=4),
-        "health": DiscreteGrid(_Health),
+        "health": DiscreteGrid(category_class=_Health),
     }
 
 

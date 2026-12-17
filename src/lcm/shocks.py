@@ -281,7 +281,7 @@ class Discrete(_Law):
 
     def __post_init__(self) -> None:
         try:
-            DiscreteGrid(self.categories)
+            DiscreteGrid(category_class=self.categories)
         except GridInitializationError as error:
             raise ShockDeclarationError(str(error)) from error
         super().__post_init__()
@@ -1172,7 +1172,9 @@ def _law_validity(
         )
     if isinstance(law, Discrete):
         probs = parameters["probs"]
-        if not probs.ndim or probs.shape[-1] != len(DiscreteGrid(law.categories).codes):
+        if not probs.ndim or probs.shape[-1] != len(
+            DiscreteGrid(category_class=law.categories).codes
+        ):
             raise ShockDeclarationError(
                 "Discrete probabilities need the category count on their last axis."
             )

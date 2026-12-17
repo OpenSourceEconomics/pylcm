@@ -1431,7 +1431,7 @@ def _health_utility(health: DiscreteState) -> ScalarFloat:
 @pytest.fixture
 def staged_health_model() -> Model:
     """Draw health only when the alive regime acts, once per economic period."""
-    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    health = DiscreteGrid(category_class=test_law_reading_a_realized_draw.Health)
     return Model(
         regimes={
             "idle": Regime(functions={"utility": _zero}),
@@ -1499,7 +1499,7 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
     *, budget: int | None
 ) -> None:
     """Two targets of one transition read different steps of the same path."""
-    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    health = DiscreteGrid(category_class=test_law_reading_a_realized_draw.Health)
     terminal = Regime(states={"health": health}, functions={"utility": _health_utility})
     model = Model(
         regimes={

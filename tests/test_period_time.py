@@ -1167,7 +1167,7 @@ def _staged_regimes(
     return {
         "working": lcm.Regime(
             states={"wealth": wealth},
-            actions={"labor": lcm.DiscreteGrid(Labor)},
+            actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
             state_transitions={"wealth": _next_wealth_after_work},
             functions={
                 "utility": _hand_work_utility
@@ -2206,8 +2206,8 @@ def _player_regime(
     """The regime in which `mover` takes from the pot and the other player waits."""
     players = ("a", "b")
     return lcm.Regime(
-        states={"pot": lcm.DiscreteGrid(Pot)},
-        actions={"take": lcm.DiscreteGrid(Take)},
+        states={"pot": lcm.DiscreteGrid(category_class=Pot)},
+        actions={"take": lcm.DiscreteGrid(category_class=Take)},
         state_transitions={} if next_pot is None else {"pot": next_pot},
         constraints={"available": _available},
         functions={
@@ -2944,7 +2944,7 @@ def _plan_model(
         regimes={
             "choosing": lcm.Regime(
                 states={"wealth": wealth},
-                actions={"labor": lcm.DiscreteGrid(Labor)},
+                actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
                 state_transitions={
                     "wealth": _wealth_after_labor,
                     "worked": {"spending": _labor_carried},
@@ -2952,7 +2952,10 @@ def _plan_model(
                 functions={"utility": _labor_utility} if choosing_utility else {},
             ),
             "spending": lcm.Regime(
-                states={"wealth": wealth, "worked": lcm.DiscreteGrid(Labor)},
+                states={
+                    "wealth": wealth,
+                    "worked": lcm.DiscreteGrid(category_class=Labor),
+                },
                 actions={
                     "consumption": lcm.LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
                 },
@@ -3739,10 +3742,13 @@ def _labor_kept(*, labor: DiscreteAction) -> DiscreteState:
 
 def _bits_regimes() -> dict[RegimeName, lcm.Regime]:
     """Two binary members; `b` keeps the last labor choice, `a` never changes."""
-    bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
+    bits = {
+        "a": lcm.DiscreteGrid(category_class=Labor),
+        "b": lcm.DiscreteGrid(category_class=Labor),
+    }
     deciding = lcm.Regime(
         states=bits,
-        actions={"labor": lcm.DiscreteGrid(Labor)},
+        actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
         state_transitions={"a": lcm.fixed_transition("a"), "b": _labor_kept},
         functions={"utility": _bits_utility},
     )
@@ -3942,7 +3948,7 @@ def _landing_couple(
         {} if wealth is None else {"wealth": _couple_wealth_grid()}
     )
     if isinstance(rule, lcm.PCOnWeight) and rule.state is not None:
-        states["mu"] = lcm.DiscreteGrid(TwoWeights)
+        states["mu"] = lcm.DiscreteGrid(category_class=TwoWeights)
     adjustment = _paid if isinstance(rule, lcm.MutualConsent) else None
     destinations = {
         "a": lcm.Destination(
@@ -4543,7 +4549,7 @@ def test_a_staged_simulation_reports_the_period_of_an_infeasible_state() -> None
     regimes = _staged_regimes(clock="staged")
     regimes["working"] = lcm.Regime(
         states={"wealth": lcm.LinSpacedGrid(start=1.0, stop=6.0, n_points=6)},
-        actions={"labor": lcm.DiscreteGrid(Labor)},
+        actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
         state_transitions={"wealth": _wealth_lost_in_the_second_period},
         functions={"utility": _work_utility},
     )
@@ -4754,7 +4760,10 @@ def _skip_model(
             "stage_0",
         )
         stages[empty].append(name)
-    bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
+    bits = {
+        "a": lcm.DiscreteGrid(category_class=Labor),
+        "b": lcm.DiscreteGrid(category_class=Labor),
+    }
     origin = 60 + source_period if by_age else source_period
     horizon: ClockKwargs = (
         {"ages": lcm.AgeGrid(start=60, inclusive_stop=60 + last, step="Y")}
@@ -4770,7 +4779,7 @@ def _skip_model(
         regimes={
             "choose": lcm.Regime(
                 states=bits,
-                actions={"labor": lcm.DiscreteGrid(Labor)},
+                actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
                 state_transitions={
                     "a": lcm.fixed_transition("a"),
                     "b": lcm.fixed_transition("b") if next_b is None else next_b,
@@ -5087,14 +5096,17 @@ class _RenamedLinearAggregator(lcm.LinearAggregator):
 
 def _stay_or_cross_model(*, koopmans_aggregator: lcm.LinearAggregator) -> lcm.Model:
     """`choose` crosses into the next period at age 60 and lands in `end` at 61."""
-    bits = {"a": lcm.DiscreteGrid(Labor), "b": lcm.DiscreteGrid(Labor)}
+    bits = {
+        "a": lcm.DiscreteGrid(category_class=Labor),
+        "b": lcm.DiscreteGrid(category_class=Labor),
+    }
     return lcm.Model(
         ages=lcm.AgeGrid(start=60, inclusive_stop=61, step="Y"),
         stages=(("stage_0", ("choose",)), ("stage_1", ("end",))),
         regimes={
             "choose": lcm.Regime(
                 states=bits,
-                actions={"labor": lcm.DiscreteGrid(Labor)},
+                actions={"labor": lcm.DiscreteGrid(category_class=Labor)},
                 state_transitions={
                     "a": lcm.fixed_transition("a"),
                     "b": lcm.fixed_transition("b"),
@@ -5223,7 +5235,7 @@ def _onward_couple(*, topology: str, by_hand: bool) -> lcm.Model:
     if by_hand:
         single_a = lcm.Regime(
             states={"wealth": _onward_wealth_grid()},
-            actions={"choice": lcm.DiscreteGrid(OnwardChoice)},
+            actions={"choice": lcm.DiscreteGrid(category_class=OnwardChoice)},
             functions={"utility": _single_utility_by_choice},
             constraints={"feasible": _single_feasible_by_choice},
         )

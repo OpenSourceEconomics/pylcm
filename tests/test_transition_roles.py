@@ -157,7 +157,7 @@ def _single() -> Regime:
                 )
             }
         },
-        actions={"work": DiscreteGrid(Work)},
+        actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": utility_single},
     )
 
@@ -169,7 +169,7 @@ def _couple(*, collective: bool, infeasible_at_low_wealth: bool) -> Regime:
             "wealth": fixed_transition("wealth"),
             "partner_wealth": fixed_transition("partner_wealth"),
         },
-        actions={"work": DiscreteGrid(Work)},
+        actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": (
                 CollectiveUtility(

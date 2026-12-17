@@ -155,7 +155,7 @@ def build_model(*, route_form: RouteForm) -> Model:
             "couple": Regime(
                 states={"wealth": WEALTH},
                 state_transitions={"wealth": fixed_transition("wealth")},
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
                         utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")

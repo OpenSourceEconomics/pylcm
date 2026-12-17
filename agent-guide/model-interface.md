@@ -10,7 +10,7 @@ the key in the `regimes` dict passed to `Model`:
 Regime(
     states={  # Pure outcome-space grids
         "wealth": LinSpacedGrid(...),
-        "education": DiscreteGrid(EduStatus),
+        "education": DiscreteGrid(category_class=EduStatus),
     },
     state_transitions={  # How states evolve over time
         "wealth": next_wealth,  # Deterministic transition
@@ -34,7 +34,7 @@ Regime(
 
 # Target-dependent transitions (keyed by target regime name)
 Regime(
-    states={"health": DiscreteGrid(Health)},
+    states={"health": DiscreteGrid(category_class=Health)},
     state_transitions={
         "health": {
             "working": StochasticTransition(func=health_probs_working),
@@ -288,7 +288,7 @@ function or constraint may be named `<name>_code` for a discrete `<name>`.
 ### Derived Categoricals
 
 When parameters are indexed by a DAG function output (not a model state/action), declare
-`derived_categoricals={"name": DiscreteGrid(CategoryClass)}` on the `Regime` that uses
+`derived_categoricals={"name": DiscreteGrid(category_class=CategoryClass)}` on the `Regime` that uses
 it. For convenience, model-level `derived_categoricals` on `Model(...)` are broadcast to
 all regimes under the exactly-one-level rule — a name is declared at model level or
 regime level, never both (ambiguity errors, also when the grids match). Functions used

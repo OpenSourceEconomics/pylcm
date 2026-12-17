@@ -111,7 +111,7 @@ def _model(
     return Model(
         regimes={
             "working": Regime(
-                actions={"decision": DiscreteGrid(_Decision)},
+                actions={"decision": DiscreteGrid(category_class=_Decision)},
                 functions={"utility": _utility},
                 state_transitions={
                     "assets": _next_assets,
@@ -133,7 +133,7 @@ def _model(
                 breakpoints=(GridBreakpoint(value=1),),
                 points_per_segment=(2, 2),
             ),
-            "pref_type": DiscreteGrid(_Preference),
+            "pref_type": DiscreteGrid(category_class=_Preference),
             "shock": NormalIIDProcess(
                 n_points=3,
                 gauss_hermite=True,

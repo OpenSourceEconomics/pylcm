@@ -124,7 +124,7 @@ def _income(
     if process == "iid":
         return NormalIIDProcess(n_points=5, gauss_hermite=True, mu=0.0, sigma=0.3)
     if process == "markov":
-        return DiscreteGrid(IncomeLevel)
+        return DiscreteGrid(category_class=IncomeLevel)
     return RouwenhorstAR1Process(n_points=5, rho=0.8, sigma=0.3, mu=0.0)
 
 

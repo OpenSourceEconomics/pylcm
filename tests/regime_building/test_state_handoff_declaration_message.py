@@ -146,7 +146,7 @@ def _build_model(
     )
 
 
-_PENSION_GROUP = DiscreteGrid(PensionGroup)
+_PENSION_GROUP = DiscreteGrid(category_class=PensionGroup)
 
 
 @pytest.mark.parametrize(

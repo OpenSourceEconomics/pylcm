@@ -374,7 +374,7 @@ model = Model(
     regime_id_class=Status,
     regimes={
         "alive": Regime(
-            actions={"work": DiscreteGrid(Work)},
+            actions={"work": DiscreteGrid(category_class=Work)},
             functions={
                 "utility": utility,
                 "p_good": Phased(solve=p_good_perceived, simulate=p_good_actual),

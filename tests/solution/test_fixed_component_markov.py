@@ -201,7 +201,7 @@ def _model(
     model_states: dict[str, DiscreteGrid] = {}
     model_laws = {}
     if factored:
-        states = {"kind_health": DiscreteGrid(_KindHealth)}
+        states = {"kind_health": DiscreteGrid(category_class=_KindHealth)}
         laws = {
             "kind_health": StochasticTransition(
                 func=law
@@ -220,9 +220,9 @@ def _model(
             functions["nested_code_view"] = _nested_code_view
     else:
         # Couple the hand split through the same authored state innovation.
-        states = {"kind_health": DiscreteGrid(_Health)}
+        states = {"kind_health": DiscreteGrid(category_class=_Health)}
         laws = {"kind_health": StochasticTransition(func=_next_health)}
-        model_states = {"kind": DiscreteGrid(_Kind)}
+        model_states = {"kind": DiscreteGrid(category_class=_Kind)}
         model_laws = {"kind": fixed_transition("kind")}
         functions = {"utility": _split_utility, "original_code": _original_code}
     return Model(
@@ -397,7 +397,7 @@ def test_fixed_component_lowering_covers_declarations_and_terminal(
 ) -> None:
     """Each declaration lowers every carrier and preserves public initial values."""
     law = StochasticTransition(func=_next_kind_health, fixed_component=(0, 0, 1, 1))
-    grid = DiscreteGrid(_KindHealth)
+    grid = DiscreteGrid(category_class=_KindHealth)
     local_states = {"kind_health": grid}
     local_laws = {"kind_health": law}
     model_states, model_laws = {}, {}
@@ -460,7 +460,7 @@ def test_fixed_component_lowering_keeps_unread_user_helper_validation(
                     functions={"utility": _zero_utility, helper_name: _unit_helper}
                 ),
                 "alive": Regime(
-                    states={"kind_health": DiscreteGrid(_KindHealth)},
+                    states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                     state_transitions={
                         "kind_health": StochasticTransition(
                             func=_next_kind_health, fixed_component=(0, 0, 1, 1)
@@ -527,7 +527,7 @@ def test_fixed_component_rejects_an_occupied_model_state_name() -> None:
             regimes={
                 "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
-                    states={"kind_health": DiscreteGrid(_KindHealth)},
+                    states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                     state_transitions={
                         "kind_health": StochasticTransition(
                             func=_next_kind_health, fixed_component=(0, 0, 1, 1)
@@ -536,7 +536,7 @@ def test_fixed_component_rejects_an_occupied_model_state_name() -> None:
                     functions={"utility": _kind_and_group_utility},
                 ),
             },
-            states={"kind_health_fixed": DiscreteGrid(_Kind)},
+            states={"kind_health_fixed": DiscreteGrid(category_class=_Kind)},
             state_transitions={
                 "kind_health_fixed": fixed_transition("kind_health_fixed")
             },
@@ -640,11 +640,11 @@ def test_fixed_component_transition_parameters_keep_their_public_names(
     model = Model(
         regimes={
             "dead": Regime(
-                states={"kind_health": DiscreteGrid(_KindHealth)},
+                states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                 functions={"utility": _code_utility},
             ),
             "alive": Regime(
-                states={"kind_health": DiscreteGrid(_KindHealth)},
+                states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                 functions={"utility": _code_utility},
                 state_transitions={"kind_health": {"dead": law} if per_target else law},
             ),
@@ -704,8 +704,8 @@ def test_two_fixed_components_cross_adjacent_carriers_and_terminal(
 ) -> None:
     """Independent interleaved chains preserve values and original initial codes."""
     states = {
-        "kind_health": DiscreteGrid(_KindHealth),
-        "other": DiscreteGrid(_KindHealth),
+        "kind_health": DiscreteGrid(category_class=_KindHealth),
+        "other": DiscreteGrid(category_class=_KindHealth),
     }
     laws = {
         "kind_health": StochasticTransition(
@@ -780,7 +780,7 @@ def test_fixed_component_rejects_incoherent_handoff_laws(*, reset: bool) -> None
         if reset
         else StochasticTransition(func=_next_kind_health, fixed_component=(0, 0, 1, 1))
     )
-    states = {"kind_health": DiscreteGrid(_KindHealth)}
+    states = {"kind_health": DiscreteGrid(category_class=_KindHealth)}
     functions = {"utility": _code_utility}
     with pytest.raises(RegimeInitializationError, match=r"group|fixed_component"):
         Model(
@@ -814,7 +814,7 @@ def test_fixed_component_generated_names_do_not_shadow_regime_slots(
             regimes={
                 "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
-                    states={"kind_health": DiscreteGrid(_KindHealth)},
+                    states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                     state_transitions={
                         "kind_health": StochasticTransition(
                             func=_next_kind_health, fixed_component=(0, 0, 1, 1)
@@ -824,7 +824,9 @@ def test_fixed_component_generated_names_do_not_shadow_regime_slots(
                     constraints={"kind_health_fixed": _always_feasible}
                     if slot == "constraints"
                     else {},
-                    derived_categoricals={"kind_health_fixed": DiscreteGrid(_Kind)}
+                    derived_categoricals={
+                        "kind_health_fixed": DiscreteGrid(category_class=_Kind)
+                    }
                     if slot == "derived_categoricals"
                     else {},
                 ),
@@ -859,7 +861,7 @@ def test_fixed_component_rejects_cross_state_identity_at_model_level() -> None:
             regimes={
                 "dead": Regime(functions={"utility": _zero_utility}),
                 "alive": Regime(
-                    states={"kind_health": DiscreteGrid(_KindHealth)},
+                    states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                     functions={"utility": _code_utility},
                 ),
             },
@@ -889,7 +891,7 @@ def test_fixed_component_eager_sharding_with_a_state_absent_terminal() -> None:
         regimes={
             "dead": Regime(functions={"utility": _zero_utility}),
             "alive": Regime(
-                states={"kind_health": DiscreteGrid(_KindHealth)},
+                states={"kind_health": DiscreteGrid(category_class=_KindHealth)},
                 state_transitions={
                     "kind_health": StochasticTransition(
                         func=_next_kind_health, fixed_component=(0, 0, 1, 1)
@@ -1055,7 +1057,7 @@ def test_fixed_component_preserves_a_transition_reading_its_next_code(
     *, annotated: bool, through_helper: bool
 ) -> None:
     """A deterministic transition shares the original code of the same draw."""
-    grid = DiscreteGrid(_NextOutputCode)
+    grid = DiscreteGrid(category_class=_NextOutputCode)
     functions: dict[str, UserFunction] = {"utility": _next_output_utility}
     if through_helper:
         functions["landing"] = _next_output_copy
@@ -1147,7 +1149,7 @@ def test_fixed_component_preserves_next_code_probability_and_joint_consumers(
     *, annotated: bool, kind: str
 ) -> None:
     """Probability laws and joint outputs consume the original next-state code."""
-    grid = DiscreteGrid(_NextOutputCode)
+    grid = DiscreteGrid(category_class=_NextOutputCode)
     grouping = (0, 0, 1, 1) if annotated else None
     if kind == "probability":
         states = {"s": grid, "t": grid}

@@ -279,7 +279,9 @@ def _build_model(
             ),
         },
         states={
-            "preference": DiscreteGrid(_ThreeTypes if n_types == 3 else _FourTypes)
+            "preference": DiscreteGrid(
+                category_class=_ThreeTypes if n_types == 3 else _FourTypes
+            )
         },
         state_transitions={"preference": fixed_transition("preference")},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),

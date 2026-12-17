@@ -522,7 +522,11 @@ def _dissolving_pair(*, law: Law, rule: str = "unilateral") -> Model:
                 states={
                     "assets": assets,
                     "skill": skill,
-                    **({"theta": DiscreteGrid(_Theta)} if bargained else {}),
+                    **(
+                        {"theta": DiscreteGrid(category_class=_Theta)}
+                        if bargained
+                        else {}
+                    ),
                 },
                 functions={
                     "utility": CollectiveUtility(
