@@ -23,6 +23,7 @@ import functools
 from itertools import product
 from typing import Literal, Protocol, SupportsIndex
 
+from .declarations import DeclarationError
 from .expressions import AdmissionError, jsonable, partial
 from .records import CoordinateValues, Record as Record, canonical
 from .implicit.implicit_core import MDD
@@ -199,6 +200,29 @@ def update_reads(
     return everything
 
 
+# A propagated reason names, among all relations that keep a state, the one
+# that comes first by: the target cell's first relation from the source, the
+# target state's place in that cell's `state_order`, the relation kind in this
+# order, the phase in this order, and the relation's place in the declarations.
+RELATION_KIND_ORDER = ("transition", "joint", "imputation", "value_read", "composition_action",
+                       "gate", "arrival", "fallback", "reporting", "policy_query")
+PHASE_ORDER = ("solve", "simulation", "both")
+
+
+def state_order(cell: Record) -> list[str]:
+    """Return the cell's declared state order; refuse a cell without one."""
+    if "state_order" not in cell:
+        raise DeclarationError(f"Cell {cell['id']} declares no state_order; "
+                               "write the order of its states into the declarations")
+    return cell["state_order"]
+
+
+def _rank(order: tuple[str, ...], value: str, what: str) -> int:
+    if value not in order:
+        raise DeclarationError(f"Unknown {what} {value!r}; known: {', '.join(order)}")
+    return order.index(value)
+
+
 def live_states(
     facts: Facts, guard: Callable[[], None]
 ) -> tuple[dict[str, set[str]], dict[str, dict[str, list[str]]]]:
@@ -207,6 +231,13 @@ def live_states(
     A state is live if a current consumer reads it, if it holds the Pareto weight
     that the cell's composition action moves, or if a live state of a possible
     successor is updated from it.
+
+    A propagated reason does not depend on the order in which the fixed point met
+    the relations: once the live sets are final, every relation that keeps a
+    state is a candidate, and the first by `RELATION_KIND_ORDER`'s rule wins.
+    Relations are numbered in declared orders only (regime ids, phases, the
+    target's `state_order` for joint transitions), so "first relation from the
+    source" to a target cell is a declared order as well.
     """
     live: dict[str, set[str]] = {}
     reasons: dict[str, dict[str, list[str]]] = {}
@@ -216,27 +247,41 @@ def live_states(
         reasons[cid] = {name: ["current/phase/required-output consumer"] for name in live[cid]}
         reasons[cid].update({name: ["same-period exit renegotiation"] for name in renegotiated - live[cid]})
         live[cid] |= renegotiated
+    def kept(relation: Record) -> Iterable[tuple[str, str, set[str]]]:
+        """Yield each live target state of `relation` and what it reads at the source."""
+        sid = relation["source"]
+        for tid in relation.get("targets", []):
+            for target_axis in [axis for axis in state_order(facts.cells[tid]) if axis in live[tid]]:
+                if "produces" in relation and target_axis not in relation["produces"]:
+                    continue
+                needed = update_reads(facts, relation, target_axis) & set(facts.cells[sid]["states"]) - set(facts.constants[sid])
+                yield tid, target_axis, needed
+
     changed = True
     while changed:
         guard()
         changed = False
         for relation in live_relations(facts):
             sid = relation["source"]
-            source = facts.cells[sid]
-            for tid in relation.get("targets", []):
-                # Declared order, so the first axis to explain a state is the same in
-                # every process.
-                declared = facts.cells[tid].get("state_order", sorted(facts.cells[tid]["states"]))
-                for target_axis in [axis for axis in declared if axis in live[tid]]:
-                    if "produces" in relation and target_axis not in relation["produces"]:
-                        continue
-                    needed = update_reads(facts, relation, target_axis) & set(source["states"]) - set(facts.constants[sid])
-                    new = needed - live[sid]
-                    if new:
-                        changed = True
-                        live[sid].update(new)
-                        for name in new:
-                            reasons[sid][name] = [f"{relation['id']} -> {tid}/{target_axis}"]
+            for _, _, needed in kept(relation):
+                if needed - live[sid]:
+                    changed = True
+                    live[sid].update(needed)
+    first_relation: dict[tuple[str, str], int] = {}
+    best: dict[tuple[str, str], tuple[tuple[int, ...], str]] = {}
+    for index, relation in enumerate(live_relations(facts)):
+        sid = relation["source"]
+        for tid in relation.get("targets", []):
+            first_relation.setdefault((sid, tid), index)
+        for tid, target_axis, needed in kept(relation):
+            key = (first_relation[(sid, tid)], state_order(facts.cells[tid]).index(target_axis),
+                   _rank(RELATION_KIND_ORDER, relation["kind"], "relation kind"),
+                   _rank(PHASE_ORDER, relation["phase"], "relation phase"), index)
+            for name in needed - set(reasons[sid]):
+                if (sid, name) not in best or key < best[(sid, name)][0]:
+                    best[(sid, name)] = (key, f"{relation['id']} -> {tid}/{target_axis}")
+    for (sid, name), (_, reason) in best.items():
+        reasons[sid][name] = [reason]
     return live, reasons
 
 
@@ -602,7 +647,7 @@ def status_axes(facts: Facts, cell: Record) -> tuple[tuple[str, tuple[int, ...]]
     period.
     """
     axes = []
-    for name in cell.get("state_order", sorted(cell["states"])):
+    for name in state_order(cell):
         domain_id = cell["states"][name]
         if name in cell.get("renegotiated_states", ()):
             continue

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from _lcm_regime_finder.declarations import normalize_declarations
+from _lcm_regime_finder.declarations import DeclarationError, normalize_declarations
 from _lcm_regime_finder.facts import (
     Facts,
     FactsBackendName,
@@ -27,6 +27,7 @@ from _lcm_regime_finder.facts import (
 )
 from _lcm_regime_finder.graph_scope import apply_scope
 from _lcm_regime_finder.model_snapshot import read_model
+from _lcm_regime_finder.production import MetadataAnalysis
 from _lcm_regime_finder.records import JSONValue
 from _lcm_regime_finder.model_snapshot import source_function
 from lcm import Model
@@ -300,3 +301,147 @@ def test_a_liveness_reason_names_the_first_declared_target_state(
     assert len(reason) == 1
     assert isinstance(reason[0], str)
     assert reason[0].endswith("/a")
+
+
+def _callback(name: str, arguments: list[str], value: str) -> JSONValue:
+    return {
+        "kind": "callable",
+        "arguments": arguments,
+        "source": f"def {name}({', '.join(arguments)}):\n    return {value}\n",
+        "bindings": {},
+        "source_file": "original.py",
+        "source_sha256": "original-fixture",
+        "source_line": 1,
+    }
+
+
+def _joint(draw: str, axis: str) -> JSONValue:
+    return {
+        "kind": "dataclass",
+        "type": "lcm.JointTransition",
+        "fields": {
+            "support_size": 2,
+            "support": [0, 1],
+            "probabilities": _callback("probabilities", [], "[0.5, 0.5]"),
+            "outputs": {
+                axis: _callback("next_" + axis, ["x", draw], f"x * (1 - {draw})")
+            },
+            "output_order": [axis],
+        },
+    }
+
+
+_JOINT_TARGETS = (("u", "a"), ("v", "b"), ("w", "c"))
+
+
+def _joint_reason(
+    *,
+    n_joints: int,
+    reverse: bool,
+    direct: str | None = None,
+    targets: tuple[tuple[str, str], ...] = _JOINT_TARGETS,
+) -> tuple[str, str, str]:
+    """Return the source identity, the reason that keeps `x` and the option id.
+
+    The late regime declares `a`, `b`, `c` in this order and reads all of them.
+    Each of the first `n_joints` of them is the output of its own joint transition
+    that reads `x`. `direct="reader"` makes the early payoff read `x`;
+    `direct="transition"` adds a late state `d`, declared first, that an ordinary
+    transition updates from `x`.
+    """
+    grid: JSONValue = {
+        "kind": "object",
+        "type": "lcm.DiscreteGrid",
+        "fields": {"values": [0, 1], "codes": [0, 1], "categories": ["zero", "one"]},
+    }
+    pairs = targets[:n_joints]
+    late_states = list(dict.fromkeys(axis for _, axis in pairs))
+    if direct == "transition":
+        late_states = ["d", *late_states]
+    joints = {draw: _joint(draw, axis) for draw, axis in pairs}
+    if reverse:
+        joints = dict(reversed(joints.items()))
+    early: dict[str, JSONValue] = {
+        "states": {"x": grid},
+        "functions": {
+            "utility": _callback("now", ["x"], "x")
+            if direct == "reader"
+            else _callback("now", [], "0")
+        },
+        "joint_transitions": {"late": joints},
+    }
+    if direct == "transition":
+        early["state_transitions"] = {"d": _callback("next_d", ["x"], "x")}
+    late: JSONValue = {
+        "states": dict.fromkeys(late_states, grid),
+        "state_order": late_states,
+        "functions": {
+            "utility": _callback("payoff", late_states, " + ".join(late_states))
+        },
+    }
+    graph: JSONValue = {
+        "regimes": {"early": early, "late": late},
+        "initial_nodes": [[0, "early"]],
+        "n_periods": 2,
+        "admissions": [[0, "early"], [1, "late"]],
+        "phase_targets": {p: [{"early": ["late"]}] for p in ("solve", "simulation")},
+    }
+    declarations = normalize_declarations(graph)
+    result = MetadataAnalysis(declarations, facts_backend="metadata").run()
+    early_id = next(
+        cell["id"] for cell in declarations["cells"] if cell["regime"] == "early"
+    )
+    (option,) = result["interfaces"][early_id]["options"]
+    (reason,) = option["witnesses"][0]["retained"]["x"]
+    assert result["dependency_closure"][early_id] == ["x"]
+    return declarations["source_identity"], reason, option["id"]
+
+
+@pytest.mark.parametrize("n_joints", [1, 2, 3])
+def test_the_reason_to_keep_a_state_ignores_the_order_of_joint_transitions(
+    n_joints: int,
+) -> None:
+    """Reversing the mapping of joint transitions changes neither the reason
+    that keeps `x` nor the option id; the reason names `a`, the first state the
+    late regime declares."""
+    declared = _joint_reason(n_joints=n_joints, reverse=False)
+    reversed_ = _joint_reason(n_joints=n_joints, reverse=True)
+
+    assert declared[0] == reversed_[0]
+    assert declared == reversed_
+    assert declared[1].endswith("/a")
+
+
+@pytest.mark.parametrize("n_joints", [1, 2, 3])
+def test_an_ordinary_transition_into_a_state_declared_first_gives_the_reason(
+    n_joints: int,
+) -> None:
+    declared = _joint_reason(n_joints=n_joints, reverse=False, direct="transition")
+    reversed_ = _joint_reason(n_joints=n_joints, reverse=True, direct="transition")
+
+    assert declared == reversed_
+    assert declared[1].endswith("/d")
+
+
+@pytest.mark.parametrize("n_joints", [1, 2, 3])
+def test_a_current_reader_of_the_state_gives_the_reason(n_joints: int) -> None:
+    declared = _joint_reason(n_joints=n_joints, reverse=False, direct="reader")
+    reversed_ = _joint_reason(n_joints=n_joints, reverse=True, direct="reader")
+
+    assert declared == reversed_
+    assert declared[1] == "current/phase/required-output consumer"
+
+
+def test_a_cell_without_a_state_order_is_refused() -> None:
+    path = Path(__file__).with_name("fixtures_metadata") / "tiny_original.json"
+    declarations = json.loads(path.read_text())
+    for cell in declarations["cells"]:
+        del cell["state_order"]
+
+    with pytest.raises(DeclarationError, match="declares no state_order"):
+        MetadataAnalysis(declarations, facts_backend="metadata").run()
+
+
+def test_two_joint_transitions_that_produce_one_state_are_refused() -> None:
+    with pytest.raises(DeclarationError, match="produce the same state"):
+        _joint_reason(n_joints=2, reverse=False, targets=(("u", "a"), ("v", "a")))

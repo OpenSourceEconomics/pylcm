@@ -1056,7 +1056,20 @@ def normalize_declarations(snapshot,production_contract=None):
                                          callbacks=[] if law is None else [normal.callback(law,pointer(lp,'transition'))])
                 joint=declaration.get('joint_transitions',{}).get(target,{})
                 produced=set()
-                for joint_name,value in joint.items():
+                # Relation ids follow the target's declared state order (first
+                # output of each joint transition), never the order of the mapping.
+                target_order=by_id[target_id]['state_order']
+                if not isinstance(target_order,list) or not all(isinstance(axis,str) for axis in target_order):
+                    raise DeclarationError('Target state layout must contain state names')
+                def first_output(item,target_order=target_order,target=target):
+                    outputs=(fields(_select(item[1],phase,period,date)) or {}).get('outputs',{})
+                    places=[place for place,axis in enumerate(target_order) if axis in outputs]
+                    if not places:raise DeclarationError(f'Joint transition {item[0]!r} into {target!r} has no output among the target states')
+                    return places[0]
+                firsts=[first_output(item) for item in joint.items()]  # noqa: MOR002 - each entry's own key; the order is set by the sort below
+                if len(set(firsts))!=len(firsts):
+                    raise DeclarationError(f'Two joint transitions into {target!r} produce the same state')
+                for joint_name,value in sorted(joint.items(),key=first_output):  # noqa: MOR002 - sorted by the target's declared state order; equal keys are refused above
                     jp=pointer(pointer(pointer(fp,'joint_transitions'),target),joint_name);selected=_select(value,phase,period,date);jf=fields(selected) or {}
                     outputs={axis:normal.callback(_select(cb,phase,period,date),pointer(pointer(jp,'outputs'),axis)) for axis,cb in jf.get('outputs',{}).items()}
                     callbacks=[normal.callback(jf[k],pointer(jp,k)) for k in ('probabilities','support') if isinstance(jf.get(k),dict) and jf[k].get('kind')=='callable']

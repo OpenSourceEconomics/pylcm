@@ -66,6 +66,7 @@ def one_cell(
                 "age": 20 + period,
                 "period": period,
                 "states": states or {},
+                "state_order": list(states or {}),
                 "actions": actions or {},
                 "functions": functions,
                 "consumers": consumers,

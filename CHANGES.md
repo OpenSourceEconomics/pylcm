@@ -123,6 +123,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   edits a report in place, or tests for `dict` or `list`, must work on a copy instead,
   for example `json.loads(json.dumps(report))`; `RegimeAnalysisResult.to_dict` still
   returns plain dicts.
+- When several transitions keep a state of a regime, `find_regimes` names the one
+  whose target state comes first in the target regime's `state_order`, then a
+  transition before a joint transition, and so on in a fixed order of relation kinds.
+  It used to name the first one it met, which for joint transitions followed the order
+  in which they were written. The reason is part of the interface option id, so ids
+  change for models with such ties. Stored finder declarations
+  (`regime-declarations/v1`) must give each cell a `state_order`; one without it is
+  refused with `DeclarationError` instead of being sorted by name.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
   a read-only copy, unless no array can write to its memory: a read-only view of a
