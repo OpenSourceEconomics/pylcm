@@ -24,11 +24,13 @@ from _lcm.execution.core_program import (
     materialize_core_program,
     resolve_core_program,
     select_programs,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE
 from _lcm.solution import backward_induction, period_replay
 from _lcm.solution.backward_induction import _resolve_program_for_execution
 from _lcm.typing import PytreeValue
+from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey
 from lcm.solvers import (
     ValueArtifactAddress,
@@ -755,3 +757,15 @@ def test_retained_payload_types_refuse_wrongly_typed_entries(
 
     with pytest.raises(TypeError, match=match):
         core_program_graph(kernel=_NativeKernel(graph={"main": program}))
+
+
+def test_solve_context_refuses_a_context_that_is_not_a_solve() -> None:
+    """A solve builder never receives a forward simulation's context."""
+    context = CoreBuildContext(
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({}),
+        period=3,
+    )
+    with pytest.raises(ExecutionPlanningError, match=r"CoreBuildContext \(period 3\)"):
+        solve_context(context)
