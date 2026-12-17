@@ -260,10 +260,20 @@ def _function_tree[Result](function: Callable[..., Result]) -> ast.FunctionDef:
 
 
 def _direct_call_lines(tree: ast.AST) -> dict[str, list[int]]:
+    """Lines calling each plain name; `functools.partial(name, ...)` counts as one."""
     calls: dict[str, list[int]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
             calls.setdefault(node.func.id, []).append(node.lineno)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "partial"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+        ):
+            calls.setdefault(node.args[0].id, []).append(node.lineno)
     return calls
 
 

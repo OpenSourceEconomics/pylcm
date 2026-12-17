@@ -402,7 +402,13 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
     source_device = model._regimes["source"].solution.placed_devices()[0]
     target_device = model._regimes["target"].solution.placed_devices()[0]
     assert source_device != target_device
-    source = jax.device_put(jnp.asarray(0.5), source_device)
+    # Namespaces are placed in sorted order, source before target. To refuse
+    # after a completed copy, the refusing case puts the source regime's own
+    # original on the target device, so its copy completes before the target's
+    # placement is admitted.
+    source = jax.device_put(
+        jnp.asarray(0.5), target_device if refuse_later else source_device
+    )
     target = jax.device_put(jnp.asarray(0.25), target_device)
     original = (source, target)
     owner = SimulationEntryAllocations(
@@ -461,15 +467,23 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
             )
     else:
         owner._place_query_solve_parameters(flat_params=flat, regimes=model._regimes)
-    copied = owner.solve_parameter_views["source"]["target"][name]
+    # The refusing case copies the source original and keeps the target one.
+    copied_from, kept_name, kept = (
+        (source, "target", target) if refuse_later else (target, "source", source)
+    )
+    copied = owner.solve_parameter_views["source"][
+        "source" if refuse_later else "target"
+    ][name]
     assert isinstance(copied, jax.Array)
-    assert copied is not target
+    assert copied is not copied_from
     assert copied.devices() == {source_device}
-    np.testing.assert_array_equal(copied, 0.25)
-    np.testing.assert_array_equal(target, 0.25)
-    assert target.devices() == {target_device}
-    assert owner.solve_parameter_views["source"]["source"][name] is source
-    assert copies
+    np.testing.assert_array_equal(copied, copied_from)
+    assert [source.devices(), target.devices()] == [
+        {target_device if refuse_later else source_device},
+        {target_device},
+    ]
+    assert owner.solve_parameter_views["source"][kept_name][name] is kept
+    assert len(copies) == 1
     retained = weakref.ref(copied)
     owner.close()
     del copied

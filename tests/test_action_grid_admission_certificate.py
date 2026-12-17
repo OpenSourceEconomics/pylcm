@@ -76,10 +76,12 @@ def test_action_grid_controls_preserve_historical_mutation_populations() -> None
         _name_digest(supplemental)
         == "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
     )
-    assert len(uniform) == 37
+    # Making the process supports a value deleted binding_cleanup_omitted and
+    # failure_lifetime_cycle (see tests/test_uniform_process_grid_certificate.py).
+    assert len(uniform) == 35
     assert (
         _name_digest(uniform)
-        == "63206e56f35b0b5d4581354c33f127416231b365384a78f2adee314ca93566b5"
+        == "34eaa483392270c425f4a03dd58f813b375a52c07b9e452896ef36f419b36857"
     )
     assert len(action) == 7
     assert (
