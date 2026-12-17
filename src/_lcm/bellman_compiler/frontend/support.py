@@ -13,7 +13,7 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
-from _lcm.certainty_equivalent import CertaintyEquivalent
+from _lcm.certainty_equivalent import CertaintyEquivalent, aggregates_nonlinearly
 from _lcm.solution.grid_search import GridSearch
 from _lcm.utils.containers import in_message_order
 from lcm import LinearExpectation, Phased, Regime
@@ -108,8 +108,10 @@ def aggregation(
         or LinearAggregator()
     )
     ce = user.certainty_equivalent or ctx.certainty_equivalent
-    # the exact type, as GridSearch: a subclass may restate the mean
-    ce = None if ce is None or type(ce) is LinearExpectation else ce
+    # A subclass that inherits both reductions is the linear expectation; one that
+    # restates either keeps its certainty equivalent and the joint lottery.
+    if isinstance(ce, LinearExpectation) and not aggregates_nonlinearly(ce):
+        ce = None
     if type(agg) is LinearAggregator and ce is None:
         return None, None
     if isinstance(agg, Mapping) or isinstance(ce, Mapping):

@@ -9,6 +9,7 @@ import contextlib
 import dataclasses
 import functools
 import itertools
+import math
 import os
 import pickle
 import subprocess
@@ -32,7 +33,7 @@ from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
 from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
-from _lcm.bellman_compiler.frontend.support import unsupported
+from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
@@ -50,6 +51,7 @@ from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
     PlanOptions,
 )
+from _lcm.certainty_equivalent import aggregates_nonlinearly
 from _lcm.grids import Grid
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
@@ -93,9 +95,11 @@ from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
+from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     IntND,
@@ -2800,7 +2804,7 @@ def test_a_subclass_that_restates_the_expectation_keeps_its_mean(
 
 
 def test_a_subclass_that_overrides_nothing_is_solved_as_grid_search() -> None:
-    """A subclass that keeps the linear mean is solved through its own methods."""
+    """A subclass that keeps the linear mean gives the linear values, as GridSearch."""
     expected = _fork_values(
         solver=GridSearch(),
         certainty_equivalent=_InheritedExpectation(),
@@ -2813,6 +2817,290 @@ def test_a_subclass_that_overrides_nothing_is_solved_as_grid_search() -> None:
     )
     np.testing.assert_array_equal(expected, [2.0, 3.0, 4.0])
     np.testing.assert_array_equal(values, expected)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _OrdinaryOverride(_InheritedExpectation):
+    """Restates `aggregate` only, with the linear mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],
+    ) -> FloatND:
+        return super().aggregate(values=values, weights=weights, params=params)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ScaledOverride(_InheritedExpectation):
+    """Restates `aggregate_scaled` only, with the linear mean."""
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],
+    ) -> FloatND:
+        return super().aggregate_scaled(
+            values=values, coefficients=coefficients, shifts=shifts, params=params
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HarmonicGrandchild(_HarmonicExpectation):
+    """Overrides nothing, so it keeps its parent's harmonic mean."""
+
+
+def _dispatch_context(certainty_equivalent: LinearExpectation | None) -> ModelContext:
+    return ModelContext(
+        regime="source",
+        user=Regime(functions={"utility": _nothing}, solver=FactoredGridSearch()),
+        functions=frozendict(),
+        constraints=frozendict(),
+        lottery_order=frozendict(),
+        transitions=frozendict(),
+        regime_transition_probs=None,
+        current_plan=None,
+        state_names=(),
+        action_names=(),
+        grids=frozendict(),
+        fixed=frozendict(),
+        terminal=False,
+        targets=frozendict(),
+        flat=frozendict(),
+        ages=jnp.arange(2),
+        aggregator=None,
+        certainty_equivalent=certainty_equivalent,
+    )
+
+
+@pytest.mark.parametrize(
+    ("certainty_equivalent", "needs_joint"),
+    [
+        (None, False),
+        (LinearExpectation(), False),
+        (_InheritedExpectation(), False),
+        (_OrdinaryOverride(), True),
+        (_ScaledOverride(), True),
+        (_HarmonicExpectation(), True),
+        (_HarmonicGrandchild(), True),
+    ],
+    ids=["none", "linear", "inherited", "ordinary", "scaled", "both", "grandchild"],
+)
+def test_the_joint_lottery_is_kept_exactly_for_a_restated_mean(
+    *, certainty_equivalent: LinearExpectation | None, needs_joint: bool
+) -> None:
+    """A subclass that inherits both reductions keeps the linear plans.
+
+    One that restates either reduction keeps its certainty equivalent, which
+    takes the joint lottery and no split reads.
+    """
+    assert aggregates_nonlinearly(certainty_equivalent) is needs_joint
+    aggregator, effective = aggregation(_dispatch_context(certainty_equivalent))
+    assert (aggregator is not None) is needs_joint
+    assert effective is (certainty_equivalent if needs_joint else None)
+    variants = split_reads.alternatives(
+        enabled=frozenset({split_reads.NAME}), certainty_equivalent=effective
+    )
+    assert variants == ((False,) if needs_joint else (True, False))
+
+
+@categorical(ordered=False)
+class _ShockRegimeId:
+    alive: ScalarInt
+    last: ScalarInt
+
+
+def _shock_flow(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
+    return wealth + 2.0 * action
+
+
+def _current_shock_flow(
+    *, wealth: ContinuousState, action: DiscreteAction, eps: FloatND
+) -> FloatND:
+    return wealth + 2.0 * action + eps * (2 * action - 1)
+
+
+def _land_at_action(*, action: DiscreteAction) -> ContinuousState:
+    return 1.0 * action
+
+
+def _last_value(*, wealth: ContinuousState) -> FloatND:
+    return 1.0 + wealth
+
+
+def _shock_values(
+    *,
+    mode: Literal["taste", "current", "plain"],
+    on_model: bool,
+    certainty_equivalent: LinearExpectation,
+    jit: bool,
+) -> npt.NDArray[np.floating]:
+    """Solve a two-period regime whose action picks next period's wealth."""
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    current = mode == "current"
+    taste = mode == "taste"
+    shocks = (
+        {
+            "innovation": lcm_shocks.ShockGroup(
+                shocks={"eps": lcm_shocks.Normal(mu=0.0, sigma=1.0)},
+                nodes=lcm_shocks.UserNodes(
+                    nodes=np.array([[-1.0], [0.0], [1.0]]),
+                    weights=np.array([0.25, 0.5, 0.25]),
+                ),
+            )
+        }
+        if current
+        else {}
+    )
+    source = Regime(
+        states={"wealth": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": _current_shock_flow if current else _shock_flow},
+        state_transitions={"wealth": _land_at_action},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=None if on_model else certainty_equivalent,
+        taste_shocks=ExtremeValueTasteShocks() if taste else None,
+        shocks=("innovation",) if current else (),
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "alive": source,
+            "last": Regime(states={"wealth": grid}, functions={"utility": _last_value}),
+        },
+        regime_id_class=_ShockRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={"alive": {"last": Periods(values=(0,))}},
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        shocks=shocks,
+        enable_jit=jit,
+    )
+    params: UserParams = {"discount_factor": 0.5}
+    if taste:
+        params = {**params, "alive": {"taste_shocks": {"scale": 1.0}}}
+    return _values(model=model, params=params)[(0, "alive")][..., 0]
+
+
+@pytest.mark.parametrize("mode", ["taste", "current", "plain"])
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_a_subclass_that_overrides_nothing_solves_with_shocks(
+    *, mode: Literal["taste", "current", "plain"], on_model: bool, jit: bool
+) -> None:
+    """An inherited linear mean solves as `LinearExpectation`, shocks or not.
+
+    For actions off and on, Q = wealth + (1/2 - eps, 3 + eps); the second wins at
+    every current node, with mean wealth + 3. With taste shocks (scale 1) the
+    value is the log-sum-exp.
+    """
+    expected = np.array([3.0, 4.0])
+    if mode == "taste":
+        expected += math.log1p(math.exp(-2.5))
+    control = _shock_values(
+        mode=mode, on_model=on_model, certainty_equivalent=LinearExpectation(), jit=jit
+    )
+    np.testing.assert_allclose(
+        control, expected, rtol=8 * np.finfo(control.dtype).eps, atol=0
+    )
+    values = _shock_values(
+        mode=mode,
+        on_model=on_model,
+        certainty_equivalent=_InheritedExpectation(),
+        jit=jit,
+    )
+    np.testing.assert_array_equal(values, control)
+
+
+@categorical(ordered=False)
+class _RareRegimeId:
+    source: ScalarInt
+    rare: ScalarInt
+    other: ScalarInt
+
+
+def _rare_draw_values(
+    *, certainty_equivalent: LinearExpectation, on_model: bool
+) -> npt.NDArray[np.floating]:
+    """Solve a regime whose action buys a rare draw of a large, finite prize.
+
+    The probability is near the underflow floor, so its square, which a joint
+    lottery of the two draws forms, vanishes.
+    """
+    p, payoff, cost = (
+        (2.0**-540, 2.0**1000, 2.0**-81)
+        if X64_ENABLED
+        else (2.0**-80, 2.0**100, 2.0**-61)
+    )
+
+    def flow(*, z: DiscreteState, action: DiscreteAction) -> FloatND:
+        return cost * (1.0 * z - action)
+
+    def prize(*, z: DiscreteState) -> FloatND:
+        return payoff * z
+
+    def draw(*, action: DiscreteAction) -> FloatND:
+        chance = p * action
+        return jnp.stack((1.0 - chance, chance))
+
+    def rare_probability() -> FloatND:
+        return jnp.asarray(p)
+
+    def other_probability() -> FloatND:
+        return jnp.asarray(1.0 - p)
+
+    grid = DiscreteGrid(category_class=_Bit)
+    source = Regime(
+        states={"z": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": flow, "discount_factor": _no_discounting},
+        state_transitions={"z": {"rare": StochasticTransition(func=draw)}},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "rare": Regime(states={"z": grid}, functions={"utility": prize}),
+            "other": Regime(functions={"utility": _nothing}),
+        },
+        regime_id_class=_RareRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"rare": Periods(values=(0,)), "other": Periods(values=(0,))},
+                law={
+                    "rare": StochasticTransition(func=rare_probability),
+                    "other": StochasticTransition(func=other_probability),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+    values = _values(model=model, params={})[(0, "source")][..., 0]
+    return values / cost
+
+
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+def test_a_subclass_that_overrides_nothing_keeps_a_rare_draw(*, on_model: bool) -> None:
+    """p * (p * payoff) = 2 * cost, so action on strictly wins in both states.
+
+    The source values are [1, 2] in cost units; a joint lottery gives [0, 1].
+    """
+    for certainty_equivalent in (LinearExpectation(), _InheritedExpectation()):
+        values = _rare_draw_values(
+            certainty_equivalent=certainty_equivalent, on_model=on_model
+        )
+        np.testing.assert_array_equal(
+            values, [1.0, 2.0], err_msg=type(certainty_equivalent).__name__
+        )
 
 
 @categorical(ordered=False)
