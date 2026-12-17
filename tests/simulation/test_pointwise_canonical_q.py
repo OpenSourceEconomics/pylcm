@@ -131,7 +131,7 @@ def test_pointwise_canonical_q_at_the_grid_argmax_action_reproduces_its_value() 
     wealth = jnp.asarray([12.0, 37.5, 88.25, 210.0])
 
     flat_params = regime_kernel_params(
-        model._process_params(params), regime_name="retirement"
+        flat_params=model._process_params(params=params), regime_name="retirement"
     )
     # The flat argmax index is unravelled against the canonical action order
     # (discrete actions first), so the grid mapping must follow that order.

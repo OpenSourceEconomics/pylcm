@@ -660,7 +660,7 @@ def test_descriptor_and_authority_use_frozen_mappings_without_flattening_again()
     outer = frozendict({ref: authority})
     _CountingTree.flatten_count = 0
 
-    copied = snapshot_artifact_authorities(outer, array_copier=None)[0]
+    copied = snapshot_artifact_authorities(authorities=outer, array_copier=None)[0]
 
     assert copied[ref].descriptor.categorical_domains == {"status": domain}
     assert _CountingTree.flatten_count == 0
@@ -762,11 +762,12 @@ def test_public_and_engine_authorities_observe_each_template_exactly_once() -> N
         key=public.descriptor.key,
     )
     copied = snapshot_artifact_authorities(
-        frozendict({public_ref: public}), array_copier=None
+        authorities=frozendict({public_ref: public}), array_copier=None
     )[0]
     assert copied[public_ref].template is not public.template
     assert (
-        snapshot_artifact_template_declaration(bound, array_copier=None)[0] is not None
+        snapshot_artifact_template_declaration(authority=bound, array_copier=None)[0]
+        is not None
     )
     assert _CountingTree.flatten_count == 1
 
@@ -775,9 +776,9 @@ def test_authority_cache_forgery_cannot_replace_reconstruction_semantics() -> No
     """Coherent exposed-field replacement cannot replace the private binding."""
     _CountingTree.flatten_count = 0
     authority = _counting_tree_authority(value=1.0)
-    declaration = snapshot_artifact_template_declaration(authority, array_copier=None)[
-        0
-    ]
+    declaration = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
     assert declaration is not None
     forged_template = _CountingTree(jnp.asarray(99.0, dtype=jnp.float32))
     forged_snapshot = solver_api_module._CanonicalArtifactTemplate(
@@ -792,7 +793,9 @@ def test_authority_cache_forgery_cannot_replace_reconstruction_semantics() -> No
     _CountingTree.flatten_count = 0
 
     with pytest.raises(TypeError, match="reconstruction fields differ"):
-        snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=authority, array_copier=None)[
+            0
+        ]
 
     assert _CountingTree.flatten_count == 0
 
@@ -800,11 +803,15 @@ def test_authority_cache_forgery_cannot_replace_reconstruction_semantics() -> No
 def test_detached_template_snapshot_mutation_does_not_touch_binding() -> None:
     """The cache accessor never returns the registry's own declaration object."""
     authority = _counting_tree_authority(value=2.0)
-    first = snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+    first = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
     assert first is not None
     object.__setattr__(first, "leaf_paths", (("forged",),))
 
-    second = snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+    second = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
 
     assert second is not None
     assert second is not first
@@ -819,7 +826,7 @@ def test_copied_authority_identity_has_no_template_binding() -> None:
     assert copied is not authority
 
     with pytest.raises(TypeError, match="no identity-bound template"):
-        snapshot_artifact_template_declaration(copied, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=copied, array_copier=None)[0]
 
     assert _CountingTree.flatten_count == 0
 
@@ -835,7 +842,7 @@ def test_deepcopied_authority_identity_has_no_template_binding() -> None:
     assert copied is not authority
     assert copied.template is not authority.template
     with pytest.raises(TypeError, match="no identity-bound template"):
-        snapshot_artifact_template_declaration(copied, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=copied, array_copier=None)[0]
     assert _CountingTree.flatten_count == 0
     assert _CountingTree.unflatten_count == 0
 
@@ -851,7 +858,9 @@ def test_pickled_authority_rebinds_without_template_callbacks() -> None:
     )
 
     restored = cloudpickle.loads(cloudpickle.dumps(authority))
-    declaration = snapshot_artifact_template_declaration(restored, array_copier=None)[0]
+    declaration = snapshot_artifact_template_declaration(
+        authority=restored, array_copier=None
+    )[0]
 
     assert declaration is not None
     payload = cast("_CountingTree", declaration.payload)
@@ -999,13 +1008,17 @@ def test_root_array_authority_owns_public_private_and_fresh_buffers() -> None:
     """Deleting one exposed root array cannot poison the private declaration."""
     authority = _array_authority(value=4.0)
     public = cast("jax.Array", authority.template)
-    first = snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+    first = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
     assert first is not None
     assert first.payload is not public
     first_array = cast("jax.Array", first.payload)
     first_array.delete()
 
-    second = snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+    second = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
 
     assert second is not None
     second_array = cast("jax.Array", second.payload)
@@ -1015,7 +1028,9 @@ def test_root_array_authority_owns_public_private_and_fresh_buffers() -> None:
 
     public.delete()
     with pytest.raises(TypeError, match=r"deleted|differs from its binding"):
-        snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=authority, array_copier=None)[
+            0
+        ]
 
 
 def test_owned_artifact_store_returns_fresh_callback_free_graphs() -> None:
@@ -1065,7 +1080,9 @@ def test_nested_public_template_mutation_is_detected_without_callbacks() -> None
     object.__setattr__(public, "value", jnp.asarray(7.0, dtype=jnp.float32))
 
     with pytest.raises(TypeError, match="numerical fields differ"):
-        snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=authority, array_copier=None)[
+            0
+        ]
 
     assert (
         _CountingTree.flatten_count,
@@ -1123,10 +1140,10 @@ def test_unflatten_plan_owns_repeated_inert_metadata_without_aliasing() -> None:
         leaf_count=1,
     )
     first_declaration = snapshot_artifact_template_declaration(
-        authority, array_copier=None
+        authority=authority, array_copier=None
     )[0]
     second_declaration = snapshot_artifact_template_declaration(
-        authority, array_copier=None
+        authority=authority, array_copier=None
     )[0]
     assert first_declaration is not None
     assert second_declaration is not None
@@ -1158,10 +1175,10 @@ def test_unflatten_plan_owns_repeated_trusted_static_metadata() -> None:
         leaf_count=1,
     )
     first_declaration = snapshot_artifact_template_declaration(
-        authority, array_copier=None
+        authority=authority, array_copier=None
     )[0]
     second_declaration = snapshot_artifact_template_declaration(
-        authority, array_copier=None
+        authority=authority, array_copier=None
     )[0]
     assert first_declaration is not None
     assert second_declaration is not None
@@ -1260,7 +1277,9 @@ def test_authority_initialization_reentry_is_atomic() -> None:
     assert "re-entrant" in str(_ReentrantTree.reentry_error)
     assert _ReentrantTree.flatten_count == 1
     assert (
-        snapshot_artifact_template_declaration(authority, array_copier=None)[0]
+        snapshot_artifact_template_declaration(authority=authority, array_copier=None)[
+            0
+        ]
         is not None
     )
 
@@ -1365,7 +1384,7 @@ def test_save_refuses_an_inexact_mapping_before_lazy_load(tmp_path: Path) -> Non
 def test_captured_mapping_copy_is_read_only() -> None:
     """The owned copy of a captured mapping is itself read-only."""
     copied = capture_exact_mapping(
-        frozendict({"a": 1}),
+        mapping=frozendict({"a": 1}),
         label="example",
         snapshot_key=str,
         snapshot_value=int,

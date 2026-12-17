@@ -313,7 +313,7 @@ def test_registry_survives_model_roundtrip() -> None:
 def test_empty_shocks_preserves_legacy_declaration_projection() -> None:
     model = _model(shocks={})
     declaration = _project_user_regime_declaration(
-        model.user_regimes["alive"], law=model.graph.laws["alive"]
+        regime=model.user_regimes["alive"], law=model.graph.laws["alive"]
     )
     assert "shocks" not in declaration["fields"]
 

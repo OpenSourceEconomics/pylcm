@@ -89,7 +89,9 @@ def prepare_simulation_call_inputs(
     spaces = {}
     for name, regime in regimes.items():
         space = regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=name
+            ),
             process_grid_resolver=process_grid_resolver,
         )
         spaces[name] = space

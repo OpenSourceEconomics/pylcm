@@ -689,7 +689,7 @@ def _convert_edge_params[W: CanonicalArrayWriter | None](
     """
     readers: dict[tuple[str, ...], list[tuple[UserFunction, bool]]] = {}
     for transition in declared_transitions:
-        for path, func, gate in iter_transition_callables(transition):
+        for path, func, gate in iter_transition_callables(transition=transition):
             readers.setdefault(path, []).append((func, gate is not None))
     # User leaves (scalars, arrays, Series, mapping and sequence leaves).
     converted: dict[str, _ConvertedParamsNode] = {}
@@ -899,7 +899,7 @@ def _edge_param_periods(
                 if active and any(
                     path == slot and param_name in inspect.signature(func).parameters
                     for path, func, gate in iter_transition_callables(
-                        declaration, phase=phase
+                        transition=declaration, phase=phase
                     )
                     if gate is not None
                 ):

@@ -482,7 +482,7 @@ def calculate_next_states(
             ),
             memory=memory,
         )
-        states_with_next_prefix = nested_mapping_of(transitioned, leaf=jax.Array)
+        states_with_next_prefix = nested_mapping_of(value=transitioned, leaf=jax.Array)
     next_states_per_regime = _strip_next_prefix(outputs=states_with_next_prefix)
 
     return run_simulation_operation(
@@ -588,7 +588,7 @@ def calculate_next_regime_membership(
         ),
         memory=memory,
     )
-    regime_transition_probs = mapping_of(routed, leaf=jax.Array)
+    regime_transition_probs = mapping_of(value=routed, leaf=jax.Array)
     # The realized rows are checked on the law's full output, before the
     # projection below could hide mass outside the targets and before the draw,
     # when numerical validation is enabled, independently of output verbosity.

@@ -278,14 +278,14 @@ def test_law_rejects_a_schedule_inside_a_top_level_phased(
         RegimeInitializationError,
         match=rf"`ByAge` cannot be nested inside `ByAge` or `Phased`.*{side_pattern}",
     ):
-        bind_regime_law(transition)
+        bind_regime_law(transition=transition)
 
 
 @pytest.mark.parametrize("law_form", list(_LAWS))
 def test_law_accepts_a_top_level_phased_of_plain_laws(*, law_form: str) -> None:
     """A top-level `Phased` whose sides are plain laws binds and validates."""
     transition = Phased(solve=_LAWS[law_form](), simulate=_LAWS[law_form]())
-    law = bind_regime_law(transition)
+    law = bind_regime_law(transition=transition)
     validate_regimes(
         regimes=frozendict({"regime": Regime(functions={"utility": lambda: 0.0})}),
         laws=frozendict({"regime": law}),

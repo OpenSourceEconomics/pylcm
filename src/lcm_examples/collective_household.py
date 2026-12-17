@@ -201,7 +201,7 @@ def get_model(
         edges={
             regime: Transition(
                 law=_until_last_age(
-                    {
+                    law={
                         regime: StochasticTransition(func=probability["continues"]),
                         f"{regime}_terminal": StochasticTransition(
                             func=probability["reaches_last_age"]
@@ -474,9 +474,8 @@ def _divorce_cost(divorce_cost: float) -> FloatND:
     return jnp.asarray(-divorce_cost)
 
 
-# keyword-only-exempt: primary-argument=law
 def _until_last_age(
-    law: Mapping[str, StochasticTransition], *, terminal: str, last_age: int
+    *, law: Mapping[str, StochasticTransition], terminal: str, last_age: int
 ) -> ByAge:
     """Apply `law` until the age before `last_age`, then only its `terminal` cell."""
     return ByAge.until(

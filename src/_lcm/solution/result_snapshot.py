@@ -8,7 +8,6 @@ artifact templates.
 """
 
 from collections.abc import Callable
-from functools import partial
 from typing import TYPE_CHECKING
 
 import jax
@@ -70,10 +69,9 @@ type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
 type _AuthoritiesInput = _InputItems[ArtifactRef, ArtifactAuthority]
 
 
-# keyword-only-exempt: primary-argument=mapping
 def capture_exact_mapping[RawKey, RawValue, Key, Value](
-    mapping: _InputItems[RawKey, RawValue],
     *,
+    mapping: _InputItems[RawKey, RawValue],
     label: str,
     snapshot_key: Callable[[RawKey], Key],
     snapshot_value: Callable[[RawValue], Value],
@@ -117,9 +115,9 @@ def snapshot_artifact_key(key: ArtifactKey) -> ArtifactKey:
     """Reconstruct one exact public artifact identity."""
     if type(key) is not ArtifactKey:
         raise TypeError("Artifact keys must be exact ArtifactKey objects.")
-    _require_nonempty_exact_str(key.type_id, label="ArtifactKey.type_id")
+    _require_nonempty_exact_str(value=key.type_id, label="ArtifactKey.type_id")
     _require_positive_exact_int(
-        key.schema_version,
+        value=key.schema_version,
         label="ArtifactKey.schema_version",
     )
     return ArtifactKey(type_id=key.type_id, schema_version=key.schema_version)
@@ -129,8 +127,8 @@ def snapshot_artifact_ref(ref: ArtifactRef) -> ArtifactRef:
     """Reconstruct one exact public artifact address and its nested key."""
     if type(ref) is not ArtifactRef:
         raise TypeError("Artifact addresses must be exact ArtifactRef objects.")
-    _require_nonnegative_exact_int(ref.step, label="ArtifactRef.period")
-    _require_nonempty_exact_str(ref.regime, label="ArtifactRef.regime")
+    _require_nonnegative_exact_int(value=ref.step, label="ArtifactRef.period")
+    _require_nonempty_exact_str(value=ref.regime, label="ArtifactRef.regime")
     return ArtifactRef(
         step=ref.step,
         regime=ref.regime,
@@ -153,7 +151,7 @@ def snapshot_artifact_store[C: _ArrayCopier | None](
     if type(store) is not ArtifactStore:
         raise TypeError("Artifact stores must be exact ArtifactStore objects.")
     entries = capture_exact_mapping(
-        store._entries,  # noqa: SLF001
+        mapping=store._entries,  # noqa: SLF001
         label="Artifact store entries",
         snapshot_key=snapshot_artifact_ref,
         snapshot_value=_keep_payload,
@@ -217,10 +215,9 @@ def own_artifact_store[C: _ArrayCopier | None](
     return ArtifactStore(frozendict(owned)), array_copier
 
 
-# keyword-only-exempt: primary-argument=values
 def own_value_store(
-    values: SolvedValues,
     *,
+    values: SolvedValues,
     coordinates: tuple[tuple[int, RegimeName], ...],
     host_budget_bytes: int | None = None,
 ) -> ValueStoreBoundary:
@@ -254,10 +251,9 @@ def own_value_store(
     return store
 
 
-# keyword-only-exempt: primary-argument=store
 def snapshot_value_store[C: _ArrayCopier | None](
-    store: _UntrustedValueStore,
     *,
+    store: _UntrustedValueStore,
     array_copier: C,
     native_values: bool = False,
 ) -> tuple[ValueStoreBoundary, C]:
@@ -269,7 +265,7 @@ def snapshot_value_store[C: _ArrayCopier | None](
     if type(store) is not ValueStore:
         raise TypeError("Solution values must be an exact ValueStore.")
     entries = capture_exact_mapping(
-        store._entries,  # noqa: SLF001
+        mapping=store._entries,  # noqa: SLF001
         label="Solution value entries",
         snapshot_key=_snapshot_value_coordinate,
         snapshot_value=_keep_payload,
@@ -297,7 +293,7 @@ def snapshot_omissions(
 ) -> frozendict[ArtifactRef, OmissionReason]:
     """Copy omission addresses while retaining exact enum values for later checks."""
     return capture_exact_mapping(
-        omissions,
+        mapping=omissions,
         label="Solution omissions",
         snapshot_key=snapshot_artifact_ref,
         snapshot_value=_snapshot_omission_reason,
@@ -326,37 +322,31 @@ def snapshot_solution_metadata(metadata: SolutionMetadata) -> SolutionMetadata:
     replay_routes_source = metadata.replay_routes
     artifact_descriptors_source = metadata.artifact_descriptors
     solver_types = capture_exact_mapping(
-        solver_types_source,
+        mapping=solver_types_source,
         label="solver_types",
-        snapshot_key=partial(_snapshot_nonempty_exact_str, label="solver_types regime"),
-        snapshot_value=partial(
-            _snapshot_nonempty_exact_str, label="solver_types value"
-        ),
+        snapshot_key=_nonempty_exact_str_snapshot(label="solver_types regime"),
+        snapshot_value=_nonempty_exact_str_snapshot(label="solver_types value"),
     )
     value_schemas = capture_exact_mapping(
-        value_schemas_source,
+        mapping=value_schemas_source,
         label="value_schemas",
         snapshot_key=_snapshot_value_coordinate,
         snapshot_value=_snapshot_value_array_schema,
     )
     solver_identities = capture_exact_mapping(
-        solver_identities_source,
+        mapping=solver_identities_source,
         label="solver_identities",
-        snapshot_key=partial(
-            _snapshot_nonempty_exact_str, label="solver_identities regime"
-        ),
+        snapshot_key=_nonempty_exact_str_snapshot(label="solver_identities regime"),
         snapshot_value=_snapshot_solver_identity,
     )
     replay_routes = capture_exact_mapping(
-        replay_routes_source,
+        mapping=replay_routes_source,
         label="replay_routes",
-        snapshot_key=partial(
-            _snapshot_nonempty_exact_str, label="replay_routes regime"
-        ),
+        snapshot_key=_nonempty_exact_str_snapshot(label="replay_routes regime"),
         snapshot_value=_snapshot_optional_replay_route_identity,
     )
     artifact_descriptors = capture_exact_mapping(
-        artifact_descriptors_source,
+        mapping=artifact_descriptors_source,
         label="artifact_descriptors",
         snapshot_key=snapshot_artifact_ref,
         snapshot_value=snapshot_artifact_descriptor,
@@ -409,11 +399,9 @@ def snapshot_artifact_descriptor(
     )
     required = descriptor.required
     categorical_domains = capture_exact_mapping(
-        descriptor.categorical_domains,
+        mapping=descriptor.categorical_domains,
         label="categorical_domains",
-        snapshot_key=partial(
-            _snapshot_nonempty_exact_str, label="categorical domain name"
-        ),
+        snapshot_key=_nonempty_exact_str_snapshot(label="categorical domain name"),
         snapshot_value=_snapshot_category_domain,
     )
     return ArtifactDescriptor(
@@ -432,10 +420,9 @@ def snapshot_artifact_descriptor(
     )
 
 
-# keyword-only-exempt: primary-argument=authorities
 def snapshot_artifact_authorities[C: _ArrayCopier | None](
-    authorities: _AuthoritiesInput,
     *,
+    authorities: _AuthoritiesInput,
     array_copier: C,
 ) -> tuple[frozendict[ArtifactRef, ArtifactAuthority], C]:
     """Copy private authority wrappers while preserving trusted templates/types.
@@ -445,21 +432,20 @@ def snapshot_artifact_authorities[C: _ArrayCopier | None](
     """
     copied: dict[ArtifactRef, ArtifactAuthority] = {}
     for ref, authority in capture_exact_mapping(
-        authorities,
+        mapping=authorities,
         label="Artifact authority",
         snapshot_key=snapshot_artifact_ref,
         snapshot_value=_keep_payload,
     ).items():
         copied[ref], array_copier = _snapshot_artifact_authority(
-            authority, array_copier=array_copier
+            authority=authority, array_copier=array_copier
         )
     return frozendict(copied), array_copier
 
 
-# keyword-only-exempt: primary-argument=authority
 def snapshot_artifact_template_declaration[C: _ArrayCopier | None](
-    authority: ArtifactAuthority,
     *,
+    authority: ArtifactAuthority,
     array_copier: C,
 ) -> tuple[_CanonicalArtifactTemplate | None, C]:
     """Return an owned cached declaration without rerunning its flatten callback.
@@ -468,7 +454,7 @@ def snapshot_artifact_template_declaration[C: _ArrayCopier | None](
     """
     try:
         return _artifact_authority_template_snapshot(
-            authority, array_copier=array_copier
+            authority=authority, array_copier=array_copier
         )
     except TypeError, ValueError:
         raise
@@ -476,9 +462,8 @@ def snapshot_artifact_template_declaration[C: _ArrayCopier | None](
         raise TypeError("Artifact template cannot be snapshotted exactly.") from error
 
 
-# keyword-only-exempt: primary-argument=authority
 def _snapshot_artifact_authority[C: _ArrayCopier | None](
-    authority: ArtifactAuthority, *, array_copier: C
+    *, authority: ArtifactAuthority, array_copier: C
 ) -> tuple[ArtifactAuthority, C]:
     """Rebuild one authority wrapper from its cached PyTree declaration.
 
@@ -488,7 +473,7 @@ def _snapshot_artifact_authority[C: _ArrayCopier | None](
         raise TypeError("Artifact authorities must be exact ArtifactAuthority objects.")
     try:
         template_snapshot, array_copier = _artifact_authority_template_snapshot(
-            authority, array_copier=array_copier
+            authority=authority, array_copier=array_copier
         )
     except TypeError, ValueError:
         raise
@@ -516,22 +501,22 @@ def _snapshot_artifact_authority[C: _ArrayCopier | None](
         else _snapshot_replay_route_identity(consumer_route_source)
     )
     containers = capture_exact_mapping(
-        containers_source,
+        mapping=containers_source,
         label="authority container_runtime_types",
         snapshot_key=_snapshot_tree_path,
         snapshot_value=_snapshot_runtime_type,
     )
     leaves = capture_exact_mapping(
-        leaves_source,
+        mapping=leaves_source,
         label="authority leaves",
         snapshot_key=_snapshot_tree_path,
         snapshot_value=_snapshot_leaf_authority,
     )
     categories = capture_exact_mapping(
-        categories_source,
+        mapping=categories_source,
         label="authority categorical_domains",
-        snapshot_key=partial(
-            _snapshot_nonempty_exact_str, label="authority categorical domain name"
+        snapshot_key=_nonempty_exact_str_snapshot(
+            label="authority categorical domain name"
         ),
         snapshot_value=_snapshot_category_domain,
     )
@@ -614,9 +599,9 @@ def _validate_authority_copy(
 def _snapshot_value_array_schema(schema: ValueArraySchema) -> ValueArraySchema:
     if type(schema) is not ValueArraySchema:
         raise TypeError("Value schemas must be exact ValueArraySchema objects.")
-    _require_exact_shape(schema.shape, label="value schema shape")
-    _require_nonempty_exact_str(schema.dtype, label="value schema dtype")
-    _require_exact_names(schema.axis_names, label="value schema axis_names")
+    _require_exact_shape(value=schema.shape, label="value schema shape")
+    _require_nonempty_exact_str(value=schema.dtype, label="value schema dtype")
+    _require_exact_names(value=schema.axis_names, label="value schema axis_names")
     if len(schema.axis_names) != len(schema.shape):
         raise ValueError("Value schema axis_names must name every dimension.")
     return ValueArraySchema(
@@ -625,11 +610,9 @@ def _snapshot_value_array_schema(schema: ValueArraySchema) -> ValueArraySchema:
         axis_names=tuple(schema.axis_names),
         named_axes=tuple(_snapshot_axis_descriptor(axis) for axis in schema.named_axes),
         categorical_domains=capture_exact_mapping(
-            schema.categorical_domains,
+            mapping=schema.categorical_domains,
             label="value categorical_domains",
-            snapshot_key=partial(
-                _snapshot_nonempty_exact_str, label="value category name"
-            ),
+            snapshot_key=_nonempty_exact_str_snapshot(label="value category name"),
             snapshot_value=_snapshot_category_domain,
         ),
     )
@@ -646,8 +629,8 @@ def _snapshot_value_coordinate(
             "Solution value coordinates must pair an exact int period with an "
             "exact str regime."
         )
-    _require_nonnegative_exact_int(period, label="solution value period")
-    _require_nonempty_exact_str(regime, label="solution value regime")
+    _require_nonnegative_exact_int(value=period, label="solution value period")
+    _require_nonempty_exact_str(value=regime, label="solution value regime")
     return period, regime
 
 
@@ -664,10 +647,14 @@ def _keep_payload[Payload](payload: Payload) -> Payload:
     return payload
 
 
-# keyword-only-exempt: primary-argument=value
-def _snapshot_nonempty_exact_str(value: str, *, label: str) -> str:
-    _require_nonempty_exact_str(value, label=label)
-    return value
+def _nonempty_exact_str_snapshot(*, label: str) -> Callable[[str], str]:
+    """Return a snapshot of a nonempty exact `str` whose refusal names `label`."""
+
+    def snapshot(value: str) -> str:
+        _require_nonempty_exact_str(value=value, label=label)
+        return value
+
+    return snapshot
 
 
 def _snapshot_runtime_type[Runtime](value: type[Runtime]) -> type[Runtime]:
@@ -679,10 +666,12 @@ def _snapshot_runtime_type[Runtime](value: type[Runtime]) -> type[Runtime]:
 def _snapshot_solver_identity(identity: SolverIdentity) -> SolverIdentity:
     if type(identity) is not SolverIdentity:
         raise TypeError("Solver identities must be exact SolverIdentity objects.")
-    _require_nonempty_exact_str(identity.plugin_id, label="solver plugin_id")
-    _require_nonempty_exact_str(identity.plugin_version, label="solver plugin_version")
+    _require_nonempty_exact_str(value=identity.plugin_id, label="solver plugin_id")
+    _require_nonempty_exact_str(
+        value=identity.plugin_version, label="solver plugin_version"
+    )
     _require_positive_exact_int(
-        identity.solver_api_version,
+        value=identity.solver_api_version,
         label="solver API version",
     )
     return SolverIdentity(
@@ -697,8 +686,10 @@ def _snapshot_replay_route_identity(
 ) -> ReplayRouteIdentity:
     if type(identity) is not ReplayRouteIdentity:
         raise TypeError("Replay identities must be exact ReplayRouteIdentity objects.")
-    _require_nonempty_exact_str(identity.route_id, label="replay route_id")
-    _require_positive_exact_int(identity.route_version, label="replay route_version")
+    _require_nonempty_exact_str(value=identity.route_id, label="replay route_id")
+    _require_positive_exact_int(
+        value=identity.route_version, label="replay route_version"
+    )
     return ReplayRouteIdentity(
         route_id=identity.route_id,
         route_version=identity.route_version,
@@ -718,8 +709,8 @@ def _snapshot_optional_replay_route_identity(
 def _snapshot_category_domain(domain: CategoryDomain) -> CategoryDomain:
     if type(domain) is not CategoryDomain:
         raise TypeError("Categorical domains must be exact CategoryDomain objects.")
-    _require_exact_names(domain.labels, label="category labels")
-    _require_exact_tuple(domain.codes, label="category codes")
+    _require_exact_names(value=domain.labels, label="category labels")
+    _require_exact_tuple(value=domain.codes, label="category codes")
     if any(type(code) is not int for code in domain.codes):
         raise TypeError("Category codes must be exact ints.")
     if type(domain.ordered) is not bool:
@@ -807,7 +798,7 @@ def _snapshot_leaf_authority(leaf: LeafAuthority) -> LeafAuthority:
 
 
 def _snapshot_tree_path(path: TreePath) -> TreePath:
-    _require_exact_tuple(path, label="tree path")
+    _require_exact_tuple(value=path, label="tree path")
     if any(type(component) is not str or not component for component in path):
         raise TypeError("Tree paths must contain nonempty exact strs.")
     return tuple(path)
@@ -819,8 +810,8 @@ def _validate_solution_metadata_fields(
     """Reject noncanonical metadata before any value is compared or hashed."""
     if type(metadata.retention) is not ResultRetention:
         raise TypeError("Solution metadata retention must be exact ResultRetention.")
-    _require_positive_exact_int(metadata.n_steps, label="solution n_periods")
-    _require_exact_names(metadata.regime_names, label="solution regime_names")
+    _require_positive_exact_int(value=metadata.n_steps, label="solution n_periods")
+    _require_exact_names(value=metadata.regime_names, label="solution regime_names")
     for field_name in (
         "model_instance_id",
         "params_fingerprint",
@@ -836,11 +827,11 @@ def _validate_solution_metadata_fields(
     if type(metadata.durable_identity) is not bool:
         raise TypeError("Solution metadata durable_identity must be an exact bool.")
     _require_positive_exact_int(
-        metadata.solver_api_version,
+        value=metadata.solver_api_version,
         label="solution solver_api_version",
     )
     _require_positive_exact_int(
-        metadata.solution_schema_version,
+        value=metadata.solution_schema_version,
         label="solution solution_schema_version",
     )
 
@@ -851,7 +842,7 @@ def _validate_solution_metadata_fields(
         ("replay_routes", metadata.replay_routes),
         ("artifact_descriptors", metadata.artifact_descriptors),
     ):
-        _require_exact_mapping(mapping, label=label)
+        _require_exact_mapping(value=mapping, label=label)
 
 
 def _validate_artifact_descriptor_fields(
@@ -867,27 +858,27 @@ def _validate_artifact_descriptor_fields(
             "Artifact descriptor persistence must be exact PersistencePolicy."
         )
     _require_nonempty_exact_str(
-        descriptor.payload_type_id,
+        value=descriptor.payload_type_id,
         label="artifact payload_type_id",
     )
     _require_positive_exact_int(
-        descriptor.payload_version,
+        value=descriptor.payload_version,
         label="artifact payload_version",
     )
     if type(descriptor.required) is not bool:
         raise TypeError("Artifact descriptor required must be an exact bool.")
 
-    _require_exact_tuple(descriptor.leaf_descriptors, label="leaf_descriptors")
+    _require_exact_tuple(value=descriptor.leaf_descriptors, label="leaf_descriptors")
     if any(type(leaf) is not LeafDescriptor for leaf in descriptor.leaf_descriptors):
         raise TypeError("Artifact descriptor leaves must be exact LeafDescriptor.")
-    _require_exact_tuple(descriptor.named_axes, label="named_axes")
+    _require_exact_tuple(value=descriptor.named_axes, label="named_axes")
     if any(type(axis) is not AxisDescriptor for axis in descriptor.named_axes):
         raise TypeError("Artifact descriptor axes must be exact AxisDescriptor.")
-    _require_exact_names(descriptor.state_roles, label="state_roles")
-    _require_exact_names(descriptor.action_roles, label="action_roles")
+    _require_exact_names(value=descriptor.state_roles, label="state_roles")
+    _require_exact_names(value=descriptor.action_roles, label="action_roles")
 
     _require_exact_mapping(
-        descriptor.categorical_domains,
+        value=descriptor.categorical_domains,
         label="categorical_domains",
     )
 
@@ -917,20 +908,20 @@ def _validate_artifact_authority_fields(
         raise TypeError("Artifact consumer route must be an exact replay identity.")
 
     _require_exact_mapping(
-        authority.container_runtime_types,
+        value=authority.container_runtime_types,
         label="authority container_runtime_types",
     )
 
-    _require_exact_mapping(authority.leaves, label="authority leaves")
+    _require_exact_mapping(value=authority.leaves, label="authority leaves")
 
-    _require_exact_tuple(authority.axes, label="authority axes")
+    _require_exact_tuple(value=authority.axes, label="authority axes")
     if any(type(axis) is not AxisAuthority for axis in authority.axes):
         raise TypeError("Artifact authority axes must be exact AxisAuthority.")
-    _require_exact_names(authority.state_roles, label="authority state_roles")
-    _require_exact_names(authority.action_roles, label="authority action_roles")
+    _require_exact_names(value=authority.state_roles, label="authority state_roles")
+    _require_exact_names(value=authority.action_roles, label="authority action_roles")
 
     _require_exact_mapping(
-        authority.categorical_domains,
+        value=authority.categorical_domains,
         label="authority categorical_domains",
     )
 
@@ -943,11 +934,11 @@ def _validate_axis_fields(
     coordinates: tuple[JSONScalar, ...],
     label: str,
 ) -> None:
-    _require_nonempty_exact_str(name, label=f"{label} name")
-    _require_nonnegative_exact_int(length, label=f"{label} length")
+    _require_nonempty_exact_str(value=name, label=f"{label} name")
+    _require_nonnegative_exact_int(value=length, label=f"{label} length")
     if type(role) is not AxisRole:
         raise TypeError(f"{label} role must be exact AxisRole.")
-    _require_exact_json_scalars(coordinates, label=f"{label} coordinates")
+    _require_exact_json_scalars(value=coordinates, label=f"{label} coordinates")
 
 
 def _validate_leaf_fields(
@@ -959,17 +950,16 @@ def _validate_leaf_fields(
     label: str,
 ) -> None:
     _snapshot_tree_path(path)
-    _require_exact_shape(shape, label=f"{label} shape")
-    _require_nonempty_exact_str(dtype, label=f"{label} dtype")
-    _require_exact_names(axis_names, label=f"{label} axis_names")
+    _require_exact_shape(value=shape, label=f"{label} shape")
+    _require_nonempty_exact_str(value=dtype, label=f"{label} dtype")
+    _require_exact_names(value=axis_names, label=f"{label} axis_names")
     if len(axis_names) != len(shape):
         raise ValueError(f"{label} axis_names must name every dimension.")
 
 
-# keyword-only-exempt: primary-argument=value
 def _require_exact_mapping[Key, Value](
-    value: _InputItems[Key, Value],
     *,
+    value: _InputItems[Key, Value],
     label: str,
 ) -> None:
 
@@ -977,60 +967,52 @@ def _require_exact_mapping[Key, Value](
         raise TypeError(f"{label} must be an immutable exact mapping.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_exact_tuple[Item](value: tuple[Item, ...], *, label: str) -> None:
+def _require_exact_tuple[Item](*, value: tuple[Item, ...], label: str) -> None:
     if type(value) is not tuple:
         raise TypeError(f"{label} must be an exact tuple.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_exact_str(value: str, *, label: str) -> None:
+def _require_exact_str(*, value: str, label: str) -> None:
     if type(value) is not str:
         raise TypeError(f"{label} must be an exact str.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_nonempty_exact_str(value: str, *, label: str) -> None:
-    _require_exact_str(value, label=label)
+def _require_nonempty_exact_str(*, value: str, label: str) -> None:
+    _require_exact_str(value=value, label=label)
     if not value:
         raise ValueError(f"{label} must not be empty.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_nonnegative_exact_int(value: int, *, label: str) -> None:
+def _require_nonnegative_exact_int(*, value: int, label: str) -> None:
     if type(value) is not int:
         raise TypeError(f"{label} must be an exact int.")
     if value < 0:
         raise ValueError(f"{label} must be nonnegative.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_positive_exact_int(value: int, *, label: str) -> None:
+def _require_positive_exact_int(*, value: int, label: str) -> None:
     if type(value) is not int:
         raise TypeError(f"{label} must be an exact int.")
     if value < 1:
         raise ValueError(f"{label} must be positive.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_exact_shape(value: tuple[int, ...], *, label: str) -> None:
-    _require_exact_tuple(value, label=label)
+def _require_exact_shape(*, value: tuple[int, ...], label: str) -> None:
+    _require_exact_tuple(value=value, label=label)
     if any(type(size) is not int for size in value):
         raise TypeError(f"{label} must contain exact ints.")
     if any(size < 0 for size in value):
         raise ValueError(f"{label} must contain nonnegative sizes.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_exact_names(value: tuple[str, ...], *, label: str) -> None:
-    _require_exact_tuple(value, label=label)
+def _require_exact_names(*, value: tuple[str, ...], label: str) -> None:
+    _require_exact_tuple(value=value, label=label)
     if any(type(name) is not str or not name for name in value):
         raise TypeError(f"{label} must contain nonempty exact strs.")
 
 
-# keyword-only-exempt: primary-argument=value
-def _require_exact_json_scalars(value: tuple[JSONScalar, ...], *, label: str) -> None:
-    _require_exact_tuple(value, label=label)
+def _require_exact_json_scalars(*, value: tuple[JSONScalar, ...], label: str) -> None:
+    _require_exact_tuple(value=value, label=label)
     allowed = (bool, int, float, str)
     if any(not any(type(item) is cls for cls in allowed) for item in value):
         raise TypeError(f"{label} must contain exact JSON scalars.")

@@ -171,7 +171,7 @@ def _authority(model: Model) -> SolutionAuthority:
     assert model.ages is not None
     return build_solution_authority(
         regimes=model._regimes,
-        flat_params=model._process_params({"floor_scale": 0.0}),
+        flat_params=model._process_params(params={"floor_scale": 0.0}),
         ages=model.ages,
         materializer=None,
     )[0]
@@ -356,7 +356,8 @@ def test_query_numeric_archive_roundtrip_uses_fresh_model_template(
         fresh._regimes["done"].solution.continuation_spec,
     ).template
     actual = cast(
-        "EGMCarry", restored.retained_continuations.materialize(ref, template=template)
+        "EGMCarry",
+        restored.retained_continuations.materialize(ref=ref, template=template),
     )
     expected = cast("EGMCarry", result.retained_continuations[ref])
     assert type(actual.query_data) is type(expected.query_data)
@@ -679,7 +680,7 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
     assert model.ages is not None
     authority = build_solution_authority(
         regimes=model._regimes,
-        flat_params=model._process_params({}),
+        flat_params=model._process_params(params={}),
         ages=model.ages,
         materializer=None,
     )[0]

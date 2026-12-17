@@ -64,7 +64,7 @@ def check_solver_params[M: DatedGenerationMaterializer | None](
             name: frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=name),
+                    **regime_kernel_params(flat_params=flat_params, regime_name=name),
                 }
             )
             for name, regime in regimes.items()
@@ -118,7 +118,9 @@ def check_pareto_weights(
         regime_params = frozendict(
             {
                 **regime.solution.resolved_fixed_params,
-                **regime_kernel_params(flat_params, regime_name=regime_name),
+                **regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
             }
         )
         _check_one_regimes_weights(

@@ -769,7 +769,9 @@ def prepare_regime_builder(
         laws=laws,
         nested_transitions_by_regime=solve_nested_transitions,
     )
-    _validate_categoricals(representative_user_regimes, reachability=reachability)
+    _validate_categoricals(
+        user_regimes=representative_user_regimes, reachability=reachability
+    )
 
     regime_to_variables = frozendict(
         {
@@ -1044,7 +1046,7 @@ def prepare_regime_builder(
                 excluded=_undemanded_composition_action_helpers(
                     user_regime=user_regime,
                     template_functions=_collect_all_functions_for_template(
-                        user_regime, law=laws[name]
+                        user_regime=user_regime, law=laws[name]
                     ),
                     composition_action_function_paths=None
                     if prepared_structure.composition_action_function_demand is None
@@ -5550,7 +5552,7 @@ class _TerminalCarryPeriodKernel:
         regime's fixed params here — matching the base adapter's core binding.
         """
         regime_fixed = regime_kernel_params(
-            fixed_flat_params, regime_name=self.regime_name
+            flat_params=fixed_flat_params, regime_name=self.regime_name
         )
         base = self.base.with_fixed_params(fixed_flat_params=fixed_flat_params)
         carry_producer = self.carry_producer
@@ -5609,7 +5611,9 @@ class _TerminalCarryPeriodKernel:
         carry = self.carry_producer(
             V_arr=value[..., self.member_index],
             **state_action_space.states,
-            **regime_kernel_params(flat_params, regime_name=self.regime_name),
+            **regime_kernel_params(
+                flat_params=flat_params, regime_name=self.regime_name
+            ),
             period=jnp.int32(period),
             age=ages.values[period],
         )
@@ -6464,7 +6468,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # argmax per agent. A ride-along NB-EGM regime reads its state-grid policy
     # under the same conditions.
     phase_invariant = (
-        not regime_declares_phased(user_regime, law=law)
+        not regime_declares_phased(user_regime=user_regime, law=law)
         and not spec.carried_only_state_names
     )
     own_v_info = regime_to_v_interpolation_info[regime_name]
@@ -6935,8 +6939,7 @@ def _fail_if_solver_cannot_consume_transition_local_lotteries(
     )
 
 
-# keyword-only-exempt: primary-argument=user_regime
-def regime_declares_phased(user_regime: UserRegime, *, law: RegimeLaw) -> bool:
+def regime_declares_phased(*, user_regime: UserRegime, law: RegimeLaw) -> bool:
     """Whether the regime has genuine solve/simulate declaration variation.
 
     ``Phased(solve=value, simulate=value)`` is invariant because both sides are
@@ -9467,10 +9470,9 @@ def _get_explicit_entry_weights_for_process(
     return explicit_entry_weights
 
 
-# keyword-only-exempt: primary-argument=user_regimes
 def _validate_categoricals(
-    user_regimes: frozendict[RegimeName, UserRegime],
     *,
+    user_regimes: frozendict[RegimeName, UserRegime],
     reachability: ModelReachability,
 ) -> None:
     """Validate that simple transitions don't span mismatched discrete grids.

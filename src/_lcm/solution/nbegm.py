@@ -4237,7 +4237,7 @@ class _ProbeArguments:
         return replace(
             self,
             param_values=regime_kernel_params(
-                flat_params, regime_name=self.regime_name
+                flat_params=flat_params, regime_name=self.regime_name
             ),
         )
 

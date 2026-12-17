@@ -185,7 +185,7 @@ class SimulationEntryAllocations:
             for request in phase_process_grid_requests(
                 phase=regimes[regime_name].solution,
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=regime_name
+                    flat_params=flat_params, regime_name=regime_name
                 ),
                 process_grid_resolver=owner.process_grid_resolver,
             ):

@@ -56,8 +56,7 @@ type _PhaseRegimeTransition = (
 type _PhaseJointTransitions = frozendict[RegimeName, frozendict[str, JointTransition]]
 
 
-# keyword-only-exempt: primary-argument=user_regime
-def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedRegimeSpec:
+def normalize_regime_phases(*, user_regime: Regime, law: RegimeLaw) -> PhasedRegimeSpec:
     """Expand a user regime's slots into per-phase specifications.
 
     Every phase-variant slot is split via one rule — `Phased` assigns each
@@ -287,7 +286,9 @@ def normalize_all_regime_phases(
     """
     return frozendict(
         {
-            regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
+            regime_name: normalize_regime_phases(
+                user_regime=user_regime, law=laws[regime_name]
+            )
             for regime_name, user_regime in user_regimes.items()
         }
     )

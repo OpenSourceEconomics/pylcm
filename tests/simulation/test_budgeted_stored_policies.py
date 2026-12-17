@@ -154,12 +154,12 @@ def test_each_chunk_turn_runs_on_the_memory_its_driver_handed_it(
     budget_snapshot = SimulationMemory.budget_snapshot
     with_period = simulation._with_period
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def park(self: SimulationMemory, *, tree: ArrayTree) -> SimulationMemory:
         parked.append(tree)
         return with_parked(self, tree=tree)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def snapshot(
         self: SimulationMemory, *, additional: PytreeValue = ()
     ) -> DeviceBufferFootprint:

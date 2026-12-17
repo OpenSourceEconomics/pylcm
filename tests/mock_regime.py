@@ -88,11 +88,10 @@ class MockRegime(UserRegime):
         # `Regime.__post_init__` stores the decomposed view; mirror that here.
         object.__setattr__(self, _DECOMPOSED_FUNCTIONS, self._decompose_functions())
 
-    # keyword-only-exempt: primary-argument=phase
     def get_all_functions(
         self,
-        phase: Literal["solve", "simulate"] = "solve",
         *,
+        phase: Literal["solve", "simulate"] = "solve",
         law: RegimeLaw | None = None,
     ) -> frozendict[str, UserFunction]:
         """Delegate to the real method, tolerating the mock's loose fields.
@@ -112,4 +111,4 @@ class MockRegime(UserRegime):
             functions=self.functions,
         )
         callable_law = law if law is not None and callable(law.transition) else None
-        return UserRegime.get_all_functions(normalized, phase, law=callable_law)
+        return UserRegime.get_all_functions(normalized, phase=phase, law=callable_law)

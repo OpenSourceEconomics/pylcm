@@ -139,7 +139,7 @@ def _construct(packet_root: Path) -> dict[str, Any]:
     params = _model_params(
         params=params, inputs=inputs, model=model, solver="brute_force"
     )
-    flat_params = model._process_params(params)
+    flat_params = model._process_params(params=params)
     topology = _get_regime_V_shapes_and_shardings(
         regimes=model._regimes, flat_params=flat_params
     )

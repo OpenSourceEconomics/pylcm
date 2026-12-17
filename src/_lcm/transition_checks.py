@@ -809,7 +809,7 @@ def validate_off_grid_transitions(
                         continue
                     base = regimes[target].solution.state_action_space(
                         regime_params=regime_kernel_params(
-                            flat_params, regime_name=target
+                            flat_params=flat_params, regime_name=target
                         ),
                         process_grid_resolver=process_grid_resolver,
                     )
@@ -926,7 +926,7 @@ def _off_grid_target_counts(
         The counts, with the memory holding the summary's space.
 
     """
-    params = regime_kernel_params(flat_params, regime_name=regime.name)
+    params = regime_kernel_params(flat_params=flat_params, regime_name=regime.name)
     base, memory = _base_state_action_space(
         regime=regime,
         params=params,
@@ -1755,7 +1755,7 @@ def validate_regime_transition_probs_all_periods(
                     memory = _validate_regime_transition_single(
                         regimes=regimes,
                         regime_params=regime_kernel_params(
-                            flat_params, regime_name=regime_name
+                            flat_params=flat_params, regime_name=regime_name
                         ),
                         active_regimes_next_period=reachability.targets(
                             step=step, source=regime_name
@@ -2410,7 +2410,9 @@ def validate_state_transitions_all_periods(  # noqa: C901
 
             state_action_space, memory = _base_state_action_space(
                 regime=regime,
-                params=regime_kernel_params(flat_params, regime_name=regime_name),
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
                 summary=summary,
                 process_grid_resolver=process_grid_resolver,
                 memory=memory,
@@ -2424,7 +2426,9 @@ def validate_state_transitions_all_periods(  # noqa: C901
             function_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             )
             transitions = regime.stochastic_state_transitions
@@ -2444,7 +2448,7 @@ def validate_state_transitions_all_periods(  # noqa: C901
                             regime_params=_params_callable_for_state_transition(
                                 regime=regime,
                                 flat_params_for_regime=regime_kernel_params(
-                                    flat_params, regime_name=regime_name
+                                    flat_params=flat_params, regime_name=regime_name
                                 ),
                                 transition=transition,
                             ),
@@ -2518,7 +2522,9 @@ def validate_discrete_state_laws_all_periods(
             regime = regimes[regime_name]
             if regime.terminal or step not in regime.active_periods:
                 continue
-            regime_params = regime_kernel_params(flat_params, regime_name=regime_name)
+            regime_params = regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            )
             base, memory = _base_state_action_space(
                 regime=regime,
                 params=regime_params,
@@ -3395,12 +3401,16 @@ def validate_joint_transitions_all_periods(
             joint_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             )
             state_action_space, memory = _base_state_action_space(
                 regime=regime,
-                params=regime_kernel_params(flat_params, regime_name=regime_name),
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
                 summary=summary,
                 process_grid_resolver=process_grid_resolver,
                 memory=memory,

@@ -66,7 +66,7 @@ def test_kernel_parameters_after_outer_node_binding_join_both_namespaces(
 ) -> None:
     """The inner kernel reads own parameters, the outer node and edge parameters."""
     bound = _bind_outer_node(flat_params=_flat_params(edge_branch=edge_branch))
-    assert set(regime_kernel_params(bound, regime_name="alive")) == {
+    assert set(regime_kernel_params(flat_params=bound, regime_name="alive")) == {
         "utility__rho",
         "new_illiquid",
         *edge_branch,

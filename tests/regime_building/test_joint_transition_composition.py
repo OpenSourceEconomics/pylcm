@@ -358,10 +358,10 @@ def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
         },
     )
     law = bind_regime_law(
-        frozendict({"target": StochasticTransition(func=_certain_target)})
+        transition=frozendict({"target": StochasticTransition(func=_certain_target)})
     )
 
-    assert regime_declares_phased(regime, law=law)
+    assert regime_declares_phased(user_regime=regime, law=law)
 
 
 def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
@@ -372,10 +372,10 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
         joint_transitions={"target": {"match": Phased(solve=kernel, simulate=kernel)}},
     )
     law = bind_regime_law(
-        frozendict({"target": StochasticTransition(func=_certain_target)})
+        transition=frozendict({"target": StochasticTransition(func=_certain_target)})
     )
 
-    assert not regime_declares_phased(regime, law=law)
+    assert not regime_declares_phased(user_regime=regime, law=law)
 
 
 def _support_reading_wealth(wealth: FloatND) -> FloatND:

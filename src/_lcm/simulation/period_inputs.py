@@ -267,11 +267,11 @@ def acquire_decision_inputs(
         array, owner, memory = read_value(
             reads=owner, memory=memory, unit=name, read=read, value=stored
         )
-        entries = dict(mapping_of(channels[channel], leaf=jax.Array))
+        entries = dict(mapping_of(value=channels[channel], leaf=jax.Array))
         entries[cast("str", read.source.path[0])] = array
         channels[channel] = frozendict(entries)
     return (
-        mapping_of(channels.pop("next_regime_to_V_arr"), leaf=jax.Array),
+        mapping_of(value=channels.pop("next_regime_to_V_arr"), leaf=jax.Array),
         frozendict(channels),
         owner,
         memory,

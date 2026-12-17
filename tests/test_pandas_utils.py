@@ -57,7 +57,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 
 @categorical(ordered=False)
@@ -601,7 +601,7 @@ def test_convert_series_regime_transition_under_a_schedule() -> None:
         declared_vocabulary=model._declared_edge_vocabulary,
     )
     np.testing.assert_allclose(
-        cast("FloatND", edge_params(result, source="alive")["probs_array"]),
+        cast("FloatND", edge_params(flat_params=result, source="alive")["probs_array"]),
         arr,
         atol=1e-7,
     )
@@ -961,7 +961,7 @@ def test_convert_series_function_level_series() -> None:
     )
     arr = cast(
         "Array",
-        regime_kernel_params(result, regime_name="working_life")[
+        regime_kernel_params(flat_params=result, regime_name="working_life")[
             "next_partner__probs_array"
         ],
     )
@@ -1015,7 +1015,7 @@ def test_convert_series_regime_level_series() -> None:
     )
     arr = cast(
         "Array",
-        regime_kernel_params(result, regime_name="working_life")[
+        regime_kernel_params(flat_params=result, regime_name="working_life")[
             "next_partner__probs_array"
         ],
     )

@@ -1508,7 +1508,7 @@ def test_nbegm_temporal_budget_probe_checks_source_period_zero() -> None:
     with pytest.raises(lcm.exceptions.RegimeInitializationError, match="affine"):
         check_solver_params(
             regimes=model._regimes,
-            flat_params=model._process_params(params),
+            flat_params=model._process_params(params=params),
             materializer=None,
         )
 
@@ -1524,7 +1524,7 @@ def test_nbegm_temporal_budget_probe_ignores_inactive_periods() -> None:
     params["curvature"] = lcm.TimeVarying(values=jnp.array([0.0, 0.1]), periods=(0, 1))
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
         materializer=None,
     )
 
@@ -1607,7 +1607,7 @@ def test_nbegm_temporal_probe_respects_specialized_period_groups(
     params["curvature"] = 0.1
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
         materializer=None,
     )
 

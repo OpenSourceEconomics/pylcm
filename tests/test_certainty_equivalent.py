@@ -249,7 +249,7 @@ def _check_probes(model: Model) -> None:
     params = cast("UserParams", _fill(model.get_params_template()))
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
         materializer=None,
     )
 

@@ -377,7 +377,7 @@ def test_the_input_templates_are_declared_before_the_first_dispatch(
     snapshots: list[frozenset[tuple[int, int]]] = []
     with_not_produced = BufferRegistry.with_not_produced
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def snapshotting(self: BufferRegistry, *, tree: FootprintTree) -> BufferRegistry:
         declared = with_not_produced(self, tree=tree)
         snapshots.append(declared_shards(registry=declared))

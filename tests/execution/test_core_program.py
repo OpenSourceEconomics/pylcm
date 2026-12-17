@@ -500,7 +500,7 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
         constraints={"feasible": feasible},
     )
     flat_params = model._process_params(
-        {
+        params={
             "alive": {
                 "utility": {"crra": 2.0},
                 "koopmans_aggregator": {"discount_factor": 0.95},
@@ -519,7 +519,9 @@ def test_ordinary_singleton_grid_search_declares_action_core_program() -> None:
     kernel = regime.solution.period_kernels[0]
     context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name="alive")
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name="alive"
+            )
         ),
         next_regime_to_V_arr=next_V,
         next_regime_to_continuation=next_continuation,
@@ -580,7 +582,7 @@ def test_ev1_grid_search_plans_cells_with_canonical_action_reduction() -> None:
     """EV1 state tiling preserves the canonical dense action reduction."""
     model = taste_shocks_toy.get_model()
     flat_params = model._process_params(
-        taste_shocks_toy.get_params(scale=0.2, discount_factor=0.95)
+        params=taste_shocks_toy.get_params(scale=0.2, discount_factor=0.95)
     )
     next_V, next_continuation, _next_edges = _build_continuation_templates(
         regimes=model._regimes,
@@ -591,7 +593,9 @@ def test_ev1_grid_search_plans_cells_with_canonical_action_reduction() -> None:
     kernel = regime.solution.period_kernels[0]
     context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name="alive")
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name="alive"
+            )
         ),
         next_regime_to_V_arr=next_V,
         next_regime_to_continuation=next_continuation,

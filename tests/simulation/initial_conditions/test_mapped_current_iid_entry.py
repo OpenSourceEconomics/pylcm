@@ -214,7 +214,7 @@ def test_checked_mapped_entry_uses_model_admission_and_preserves_budget_refusal(
     admitted = []
     original = ProfiledSimulationOperations.admit_producer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe(
         self: ProfiledSimulationOperations,
         *,
@@ -321,16 +321,18 @@ def test_mapped_query_params_merge_fixed_and_runtime_edge_leaves() -> None:
     np.testing.assert_array_equal(own["utility__fixed"], 2.0)
     np.testing.assert_array_equal(own["utility__runtime"], 7.0)
     np.testing.assert_array_equal(own["utility__shared"], 8.0)
-    source = edge_params(merged, source="source")
+    source = edge_params(flat_params=merged, source="source")
     np.testing.assert_equal(
         set(source), {"target__fixed", "target__runtime", "target__shared"}
     )
     np.testing.assert_array_equal(source["target__fixed"], 4.0)
     np.testing.assert_array_equal(source["target__runtime"], 9.0)
     np.testing.assert_array_equal(source["target__shared"], 10.0)
-    np.testing.assert_array_equal(edge_params(merged, source="fixed_only")["rate"], 6.0)
     np.testing.assert_array_equal(
-        edge_params(merged, source="runtime_only")["rate"], 11.0
+        edge_params(flat_params=merged, source="fixed_only")["rate"], 6.0
+    )
+    np.testing.assert_array_equal(
+        edge_params(flat_params=merged, source="runtime_only")["rate"], 11.0
     )
 
 

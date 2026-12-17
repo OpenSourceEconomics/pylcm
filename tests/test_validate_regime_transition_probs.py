@@ -480,7 +480,7 @@ def test_coarse_state_transition_is_checked_with_empty_period_targets() -> None:
         initial_nodes={21: "solo"},
         edges={"solo": {"term": 21}},
     )
-    flat_params = model._process_params({"discount_factor": 1.0})
+    flat_params = model._process_params(params={"discount_factor": 1.0})
     logger = get_logger(log_level="debug")
 
     assert model.ages is not None

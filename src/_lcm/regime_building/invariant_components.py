@@ -152,7 +152,7 @@ def analyze_invariant_components(
     """
     specs = frozendict(
         {
-            name: normalize_regime_phases(regime, law=laws[name])
+            name: normalize_regime_phases(user_regime=regime, law=laws[name])
             for name, regime in user_regimes.items()
         }
     )

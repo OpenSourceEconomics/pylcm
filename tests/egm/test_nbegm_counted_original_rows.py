@@ -172,7 +172,7 @@ def _canonical_query(
     assert query.model.authority.state_names == query.model.authority.action_names == ()
     assert query.model.intervals.source_identity == ()
     assert query.model.authority.row_capacity == 3
-    flat = model._process_params({"discount_factor": 1.0}, runtime_checks=False)
+    flat = model._process_params(params={"discount_factor": 1.0}, runtime_checks=False)
     # The target's own processed namespace and clock are the exact scalar-child
     # pool projection used by _EGMArgumentBuilder, without a fabricated carry.
     projected = union_free_params(

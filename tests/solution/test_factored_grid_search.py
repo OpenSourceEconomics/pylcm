@@ -907,7 +907,7 @@ def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
     called = program.LazyGroupProgram.__call__
     lowered_nested: list[bool] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def nested(
         self: program.LazyGroupProgram,
         *,
@@ -1881,7 +1881,7 @@ def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
     """
     admit = admission._Admission.admit
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def refuse_factored(
         self: admission._Admission,
         *,
@@ -1910,7 +1910,7 @@ def test_a_composition_group_is_lowered_once_without_jit(
     compile_group_program = program.LazyGroupProgram.compile
     lowered: list[tuple[int, ...]] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def counted(
         self: program.LazyGroupProgram, *, flat_params: program.FlatParamsShapes
     ) -> program._CompiledGroup:

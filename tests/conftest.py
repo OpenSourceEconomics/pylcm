@@ -789,7 +789,7 @@ def bind_laws(
         {
             name: (
                 bind_regime_law(
-                    _frozen_law(law.law),
+                    transition=_frozen_law(law.law),
                     gated_edges=frozendict(
                         {
                             target: gated_edge_from_gate(gate)
@@ -798,7 +798,7 @@ def bind_laws(
                     ),
                 )
                 if isinstance(law, Transition)
-                else bind_regime_law(_frozen_law(law))
+                else bind_regime_law(transition=_frozen_law(law))
             )
             for name, law in declared.items()
         }
@@ -842,7 +842,7 @@ def build_prepared_structure(
     bound = frozendict(
         {
             name: bind_regime_law(
-                transition,
+                transition=transition,
                 gated_edges=laws[name].gated_edges,
             )
             for name, transition in lowered.items()

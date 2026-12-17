@@ -541,7 +541,7 @@ def _query_tables_built_in_place(
     original = _TargetContinuation.with_contracted_draws
     original_information = InformationQueryCell.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def in_place(
         self: _TargetContinuation,
         *,
@@ -554,7 +554,7 @@ def _query_tables_built_in_place(
             self, values=values, states_actions_params=states_actions_params
         )
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def informed(
         self: InformationQueryCell,
         *,

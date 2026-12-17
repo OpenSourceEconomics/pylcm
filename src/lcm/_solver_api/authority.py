@@ -461,10 +461,9 @@ class _ArrayCopier(CanonicalArrayWriter, Protocol):
         ...
 
 
-# keyword-only-exempt: primary-argument=authority
 def _artifact_authority_template_snapshot[C: _ArrayCopier | None](
-    authority: ArtifactAuthority,
     *,
+    authority: ArtifactAuthority,
     array_copier: C,
 ) -> tuple[_CanonicalArtifactTemplate | None, C]:
     """Return a detached declaration from one identity-bound private snapshot.
@@ -2230,7 +2229,7 @@ def _artifact_authority_pickle_state(
     if type(authority) is not ArtifactAuthority:
         raise TypeError("Only an exact ArtifactAuthority can be transported.")
     template_snapshot, _ = _artifact_authority_template_snapshot(
-        authority, array_copier=None
+        authority=authority, array_copier=None
     )
     canonical, _ = _artifact_authority_from_template_snapshot(
         descriptor=authority.descriptor,
@@ -2251,7 +2250,7 @@ def _artifact_authority_pickle_state(
         descriptor=canonical.descriptor,
         payload_runtime_type=canonical.payload_runtime_type,
         template_snapshot=_artifact_authority_template_snapshot(
-            canonical, array_copier=None
+            authority=canonical, array_copier=None
         )[0],
         container_runtime_types=_sealed_mapping(canonical.container_runtime_types),
         leaves=_sealed_mapping(canonical.leaves),
@@ -2314,7 +2313,7 @@ def _canonicalize_artifact_payload_snapshot[C: _ArrayCopier | None](  # noqa: C9
             f"{expected_type.__name__!r}"
         )
     template_snapshot, array_copier = _artifact_authority_template_snapshot(
-        authority, array_copier=array_copier
+        authority=authority, array_copier=array_copier
     )
     if template_snapshot is None:
         raise TypeError("model authority supplies no canonical PyTree template")

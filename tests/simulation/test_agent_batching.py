@@ -239,7 +239,7 @@ def test_deferred_targets_preserve_real_rows_and_dtypes(
             ),
             targets=targets,
             regime=model._regimes["alive"],
-            regime_params=regime_kernel_params(params, regime_name="alive"),
+            regime_params=regime_kernel_params(flat_params=params, regime_name="alive"),
             agent_batch_size=capacity,
         )
     assert isinstance(result, frozendict)
@@ -272,7 +272,9 @@ def test_deferred_targets_reuse_capacity_and_release_caller_storage(
     model = _deferred_target_model()
     params = [
         regime_kernel_params(
-            model._canonicalize_params(params={"offset": offset}, array_writer=None)[0],
+            flat_params=model._canonicalize_params(
+                params={"offset": offset}, array_writer=None
+            )[0],
             regime_name="alive",
         )
         for offset in (0.25, 0.5, 0.75, 0.125)

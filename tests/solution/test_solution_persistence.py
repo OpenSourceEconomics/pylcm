@@ -727,13 +727,13 @@ def test_lazy_custom_pytree_restore_is_fresh_and_callback_free(
 
     try:
         declaration = snapshot_artifact_template_declaration(
-            authority, array_copier=None
+            authority=authority, array_copier=None
         )[0]
         assert declaration is not None
         first = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref, template_snapshot=declaration, array_copier=None
+                ref=ref, template_snapshot=declaration, array_copier=None
             )[0],
         )
         first_leaf = cast("jax.Array", first.value)
@@ -746,7 +746,7 @@ def test_lazy_custom_pytree_restore_is_fresh_and_callback_free(
         materialized = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref, template_snapshot=declaration, array_copier=None
+                ref=ref, template_snapshot=declaration, array_copier=None
             )[0],
         )
         canonical = solver_api_module._canonicalize_artifact_payload(
@@ -786,7 +786,7 @@ def test_authority_plan_overrides_a_previously_cached_raw_plan(tmp_path: Path) -
 
     try:
         raw = restored.replay_artifacts.materialize(
-            ref,
+            ref=ref,
             template=_RawPersistenceTree(
                 jnp.zeros((2,), dtype=jnp.float32),
                 marker="caller-template",
@@ -798,11 +798,11 @@ def test_authority_plan_overrides_a_previously_cached_raw_plan(tmp_path: Path) -
         raw_leaf.delete()
 
         declaration = snapshot_artifact_template_declaration(
-            authority, array_copier=None
+            authority=authority, array_copier=None
         )[0]
         assert declaration is not None
         authoritative = restored.replay_artifacts._materialize_from_template_snapshot(
-            ref, template_snapshot=declaration, array_copier=None
+            ref=ref, template_snapshot=declaration, array_copier=None
         )[0]
 
         assert isinstance(authoritative, _StatefulPersistenceTree)
@@ -904,11 +904,11 @@ def test_safe_zero_leaf_nodes_survive_lazy_persistence_roundtrip(
         )
     )
     declaration = snapshot_artifact_template_declaration(
-        tuple_authority, array_copier=None
+        authority=tuple_authority, array_copier=None
     )[0]
     assert declaration is not None
     materialized = restored.replay_artifacts._materialize_from_template_snapshot(
-        ref, template_snapshot=declaration, array_copier=None
+        ref=ref, template_snapshot=declaration, array_copier=None
     )[0]
 
     assert type(materialized) is tuple
@@ -931,7 +931,7 @@ def test_public_raw_materialize_rejects_mutable_zero_leaf_templates(
 
     with pytest.raises(TypeError, match=r"pytree-child:1.*(?:list|dict)"):
         restored.replay_artifacts.materialize(
-            ref,
+            ref=ref,
             template=(jnp.zeros((2,), dtype=jnp.float32), zero_node),
         )
 
@@ -958,7 +958,7 @@ def test_public_raw_materialize_rejects_shared_custom_zero_template(
             match=r"pytree-child:1.*_SharedZeroLeafTemplate",
         ):
             restored.replay_artifacts.materialize(
-                ref,
+                ref=ref,
                 template=(
                     jnp.zeros((2,), dtype=jnp.float32),
                     _SharedZeroLeafTemplate.singleton,
@@ -1607,13 +1607,13 @@ def test_save_detaches_eager_artifact_before_lazy_value_mutates_it(
             )
         )
         declaration = snapshot_artifact_template_declaration(
-            source._artifact_authority[ref], array_copier=None
+            authority=source._artifact_authority[ref], array_copier=None
         )[0]
         assert declaration is not None
         materialized = cast(
             "_StatefulPersistenceTree",
             restored.replay_artifacts._materialize_from_template_snapshot(
-                ref, template_snapshot=declaration, array_copier=None
+                ref=ref, template_snapshot=declaration, array_copier=None
             )[0],
         )
 
@@ -2116,12 +2116,12 @@ def test_leaf_authority_mapping_order_does_not_set_leaf_positions(
     restored = load_solution(
         path=save_solution(solution=result, path=tmp_path / "leaf-order.lcm")
     )
-    declaration = snapshot_artifact_template_declaration(authority, array_copier=None)[
-        0
-    ]
+    declaration = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
     assert declaration is not None
     materialized = restored.replay_artifacts._materialize_from_template_snapshot(
-        ref, template_snapshot=declaration, array_copier=None
+        ref=ref, template_snapshot=declaration, array_copier=None
     )[0]
 
     assert restored.metadata.artifact_descriptors[ref].leaf_descriptors == (

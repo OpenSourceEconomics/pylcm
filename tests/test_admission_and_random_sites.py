@@ -318,7 +318,7 @@ def test_a_changed_law_changes_the_structure_identity() -> None:
 
 
 def _durable_digest(*, model: Model, params: UserParams) -> str:
-    return model._model_fingerprint(flat_params=model._process_params(params))
+    return model._model_fingerprint(flat_params=model._process_params(params=params))
 
 
 def test_a_changed_grid_changes_the_durable_identity() -> None:

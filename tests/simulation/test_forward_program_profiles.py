@@ -153,7 +153,9 @@ def test_all_core_families_profile_actual_output_schemas_without_allocation(
     spaces = frozendict(
         {
             name: regime.solution.state_action_space(
-                regime_params=regime_kernel_params(result.flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=result.flat_params, regime_name=name
+                )
             )
             for name, regime in result._regimes.items()
         }
@@ -237,7 +239,7 @@ def test_independent_taste_profile_keeps_its_actual_key_dtype_under_rbg(
             {
                 name: regime.solution.state_action_space(
                     regime_params=regime_kernel_params(
-                        result.flat_params, regime_name=name
+                        flat_params=result.flat_params, regime_name=name
                     )
                 )
                 for name, regime in model._regimes.items()
@@ -298,7 +300,9 @@ def test_action_decoder_profile_follows_the_declared_action_order(
     spaces = frozendict(
         {
             name: regime.solution.state_action_space(
-                regime_params=regime_kernel_params(result.flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=result.flat_params, regime_name=name
+                )
             )
             for name, regime in result._regimes.items()
         }

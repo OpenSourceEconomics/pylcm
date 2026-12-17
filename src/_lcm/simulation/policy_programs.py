@@ -291,7 +291,7 @@ class _Rank:
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         payload = cast("ReplayPayload", arguments.pop("payload"))
-        bank = tuple_of(arguments.pop("bank"), leaf=jax.Array)
+        bank = tuple_of(value=arguments.pop("bank"), leaf=jax.Array)
         states = arguments.pop("canonical_states")
         ranked = _rank_nnbegm_candidate_bank(
             candidate_inner=bank[0][:, None],
@@ -307,7 +307,7 @@ class _Rank:
             canonical_states=jax.tree.map(lambda value: value[None], states),
             action_names=self.regime.simulation.action_names,
             next_regime_to_V_arr=mapping_of(
-                arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
+                value=arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
             ),
             # What remains after the pops are the declared reference channels.
             referenced_value_kwargs=frozendict(arguments),

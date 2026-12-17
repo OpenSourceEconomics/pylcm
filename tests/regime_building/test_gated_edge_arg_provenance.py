@@ -456,7 +456,7 @@ def _same_period_wbar(
     )
     supplied = {
         **{name: jnp.asarray(grid) for name, grid in target_nodes.states.items()},
-        **regime_kernel_params(flat_params, regime_name="src"),
+        **regime_kernel_params(flat_params=flat_params, regime_name="src"),
         "period": jnp.int32(1),
         "age": jnp.asarray(_AGES.period_to_age(1)),
     }

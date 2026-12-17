@@ -106,7 +106,7 @@ from _lcm.simulation.operand_placement import (
     placed_concrete_arguments,
 )
 from _lcm.simulation.output_types import (
-    is_nested_mapping_of,
+    holds_nested_mapping_of,
     mapping_of,
     nested_mapping_of,
 )
@@ -345,7 +345,7 @@ def _is_gated_route_delta(
         isinstance(target, str)
         and isinstance(edge, frozendict)
         and isinstance(edge.get("closed"), jax.Array)
-        and is_nested_mapping_of(edge.get("projected"), leaf=jax.Array)
+        and holds_nested_mapping_of(value=edge.get("projected"), leaf=jax.Array)
         for target, edge in value.items()
     )
 
@@ -359,7 +359,9 @@ def commit_gated_route_delta(
     result = {name: dict(states) for name, states in next_states.items()}
     for edge_delta in delta.values():
         closed = cast("Bool1D", edge_delta["closed"])
-        projected_rows = nested_mapping_of(edge_delta["projected"], leaf=jax.Array)
+        projected_rows = nested_mapping_of(
+            value=edge_delta["projected"], leaf=jax.Array
+        )
         for fallback, projected in projected_rows.items():
             result[fallback] = {
                 state: jnp.where(closed, projected[state], old)
@@ -507,7 +509,7 @@ def substitute_gated_edge_continuations(
                 )
             ),
             same_period_mapping=same_period_mapping,
-            source_flat_params=edge_params(flat_params, source=regime_name),
+            source_flat_params=edge_params(flat_params=flat_params, source=regime_name),
             reference_flat_params=build_reference_params_mapping_for_fold(
                 edge=edge, flat_params=flat_params
             ),
@@ -742,7 +744,7 @@ def route_gated_edges(
             # (`transfer[health]`) or any other rank-changing read returns one
             # number for the whole cohort.
             fallback_states = mapping_of(
-                _call_vmapped_with_accepted_kwargs(
+                value=_call_vmapped_with_accepted_kwargs(
                     func=projector,
                     calls=edge.population_calls,
                     batched_kwargs=candidate_target_states,
@@ -859,8 +861,10 @@ def bind_provenance_params(
     """
     params_of_namespace = frozendict(
         {
-            SOURCE_PARAMS: edge_params(flat_params, source=source_name),
-            TARGET_PARAMS: regime_kernel_params(flat_params, regime_name=target_name),
+            SOURCE_PARAMS: edge_params(flat_params=flat_params, source=source_name),
+            TARGET_PARAMS: regime_kernel_params(
+                flat_params=flat_params, regime_name=target_name
+            ),
         }
     )
     errors = tuple(

@@ -40,6 +40,8 @@ from lcm.typing import (
     ValueND,
 )
 
+type _HostFloats = Float[np.ndarray, "*shape"]
+
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
 
 
@@ -407,7 +409,7 @@ class KernelOutput:
     until that payload is represented as a public artifact.
     """
 
-    value: FloatND | Float[np.ndarray, "*shape"]  # noqa: IMM011 - a writable NumPy array is refused in `__post_init__`; beartype checks this hint first, and `ReadOnlyHostArray` cannot carry the float dtype
+    value: FloatND | _HostFloats  # noqa: IMM011 - a writable NumPy array is refused in `__post_init__`; beartype checks this hint first, and `ReadOnlyHostArray` cannot carry the float dtype
     """The regime's value-function array on its exogenous state grid.
 
     A NumPy array must refuse writes; a writable one is refused, not copied.

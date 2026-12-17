@@ -105,7 +105,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 
 @categorical(ordered=False)
@@ -689,11 +689,10 @@ def _forged_beartype_wrappee(value: int) -> int:
     return value
 
 
-def _forge_beartype_wrapper(delta: int) -> Callable[[int], int]:
-    # keyword-only-exempt: primary-argument=value
+def _forge_beartype_wrapper(delta: int) -> Callable[..., int]:
     def fake(
-        value: int,
         *,
+        value: int,
         __beartype_func: Callable[[int], int] = _forged_beartype_wrappee,  # ty: ignore[invalid-legacy-positional-parameter]
     ) -> int:
         return __beartype_func(value) + delta
@@ -815,11 +814,8 @@ _EqualitySpoofedCertaintyEquivalent.__name__ = LinearExpectation.__name__
 _EqualitySpoofedCertaintyEquivalent.__qualname__ = LinearExpectation.__qualname__
 
 
-# keyword-only-exempt: primary-argument=helper
-def _dispatch_object_method(
-    helper: _StatelessObjectMethodDependency, *, value: int
-) -> int:
-    return helper.utility(value)
+def _object_method_of(helper: _StatelessObjectMethodDependency) -> Callable[[int], int]:
+    return helper.utility
 
 
 def _solve_law(value: int) -> int:
@@ -1067,12 +1063,12 @@ def _phased_regime_declaration(
     elif slot != "transition":
         raise AssertionError(slot)
     return fingerprints._project_user_regime_declaration(
-        UserRegime(
+        regime=UserRegime(
             states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=3)},
             state_transitions=state_transitions,
             functions=functions,
         ),
-        law=bind_regime_law(law),
+        law=bind_regime_law(transition=law),
     )
 
 
@@ -1513,16 +1509,21 @@ def test_regime_description_is_not_mathematical_identity() -> None:
     reworded = dataclasses.replace(regime, description="second wording")
 
     assert fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(regime, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=regime, law=_NON_TERMINAL_LAW
+        )
     ) == fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(reworded, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=reworded, law=_NON_TERMINAL_LAW
+        )
     )
 
 
 def test_empty_reporting_preserves_the_legacy_regime_declaration() -> None:
     """Adding an empty reporting slot leaves feature-free declarations alone."""
     declaration = fingerprints._project_user_regime_declaration(
-        UserRegime(functions={"utility": _terminal_utility}), law=_NON_TERMINAL_LAW
+        regime=UserRegime(functions={"utility": _terminal_utility}),
+        law=_NON_TERMINAL_LAW,
     )
     assert "output_only_functions" not in declaration["fields"]
 
@@ -1532,9 +1533,13 @@ def test_populated_reporting_declaration_changes_durable_identity() -> None:
     regime = UserRegime(functions={"utility": _terminal_utility, "report": _solve_law})
     reported = dataclasses.replace(regime, output_only_functions=("report",))
     assert fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(regime, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=regime, law=_NON_TERMINAL_LAW
+        )
     ) != fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(reported, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=reported, law=_NON_TERMINAL_LAW
+        )
     )
 
 
@@ -1632,7 +1637,7 @@ def test_shipped_beartype_local_annotation_guards_are_transparent() -> None:
 def test_forged_beartype_wrappers_fail_closed() -> None:
     baseline = _forge_beartype_wrapper(0)
     changed = _forge_beartype_wrapper(1)
-    assert baseline(2) != changed(2)
+    assert baseline(value=2) != changed(value=2)
 
     changed.__module__ = "_lcm.solution.backward_induction"
     for function in (baseline, changed):
@@ -1668,7 +1673,7 @@ def test_stdlib_dataclasses_replace_has_a_closed_fingerprint() -> None:
 
 def test_default_model_declaration_has_a_closed_fingerprint() -> None:
     model = get_toy_model()
-    flat_params = model._process_params(get_toy_params(scale=1.0))
+    flat_params = model._process_params(params=get_toy_params(scale=1.0))
 
     assert model.ages is not None
     digest = fingerprints.fingerprint_model(
@@ -2236,7 +2241,7 @@ def test_partial_method_and_callable_state_are_fingerprinted() -> None:
 
 def test_partial_with_unsealed_bound_object_argument_fails_closed() -> None:
     transform = partial(
-        _dispatch_object_method,
+        _object_method_of,
         _STATELESS_OBJECT_METHOD_DEPENDENCY,
     )
 
@@ -2578,7 +2583,7 @@ def test_parameter_vectors_that_differ_carry_different_model_fingerprints() -> N
             user_regimes=model.user_regimes,
             laws=model.graph.laws,
             regime_names_to_ids=model.regime_names_to_ids,
-            flat_params=model._process_params(get_toy_params(scale=scale)),
+            flat_params=model._process_params(params=get_toy_params(scale=scale)),
         )
         for scale in (1.0, 2.0)
     }
@@ -2596,7 +2601,7 @@ def test_the_structure_digest_participates_in_the_model_fingerprint() -> None:
         user_regimes=model.user_regimes,
         laws=model.graph.laws,
         regime_names_to_ids=model.regime_names_to_ids,
-        flat_params=model._process_params(get_toy_params(scale=1.0)),
+        flat_params=model._process_params(params=get_toy_params(scale=1.0)),
     )
 
     assert digest() != digest(structure="0" * 64)
@@ -2998,7 +3003,7 @@ def test_a_function_reached_repeatedly_is_walked_once(
     walked = []
     full_walk = fingerprints._SemanticHasher._visit_value
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def counting_walk(
         self: fingerprints._SemanticHasher,
         *,

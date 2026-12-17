@@ -1517,7 +1517,7 @@ def _merged_regime_params(
     return frozendict(
         {
             **regime.resolved_fixed_params,
-            **regime_kernel_params(flat_params, regime_name=regime_name),
+            **regime_kernel_params(flat_params=flat_params, regime_name=regime_name),
         }
     )
 

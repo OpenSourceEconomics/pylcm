@@ -210,8 +210,8 @@ class PreparedReplayReader:
         )
         context = dataclasses.replace(
             self.context,
-            state_nodes=mapping_of(nodes["state_nodes"], leaf=jax.Array),
-            action_nodes=mapping_of(nodes["action_nodes"], leaf=jax.Array),
+            state_nodes=mapping_of(value=nodes["state_nodes"], leaf=jax.Array),
+            action_nodes=mapping_of(value=nodes["action_nodes"], leaf=jax.Array),
         )
         snapshot = dataclasses.replace(self.snapshot, artifacts=frozendict(payloads))
         try:

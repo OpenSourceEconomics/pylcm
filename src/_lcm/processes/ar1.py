@@ -31,6 +31,8 @@ from lcm.typing import (
     ScalarFloat,
 )
 
+type _ScalarIntArray = Int[jax.Array, ""]
+
 type TransitionRule = Literal["midpoint", "innovation_quadrature", "density"]
 
 
@@ -258,7 +260,7 @@ def _scaled_density_ratio_words(
 
 def _density_contrasts_and_gap(
     operands: tuple[Float1D, FloatND, FloatND, FloatND, FloatND],
-) -> tuple[Float1D, _ScaledFloat, _ScaledFloat, Int[jax.Array, ""]]:
+) -> tuple[Float1D, _ScaledFloat, _ScaledFloat, _ScalarIntArray]:
     """Center on the exact nearest node and retain the complete affine residual."""
     nodes, location, rho, source, sigma = operands
     product_high, product_low = _scaled_product_words(left=rho, right=source)

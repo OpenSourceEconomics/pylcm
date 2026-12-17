@@ -118,7 +118,7 @@ def _assert_the_kernel_pool_unites_own_and_edges(
 ) -> None:
     """The strict resolver unites the own branch and the source's edge branch."""
     selected_edges = original.get("edges", {}).get(source, {})
-    pool = regime_kernel_params(bound, regime_name=source)
+    pool = regime_kernel_params(flat_params=bound, regime_name=source)
     # `edges` holds a source-keyed branch, which `FlatParams` types as a leaf union.
     assert set(pool) == set(original[source]) | {_OUTER_NODE} | set(selected_edges)  # ty: ignore[invalid-argument-type]
     assert pool[_OUTER_NODE] is value
@@ -179,7 +179,7 @@ def test_binding_multiple_sources_then_rebinding_keeps_prior_roots(
     # Later updates must leave the earlier immutable snapshots intact.
     for snapshot, source, value in history:
         assert snapshot[source][_OUTER_NODE] is value
-        regime_kernel_params(snapshot, regime_name=source)
+        regime_kernel_params(flat_params=snapshot, regime_name=source)
     assert _OUTER_NODE not in original[first_source]
     assert _OUTER_NODE not in original[_other_source(first_source)]
 
@@ -212,7 +212,7 @@ def test_actual_own_edge_collision_remains_refused(
     with pytest.raises(
         InvalidNameError, match="names both a parameter of regime"
     ) as exc:
-        regime_kernel_params(bound, regime_name=source)
+        regime_kernel_params(flat_params=bound, regime_name=source)
     own_path = (
         f"params['{source}']['utility']['rho']"
         if key == "utility__rho"
@@ -261,5 +261,5 @@ def test_copyback_mutation_is_detected_by_the_strict_resolver(
     with pytest.raises(
         InvalidNameError, match="names both a parameter of regime"
     ) as exc:
-        regime_kernel_params(mutant, regime_name=source)
+        regime_kernel_params(flat_params=mutant, regime_name=source)
     assert repr(copied_key) in str(exc.value)

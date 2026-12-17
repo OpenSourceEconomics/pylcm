@@ -625,9 +625,9 @@ def _pytree_archive_owner(
     source, ref = _make_stateful_pytree_solution()
     loaded = load_solution(path=source.save(path=tmp_path / "pytree-admission.lcm"))
     authority = source._artifact_authority[ref]
-    declaration = snapshot_artifact_template_declaration(authority, array_copier=None)[
-        0
-    ]
+    declaration = snapshot_artifact_template_declaration(
+        authority=authority, array_copier=None
+    )[0]
     assert declaration is not None
     entry = loaded.replay_artifacts._entries[ref]
     assert type(entry) is archive._LazyHdf5Entry

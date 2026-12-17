@@ -2472,7 +2472,7 @@ def _roll_gated_edges(
                 period=period,
             ),
             same_period_mapping=same_period_mapping,
-            source_flat_params=edge_params(flat_params, source=source_name),
+            source_flat_params=edge_params(flat_params=flat_params, source=source_name),
             reference_flat_params=build_reference_params_mapping_for_fold(
                 edge=edge, flat_params=flat_params
             ),
@@ -2509,7 +2509,7 @@ def _reject_edge_fold_state_param_collisions(
             continue
         source_param_names = {
             key
-            for key in edge_params(flat_params, source=source_name)
+            for key in edge_params(flat_params=flat_params, source=source_name)
             if is_gated_cell_slot(key)
         }
         for target_name in in_message_order(source.gated_edges):
@@ -2934,7 +2934,7 @@ def _iter_edge_topologies(
                 target = regimes[target_name]
                 target_states = target.solution.state_action_space(
                     regime_params=regime_kernel_params(
-                        flat_params, regime_name=target_name
+                        flat_params=flat_params, regime_name=target_name
                     ),
                     process_grid_resolver=process_grid_resolver,
                 ).states
@@ -2988,7 +2988,7 @@ def _build_base_state_action_spaces(
         {
             regime_name: regime.solution.state_action_space(
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=regime_name
+                    flat_params=flat_params, regime_name=regime_name
                 ),
                 process_grid_resolver=process_grid_resolver,
             )
@@ -8097,7 +8097,7 @@ def _build_structural_blueprint(
             )
             state_action_space = regime.solution.state_action_space(
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=regime_name
+                    flat_params=flat_params, regime_name=regime_name
                 ),
                 process_grid_resolver=process_grid_resolver,
             )

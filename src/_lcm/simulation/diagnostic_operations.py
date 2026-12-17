@@ -15,6 +15,9 @@ from _lcm.utils.logging import LogLevel, _owned_values, non_finite_by_regime
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import BoolND, FloatND, Int1D, ReferenceName
 
+type _ScalarInteger = Integer[jax.Array, ""]
+type _RegimeMatrix = Integer[jax.Array, "regime regime"]
+
 
 def period_value_flags(
     *, values: tuple[FloatND, ...], in_regime: tuple[BoolND, ...]
@@ -23,9 +26,7 @@ def period_value_flags(
     return non_finite_by_regime(values=values, in_regime=in_regime)
 
 
-def owned_value_nan_count(
-    *, value: FloatND, in_regime: BoolND
-) -> Integer[jax.Array, ""]:
+def owned_value_nan_count(*, value: FloatND, in_regime: BoolND) -> _ScalarInteger:
     """Count precisely the NaNs that the existing masked validate_V receives."""
     owned = _owned_values(value=value, in_regime=in_regime)
     return jnp.sum(jnp.isnan(owned))
@@ -33,7 +34,7 @@ def owned_value_nan_count(
 
 def transition_counts(
     *, prev_regime_ids: Int1D, new_regime_ids: Int1D, sorted_ids: tuple[int, ...]
-) -> Integer[jax.Array, "regime regime"]:
+) -> _RegimeMatrix:
     """Keep the original ordered transition count tensor expression."""
     id_array = jnp.array(sorted_ids)
     from_one_hot = prev_regime_ids[:, None] == id_array[None, :]

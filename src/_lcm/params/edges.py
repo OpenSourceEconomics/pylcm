@@ -40,10 +40,9 @@ _MIN_GATED_SLOT_DEPTH = 3
 _EMPTY: FlatRegimeParams = frozendict({})
 
 
-# keyword-only-exempt: primary-argument=flat_params
 def edge_params(
-    flat_params: FlatParams,
     *,
+    flat_params: FlatParams,
     source: RegimeName,
 ) -> FlatRegimeParams:
     """Return the parameters of the callables `source`'s edges declare.
@@ -61,10 +60,9 @@ def edge_params(
     return edges.get(source, _EMPTY)
 
 
-# keyword-only-exempt: primary-argument=flat_params
 def regime_kernel_params(
-    flat_params: FlatParams,
     *,
+    flat_params: FlatParams,
     regime_name: RegimeName,
 ) -> FlatRegimeParams:
     """Return everything a regime's own kernels bind by name.
@@ -86,7 +84,7 @@ def regime_kernel_params(
 
     """
     own = cast("FlatRegimeParams", flat_params.get(regime_name, _EMPTY))
-    edges = edge_params(flat_params, source=regime_name)
+    edges = edge_params(flat_params=flat_params, source=regime_name)
     if not edges:
         return own
     _fail_if_own_and_edge_keys_collide(own=own, edges=edges, regime_name=regime_name)

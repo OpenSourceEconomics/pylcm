@@ -18,7 +18,12 @@ name rebound in an enclosing function or class is an ordinary name there:
 - `PAN009`: an import from a typing module (`typing`, `collections.abc`,
   `types`, `jaxtyping`, ...) inside a function or class body: the rules resolve
   a name through the imports at module level only, so such an import belongs
-  there.
+  there;
+- `PAN010`: a jaxtyping dtype with a shape (`Float[Array, "n"]`,
+  `Int[jax.Array, "..."]`, any jaxtyping class but `PyTree`) anywhere but in the
+  value of a type alias: ruff's UP037 removes the quotes of a shape written
+  inline, and jaxtyping then fails when the annotation is evaluated. Name the
+  shaped type with a `type` statement.
 
 The runtime definition of `CheckedFrozenDict` is no `type` statement and is not
 reported. It is recognised by where it stands, not by its text: in
@@ -67,6 +72,9 @@ type SourceText = str
 _DETAILS = {
     "PAN001": "`object` in an annotation; name the precise type",
     "PAN002": "`Any` in an annotation; name the precise type",
+    "PAN010": "a jaxtyping shape written inline; ruff's UP037 unquotes it and "
+    "jaxtyping fails when the annotation is evaluated; name the shaped type with a "
+    "`type` statement",
 }
 _FALLBACK_DETAILS = {
     "PAN001": "`object` in a runtime fallback; give its reason in a comment "
@@ -297,6 +305,9 @@ class _Names:
     shadowed: frozenset[str] = frozenset()
     """Names rebound in an enclosing function or class, which stay ordinary."""
 
+    jaxtyping: frozenset[str] = frozenset()
+    """Each local name a module-level import from `jaxtyping` binds."""
+
     sanctioned: ast.stmt | None
     """The runtime `CheckedFrozenDict` definition when this file holds it."""
 
@@ -305,6 +316,16 @@ class _Names:
 
     def module(self, name: str) -> str:
         return name if name in self.shadowed else self.modules.get(name, name)
+
+    def is_jaxtyping(self, node: ast.expr) -> bool:
+        """Whether `node` names a class that `jaxtyping` exports."""
+        if isinstance(node, ast.Name):
+            return node.id in self.jaxtyping and node.id not in self.shadowed
+        return (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and self.module(node.value.id) == "jaxtyping"
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -668,8 +689,11 @@ class _AnnotationVisitor(ast.NodeVisitor):
         for line, code, name in _imprecise_tokens(
             node=node, line_offset=0, names=self._names
         ):
-            if not (allow_object and code == "PAN001"):
-                self._add(line=line, code=code, construct=construct, name=name)
+            if (allow_object and code == "PAN001") or (
+                code == "PAN010" and construct == "type-alias"
+            ):
+                continue
+            self._add(line=line, code=code, construct=construct, name=name)
 
     def _add(self, *, line: int, code: str, construct: str, name: str) -> None:
         detail = (
@@ -724,6 +748,8 @@ def _imprecise_tokens(
     elif isinstance(node, ast.Name | ast.Attribute) and head in _GENERICS:
         yield node.lineno + line_offset, "PAN006", str(head)
     else:
+        if _is_inline_shape(node=node, names=names):
+            yield node.lineno + line_offset, "PAN010", str(head)
         for child, child_offset in _type_children(
             node=node, line_offset=line_offset, names=names
         ):
@@ -794,6 +820,19 @@ def _matching_rule(*, name: str, shape: str) -> _NameRule | None:
         if pattern is not None and pattern.fullmatch(name):
             return rule
     return None
+
+
+def _is_inline_shape(*, node: ast.expr, names: _Names) -> bool:
+    """Whether `node` subscripts a jaxtyping dtype with a shape string."""
+    if not isinstance(node, ast.Subscript) or not names.is_jaxtyping(node.value):
+        return False
+    elements = _subscript_elements(node)
+    return (
+        _head_name(node=node.value, names=names) != "PyTree"
+        and len(elements) == 2
+        and isinstance(elements[1], ast.Constant)
+        and isinstance(elements[1].value, str)
+    )
 
 
 def _subscript_elements(node: ast.Subscript) -> list[ast.expr]:
@@ -964,10 +1003,15 @@ def _imported_names(*, tree: ast.Module, path: Path | None) -> _Names:
     """
     imported: dict[str, str] = {}
     modules: dict[str, str] = {}
+    jaxtyping: set[str] = set()
     for node in _module_scope_nodes(tree.body):
         if isinstance(node, ast.ImportFrom) and node.module in _TYPING_SOURCES:
             for alias in node.names:
                 imported[alias.asname or alias.name] = alias.name
+                if node.module == "jaxtyping":
+                    jaxtyping.add(alias.asname or alias.name)
+                else:
+                    jaxtyping.discard(alias.asname or alias.name)
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.asname is not None and alias.name in _TYPING_SOURCES:
@@ -975,6 +1019,7 @@ def _imported_names(*, tree: ast.Module, path: Path | None) -> _Names:
     return _Names(
         imported=frozendict(imported),
         modules=frozendict(modules),
+        jaxtyping=frozenset(jaxtyping),
         sanctioned=_checked_frozendict_definition(tree=tree, path=path),
     )
 

@@ -41,10 +41,9 @@ __all__ = [
 ]
 
 
-# keyword-only-exempt: primary-argument=model
 def analyze_regime_structure(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
     cost_model: LinearRegimeCostModel | None = None,
 ) -> RegimeAnalysisResult:
@@ -76,11 +75,10 @@ def analyze_regime_structure(
         recommendation=selected_cost.as_recommendation(),
     )
     report["cost_model"] = selected_cost.as_recommendation()
-    return _result_from_report(report, cost_model=selected_cost)
+    return _result_from_report(report=report, cost_model=selected_cost)
 
 
-# keyword-only-exempt: primary-argument=model
-def digraph(model: Model, *, phase: Phase | None = None) -> DiGraph:
+def digraph(*, model: Model, phase: Phase | None = None) -> DiGraph:
     """Return an independent view of effective next-period regime transitions.
 
     Nodes are `(age, regime_name)` pairs using exact age labels, or
@@ -164,10 +162,9 @@ def digraph(model: Model, *, phase: Phase | None = None) -> DiGraph:
     return result
 
 
-# keyword-only-exempt: primary-argument=model
 def find_regimes(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
     output: Path | None = None,
 ) -> frozendict[str, FrozenJSONValue]:
@@ -201,10 +198,9 @@ def find_regimes(
     return freeze_json(report)
 
 
-# keyword-only-exempt: primary-argument=model
 def layout_curve(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
     limits: Mapping[str, int | float] | None = None,
     price: Iterable[dict[str, JSONValue]] = (),

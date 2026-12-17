@@ -772,7 +772,7 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
             action_names=("consumption",),
             next_regime_to_V_arr=frozendict({}),
             flat_params=regime_kernel_params(
-                model._process_params({}, runtime_checks=False),
+                flat_params=model._process_params(params={}, runtime_checks=False),
                 regime_name="done",
             ),
             period=0,
@@ -1271,7 +1271,8 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
         assert isinstance(model._regimes["done"].simulation.Q_and_F[0], partial)
     regime = model._regimes["done"]
     flat_params = regime_kernel_params(
-        model._process_params({}, runtime_checks=False), regime_name="done"
+        flat_params=model._process_params(params={}, runtime_checks=False),
+        regime_name="done",
     )
     states = frozendict(
         {

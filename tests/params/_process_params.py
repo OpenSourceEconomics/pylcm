@@ -43,7 +43,7 @@ def as_template(plain: Mapping[str, TemplateNode]) -> ParamsTemplate:
 def _with_roles(node: TemplateNode) -> RoledNode:
     if isinstance(node, str):
         return TemplateAnnotation(
-            node, role=_ROLE_OF_TEXT.get(node, NumericRole.AS_GIVEN)
+            text=node, role=_ROLE_OF_TEXT.get(node, NumericRole.AS_GIVEN)
         )
     return {key: _with_roles(child) for key, child in node.items()}
 
@@ -103,5 +103,5 @@ def process_params(
         params=params, template=params_template, required=True
     )
     return cast_params_to_canonical_dtypes(
-        internal, array_writer=None, roles=template_roles(params_template)
+        flat_params=internal, array_writer=None, roles=template_roles(params_template)
     )[0]

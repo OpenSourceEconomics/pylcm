@@ -517,7 +517,9 @@ def test_phased_aggregator_missing_a_phase_is_rejected_once_the_regime_has_a_law
         RegimeInitializationError,
         match=r"`koopmans_aggregator` is `Phased\(\.\.\.\)` with `solve=None`",
     ):
-        validate_regime_law(regime, law=bind_regime_law(_first_regime))
+        validate_regime_law(
+            regime=regime, law=bind_regime_law(transition=_first_regime)
+        )
 
 
 @pytest.mark.parametrize(
@@ -565,8 +567,8 @@ def test_terminal_regime_creation() -> None:
         functions={"utility": _half_wealth_utility},
         states={"wealth": WEALTH_GRID},
     )
-    law = bind_regime_law(None)
-    validate_regime_law(regime, law=law)
+    law = bind_regime_law(transition=None)
+    validate_regime_law(regime=regime, law=law)
     assert law.terminal is True
 
 
@@ -577,8 +579,8 @@ def test_terminal_regime_with_actions() -> None:
         states={"wealth": WEALTH_GRID},
         actions={"bequest_share": LinSpacedGrid(start=0, stop=1, n_points=11)},
     )
-    law = bind_regime_law(None)
-    validate_regime_law(regime, law=law)
+    law = bind_regime_law(transition=None)
+    validate_regime_law(regime=regime, law=law)
     assert law.terminal is True
     assert "bequest_share" in regime.actions
 
@@ -591,8 +593,8 @@ def test_non_terminal_regime_has_transition() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         state_transitions={"wealth": fixed_transition("wealth")},
     )
-    law = bind_regime_law(next_wealth)
-    validate_regime_law(regime, law=law)
+    law = bind_regime_law(transition=next_wealth)
+    validate_regime_law(regime=regime, law=law)
     assert law.terminal is False
 
 
@@ -602,8 +604,8 @@ def test_terminal_regime_can_be_created_without_states() -> None:
         functions={"utility": _zero},
         states={},
     )
-    law = bind_regime_law(None)
-    validate_regime_law(regime, law=law)
+    law = bind_regime_law(transition=None)
+    validate_regime_law(regime=regime, law=law)
     assert law.terminal is True
     assert regime.states == {}
 
@@ -617,12 +619,11 @@ def test_regime_has_no_activity_argument() -> None:
         )
 
 
-# keyword-only-exempt: primary-argument=regime
-def _finalize(regime: UserRegime, *, law: RegimeLawDeclaration) -> UserRegime:
+def _finalize(*, regime: UserRegime, law: RegimeLawDeclaration) -> UserRegime:
     """Run the completeness validation the model applies to a regime and its law."""
     return finalize_regimes(
         user_regimes=frozendict({"regime": regime}),
-        laws=frozendict({"regime": bind_regime_law(law)}),
+        laws=frozendict({"regime": bind_regime_law(transition=law)}),
         derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
@@ -636,7 +637,7 @@ def test_regime_requires_utility_in_functions() -> None:
         states={"wealth": WEALTH_GRID},
     )
     with pytest.raises(RegimeInitializationError, match=r"utility.*must be provided"):
-        _finalize(regime, law=None)
+        _finalize(regime=regime, law=None)
 
 
 def test_identity_transition_call() -> None:
@@ -696,7 +697,7 @@ def test_get_all_functions_includes_identity_for_fixed_discrete_state() -> None:
         states={"education": DiscreteGrid(category_class=Edu)},
         state_transitions={"education": fixed_transition("education")},
     )
-    all_funcs = regime.get_all_functions(law=bind_regime_law(_first_regime))
+    all_funcs = regime.get_all_functions(law=bind_regime_law(transition=_first_regime))
     identity_func = all_funcs["next_education"]
     assert isinstance(identity_func, _IdentityTransition)
     assert identity_func.__annotations__["education"] is DiscreteState
@@ -710,7 +711,7 @@ def test_get_all_functions_includes_identity_for_fixed_continuous_state() -> Non
         states={"wealth": LinSpacedGrid(start=0, stop=10, n_points=5)},
         state_transitions={"wealth": fixed_transition("wealth")},
     )
-    all_funcs = regime.get_all_functions(law=bind_regime_law(_first_regime))
+    all_funcs = regime.get_all_functions(law=bind_regime_law(transition=_first_regime))
     identity_func = all_funcs["next_wealth"]
     assert isinstance(identity_func, _IdentityTransition)
     assert identity_func.__annotations__["wealth"] is ContinuousState
@@ -727,7 +728,7 @@ def test_state_grid_without_explicit_transition_raises() -> None:
     with pytest.raises(
         RegimeInitializationError, match="must have an entry in state_transitions"
     ):
-        _finalize(regime, law=_first_regime)
+        _finalize(regime=regime, law=_first_regime)
 
 
 def test_state_grid_with_fixed_transition_is_accepted() -> None:
@@ -738,7 +739,7 @@ def test_state_grid_with_fixed_transition_is_accepted() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         state_transitions={"wealth": fixed_transition("wealth")},
     )
-    validate_regime_law(regime, law=bind_regime_law(_first_regime))
+    validate_regime_law(regime=regime, law=bind_regime_law(transition=_first_regime))
     assert "wealth" in regime.states
 
 
@@ -750,7 +751,7 @@ def test_state_grid_with_transition_callable_is_accepted() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         state_transitions={"wealth": next_wealth},
     )
-    validate_regime_law(regime, law=bind_regime_law(_first_regime))
+    validate_regime_law(regime=regime, law=bind_regime_law(transition=_first_regime))
     assert "wealth" in regime.states
 
 
@@ -762,7 +763,7 @@ def test_action_grid_without_transition_is_accepted() -> None:
         actions={"consumption": CONSUMPTION_GRID},
         state_transitions={"wealth": fixed_transition("wealth")},
     )
-    validate_regime_law(regime, law=bind_regime_law(_first_regime))
+    validate_regime_law(regime=regime, law=bind_regime_law(transition=_first_regime))
     assert "consumption" in regime.actions
 
 
@@ -787,7 +788,7 @@ def test_state_grid_unset_error_with_different_grid_types(
     with pytest.raises(
         RegimeInitializationError, match="must have an entry in state_transitions"
     ):
-        _finalize(regime, law=_first_regime)
+        _finalize(regime=regime, law=_first_regime)
 
 
 def test_discrete_state_grid_without_explicit_transition_raises() -> None:
@@ -805,7 +806,7 @@ def test_discrete_state_grid_without_explicit_transition_raises() -> None:
     with pytest.raises(
         RegimeInitializationError, match="must have an entry in state_transitions"
     ):
-        _finalize(regime, law=_first_regime)
+        _finalize(regime=regime, law=_first_regime)
 
 
 def test_collect_state_transitions_missing_state_raises() -> None:

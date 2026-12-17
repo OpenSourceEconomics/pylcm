@@ -191,7 +191,9 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
     # Anywhere else the name has no value behind it, and admitting it as a
     # parameter would answer a next-period question with a constant the user
     # supplies. That is rejected rather than classified.
-    template_functions = _collect_all_functions_for_template(user_regime, law=law)
+    template_functions = _collect_all_functions_for_template(
+        user_regime=user_regime, law=law
+    )
     excluded_composition_action_helpers = _undemanded_composition_action_helpers(
         user_regime=user_regime,
         template_functions=template_functions,
@@ -216,10 +218,10 @@ def create_regime_params_template(  # noqa: C901 - classify ordinary and law-onl
                         pending.append(functions[name])
     law_only_helpers = current_iid_helpers - shared_helpers
     _fail_if_a_next_name_is_read_outside_a_transition(
-        user_regime, template_functions=template_functions
+        user_regime=user_regime, template_functions=template_functions
     )
     _fail_if_a_joint_node_is_read_outside_its_transition(
-        user_regime, template_functions=template_functions
+        user_regime=user_regime, template_functions=template_functions
     )
     # A gate and its projections run on the gated target, whose reads the
     # target-side fence checks; the source's functions are not theirs to follow.
@@ -723,7 +725,7 @@ def create_edge_params_template(
         tuple[tuple[str, ...], frozendict[ParameterName, str]]
     ] = []
     for transition in declared_transitions:
-        for path, func, gate in iter_transition_callables(transition):
+        for path, func, gate in iter_transition_callables(transition=transition):
             non_params = (
                 variables
                 if gate is None
@@ -813,7 +815,7 @@ def _edge_template(
             template = _with_edge_slot(
                 template=template,
                 path=slot,
-                annotation=TemplateAnnotation(str(annotation), role=role),
+                annotation=TemplateAnnotation(text=str(annotation), role=role),
             )
     return template
 
@@ -846,10 +848,9 @@ def _fail_if_coarse_law_params_meet_per_target_cells(
         )
 
 
-# keyword-only-exempt: primary-argument=transition
 def iter_transition_callables(
-    transition: Transition,
     *,
+    transition: Transition,
     phase: Phase | None = None,
 ) -> Iterator[tuple[tuple[str, ...], UserFunction, Gate | None]]:
     """Yield every callable a `Transition` holds, at its declaration path.
@@ -1198,7 +1199,7 @@ def _union_callable_params(
 
 def _float_slot(text: str = "float") -> TemplateAnnotation:
     """Return the leaf of a library-owned float coefficient."""
-    return TemplateAnnotation(text, role=NumericRole.FLOAT)
+    return TemplateAnnotation(text=text, role=NumericRole.FLOAT)
 
 
 def _annotated_input_types(
@@ -1273,7 +1274,7 @@ def _discovered_params(
     params: frozendict[str, str] = frozendict(
         {
             arg_name: TemplateAnnotation(
-                cast("str", annotation),
+                text=cast("str", annotation),
                 role=roles.get(arg_name, NumericRole.AS_GIVEN),
             )
             for arg_name, annotation in sorted(tree.items())
@@ -1281,7 +1282,7 @@ def _discovered_params(
         }
         | {
             field: TemplateAnnotation(
-                cast("str", annotation),
+                text=cast("str", annotation),
                 role=roles.get(
                     getattr(func, "_lcm_law_arguments", {})[field], NumericRole.AS_GIVEN
                 ),
@@ -1307,7 +1308,8 @@ def _annotate_temporal_params(
     return frozendict(
         {
             param: TemplateAnnotation(
-                f"TimeVarying[{annotation}] or scalar", role=role_of_leaf(annotation)
+                text=f"TimeVarying[{annotation}] or scalar",
+                role=role_of_leaf(annotation),
             )
             if param in temporal
             else annotation
@@ -1316,10 +1318,9 @@ def _annotate_temporal_params(
     )
 
 
-# keyword-only-exempt: primary-argument=user_regime
 def _fail_if_a_joint_node_is_read_outside_its_transition(
-    user_regime: UserRegime,
     *,
+    user_regime: UserRegime,
     template_functions: frozendict[
         FunctionName | TransitionFunctionName, UserFunction | Phased
     ],
@@ -1503,10 +1504,9 @@ def _fail_if_a_joint_node_is_read(
     )
 
 
-# keyword-only-exempt: primary-argument=user_regime
 def _fail_if_a_next_name_is_read_outside_a_transition(
-    user_regime: UserRegime,
     *,
+    user_regime: UserRegime,
     template_functions: frozendict[
         FunctionName | TransitionFunctionName, UserFunction | Phased
     ],
@@ -1777,7 +1777,7 @@ def _pareto_objective_params(
             right=frozendict(
                 {
                     arg: TemplateAnnotation(
-                        "float", role=roles.get(arg, NumericRole.AS_GIVEN)
+                        text="float", role=roles.get(arg, NumericRole.AS_GIVEN)
                     )
                     for arg in inspect.signature(weight).parameters
                     if arg not in wired
@@ -2034,10 +2034,9 @@ def _function_names_in_transition_role(
     )
 
 
-# keyword-only-exempt: primary-argument=user_regime
 def _collect_all_functions_for_template(
-    user_regime: UserRegime,
     *,
+    user_regime: UserRegime,
     law: RegimeLaw,
 ) -> frozendict[FunctionName | TransitionFunctionName, UserFunction | Phased]:
     """Collect all regime functions evaluated on this regime's domain.

@@ -62,7 +62,9 @@ def _create_flat_dataframe(
             regime_states=metadata.regime_to_states[name],
             regime_actions=metadata.regime_to_actions[name],
             publishes_nested_policy=metadata.regime_to_publishes_nested_policy[name],
-            regime_params=regime_kernel_params(flat_params, regime_name=name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=name
+            ),
             members=metadata.regime_to_members[name],
             publishes_role=bool(metadata.member_names_to_ids),
             additional_targets=additional_targets,

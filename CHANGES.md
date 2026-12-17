@@ -154,6 +154,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   display that unpacks a mapping, and chained assignments of a view are reported; a set
   may fill a mapping only where no two elements write different values under one key
   (`MOR006`).
+- `keyword-only-convention` gains `KWO005`: a `primary-argument` exemption is accepted
+  only on a reviewed public loader (`lcm.persistence.load_snapshot`). Every other
+  marked function, method and test double now takes keyword arguments only.
+- `precise-annotations` gains `PAN010`: a jaxtyping dtype with a shape
+  (`Float[Array, "n"]`) stands only in the value of a type alias, never inline in a
+  signature, where ruff's UP037 would remove the quotes of the shape.
 
 ### The candidate certificate checks code, not digests (development only)
 
@@ -167,6 +173,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The fault-injection cases keep only the defects a statement or declaration check
   rejects; each runs with its file's seal renewed and must fail for the reason its name
   gives.
+
+### Graph, regime-analysis and artifact functions take keyword arguments only
+
+- `lcm.graphs.analyze_regime_structure`, `digraph`, `find_regimes` and `layout_curve`
+  take the model as `model=`, for example `digraph(model=model, phase="solve")`.
+- `lcm.regime_analysis.result_from_report` takes `report=`.
+- `Regime.get_all_functions` takes `phase=`.
+- An artifact store's `materialize` takes `ref=`, for example
+  `solution.replay_artifacts.materialize(ref=ref, template=template)`.
 
 ### Public records type their frozen mappings as `frozendict`
 

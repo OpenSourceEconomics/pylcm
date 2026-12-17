@@ -388,7 +388,7 @@ def _narrowed_step(
     call = policy_queries._PolicyQueryKernel.__call__
     steps = {}
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def narrowed(
         self: policy_queries._PolicyQueryKernel,
         *,
@@ -560,7 +560,7 @@ def test_pinned_ancestor_rows_stay_one_per_representative(
     shapes = {}
     original = query_information.InformationQueryCell.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def record(
         self: query_information.InformationQueryCell,
         *,

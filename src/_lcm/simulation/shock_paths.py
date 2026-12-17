@@ -584,7 +584,7 @@ def kernel_param_names(
     """Name the parameters each regime's transition kernels bind by name."""
     return frozendict(
         {
-            name: frozenset(regime_kernel_params(params, regime_name=name))
+            name: frozenset(regime_kernel_params(flat_params=params, regime_name=name))
             | frozenset(regime.resolved_fixed_params)
             for name, regime in regimes.items()
         }

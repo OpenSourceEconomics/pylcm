@@ -510,12 +510,12 @@ def test_composition_action_declarations_enter_durable_model_identity(
     else:
         changed = replace(base, rule=PCOnActions(tie="leave"))
     regime = lcm.Regime(functions={"utility": _utility}, composition_action=base)
-    law = bind_regime_law(None)
+    law = bind_regime_law(transition=None)
     assert _semantic_fingerprint(
-        _project_user_regime_declaration(regime, law=law)
+        _project_user_regime_declaration(regime=regime, law=law)
     ) != _semantic_fingerprint(
         _project_user_regime_declaration(
-            regime.replace(composition_action=changed), law=law
+            regime=regime.replace(composition_action=changed), law=law
         )
     )
 

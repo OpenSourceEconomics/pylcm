@@ -200,7 +200,7 @@ def prune_fixed_regime_support(
             joint_transitions=joint_transitions,
         )
         pruned_laws[name] = bind_regime_law(
-            transition,
+            transition=transition,
             gated_edges=laws[name].gated_edges,
         )
     return FixedRegimeSupport(
@@ -668,7 +668,7 @@ def _canonicalize_fixed_leaf[M: DatedGenerationMaterializer | None](
     The leaf comes with the owner that holds its upload.
     """
     canonical, materializer = cast_params_to_canonical_dtypes(
-        cast(
+        flat_params=cast(
             "FlatParams",
             frozendict({regime_name: frozendict({qname: value})}),
         ),

@@ -76,7 +76,7 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     observed = []
     original_hold = SimulationMemory.with_held
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_hold(
         self: SimulationMemory, *, tree: PytreeByPeriod
     ) -> SimulationMemory:

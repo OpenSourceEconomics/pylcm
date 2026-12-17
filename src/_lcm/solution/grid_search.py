@@ -886,7 +886,9 @@ class _GridSearchArgumentBuilder:
             **state_action_space.states,
             **state_action_space.actions,
             "next_regime_to_V_arr": next_regime_to_V_arr,
-            **regime_kernel_params(flat_params, regime_name=self.regime_name),
+            **regime_kernel_params(
+                flat_params=flat_params, regime_name=self.regime_name
+            ),
             "period": jnp.int32(context.period),
             "age": ages.values[context.period],
         }
@@ -953,7 +955,9 @@ class _GridSearchArgumentBuilder:
                 ),
                 "edge_reference_regime_to_params": frozendict(
                     {
-                        name: regime_kernel_params(flat_params, regime_name=name)
+                        name: regime_kernel_params(
+                            flat_params=flat_params, regime_name=name
+                        )
                         for name in self.edge_reference_regimes
                     }
                 ),
@@ -1074,7 +1078,7 @@ class _GridSearchPeriodKernel:
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
         regime_fixed = dict(
             regime_kernel_params(
-                fixed_flat_params, regime_name=argument_builder.regime_name
+                flat_params=fixed_flat_params, regime_name=argument_builder.regime_name
             )
         )
         if not regime_fixed:

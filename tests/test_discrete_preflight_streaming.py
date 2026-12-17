@@ -294,7 +294,7 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     original_owner = Model._transition_memory
     original_admit = checks._evaluate_admitted_transition_producer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_owner(
         self: Model,
         *,

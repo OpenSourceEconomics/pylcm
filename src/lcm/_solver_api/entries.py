@@ -283,7 +283,7 @@ def _canonical_artifact_entry_from_authority[C: _ArrayCopier | None](
         host_uploads=host_uploads,
     )
     plan_snapshot, array_copier = _artifact_authority_template_snapshot(
-        authority, array_copier=array_copier
+        authority=authority, array_copier=array_copier
     )
     if plan_snapshot is None:
         raise TypeError("Model authority supplies no artifact reconstruction plan.")

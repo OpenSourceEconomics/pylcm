@@ -287,7 +287,7 @@ def test_lookup_policy_reads_only_the_periods_it_needs(
     copied: list[tuple[int, RegimeName]] = []
     read = host_values._RecentDeviceCopies.read
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -573,7 +573,9 @@ def test_disk_storage_writes_simulation_policies_to_the_archive(tmp_path: Path) 
     """
     device_model = _nbegm_model(ExecutionConfig())
     device = device_model.solve(params=_PARAMS, log_level="off")
-    disk = _nbegm_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    disk = _nbegm_model(_disk(directory=tmp_path)).solve(
+        params=_PARAMS, log_level="off"
+    )
     stored = [
         entry
         for ref, entry in disk.replay_artifacts._entries.items()
@@ -610,7 +612,9 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The host-side policy check reads each policy only when it looks it up."""
-    solution = _nbegm_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    solution = _nbegm_model(_disk(directory=tmp_path)).solve(
+        params=_PARAMS, log_level="off"
+    )
     engine_view = solution._engine_view
     assert engine_view is not None
     reads = [0]
@@ -683,7 +687,7 @@ def test_disk_storage_simulates_the_device_storage_policy_panel(
             log_level="off",
         )
         .to_dataframe()
-        for config in (ExecutionConfig(), _disk(tmp_path))
+        for config in (ExecutionConfig(), _disk(directory=tmp_path))
     ]
 
     assert panels[0].equals(panels[1])
@@ -715,7 +719,7 @@ def _stored_reads_while_simulating(
             reads[0] += 1
         return device_put(x, device, **kwargs)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_materialize(
         self: DiskPolicyEntry, *, template: ArtifactPayload | None = None
     ) -> ArtifactPayload:
@@ -1224,7 +1228,7 @@ _STORED_VALUE = jnp.ones((4, 2))
 def _host_store(*, budget_bytes: int | None) -> ValueStore:
     """A store of three periods' host-stored values under one budget."""
     return own_value_store(
-        frozendict(
+        values=frozendict(
             {
                 period: copy_values_to_host(
                     period=period, values=frozendict({"a": _STORED_VALUE})
@@ -1427,9 +1431,8 @@ def test_a_blocked_host_storage_solve_simulates_the_blocked_device_panel() -> No
     assert panels[0].equals(panels[1])
 
 
-# keyword-only-exempt: primary-argument=directory
 def _disk(
-    directory: Path, *, device_memory_bytes: int | None = None
+    *, directory: Path, device_memory_bytes: int | None = None
 ) -> ExecutionConfig:
     return ExecutionConfig(
         value_storage=directory,
@@ -1456,7 +1459,7 @@ def test_disk_storage_publishes_the_device_storage_values(
 ) -> None:
     """Every value read back from disk is bitwise the device-storage value."""
     device = build_model(ExecutionConfig()).solve(params=_PARAMS, log_level="off")
-    disk = build_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    disk = build_model(_disk(directory=tmp_path)).solve(params=_PARAMS, log_level="off")
 
     assert {p: set(v) for p, v in disk.values.items()} == {
         p: set(v) for p, v in device.values.items()
@@ -1472,7 +1475,7 @@ def test_disk_storage_publishes_the_device_storage_values(
 
 def test_disk_storage_keeps_each_solve_in_a_file_of_its_own(tmp_path: Path) -> None:
     """Two results of one model read from two complete archives."""
-    model = _three_regime_model(_disk(tmp_path))
+    model = _three_regime_model(_disk(directory=tmp_path))
     first = model.solve(params=_PARAMS, log_level="off")
     second = model.solve(params=_PARAMS, log_level="off")
     names = _archives(tmp_path)
@@ -1492,7 +1495,7 @@ def test_disk_storage_keeps_each_solve_in_a_file_of_its_own(tmp_path: Path) -> N
 def test_a_disk_archive_is_deleted_with_the_last_reader_of_its_values(
     tmp_path: Path,
 ) -> None:
-    solution = _three_regime_model(_disk(tmp_path)).solve(
+    solution = _three_regime_model(_disk(directory=tmp_path)).solve(
         params=_PARAMS, log_level="off"
     )
     assert len(_archives(tmp_path)) == 1
@@ -1507,7 +1510,7 @@ def test_saving_a_disk_result_copies_its_archive(tmp_path: Path) -> None:
     """The saved file is the archive the solve wrote, and it outlives the result."""
     storage = tmp_path / "storage"
     storage.mkdir()
-    solution = _three_regime_model(_disk(storage)).solve(
+    solution = _three_regime_model(_disk(directory=storage)).solve(
         params=_PARAMS, log_level="off"
     )
     (archive,) = storage.iterdir()
@@ -1549,7 +1552,7 @@ def test_disk_storage_simulates_the_device_storage_panel(
             log_level="off",
         )
         .to_dataframe()
-        for config in (ExecutionConfig(), _disk(tmp_path))
+        for config in (ExecutionConfig(), _disk(directory=tmp_path))
     ]
 
     assert panels[0].equals(panels[1])
@@ -1606,7 +1609,7 @@ def test_disk_storage_keeps_at_most_two_unwritten_periods_in_host_memory(
     Under host storage the check fires: every solved period stays in host memory.
     """
     disk = _host_value_periods_at_each_kernel(
-        monkeypatch=monkeypatch, model=_three_regime_model(_disk(tmp_path))
+        monkeypatch=monkeypatch, model=_three_regime_model(_disk(directory=tmp_path))
     )
     host = _host_value_periods_at_each_kernel(
         monkeypatch=monkeypatch, model=_three_regime_model(_host())
@@ -1683,7 +1686,9 @@ def test_a_failed_disk_solve_leaves_an_incomplete_record(
 
     monkeypatch.setattr(backward_induction, "_run_period_kernel", _fail_at_period_1)
     with pytest.raises(RuntimeError, match="injected failure"):
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
 
     (name,) = _archives(tmp_path)
     assert name.startswith("solution-")
@@ -1726,7 +1731,7 @@ def test_a_nan_is_diagnosed_without_reading_stored_values_back(
         read_back.append(value)
         return to_device(value)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_materialize(
         self: DiskValueEntry, *, template: ArtifactPayload | None = None
     ) -> jax.Array:
@@ -1736,7 +1741,7 @@ def test_a_nan_is_diagnosed_without_reading_stored_values_back(
     monkeypatch.setattr(host_values, "to_device", _counting_to_device)
     monkeypatch.setattr(DiskValueEntry, "materialize", _counting_materialize)
     model, params = nan_diagnostics._build_nan_model(
-        execution_config=_host() if storage == "host" else _disk(tmp_path)
+        execution_config=_host() if storage == "host" else _disk(directory=tmp_path)
     )
     with pytest.raises(InvalidValueFunctionError) as stored:
         model.solve(params=params, log_level="off")
@@ -1820,7 +1825,7 @@ def test_a_failed_disk_write_names_its_period_regime_and_archive(
     """The error names the file, and the archive records the periods written."""
     write_value = StreamedSolutionArchive.write_value
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail_at_period_1(
         self: StreamedSolutionArchive,
         *,
@@ -1846,7 +1851,9 @@ def test_a_failed_disk_write_names_its_period_regime_and_archive(
         ValueStorageError,
         match=rf"step 1, regime '\w+' to {tmp_path}/solution-\S+\.h5\.partial",
     ) as raised:
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
     assert isinstance(raised.value.__cause__, OSError)
     assert raised.value.__cause__.errno == errno.ENOSPC
 
@@ -1873,7 +1880,9 @@ def test_a_failed_flush_of_the_finished_archive_raises_and_keeps_it_loadable(
 
     monkeypatch.setattr(os, "fsync", _fail)
     with pytest.raises(OSError, match="injected fsync failure"):
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
     monkeypatch.undo()
 
     (name,) = _archives(tmp_path)
@@ -1899,7 +1908,7 @@ def test_a_read_only_storage_directory_raises_a_value_storage_error(
     tmp_path: Path,
 ) -> None:
     """The error names the setting, and the directory stays empty."""
-    model = _three_regime_model(_disk(tmp_path))
+    model = _three_regime_model(_disk(directory=tmp_path))
     tmp_path.chmod(0o500)
     try:
         with pytest.raises(ValueStorageError, match=r"ExecutionConfig\.value_storage"):
@@ -1911,7 +1920,9 @@ def test_a_read_only_storage_directory_raises_a_value_storage_error(
 
 
 def test_a_disk_value_entry_carries_the_solve_budget(tmp_path: Path) -> None:
-    model = _three_regime_model(_disk(tmp_path, device_memory_bytes=_AMPLE_BUDGET))
+    model = _three_regime_model(
+        _disk(directory=tmp_path, device_memory_bytes=_AMPLE_BUDGET)
+    )
     solution = model.solve(params=_PARAMS, log_level="off")
     entries = cast("ValueStore", solution.values)._entries.values()
 
@@ -1964,7 +1975,7 @@ def _value_copies_while_simulating(
         ):
             copied.append((period, regime))
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -1975,7 +1986,7 @@ def _value_copies_while_simulating(
         _record(copies=self, period=period, regime=regime)
         return read(self, period=period, regime=regime, stored=stored)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_prefetch(
         self: host_values._RecentDeviceCopies,
         *,
@@ -2031,7 +2042,7 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
     read = host_values._RecentDeviceCopies.read
     activate = simulate_module.activate_agent_membership
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -2410,7 +2421,7 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     materialize = DiskValueEntry.materialize
     prefetch = simulate_module._prefetch_period_reads
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_materialize(
         self: DiskValueEntry, *, template: ArtifactPayload | None = None
     ) -> jax.Array:
@@ -2552,7 +2563,7 @@ def test_the_runtime_ledger_charges_the_early_copies(
         events.append(("early", frozenset(id(copy) for copy in copies)))
         return early
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_parked(
         self: SimulationMemory, *, tree: ArrayTree
     ) -> SimulationMemory:
@@ -3070,7 +3081,7 @@ def test_a_block_major_read_refuses_to_narrow_a_value_solved_in_x64(
 def test_a_failed_block_major_disk_write_names_its_code_period_regime_and_archive(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail(
         self: BlockedSolutionArchive,
         *,
@@ -3102,7 +3113,7 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
     solve_component = block_major.ComponentSchedule.solve_component
     solved: list[int] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail_on_the_second_code(
         self: block_major.ComponentSchedule,
         *,

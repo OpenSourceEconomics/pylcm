@@ -251,7 +251,10 @@ def test_float_alias_annotation_accepts_an_integer() -> None:
 def test_float_annotated_edge_parameter_accepts_an_integer() -> None:
     model = _mortal_model()
     canonical, _ = model._canonicalize_params(
-        {"discount_factor": 0.95, "edges": {"working": {"survival_probability": 1}}},
+        params={
+            "discount_factor": 0.95,
+            "edges": {"working": {"survival_probability": 1}},
+        },
         array_writer=None,
     )
     assert _kind(canonical, "edges", "working", "working__survival_probability") == "f"
@@ -370,7 +373,7 @@ def test_one_object_in_two_float_slots_is_one_canonical_leaf() -> None:
     shared = np.asarray([1, 2, 3], dtype=np.int32)
     model = _terminal_model(utility=two_floats)
     canonical, _ = model._canonicalize_params(
-        {"a": shared, "b": shared}, array_writer=None
+        params={"a": shared, "b": shared}, array_writer=None
     )
     a = canonical["terminal"]["utility__a"]
     b = canonical["terminal"]["utility__b"]
@@ -387,7 +390,8 @@ def _masked(*, weight: FloatND, mask: lcm.typing.BoolND, index: ScalarInt) -> Fl
 def test_integer_and_boolean_slots_keep_their_kind() -> None:
     model = _terminal_model(utility=_masked)
     canonical, _ = model._canonicalize_params(
-        {"weight": 2, "mask": np.asarray([True, False]), "index": 1}, array_writer=None
+        params={"weight": 2, "mask": np.asarray([True, False]), "index": 1},
+        array_writer=None,
     )
     assert _kind(canonical, "terminal", "utility__weight") == "f"
     assert _kind(canonical, "terminal", "utility__mask") == "b"

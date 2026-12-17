@@ -1048,9 +1048,9 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
     law = transition_checks._regime_laws_at_period(
         regime=source, regime_name="alive", period=0
     )[0][0]
-    params = model._process_params({"discount_factor": 1.0})
+    params = model._process_params(params={"discount_factor": 1.0})
     axes = target.solution.state_action_space(
-        regime_params=regime_kernel_params(params, regime_name="terminal")
+        regime_params=regime_kernel_params(flat_params=params, regime_name="terminal")
     ).states
     for node_scale, expected in ((0.1, 0), (1.0, 18)):
         summary = transition_checks._ValidationSummary()

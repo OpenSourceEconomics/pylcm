@@ -363,7 +363,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
     solution = _solve(model=model)
     prepared = model._resolve_solution_result(
         solution=solution,
-        flat_params=model._process_params(_PARAMS),
+        flat_params=model._process_params(params=_PARAMS),
         entry_allocations=None,
     )[0][2][0]["active"]
     devices = tuple(jax.devices()[index] for index in agent_ids)
@@ -649,7 +649,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         agent_devices=agent_devices,
     )
     states = frozendict({"wage": jnp.asarray([1.0, 2.0, 3.0, 1.0])})
-    params = model._process_params(_DISSOLUTION_PARAMS)
+    params = model._process_params(params=_DISSOLUTION_PARAMS)
     family, queries, program = families[0]
     missing = next(
         read.target

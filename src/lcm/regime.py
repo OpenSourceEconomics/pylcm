@@ -766,11 +766,10 @@ class Regime:
         )
         return objective
 
-    # keyword-only-exempt: primary-argument=phase
     def get_all_functions(
         self,
-        phase: Literal["solve", "simulate"] = "solve",
         *,
+        phase: Literal["solve", "simulate"] = "solve",
         law: RegimeLaw | None = None,
     ) -> frozendict[str, UserFunction]:
         """Get all regime functions including utility, constraints, and transitions.

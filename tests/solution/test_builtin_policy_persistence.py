@@ -149,7 +149,7 @@ def test_builtin_egm_continuation_roundtrips_as_an_independent_lazy_entry(
     expected = jax.tree.leaves(solution.retained_continuations[ref])
     template = solution._artifact_authority[ref].template
     actual = jax.tree.leaves(
-        restored.retained_continuations.materialize(ref, template=template)
+        restored.retained_continuations.materialize(ref=ref, template=template)
     )
     assert len(actual) == len(expected)
     for actual_leaf, expected_leaf in zip(actual, expected, strict=True):

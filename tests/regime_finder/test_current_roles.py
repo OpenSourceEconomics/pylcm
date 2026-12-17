@@ -121,10 +121,10 @@ def test_roles_model_has_the_facts_of_its_lowered_gate(
 def test_roles_model_analysis_equals_its_lowered_gate() -> None:
     """The public analysis of a roles model is complete and equals the gate's."""
     roles = analyze_regime_structure(
-        build_model(edge_form="roles"), facts_backend="dense"
+        model=build_model(edge_form="roles"), facts_backend="dense"
     )
     gate = analyze_regime_structure(
-        build_model(edge_form="exact_gate"), facts_backend="dense"
+        model=build_model(edge_form="exact_gate"), facts_backend="dense"
     )
     assert roles.status == gate.status == "COMPLETE"
     assert roles.original.cost == gate.original.cost

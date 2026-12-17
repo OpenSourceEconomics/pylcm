@@ -1528,7 +1528,9 @@ class _NNBEGMPeriodKernel:
             RegimeInitializationError: If the outer action does not enter the
                 declared map affinely with an exactly invertible coefficient.
         """
-        params = dict(regime_kernel_params(flat_params, regime_name=self.regime_name))
+        params = dict(
+            regime_kernel_params(flat_params=flat_params, regime_name=self.regime_name)
+        )
         accepted = inspect.signature(self.outer_target_function).parameters
         scalar = jnp.zeros(())
         pool: dict[ReferenceName, EconFunctionArg] = {
@@ -1640,7 +1642,9 @@ class _NNBEGMPeriodKernel:
             )
         else:
             discrete_inputs = frozendict({})
-        params = regime_kernel_params(flat_params, regime_name=self.regime_name)
+        params = regime_kernel_params(
+            flat_params=flat_params, regime_name=self.regime_name
+        )
         accepted = inspect.signature(self.outer_target_function).parameters
 
         bind = _OuterTargetArguments(
@@ -2155,7 +2159,7 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             fixed_cost_scale = _resolve_branch_scale(
                 scale_function=self.branch_scale_function,
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=self.regime_name
+                    flat_params=flat_params, regime_name=self.regime_name
                 ),
                 period=period,
                 ages=ages,
@@ -3104,7 +3108,9 @@ def _branch_scale_check(
             regime_name=regime_name,
             periods=periods,
             branch_aggregation_by_period=branch_aggregation_by_period,
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             ages=ages,
         )
 

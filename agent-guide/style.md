@@ -113,6 +113,10 @@ included:
 - `PAN009` ⇒ an import from a typing module (`typing`, `collections.abc`, `types`,
   `jaxtyping`, ...) inside a function or class; the checks resolve names through the
   module-level imports only
+- `PAN010` ⇒ a jaxtyping dtype with a shape (`Float[Array, "n"]`, any jaxtyping class
+  but `PyTree`) outside the value of a type alias; ruff's UP037 removes the quotes of
+  an inline shape and jaxtyping then fails when the annotation is evaluated. Write
+  `type Values = Float[Array, "n"]` and annotate with `Values`
 
 Two placements are exempt by rule:
 

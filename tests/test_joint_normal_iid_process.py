@@ -47,9 +47,8 @@ def _manual_utility(
     return z_1 * (0.4 * z_1 + jnp.sqrt(1.84) * z_2) + z_1 * z_1
 
 
-# keyword-only-exempt: primary-argument=regime
 def _model(
-    regime: lcm.Regime, *, execution_config: lcm.ExecutionConfig | None = None
+    *, regime: lcm.Regime, execution_config: lcm.ExecutionConfig | None = None
 ) -> lcm.Model:
     return lcm.Model(
         regimes={"working": regime, "done": regime},
@@ -88,7 +87,7 @@ def test_named_joint_draws_survive_group_rename_and_unrelated_shock_insertion() 
             cov=((1.0, 0.4), (0.4, 2.0)),
         )
         utility = _utility_with_unrelated if extra_shock else _utility
-        model = _model(lcm.Regime(states=states, functions={"utility": utility}))
+        model = _model(regime=lcm.Regime(states=states, functions={"utility": utility}))
         initial = {
             "regime_id": jnp.zeros(4, dtype=jnp.int32),
             "period": jnp.zeros(4, dtype=jnp.int32),
@@ -126,7 +125,7 @@ def test_physical_initial_state_names_and_bounds(
         cov=None if runtime else cov,
     )
     model = _model(
-        lcm.Regime(states={"joint": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"joint": process}, functions={"utility": _utility})
     )
     params = (
         {
@@ -282,10 +281,10 @@ def test_joint_normal_native_values_and_named_simulation(
         cov=None if runtime else cov,
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility})
     )
     manual = _model(
-        lcm.Regime(
+        regime=lcm.Regime(
             states={
                 "z_1": lcm.NormalIIDProcess(
                     n_points=3, gauss_hermite=True, mu=0.0, sigma=1.0
@@ -376,7 +375,7 @@ def test_joint_normal_runtime_validation_names_process(
         states=("x", "y"), n_points=3, gauss_hermite=True, mean=(0.0, 0.0), cov=None
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility})
     )
     with pytest.raises(InvalidParamsError, match=r"wages.*cov"):
         model.solve(
@@ -399,7 +398,7 @@ def test_joint_normal_singular_native_roundtrip() -> None:
         cov=((2.0, 2.0), (2.0, 2.0)),
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility})
     )
     solution = model.solve(params={}, log_level="off")
     shocks = jax.vmap(lambda z: process.transform(standard=z))(
@@ -452,7 +451,7 @@ def test_joint_normal_budgeted_runtime_lookup_and_simulation() -> None:
         cov=None,
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility}),
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility}),
         execution_config=lcm.ExecutionConfig(
             device_memory_bytes=2**30, axis_widths={"agent": 1}
         ),
@@ -499,7 +498,7 @@ def test_joint_normal_rejects_malformed_physical_inputs(malformed: str) -> None:
         cov=((1.0, 0.0), (0.0, 1.0)),
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility})
     )
     solution = model.solve(params={}, log_level="off")
     states = {"x": np.zeros(2), "y": np.zeros(2)}
@@ -555,7 +554,7 @@ def test_joint_normal_validate_transitions_preserves_named_runtime_law(
         cov=None if runtime else cov,
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility})
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility})
     )
     params = (
         {
@@ -703,7 +702,7 @@ def test_joint_normal_budgeted_runtime_typed_seed_preserves_physical_frame() -> 
         cov=None,
     )
     model = _model(
-        lcm.Regime(states={"wages": process}, functions={"utility": _utility}),
+        regime=lcm.Regime(states={"wages": process}, functions={"utility": _utility}),
         execution_config=lcm.ExecutionConfig(
             device_memory_bytes=2**30, axis_widths={"agent": 1}
         ),
@@ -913,5 +912,5 @@ def test_regime_replace_swaps_the_joint_declaration() -> None:
 def test_regime_replace_of_functions_keeps_the_joint_outputs() -> None:
     """Replacing `utility` leaves the physical shocks available to the model."""
     regime = _declared_regime().replace(functions={"utility": _utility})
-    model = _model(regime)
+    model = _model(regime=regime)
     assert model.initial_state_names(regime_name="working") == ("x", "y")

@@ -413,7 +413,7 @@ def test_probabilistic_gate_is_rejected() -> None:
     """A stochastic (StochasticTransition) gate is out of scope — boolean only."""
     with pytest.raises(RegimeInitializationError, match="boolean"):
         validate_regime_law(
-            Regime(
+            regime=Regime(
                 states={"wage": _WAGE},
                 state_transitions={"wage": fixed_transition("wage")},
                 actions={"work": DiscreteGrid(category_class=Work)},

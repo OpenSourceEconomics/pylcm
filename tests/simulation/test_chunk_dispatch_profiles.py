@@ -143,11 +143,13 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     )
     columns = merge.executable.out_info["alive"]
     assert columns["wealth"].dtype == jnp.float32
-    flat_params = model._process_params(params)
+    flat_params = model._process_params(params=params)
     base_spaces = frozendict(
         {
             name: each.solution.state_action_space(
-                regime_params=regime_kernel_params(flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=name
+                )
             )
             for name, each in regimes.items()
         }

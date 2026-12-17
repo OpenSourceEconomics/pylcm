@@ -192,7 +192,7 @@ def _resolve_process_law_params(
     # Every slot is a law coefficient, so an integer becomes a float here, before
     # any integer range check could apply to it.
     canonical, _ = cast_params_to_canonical_dtypes(
-        cast("FlatParams", collected),
+        flat_params=cast("FlatParams", collected),
         array_writer=None,
         roles=frozendict(
             {

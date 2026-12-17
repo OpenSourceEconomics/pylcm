@@ -17,6 +17,9 @@ from _lcm.dtypes import canonical_float_dtype
 from _lcm.typing import frozen_host_array
 from lcm.typing import Float1D, FloatND, IntND, LoopIndex, ScalarInt
 
+type _RowWords = UInt32[jax.Array | np.ndarray, " rows"]
+type _DeviceRowWords = UInt32[jax.Array, " rows"]
+
 RANDOM_ADDRESS_VERSION = "pylcm.random.v1"
 
 type RandomKind = Literal["shock", "state", "regime", "taste"]
@@ -126,8 +129,8 @@ def draw_row_keys(
     *,
     key: ScalarKey,
     address_words: AddressWords,
-    row_high: UInt32[jax.Array | np.ndarray, " rows"],
-    row_low: UInt32[jax.Array | np.ndarray, " rows"],
+    row_high: _RowWords,
+    row_low: _RowWords,
     period: int | Word | np.uint32,
 ) -> KeyBank:
     """Fold address words, original row high/low words, then period."""
@@ -181,9 +184,7 @@ def _threefry_key_dtype() -> ExtendedDType:
     ).dtype
 
 
-def _row_offset_words(
-    *, count: int
-) -> tuple[UInt32[jax.Array, " rows"], UInt32[jax.Array, " rows"]]:
+def _row_offset_words(*, count: int) -> tuple[_DeviceRowWords, _DeviceRowWords]:
     """Represent chunk offsets without relying on an enabled uint64 dtype."""
     high_blocks, low_blocks = [], []
     for start in range(0, count, _WORD_BASE):

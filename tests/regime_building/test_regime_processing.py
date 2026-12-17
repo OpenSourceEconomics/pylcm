@@ -462,7 +462,7 @@ def _pair_handover_regime() -> tuple[UserRegime, RegimeLaw]:
         },
         actions={},
         functions={"utility": utility},
-    ), bind_regime_law(next_regime)
+    ), bind_regime_law(transition=next_regime)
 
 
 def test_carried_law_registered_for_carried_only_target() -> None:
@@ -482,7 +482,7 @@ def test_carried_law_registered_for_carried_only_target() -> None:
         }
     )
     canonical, _ = _canonicalize_phase_transitions(
-        phase_slice=normalize_regime_phases(working, law=law).simulation,
+        phase_slice=normalize_regime_phases(user_regime=working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
     )
     assert "retired" in canonical["pension_wealth"]
@@ -534,7 +534,7 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
         actions={},
         functions={"utility": utility},
     )
-    law = bind_regime_law(next_regime)
+    law = bind_regime_law(transition=next_regime)
     # `retired` is not named in any per-target dict; its ordinary state need
     # (wealth) is covered by a bare law and the carried law covers the
     # carried state, so it must be reachable and receive both laws.
@@ -546,7 +546,7 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
         }
     )
     canonical, _ = _canonicalize_phase_transitions(
-        phase_slice=normalize_regime_phases(working, law=law).simulation,
+        phase_slice=normalize_regime_phases(user_regime=working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
     )
     assert "retired" in canonical["wealth"]
@@ -591,7 +591,7 @@ def test_mock_regime_get_all_functions_matches_real_regime() -> None:
         },
         "functions": {"utility": utility},
     }
-    law = bind_regime_law(next_regime)
+    law = bind_regime_law(transition=next_regime)
     real = finalize_regimes(
         user_regimes=frozendict({"regime": UserRegime(**kwargs)}),
         laws=frozendict({"regime": law}),

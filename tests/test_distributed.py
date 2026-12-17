@@ -678,7 +678,7 @@ def _compiled_solve_kernel_hlo(
     template, flat params) so the optimized HLO reflects the real solve, then
     returns its text for collective inspection.
     """
-    flat_params = model._process_params({"discount_factor": 0.95})
+    flat_params = model._process_params(params={"discount_factor": 0.95})
     regimes = model._regimes
     topology = _get_regime_V_shapes_and_shardings(
         regimes=regimes, flat_params=flat_params
@@ -704,7 +704,7 @@ def _compiled_solve_kernel_hlo(
             context=SolveBuildContext(
                 state_action_space=regime.solution.state_action_space(
                     regime_params=regime_kernel_params(
-                        flat_params, regime_name=regime_name
+                        flat_params=flat_params, regime_name=regime_name
                     )
                 ),
                 next_regime_to_V_arr=next_regime_to_V_arr,
@@ -2055,7 +2055,7 @@ def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
     freed: list[tuple[int, int]] = []
     without_buffer = BufferRegistry.without_buffer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recording_without_buffer(
         self: BufferRegistry, *, array: jax.Array
     ) -> BufferRegistry:

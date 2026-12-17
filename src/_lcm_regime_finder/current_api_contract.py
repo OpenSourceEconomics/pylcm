@@ -32,7 +32,8 @@ _TRANSITION_FILE = '75a7a7f3eb424d4d3c4526e62cdc5ca11f4f60bf850e5a54518ec427b4f6
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
 # fourth takes the regime names as a set; the fifth annotates its laws as
-# `frozendict`; the sixth annotates the keyword arguments `_read` takes as a `dict`.
+# `frozendict`; the sixth annotates the keyword arguments `_read` takes as a `dict`;
+# the last takes the wrapped function of `_with_signature` by keyword.
 _SCHEDULES_FILES = (
     'b9b26eacf800b5be94f84ba493e4f4686b9ac5b81610303a2ac38b8a1bee8d27',
     '4e7ccbe7dbacb185351281459b8175715e8e2c1408cf53442fae77ae35a55501',
@@ -45,6 +46,7 @@ _SCHEDULES_FILES = (
     'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
     '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
     '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
+    '11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -57,7 +59,8 @@ _AUTHORITIES = frozendict({
           '5d426d8fa08163bc76ffaf1de0765890c863adf5694bef13a75d1916f3f6f483',
           'a7369f2a1b1e83cfa3caf6d2a935a918e028db1c55b8bb69aeb75b8f3e6b6d96',
           '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
-          '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7')),
+          '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
+          '11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a')),
     ),
     '_lcm.regime_building.schedules._ProbabilityConstant': (
         '6fa244c9f417ab0ad7bdf9b4d8c9d93f7dadeef8a4eb61c3f3dbe8baa36bb38d',
@@ -155,6 +158,8 @@ _SCHEDULE_CALLS = frozendict({
         ('38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
         ('1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
+        ('11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({

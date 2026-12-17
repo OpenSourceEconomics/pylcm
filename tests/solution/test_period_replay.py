@@ -413,7 +413,7 @@ def test_a_capture_records_the_tile_widths_the_solve_dispatched(
     regime = model._regimes["working_life"]
     space = regime.solution.state_action_space(
         regime_params=regime_kernel_params(
-            model._process_params(get_params(n_periods=_N_PERIODS)),
+            flat_params=model._process_params(params=get_params(n_periods=_N_PERIODS)),
             regime_name="working_life",
         )
     )

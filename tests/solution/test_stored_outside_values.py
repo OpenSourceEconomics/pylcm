@@ -195,7 +195,7 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
     realise = InformationQueryCell._realise
     own = InformationQueryCell._own
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def checked_realise(
         self: InformationQueryCell,
         *,
@@ -219,7 +219,7 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
         )
         return frame, factors, codes
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def checked_own(
         self: InformationQueryCell,
         *,
@@ -508,7 +508,7 @@ def _solve_with_table(
     tables = []
     original = policy_queries._PolicyQueryKernel.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def tabulating(
         self: policy_queries._PolicyQueryKernel,
         *,
@@ -1223,7 +1223,7 @@ def test_a_failed_law_fails_every_kept_node(monkeypatch: pytest.MonkeyPatch) -> 
     """
     kept_answer = InformationQueryCell._kept_answer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def failed_law(
         self: InformationQueryCell,
         *,

@@ -518,7 +518,11 @@ class _LandingReadArguments:
         context = solve_context(context)
         arguments: dict[str, PytreeValue | ShapeDtypePytree] = {
             **dict(context.state_action_space.actions),
-            **dict(regime_kernel_params(context.flat_params, regime_name=self.target)),
+            **dict(
+                regime_kernel_params(
+                    flat_params=context.flat_params, regime_name=self.target
+                )
+            ),
             "period": jnp.int32(self.period),
             "age": context.ages.values[self.period],
         }
@@ -1844,7 +1848,7 @@ def _projection_operands(
         ):
             raise ValueError("Query operands need canonical flat namespace paths.")
         operands[name] = regime_kernel_params(
-            flat_params, regime_name=cast("str", path[0])
+            flat_params=flat_params, regime_name=cast("str", path[0])
         )[cast("str", path[1])]
     return frozendict(operands)
 

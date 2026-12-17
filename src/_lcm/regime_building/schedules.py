@@ -1031,10 +1031,9 @@ def _fail_if_unknown_entry_regimes(
         )
 
 
-# keyword-only-exempt: primary-argument=func
 def _with_signature[F: UserFunction](
-    func: F,
     *,
+    func: F,
     names: tuple[str, ...],
     sources: tuple[UserFunction, ...],
 ) -> F:
@@ -1147,7 +1146,7 @@ def _indicator(
 ) -> Callable[..., FloatND]:
     """Probability one where a deterministic selector returns `code`."""
     return _with_signature(
-        _Indicator(
+        func=_Indicator(
             selector=in_role(
                 func=selector, role=OutputRole.CODE, kind="Regime selector"
             ),
@@ -1187,7 +1186,7 @@ def _period_masked(
 ) -> Callable[..., FloatND]:
     """A probability cell that is exactly zero outside `periods`."""
     return _with_signature(
-        _PeriodMasked(
+        func=_PeriodMasked(
             cell=in_role(
                 func=cell,
                 role=OutputRole.FLOAT,
@@ -1234,7 +1233,7 @@ def _period_dispatch(
     """Evaluate the case callable selected for the current period."""
     names = tuple(sorted({*names for names in case_names}))
     return _with_signature(
-        _PeriodDispatch(
+        func=_PeriodDispatch(
             cases=cases,
             case_names=case_names,
             case_by_period=case_by_period,
@@ -1602,7 +1601,7 @@ def _period_sum(parts: tuple[UserFunction, ...]) -> Callable[..., FloatND]:
     part_names = tuple(_argument_names(part) for part in parts)
     names = tuple(sorted({*names for names in part_names}))
     return _with_signature(
-        _PeriodSum(parts=parts, part_names=part_names),
+        func=_PeriodSum(parts=parts, part_names=part_names),
         names=_with_period(names),
         sources=parts,
     )

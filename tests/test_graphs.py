@@ -80,7 +80,7 @@ def _view(*, model: Model, phase: Phase | None = None) -> nx.DiGraph:
     assert find_spec("lcm.graphs") is not None, "Missing public lcm.graphs module"
     module = import_module("lcm.graphs")
     assert hasattr(module, "digraph"), "Missing public lcm.graphs.digraph callable"
-    return module.digraph(model, phase=phase)
+    return module.digraph(model=model, phase=phase)
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_digraph_preserves_period_nodes_terminal_and_isolated_starts(
 
 def test_find_regimes_checks_a_native_model(period_model: Model) -> None:
     """The public checker accepts a Model without evaluating its utility."""
-    report = find_regimes(period_model, facts_backend="metadata")
+    report = find_regimes(model=period_model, facts_backend="metadata")
     layers = report["layers"]
     assert isinstance(layers, frozendict)
     assert layers["layout_check"] == "PASS"
@@ -129,8 +129,8 @@ def test_find_regimes_checks_a_native_model(period_model: Model) -> None:
 
 def test_reports_are_frozen_json_trees(period_model: Model) -> None:
     """Reports cannot be edited in place, and `json.dumps` takes them as they are."""
-    report = find_regimes(period_model, facts_backend="metadata")
-    curve = layout_curve(period_model, facts_backend="metadata")
+    report = find_regimes(model=period_model, facts_backend="metadata")
+    curve = layout_curve(model=period_model, facts_backend="metadata")
     recommendation = LinearRegimeCostModel(
         reference_scales=(1, 2, 3)
     ).as_recommendation()
@@ -146,7 +146,7 @@ def test_reports_are_frozen_json_trees(period_model: Model) -> None:
 
 def test_layout_curve_runs_the_layout_search_alone(*, period_model: Model) -> None:
     """The public entry point returns the layout search's own record."""
-    curve = thaw_json(layout_curve(period_model, facts_backend="metadata"))
+    curve = thaw_json(layout_curve(model=period_model, facts_backend="metadata"))
     expected = analyze_layouts(period_model, facts_backend="metadata")
     assert isinstance(curve, dict)
     assert {"curve", "lower_bound", "finest_count"} <= curve.keys()
@@ -158,7 +158,7 @@ def test_layout_curve_runs_the_layout_search_alone(*, period_model: Model) -> No
 def test_find_regimes_writes_html(*, period_model: Model, tmp_path: Path) -> None:
     """Users can read the result without running another command."""
     output = tmp_path / "report"
-    find_regimes(period_model, output=output, facts_backend="metadata")
+    find_regimes(model=period_model, output=output, facts_backend="metadata")
     assert (output / "report.html").is_file()
 
 
@@ -168,7 +168,7 @@ def test_find_regimes_refuses_existing_output(
     """An existing report directory is protected from replacement."""
     with pytest.raises(FileExistsError):
         find_regimes(
-            period_model,
+            model=period_model,
             output=tmp_path,
             facts_backend="metadata",
         )
@@ -475,7 +475,7 @@ def test_analysis_preserves_source_only_conditional_draw(
         fixed_params={"discount_factor": 1.0},
         enable_jit=False,
     )
-    report = find_regimes(model, facts_backend=facts_backend)
+    report = find_regimes(model=model, facts_backend=facts_backend)
     analysis = report["analysis"]
     assert isinstance(analysis, frozendict)
     declarations = analysis["declarations"]
@@ -498,7 +498,7 @@ def test_analysis_preserves_conditioned_current_shock(
 ) -> None:
     """Income-risk conditioning remains in the alive value domain."""
     report = find_regimes(
-        stochastic_volatility_model(
+        model=stochastic_volatility_model(
             n_periods=3,
             wealth_n_points=8,
             consumption_n_points=8,
@@ -528,7 +528,7 @@ def test_analysis_preserves_conditioned_current_shock(
 def test_every_backend_records_its_choice(
     *, period_model: Model, facts_backend: FactsBackend
 ) -> None:
-    result = analyze_regime_structure(period_model, facts_backend=facts_backend)
+    result = analyze_regime_structure(model=period_model, facts_backend=facts_backend)
     assert result.facts_backend == facts_backend
     assert _record(result.to_dict()["layers"])["facts"] == facts_backend
     assert result.candidates
@@ -536,9 +536,9 @@ def test_every_backend_records_its_choice(
 
 def test_analysis_requires_a_backend(period_model: Model) -> None:
     with pytest.raises(TypeError, match="facts_backend"):
-        analyze_regime_structure(period_model)  # ty: ignore[missing-argument]
+        analyze_regime_structure(model=period_model)  # ty: ignore[missing-argument]
     with pytest.raises(TypeError, match="facts_backend"):
-        find_regimes(period_model)  # ty: ignore[missing-argument]
+        find_regimes(model=period_model)  # ty: ignore[missing-argument]
 
 
 def test_analyze_regime_structure_returns_a_typed_recommendation(
@@ -547,7 +547,9 @@ def test_analyze_regime_structure_returns_a_typed_recommendation(
     """The recommendation links directly to an immutable candidate or the original."""
     module = import_module("lcm.graphs")
     assert hasattr(module, "analyze_regime_structure")
-    result = module.analyze_regime_structure(period_model, facts_backend="metadata")
+    result = module.analyze_regime_structure(
+        model=period_model, facts_backend="metadata"
+    )
     assert isinstance(result, module.RegimeAnalysisResult)
     assert result.original.cost is not None
     assert result.candidates
@@ -571,7 +573,9 @@ def test_analyze_regime_structure_writes_an_explicit_report(
     """Report writing accepts a string and protects an existing directory."""
     module = import_module("lcm.graphs")
     assert hasattr(module, "analyze_regime_structure")
-    result = module.analyze_regime_structure(period_model, facts_backend="metadata")
+    result = module.analyze_regime_structure(
+        model=period_model, facts_backend="metadata"
+    )
     output = tmp_path / "typed-report"
     result.write_report(str(output))
     text = (output / "report.html").read_text()
@@ -604,7 +608,7 @@ def test_analysis_custom_cost_is_used_during_search(period_model: Model) -> None
         minimum_improvement=0.25,
     )
     result = module.analyze_regime_structure(
-        period_model,
+        model=period_model,
         cost_model=model,
         facts_backend="metadata",
     )
@@ -619,7 +623,7 @@ def test_a_layout_that_only_ties_the_original_is_not_recommended(
     *, period_model: Model, tmp_path: Path
 ) -> None:
     """With no improvement, the result and the report both retain the original."""
-    result = analyze_regime_structure(period_model, facts_backend="metadata")
+    result = analyze_regime_structure(model=period_model, facts_backend="metadata")
     assert result.recommendation is result.original
     result.write_report(tmp_path / "report")
     assert "retains the original model" in (tmp_path / "report/report.html").read_text()
@@ -726,7 +730,9 @@ def test_conditioned_persistent_process_preserves_original_phase_inputs(
         enable_jit=False,
     )
     module = import_module("lcm.graphs")
-    report = module.analyze_regime_structure(model, facts_backend="metadata").to_dict()
+    report = module.analyze_regime_structure(
+        model=model, facts_backend="metadata"
+    ).to_dict()
     declaration = _record(_record(report["analysis"])["declarations"])
     cells = {str(cell["id"]): cell for cell in _records(declaration["cells"])}
     transitions = [
@@ -807,7 +813,7 @@ def test_target_conditioned_process_preserves_needed_source_history() -> None:
     )
     report = (
         import_module("lcm.graphs")
-        .analyze_regime_structure(model, facts_backend="metadata")
+        .analyze_regime_structure(model=model, facts_backend="metadata")
         .to_dict()
     )
     analysis = _record(report["analysis"])

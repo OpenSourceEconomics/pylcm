@@ -129,8 +129,8 @@ def _build_regime(
     }
     spec.update(overrides)
     regime = UserRegime(**spec)
-    bound = bind_regime_law(law)
-    validate_regime_law(regime, law=bound)
+    bound = bind_regime_law(transition=law)
+    validate_regime_law(regime=regime, law=bound)
     return regime, bound
 
 
@@ -155,7 +155,7 @@ def _carried_state_transitions() -> dict[str, StateTransitionEntry]:
 def test_bare_slot_values_broadcast_to_both_phases() -> None:
     """A regime without `Phased` values normalizes to two identical phase specs."""
     regime, law = _build_regime()
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.functions["utility"] is _utility
     assert spec.simulation.functions["utility"] is _utility
     assert dict(spec.solution.grid_states) == dict(spec.simulation.grid_states)
@@ -174,7 +174,7 @@ def test_phased_function_splits_into_phase_variants() -> None:
             "bonus": Phased(solve=_solve_variant, simulate=_simulate_variant),
         }
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.functions["bonus"] is _solve_variant
     assert spec.simulation.functions["bonus"] is _simulate_variant
 
@@ -190,7 +190,7 @@ def test_carried_state_derivation() -> None:
         states=_carried_states(),
         state_transitions=_carried_state_transitions(),
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.carried_only_state_names == frozenset({"pension_wealth"})
     assert spec.solution.functions["pension_wealth"] is _impute_pension_wealth
     assert "pension_wealth" not in spec.solution.grid_states
@@ -212,7 +212,7 @@ def test_phased_state_transition_splits_into_phase_variants() -> None:
     regime, law = _build_regime(
         state_transitions={"wealth": Phased(solve=_belief_law, simulate=_true_law)}
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.state_transitions["wealth"] is _belief_law
     assert spec.simulation.state_transitions["wealth"] is _true_law
 
@@ -224,7 +224,7 @@ def test_phased_regime_transition_splits_into_phase_variants() -> None:
         return jnp.asarray(0, dtype=jnp.int32)
 
     regime, law = _build_regime(law=Phased(solve=_planned, simulate=_next_regime))
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.regime_transition is _planned
     assert spec.simulation.regime_transition is _next_regime
     assert spec.solution.stochastic_regime_transition is False
@@ -240,7 +240,7 @@ def test_phased_markov_regime_transition_sets_stochastic_flags() -> None:
             simulate=StochasticTransition(func=_next_regime_probs),
         )
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.stochastic_regime_transition is True
     assert spec.simulation.stochastic_regime_transition is True
 
@@ -348,7 +348,7 @@ def test_terminal_regime_with_carried_state_is_rejected() -> None:
     """Terminal regimes have no next period to carry a state into."""
     with pytest.raises(RegimeInitializationError, match=r"[Tt]erminal"):
         validate_regime_law(
-            UserRegime(
+            regime=UserRegime(
                 states={
                     "pension_wealth": Phased(
                         solve=_impute_pension_wealth, simulate=_pension_grid()
@@ -356,7 +356,7 @@ def test_terminal_regime_with_carried_state_is_rejected() -> None:
                 },
                 functions={"utility": lambda pension_wealth: pension_wealth},
             ),
-            law=bind_regime_law(None),
+            law=bind_regime_law(transition=None),
         )
 
 
@@ -796,7 +796,7 @@ def test_per_target_dicts_with_different_targets_are_phase_local() -> None:
             )
         }
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.state_transitions["wealth"] == {"working": _next_wealth}
     assert spec.simulation.state_transitions["wealth"] == {"retired": _next_wealth}
 

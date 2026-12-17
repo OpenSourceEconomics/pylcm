@@ -370,7 +370,7 @@ def test_a_fast_route_failure_the_serial_route_does_not_reproduce_surfaces(
     original = _ValidationSummary.valid
     calls: list[None] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def fails_once(
         self: _ValidationSummary, *, memory: SimulationMemory | None
     ) -> tuple[bool, SimulationMemory | None]:

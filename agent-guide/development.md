@@ -252,10 +252,15 @@ There are exactly three exemptions:
    function. The declaration is `Keyword-only exemption: arithmetic-only module.`
 
 1. **A public loader with one natural primary resource argument** — keep that resource
-   positional while making every option keyword-only. Mark the function with the exact
-   primary parameter so the exception remains auditable:
+   positional while making every option keyword-only. A public loader is a module-level
+   function of a public module of `src/lcm` that reads the resource its one positional
+   argument names and returns what it holds; the reviewed list is
+   `PRIMARY_ARGUMENT_LOADERS` in `tests/ci/keyword_only_convention.py` (today
+   `lcm.persistence.load_snapshot`). Mark the function with the exact primary parameter
+   so the exception remains auditable; a marker on anything else (an internal
+   validator, a test double, a public function that loads nothing) is `KWO005`:
 
-   ```python
+   ```text
    # keyword-only-exempt: primary-argument=path
    def load_snapshot(path: Path, *, exclude: Sequence[str] = ()) -> Snapshot: ...
    ```

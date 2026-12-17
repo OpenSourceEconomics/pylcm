@@ -45,9 +45,9 @@ graph transformations, or predict their measured runtime.
 ```python
 from lcm.graphs import digraph
 
-graph = digraph(model)
-solve_graph = digraph(model, phase="solve")
-simulation_graph = digraph(model, phase="simulate")
+graph = digraph(model=model)
+solve_graph = digraph(model=model, phase="solve")
+simulation_graph = digraph(model=model, phase="simulate")
 # Equivalent discoverable Model method:
 solve_graph = model.to_networkx(phase="solve")
 ```
@@ -580,7 +580,7 @@ and `solution.values[step][regime]` load only the requested value entry and veri
 checksum first. Whole-store numerical traversal is explicit through
 `solution.values.materialize()`; per-coordinate access preserves independent laziness.
 For ordinary array artifacts, `store[ref]` does the same. A plugin-defined PyTree
-requires `store.materialize(ref, template=...)` (as used by model replay) so its
+requires `store.materialize(ref=ref, template=...)` (as used by model replay) so its
 non-executable archive leaves can be rebuilt safely. `LoadState.UNLOADED` is storage
 state, not an omission reason.
 

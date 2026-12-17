@@ -272,7 +272,7 @@ def test_feature_dc_euler_and_valuation_share_one_actual_floor_preparation(
     original_prepare = DCEGMQuery.evaluate_floor
     original_read = DCEGMQuery._read_at_floor
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_prepare(
         self: DCEGMQuery, *, pool: EconFunctionKwargs
     ) -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
@@ -379,7 +379,7 @@ def test_dc_valuation_coverage_stays_in_its_owned_masked_target_slot(
         calls.append((arguments["floor_state"], result, returned))
         return returned
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_guard(
         self: _RegimeMassGuardedCore,
         *,

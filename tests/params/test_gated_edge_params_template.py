@@ -221,14 +221,14 @@ def test_engine_edge_namespace_holds_exactly_the_template_slots() -> None:
         wife_fallback=_wife_fallback(projection=_wife_fallback_wage),
     )
     flat_params = model._process_params(
-        {
+        params={
             "discount_factor": DISCOUNT_FACTOR,
             "meeting_rate": 1.0,
             "marriage_premium": 0.25,
             "wife_fallback_weight": 0.4,
         }
     )
-    assert set(edge_params(flat_params, source="single_f")) == {
+    assert set(edge_params(flat_params=flat_params, source="single_f")) == {
         "married_terminal__meeting_rate",
         "married_terminal__predicate__marriage_premium",
         "married_terminal__routes__f__fallback__wage__wife_fallback_weight",
@@ -243,7 +243,7 @@ def test_source_regime_flat_params_hold_no_edge_key() -> None:
         wife_fallback=_wife_fallback(projection=_wife_fallback_wage),
     )
     flat_params = model._process_params(
-        {
+        params={
             "discount_factor": DISCOUNT_FACTOR,
             "meeting_rate": 1.0,
             "marriage_premium": 0.25,

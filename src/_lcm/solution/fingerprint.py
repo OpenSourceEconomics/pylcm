@@ -547,7 +547,9 @@ def fingerprint_solution_support(
                 name,
                 _grid_support(
                     regime=regime,
-                    regime_params=regime_kernel_params(flat_params, regime_name=name),
+                    regime_params=regime_kernel_params(
+                        flat_params=flat_params, regime_name=name
+                    ),
                     process_grid_resolver=process_grid_resolver,
                 ),
             )
@@ -569,7 +571,7 @@ def _fingerprint_resolved_solution_support(
                 {
                     param_name: _param_shape_signature(value)
                     for param_name, value in regime_kernel_params(
-                        flat_params, regime_name=name
+                        flat_params=flat_params, regime_name=name
                     ).items()
                 },
             )
@@ -781,7 +783,9 @@ def fingerprint_model_programs(
         {
             name: _grid_support(
                 regime=regime,
-                regime_params=regime_kernel_params(flat_params, regime_name=name),
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=name
+                ),
                 process_grid_resolver=process_grid_resolver,
             )
             for name, regime in regimes.items()
@@ -873,7 +877,7 @@ def fingerprint_model_declarations(
             _clock_record(ages),
             {name: int(code) for name, code in regime_names_to_ids.items()},
             {
-                name: _project_user_regime_declaration(regime, law=laws[name])
+                name: _project_user_regime_declaration(regime=regime, law=laws[name])
                 for name, regime in user_regimes.items()
             },
             fixed_params,
@@ -1001,7 +1005,7 @@ def fingerprint_model_structure(
                 # defaults, closures and globals instead of relying on compiled
                 # wrapper identity.
                 "declaration": _project_user_regime_declaration(
-                    user_regimes[name], law=laws[name]
+                    regime=user_regimes[name], law=laws[name]
                 ),
                 "fixed_params": projected_fixed_params[name],
             }
@@ -1121,10 +1125,9 @@ def _grid_support(
 _TRANSITION_SLOTS = frozenset({"state_transitions", "transition"})
 
 
-# keyword-only-exempt: primary-argument=regime
 def _project_user_regime_declaration(
-    regime: FinalizedUserRegime,
     *,
+    regime: FinalizedUserRegime,
     law: RegimeLaw,
 ) -> frozendict[str, str | frozendict[str, _Reachable]]:
     """Return the semantic dataclass fields of the regime and its law.

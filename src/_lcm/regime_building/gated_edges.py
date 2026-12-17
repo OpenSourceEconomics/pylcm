@@ -97,6 +97,8 @@ from lcm.typing import (
     UserFunction,
 )
 
+type _ScalarAnyInt = Int[Scalar, ""]
+
 # An edge callable the router maps over a population: a gate evaluator or a
 # fallback-state projector, called with keyword arguments.
 type EdgeCallable = Callable[..., ArrayTree]
@@ -218,8 +220,8 @@ def bind_edge_period_context(
     *,
     func: Callable[..., ArrayTree],
     fold_period: int,
-    fold_age: AgeValue | ScalarFloat | Int[Scalar, ""] | None,
-) -> frozendict[ReferenceName, Int[Scalar, ""] | ScalarFloat]:
+    fold_age: AgeValue | ScalarFloat | _ScalarAnyInt | None,
+) -> frozendict[ReferenceName, _ScalarAnyInt | ScalarFloat]:
     """Bind the target-fold context an edge callable explicitly declares.
 
     `period` is an `int32` scalar; `age` keeps the dtype `jnp.asarray` gives the
@@ -1848,7 +1850,9 @@ def build_reference_params_mapping_for_fold(
     """
     return frozendict(
         {
-            regime_name: regime_kernel_params(flat_params, regime_name=regime_name)
+            regime_name: regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            )
             for regime_name in unique_in_order((edge.target, *edge.reference_regimes))
         }
     )

@@ -154,7 +154,7 @@ def validate_regimes(
 ) -> None:
     """Validate every regime against the law its model binds for it."""
     for name, regime in regimes.items():
-        validate_regime_law(regime, law=laws[name])
+        validate_regime_law(regime=regime, law=laws[name])
 
 
 def validate_composition_action_targets(
@@ -362,7 +362,7 @@ def _validate_renegotiation(
         source=source,
         regime=regime,
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     grid = getattr(
         spec, "solution" if phase == "solve" else "simulation"
     ).grid_states.get(declaration.rule.state)
@@ -536,7 +536,7 @@ def _validate_composition_action_projection(
     phase: Phase,
 ) -> None:
     """Require a complete mapping into the actual phase's destination state."""
-    spec = normalize_regime_phases(destination, law=law)
+    spec = normalize_regime_phases(user_regime=destination, law=law)
     expected = set(
         getattr(spec, "solution" if phase == "solve" else "simulation").grid_states
     )
@@ -651,8 +651,7 @@ def _validate_composition_actions(regime: Regime) -> None:
         )
 
 
-# keyword-only-exempt: primary-argument=regime
-def validate_regime_law(regime: Regime, *, law: RegimeLaw) -> None:
+def validate_regime_law(*, regime: Regime, law: RegimeLaw) -> None:
     """Validate a regime against the law its model binds for it.
 
     The regime itself has passed `validate_regime` when it was constructed;
@@ -670,10 +669,12 @@ def validate_regime_law(regime: Regime, *, law: RegimeLaw) -> None:
     if law.gated_edges:
         _validate_gated_edges(regime=regime, law=law)
     transition = law.decomposed_transition
-    _validate_law_consistency(regime, transition=transition, terminal=law.terminal)
+    _validate_law_consistency(
+        regime=regime, transition=transition, terminal=law.terminal
+    )
     # The law's phase grammar (its variants, terminality against carried
     # states and the aggregator) is validated by the normalizer.
-    normalize_regime_phases(regime, law=law)
+    normalize_regime_phases(user_regime=regime, law=law)
 
 
 def fail_if_a_joint_target_is_unreachable(
@@ -1032,9 +1033,8 @@ def _validate_logical_consistency(regime: Regime) -> None:
         raise RegimeInitializationError(msg)
 
 
-# keyword-only-exempt: primary-argument=regime
 def _validate_law_consistency(
-    regime: Regime, *, transition: DecomposedTransition, terminal: bool
+    *, regime: Regime, transition: DecomposedTransition, terminal: bool
 ) -> None:
     """Validate the regime's law and what the regime declares against it.
 
@@ -1374,10 +1374,12 @@ def _validate_completeness(
             regime=regime, reserved_value_columns=reserved_value_columns
         )
     )
-    error_messages.extend(_state_transition_coverage_errors(regime, law=law))
-    error_messages.extend(_validate_function_output_grid_indexing(regime, law=law))
-    error_messages.extend(_koopmans_aggregator_errors(regime, law=law))
-    error_messages.extend(_certainty_equivalent_errors(regime, law=law))
+    error_messages.extend(_state_transition_coverage_errors(regime=regime, law=law))
+    error_messages.extend(
+        _validate_function_output_grid_indexing(regime=regime, law=law)
+    )
+    error_messages.extend(_koopmans_aggregator_errors(regime=regime, law=law))
+    error_messages.extend(_certainty_equivalent_errors(regime=regime, law=law))
     error_messages.extend(_expected_utility_aggregator_errors(regime))
 
     states_and_actions_overlap = set(regime.states) & set(regime.actions)
@@ -1425,8 +1427,7 @@ def _published_value_column_errors(
     )
 
 
-# keyword-only-exempt: primary-argument=regime
-def _koopmans_aggregator_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str, ...]:
+def _koopmans_aggregator_errors(*, regime: Regime, law: RegimeLaw) -> tuple[str, ...]:
     """Collect errors for a regime's Koopmans aggregator declaration.
 
     - `CE` is the reserved name the aggregator receives the continuation under,
@@ -1512,8 +1513,7 @@ def _expected_utility_aggregator_errors(regime: Regime) -> tuple[str, ...]:
     return (msg,)
 
 
-# keyword-only-exempt: primary-argument=regime
-def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str, ...]:
+def _certainty_equivalent_errors(*, regime: Regime, law: RegimeLaw) -> tuple[str, ...]:
     """Collect errors for a regime's `certainty_equivalent` declaration.
 
     - terminal regimes have no continuation value to aggregate
@@ -1609,9 +1609,8 @@ def _certainty_equivalent_errors(regime: Regime, *, law: RegimeLaw) -> tuple[str
     return tuple(error_messages)
 
 
-# keyword-only-exempt: primary-argument=regime
 def _validate_function_output_grid_indexing(
-    regime: Regime, *, law: RegimeLaw
+    *, regime: Regime, law: RegimeLaw
 ) -> tuple[str, ...]:
     """Detect the regime-function-output / discrete-grid-indexed-input name clash.
 
@@ -1660,7 +1659,7 @@ def _validate_function_output_grid_indexing(
             }
         )
     )
-    consumers = _collect_indexing_consumers(regime, law=law)
+    consumers = _collect_indexing_consumers(regime=regime, law=law)
 
     errors: list[str] = []
     for consumer_name, func in consumers:
@@ -1705,9 +1704,8 @@ def _function_input_names(
     return frozendict(result)
 
 
-# keyword-only-exempt: primary-argument=regime
 def _collect_indexing_consumers(
-    regime: Regime, *, law: RegimeLaw
+    *, regime: Regime, law: RegimeLaw
 ) -> tuple[tuple[FunctionName, ConstraintLike], ...]:
     """Return `(name, callable)` pairs whose bodies are scanned for the clash.
 
@@ -1870,9 +1868,8 @@ def _joint_transition_grammar_errors(regime: Regime) -> tuple[str, ...]:  # noqa
     return tuple(error_messages)
 
 
-# keyword-only-exempt: primary-argument=regime
 def _state_transition_coverage_errors(
-    regime: Regime, *, law: RegimeLaw
+    *, regime: Regime, law: RegimeLaw
 ) -> tuple[str, ...]:
     """Validate that ordinary or joint laws cover the regime's states."""
     error_messages: list[str] = []

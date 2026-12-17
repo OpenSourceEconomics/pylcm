@@ -42,7 +42,7 @@ def _check_probes(*, model: Model, params: UserParams) -> None:
     """Run the solver's parameter-dependent preconditions, and nothing else."""
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
         materializer=None,
     )
 

@@ -60,7 +60,7 @@ class _SolveObservation:
     values: ValueStore | Mapping[int, Mapping[RegimeName, FloatND]]
 
 
-# keyword-only-exempt: primary-argument=frontier
+# keyword-only-exempt: library-callback=Python.descriptor_binding
 def _bind_whole_frontier(
     frontier: backward_induction._LazyCandidateFrontier,
     /,
@@ -106,7 +106,7 @@ def _observe_solve(
     # holds every candidate the solve bound.
     bound_frontiers: list[backward_induction._LazyCandidateFrontier] = []
 
-    # keyword-only-exempt: primary-argument=frontier
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recording_candidate(
         frontier: backward_induction._LazyCandidateFrontier,
         /,

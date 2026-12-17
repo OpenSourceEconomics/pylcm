@@ -101,11 +101,10 @@ type RegimeLawDeclaration = (
 )
 
 
-# keyword-only-exempt: primary-argument=transition
 @beartype(conf=REGIME_CONF)
 def bind_regime_law(
-    transition: RegimeLawDeclaration,
     *,
+    transition: RegimeLawDeclaration,
     gated_edges: frozendict[RegimeName, GatedEdge] = frozendict({}),
 ) -> RegimeLaw:
     """Validate a source's law and attach the gated edges that apply to it.

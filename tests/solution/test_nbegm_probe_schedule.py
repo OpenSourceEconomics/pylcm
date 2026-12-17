@@ -70,7 +70,7 @@ def _run_probes(*, model: Model, params: UserParams | None = None) -> None:
     check_solver_params(
         regimes=model._regimes,
         flat_params=model._process_params(
-            ride_toy.build_params() if params is None else params
+            params=ride_toy.build_params() if params is None else params
         ),
         materializer=None,
     )

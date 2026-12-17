@@ -743,10 +743,10 @@ def _materialize_artifact_projection[C: _ArrayCopier | None](
             continue
         try:
             template_snapshot, array_copier = snapshot_artifact_template_declaration(
-                artifact_authority, array_copier=array_copier
+                authority=artifact_authority, array_copier=array_copier
             )
             materialized, array_copier = store._materialize_from_template_snapshot(  # noqa: SLF001
-                ref,
+                ref=ref,
                 template_snapshot=template_snapshot,
                 array_copier=array_copier,
                 host_uploads=host_uploads,
@@ -1799,7 +1799,7 @@ class Model:
         laws = frozendict(
             {
                 name: bind_regime_law(
-                    transition,
+                    transition=transition,
                     gated_edges=prepared_graph.laws[name].gated_edges,
                 )
                 for name, transition in demanded_transitions.items()
@@ -2263,7 +2263,7 @@ class Model:
         """Canonicalize once, acquire once, then validate the same real programs."""
         self._check_identity_runtime()
         flat_params, array_writer = self._canonicalize_params(
-            params,
+            params=params,
             array_writer=array_writer,
             use_categorical_codes=use_categorical_codes,
         )
@@ -2299,7 +2299,7 @@ class Model:
         the immutable model.graph declaration and contains no same-period edges.
         Conversion does not solve the model or prepare execution.
         """
-        return digraph(self, phase=phase)
+        return digraph(model=self, phase=phase)
 
     def get_declarations(self) -> ModelDeclarations:
         """Return resolved graph declarations and their declared function inputs.
@@ -3778,9 +3778,9 @@ class Model:
                     "payload."
                 )
             materialized = replay_store._materialize_from_template_snapshot(  # noqa: SLF001
-                ref,
+                ref=ref,
                 template_snapshot=snapshot_artifact_template_declaration(
-                    authority, array_copier=None
+                    authority=authority, array_copier=None
                 )[0],
                 array_copier=None,
             )[0]
@@ -3838,7 +3838,7 @@ class Model:
         )
         try:
             authority, entry_allocations = snapshot_solution_authority(
-                bind_declared_solution_authority(
+                authority=bind_declared_solution_authority(
                     authority=declared_authority,
                     artifact_descriptors=frozendict(metadata.artifact_descriptors),
                     regimes=self._regimes,
@@ -3982,7 +3982,7 @@ class Model:
             raise InvalidSimulationInputError(msg)
         try:
             values, entry_allocations = snapshot_value_store(
-                cast("ValueStore", supplied_values),
+                store=cast("ValueStore", supplied_values),
                 array_copier=entry_allocations,
                 native_values=entry_allocations is not None,
             )
@@ -4486,7 +4486,7 @@ class Model:
                 continue
             base_state_action_space = regime.solution.state_action_space(
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=regime_name
+                    flat_params=flat_params, regime_name=regime_name
                 ),
                 process_grid_resolver=process_grid_resolver,
             )
@@ -5807,7 +5807,7 @@ class Model:
         processed_params = None
         if joint_normal_declarations(regime.simulation.grids):
             flat_params, allocations = self._process_params_with_writer(
-                params,
+                params=params,
                 array_writer=allocations,
                 use_categorical_codes=use_categorical_codes,
             )
@@ -5907,7 +5907,7 @@ class Model:
             flat_params = processed_params
         else:
             flat_params, allocations = self._process_params_with_writer(
-                params,
+                params=params,
                 array_writer=allocations,
                 use_categorical_codes=use_categorical_codes,
             )
@@ -6054,7 +6054,9 @@ class Model:
                     {n: jnp.asarray(g).dtype for n, g in grids.items()}
                 ),
                 next_regime_to_V_arr=next_V,
-                flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
+                flat_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
                 period=period,
                 age=self._time.values[period],  # noqa: PD011
                 in_regime=jnp.ones(n_rows, dtype=bool),
@@ -6125,7 +6127,7 @@ class Model:
                             next_values=next_V,
                             references=references,
                             params=regime_kernel_params(
-                                flat_params, regime_name=regime_name
+                                flat_params=flat_params, regime_name=regime_name
                             ),
                             period=jnp.int32(period),
                             age=self._time.values[period],  # noqa: PD011
@@ -6170,7 +6172,9 @@ class Model:
             regime_params=frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             ),
             regime_name=regime_name,
@@ -6324,10 +6328,10 @@ class Model:
             regime.simulation.grids
         ).items():
             if state_name in process.states:
-                flat = self._process_params(params)
+                flat = self._process_params(params=params)
                 law_params = {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat, regime_name=regime_name),
+                    **regime_kernel_params(flat_params=flat, regime_name=regime_name),
                 }
                 bounds = process.compute_grid_bounds(
                     mean=cast("FloatND", law_params[f"{group}__mean"])
@@ -6420,7 +6424,7 @@ class Model:
             raise InvalidSimulationInputError(msg)
         states = regime.solution.state_action_space(
             regime_params=regime_kernel_params(
-                self._process_params(params), regime_name=regime_name
+                flat_params=self._process_params(params=params), regime_name=regime_name
             )
         ).states
         if state_name not in states:
@@ -6594,7 +6598,7 @@ class Model:
             initial_conditions=initial_conditions
         )
         flat_params = self._process_params(
-            params, use_categorical_codes=use_categorical_codes
+            params=params, use_categorical_codes=use_categorical_codes
         )
         initial_conditions = split_initial_conditions(
             initial_conditions=initial_conditions,
@@ -6685,7 +6689,9 @@ class Model:
                     name: frozendict(
                         {
                             **regime.resolved_fixed_params,
-                            **regime_kernel_params(flat_params, regime_name=name),
+                            **regime_kernel_params(
+                                flat_params=flat_params, regime_name=name
+                            ),
                         }
                     )
                     for name, regime in self._regimes.items()
@@ -6838,34 +6844,32 @@ class Model:
             key=fingerprint_flat_params(flat_params), build=validate
         )
 
-    # keyword-only-exempt: primary-argument=params
     def _process_params(
         self,
-        params: UserParams,
         *,
+        params: UserParams,
         runtime_checks: bool = True,
         use_categorical_codes: bool = False,
     ) -> FlatParams:
         """Keep ordinary helper callers on their original canonical checks."""
         return self._process_params_with_writer(
-            params,
+            params=params,
             array_writer=None,
             runtime_checks=runtime_checks,
             use_categorical_codes=use_categorical_codes,
         )[0]
 
-    # keyword-only-exempt: primary-argument=params
     def _process_params_with_writer[A: SimulationEntryAllocations | None](
         self,
-        params: UserParams,
         *,
+        params: UserParams,
         array_writer: A,
         runtime_checks: bool = True,
         use_categorical_codes: bool = False,
     ) -> tuple[FlatParams, A]:
         """Canonicalize and check; the owner comes back holding the uploads."""
         flat_params, array_writer = self._canonicalize_params(
-            params,
+            params=params,
             array_writer=array_writer,
             use_categorical_codes=use_categorical_codes,
         )
@@ -6876,11 +6880,10 @@ class Model:
         )
         return flat_params, array_writer
 
-    # keyword-only-exempt: primary-argument=params
     def _canonicalize_params[A: SimulationEntryAllocations | None](
         self,
-        params: UserParams,
         *,
+        params: UserParams,
         array_writer: A,
         use_categorical_codes: bool = False,
     ) -> tuple[FlatParams, A]:
@@ -6944,7 +6947,7 @@ class Model:
             # before canonicalization can allocate another numeric payload.
             array_writer = array_writer.with_published(stage="params", tree=flat_params)
         flat_params, array_writer = cast_params_to_canonical_dtypes(
-            flat_params,
+            flat_params=flat_params,
             array_writer=array_writer,
             roles=template_roles(self._params_template),
         )
@@ -7003,7 +7006,7 @@ class Model:
                 ),
             )
             group_flat_params, array_writer = cast_params_to_canonical_dtypes(
-                group_flat_params,
+                flat_params=group_flat_params,
                 array_writer=array_writer,
                 roles=frozendict(
                     {
@@ -7033,7 +7036,9 @@ class Model:
                 params = frozendict(
                     {
                         **regime.resolved_fixed_params,
-                        **regime_kernel_params(flat_params, regime_name=regime_name),
+                        **regime_kernel_params(
+                            flat_params=flat_params, regime_name=regime_name
+                        ),
                     }
                 )
                 validate_joint_normal_params(

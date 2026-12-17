@@ -482,7 +482,7 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 .landing_checks
             ),
         )
-        selected_states = mapping_of(output[2], leaf=jax.ShapeDtypeStruct)
+        selected_states = mapping_of(value=output[2], leaf=jax.ShapeDtypeStruct)
         if selected_states:
             retained, inventory = inventory.operation(
                 function=apply_retained_state_updates,
@@ -496,11 +496,11 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
                 agent_arg_names=("states", "updates", "holders"),
                 agent_outputs=True,
             )
-            updated_states[name] = mapping_of(retained, leaf=jax.ShapeDtypeStruct)
+            updated_states[name] = mapping_of(value=retained, leaf=jax.ShapeDtypeStruct)
         source_answer, source_frame = originals.get(name, (answer, frame))
         names = regime.simulation.composition_queries[period].physical_names
-        source_physical = mapping_of(source_frame[0], leaf=jax.ShapeDtypeStruct)
-        target_physical = mapping_of(frame[0], leaf=jax.ShapeDtypeStruct)
+        source_physical = mapping_of(value=source_frame[0], leaf=jax.ShapeDtypeStruct)
+        target_physical = mapping_of(value=frame[0], leaf=jax.ShapeDtypeStruct)
         reporting_sources = {name} | {
             source for source, target, *_ in routes if target == name
         }

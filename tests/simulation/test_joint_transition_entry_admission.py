@@ -513,7 +513,7 @@ def test_joint_mapping_owners_expose_all_array_leaves(
     observed_leaf_counts: list[int] = []
     original_with_derived = SimulationMemory.with_derived
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def with_derived_and_record(
         self: SimulationMemory, *, tree: PytreeValue
     ) -> SimulationMemory:
@@ -701,7 +701,7 @@ def test_joint_owner_contexts_restore_memory_after_probability_error(
     holders: list[weakref.ReferenceType[SimulationMemory]] = []
     original_with_derived = SimulationMemory.with_derived
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def with_derived_and_keep(
         self: SimulationMemory, *, tree: PytreeValue
     ) -> SimulationMemory:

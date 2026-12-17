@@ -422,7 +422,7 @@ def _evaluated_rows(
     rows = {}
     original = query_information.InformationQueryCell.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def record(
         self: query_information.InformationQueryCell,
         *,
@@ -805,7 +805,7 @@ def _continuation_values(
     call_cell = query_information.InformationQueryCell.__call__
     call_ce = Q_and_F._ComputeCE.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def cell(
         self: query_information.InformationQueryCell,
         *,
@@ -914,7 +914,7 @@ def _weighted_shapes(
     call_cell = query_information.InformationQueryCell.__call__
     weighted_term = query_information.factored_weighted_term
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def cell(
         self: query_information.InformationQueryCell,
         *,

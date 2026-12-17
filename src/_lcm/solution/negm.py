@@ -1132,7 +1132,9 @@ class _NEGMPeriodKernel:
         param, so the same values are bound into `coh_shift_func` as well.
         """
         regime_fixed = dict(
-            regime_kernel_params(fixed_flat_params, regime_name=self.regime_name)
+            regime_kernel_params(
+                flat_params=fixed_flat_params, regime_name=self.regime_name
+            )
         )
         coh_shift_func = self.coh_shift_func
         if regime_fixed:
@@ -1697,7 +1699,7 @@ class _NEGMSweepArgumentBuilder:
                     _OUTER_NODES: self.outer_grid_values,
                     _DURABLE_NODES: self.durable_grid_values,
                     _COH_PARAMS: regime_kernel_params(
-                        flat_params, regime_name=self.regime_name
+                        flat_params=flat_params, regime_name=self.regime_name
                     ),
                 }
             )
@@ -1711,7 +1713,9 @@ class _NEGMSweepArgumentBuilder:
                 _COH_SHIFTS: self.coh_shift_func(
                     durable_values=self.durable_grid_values,
                     outer_values=self.outer_grid_values,
-                    **regime_kernel_params(flat_params, regime_name=self.regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=self.regime_name
+                    ),
                 ),
             }
         )

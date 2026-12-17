@@ -191,10 +191,9 @@ CONSTRUCTS = (
         id="annotated-type",
     ),
     pytest.param(
-        "from jaxtyping import Float\n\n"
-        "def f(*, value: Float[{T}, 'n']) -> None: ...\n",
+        "from jaxtyping import Float\n\ntype Value = Float[{T}, 'n']\n",
         3,
-        "param",
+        "type-alias",
         id="jaxtyping-array-type",
     ),
     pytest.param("def f(*, value: type[{T}]) -> None: ...\n", 1, "param", id="type-of"),
@@ -271,7 +270,7 @@ IGNORED_POSITIONS = (
     ),
     pytest.param(
         "from jax import Array\nfrom jaxtyping import Float\n\n"
-        "def f(*, value: Float[Array, 'object Any dict']) -> None: ...\n",
+        "type Value = Float[Array, 'object Any dict']\n",
         id="jaxtyping-shape",
     ),
     pytest.param(
@@ -1209,6 +1208,120 @@ def test_typing_imports_resolve_at_module_level_only(
     source = _write(tmp_path=tmp_path, text=text)
 
     assert _summarize(find_annotation_violations(paths=[source])) == expected
+
+
+INLINE_SHAPES = (
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="parameter",
+    ),
+    pytest.param(
+        "import jax\nfrom jaxtyping import Int\n\n"
+        "def f() -> Int[jax.Array, '...']: ...\n",
+        [(4, "PAN010", "return")],
+        id="return-with-a-qualified-array-type",
+    ),
+    pytest.param(
+        "from jax import Array\nimport jaxtyping as jt\n\n"
+        "def f(*, x: jt.Bool[Array, 'n m']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="renamed-module",
+    ),
+    pytest.param(
+        "from jax import Array\nimport jaxtyping\n\n"
+        "def f(*, x: jaxtyping.UInt8[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="plain-module",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Shaped as S\n\n"
+        "def f(*, x: S[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="renamed-dtype",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n'] | None) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="inside-a-union",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: \"Float[Array, 'n']\") -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="string-annotation",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f() -> None:\n    y: Float[Array, 'n']\n",
+        [(5, "PAN010", "variable")],
+        id="local-variable",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "class C:\n    y: Float[Array, 'n']\n",
+        [(5, "PAN010", "attribute")],
+        id="class-attribute",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "type Values = tuple[Float[Array, 'n'], ...]\n\n"
+        "def f(*, x: Values) -> None: ...\n",
+        [],
+        id="type-statement",
+    ),
+    pytest.param(
+        "from typing import TypeAlias\nfrom jax import Array\n"
+        "from jaxtyping import Float\n\n"
+        "Values: TypeAlias = Float[Array, 'n']\n",
+        [(5, "PAN007", "type-alias")],
+        id="module-level-alias-assignment",
+    ),
+    pytest.param(
+        "from jaxtyping import PyTree\n\n"
+        "def f(*, tree: PyTree[int, 'T']) -> None: ...\n",
+        [],
+        id="pytree-structure-name",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom shapes import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+        [],
+        id="not-from-jaxtyping",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...  # noqa: PAN010 - checked here\n",
+        [],
+        id="noqa-with-a-reason",
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), INLINE_SHAPES)
+def test_a_jaxtyping_shape_stands_only_in_a_type_alias(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A shaped jaxtyping type outside a type alias is `PAN010`."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == expected
+
+
+def test_an_inline_shape_says_why_it_is_refused(tmp_path: Path) -> None:
+    """The finding names ruff's unquoting and the `type` statement."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+    )
+
+    (violation,) = find_annotation_violations(paths=[source])
+
+    assert "UP037" in violation.detail
+    assert "`type`" in violation.detail
 
 
 @pytest.mark.parametrize(("text", "expected"), QUALIFIED_SPELLINGS)

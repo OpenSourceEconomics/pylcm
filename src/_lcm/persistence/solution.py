@@ -1391,9 +1391,9 @@ def _snapshot_solution_for_save(  # noqa: C901
     try:
         metadata = snapshot_solution_metadata(supplied_metadata)
         authorities, _ = snapshot_artifact_authorities(
-            supplied_authorities, array_copier=None
+            authorities=supplied_authorities, array_copier=None
         )
-        values, _ = snapshot_value_store(supplied_values, array_copier=None)
+        values, _ = snapshot_value_store(store=supplied_values, array_copier=None)
         stores = tuple(
             (
                 channel,

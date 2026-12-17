@@ -1432,7 +1432,7 @@ class _DecisionWithActionParts:
                 pareto_weights=self.pareto_weights,
             ),
         )
-        index, value = tuple_of(decision(**kwargs), leaf=jax.Array, length=2)
+        index, value = tuple_of(value=decision(**kwargs), leaf=jax.Array, length=2)
         return index, value, parts.Q, parts.F, parts.U, parts.CE
 
 

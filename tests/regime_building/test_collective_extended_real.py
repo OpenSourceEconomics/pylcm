@@ -903,7 +903,7 @@ def _build_terminal_regime(
     }
     base.update(kwargs)
     regime = Regime(**base)
-    validate_regime_law(regime, law=bind_regime_law(None))
+    validate_regime_law(regime=regime, law=bind_regime_law(transition=None))
     return regime
 
 

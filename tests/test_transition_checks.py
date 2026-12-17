@@ -1681,7 +1681,7 @@ def test_an_engine_hint_violation_in_the_speculative_pass_surfaces(
     pylcm function refusing its own hints is not a user law's failure.
     """
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def refusing_summary_read(
         self: transition_checks_module._ValidationSummary,
         *,
@@ -1708,7 +1708,7 @@ def test_a_speculative_failure_the_serial_pass_does_not_reproduce_surfaces(
 ) -> None:
     """A failed summarised pass is raised when the serial pass finds nothing."""
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def failing_summary_read(
         self: transition_checks_module._ValidationSummary,
         *,

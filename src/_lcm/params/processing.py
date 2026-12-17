@@ -258,10 +258,9 @@ def materialize_granular_transition_params(
     return frozendict(result)
 
 
-# keyword-only-exempt: primary-argument=flat_params
 def cast_params_to_canonical_dtypes[W: CanonicalArrayWriter | None](
-    flat_params: FlatParams,
     *,
+    flat_params: FlatParams,
     array_writer: W,
     roles: frozendict[QualifiedName, NumericRole] = frozendict({}),
 ) -> tuple[FlatParams, W]:

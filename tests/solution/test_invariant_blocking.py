@@ -888,7 +888,7 @@ def test_a_type_view_two_carriers_share_is_released_after_the_second_commit(
     commits: list[tuple[tuple[Hashable, Hashable], int]] = []
     commit = PeriodTransferCache.with_committed_consumer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observed(
         self: PeriodTransferCache,
         *,

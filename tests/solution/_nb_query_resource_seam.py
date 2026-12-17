@@ -382,7 +382,7 @@ def build_seam(*, kind: ResourceKind, x64: bool) -> Seam:
     authorities = model._regimes["parent"].solution.query_input_authorities
     if authorities is None:
         raise TypeError("The parent has no declared query slots.")
-    flat = model._process_params(params, runtime_checks=False)
+    flat = model._process_params(params=params, runtime_checks=False)
     projected = union_free_params(
         flat_params=flat, regime_name="parent", transition_target_names=("child",)
     )

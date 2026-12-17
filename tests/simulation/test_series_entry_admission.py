@@ -87,7 +87,7 @@ def test_model_parameter_conversion_forwards_the_entry_writer(
     monkeypatch.setattr(
         pandas_utils, "jnp", _NoDirectPandasUploads(original=pandas_utils.jnp)
     )
-    actual, owner = model._process_params_with_writer(params, array_writer=owner)
+    actual, owner = model._process_params_with_writer(params=params, array_writer=owner)
     discount = cast(
         "jax.Array", actual["working_life"]["koopmans_aggregator__discount_factor"]
     )

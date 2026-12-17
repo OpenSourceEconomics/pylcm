@@ -59,7 +59,7 @@ def _materialize_program(
     params: UserParams,
 ) -> tuple[_GridSearchArgumentBuilder, MaterializedCoreProgram, FloatND]:
     """Build exactly the program arguments used by backward induction."""
-    flat_params = model._process_params(params)
+    flat_params = model._process_params(params=params)
     next_V, next_continuation, next_edges = _build_continuation_templates(
         regimes=model._regimes,
         flat_params=flat_params,
@@ -77,7 +77,9 @@ def _materialize_program(
     program = core_program_graph(kernel=kernel)["main"]
     context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name)
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            )
         ),
         next_regime_to_V_arr=next_V,
         next_regime_to_continuation=next_continuation,
@@ -321,7 +323,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
 def _consent_edge_kwargs() -> Mapping[str, Mapping[str, ValueTemplate]]:
     """Build the gated-edge kernel argument of the consent fixture's source regime."""
     model = _gated_full_topology_model()
-    flat_params = model._process_params({"discount_factor": 0.95})
+    flat_params = model._process_params(params={"discount_factor": 0.95})
     _next_V, _next_continuation, next_edges = _build_continuation_templates(
         regimes=model._regimes,
         flat_params=flat_params,

@@ -2035,7 +2035,7 @@ def _referenced_value_kwargs(
         )
         kwargs[EDGE_REF_PARAMS_ARG] = frozendict(
             {
-                ref: regime_kernel_params(flat_params, regime_name=ref)
+                ref: regime_kernel_params(flat_params=flat_params, regime_name=ref)
                 for ref in edge_reference_regimes
             }
         )
@@ -2542,7 +2542,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             memory=memory,
         )
         next_regime_to_V_arr = frozendict(
-            {**next_regime_to_V_arr, **mapping_of(folded, leaf=jax.Array)}
+            {**next_regime_to_V_arr, **mapping_of(value=folded, leaf=jax.Array)}
         )
     referenced_value_kwargs = _referenced_value_kwargs(
         regime=regime,
@@ -2642,7 +2642,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             states=states[regime_name],
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
-            flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            flat_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             referenced_value_kwargs=referenced_value_kwargs,
             agent_ids_in_regime=replay_agents,
         )
@@ -2675,7 +2677,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             sim_policy=sim_policy,
             states=states[regime_name],
             canonical_states=state_action_space.states,
-            flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            flat_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             period=period,
             age=age,
             n_agents=n_chunk_agents,
@@ -2791,7 +2795,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     taste_keys=taste_shock_kwargs,
                     next_values=next_regime_to_V_arr,
                     references=referenced_value_kwargs,
-                    params=regime_kernel_params(flat_params, regime_name=regime_name),
+                    params=regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                     period=jnp.int32(period) if memory is None else np.int32(period),
                     age=age,
                     active_agents=active_agents,
@@ -2811,7 +2817,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         "and mandatory validity."
                     )
                 indices, values, physical, invalid, *bound_records = decision_outputs
-                shocks = mapping_of(physical, leaf=jax.Array)
+                shocks = mapping_of(value=physical, leaf=jax.Array)
                 invalid = cast("BoolND", invalid)
                 if invalid.shape != in_regime.shape or invalid.dtype != jnp.bool_:
                     raise TypeError(
@@ -2894,7 +2900,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     }
                 ),
                 next_regime_to_V_arr=next_regime_to_V_arr,
-                flat_params=regime_kernel_params(flat_params, regime_name=regime_name),
+                flat_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
                 period=period,
                 age=age,
                 in_regime=active_in_regime,
@@ -2999,7 +3007,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         {
                             **regime.resolved_fixed_params,
                             **regime_kernel_params(
-                                flat_params, regime_name=regime_name
+                                flat_params=flat_params, regime_name=regime_name
                             ),
                         }
                     ),
@@ -3037,7 +3045,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         sim_policy=sim_policy,
                         states=states[regime_name],
                         flat_params=regime_kernel_params(
-                            flat_params, regime_name=regime_name
+                            flat_params=flat_params, regime_name=regime_name
                         ),
                         period=period,
                         age=age,
@@ -3117,7 +3125,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 ages=ages,
                 age=age,
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=regime_name
+                    flat_params=flat_params, regime_name=regime_name
                 ),
                 regime_names_to_ids=regime_names_to_ids,
                 states_per_regime=states,
@@ -3161,7 +3169,9 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             optimal_actions=optimal_actions,
             period=period,
             age=age,
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             states_per_regime=states,
             state_action_space=state_action_space,
             key=next_states_key,
@@ -3259,7 +3269,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             route_output = tree_tuple(routed)
             route_delta = gated_route_delta(route_output[0])
             new_agent_regime_ids, new_own_member = tuple_of(
-                route_output[1:], leaf=jax.Array, length=2
+                value=route_output[1:], leaf=jax.Array, length=2
             )
             next_states = commit_gated_route_delta(
                 delta=route_delta,
@@ -3469,7 +3479,9 @@ def _take_dissolution_routes(
             regime_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             )
             ids_to_names = {
@@ -3656,7 +3668,7 @@ def _execute_finite_replay(
         ),
         memory=memory,
     )
-    bank = tuple_of(bank, leaf=jax.Array, length=4)
+    bank = tuple_of(value=bank, leaf=jax.Array, length=4)
     ranked, memory = execute_unit_program(
         programs=regime.simulation.programs,
         family="policy_rank",
@@ -3679,8 +3691,8 @@ def _execute_finite_replay(
         regime_name=regime.name,
         period=period,
     )
-    value, valid = tuple_of((value, valid), leaf=jax.Array, length=2)
-    return (mapping_of(actions, leaf=jax.Array), value, valid), memory
+    value, valid = tuple_of(value=(value, valid), leaf=jax.Array, length=2)
+    return (mapping_of(value=actions, leaf=jax.Array), value, valid), memory
 
 
 def _replace_continuous_action_with_policy_read(

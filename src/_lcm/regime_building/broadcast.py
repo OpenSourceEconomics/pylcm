@@ -524,7 +524,9 @@ def compute_kept_variables(
     """
     specs = frozendict(
         {
-            regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
+            regime_name: normalize_regime_phases(
+                user_regime=user_regime, law=laws[regime_name]
+            )
             for regime_name, user_regime in user_regimes.items()
         }
     )
@@ -577,7 +579,9 @@ def _reachable_targets(
                 for phase_name in ("solution", "simulation")
                 for target in candidate_targets_from_transition(
                     transition=getattr(
-                        normalize_regime_phases(user_regime, law=laws[regime_name]),
+                        normalize_regime_phases(
+                            user_regime=user_regime, law=laws[regime_name]
+                        ),
                         phase_name,
                     ).regime_transition,
                     all_regime_names=all_regime_names,
@@ -631,7 +635,7 @@ def split_post_decision_states(
 
     """
     specs = {
-        name: normalize_regime_phases(regime, law=laws[name])
+        name: normalize_regime_phases(user_regime=regime, law=laws[name])
         for name, regime in user_regimes.items()
     }
     targets_by_source = _reachable_targets(user_regimes=user_regimes, laws=laws)

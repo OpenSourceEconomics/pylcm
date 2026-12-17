@@ -101,6 +101,12 @@ from lcm.typing import (
     UserSeed,
 )
 
+type _RowWords = UInt32[jax.Array | np.ndarray, " rows"]
+type _Word = UInt32[jax.Array, ""]
+type _RowPeriodInts = Int32[jax.Array | np.ndarray, "rows periods"]
+type _RowPeriodFloats = Float[jax.Array | np.ndarray, "rows periods"]
+type _RowPeriodFlags = Bool[jax.Array | np.ndarray, "rows periods"]
+
 # Attribute of a published result that holds the solve's node-axis result.
 
 
@@ -937,17 +943,17 @@ def _addressed_cell_keys(
     *,
     key: PRNGKeyND,
     address_words: AddressWords,
-    row_high: UInt32[jax.Array | np.ndarray, " rows"],
-    row_low: UInt32[jax.Array | np.ndarray, " rows"],
-    periods: UInt32[jax.Array | np.ndarray, " rows"],
+    row_high: _RowWords,
+    row_low: _RowWords,
+    periods: _RowWords,
 ) -> PRNGKeyND:
     """Gather each row's exact named address at its consumed period."""
 
     # keyword-only-exempt: library-callback=jax.vmap
     def one(
-        high: UInt32[jax.Array, ""],
-        low: UInt32[jax.Array, ""],
-        period: UInt32[jax.Array, ""],
+        high: _Word,
+        low: _Word,
+        period: _Word,
     ) -> PRNGKeyND:
         return draw_row_keys(
             key=key,
@@ -1108,11 +1114,10 @@ def _build_cell_program(
     def program(
         *,
         cell_keys: frozendict[ShockName, PRNGKeyND],
-        periods: Int32[jax.Array | np.ndarray, "rows periods"],
-        ages: Float[jax.Array | np.ndarray, "rows periods"]
-        | Int32[jax.Array | np.ndarray, "rows periods"],
-        supplied: frozendict[ShockName, Float[jax.Array | np.ndarray, "rows periods"]],
-        enabled: frozendict[ShockName, Bool[jax.Array | np.ndarray, "rows periods"]],
+        periods: _RowPeriodInts,
+        ages: _RowPeriodFloats | _RowPeriodInts,
+        supplied: frozendict[ShockName, _RowPeriodFloats],
+        enabled: frozendict[ShockName, _RowPeriodFlags],
     ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         physical, valid = mapped(
             cell_keys,

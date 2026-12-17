@@ -223,9 +223,8 @@ def _sequence(value: FrozenJSONValue) -> tuple[FrozenJSONValue, ...]:
     return value
 
 
-# keyword-only-exempt: primary-argument=report
 def result_from_report(
-    report: Mapping[str, JSONValue], *, cost_model: LinearRegimeCostModel
+    *, report: Mapping[str, JSONValue], cost_model: LinearRegimeCostModel
 ) -> RegimeAnalysisResult:
     """Build a stable typed view without changing the independently checked report."""
     report = freeze_json(report)

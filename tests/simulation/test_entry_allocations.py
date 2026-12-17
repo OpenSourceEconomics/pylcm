@@ -390,7 +390,9 @@ def test_parameter_memo_and_wrapper_occurrences_keep_their_original_contract() -
     )
     owner = _owner(budget=2**20)
     writer = _RecordingWriter(owner=owner, names=[])
-    result, writer = cast_params_to_canonical_dtypes(flat, array_writer=writer)
+    result, writer = cast_params_to_canonical_dtypes(
+        flat_params=flat, array_writer=writer
+    )
     assert len(writer.names) == 3
     leaves = result["alive"]
     assert leaves["utility__first"] is leaves["utility__shared"]
@@ -432,7 +434,7 @@ def test_original_dtype_refusals_happen_before_the_writer_runs() -> None:
         frozendict({"alive": frozendict({"utility__bad": np.array([1j])})}),
     )
     with pytest.raises(InvalidParamsError, match="alive__utility__bad"):
-        cast_params_to_canonical_dtypes(invalid, array_writer=writer)
+        cast_params_to_canonical_dtypes(flat_params=invalid, array_writer=writer)
     assert writer.names == []
     large = np.array([1e40], dtype=np.float64)
     if jax.config.jax_enable_x64:
@@ -511,7 +513,9 @@ def test_a_threaded_cast_returns_the_owner_holding_every_leaf_it_placed() -> Non
             }
         ),
     )
-    result, returned = cast_params_to_canonical_dtypes(flat, array_writer=owner)
+    result, returned = cast_params_to_canonical_dtypes(
+        flat_params=flat, array_writer=owner
+    )
     leaves = jax.tree.leaves(result)
     assert len(leaves) == 2
     assert all(any(leaf is held for held in returned.pending) for leaf in leaves)
@@ -521,7 +525,7 @@ def test_a_threaded_cast_returns_the_owner_holding_every_leaf_it_placed() -> Non
             live=placed, arguments=returned.snapshot(), devices=tuple(placed.spans)
         ).values()
     ), "the returned owner's snapshot covers every placed leaf"
-    plain, absent = cast_params_to_canonical_dtypes(flat, array_writer=None)
+    plain, absent = cast_params_to_canonical_dtypes(flat_params=flat, array_writer=None)
     assert absent is None
     for leaf, expected in zip(leaves, jax.tree.leaves(plain), strict=True):
         np.testing.assert_array_equal(leaf, expected)

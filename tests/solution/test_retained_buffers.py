@@ -319,7 +319,7 @@ def test_loaded_pytree_cache_includes_its_template_without_callbacks(
     path = save_solution(solution=original, path=tmp_path / "pytree.h5")
     solution = load_solution(path=path)
     solution.replay_artifacts.materialize(
-        ref,
+        ref=ref,
         template=original._artifact_authority[ref].template,
     )
     entry = cast("persistence._LazyHdf5Entry", solution.replay_artifacts._raw(ref))

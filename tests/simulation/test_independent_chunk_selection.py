@@ -147,7 +147,7 @@ def _selector(
     monkeypatch.setattr(admission, "workspace_width_candidates", no_cartesian)
     profiles = []
 
-    # keyword-only-exempt: primary-argument=_self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def profile_widths(
         _self: admission._ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
     ) -> SimulationChunkProfile:
@@ -416,7 +416,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         object.__setattr__(profiler, name, value)
     requested = []
 
-    # keyword-only-exempt: primary-argument=_self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def profile_widths(
         _self: admission._ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
     ) -> SimulationChunkProfile:
@@ -578,7 +578,7 @@ class _UnpinnedTile:
         monkeypatch.setattr(admission, "_common_axes", common_axes)
         calls = self.calls
 
-        # keyword-only-exempt: primary-argument=_self
+        # keyword-only-exempt: library-callback=Python.descriptor_binding
         def profile_widths(
             _self: admission._ChunkProfiler,
             *,

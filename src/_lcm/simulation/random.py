@@ -22,6 +22,9 @@ from _lcm.typing import PRNGKeyND, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.typing import PRNGKey, UserSeed
 
+type _RowWordPairs = UInt32[Array | np.ndarray, "rows 2"]
+type _ScalarAnyInt = Int[Scalar, ""]
+
 _INITIAL_PERIOD = 0
 
 
@@ -83,7 +86,7 @@ def create_simulation_key(
 
 
 def _create_simulation_key(
-    *, seed: int | Int[Scalar, ""], impl: str, seed_offset: int
+    *, seed: int | _ScalarAnyInt, impl: str, seed_offset: int
 ) -> PRNGKeyND:
     """Trace the declared PRNG and offset while keeping seed values dynamic.
 
@@ -245,7 +248,7 @@ def _generate_windowed_simulation_keys(
 def _generate_rowed_simulation_keys(
     *,
     key: PRNGKeyND,
-    rows: UInt32[Array | np.ndarray, "rows 2"],
+    rows: _RowWordPairs,
     names: tuple[str, ...],
     partitionable: bool,
     period: int | np.uint32 | Word = _INITIAL_PERIOD,

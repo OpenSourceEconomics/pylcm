@@ -317,7 +317,9 @@ def _normalize_fixed_parameters(
         ),
     )
     fixed_flat_params, _ = cast_params_to_canonical_dtypes(
-        fixed_flat_params, array_writer=None, roles=template_roles(raw_params_template)
+        flat_params=fixed_flat_params,
+        array_writer=None,
+        roles=template_roles(raw_params_template),
     )
     _validate_param_types(fixed_flat_params)
 
@@ -741,7 +743,7 @@ def _declared_edge_function_reads(
     reads: dict[RegimeName, set[FunctionName]] = {name: set() for name in regime_names}
     for source, declarations in declared_transitions.items():
         for declaration in declarations:
-            for path, func, gate in iter_transition_callables(declaration):
+            for path, func, gate in iter_transition_callables(transition=declaration):
                 owner = source if gate is None else path[0]
                 reads[owner].update(inspect.signature(func).parameters)
     return frozendict({name: frozenset(names) for name, names in reads.items()})
@@ -1356,7 +1358,9 @@ def _remove_fixed_params_from_template(
             _trim_fixed_params(
                 branch=regime_template,
                 prefix=(),
-                fixed=regime_kernel_params(fixed_flat_params, regime_name=regime_name),
+                fixed=regime_kernel_params(
+                    flat_params=fixed_flat_params, regime_name=regime_name
+                ),
             )
         )
         for regime_name, regime_template in template.items()
@@ -1370,7 +1374,7 @@ def _remove_fixed_params_from_template(
             trimmed_source := _trim_fixed_params(
                 branch=source_template,
                 prefix=(),
-                fixed=edge_params(fixed_flat_params, source=source),
+                fixed=edge_params(flat_params=fixed_flat_params, source=source),
             )
         )
     }
@@ -1409,7 +1413,9 @@ def _partial_fixed_params_into_regimes(
     """Partial fixed params into all compiled functions on each Regime."""
     result: dict[RegimeName, Regime] = {}
     for regime_name, regime in raw_regimes.items():
-        regime_fixed = regime_kernel_params(fixed_flat_params, regime_name=regime_name)
+        regime_fixed = regime_kernel_params(
+            flat_params=fixed_flat_params, regime_name=regime_name
+        )
         # A DC-EGM source carrying into a *different* target regime also binds
         # that target's fixed params (it reads the target's resources /
         # transition functions in its per-asset-node solve). Gate the rebuild on
@@ -1417,7 +1423,7 @@ def _partial_fixed_params_into_regimes(
         # transition target's — exists; the per-adapter `with_fixed_params`
         # decides which of them actually reach each core.
         reachable_fixed = bool(regime_fixed) or any(
-            regime_kernel_params(fixed_flat_params, regime_name=target_name)
+            regime_kernel_params(flat_params=fixed_flat_params, regime_name=target_name)
             for target_name in regime.solution.transitions
         )
         # A typed same-period query can read a fixed target outside the

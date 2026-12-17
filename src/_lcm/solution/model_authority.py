@@ -165,9 +165,8 @@ class SolutionAuthority:
     """Independently reconstructible public schemas, excluding private axes."""
 
 
-# keyword-only-exempt: primary-argument=authority
 def snapshot_solution_authority[C: _ArrayCopier | None](
-    authority: SolutionAuthority, *, array_copier: C
+    *, authority: SolutionAuthority, array_copier: C
 ) -> tuple[SolutionAuthority, C]:
     """Detach every authority wrapper reused after a lazy value callback.
 
@@ -192,7 +191,7 @@ def snapshot_solution_authority[C: _ArrayCopier | None](
         for ref, descriptor in authority.replay.items()
     }
     artifacts, array_copier = snapshot_artifact_authorities(
-        authority.artifacts, array_copier=array_copier
+        authorities=authority.artifacts, array_copier=array_copier
     )
     artifact_descriptors = frozendict(
         {
@@ -828,7 +827,9 @@ def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C9
         # A plugin build context can carry placeholder nodes for runtime irregular
         # grids; those values are descriptive input, never model authority.
         base_state_action_space = regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             process_grid_resolver=process_grid_resolver,
         )
         for period in regime.active_periods:
@@ -2416,7 +2417,7 @@ def _bind_model_owned_artifact_facts[C: _ArrayCopier | None](  # noqa: C901
     The authority comes with the owner that holds its template copies.
     """
     template_snapshot, array_copier = _artifact_authority_template_snapshot(
-        authority, array_copier=array_copier
+        authority=authority, array_copier=array_copier
     )
     if authority.descriptor.channel is ArtifactChannel.DIAGNOSTIC:
         raise TypeError(
@@ -2866,7 +2867,9 @@ def _bind_adaptive_policy(
     state_action_space = _state_action_space_for_period(
         regime=regime,
         base=regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=ref.regime),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=ref.regime
+            ),
         ),
         period=ref.step,
     )

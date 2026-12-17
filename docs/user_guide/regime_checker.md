@@ -15,7 +15,7 @@ checker does not solve or simulate the model.
 ```python
 from lcm.graphs import analyze_regime_structure
 
-result = analyze_regime_structure(model, facts_backend="dense")
+result = analyze_regime_structure(model=model, facts_backend="dense")
 print(result.original.cost)
 for candidate in result.candidates:
     print(candidate.max_blocks, candidate.cost)
@@ -51,7 +51,7 @@ writes the report when you pass `output`.
 ```python
 from lcm.graphs import layout_curve
 
-curve = layout_curve(model, facts_backend="dense", limits={"max_blocks": 6})
+curve = layout_curve(model=model, facts_backend="dense", limits={"max_blocks": 6})
 ```
 
 `layout_curve` runs only the layout search and returns its record as a frozen JSON tree,
@@ -153,7 +153,7 @@ cost = LinearRegimeCostModel(
     reference_scales=(1, 1, 1),
     minimum_improvement=0.05,
 )
-result = analyze_regime_structure(model, facts_backend="dense", cost_model=cost)
+result = analyze_regime_structure(model=model, facts_backend="dense", cost_model=cost)
 ```
 
 The score is the weighted sum of work, storage and regime count, each divided by its

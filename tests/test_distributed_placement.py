@@ -1363,7 +1363,7 @@ def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedC
     with_copy = PeriodTransferCache.with_copy
     with_committed_consumer = PeriodTransferCache.with_committed_consumer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recording_with_copy(
         self: PeriodTransferCache,
         *,
@@ -1376,7 +1376,7 @@ def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedC
             log.copies.append(array)
         return cache
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recording_with_committed_consumer(
         self: PeriodTransferCache,
         *,
@@ -1826,7 +1826,7 @@ def test_simulation_topology_reads_a_proper_submesh_on_all_agent_devices() -> No
     topologies = {
         phase: _get_regime_V_shapes_and_shardings(
             regimes=model._regimes,
-            flat_params=model._process_params(_PARAMS),
+            flat_params=model._process_params(params=_PARAMS),
             phase=phase,
         )
         for phase in ("solve", "simulate")

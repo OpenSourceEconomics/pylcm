@@ -103,7 +103,9 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
     spaces = frozendict(
         {
             name: regime.solution.state_action_space(
-                regime_params=regime_kernel_params(result.flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=result.flat_params, regime_name=name
+                )
             )
             for name, regime in model._regimes.items()
         }

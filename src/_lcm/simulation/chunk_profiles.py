@@ -251,7 +251,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         ),
         agent_arg_names=("initial_ages",),
     )
-    entry_periods, _, _ = tuple_of(starting, leaf=jax.ShapeDtypeStruct, length=3)
+    entry_periods, _, _ = tuple_of(value=starting, leaf=jax.ShapeDtypeStruct, length=3)
     permanent = payload_bytes(tree=(roles, entry_periods))
     setup = permanent
     key, inventory = _profile_entry_key(
@@ -317,7 +317,9 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         agent_arg_names=("initial_regime_ids", "initial_own_member"),
         agent_outputs=True,
     )
-    regime_ids, own_roles = tuple_of(membership, leaf=jax.ShapeDtypeStruct, length=2)
+    regime_ids, own_roles = tuple_of(
+        value=membership, leaf=jax.ShapeDtypeStruct, length=2
+    )
     permanent = add_bytes(
         target=permanent,
         source=payload_bytes(tree=(initial, agent_int, agent_int, agent_int)),
@@ -355,7 +357,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
             agent_outputs=True,
         )
         regime_ids, own_roles = tuple_of(
-            membership, leaf=jax.ShapeDtypeStruct, length=2
+            value=membership, leaf=jax.ShapeDtypeStruct, length=2
         )
         entries, inventory = inventory.operation(
             function=empty_gated_entries,
@@ -515,7 +517,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 )
                 decision_outputs = tree_tuple(decided)
                 indices, value = tuple_of(
-                    decision_outputs[:2], leaf=jax.ShapeDtypeStruct, length=2
+                    value=decision_outputs[:2], leaf=jax.ShapeDtypeStruct, length=2
                 )
                 if regime.simulation.current_iid_draw_plan is not None:
                     physical = decision_outputs[2]
@@ -534,7 +536,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                         agent_outputs=True,
                     )
                     indices, value = tuple_of(
-                        broadcast, leaf=jax.ShapeDtypeStruct, length=2
+                        value=broadcast, leaf=jax.ShapeDtypeStruct, length=2
                     )
                 _, inventory = inventory.operation(
                     function=_first_empty_action_row,
@@ -729,7 +731,7 @@ def _profile_next_agents(
             family="transition",
         )
     next_states = _strip_next_prefix(
-        outputs=nested_mapping_of(raw, leaf=jax.ShapeDtypeStruct)
+        outputs=nested_mapping_of(value=raw, leaf=jax.ShapeDtypeStruct)
     )
     advanced, inventory = inventory.operation(
         function=_advance_states_for_agents,
@@ -749,7 +751,7 @@ def _profile_next_agents(
     routed, inventory = _record_core(
         inventory=inventory, profile=cores["route"], family="route"
     )
-    route = mapping_of(routed, leaf=jax.ShapeDtypeStruct)
+    route = mapping_of(value=routed, leaf=jax.ShapeDtypeStruct)
     targets = regime.simulation.reachability.targets(step=period, source=name)
     route_names = tuple(
         sorted(route, key=lambda target: int(regime_names_to_ids[target]))
@@ -851,7 +853,7 @@ def _profile_next_agents(
                 ),
                 agent_arg_names=("codes", "agents", "new_regime_ids"),
             )
-    carrier = nested_mapping_of(advanced, leaf=jax.ShapeDtypeStruct)
+    carrier = nested_mapping_of(value=advanced, leaf=jax.ShapeDtypeStruct)
     if period in regime.simulation.programs.gate_route:
         shared = simulation_value_sharding(
             stored_sharding=mask.sharding,
@@ -906,7 +908,7 @@ def _profile_next_agents(
             agent_arg_names=("delta", "next_states"),
             agent_outputs=True,
         )
-        carrier = nested_mapping_of(committed, leaf=jax.ShapeDtypeStruct)
+        carrier = nested_mapping_of(value=committed, leaf=jax.ShapeDtypeStruct)
         route_targets = tuple(
             sorted(route_delta, key=lambda target: int(regime_names_to_ids[target]))
         )
@@ -1053,7 +1055,7 @@ def _profile_clip_next_states(
         agent_arg_names=("states", "agents", "new_regime_ids"),
         agent_outputs=True,
     )
-    return nested_mapping_of(clipped, leaf=jax.ShapeDtypeStruct), inventory
+    return nested_mapping_of(value=clipped, leaf=jax.ShapeDtypeStruct), inventory
 
 
 def _profile_population_roles(
@@ -1086,7 +1088,7 @@ def _profile_population_roles(
         ),
         agent_arg_names=("declared",),
     )
-    roles, _ = tuple_of(canonical, leaf=jax.ShapeDtypeStruct, length=2)
+    roles, _ = tuple_of(value=canonical, leaf=jax.ShapeDtypeStruct, length=2)
     # The same regimes `_initial_own_member` checks: those with no member
     # `"self"`.
     for regime in regimes.values():
@@ -1392,7 +1394,7 @@ def _profile_keys(
         agent_arg_names=() if rows is None else ("rows",),
         agent_outputs=True,
     )
-    return key, mapping_of(drawn_keys, leaf=jax.ShapeDtypeStruct), inventory
+    return key, mapping_of(value=drawn_keys, leaf=jax.ShapeDtypeStruct), inventory
 
 
 def _profile_taste(

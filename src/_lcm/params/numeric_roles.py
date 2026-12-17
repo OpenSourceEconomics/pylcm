@@ -56,14 +56,13 @@ class TemplateAnnotation(str):  # noqa: SLOT000 - a str subclass holds no non-em
 
     role: NumericRole
 
-    # keyword-only-exempt: primary-argument=text
-    def __new__(cls, text: str, *, role: NumericRole) -> Self:
+    def __new__(cls, *, text: str, role: NumericRole) -> Self:
         leaf = super().__new__(cls, text)
         leaf.role = role
         return leaf
 
-    def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, NumericRole]]:  # noqa: IMM001 - the pickle protocol's keyword dict
-        return (str(self),), {"role": self.role}
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, str | NumericRole]]:  # noqa: IMM001 - the pickle protocol's keyword dict
+        return (), {"text": str(self), "role": self.role}
 
 
 def role_of_annotation(annotation: object) -> NumericRole:  # noqa: PAN001 - any annotation object
@@ -110,7 +109,9 @@ def annotated_params(
     """Attach each parameter's role to its display text."""
     return frozendict(
         {
-            name: TemplateAnnotation(text, role=roles.get(name, NumericRole.AS_GIVEN))
+            name: TemplateAnnotation(
+                text=text, role=roles.get(name, NumericRole.AS_GIVEN)
+            )
             for name, text in params.items()
         }
     )
@@ -151,7 +152,7 @@ def merge_template_params[Node](
             role = merge_roles(
                 name=name, left=role_of_leaf(previous), right=role_of_leaf(node)
             )
-            node = cast("Node", TemplateAnnotation(str(node), role=role))  # noqa: PLW2901
+            node = cast("Node", TemplateAnnotation(text=str(node), role=role))  # noqa: PLW2901
         merged[name] = node
     return frozendict(merged)
 

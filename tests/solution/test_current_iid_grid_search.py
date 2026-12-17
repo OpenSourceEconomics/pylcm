@@ -714,10 +714,10 @@ def _scalar_core(*, model: Model, params: UserParams) -> MaterializedCoreProgram
     """Materialize the same declared core and operands used by public solve."""
 
     solution = model._regimes["alive"].solution
-    flat = model._process_params(params)
+    flat = model._process_params(params=params)
     context = SolveBuildContext(
         state_action_space=solution.state_action_space(
-            regime_params=regime_kernel_params(flat, regime_name="alive")
+            regime_params=regime_kernel_params(flat_params=flat, regime_name="alive")
         ),
         next_regime_to_V_arr=frozendict(),
         next_regime_to_continuation=frozendict(),

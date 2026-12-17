@@ -232,7 +232,7 @@ def _terminal_cubic_inputs() -> tuple[ContinuationPlan, EconFunctionKwargs, EGMC
     assert read.query_action_names == read.discrete_state_names == ()
     assert read.n_outer_candidates == 0
     assert model.ages is not None
-    flat = model._process_params(params, runtime_checks=False)
+    flat = model._process_params(params=params, runtime_checks=False)
     pool: EconFunctionKwargs = frozendict(
         {
             **union_free_params(

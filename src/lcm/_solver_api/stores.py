@@ -520,9 +520,8 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
         entry = self._entries[ref]
         return entry.load_state if isinstance(entry, _LazyEntry) else LoadState.LOADED
 
-    # keyword-only-exempt: primary-argument=ref
     def materialize(
-        self, ref: ArtifactRef, *, template: UncheckedArtifact | None = None
+        self, *, ref: ArtifactRef, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Load one entry and optionally rebuild its declared PyTree shape."""
         ref = _require_exact_artifact_ref(ref)
@@ -530,11 +529,10 @@ class ArtifactStore(Mapping[ArtifactRef, ArtifactPayload]):
             entry=self._entries[ref], template=template, array_copier=None
         )[0]
 
-    # keyword-only-exempt: primary-argument=ref
     def _materialize_from_template_snapshot[C: _ArrayCopier | None](
         self,
-        ref: ArtifactRef,
         *,
+        ref: ArtifactRef,
         template_snapshot: _CanonicalArtifactTemplate | None,
         array_copier: C,
         host_uploads: bool = False,

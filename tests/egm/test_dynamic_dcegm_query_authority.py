@@ -97,7 +97,9 @@ def test_dc_query_authority_authenticates_full_constraints_and_actual_numeric_po
         {**model._regimes, "child": replace(regime, solution=phase)}
     )
     assert model.ages is not None
-    flat_params = model._process_params(activation_params(floor=0.5, literal=False))
+    flat_params = model._process_params(
+        params=activation_params(floor=0.5, literal=False)
+    )
     if change == "none":
         result = build_solution_authority(
             regimes=model_regimes,
@@ -176,7 +178,9 @@ def test_dc_query_authority_rejects_deleted_numeric_floor_despite_saved_fallback
         {**model._regimes, "child": replace(regime, solution=phase)}
     )
     assert model.ages is not None
-    flat_params = model._process_params(activation_params(floor=0.5, literal=False))
+    flat_params = model._process_params(
+        params=activation_params(floor=0.5, literal=False)
+    )
     with pytest.raises(TypeError, match=r"Query|query"):
         build_solution_authority(
             regimes=model_regimes,

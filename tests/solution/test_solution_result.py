@@ -754,17 +754,16 @@ def test_direct_solution_simulation_processes_params_once(
     original = model._canonicalize_params
     call_count = 0
 
-    # keyword-only-exempt: primary-argument=raw_params
     def _counted_canonicalize_params(
-        raw_params: UserParams,
         *,
+        raw_params: UserParams,
         array_writer: SimulationEntryAllocations | None,
         use_categorical_codes: bool = False,
     ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
         nonlocal call_count
         call_count += 1
         return original(
-            raw_params,
+            params=raw_params,
             array_writer=array_writer,
             use_categorical_codes=use_categorical_codes,
         )

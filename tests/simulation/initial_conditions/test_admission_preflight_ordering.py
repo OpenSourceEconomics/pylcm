@@ -239,7 +239,7 @@ def test_changed_transition_params_are_validated_again_on_the_same_model() -> No
     params = process_params(
         params={"discount_factor": 0.95}, params_template=model._params_template
     )
-    alive_params = regime_kernel_params(params, regime_name="alive")
+    alive_params = regime_kernel_params(flat_params=params, regime_name="alive")
     valid = frozendict(
         {
             **params,

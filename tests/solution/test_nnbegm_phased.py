@@ -85,7 +85,7 @@ def _structural_phase_variations(model: Model) -> tuple[str, ...]:
     capability from ``NNBEGMPolicyRead``.
     """
     regime = model.user_regimes["alive"]
-    spec = normalize_regime_phases(regime, law=model.graph.laws["alive"])
+    spec = normalize_regime_phases(user_regime=regime, law=model.graph.laws["alive"])
     solve = spec.solution
     simulate = spec.simulation
     varied: list[str] = []

@@ -58,7 +58,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 _GRID = LinSpacedGrid(start=0.0, stop=10.0, n_points=11)
 

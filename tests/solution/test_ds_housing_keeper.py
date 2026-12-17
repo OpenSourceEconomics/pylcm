@@ -41,7 +41,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 _KEEPER_LAWS = frozendict({"keeper": _NON_TERMINAL_LAW, "dead": _NON_TERMINAL_LAW})
 

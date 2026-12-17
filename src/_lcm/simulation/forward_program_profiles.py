@@ -186,7 +186,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         {state: current[state] for state in regime.simulation.carried_grids}
     )
     params = _shared_tree(
-        tree=regime_kernel_params(flat_params, regime_name=name), devices=devices
+        tree=regime_kernel_params(flat_params=flat_params, regime_name=name),
+        devices=devices,
     )
     age = jax.ShapeDtypeStruct((), ages.values.dtype, sharding=shared)
     period_value = jax.ShapeDtypeStruct((), np.dtype(np.int32), sharding=shared)
@@ -268,7 +269,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 ),
                 EDGE_REF_PARAMS_ARG: frozendict(
                     {
-                        ref: regime_kernel_params(flat_params, regime_name=ref)
+                        ref: regime_kernel_params(
+                            flat_params=flat_params, regime_name=ref
+                        )
                         for ref in edge_references
                     }
                 ),
@@ -412,7 +415,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         profiles.update(added)
         # Current IID replay also publishes its physical draws.
         (indices,) = tuple_of(
-            tree_tuple(prepared_outputs)[:1], leaf=jax.ShapeDtypeStruct, length=1
+            value=tree_tuple(prepared_outputs)[:1], leaf=jax.ShapeDtypeStruct, length=1
         )
         if wave is None and _reads_egm_policy_first(
             regime=regime, sim_policy=policy, action_names=base.action_names
@@ -464,7 +467,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             )
         if regime.simulation.current_iid_draw_plan is not None:
             current_shocks = mapping_of(
-                tree_tuple(prepared_outputs)[2], leaf=jax.ShapeDtypeStruct
+                value=tree_tuple(prepared_outputs)[2], leaf=jax.ShapeDtypeStruct
             )
         if not states and indices.ndim == 0:
             indices = jax.ShapeDtypeStruct((n_agents,), indices.dtype, sharding=agent)

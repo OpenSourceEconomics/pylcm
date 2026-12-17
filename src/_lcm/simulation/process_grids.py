@@ -362,7 +362,7 @@ class SimulationProcessGrids:
         )
         # Placement uploads every numerical operand as a device array.
         placed = mapping_of(
-            place_simulation_arguments(
+            value=place_simulation_arguments(
                 arguments=parameters,
                 agent_arg_names=(),
                 value_reads=(),

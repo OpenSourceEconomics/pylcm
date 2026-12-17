@@ -135,7 +135,7 @@ def _same(*, authority: SolutionAuthority) -> SolutionAuthority:
 
 def _cached_generation(*, model: Model, fingerprint: str) -> CanonicalModelGeneration:
     """Return the real generation whose derived authority the attack poisons."""
-    flat_params = model._process_params(_PARAMS)
+    flat_params = model._process_params(params=_PARAMS)
     assert (
         fingerprint_solution_support(regimes=model._regimes, flat_params=flat_params)
         == fingerprint
@@ -1119,7 +1119,7 @@ def test_opaque_solver_marker_cannot_hide_a_distinct_accepted_core() -> None:
             _model(solver=_OpaqueMarkerSolver(marker=marker))
 
     stateless = _model(solver=ReferenceSolver())
-    stateless_flat_params = stateless._process_params(_PARAMS)
+    stateless_flat_params = stateless._process_params(params=_PARAMS)
     assert stateless.ages is not None
     assert fingerprint_module.fingerprint_model(
         ages=stateless.ages,
@@ -1547,7 +1547,7 @@ def test_lazy_value_cannot_mutate_cached_model_authority_used_for_replay() -> No
     """Replay consumes a private authority snapshot, not the mutable cache wrapper."""
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
-    flat_params = model._process_params(_PARAMS)
+    flat_params = model._process_params(params=_PARAMS)
     fingerprint = fingerprint_solution_support(
         regimes=model._regimes, flat_params=flat_params
     )
@@ -1610,7 +1610,7 @@ def test_mutated_cached_authority_is_normalized_before_forward_simulation(
     model = _model(solver=ReferenceSolver())
     _solve(model=model).save(path=tmp_path / "solution.lcm")
     solution = load_solution(path=tmp_path / "solution.lcm")
-    flat_params = model._process_params(_PARAMS)
+    flat_params = model._process_params(params=_PARAMS)
     fingerprint = fingerprint_solution_support(
         regimes=model._regimes, flat_params=flat_params
     )
@@ -1704,7 +1704,7 @@ def test_hostile_cached_value_shape_is_rejected_before_materialization() -> None
     """Snapshot cached value authority before any lazy value can execute."""
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
-    flat_params = model._process_params(_PARAMS)
+    flat_params = model._process_params(params=_PARAMS)
     fingerprint = fingerprint_solution_support(
         regimes=model._regimes, flat_params=flat_params
     )
@@ -1766,7 +1766,7 @@ def test_type_different_descriptor_axis_is_rejected_before_forward_simulation(
     """Reject False-versus-zero metadata before an external route can execute."""
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
-    flat_params = model._process_params(_PARAMS)
+    flat_params = model._process_params(params=_PARAMS)
     fingerprint = fingerprint_solution_support(
         regimes=model._regimes, flat_params=flat_params
     )
@@ -2228,7 +2228,7 @@ def test_invalid_placed_replay_payload_is_rejected_before_reader_construction(
     solution = _solve(model=model)
     prepared = model._resolve_solution_result(
         solution=solution,
-        flat_params=model._process_params(_PARAMS),
+        flat_params=model._process_params(params=_PARAMS),
         entry_allocations=None,
     )[0][2][0]["active"]
     owner = PeriodSimulationReads.open(

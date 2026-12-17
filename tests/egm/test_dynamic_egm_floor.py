@@ -721,7 +721,7 @@ def test_dynamic_egm_parent_accepts_child_integrity_before_economics(
     original = ScalarEGMQuery.evaluate_floor
     calls = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def seeded_floor(
         self: ScalarEGMQuery, *, pool: EconFunctionKwargs
     ) -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
@@ -810,7 +810,7 @@ def test_dynamic_egm_source_integrity_precedes_child_coverage(
     original = ScalarEGMQuery.evaluate_floor
     calls = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def seeded_floor(
         self: ScalarEGMQuery, *, pool: EconFunctionKwargs
     ) -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
@@ -850,7 +850,7 @@ def test_dynamic_egm_parent_requires_its_installed_reader_declaration(
     original = _BoundEGM.build_period_kernels
     calls = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def damaged_build(
         self: _BoundEGM, *, context: SolverBuildContext
     ) -> SolutionKernels:
@@ -986,7 +986,7 @@ def test_dynamic_egm_read_hook_cannot_change_adapter_capabilities(
     """Leaf declaration preserves the capabilities of the original built adapter."""
     original = _BoundEGM.declare_continuation_reads
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def damaged_declaration(
         self: _BoundEGM, *, kernels: SolutionKernels, context: SolverBuildContext
     ) -> SolutionKernels:

@@ -373,7 +373,7 @@ def _respecify_processed_params(
     def processed(
         params: UserParams, **kwargs: Unpack[_CanonicalizeKwargs]
     ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
-        flat_params, array_writer = process(params, **kwargs)
+        flat_params, array_writer = process(params=params, **kwargs)
         memo: dict[int, jax.Array] = {}
         respecified = frozendict(
             {

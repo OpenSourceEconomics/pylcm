@@ -345,12 +345,16 @@ def test_finite_max_norm_cannot_grant_infinite_budget(
 def test_nonunit_discount_refuses_additive_witness_contract() -> None:
     """The witness must still declare and supply beta exactly one."""
     model, params, _ = multi_regime()
-    assert_additive_witness(model=model, flat_params=model._process_params(params))
+    assert_additive_witness(
+        model=model, flat_params=model._process_params(params=params)
+    )
     work_params = params["work"]
     assert isinstance(work_params, Mapping)
     params = dict(params) | {"work": dict(work_params) | {"discount_factor": 0.9}}
     with pytest.raises(AssertionError):
-        assert_additive_witness(model=model, flat_params=model._process_params(params))
+        assert_additive_witness(
+            model=model, flat_params=model._process_params(params=params)
+        )
 
 
 def test_other_aggregator_refuses_additive_witness_contract() -> None:
@@ -371,5 +375,5 @@ def test_other_aggregator_refuses_additive_witness_contract() -> None:
     )
     with pytest.raises(AssertionError):
         assert_additive_witness(
-            model=model, flat_params=original._process_params(params)
+            model=model, flat_params=original._process_params(params=params)
         )

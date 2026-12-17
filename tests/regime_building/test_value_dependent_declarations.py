@@ -552,7 +552,7 @@ def _stay_alive() -> int:
 def test_decomposed_transition_of_an_age_schedule_is_its_engine_view() -> None:
     """A deterministic dated regime decomposes to one engine routing function."""
     law = bind_regime_law(
-        ByAge.until(
+        transition=ByAge.until(
             stop_age_exclusive=2,
             law=_SupportedDeterministicTransition(
                 func=_stay_alive, targets=("alive", "dead")

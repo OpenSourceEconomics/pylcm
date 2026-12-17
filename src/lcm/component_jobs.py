@@ -248,7 +248,7 @@ def plan_component_jobs(
         )
         raise ExecutionPlanningError(msg)
     if initial_conditions is None:
-        flat_params = model._process_params(params)  # noqa: SLF001
+        flat_params = model._process_params(params=params)  # noqa: SLF001
         planned_rows = None
     else:
         canonical, flat_params, supplied_frames = model._canonical_feasibility_inputs(  # noqa: SLF001
@@ -446,7 +446,7 @@ def run_component_job(
             f"{len(plan.jobs)} jobs numbered from 0."
         )
         raise ExecutionPlanningError(msg)
-    flat_params = model._process_params(params)  # noqa: SLF001
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     _fail_if_identity_differs(
         model=model,
         plan=plan,
@@ -566,7 +566,7 @@ def collect_component_jobs(
     _fail_if_not_block_major(model=model)
     model._sealed_bindings.fail_if_moved()  # noqa: SLF001
     plan = load_component_job_plan(directory=directory)
-    flat_params = model._process_params(params)  # noqa: SLF001
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     _fail_if_identity_differs(
         model=model,
         plan=plan,

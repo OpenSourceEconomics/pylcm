@@ -856,7 +856,7 @@ def source_only_draw_report() -> dict[str, JSONValue]:
         enable_jit=False,
     )
     # The report is frozen; the test edits a plain copy of its declarations.
-    return json.loads(json.dumps(find_regimes(model, facts_backend="metadata")))
+    return json.loads(json.dumps(find_regimes(model=model, facts_backend="metadata")))
 
 
 def _create_source_only_draw_capture(*, axis: StateName) -> dict[str, JSONValue]:

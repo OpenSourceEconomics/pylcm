@@ -72,6 +72,10 @@ from lcm.typing import (
 )
 lazy from _lcm.policy_queries import ScalarPolicyQueries
 
+type _RowWordPairs = UInt32[jax.Array | np.ndarray, "rows 2"]
+type _WordPair = UInt32[jax.Array | np.ndarray, "2"]
+type _IntArray = Int32[jax.Array | np.ndarray, "..."]
+
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class _SuppliedGroup:
@@ -628,14 +632,14 @@ class _SeededEntryDraw:
         *,
         key: PRNGKeyND,
         arguments: frozendict[ReferenceName, FloatND | IntND],
-        rows: UInt32[jax.Array | np.ndarray, "rows 2"],
+        rows: _RowWordPairs,
         values: frozendict[ShockName, FloatND | IntND | HostArray],
         group_params: AdmittedGroupParams,
     ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
         # keyword-only-exempt: library-callback=jax.vmap
         def cell(
             state: frozendict[ReferenceName, FloatND | IntND],
-            row: UInt32[jax.Array | np.ndarray, "2"],  # noqa: UP037 - jaxtyping shape string
+            row: _WordPair,
             supplied: frozendict[ShockName, FloatND | IntND | HostArray],
         ) -> tuple[frozendict[ShockName, FloatND | IntND], BoolND]:
             keys = frozendict(
@@ -695,8 +699,8 @@ def _gather_entry_values(
     *,
     arguments: frozendict[ReferenceName, FloatND | IntND | HostArray],
     values: frozendict[ShockName, FloatND | IntND | HostArray],
-    indices: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
-    periods: Int32[jax.Array | np.ndarray, "..."],  # noqa: UP037 - jaxtyping shape string
+    indices: _IntArray,
+    periods: _IntArray,
     age_values: FloatND | IntND,
 ) -> tuple[
     frozendict[ReferenceName, FloatND | IntND], frozendict[ShockName, FloatND | IntND]
@@ -738,13 +742,13 @@ class _MappedEntryFrames:
         group_params: AdmittedGroupParams,
         query_arguments: frozendict[QueryKey, QueryArguments],
         key: PRNGKeyND | None,
-        rows: UInt32[jax.Array | np.ndarray, "rows 2"],
+        rows: _RowWordPairs,
     ) -> BoolND:
         def cell(payload: frozendict[str, PytreeValue]) -> BoolND:
-            state = mapping_of(payload["state"], leaf=jax.Array)
-            physical = mapping_of(payload["physical"], leaf=jax.Array)
-            supplied = mapping_of(payload["values"], leaf=jax.Array)
-            row = cast('UInt32[jax.Array | np.ndarray, "2"]', payload["row"])
+            state = mapping_of(value=payload["state"], leaf=jax.Array)
+            physical = mapping_of(value=payload["physical"], leaf=jax.Array)
+            supplied = mapping_of(value=payload["values"], leaf=jax.Array)
+            row = cast("_WordPair", payload["row"])
             bindings = query_producing_bindings(queries=self.queries)
             frame = CurrentIIDDrawFrame(
                 physical=physical,

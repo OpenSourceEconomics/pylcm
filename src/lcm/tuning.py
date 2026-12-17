@@ -750,7 +750,7 @@ def _settings_key(
     """Read every cheaply available identity field of the baseline model."""
     execution = model._execution  # noqa: SLF001
     devices = {device.id: device for device in jax.devices()}
-    flat_params = model._process_params(params)  # noqa: SLF001
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     return SettingsKey(
         model_structure=model._model_structure_fingerprint,  # noqa: SLF001
         param_shape_signature=_param_shape_text(flat_params),

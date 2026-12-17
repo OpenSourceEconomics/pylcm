@@ -152,7 +152,7 @@ def test_shared_draw_keys_preserve_runtime_parameter_binding(
     """At x=2, p*x+q gives 5 and q*x+p gives 7 even with identical abstract inputs."""
     model = _public_model(same_law=same_law, reverse_transport=reverse_transport)
     supplied = {"source": {"p": {"pa": 1.0}, "q": {"pb": 3.0}}}
-    flat = model._process_params(supplied, runtime_checks=False)
+    flat = model._process_params(params=supplied, runtime_checks=False)
     kernel = model._regimes["source"].solution.period_kernels[0]
     assert isinstance(kernel, _Kernel)
     lazy = kernel.lazy
@@ -230,7 +230,7 @@ def test_interleaved_evaluations_read_the_parameters_each_was_handed() -> None:
     assert weight is not None
     flats = [
         model._process_params(
-            {"source": {"p": {"pa": pa}, "q": {"pb": 3.0}}}, runtime_checks=False
+            params={"source": {"p": {"pa": pa}, "q": {"pb": 3.0}}}, runtime_checks=False
         )
         for pa in (1.0, 10.0)
     ]
@@ -286,7 +286,7 @@ def test_a_factor_that_fails_to_trace_raises_instead_of_staying_unshared() -> No
     """A factor whose build-time trace fails is reported, not solved unshared."""
     model = _public_model(same_law=True, reverse_transport=False)
     supplied = {"source": {"p": {"pa": 1.0}, "q": {"pb": 3.0}}}
-    flat = model._process_params(supplied, runtime_checks=False)
+    flat = model._process_params(params=supplied, runtime_checks=False)
     kernel = model._regimes["source"].solution.period_kernels[0]
     assert isinstance(kernel, _Kernel)
     lazy = kernel.lazy
@@ -309,7 +309,7 @@ def _lowered_source() -> tuple[ModelContext, LazyGroupProgram]:
     """Return the shared-draws model's source context and its group program."""
     model = _public_model(same_law=True, reverse_transport=False)
     supplied = {"source": {"p": {"pa": 1.0}, "q": {"pb": 3.0}}}
-    flat = model._process_params(supplied, runtime_checks=False)
+    flat = model._process_params(params=supplied, runtime_checks=False)
     kernel = model._regimes["source"].solution.period_kernels[0]
     assert isinstance(kernel, _Kernel)
     lazy = kernel.lazy

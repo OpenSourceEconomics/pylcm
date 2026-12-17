@@ -80,7 +80,8 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=True),
+        regime_name="alive",
     )
     assert model.ages is not None
     age = model.ages.values[0]
@@ -150,7 +151,8 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
     states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=True),
+        regime_name="alive",
     )
     assert model.ages is not None
     age = model.ages.values[0]
@@ -225,7 +227,8 @@ def test_public_finite_replay_retains_invalid_flags_for_an_excluded_bank(
     )
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=False), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=False),
+        regime_name="alive",
     )
     assert model.ages is not None
     actual = regime.simulation.Q_and_F[0](
@@ -287,7 +290,8 @@ def _solve_healthy_status_fixture(
     states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(params, runtime_checks=False), regime_name="alive"
+        flat_params=model._process_params(params=params, runtime_checks=False),
+        regime_name="alive",
     )
     assert model.ages is not None
     assert regime.simulation.replay_route.consumer_route == "nnbegm_finite"

@@ -241,7 +241,7 @@ def test_coarse_value_for_granular_template_slots_shares_one_leaf() -> None:
         initial_conditions=initial_conditions,
         log_level="debug",
     )
-    flat_work_edges = edge_params(result.flat_params, source="work")
+    flat_work_edges = edge_params(flat_params=result.flat_params, source="work")
     assert flat_work_edges["retired__hazard"] is flat_work_edges["dead__hazard"]
 
 

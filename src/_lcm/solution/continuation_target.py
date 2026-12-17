@@ -80,13 +80,15 @@ def union_free_params(
     captured functions read only the keys they need.
     """
     params: dict[QualifiedName, ParamsLeaf] = dict(
-        regime_kernel_params(flat_params, regime_name=regime_name)
+        regime_kernel_params(flat_params=flat_params, regime_name=regime_name)
     )
     for target_name in transition_target_names:
         params.update(
             _namespace_target_params(
                 target_name=target_name,
-                params=regime_kernel_params(flat_params, regime_name=target_name),
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=target_name
+                ),
             )
         )
     return frozendict(params)
@@ -100,13 +102,15 @@ def union_fixed_params(
 ) -> frozendict[QualifiedName, ParamsLeaf]:
     """Union the regime's and its targets' fixed params for core binding."""
     bound: dict[QualifiedName, ParamsLeaf] = dict(
-        regime_kernel_params(fixed_flat_params, regime_name=regime_name)
+        regime_kernel_params(flat_params=fixed_flat_params, regime_name=regime_name)
     )
     for target_name in transition_target_names:
         bound.update(
             _namespace_target_params(
                 target_name=target_name,
-                params=regime_kernel_params(fixed_flat_params, regime_name=target_name),
+                params=regime_kernel_params(
+                    flat_params=fixed_flat_params, regime_name=target_name
+                ),
             )
         )
     return frozendict(bound)

@@ -120,7 +120,9 @@ def _get_regime_V_shapes_and_shardings(
     topology: dict[RegimeName, _RegimeVTopology] = {}
     for regime_name, regime in regimes.items():
         state_action_space = regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             process_grid_resolver=process_grid_resolver,
         )
         state_order = state_action_space.state_names

@@ -175,7 +175,7 @@ def make_canonical_query(
     assert model.ages is not None
     projected = union_free_params(
         flat_params=model._process_params(
-            {"discount_factor": 1.0}, runtime_checks=False
+            params={"discount_factor": 1.0}, runtime_checks=False
         ),
         regime_name="parent",
         transition_target_names=("child",),

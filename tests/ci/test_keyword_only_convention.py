@@ -113,10 +113,11 @@ def test_audits_library_callback_exemptions(tmp_path: Path) -> None:
 
 
 def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
-    source = tmp_path / "loaders.py"
+    source = tmp_path / "src" / "lcm" / "persistence.py"
+    source.parent.mkdir(parents=True)
     source.write_text(
         "# keyword-only-exempt: primary-argument=path\n"
-        "def load(path, *, exclude=()):\n"
+        "def load_snapshot(path, *, exclude=()):\n"
         "    return path, exclude\n"
         "\n"
         "# keyword-only-exempt: primary-argument=source\n"
@@ -137,6 +138,64 @@ def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
         (5, "mismatched", "KWO002"),
         (9, "stale", "KWO003"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("parts", "text"),
+    [
+        pytest.param(
+            ("src", "_lcm", "simulation", "output_types.py"),
+            "def tuple_of(value, *, kind):\n    return value\n",
+            id="internal-validator",
+        ),
+        pytest.param(
+            ("src", "lcm", "persistence.py"),
+            "def load_other(path, *, exclude=()):\n    return path\n",
+            id="unreviewed-function-in-the-loader-module",
+        ),
+        pytest.param(
+            ("src", "lcm", "graphs.py"),
+            "def load_snapshot(path, *, exclude=()):\n    return path\n",
+            id="loader-name-in-another-module",
+        ),
+        pytest.param(
+            ("tests", "test_loader.py"),
+            "def fake(path, *, exclude=()):\n    return path\n",
+            id="test-double",
+        ),
+        pytest.param(
+            ("src", "lcm", "persistence.py"),
+            "class Store:\n"
+            "    # keyword-only-exempt: primary-argument=path\n"
+            "    def load_snapshot(self, path, *, exclude=()):\n"
+            "        return path\n",
+            id="method-of-the-loader-name",
+        ),
+    ],
+)
+def test_primary_argument_exemption_is_for_reviewed_public_loaders_only(
+    *, tmp_path: Path, parts: tuple[str, ...], text: str
+) -> None:
+    """The reviewer's witness and its relatives: a marker elsewhere is `KWO005`."""
+    source = tmp_path.joinpath(*parts)
+    source.parent.mkdir(parents=True)
+    marker = "# keyword-only-exempt: primary-argument=path\n"
+    body = text if text.startswith("class") else marker + text
+    source.write_text(body.replace("(value,", "(path,"))
+
+    assert [
+        violation.code for violation in find_keyword_only_violations(paths=[source])
+    ] == ["KWO005"]
+
+
+def test_the_reviewed_loader_is_the_marked_public_loader() -> None:
+    """The one reviewed loader exists and is exempt; its marker stays valid."""
+    source = Path(__file__).parents[2] / "src" / "lcm" / "persistence.py"
+
+    assert find_keyword_only_violations(paths=[source]) == ()
+    assert "# keyword-only-exempt: primary-argument=path\ndef load_snapshot(" in (
+        source.read_text()
+    )
 
 
 def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> None:

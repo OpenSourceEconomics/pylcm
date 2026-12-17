@@ -667,7 +667,7 @@ def bind_edge_laws(
     laws = frozendict(
         {
             name: bind_regime_law(
-                bound[name],
+                transition=bound[name],
                 gated_edges=_declared_gated_edges(
                     source=name, declared=declared, resolved=resolved
                 ),
@@ -1432,7 +1432,7 @@ def bind_graph_support(
             )
         )
         result[source] = bind_regime_law(
-            bound,
+            transition=bound,
             gated_edges=source_law.gated_edges,
         )
     return frozendict(result), frozendict(dropped)

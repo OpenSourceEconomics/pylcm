@@ -55,7 +55,7 @@ def test_discrete_route_checks_affinity_across_the_liquid_domain() -> None:
     with pytest.raises(RegimeInitializationError, match=r"affine|second derivative"):
         check_solver_params(
             regimes=model._regimes,
-            flat_params=model._process_params(params),
+            flat_params=model._process_params(params=params),
             materializer=None,
         )
 

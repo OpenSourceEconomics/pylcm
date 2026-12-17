@@ -1,4 +1,36 @@
-"""Check the repository's keyword-only function convention."""
+"""Check the repository's keyword-only function convention.
+
+A function takes its arguments keyword-only as soon as it has two
+(`agent-guide/development.md`, "Keyword-Only Arguments"). The guide names
+exactly three exemptions, and each is checked here:
+
+1. A callback whose caller is a library that passes positionally, marked
+   `# keyword-only-exempt: library-callback=<dotted caller>` directly above the
+   definition (above its decorators).
+2. A module that implements an arithmetic and nothing else: only
+   `src/_lcm/egm/upper_envelope/double_double.py`, whose docstring declares
+   `Keyword-only exemption: arithmetic-only module.`, and only its operators
+   (`_ARITHMETIC_OPERATORS`).
+3. A public loader with one natural primary resource argument, marked
+   `# keyword-only-exempt: primary-argument=<name>`. A public loader is a
+   module-level function of a public module of `src/lcm` (no path part below
+   `src/lcm` starts with an underscore) that reads a resource named by its one
+   positional argument and returns what it holds. Which functions are loaders is
+   a reviewed list, `PRIMARY_ARGUMENT_LOADERS` (`src/lcm/persistence.py`
+   `load_snapshot`); a primary-argument marker on any other definition, an
+   internal validator, a test double or a public function that loads nothing,
+   is `KWO005`.
+
+The codes:
+
+- `KWO001`: two or more arguments, some positional, and no exemption;
+- `KWO002`: a malformed marker, or a primary-argument marker that does not
+  name the one positional parameter;
+- `KWO003`: a marker or arithmetic declaration that exempts nothing;
+- `KWO004`: a definition other than an operator in the arithmetic-only module;
+- `KWO005`: a primary-argument marker on a definition that is no reviewed
+  public loader.
+"""
 
 import ast
 import io
@@ -25,6 +57,12 @@ _PRIMARY_ARGUMENT_EXEMPTION = re.compile(
 )
 _MARKDOWN_FENCE_START = re.compile(
     r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})[ \t]*(?:python|py)(?:[ \t]+.*)?$"
+)
+
+
+# The reviewed public loaders, as (path parts below the repository, function).
+PRIMARY_ARGUMENT_LOADERS = frozenset(
+    {(("src", "lcm", "persistence.py"), "load_snapshot")}
 )
 
 
@@ -167,6 +205,14 @@ def _exemption_for(
     return "malformed", marker_line
 
 
+def _is_reviewed_loader(*, path: Path, definition: _Definition) -> bool:
+    """Whether `definition` is on the reviewed list of public loaders."""
+    return any(
+        path.parts[-len(parts) :] == parts and definition.qualified_name == name
+        for parts, name in PRIMARY_ARGUMENT_LOADERS
+    )
+
+
 def _is_declared_arithmetic_module(*, path: Path, tree: ast.Module) -> bool:
     suffix_length = len(_ARITHMETIC_MODULE_SUFFIX)
     has_expected_path = path.parts[-suffix_length:] == _ARITHMETIC_MODULE_SUFFIX
@@ -196,6 +242,8 @@ def _regular_violation(
             code = "KWO003"
         elif positional_parameters != (primary_argument,):
             code = "KWO002"
+        elif not _is_reviewed_loader(path=path, definition=definition):
+            code = "KWO005"
         else:
             return None
     elif not is_noncompliant:
@@ -411,6 +459,11 @@ def _render_violation(violation: KeywordOnlyViolation) -> str:
         detail = "malformed or invalid keyword-only exemption"
     elif violation.code == "KWO003":
         detail = "stale keyword-only exemption"
+    elif violation.code == "KWO005":
+        detail = (
+            "a primary-argument exemption belongs to a reviewed public loader "
+            "only; make the parameter keyword-only"
+        )
     else:
         detail = "non-operator definition in arithmetic-only module"
     if violation.cell is None:

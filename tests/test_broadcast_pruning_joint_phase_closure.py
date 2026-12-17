@@ -555,7 +555,9 @@ def _closure_arguments() -> _ClosureArguments:
     return {
         "specs": frozendict(
             {
-                regime_name: normalize_regime_phases(regime, law=laws[regime_name])
+                regime_name: normalize_regime_phases(
+                    user_regime=regime, law=laws[regime_name]
+                )
                 for regime_name, regime in merged_regimes.items()
             }
         ),

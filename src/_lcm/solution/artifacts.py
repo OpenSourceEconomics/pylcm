@@ -336,7 +336,7 @@ def build_solution_result[C: _ArrayCopier | None](  # noqa: C901, PLR0912, PLR09
     result = SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
         values=(
             own_value_store(
-                internal_result.value_functions,
+                values=internal_result.value_functions,
                 coordinates=value_coordinates,
                 host_budget_bytes=device_memory_bytes,
             )
@@ -576,7 +576,9 @@ def _value_axes(
 ) -> tuple[AxisDescriptor, ...]:
     """Snapshot the solve's resolved nodes without retaining device buffers."""
     states = regime.solution.state_action_space(
-        regime_params=regime_kernel_params(flat_params, regime_name=regime.name),
+        regime_params=regime_kernel_params(
+            flat_params=flat_params, regime_name=regime.name
+        ),
         process_grid_resolver=process_grid_resolver,
     ).states
     period_axes = regime.solution.period_state_axes
