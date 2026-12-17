@@ -240,17 +240,18 @@ def test_normal_controls_preserve_all_historical_populations() -> None:
         and relative not in _NESTED_CORRIDOR_SOURCES
         and relative not in added_corridor_sources
     )
-    assert len(original_corridor_sources) == 114
+    assert len(original_corridor_sources) == 113
     # Exact ordered source roster from 0a39539fd628bb60dcae2d3cca601816fe4832f4,
     # less src/_lcm/simulation/policy_diagnostics.py, deleted with its control, and
     # src/_lcm/solution/logsumexp_action_reduction.py, deleted with its reducer, and
     # src/_lcm/simulation/unit_executor.py, deleted when the unit executor became
     # the function `execute_unit_program` in the certified memory module.
+    # and src/_lcm/processes/iid.py, which left the corridor with its last statement.
     assert (
         hashlib.sha256(
             ("\n".join(original_corridor_sources) + "\n").encode()
         ).hexdigest()
-        == "1ab5c0f35d695d5cb9dbde87eaf34239abee47cabff5a2d2f99b456e0b812b5f"
+        == "4e59101fc1fbc52e47e20ee502cfea3a27fd2db3cef91bf4d32bd326bd490a11"
     )
 
 
