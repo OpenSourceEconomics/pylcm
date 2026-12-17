@@ -273,11 +273,9 @@ def initial_conditions_from_dataframe_with_writer[W: CanonicalArrayWriter | None
                 values = values.astype(str)
 
             if col in discrete_grids:
-                _map_discrete_labels(
+                result_arrays[col][idx] = _map_discrete_labels(
                     values=values,
                     grid=discrete_grids[col],
-                    result_array=result_arrays[col],
-                    idx=idx,
                     col=col,
                     regime_name=str(regime_name),
                 )
@@ -399,12 +397,10 @@ def _map_discrete_labels(
     *,
     values: pd.Series,
     grid: DiscreteGrid,
-    result_array: np.ndarray,
-    idx: np.ndarray,
     col: str,
     regime_name: RegimeName,
-) -> None:
-    """Map string labels to integer codes for a discrete state column in-place."""
+) -> np.ndarray:
+    """Return the integer codes of a discrete state column's string labels."""
     label_to_code = dict(zip(grid.categories, grid.codes, strict=True))
     mapped = values.map(label_to_code)
     unmapped = mapped.isna() & values.notna()
@@ -416,7 +412,7 @@ def _map_discrete_labels(
             f"Valid: {list(grid.categories)}."
         )
         raise ValueError(msg)
-    result_array[idx] = mapped.to_numpy()
+    return mapped.to_numpy()
 
 
 def convert_series_in_params(

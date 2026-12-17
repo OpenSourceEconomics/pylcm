@@ -757,7 +757,7 @@ _SOURCE_SEALS = {
     DTYPES_SOURCE: "6d69b7a5c73cd112a16c3af2d447c6cbceea6ecc4030e513fe7bac1b1184815c",
     LCM_TYPING_SOURCE: "267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df",
     NAMESPACE_SOURCE: "4b235ac066df7269dc19b05de30380a538c6337e14cfa3e7961d48f0219e692a",
-    PANDAS_UTILS_SOURCE: "a9edb7f0e37ed8f2f4ec7005fca71b912f32f8adb29749a8c288ccaff4d2e7fa",
+    PANDAS_UTILS_SOURCE: "0a3c10510eda11ee9c64ec24a9f4b36cafc9879e6ac3ecf8235dbcf8d019e2e5",
     MODEL_PROCESSING_SOURCE: "6756ac5ecc70cc13f3aa9a9a1ea7b92355cf7cc00af35eb6efafaf88be8a4d2d",
     "src/_lcm/egm/upper_envelope/__init__.py": "2615b9a364b7ca1c927ca68b752cff17b318268adddbb2c234c145ed59c196d8",
     "src/_lcm/egm/upper_envelope/segment_envelope.py": "bb6357aba8ec1bda844078d0bc44b880eff63b44bff8703fa5216c932fcb5f37",
@@ -1079,7 +1079,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
         },
     ),
     PANDAS_UTILS_SOURCE: (
-        "1ae0e5295f4e5fa87ca88f9794c290146781cfda8838b4df264ea6504f79c2ad",
+        "0dad02a98f166d39d2392459ea60fd7a97d8cadef0f761fd6d623a585b9b7f4e",
         {
             "initial_conditions_from_dataframe": "0ca125046ec331548d871ed8f8c7fa1b09e4b966ccfa7e3ecf0703412aac8fcf",
             "_role_codes_from_labels": "98290080f2adb24214512e81fdef58ea21da1828ab013110312d7459031d6aa3",
@@ -1087,7 +1087,7 @@ _CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
             "convert_series_in_params": "a36ab39c00cf2305d01a1637c5beba66f5d2c35caa262fe19ed018ce24b97dd8",
             "_convert_param_value": "1ceafe93a6c3ae6d87eaf75cc6de5d81bb8833d07fd104addae49364355fd75f",
             "array_from_series": "6b795f49e8ac350553a36afe9c10b110836a3f0bef86a3c4888356c70f040bd0",
-            "initial_conditions_from_dataframe_with_writer": "5783ce9e62b2008b7b97bd51f2cbb2817ffc4e135937cb4efb83d55a3f7729be",
+            "initial_conditions_from_dataframe_with_writer": "cc46f0b34986c059a72f0c05a2706096c49bc0489c3dffd867cb6b07f2b1b7ff",
             "convert_series_in_params_with_writer": "4fbbe86af4f9fe2287deb7fd6801b00fbad90ff1de01e7d109c53df8166bf0bb",
             "_convert_container": "c608d8ef6cfb43986bf3d22dcc128beebc2644bd259f55bf394b452a159b6cba",
             "_scatter_series": "aa76e3ddeed66e297d5db1720a9ef190522a5356dbcd04c5c34e43af4a1ee140",
