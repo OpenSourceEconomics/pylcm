@@ -597,3 +597,23 @@ def test_metadata_reads_do_not_keep_concrete_owners() -> None:
     references = visit()
     gc.collect()
     assert all(reference() is None for reference in references)
+
+
+def test_completed_operands_keep_their_values_and_freeze_host_arrays() -> None:
+    """Freezing the completed process operands changes no value it hands on."""
+    host = np.array([0.25, -0.0, 3.5])
+    device = jnp.array([1.0, 2.0])
+    scalar = 0.75
+    frozen = process_grids._read_only_operands(
+        frozendict({"host": host, "device": device, "scalar": scalar})
+    )
+    assert tuple(frozen) == ("host", "device", "scalar")
+    frozen_host = frozen["host"]
+    assert isinstance(frozen_host, np.ndarray)
+    np.testing.assert_array_equal(frozen_host, host, strict=True)
+    assert np.signbit(frozen_host[1])
+    assert not frozen_host.flags.writeable
+    assert host.flags.writeable
+    assert not np.may_share_memory(frozen_host, host)
+    assert frozen["device"] is device
+    assert frozen["scalar"] is scalar

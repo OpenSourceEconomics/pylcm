@@ -23,6 +23,9 @@ from _lcm.execution.value_transfer import (
     ValueInputChannel,
     apply_value_transfer,
 )
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory, commit_reads, read_value
+from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import ArgumentTree, PytreeValue, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError
@@ -116,6 +119,44 @@ def test_each_read_and_commit_returns_the_next_value_and_keeps_the_last(
     assert opened.generation < after_read.generation < committed.generation
     with pytest.raises(dataclasses.FrozenInstanceError):
         committed.pending_units = frozenset({"alive"})  # ty: ignore[invalid-assignment]
+    committed.finish()
+
+
+def test_reading_and_committing_through_the_memory_keep_value_and_charge(
+    *, owner_factory: type[PeriodSimulationReads]
+) -> None:
+    """`read_value` hands on the stored value; both steps charge the next reads."""
+    read = _read(unit="alive")
+    stored = _stored_value()
+    devices = tuple(jax.devices()[:1])
+    reads = owner_factory.open(
+        period=0,
+        devices=devices,
+        reads_by_unit=frozendict({"alive": (read,)}),
+        release_enabled=False,
+    )
+    memory = SimulationMemory.open(
+        budget_bytes=1_000_000,
+        devices=devices,
+        agent_devices=devices,
+        operations=ProfiledSimulationOperations(),
+        inputs=measure_buffer_footprint(tree=stored),
+    )
+    copied, read_owner, read_memory = read_value(
+        reads=reads, memory=memory, unit="alive", read=read, value=stored
+    )
+    np.testing.assert_array_equal(copied, stored, strict=True)
+    assert read_memory is not None
+    assert read_memory.reads is read_owner
+    assert any(value is copied for value in read_owner.live_values)
+
+    committed, committed_memory = commit_reads(
+        reads=read_owner, memory=read_memory, unit="alive", outputs=copied + 1
+    )
+    assert read_owner.pending_units == frozenset({"alive"})
+    assert committed.pending_units == frozenset()
+    assert committed_memory is not None
+    assert committed_memory.reads is committed
     committed.finish()
 
 
