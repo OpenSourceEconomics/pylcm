@@ -65,7 +65,8 @@ For a composition action, use the state and action types of the source regime in
 functions that check availability, adjust utility or calculate transfers. Use the same
 types in projections to a destination or counterparty. A gate and its route projections
 read the target regime. For a shock probability or coefficient, check the types in each
-regime that uses the shock.
+regime that uses the shock. Check both the objective that selects the action and the
+function that gives its value if you supply them separately.
 
 ## Make model functions pure
 
@@ -87,16 +88,24 @@ Use names or integer codes as keys in lookup tables that a model function reads.
 rejects NumPy record types in these tables. Store the fields in separate numeric arrays
 and use the field names as keys.
 
+PyLCM rejects a transition table that you can also call as a function. To use the
+entries of such a table, pass `dict(rates)` in place of `rates`.
+
 Use `lcm.params.as_leaf` to store a collection of parameters as one input. PyLCM copies
 NumPy arrays and pandas Series when you call `as_leaf` or supply `fixed_params` to a
-model. If you use `copy=False` to share a NumPy array with a pandas category index,
-leave that array unchanged. Keep the stored values unchanged as well. To change a fixed
-parameter, build a new model.
+model. Pass a tuple or dictionary to `as_leaf`. PyLCM rejects custom subclasses of its
+parameter containers. Store one number per Series cell. For example, use `1.0` in place
+of `np.array(1.0)`.
+
+If you use `copy=False` to share a NumPy array with a pandas category index, leave that
+array unchanged. Keep the stored values unchanged as well. To change a fixed parameter,
+build a new model.
 
 For a joint transition with a fixed set of possible outcomes, put each variable in an
 array with one entry per outcome. If you group the arrays in a record, use a named tuple
 or a frozen dataclass registered with JAX. Register the arrays as children and keep the
-metadata immutable.
+metadata immutable. If a fixed label is a tuple, use a plain tuple such as `('EUR',)`.
+PyLCM rejects a named tuple such as `Unit('EUR')` for this label.
 
 ## Declare the order that affects the model
 
@@ -121,7 +130,8 @@ other in the same period. A regime can refer the agent back to itself.
 - Write `DiscreteGrid(category_class=Health)` for a grid of named categories.
 - Pass `model=` to graph functions such as `digraph` and `find_regimes`. Use `phase=`
   for `Regime.get_all_functions` and `report=` for `result_from_report`.
-- For `lookup_policy`, supply replacement action grids as arrays. Read
+- For `lookup_policy`, supply replacement action grids as arrays of real numbers. PyLCM
+  checks integer values against the grid limits before rounding. Read
   `PolicyLookup.action_names` to identify the action axes.
 - Rebuild pickled models. Solve and simulate again before reusing saved results.
   Function annotations contribute to the model identifier. A change to an annotation can
@@ -141,10 +151,11 @@ Check choices near a threshold if a small change in expected utility triggers a 
 bonus or penalty. When very large gains and losses nearly cancel, rounding can also
 change the best choice even if the final values appear far apart.
 
-A tight device memory budget can now give a smaller simulation batch. PyLCM counts the
-work to update retained states and sizes a missing initial state like the age column. A
-transition that can change a distributed discrete state can also require extra memory to
-read values from other devices.
+With the same device memory budget, PyLCM may select a different batch size. It now
+counts the memory needed to update retained states and sizes a missing initial state
+like the age column. It can save memory by reusing JAX arrays that already have the
+required type and device placement. A transition that can change a distributed discrete
+state can also require extra memory to read values from other devices.
 
 If you supply a solver, follow the [custom solver guide](../reference/custom_solvers.md)
 for solver API version 6. Give kernels with several programs an explicit

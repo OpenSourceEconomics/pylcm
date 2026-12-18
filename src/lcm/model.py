@@ -5785,7 +5785,7 @@ class Model:
                 composite state is given by its generated code under the name
                 `state_names` lists, not by the members `initial_state_names`
                 lists.
-            action_grids: Optional nonempty one-dimensional arrays of replacement
+            action_grids: Optional nonempty one-dimensional arrays of real replacement
                 nodes for some actions. Supply one discrete code in an array
                 to obtain the conditional argmax
                 and value of that branch. Values must lie on the declared grid; a
@@ -7184,12 +7184,18 @@ def _fail_if_invalid_action_grids(
     grids: frozendict[ActionName, ValueND],
 ) -> None:
     """Require one nonempty axis per replacement grid before encoding values."""
-    if messages := tuple(
+    messages = tuple(
         f"action_grids[{name!r}] must be a nonempty one-dimensional array, "
         f"got shape {grids[name].shape}."
         for name in in_message_order(grids)
         if grids[name].ndim != 1 or grids[name].size == 0
-    ):
+    )
+    messages += tuple(
+        f"action_grids[{name!r}] must contain real values, got {grids[name].dtype}."
+        for name in in_message_order(grids)
+        if np.issubdtype(grids[name].dtype, np.complexfloating)
+    )
+    if messages:
         raise InvalidSimulationInputError(format_messages(messages))
 
 
@@ -7418,6 +7424,15 @@ def _off_grid_mask(
         return ~np.isin(values, nodes)
     if not check_range:
         return None
+    if np.issubdtype(values.dtype, np.integer):
+        # Python compares integers exactly against the represented float. NumPy
+        # can round 2**53 + 1 down to an upper bound of 2**53 before comparing.
+        lower, upper = float(nodes.min()), float(nodes.max())
+        return np.fromiter(
+            (not lower <= int(value) <= upper for value in values),
+            dtype=np.bool_,
+            count=values.size,
+        )
     return ~np.isfinite(values) | (values < nodes.min()) | (values > nodes.max())
 
 

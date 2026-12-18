@@ -18,7 +18,15 @@ import lcm
 import lcm.solvers
 from _lcm.execution.execution_plan import visible_device_pool_limits
 from _lcm.typing import JSONValue
-from lcm import AgeGrid, DiscreteGrid, Model, PolicyLookup, Regime, categorical
+from lcm import (
+    AgeGrid,
+    DiscreteGrid,
+    LinSpacedGrid,
+    Model,
+    PolicyLookup,
+    Regime,
+    categorical,
+)
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.persistence import load_solution, save_solution
 from lcm.solver_api import SolutionResult, SolutionSource, ValueStore
@@ -909,4 +917,35 @@ def test_lookup_policy_checks_the_second_action_grid(
                 "labor_supply": jnp.asarray([0], dtype=jnp.int32),
                 "consumption": consumption,
             },
+        )
+
+
+@pytest.mark.parametrize("name", ["consumption", "labor_supply"])
+def test_lookup_policy_rejects_complex_action_coordinates(
+    *, solved: Solved, name: ActionName
+) -> None:
+    with pytest.raises(InvalidSimulationInputError, match=name):
+        _lookup(
+            solved,
+            period=0,
+            states={"wealth": WEALTH},
+            action_grids={name: jnp.asarray([1.0, 1.0 + 2.0j])},
+        )
+
+
+def test_lookup_policy_compares_integer_actions_before_float_rounding() -> None:
+    """One beyond the endpoint can round to the endpoint in the grid dtype."""
+    stop = 2 ** (53 if jax.config.x64_enabled else 24)
+    model = get_model(
+        n_periods=N_PERIODS,
+        consumption_grid=LinSpacedGrid(start=1, stop=stop, n_points=2),
+    )
+    params = get_params(n_periods=N_PERIODS)
+    solution = model.solve(params=params, log_level="off")
+    with pytest.raises(InvalidSimulationInputError, match="consumption"):
+        _lookup(
+            (model, params, solution),
+            period=LAST_ALIVE_PERIOD,
+            states={"wealth": WEALTH},
+            action_grids={"consumption": jnp.asarray([1, stop + 1])},
         )
