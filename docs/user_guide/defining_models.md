@@ -212,10 +212,11 @@ Use this for irregular age spacing.
 
 A function argument that names a state or action of its regime is annotated with the
 alias for its role and grid kind from `lcm.typing`: `ContinuousState`, `DiscreteState`,
-`ContinuousAction` or `DiscreteAction`. A `DiscreteGrid` is discrete, also when its
-categories carry float values, and every other grid, a stochastic process included, is
-continuous. `Model(...)` refuses an argument that reads a state or action under any
-other annotation or under none, and lists every such argument at once.
+`ContinuousAction` or `DiscreteAction`. For a `DiscreteGrid`, the discrete aliases
+accept the numbers in `values`, including floating-point values. With a
+`category_class`, the function receives int32 codes. Every other grid and every
+stochastic process is continuous. `Model(...)` refuses an argument that reads a state or
+action without its role alias and lists all such arguments at once.
 
 ```python
 import jax.numpy as jnp

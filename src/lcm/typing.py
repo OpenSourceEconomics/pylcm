@@ -103,8 +103,9 @@ else:
 type ContinuousState = Float[Array, "..."]
 type OffGrid = Literal["extrapolate", "clip_lookup", "clip_state", "raise"]
 type ContinuousAction = Float[Array, "..."]
-type DiscreteState = Int32[Array, "..."]
-type DiscreteAction = Int32[Array, "..."]
+# A discrete argument carries an int32 category code or a numerical grid value.
+type DiscreteState = IntND | FloatND
+type DiscreteAction = IntND | FloatND
 
 type FloatND = Float[Array, "..."]
 type IntND = Int32[Array, "..."]

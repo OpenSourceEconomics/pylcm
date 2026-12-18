@@ -10,8 +10,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Every model function that reads a state or action of its regime annotates that
   argument with the alias for its role and grid kind from `lcm.typing`:
   `ContinuousState`, `DiscreteState`, `ContinuousAction` or `DiscreteAction`. A
-  `DiscreteGrid` is discrete, also with float category values; every other grid and
-  every stochastic process is continuous. `Model(...)` raises one
+  `DiscreteGrid` is discrete. Both discrete aliases admit floating-point grid values
+  and int32 values or category codes. Every other grid and every stochastic process
+  is continuous. `Model(...)` raises one
   `ModelInitializationError` listing each argument that carries another annotation or
   none. The rule holds per regime and phase for functions, constraints, state and
   regime laws, `JointTransition` parts, Pareto weights, and `Gate` predicates and route

@@ -23,6 +23,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from beartype import beartype
 from numpy.testing import assert_array_almost_equal as aaae
 from pandas.testing import assert_frame_equal
 
@@ -752,6 +753,46 @@ def test_koopmans_aggregator_reads_the_value_of_a_derived_categorical(
         model_aggregator=declaration if location == "model" else None,  # ty: ignore[invalid-argument-type]
     )
     assert _first_values(model=model, params={}).item() == nodes[1]
+
+
+@pytest.mark.parametrize("enable_jit", [False, True])
+@pytest.mark.parametrize(
+    ("float_state", "float_action", "expected"),
+    [
+        pytest.param(True, False, (1.25, 1.75), id="state"),
+        pytest.param(False, True, (0.75, 1.75), id="action"),
+        pytest.param(False, False, (1.0, 2.0), id="codes"),
+    ],
+)
+def test_guarded_utility_reads_discrete_nodes_and_category_codes(
+    *,
+    enable_jit: bool,
+    float_state: bool,
+    float_action: bool,
+    expected: tuple[float, float],
+) -> None:
+    """The best action pays its highest node plus the current state."""
+    levels = DiscreteGrid(values=np.array([0.25, 0.75]))
+    categories = DiscreteGrid(category_class=_HoursCodes)
+
+    @beartype
+    def utility(*, skill: DiscreteState, hours: DiscreteAction) -> FloatND:
+        if not float_state and skill.dtype != jnp.int32:
+            raise TypeError("Expected int32 skill codes.")
+        if not float_action and hours.dtype != jnp.int32:
+            raise TypeError("Expected int32 hours codes.")
+        return jnp.asarray(skill + hours, dtype=float)
+
+    working = UserRegime(
+        states={"skill": levels if float_state else categories},
+        actions={"hours": levels if float_action else categories},
+        state_transitions={"skill": fixed_transition("skill")},
+        functions={"utility": utility},
+    )
+    model = _one_period_model(working=working, enable_jit=enable_jit)
+    np.testing.assert_array_equal(
+        _first_values(model=model, params={"discount_factor": 1.0}), expected
+    )
 
 
 def _utility_of_hours(*, hours: DiscreteAction) -> FloatND:
