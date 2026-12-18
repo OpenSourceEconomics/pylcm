@@ -4934,12 +4934,12 @@ def _make_liquid_probe_program[T: ArrayTree](
 ) -> Callable[[FloatND, EconFunctionKwargs], T]:
     """Construct a derivative program closing over model structure only."""
 
+    probe = _DynamicLiquidProbe(func=func, liquid_name=liquid_name, scalar=scalar)
+
     # Build transforms inside the JIT so its model closure has no JAX sentinels.
     # keyword-only-exempt: library-callback=jax.jit
     def evaluate(points: FloatND, arguments: EconFunctionKwargs) -> T:
-        derivative = _DynamicLiquidProbe(
-            func=func, liquid_name=liquid_name, scalar=scalar
-        )
+        derivative = probe
         for _ in range(order):
             derivative = jax.grad(derivative) if scalar else jax.jacfwd(derivative)
         return cast("T", jax.vmap(derivative, in_axes=(0, None))(points, arguments))

@@ -18,6 +18,7 @@ from typing import Literal
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
@@ -28,6 +29,7 @@ from lcm import (
     AgeGrid,
     CESAggregator,
     DiscreteGrid,
+    ExecutionConfig,
     LinSpacedGrid,
     PowerMean,
     Regime,
@@ -385,3 +387,28 @@ def test_first_solve_probe_owner_is_charged_on_a_miss_and_not_on_a_hit(
     owner = probe.evaluate(flat_params=flat_params, materializer=owner)
     assert runs == [1]
     assert owner.snapshot().spans == after_miss
+
+
+def test_budgeted_simulation_checks_the_liquid_budget_at_entry() -> None:
+    """The owned probe can validate the original derivative program."""
+    model = ride_toy.build_model(
+        variant="nbegm",
+        n_periods=3,
+        n_liquid=12,
+        n_consumption=12,
+        n_savings=12,
+        include_income=False,
+        probe_schedule="every_solve",
+        execution_config=ExecutionConfig(device_memory_bytes=2**29),
+    )
+    result = model.simulate(
+        params=ride_toy.build_params(include_income=False),
+        initial_conditions={
+            "age": np.array([0.0]),
+            "liquid": np.array([5.0]),
+            "regime_id": np.zeros(1, dtype=np.int32),
+        },
+        seed=5,
+        log_level="off",
+    )
+    assert len(result.to_dataframe()) == 3
