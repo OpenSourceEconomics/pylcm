@@ -393,6 +393,7 @@ from lcm.decoupled import Decoupled
 from lcm.exceptions import (
     ExecutionPlanningError,
     InvalidInitialConditionsError,
+    InvalidParamsError,
     InvalidSimulationInputError,
     InvalidValueFunctionError,
     ModelInitializationError,
@@ -1057,6 +1058,14 @@ def _fail_if_model_entries_mistyped(
     """Refuse a wrong entry of a `Model` argument, before beartype samples one."""
     if "initial_nodes" in arguments:
         fail_if_initial_nodes_not_a_declaration(arguments["initial_nodes"])
+    if "fixed_params" in arguments:
+        # Validate keys before JAX orders them to snapshot the parameter leaves.
+        fail_if_mistyped(
+            label="params",
+            value=arguments["fixed_params"],
+            hint=UserParams,
+            error=InvalidParamsError,
+        )
     for names, error in (
         (
             ("stages", "regimes", "shocks", "edges", "composite_states"),
