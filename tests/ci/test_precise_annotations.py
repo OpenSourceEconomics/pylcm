@@ -1212,6 +1212,15 @@ def test_typing_imports_resolve_at_module_level_only(
 
 INLINE_SHAPES = (
     pytest.param(
+        "from jaxtyping import Float\n"
+        "if TYPE_CHECKING:\n"
+        "    from typeshed import Values\n"
+        "else:\n"
+        "    type Values = Float[Array, 'n'] | object | list\n",
+        [(5, "PAN001", "type-alias"), (5, "PAN006", "type-alias")],
+        id="runtime-alias-with-independent-findings",
+    ),
+    pytest.param(
         "from jax import Array\nfrom jaxtyping import Float\n\n"
         "def f(*, x: Float[Array, 'n']) -> None: ...\n",
         [(4, "PAN010", "param")],
@@ -1552,6 +1561,27 @@ def test_find_annotation_violations_names_the_stale_noqa_code(tmp_path: Path) ->
     assert _details(find_annotation_violations(paths=[source])) == [
         (1, "PAN008", "`# noqa: PAN002` matches no finding on this line; remove it")
     ]
+
+
+def test_notebook_shapes_use_imports_in_cell_order(tmp_path: Path) -> None:
+    """Only imports already in scope identify a notebook's inline shapes."""
+    source = _write_notebook(
+        tmp_path=tmp_path,
+        cells=(
+            ("code", "early: Vector[Array, 'n']\n"),
+            ("code", "from jaxtyping import Float as Vector\nimport jaxtyping as jt\n"),
+            ("markdown", "Notebook annotations"),
+            ("code", "type Values = Vector[Array, 'n']\nx: \"Vector[Array, 'n']\"\n"),
+            ("code", "y: jt.Int[Array, 'n']\n"),
+            ("code", "from local import Vector\nimport unrelated as jt\n"),
+            ("code", "a: Vector[Array, 'n']\nb: jt.Int[Array, 'n']\n"),
+        ),
+    )
+
+    assert [
+        (violation.cell, violation.line, violation.code)
+        for violation in find_annotation_violations(paths=[source])
+    ] == [(4, 2, "PAN010"), (5, 1, "PAN010")]
 
 
 def test_find_annotation_violations_reads_notebook_code_cells(tmp_path: Path) -> None:

@@ -343,18 +343,24 @@ def find_annotation_violations(
     line and code.
     """
     return tuple(
-        AnnotationViolation(
-            path=path,
-            line=finding.line,
-            code=finding.code,
-            construct=finding.construct,
-            detail=finding.detail,
-            cell=unit.cell,
-        )
-        for path in paths
-        for unit in _source_units(path=path)
-        for finding in _findings_for_source(source=unit.source, path=path)
+        violation for path in paths for violation in _violations_for_path(path=path)
     )
+
+
+def _violations_for_path(*, path: Path) -> Iterator[AnnotationViolation]:
+    names = None
+    for unit in _source_units(path=path):
+        tree = ast.parse(unit.source)
+        names = _imported_names(tree=tree, path=path, previous=names)
+        for finding in _findings_for_source(source=unit.source, tree=tree, names=names):
+            yield AnnotationViolation(
+                path=path,
+                line=finding.line,
+                code=finding.code,
+                construct=finding.construct,
+                detail=finding.detail,
+                cell=unit.cell,
+            )
 
 
 def main(*, paths: Iterable[Path]) -> int:
@@ -403,14 +409,15 @@ def _render(violation: AnnotationViolation) -> str:
     return f"{location}: {violation.code} {violation.construct}: {violation.detail}"
 
 
-def _findings_for_source(*, source: SourceText, path: Path) -> list[_Finding]:
+def _findings_for_source(
+    *, source: SourceText, tree: ast.Module, names: _Names
+) -> list[_Finding]:
     comments = _comments(source=source)
-    tree = ast.parse(source)
     visitor = _AnnotationVisitor(
         standalone_comment_lines=frozenset(
             line for line, (text, standalone) in comments.items() if standalone
         ),
-        names=_imported_names(tree=tree, path=path),
+        names=names,
     )
     visitor.visit(tree)
     findings: list[_Finding] = []
@@ -665,26 +672,19 @@ class _AnnotationVisitor(ast.NodeVisitor):
                 self._check_type(node=type_param.default_value, construct="type-param")
 
     def _check_alias_value(self, *, node: ast.expr) -> None:
-        if self._fallback_has_reason is None:
-            self._check_type(node=node, construct="type-alias")
-            return
-        for line, code, name in _imprecise_tokens(
-            node=node, line_offset=0, names=self._names
-        ):
-            if code == "PAN006":
-                self._add(line=line, code=code, construct="type-alias", name=name)
-            elif not self._fallback_has_reason:
-                self.findings.append(
-                    _Finding(
-                        line=line,
-                        code=code,
-                        construct="type-alias",
-                        detail=_FALLBACK_DETAILS[code],
-                    )
-                )
+        self._check_type(
+            node=node,
+            construct="type-alias",
+            fallback_has_reason=self._fallback_has_reason,
+        )
 
     def _check_type(
-        self, *, node: ast.expr | None, construct: str, allow_object: bool = False
+        self,
+        *,
+        node: ast.expr | None,
+        construct: str,
+        allow_object: bool = False,
+        fallback_has_reason: bool | None = None,
     ) -> None:
         for line, code, name in _imprecise_tokens(
             node=node, line_offset=0, names=self._names
@@ -692,6 +692,17 @@ class _AnnotationVisitor(ast.NodeVisitor):
             if (allow_object and code == "PAN001") or (
                 code == "PAN010" and construct == "type-alias"
             ):
+                continue
+            if fallback_has_reason is not None and code in _FALLBACK_DETAILS:
+                if not fallback_has_reason:
+                    self.findings.append(
+                        _Finding(
+                            line=line,
+                            code=code,
+                            construct=construct,
+                            detail=_FALLBACK_DETAILS[code],
+                        )
+                    )
                 continue
             self._add(line=line, code=code, construct=construct, name=name)
 
@@ -994,28 +1005,34 @@ def _cast_target(node: ast.Call) -> ast.expr | None:
     )
 
 
-def _imported_names(*, tree: ast.Module, path: Path | None) -> _Names:
+def _imported_names(
+    *, tree: ast.Module, path: Path | None, previous: _Names | None = None
+) -> _Names:
     """Collect the names that module-level imports from known modules bind.
 
     An import inside a function or class binds only there (`PAN009` reports
     one); a later module-level import of a name replaces an earlier one. `path`
     is the file `tree` was read from, `None` for a source with no file.
     """
-    imported: dict[str, str] = {}
-    modules: dict[str, str] = {}
-    jaxtyping: set[str] = set()
+    if previous is None:
+        previous = _Names(imported=frozendict(), modules=frozendict(), sanctioned=None)
+    imported = dict(previous.imported)
+    modules = dict(previous.modules)
+    jaxtyping = set(previous.jaxtyping)
     for node in _module_scope_nodes(tree.body):
-        if isinstance(node, ast.ImportFrom) and node.module in _TYPING_SOURCES:
-            for alias in node.names:
-                imported[alias.asname or alias.name] = alias.name
+        if not isinstance(node, ast.ImportFrom | ast.Import):
+            continue
+        for alias in node.names:
+            local = alias.asname or alias.name.partition(".")[0]
+            imported.pop(local, None)
+            modules.pop(local, None)
+            jaxtyping.discard(local)
+            if isinstance(node, ast.ImportFrom) and node.module in _TYPING_SOURCES:
+                imported[local] = alias.name
                 if node.module == "jaxtyping":
-                    jaxtyping.add(alias.asname or alias.name)
-                else:
-                    jaxtyping.discard(alias.asname or alias.name)
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname is not None and alias.name in _TYPING_SOURCES:
-                    modules[alias.asname] = alias.name
+                    jaxtyping.add(local)
+            elif isinstance(node, ast.Import) and alias.name in _TYPING_SOURCES:
+                modules[local] = alias.name
     return _Names(
         imported=frozendict(imported),
         modules=frozendict(modules),
