@@ -573,10 +573,10 @@ def test_sum_regime_mixture_collective_allows_unequal_target_and_member_counts()
 # — and a NON-TIED household argmax — a function of the arbitrary regime LABELS. A
 # pure alpha-renaming (same probabilities, same continuations, only the dict keys
 # change) reorders the non-associative name-sorted
-# sum: across the 120 name bijections the name-sort produces 37 distinct outputs,
-# 20 of which choose the action OPPOSITE to exact arithmetic. `_sum_regime_mixture`
-# reduces the per-target contributions in VALUE order, provably invariant to
-# alpha-renaming. See `_sum_regime_mixture`.
+# sum: across the 120 name bijections the name-sort produces many distinct outputs
+# on both sides of the competing action. `_sum_regime_mixture` reduces the
+# per-target contributions in VALUE order, provably invariant to alpha-renaming.
+# See `_sum_regime_mixture`.
 _ALPHA_RENAME_PROBS = [
     0.17226549255821572,
     0.33944387307107820,
@@ -591,8 +591,8 @@ _ALPHA_RENAME_VALS = [
     0.244618606567219,
     15.911066759940047,
 ]
-# A representable competing action strictly between the exact mixture and the
-# name-sorted variants: some relabelings pick it, others the stochastic action.
+# A representable competing action among the name-sorted variants: some
+# relabelings pick it, others the stochastic action.
 _ALPHA_RENAME_COMPETING = -0.007134269741330662
 
 
@@ -656,13 +656,20 @@ def test_sum_regime_mixture_is_invariant_to_alpha_renaming_of_the_regimes() -> N
     policy across ALL 120 name bijections, and shows the name-sort
     (`_name_sorted_mixture`, run in-process) produces many distinct bit patterns
     AND reverses the non-tied argmax.
+
+    The value-ordered sum is compensated, so it returns the exact sum of the
+    stored contributions rounded once. Each contribution `p * V` is rounded
+    before the sum, and here those roundings decide the side: the exact mixture
+    of the unrounded products lies above the competing action, the exact sum of
+    the stored contributions below it.
     """
-    exact = float(
-        sum(
-            Fraction(p) * Fraction(v)
-            for p, v in zip(_ALPHA_RENAME_PROBS, _ALPHA_RENAME_VALS, strict=True)
+    with _x64(enabled=True):
+        contributions = zero_safe_weighted_term(
+            weight=jnp.asarray(_ALPHA_RENAME_PROBS),
+            value=jnp.asarray(_ALPHA_RENAME_VALS),
+            subnormal_is_accounted_for=False,
         )
-    )
+    exact = float(sum(Fraction(float(c)) for c in np.asarray(contributions)))
     exact_side = exact > _ALPHA_RENAME_COMPETING
 
     new_bits: set[int] = set()
@@ -684,8 +691,8 @@ def test_sum_regime_mixture_is_invariant_to_alpha_renaming_of_the_regimes() -> N
             old_policy.add(bool(float(old_val) > _ALPHA_RENAME_COMPETING))
 
     # The alpha-renaming reducer: bit-identical across ALL 120 relabelings -> ONE
-    # label-independent policy, and it is the exact-arithmetic decision.
-    assert len(new_bits) == 1
+    # label-independent policy, and it is the exact sum of its contributions.
+    assert new_bits == {_bits(np.float64(exact))}
     assert new_policy == {exact_side}
     # The name-sort reducer, for contrast: its float64 bits AND its non-tied
     # argmax both depend on the arbitrary regime labels.

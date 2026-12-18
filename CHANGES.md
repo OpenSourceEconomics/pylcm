@@ -307,6 +307,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - `Model` keeps its regimes in the field order of `regime_id_class`. `model.user_regimes`
   lists them in that order, whatever order the `regimes` mapping was written in.
+- A regime evaluates and folds its target regimes in the order of their ids, where the
+  previous release used the order of their names, and this alone can change a solved
+  value in its last bit. In a DC-EGM model with taste shocks a few cells differ by one
+  unit in the last place at float64, and the values equal the previous release's bit
+  for bit when the regime ids are declared in the order of the names.
 - With `NBEGM(probe_schedule=...)`, a validation probe that reads a parameter which the
   probed regime does not supply now takes the value of the regime the probed law
   targets. If no target is known and other regimes set the parameter to different
@@ -350,8 +355,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   expected continuation value and the mass in value order; it used to sum them in the
   order of the targets. Under either solver, neither the regime ids nor the names reach
   the sum.
-  Results can move in the last bits, and a choice between two alternatives whose values
-  agree to rounding can turn out the other way.
+- Under both solvers, these sums over three or more target regimes are compensated:
+  the rounding error of every addition is carried and added back once, so the result
+  is the exact sum or one of the two floats next to it, and it is the exact sum when
+  that is representable. Probabilities that sum to exactly one give a mass of exactly
+  one. A plain sum in value order lost round-to-even midpoints on the way (five
+  probabilities that sum to one gave `1 - 4h`, `h` a quarter unit in the last place,
+  and a choice with a threshold at one turned out the other way), could overflow to
+  `-inf` with terms near the largest float, and could lose a small term between two
+  large ones of opposite sign (`-L + 0 + 1 + L` gave `0`, not `1`). Such values are
+  now right; other values with three or more targets can change in the last bits, and
+  a choice between two alternatives whose values agree to rounding can turn out the
+  other way. Sums with one or two targets, and sums with an infinite or NaN term, are
+  unchanged.
 
 ### A collective regime names its member order
 

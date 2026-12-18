@@ -384,7 +384,8 @@ def _sum_regime_mixture(
 
     Each target's zero-safe contribution is formed on its native cell shape.
     For two or more targets, a static bitonic compare-swap network orders the
-    separate arrays by contribution value before a deterministic left fold. XLA
+    separate arrays by contribution value before a deterministic left fold,
+    compensated from three targets on (`sum_terms_in_value_order`). XLA
     therefore sees only cell-shaped broadcasts, selects, and additions; no
     ``(K, *cell)`` or ``(*cell, K)`` tensor exists for the target cardinality.
 
