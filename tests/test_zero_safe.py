@@ -25,7 +25,12 @@ from numpy.testing import assert_allclose
 
 from _lcm.probability import balanced_product, is_live
 from _lcm.regime_building.zero_safe import zero_safe_average
-from _lcm.zero_safe import _largest_selected, scaled_lottery_mean, sum_in_value_order
+from _lcm.zero_safe import (
+    _largest_selected,
+    factored_weighted_term,
+    scaled_lottery_mean,
+    sum_in_value_order,
+)
 from lcm.certainty_equivalent import LinearExpectation
 from lcm.typing import FloatND, IntND
 from tests.conftest import DECIMAL_PRECISION
@@ -346,3 +351,12 @@ def test_sum_in_value_order_sums_every_entry_along_its_axis() -> None:
         sum_in_value_order(values=values, axis=1), [8.0, 15.0]
     )
     assert float(sum_in_value_order(values=jnp.asarray([3.0, 1.0, 2.0, 4.0]))) == 10.0
+
+
+def test_one_nan_factor_makes_an_infinite_term_nan() -> None:
+    """A NaN factor is no probability, so it poisons the term of an infinite value."""
+    factors = jnp.asarray([[jnp.nan, 0.5], [0.5, 0.5]])
+    values = jnp.asarray([jnp.inf, -jnp.inf])
+    term = factored_weighted_term(factors=factors, values=values)
+    assert bool(jnp.isnan(term[0]))
+    assert float(term[1]) == -jnp.inf

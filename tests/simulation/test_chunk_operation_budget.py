@@ -8,6 +8,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.simulation.chunk_operations import take_population
+from _lcm.typing import read_only_host_array
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_population_allocation_budget import (
     _forbid_concrete,
@@ -91,3 +93,28 @@ def test_dynamic_population_slices_share_one_compilation() -> None:
         np.testing.assert_array_equal(actual, np.arange(start, start + 3))
     assert memory is not None
     assert len(memory.operations.cache) == 1
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_a_grouped_gather_past_the_last_row_is_refused(*, budgeted: bool) -> None:
+    """Row `n` of an `n`-row population is outside it, not clamped to its last row."""
+    array = jnp.arange(3.0)
+    memory = _memory(inputs=(array,), budget=1_000_000) if budgeted else None
+    with pytest.raises(ExecutionPlanningError, match="inside it"):
+        take_population(
+            array=array,
+            rows=read_only_host_array(value=np.asarray([0, 3])),
+            memory=memory,
+        )
+
+
+def test_a_budgeted_grouped_gather_holds_its_rows_in_the_memory() -> None:
+    """The gathered rows are owned by the memory the gather returns."""
+    array = jnp.arange(4.0)
+    memory = _memory(inputs=(array,), budget=1_000_000)
+    rows, after = take_population(
+        array=array, rows=read_only_host_array(value=np.asarray([3, 1])), memory=memory
+    )
+    np.testing.assert_array_equal(rows, [3.0, 1.0])
+    assert after is not None
+    assert any(held is rows for held in after.held)
