@@ -374,6 +374,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   a choice between two alternatives whose values agree to rounding can turn out the
   other way. Sums with one or two targets, and sums with an infinite or NaN term, are
   unchanged.
+- `FactoredGridSearch` reduces the lottery of a nonlinear certainty equivalent as
+  `GridSearch` does: it carries each node's probability with its own base-two scale and
+  calls `aggregate_scaled`, not `aggregate`. It used to multiply the probabilities into
+  one float, so a node whose probability lies below the smallest positive float (for
+  example a probability of `2**-540` drawn twice at float64) was dropped: a large prize
+  there was lost, and a `-inf` there no longer made the action worth `-inf`. Values
+  change on purpose for such models, also for a `PowerMean`; a subclass of
+  `LinearExpectation` with its own `aggregate_scaled` now gives what `GridSearch`
+  gives.
 
 ### A collective regime names its member order
 

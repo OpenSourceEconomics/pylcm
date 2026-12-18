@@ -32,6 +32,7 @@ from _lcm.regime_building.ndimage import (
     _compute_pinned_index_and_weight,
 )
 from _lcm.zero_safe import (
+    scaled_joint_weight,
     sum_in_value_order,
     sum_terms_in_value_order,
     zero_safe_weighted_term,
@@ -674,6 +675,23 @@ def regime_mixture(
     return Table(jnp.where(bad, jnp.nan, v), axes, None)
 
 
+def _scaled_node_weights(
+    *, factors: tuple[ValueND, ...], shape: tuple[int, ...]
+) -> tuple[FloatND, IntND]:
+    """Return each node's probability as a coefficient and its own base-two shift.
+
+    Every node gets its own shift, so a node whose product of factors lies below
+    the format keeps its exact probability beside nodes of order one.
+    """
+    if not factors:
+        return jnp.ones(shape), jnp.zeros(shape, dtype=jnp.int32)
+    stacked = jnp.stack(tuple(jnp.broadcast_to(f, shape) for f in factors))
+    coefficient, shift = jax.vmap(scaled_joint_weight, in_axes=1)(
+        stacked.reshape((len(factors), -1))
+    )
+    return coefficient.reshape(shape), shift.reshape(shape)
+
+
 def mask_nan(*, x: ETable, probs: tuple[Weight, ...], order: Axes) -> ETable:
     """Keep x's NaN flag only where some of `probs` is positive."""
     axes = union(x.axes, *(p.axes for p in probs), order=order)
@@ -710,16 +728,19 @@ def lottery(
     blocks: tuple[LotteryBlock, ...],
     out_axes: Axes,
     order: Axes,
-    aggregate: Callable[..., FloatND],
+    aggregate_scaled: Callable[..., FloatND],
 ) -> Table:
     """Return a nonlinear certainty equivalent of the joint lottery, as GridSearch.
 
     `blocks`: per target its read, its node weights and its regime weight P_r. Every
     axis of a block outside `out_axes` is one of its nodes: each block's nodes are
-    flattened onto one trailing axis with weight P_r * prod(node weights), the blocks
-    are laid end to end and `aggregate(values=, weights=)` reduces the whole lottery.
-    A zero-weight node takes a live node's value (pylcm's
-    `_values_without_impossible_nodes`); NaN where the P_r are not a distribution.
+    flattened onto one trailing axis, the blocks are laid end to end and
+    `aggregate_scaled(values=, coefficients=, shifts=)` reduces the whole lottery.
+    A node's probability P_r * prod(node weights) is carried as a coefficient and
+    its own base-two shift, as GridSearch carries it: a product below the format's
+    range is still a node that can occur. A node with a zero factor cannot occur
+    and takes a live node's value (pylcm's `_values_without_impossible_nodes`);
+    NaN where the P_r are not a distribution.
 
     The lottery consists of genuine draws and target regimes only. An interpolation
     weight is no probability: a read between nodes is interpolated before this step,
@@ -739,31 +760,34 @@ def lottery(
         target = out_axes + tuple(a for a in axes if a not in out_axes)
         (x,) = reads
         v = expand(x=_value(finalize(x)), axes=x.axes, target=target)
-        w = jnp.ones(())
-        for wt in ws:
-            w = w * expand(x=wt.dense(), axes=wt.axes, target=target)
-        arms.append((v, w))
+        factors = tuple(expand(x=wt.dense(), axes=wt.axes, target=target) for wt in ws)
+        arms.append((v, factors))
     # the output's shape: every block broadcast over the output axes
     out_shape = jnp.broadcast_shapes(
-        *(a.shape[: len(out_axes)] for v, w in arms for a in (v, w))
+        *(a.shape[: len(out_axes)] for v, fs in arms for a in (v, *fs))
     )
-    values, weights = [], []
-    for v, w in arms:
-        node_shape = jnp.broadcast_shapes(
-            v.shape[len(out_axes) :], w.shape[len(out_axes) :]
-        )
+    values, coefficients, shifts = [], [], []
+    for v, fs in arms:
+        node_shape = jnp.broadcast_shapes(*(a.shape[len(out_axes) :] for a in (v, *fs)))
         shape = out_shape + node_shape
         values.append(jnp.broadcast_to(v, shape).reshape((*out_shape, -1)))
-        weights.append(jnp.broadcast_to(w, shape).reshape((*out_shape, -1)))
+        coefficient, shift = _scaled_node_weights(factors=fs, shape=shape)
+        coefficients.append(coefficient.reshape((*out_shape, -1)))
+        shifts.append(shift.reshape((*out_shape, -1)))
     all_values = jnp.concatenate(values, axis=-1)
-    all_weights = jnp.concatenate(weights, axis=-1)
+    all_coefficients = jnp.concatenate(coefficients, axis=-1)
     # pylcm's `_values_without_impossible_nodes`, batched over the output cells: a
-    # node that is zero in its bits takes the value of the cell's likeliest node
+    # node with a zero factor has a coefficient that is zero in its bits, and it
+    # takes the value of the node with the largest coefficient
     stand_in = jnp.take_along_axis(
-        all_values, jnp.argmax(all_weights, axis=-1)[..., None], axis=-1
+        all_values, jnp.argmax(all_coefficients, axis=-1)[..., None], axis=-1
     )
-    all_values = jnp.where(is_represented_zero(all_weights), stand_in, all_values)
-    ce = aggregate(values=all_values, weights=all_weights)
+    all_values = jnp.where(is_represented_zero(all_coefficients), stand_in, all_values)
+    ce = aggregate_scaled(
+        values=all_values,
+        coefficients=all_coefficients,
+        shifts=jnp.concatenate(shifts, axis=-1),
+    )
     probs = [p for _, _, p in blocks if p is not None]
     mass = sum_terms_in_value_order(
         terms=tuple(expand(x=p.dense(), axes=p.axes, target=out_axes) for p in probs)

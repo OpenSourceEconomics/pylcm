@@ -57,6 +57,7 @@ from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
 from _lcm.typing import ArgumentTree, EconFunctionArg
+from _lcm.zero_safe import scaled_lottery_mean
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -2446,7 +2447,7 @@ def test_the_lottery_refuses_an_interpolation_weight() -> None:
             blocks=(((values,), (read, sure), sure),),
             out_axes=(),
             order=("n",),
-            aggregate=_harmonic_mean,
+            aggregate_scaled=_harmonic_mean,
         )
 
 
@@ -2817,6 +2818,222 @@ def test_a_subclass_that_overrides_nothing_is_solved_as_grid_search() -> None:
     )
     np.testing.assert_array_equal(expected, [2.0, 3.0, 4.0])
     np.testing.assert_array_equal(values, expected)
+
+
+def _plain_mean(*, values: FloatND, weights: FloatND) -> FloatND:
+    return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
+
+
+def _plain_scaled_mean(
+    *, values: FloatND, coefficients: FloatND, shifts: IntND
+) -> FloatND:
+    mean, _ = scaled_lottery_mean(
+        values=values, coefficients=coefficients, shifts=shifts
+    )
+    return mean
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ForwardExpectation(LinearExpectation):
+    """Restates both reductions with the linear mean, through plain functions."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return _plain_mean(values=values, weights=weights)
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return _plain_scaled_mean(
+            values=values, coefficients=coefficients, shifts=shifts
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _DescendantExpectation(_ForwardExpectation):
+    """Inherits the restated reductions."""
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HalfExpectation(LinearExpectation):
+    """Half the linear mean, so that the subclass's own reduction is visible."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return 0.5 * _plain_mean(values=values, weights=weights)
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return 0.5 * _plain_scaled_mean(
+            values=values, coefficients=coefficients, shifts=shifts
+        )
+
+
+@categorical(ordered=False)
+class _RareRegimeId:
+    source: ScalarInt
+    rare: ScalarInt
+    other: ScalarInt
+
+
+@categorical(ordered=True)
+class _Bit:
+    zero: ScalarInt
+    one: ScalarInt
+
+
+def _nothing() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _rare_node_values(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+    infeasible: bool,
+    enable_jit: bool,
+) -> tuple[npt.NDArray[np.floating], float]:
+    """Solve a regime whose risky action reaches a node of probability `p**2`.
+
+    The source enters `rare` with probability `p` and draws `z = 1` there with
+    probability `p * action`, so the node `(rare, z = 1)` of the risky action has
+    probability `p**2`, below the smallest positive float. With the prize
+    `reward` at that node, `p**2 * reward = 2 c`: the values are `[1, 2]` in
+    units of `c`. With `-inf` at that node the risky action is worth `-inf`, and
+    the values are `[0, 1]`. Return the source regime's values and `c`.
+    """
+    if jax.config.jax_enable_x64:
+        p, reward, c = 2.0**-540, 2.0**1000, 2.0**-81
+    else:
+        p, reward, c = 2.0**-80, 2.0**100, 2.0**-61
+    if isinstance(certainty_equivalent, _HalfExpectation):
+        c *= 0.5
+
+    def flow(*, z: DiscreteState, action: DiscreteAction) -> FloatND:
+        if infeasible:
+            return 1.0 * z + action
+        return c * (1.0 * z - action)
+
+    def terminal(*, z: DiscreteState) -> FloatND:
+        if infeasible:
+            return jnp.where(z == 1, -jnp.inf, 0.0)
+        return reward * z
+
+    def draw(*, action: DiscreteAction) -> FloatND:
+        chance = p * action
+        return jnp.stack((1.0 - chance, chance))
+
+    def rare_probability() -> FloatND:
+        return jnp.asarray(p)
+
+    def other_probability() -> FloatND:
+        return jnp.asarray(1.0 - p)
+
+    grid = DiscreteGrid(category_class=_Bit)
+    source = Regime(
+        states={"z": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": flow, "discount_factor": _no_discounting},
+        state_transitions={"z": {"rare": StochasticTransition(func=draw)}},
+        solver=solver,
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "rare": Regime(states={"z": grid}, functions={"utility": terminal}),
+            "other": Regime(functions={"utility": _nothing}),
+        },
+        regime_id_class=_RareRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"rare": Periods(values=(0,)), "other": Periods(values=(0,))},
+                law={
+                    "rare": StochasticTransition(func=rare_probability),
+                    "other": StochasticTransition(func=other_probability),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        enable_jit=enable_jit,
+    )
+    values = model.solve(
+        params={}, log_level="off", retention=ResultRetention.VALUES
+    ).values[0]["source"]
+    return np.asarray(values).reshape(-1), c
+
+
+@pytest.mark.parametrize("enable_jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+@pytest.mark.parametrize(
+    "certainty_equivalent",
+    [
+        _InheritedExpectation(),
+        _ForwardExpectation(),
+        _DescendantExpectation(),
+        _HalfExpectation(),
+    ],
+    ids=["inherited", "forward", "descendant", "half"],
+)
+@pytest.mark.parametrize("infeasible", [False, True], ids=["finite", "minus_inf"])
+def test_a_subclass_lottery_keeps_a_node_below_the_smallest_float(
+    *,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+    infeasible: bool,
+    enable_jit: bool,
+) -> None:
+    """A joint probability below the format still counts, as under GridSearch.
+
+    The probability `p**2` underflows as a plain product; the weighted value
+    `p**2 * reward` does not, and a `-inf` there makes the risky action worth
+    `-inf` whatever its probability.
+    """
+    got, c = _rare_node_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=certainty_equivalent,
+        on_model=on_model,
+        infeasible=infeasible,
+        enable_jit=enable_jit,
+    )
+    expected, _ = _rare_node_values(
+        solver=GridSearch(),
+        certainty_equivalent=certainty_equivalent,
+        on_model=on_model,
+        infeasible=infeasible,
+        enable_jit=enable_jit,
+    )
+    assert got.dtype == np.dtype("float64" if jax.config.jax_enable_x64 else "float32")
+    if infeasible:
+        np.testing.assert_array_equal(got, [0.0, 1.0])
+    else:
+        np.testing.assert_array_equal(got / c, [1.0, 2.0])
+    assert got.tobytes() == expected.tobytes()
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
