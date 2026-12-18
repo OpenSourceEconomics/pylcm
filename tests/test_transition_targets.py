@@ -15,6 +15,7 @@ from lcm import (
     AgeGrid,
     AgeRange,
     ByAge,
+    ByPeriod,
     CollectiveUtility,
     Gate,
     LinSpacedGrid,
@@ -28,7 +29,7 @@ from lcm import (
 )
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
 from lcm.regime import Regime
-from lcm.transition import AgeSelector, ModelEdges, PhaseEdges
+from lcm.transition import AgeCaseLaw, AgeSelector, ModelEdges, PhaseEdges
 from lcm.typing import BoolND, ContinuousState, FloatND, RegimeName, ScalarInt
 
 # Four ages: transitions happen out of ages 0, 1 and 2.
@@ -468,3 +469,58 @@ def test_a_none_side_of_a_phased_law_is_refused_as_a_terminal_marker(
         RegimeInitializationError, match=rf"{path} is `None`(?s:.*)terminal"
     ):
         Transition(targets={"work": (60, 61)}, law=law)
+
+
+@pytest.mark.parametrize("schedule", [ByAge, ByPeriod])
+@pytest.mark.parametrize("branch", ["default", "law", "then", "mapped"])
+@pytest.mark.parametrize("phase", ["solve", "simulate"])
+def test_schedule_checks_every_target_before_storing_a_phased_law(
+    *, schedule: type[ByAge], branch: str, phase: str
+) -> None:
+    """A bad destination is named with the branch and phase where it occurs."""
+    good = {"alive": StochasticTransition(func=_survive)}
+    bad = {**good, "dead": 0}
+    invalid: Phased = Phased(
+        solve=bad if phase == "solve" else good,
+        simulate=bad if phase == "simulate" else good,
+    )
+
+    def replace_last(law: AgeCaseLaw) -> AgeCaseLaw:
+        return invalid if law == "dead" else law
+
+    def declare() -> None:
+        if branch == "default":
+            schedule(cases={0: "alive"}, default=invalid)
+        else:
+            law = invalid if branch == "law" else "alive"
+            then = invalid if branch == "then" else "dead"
+            original = (
+                ByPeriod.until(stop_period_exclusive=3, law=law, then=then)
+                if schedule is ByPeriod
+                else ByAge.until(stop_age_exclusive=3, law=law, then=then)
+            )
+            if branch == "mapped":
+                original.with_mapped_laws(func=replace_last)
+
+    name = "then" if branch == "mapped" else branch
+    with pytest.raises(
+        RegimeInitializationError, match=rf"{name}.*\.{phase}\['dead'\]"
+    ):
+        declare()
+
+
+def test_schedule_names_invalid_targets_on_both_branches_and_phases() -> None:
+    good = {"alive": StochasticTransition(func=_survive)}
+    law: Phased = Phased(solve={**good, "retired": 0}, simulate=good)
+    then: Phased = Phased(solve=good, simulate={**good, "dead": 0})
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"(?s)law.*\.solve\['retired'\].*then.*\.simulate\['dead'\]",
+    ):
+        ByAge.until(stop_age_exclusive=3, law=law, then=then)
+
+
+def test_schedule_preserves_the_terminal_message_for_a_missing_phase() -> None:
+    missing: Phased = Phased(solve="alive", simulate=None)
+    with pytest.raises(RegimeInitializationError, match="marks a terminal regime"):
+        ByAge(cases={0: "alive"}, default=missing)

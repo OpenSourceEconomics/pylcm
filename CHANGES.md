@@ -479,7 +479,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `category_with` checks that every key of `columns` is a string and every value a
   NumPy array.
 - Every target of a per-target `Transition.law`, also inside `Phased` and in each
-  `ByAge` case, must be a `StochasticTransition` or a function. Another value, such as
+  `ByAge` or `ByPeriod` case, must be a `StochasticTransition` or a function. The
+  same rule applies to the default, both branches of `until` and every replacement
+  returned by `with_mapped_laws`. Another value, such as
   `{"alive": survive, "dead": 0}`, is refused with `RegimeInitializationError` naming
   `law['dead']`; it used to fail later, in `Model`, with an internal type violation.
   Wherever an annotation reads `Phased[S, T]`, each phase's value is now checked

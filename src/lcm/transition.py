@@ -26,7 +26,7 @@ from jax.tree_util import PyTreeDef
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.dtypes import as_canonical_float, name_of
-from _lcm.entry_validation import check_fields_first, checked_first, fail_if_mistyped
+from _lcm.entry_validation import check_fields_first, checked_first, mistyped_entries
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
@@ -887,6 +887,47 @@ class _Missing(Enum):
     MISSING = auto()
 
 
+def _check_schedule_entries(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - the supplied arguments before type checking
+    signature: inspect.Signature | None = None,
+) -> None:
+    """Check all schedule laws before beartype samples a target.
+
+    Mapped branches call this directly before rebuilding the schedule.
+    """
+    del signature
+    cases = arguments.get("cases")
+    named = frozendict(
+        {
+            name: arguments[name]
+            for name in ("default", "law", "then")
+            if name in arguments
+        }
+    )
+    # A missing phase marks terminality. Explain that before checking its type.
+    for law in (
+        *(cases.values() if isinstance(cases, Mapping) else ()),
+        *named.values(),
+    ):
+        if isinstance(law, Phased) and (law.solve is None or law.simulate is None):
+            _fail_if_not_a_nonterminal_law(law)
+    errors = (
+        mistyped_entries(
+            label=f"{type(arguments['self']).__name__}(cases=...)",
+            value=cases,
+            hint=Mapping[_DeclaredSelector, _DeclaredCaseLaw],
+        )
+        if "cases" in arguments
+        else ()
+    )
+    errors += mistyped_entries(
+        label="schedule", value=named, hint=Mapping[str, _DeclaredCaseLaw]
+    )
+    if errors:
+        raise RegimeInitializationError(format_messages(errors))
+
+
 class ByAge:
     """A nonterminal regime transition that depends on the source age.
 
@@ -915,27 +956,14 @@ class ByAge:
     without outgoing edges in `Model(edges=...)`.
     """
 
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
     def __init__[K: AgeSelector | PeriodSelector](
         self,
         *,
         cases: Mapping[K, _DeclaredCaseLaw],
         default: _DeclaredCaseLaw | Literal[_Missing.MISSING] = _Missing.MISSING,
     ) -> None:
-        # A `None` side of a `Phased` case is a terminal marker in the wrong
-        # place: its dedicated refusal runs before the entry check, which would
-        # name only the type. Every other law is checked after the entry check.
-        for law in (
-            *cases.values(),
-            *(() if default is _Missing.MISSING else (default,)),
-        ):
-            if isinstance(law, Phased) and None in (law.solve, law.simulate):
-                _fail_if_not_a_nonterminal_law(law)
-        fail_if_mistyped(
-            label=f"{type(self).__name__}(cases=...)",
-            value=cases,
-            hint=Mapping[_DeclaredSelector, _DeclaredCaseLaw],
-            error=RegimeInitializationError,
-        )
         for law in (
             *cases.values(),
             *(() if default is _Missing.MISSING else (default,)),
@@ -991,6 +1019,8 @@ class ByAge:
         return schedule
 
     @classmethod
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
     def until(
         cls,
         *,
@@ -998,7 +1028,7 @@ class ByAge:
         law: _DeclaredCaseLaw,
         then: _DeclaredCaseLaw,
         start_age_inclusive: UserAge | float | None = None,
-    ) -> ByAge:
+    ) -> "ByAge":  # noqa: UP037 - checked_first reads the signature before the class exists
         """Supply `law` on `[start_age_inclusive, stop_age_exclusive)`, then exit.
 
         Both bounds are exact source grid ages. `then` is selected at the last
@@ -1031,6 +1061,9 @@ class ByAge:
             return self
         if self._until is not None:
             law, then = mapped
+            _check_schedule_entries(arguments=frozendict({"law": law, "then": then}))
+            _fail_if_not_a_nonterminal_law(law)
+            _fail_if_not_a_nonterminal_law(then)
             return type(self)._from_until(  # noqa: SLF001
                 until=dataclasses.replace(self._until, law=law, then=then)
             )
@@ -1116,14 +1149,16 @@ class ByPeriod(ByAge):
 
     @classmethod
     # The explicit period vocabulary deliberately differs from ByAge's keywords.
-    def until(  # ty: ignore[incompatible-method-override]
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
+    def until(
         cls,
         *,
         stop_period_exclusive: int,
         law: _DeclaredCaseLaw,
         then: _DeclaredCaseLaw,
         start_period_inclusive: int | None = None,
-    ) -> ByPeriod:
+    ) -> "ByPeriod":  # noqa: UP037 - checked_first reads the signature before the class exists
         """Use `law` before the predecessor of the stop and `then` on it."""
         for value in (stop_period_exclusive, start_period_inclusive):
             if value is not None:
