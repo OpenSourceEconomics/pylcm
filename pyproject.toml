@@ -157,7 +157,7 @@ grid-search-pair = "python -m benchmarks.grid_search_pair"
 [tool.pixi.feature.benchmarks.pypi-dependencies]
 # ACA benchmark uses folded health-cost shocks and additive asset transitions.
 # Keep an exact revision so benchmark model construction is reproducible.
-aca-model = { git = "https://github.com/OpenSourceEconomics/aca-model.git", rev = "a5a11554ff949f09ace4654ad92a231adf4392a7" }
+aca-model = { git = "https://github.com/OpenSourceEconomics/aca-model.git", rev = "d5faf0e30bddb4496cde3a1969d8716dc654a71a" }
 [tool.pixi.feature.cuda12]
 platforms = [ "linux-64-cuda12" ]
 [tool.pixi.feature.cuda12.target.linux-64.dependencies]
