@@ -36,8 +36,9 @@ A copy anywhere else, or one whose names are rebound, is an ordinary alias.
 
 A function, class or variable annotation written into `__annotations__` is
 checked like any other: an assignment of a dict display or `dict(...)` call
-(through `**` unpacking), an item assignment, `X.__annotations__.update(...)`,
-and `setattr` or `X.__setattr__` with the name `"__annotations__"`.
+(including literal pairs and `**` unpacking), an item assignment,
+`X.__annotations__.update(...)`, and `setattr` or `X.__setattr__` with the
+name `"__annotations__"`.
 
 Two placements are exempt by rule:
 
@@ -475,6 +476,7 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self, *, standalone_comment_lines: frozenset[int], names: _Names
     ) -> None:
         self.findings: list[_Finding] = []
+        self._generated_values: set[ast.expr] = set()
         self._standalone_comment_lines = standalone_comment_lines
         self._scopes: list[str] = []
         self._fallback_has_reason: bool | None = None
@@ -547,9 +549,18 @@ class _AnnotationVisitor(ast.NodeVisitor):
             self._fallback_has_reason = None
             commented_until = statement.end_lineno if has_reason else 0
 
-    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        for annotation in generated_annotations(node):
+    def _check_generated(self, node: ast.Assign | ast.AnnAssign | ast.Call) -> None:
+        for identifier, annotation in generated_annotations(
+            node=node, names=self._names
+        ):
+            self._generated_values.add(annotation)
             self._check_type(node=annotation, construct="generated")
+            self._check_label(
+                annotation=annotation, identifier=identifier, construct="generated"
+            )
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self._check_generated(node)
         if (
             _head_name(node=node.annotation, names=self._names) == "TypeAlias"
             and node.value is not None
@@ -575,8 +586,7 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self._check_alias_value(node=node.value)
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        for annotation in generated_annotations(node):
-            self._check_type(node=annotation, construct="generated")
+        self._check_generated(node)
         target = node.targets[0] if len(node.targets) == 1 else None
         if node is self._names.sanctioned:
             return
@@ -593,11 +603,13 @@ class _AnnotationVisitor(ast.NodeVisitor):
 
     def visit_Call(self, node: ast.Call) -> None:
         callee = _head_name(node=node.func, names=self._names)
-        for annotation in generated_call_annotations(node):
-            self._check_type(node=annotation, construct="generated")
+        self._check_generated(node)
         keywords = node.keywords
         for keyword in keywords:
-            if keyword.arg in {"annotation", "return_annotation"}:
+            if (
+                keyword.arg in {"annotation", "return_annotation"}
+                and keyword.value not in self._generated_values
+            ):
                 self._check_type(node=keyword.value, construct="generated")
         if callee == "cast" and (target := _cast_target(node)) is not None:
             self._check_type(node=target, construct="cast")
@@ -805,10 +817,10 @@ def _label_detail(
 ) -> str | None:
     name = identifier.lstrip("_")
     annotation = _without_none(_unquoted(annotation))
-    if _is_str(annotation):
+    if _is_str(node=annotation, names=names):
         role, rule = "", _matching_rule(name=name, shape="scalar")
     elif isinstance(annotation, ast.Subscript) and _is_str(
-        next(iter(_subscript_elements(annotation)), None)
+        node=next(iter(_subscript_elements(annotation)), None), names=names
     ):
         head = _head_name(node=annotation.value, names=names)
         if head in _COLLECTION_HEADS:
@@ -880,8 +892,10 @@ def _is_spelled(
     )
 
 
-def _is_str(node: ast.expr | None) -> bool:
-    return isinstance(node, ast.Name) and node.id == "str"
+def _is_str(*, node: ast.expr | None, names: _Names) -> bool:
+    return node is not None and _is_spelled(
+        node=node, name="str", modules=_OBJECT_MODULES, names=names
+    )
 
 
 def _unquoted(annotation: ast.expr) -> ast.expr:
@@ -920,74 +934,106 @@ def _head_name(*, node: ast.expr, names: _Names) -> str | None:
     return None
 
 
-def generated_annotations(node: ast.Assign | ast.AnnAssign) -> Iterator[ast.expr]:
-    """Only values of generated signature dictionaries describe types."""
+type _GeneratedField = tuple[str | None, ast.expr]
+
+
+def generated_annotations(
+    *, node: ast.Assign | ast.AnnAssign | ast.Call, names: _Names
+) -> Iterator[_GeneratedField]:
+    """Yield each written annotation and its field name when statically known."""
+    if isinstance(node, ast.Call):
+        yield from _generated_call_annotations(node=node, names=names)
+        return
     if node.value is None:
         return
     targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
     for target in targets:
         if _target_name(target) == "__annotations__":
-            yield from _mapping_values(node.value)
+            yield from _mapping_fields(node=node.value, names=names)
             return
         if (
             isinstance(target, ast.Subscript)
             and _target_name(target.value) == "__annotations__"
         ):
-            yield node.value
+            yield _field_name(target.slice), node.value
             return
 
 
-def generated_call_annotations(node: ast.Call) -> Iterator[ast.expr]:
-    """Yield the annotations a call writes into `__annotations__`.
-
-    That is `X.__annotations__.update(...)`, and `setattr`, `X.__setattr__`
-    (`object.__setattr__` included) with the name `"__annotations__"`.
-    """
+def _generated_call_annotations(
+    *, node: ast.Call, names: _Names
+) -> Iterator[_GeneratedField]:
+    """Read annotations installed by update, setattr and __setattr__."""
     func = node.func
     if (
         isinstance(func, ast.Attribute)
         and func.attr == "update"
         and _target_name(func.value) == "__annotations__"
     ):
-        for argument in node.args:
-            yield from _mapping_values(argument)
-        yield from _keyword_values(node.keywords)
-        return
-    named = isinstance(func, ast.Name) and func.id == "setattr"
-    if named or (isinstance(func, ast.Attribute) and func.attr == "__setattr__"):
-        arguments = node.args[-2:]
-        if (
-            len(arguments) == 2
-            and isinstance(arguments[0], ast.Constant)
-            and arguments[0].value == "__annotations__"
-        ):
-            yield from _mapping_values(arguments[1])
+        yield from _constructor_fields(node=node, names=names)
+    elif (
+        (
+            _is_spelled(node=func, name="setattr", modules=_OBJECT_MODULES, names=names)
+            or (isinstance(func, ast.Attribute) and func.attr == "__setattr__")
+        )
+        and len(node.args) >= 2
+        and _field_name(node.args[-2]) == "__annotations__"
+    ):
+        yield from _mapping_fields(node=node.args[-1], names=names)
 
 
-def _mapping_values(node: ast.expr) -> Iterator[ast.expr]:
-    """Yield the values of a dict display or `dict(...)` call, through `**`."""
+def _field_name(key: ast.expr) -> str | None:
+    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+        return key.value
+    return None
+
+
+def _mapping_fields(*, node: ast.expr, names: _Names) -> Iterator[_GeneratedField]:
+    """Read a mapping display, constructor or union without treating keys as types."""
     if isinstance(node, ast.Dict):
         for key, value in zip(node.keys, node.values, strict=True):
             if key is None:
-                yield from _mapping_values(value)
+                yield from _mapping_fields(node=value, names=names)
             else:
-                yield value
-    elif (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "dict"
+                yield _field_name(key), value
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        yield from _mapping_fields(node=node.left, names=names)
+        yield from _mapping_fields(node=node.right, names=names)
+    elif isinstance(node, ast.Call) and _is_spelled(
+        node=node.func, name="dict", modules=_OBJECT_MODULES, names=names
     ):
-        for argument in node.args:
-            yield from _mapping_values(argument)
-        yield from _keyword_values(node.keywords)
-
-
-def _keyword_values(keywords: list[ast.keyword]) -> Iterator[ast.expr]:
-    for keyword in keywords:
-        if keyword.arg is None:
-            yield from _mapping_values(keyword.value)
+        yield from _constructor_fields(node=node, names=names)
+    elif isinstance(node, ast.DictComp):
+        if node.value is None:
+            yield from _mapping_fields(node=node.key, names=names)
         else:
-            yield keyword.value
+            yield _field_name(node.key), node.value
+
+
+def _constructor_fields(*, node: ast.Call, names: _Names) -> Iterator[_GeneratedField]:
+    """Read positional and keyword fields passed to `dict` and `update`."""
+    for argument in node.args:
+        yield from _mapping_or_pairs(node=argument, names=names)
+    for keyword in node.keywords:
+        if keyword.arg is None:
+            yield from _mapping_fields(node=keyword.value, names=names)
+        else:
+            yield keyword.arg, keyword.value
+
+
+def _mapping_or_pairs(*, node: ast.expr, names: _Names) -> Iterator[_GeneratedField]:
+    if isinstance(node, ast.Tuple | ast.List):
+        pairs = node.elts
+    elif isinstance(node, ast.GeneratorExp | ast.ListComp):
+        pairs = [node.elt]
+    else:
+        yield from _mapping_fields(node=node, names=names)
+        return
+    for pair in pairs:
+        if isinstance(pair, ast.Starred):
+            yield from _mapping_or_pairs(node=pair.value, names=names)
+        elif isinstance(pair, ast.Tuple | ast.List) and len(pair.elts) == 2:
+            key, value = pair.elts
+            yield _field_name(key), value
 
 
 def _type_parameter_operands(node: ast.Call) -> Iterator[ast.expr]:

@@ -28,7 +28,6 @@ from tests.ci.precise_annotations import (
     _type_children,
     _type_parameter_operands,
     generated_annotations,
-    generated_call_annotations,
 )
 
 ENGINE = Path("src/_lcm")
@@ -54,9 +53,11 @@ def count_source(*, source: SourceText, path: Path | None = None) -> FileCount:
     comments = _comments(source=source)
     tree = ast.parse(source)
     names = _imported_names(tree=tree, path=path)
+    # A field named `annotation` can also be a signature keyword. Count its
+    # expression once, preserving distinct annotations on the same line.
     uses = sorted(
         line
-        for annotation in _annotations(tree=tree, names=names)
+        for annotation in set(_annotations(tree=tree, names=names))
         for line in _mapping_lines(node=annotation, names=names, line=None)
     )
     findings = tuple(
@@ -117,15 +118,15 @@ def _assignment_annotations(
             and node.value is not None
         ):
             yield node.value
-        yield from generated_annotations(node)
-    elif generated := tuple(generated_annotations(node)):
-        yield from generated
+        yield from (value for _, value in generated_annotations(node=node, names=names))
+    elif generated := tuple(generated_annotations(node=node, names=names)):
+        yield from (value for _, value in generated)
     elif isinstance(node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp):
         yield node.value
 
 
 def _call_annotations(*, node: ast.Call, names: _Names) -> Iterator[ast.expr]:
-    yield from generated_call_annotations(node)
+    yield from (value for _, value in generated_annotations(node=node, names=names))
     func = node.func
     if isinstance(func, ast.Name) or (
         isinstance(func, ast.Attribute)

@@ -945,6 +945,57 @@ BARE_NOQA_DETAIL = (
 )
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "f.__annotations__['{key}'] = {value}",
+        "f.__annotations__['{key}']: str = {value}",
+        "f.__annotations__.update({key}={value})",
+        "f.__annotations__ = dict({key}={value})",
+        "f.__annotations__.update([['{key}', {value}]])",
+        "f.__annotations__.update((('{key}', {value}),))",
+        "f.__annotations__ = Table([*[('{key}', {value})]])",
+        "f.__annotations__ = dict(('{key}', {value}) for _ in (1,))",
+        "f.__annotations__ = {{**{{'{key}': {value}}} for _ in (1,)}}",
+        "f.__annotations__ = {{}} | dict([('{key}', {value})])",
+        "store(f, '__annotations__', {{**{{'{key}': {value}}}}})",
+        "object.__setattr__(f, '__annotations__', Table([('{key}', {value})]))",
+    ],
+)
+@pytest.mark.parametrize(
+    ("key", "value", "codes", "lines"),
+    [
+        ("action_name", "'Text'", ("PAN003",), ()),
+        ("state_names", "tuple[str, ...]", ("PAN003",), ()),
+        ("by_regime", "'Lookup[str, int]'", ("PAN003",), (3,)),
+        ("annotation", "Lookup[int, object]", ("PAN001",), (3,)),
+        ("payload", "tuple[Any, list]", ("PAN002", "PAN006"), ()),
+        ("Any", "Annotated[int, 'Lookup[str, object]']", (), ()),
+    ],
+)
+def test_generated_annotations_preserve_field_roles_and_type_counts(
+    *,
+    tmp_path: Path,
+    write: str,
+    key: str,
+    value: str,
+    codes: tuple[str, ...],
+    lines: tuple[int, ...],
+) -> None:
+    """Every spelling of a generated field checks its name and type once."""
+    text = (
+        "from builtins import dict as Table, setattr as store, str as Text\n"
+        "from collections.abc import Mapping as Lookup\n"
+        f"{write.format(key=key, value=value)}\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert (
+        _summarize(find_annotation_violations(paths=[source])),
+        count_source(source=text).lines,
+    ) == ([(3, code, "generated") for code in codes], lines)
+
+
 def test_find_annotation_violations_fires_beside_ignored_positions(
     tmp_path: Path,
 ) -> None:
