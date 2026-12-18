@@ -10,6 +10,129 @@ from tests.ci.mapping_order import (
     main,
 )
 
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "box.inner.rows = data.values()",
+        "box.inner.rows = other = data.items()",
+        "box.inner.rows: Iterable[str] = data.keys()",
+        "box.inner.rows: Iterable[str] = {'x': 1}",
+        "box.inner.rows = dict(entries)",
+        "box.inner.rows = ChainMap(left, right)",
+    ],
+)
+@pytest.mark.parametrize(
+    ("expression", "codes"),
+    [
+        ("send(*box.inner.rows)", ("MOR001",)),
+        ("tuple(box.inner.rows)", ("MOR002",)),
+        ("asarray(box.inner.rows)", ("MOR003",)),
+        ("enumerate(iterable=box.inner.rows)", ("MOR004",)),
+        ("len(box.inner.rows)", ()),
+        ("tuple(data[name] for name in declared)", ()),
+    ],
+)
+def test_stored_mapping_order_reaches_its_consumer(
+    *, tmp_path: Path, binding: str, expression: str, codes: tuple[str, ...]
+) -> None:
+    """Storing a mapping or view on an attribute preserves its order evidence."""
+    source = _write(tmp_path=tmp_path, text=f"{binding}\nresult = {expression}\n")
+
+    assert [
+        (finding.line, finding.code)
+        for finding in find_mapping_order_violations(paths=[source])
+    ] == [(2, code) for code in codes]
+
+
+@pytest.mark.parametrize(
+    ("reader", "codes"),
+    [("send", ("MOR006",)), ("frozenset", ()), ("sorted", ())],
+)
+def test_set_display_passed_to_a_call(
+    *, tmp_path: Path, reader: str, codes: tuple[str, ...]
+) -> None:
+    """A starred set in a list gives a positional argument unless order is discarded."""
+    source = _write(tmp_path=tmp_path, text=f"result = {reader}([*{{1, 2}}])\n")
+
+    assert (
+        tuple(finding.code for finding in find_mapping_order_violations(paths=[source]))
+        == codes
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "collides"),
+    [
+        ("out[n] = {v for v in n}", False),
+        ("out[n] = {v: x for v in n if (x := lookup(v))}", False),
+        ("out[n] = previous\nprevious = n", True),
+        ("for char in n:\n    out[char] = n", True),
+        ("out.update(dict(slot=n))", True),
+        ("out.setdefault(n, {})['slot'] = n", False),
+        ("out[n] = out[n].strip()", False),
+        ("old = out.get(n, 0)\nout[n] = old + 1", False),
+        ("out[n] = out.get('other', 0)", True),
+        ("out[n] = out.get(n, len(out))", True),
+        ("old = out.get(n, 0)\nout[0] = old", True),
+        ("out[0] = out.get(0, 0) + len(n)", True),
+        ("out[n] = out.get(n, 0)\nout[0] = 1", True),
+        ("out[n] = out.get(n, 0)\nout[n] = n", False),
+        ("key = n[:1]\nout[key] = n", True),
+        ("v = n\nn = n[:1]\nout[n] = v", True),
+        ("out[n] = len(out)", True),
+        ("size = len(out)\nout.setdefault(n, size)", True),
+        ("out[n] = out.get('last')\nout['last'] = n", True),
+        ("out[n] = n\nout['slot'] = 1", True),
+        ("out.update(slot=n)", True),
+        ("out.update({'slot': n})", True),
+        ("out.update({n: transform(n)})", False),
+        ("out[n] = transform(n)\nout[n] = n", False),
+        ("out[n] = transform(n)\nout['prefix' + n] = n", True),
+        ("out[n] = transform(n)\nout[n] = other[n]", False),
+        ("v = n\nout[0] = v", True),
+        ("x: str = n\ny = x\nout.setdefault(0, y)", True),
+        ("x = y = n\nout[len(n)] = x", True),
+        ("v = n\nout.setdefault(0, {}).update(slot=v)", True),
+        ("out.setdefault(len(n), dict()).update({'slot': n})", True),
+        ("out.setdefault(0, {}).update({n: transform(n)})", False),
+        ("out.setdefault(0, set()).update((n,))", False),
+        ("out.setdefault(0, {}).update(slot=7)", False),
+        ("x: str = n\ny = x\nout[y] = transform(n)", False),
+        ("x = n\ny = x\nout.setdefault(('slot', n), {}).update(slot=y)", False),
+        ("x = 5\ny = x\nout[0] = y", False),
+    ],
+)
+def test_set_fill_preserves_the_same_winner_in_every_order(
+    *, tmp_path: Path, body: str, collides: bool
+) -> None:
+    """A first or last writer matters when the value depends on the set element."""
+    statements = body.replace("\n", "\n        ")
+    source = _write(
+        tmp_path=tmp_path,
+        text="def f(s: frozenset[str]):\n    out = {}\n    for n in s:\n"
+        f"        {statements}\n    return out\n",
+    )
+
+    assert _summarize(find_mapping_order_violations(paths=[source])) == (
+        [(3, "MOR006", "loop")] if collides else []
+    )
+
+
+@pytest.mark.parametrize(("item", "collides"), [("n", True), ("7", False)])
+def test_set_fill_tracks_later_comprehension_targets(
+    *, tmp_path: Path, item: str, collides: bool
+) -> None:
+    """A later generator can carry the set element to the written value."""
+    source = _write(
+        tmp_path=tmp_path, text=f"out = {{0: v for n in {{1, 2}} for v in ({item},)}}\n"
+    )
+
+    assert _summarize(find_mapping_order_violations(paths=[source])) == (
+        [(1, "MOR006", "fill")] if collides else []
+    )
+
+
 FINDINGS = (
     *(
         pytest.param(

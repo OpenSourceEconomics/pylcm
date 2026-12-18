@@ -74,10 +74,14 @@ same mapping in every order, so each key it writes must be one of:
   target (or all of its names), or a string built from the target and
   constants alone (`f"next_{name}"`, `"next_" + name`), also through a local
   that the loop body binds once to such a key;
-- written with a value that reads no name of the loop target, so a collision
-  stores the same value whatever comes first;
-- a `.setdefault(key, <empty>)` whose result is only `.add`ed to or
-  `.update`d, a union that no order changes.
+- written with a value independent of the set element, including through
+  local bindings, so a collision stores the same value whatever comes first;
+- a set union made with `.setdefault(key, set())` and `.add` or `.update`.
+
+A dictionary update can overwrite an entry. For nested updates either the outer
+or the inner key must separate elements with different values. Reads from the
+accumulating mapping can depend on previous visits even for distinct keys. A
+lookup of the current element alone is safe when all writes use that key.
 
 Any other key may collide, and the element written last wins: `MOR006`. The set
 order then becomes the insertion order of that mapping and nothing else, and
@@ -157,7 +161,7 @@ _MAPPING_TYPES = frozenset(
     }
 )
 _MAPPING_BUILDERS = frozenset(
-    {"Counter", "OrderedDict", "defaultdict", "dict", "frozendict"}
+    {"ChainMap", "Counter", "OrderedDict", "defaultdict", "dict", "frozendict"}
 )
 # Consumers whose result does not depend on the order of a list built in place.
 _ORDER_FREE = frozenset(
@@ -787,8 +791,15 @@ def _set_splat_consumer(
     """
     if isinstance(into, ast.Tuple | ast.List):
         outer = parents.get(into)
-        if isinstance(outer, ast.For | ast.AsyncFor | ast.comprehension | ast.Call):
+        if isinstance(outer, ast.For | ast.AsyncFor | ast.comprehension):
             return _set_consumer(node=into, parents=parents)
+        if isinstance(outer, ast.Call):
+            consumer = _set_consumer(node=into, parents=parents)
+            if (
+                consumer is not None
+                or _callee_name(outer) in _ORDER_FREE | _SET_METHODS
+            ):
+                return consumer
         name = "tuple" if isinstance(into, ast.Tuple) else "list"
         return (name, f"unpacked into a {name} display")
     if isinstance(into, ast.Call) and (
@@ -849,8 +860,8 @@ def _set_comprehension_consumer(
         if target is None or (
             key is not None
             and value is not None
-            and _write_is_order_free(
-                key=key, value=value, target=target, aliases=frozendict()
+            and _comprehension_write_is_safe(
+                key=key, value=value, target=target, comprehension=comprehension
             )
         ):
             return None
@@ -904,27 +915,23 @@ def _comprehension_fill(
     return None, None
 
 
-# Methods whose effect on a set `setdefault` returns no order changes.
-_UNION_METHODS = frozenset({"add", "update"})
+@dataclass(frozen=True, kw_only=True)
+class _Write:
+    """A mapping entry written during one visit to a set element."""
+
+    receiver: ast.expr
+    key: ast.expr
+    value: ast.expr
 
 
 def _loop_fill_collides(loop: ast.For | ast.AsyncFor) -> bool:
-    """Whether a write of the body of `loop` may store a value that order picks.
-
-    The writes are assignments by subscript and `.setdefault(...)` calls; a
-    `setdefault` whose result is only `.add`ed to or `.update`d with an empty
-    default is a union.
-    """
+    """Check individual writes and dependencies between writes to the same mapping."""
     nodes = tuple(_own_nodes((*loop.body, *loop.orelse)))
-    unions = {
-        id(node.func.value)
-        for node in nodes
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in _UNION_METHODS
-        and isinstance(node.func.value, ast.Call)
-        and _is_setdefault(node.func.value)
-    }
+    writes = tuple(_mapping_writes(nodes))
+    if not writes:
+        return False
+
+    bindings = tuple(_local_bindings(nodes))
     bound = Counter(
         node.id
         for node in nodes
@@ -932,34 +939,225 @@ def _loop_fill_collides(loop: ast.For | ast.AsyncFor) -> bool:
     )
     aliases = frozendict(
         {
-            node.targets[0].id: node.value
+            target.id: node.value
             for node in nodes
-            if isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-            and bound[node.targets[0].id] == 1
+            if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None
+            for target in _binding_targets(node)
+            if isinstance(target, ast.Name) and bound[target.id] == 1
         }
     )
+    names = _names_in(loop.target)
+    dependent = _dependent_names(names=names, bindings=bindings)
+    local = (
+        frozenset()
+        if names.intersection(bound)
+        else _local_reads(nodes=nodes, writes=writes, target=loop.target)
+    )
+    accumulating = _dependent_names(
+        names=frozenset(ast.unparse(write.receiver) for write in writes)
+        | _carried_names(nodes=nodes, dependent=dependent - names),
+        local=local,
+        bindings=bindings,
+    )
+    for write in writes:
+        if _reads(node=write.key, names=accumulating, local=local) or _reads(
+            node=write.value, names=accumulating, local=local
+        ):
+            return True
+        if not _reads(node=write.value, names=dependent):
+            continue
+        if names.intersection(bound) or not _is_injective(
+            key=write.key, target=loop.target, names=names, aliases=aliases
+        ):
+            return True
+        if _overlapping_key(write=write, writes=writes):
+            return True
+    return False
+
+
+def _local_reads(
+    *, nodes: tuple[ast.AST, ...], writes: tuple[_Write, ...], target: ast.expr
+) -> frozenset[ast.expr]:
+    """Ignore only the receiver of a lookup confined to the current element.
+
+    Reading a default argument or a different entry can still observe earlier
+    visits. A second key expression can make even this entry observable.
+    """
+    receivers = frozenset(
+        ast.unparse(write.receiver)
+        for write in writes
+        if ast.unparse(write.key) == ast.unparse(target)
+        and not _overlapping_key(write=write, writes=writes)
+    )
+    return frozenset(
+        receiver
+        for node in nodes
+        if (lookup := _lookup(node)) is not None
+        for receiver, key in (lookup,)
+        if ast.unparse(receiver) in receivers
+        and ast.unparse(key) == ast.unparse(target)
+    )
+
+
+def _lookup(node: ast.AST) -> tuple[ast.expr, ast.expr] | None:
+    if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load):
+        return node.value, node.slice
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get"
+        and node.args
+    ):
+        return node.func.value, node.args[0]
+    return None
+
+
+def _overlapping_key(*, write: _Write, writes: tuple[_Write, ...]) -> bool:
+    """Different key expressions can address the same slot on different visits."""
+    return any(
+        other is not write
+        and ast.unparse(other.receiver) == ast.unparse(write.receiver)
+        and ast.unparse(other.key) != ast.unparse(write.key)
+        for other in writes
+    )
+
+
+def _carried_names(
+    *, nodes: tuple[ast.AST, ...], dependent: frozenset[str]
+) -> frozenset[str]:
+    """A read before a local's first assignment can see the previous visit."""
+    assigned: set[str] = set()
+    carried: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Name) and node.id in dependent:
+            if isinstance(node.ctx, ast.Store):
+                assigned.add(node.id)
+            elif node.id not in assigned:
+                carried.add(node.id)
+    return frozenset(carried & assigned)
+
+
+def _mapping_writes(nodes: tuple[ast.AST, ...]) -> Iterator[_Write]:
     for node in nodes:
         if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for written in _subscripts(targets):
-                if not _write_is_order_free(
-                    key=written.slice,
+            for written in _subscripts(_binding_targets(node)):
+                yield _Write(
+                    receiver=written.value,
+                    key=_entry_key(receiver=written.value, key=written.slice),
                     value=node.value,
-                    target=loop.target,
-                    aliases=aliases,
-                ):
-                    return True
-        elif isinstance(node, ast.Call) and _is_setdefault(node) and node.args:
-            default = node.args[1] if len(node.args) > 1 else ast.Constant(None)
-            if id(node) in unions and _is_empty(default):
-                continue
-            if not _write_is_order_free(
-                key=node.args[0], value=default, target=loop.target, aliases=aliases
-            ):
-                return True
-    return False
+                )
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr == "setdefault" and node.args:
+                yield _Write(
+                    receiver=node.func.value,
+                    key=node.args[0],
+                    value=node.args[1] if len(node.args) > 1 else ast.Constant(None),
+                )
+            elif node.func.attr == "update":
+                yield from _updates(call=node, receiver=node.func.value)
+
+
+def _updates(*, call: ast.Call, receiver: ast.expr) -> Iterator[_Write]:
+    """An update of a nested dictionary selects both an outer and an inner key."""
+    nested = isinstance(receiver, ast.Call) and _is_setdefault(receiver)
+    if (
+        nested
+        and isinstance(receiver, ast.Call)
+        and len(receiver.args) > 1
+        and _is_set_builder(receiver.args[1])
+    ):
+        return
+    for key, value in _update_entries(call=call, nested=nested):
+        yield _Write(
+            receiver=receiver,
+            key=_entry_key(receiver=receiver, key=key),
+            value=value,
+        )
+
+
+def _entry_key(*, receiver: ast.expr, key: ast.expr) -> ast.expr:
+    if isinstance(receiver, ast.Call) and _is_setdefault(receiver) and receiver.args:
+        return ast.Tuple(elts=[receiver.args[0], key], ctx=ast.Load())
+    return key
+
+
+def _is_set_builder(node: ast.expr) -> bool:
+    return isinstance(node, ast.Set) or (
+        isinstance(node, ast.Call) and _callee_name(node) == "set"
+    )
+
+
+def _update_entries(
+    *, call: ast.Call, nested: bool
+) -> Iterator[tuple[ast.expr, ast.expr]]:
+    for keyword in call.keywords:
+        yield ast.Constant(keyword.arg), keyword.value
+    for argument in call.args:
+        if isinstance(argument, ast.Dict):
+            for key, value in zip(argument.keys, argument.values, strict=True):
+                yield key or ast.Constant(None), value
+        elif (
+            isinstance(argument, ast.Call)
+            and _callee_name(argument) in _MAPPING_FILLERS
+        ):
+            yield from _update_entries(call=argument, nested=True)
+        elif nested:
+            # Unknown inner keys can collide, even when the default is empty.
+            yield ast.Constant(None), argument
+
+
+def _local_bindings(nodes: tuple[ast.AST, ...]) -> Iterator[tuple[ast.expr, ast.expr]]:
+    for node in nodes:
+        if (
+            isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr)
+            and node.value is not None
+        ):
+            for target in _binding_targets(node):
+                yield target, node.value
+        elif isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+            yield node.target, node.iter
+
+
+def _names_in(target: ast.expr) -> frozenset[str]:
+    return frozenset(node.id for node in ast.walk(target) if isinstance(node, ast.Name))
+
+
+def _reads(
+    *, node: ast.expr, names: frozenset[str], local: frozenset[ast.expr] = frozenset()
+) -> bool:
+    return any(
+        (isinstance(child, ast.Name) and child.id in names)
+        or (isinstance(child, ast.Attribute) and ast.unparse(child) in names)
+        for child in ast.walk(node)
+        if child not in local
+    )
+
+
+def _dependent_names(
+    *,
+    names: frozenset[str],
+    bindings: tuple[tuple[ast.expr, ast.expr], ...],
+    local: frozenset[ast.expr] = frozenset(),
+) -> frozenset[str]:
+    """Follow local value dependencies, including chains and repeated bindings."""
+    while True:
+        added = frozenset(
+            name
+            for target, value in bindings
+            if _reads(node=value, names=names, local=local)
+            for name in _stored_names(target)
+        )
+        if added <= names:
+            return names
+        names |= added
+
+
+def _stored_names(target: ast.expr) -> Iterator[str]:
+    if isinstance(target, ast.Name | ast.Attribute):
+        yield ast.unparse(target)
+    elif isinstance(target, ast.Tuple | ast.List):
+        for item in target.elts:
+            yield from _stored_names(item)
 
 
 def _own_nodes(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
@@ -968,7 +1166,19 @@ def _own_nodes(statements: Iterable[ast.AST]) -> Iterator[ast.AST]:
         if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
             continue
         yield statement
-        yield from _own_nodes(ast.iter_child_nodes(statement))
+        if isinstance(
+            statement, ast.DictComp | ast.ListComp | ast.SetComp | ast.GeneratorExp
+        ):
+            # Comprehension targets and filters bind before the result expression.
+            yield from _own_nodes(statement.generators)
+            if isinstance(statement, ast.DictComp):
+                yield from _own_nodes((statement.key,))
+                if statement.value is not None:
+                    yield from _own_nodes((statement.value,))
+            else:
+                yield from _own_nodes((statement.elt,))
+        else:
+            yield from _own_nodes(ast.iter_child_nodes(statement))
 
 
 def _subscripts(targets: Iterable[ast.expr]) -> Iterator[ast.Subscript]:
@@ -983,32 +1193,15 @@ def _is_setdefault(call: ast.Call) -> bool:
     return isinstance(call.func, ast.Attribute) and call.func.attr == "setdefault"
 
 
-def _is_empty(node: ast.expr) -> bool:
-    """An empty display or a call of a builder without arguments."""
-    if isinstance(node, ast.Dict | ast.Set | ast.List | ast.Tuple):
-        return not (node.keys if isinstance(node, ast.Dict) else node.elts)
-    return isinstance(node, ast.Call) and not node.args and not node.keywords
-
-
-def _write_is_order_free(
-    *,
-    key: ast.expr,
-    value: ast.expr,
-    target: ast.expr,
-    aliases: frozendict[str, ast.expr],
+def _comprehension_write_is_safe(
+    *, key: ast.expr, value: ast.expr, target: ast.expr, comprehension: ast.AST
 ) -> bool:
-    """Whether writing `value` at `key` gives one mapping for every set order.
-
-    `aliases` maps a local the loop body binds once to its value.
-    """
-    names = frozenset(
-        node.id for node in ast.walk(target) if isinstance(node, ast.Name)
-    )
+    """A later generator can carry the set element into the stored value."""
+    names = _names_in(target)
+    bindings = tuple(_local_bindings(tuple(_own_nodes((comprehension,)))))
     return _is_injective(
-        key=key, target=target, names=names, aliases=aliases
-    ) or not any(
-        isinstance(node, ast.Name) and node.id in names for node in ast.walk(value)
-    )
+        key=key, target=target, names=names, aliases=frozendict()
+    ) or not _reads(node=value, names=_dependent_names(names=names, bindings=bindings))
 
 
 def _is_injective(
@@ -1023,7 +1216,12 @@ def _is_injective(
         return True
     if isinstance(key, ast.Name) and key.id in aliases and key.id not in names:
         return _is_injective(
-            key=aliases[key.id], target=target, names=names, aliases=frozendict()
+            key=aliases[key.id],
+            target=target,
+            names=names,
+            aliases=frozendict(
+                {name: expr for name, expr in aliases.items() if name != key.id}
+            ),
         )
     if isinstance(key, ast.Tuple):
         held = {
@@ -1324,29 +1522,30 @@ def _mapping_spellings(
         elif isinstance(node, ast.arg) and _is_mapping_type(node.annotation):
             scope = _scope(node=node, parents=parents)
             found.setdefault(scope, set()).add(node.arg)
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and (
-                _is_mapping_type(node.annotation)
-                or (node.value is not None and _is_view(node.value))
-            )
-        ):
-            scope = _scope(node=node, parents=parents)
-            name = node.target.id
-            found.setdefault(scope, set()).add(
-                f"self.{name}" if isinstance(scope, ast.ClassDef) else name
-            )
-        elif isinstance(node, ast.Assign) and (
-            _is_mapping_value(node.value) or _is_view(node.value)
-        ):
-            scope = _scope(node=node, parents=parents)
-            found.setdefault(scope, set()).update(
-                target.id for target in node.targets if isinstance(target, ast.Name)
-            )
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            for target in _mapping_targets(node):
+                scope, spelling = _bound_spelling(target=target, parents=parents) or (
+                    _scope(node=node, parents=parents),
+                    ast.unparse(target),
+                )
+                found.setdefault(scope, set()).add(spelling)
     for scope, spellings in viewed.items():
         found.setdefault(scope, set()).update(spellings - narrowed.get(scope, set()))
     return frozendict({scope: frozenset(names) for scope, names in found.items()})
+
+
+def _mapping_targets(
+    node: ast.Assign | ast.AnnAssign,
+) -> Iterator[ast.Name | ast.Attribute]:
+    """An annotation and a stored mapping or view each supply evidence."""
+    declared = isinstance(node, ast.AnnAssign) and _is_mapping_type(node.annotation)
+    stored = node.value is not None and (
+        _is_mapping_value(node.value) or _is_view(node.value)
+    )
+    if declared or stored:
+        for target in _binding_targets(node):
+            if isinstance(target, ast.Name | ast.Attribute):
+                yield target
 
 
 def _is_known_mapping(

@@ -23,7 +23,9 @@ def prepare_current_iid_keys(
 ) -> tuple[frozendict[str, PRNGKeyND], SimulationMemory | None]:
     """Retain row/period/name addresses without materializing physical draws."""
     keys = {}
-    for name in names:
+    # The shock name addresses each draw. The tracker holds equal-sized key
+    # arrays for admission and supplies no input to the draw.
+    for name in names:  # noqa: MOR006 - one key bank per shock name
         keys[name], memory = run_simulation_operation(
             memory=memory,
             function=draw_window_keys,
