@@ -7313,18 +7313,26 @@ class CompilationWave:
         return self.submitted[key].refusable and is_device_out_of_memory(error=error)
 
 
-def close_lowered_wave(
-    *, wave: CompilationWave | None
-) -> frozendict[Hashable, BaseException]:
+def close_lowered_wave(*, wave: CompilationWave | None) -> None:
     """Close the wave a dual-mode lowering returned; it returns `None` only unlowered.
 
+    Simulation compiles each program at one width and has none narrower to yield
+    to, so its wave refuses no compile: `close` raises every compile error,
+    running out of device memory included, noted with the program.
+
     Raises:
-        ExecutionPlanningError: The lowering returned no wave.
+        ExecutionPlanningError: The lowering returned no wave, or the wave would
+            refuse a compile.
 
     """
     if wave is None:
         raise ExecutionPlanningError("Lowering into a wave lost the wave.")
-    return wave.close()
+    if wave.refusable:
+        raise ExecutionPlanningError(
+            "A simulation wave refuses no compile; a compile that runs out of "
+            "device memory is raised."
+        )
+    wave.close()
 
 
 def _compile_and_log(

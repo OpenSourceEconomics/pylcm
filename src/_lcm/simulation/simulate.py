@@ -1067,7 +1067,7 @@ def _simulate_windows_period_by_period(
                 period, carries[index], memory = loops[index].send(memory)
             # Only the host copies are kept; the device results go with `period`.
             offloaded, memory = _offload_period(
-                period=period, host_device=host_device, memory=memory
+                period=period, regimes=regimes, host_device=host_device, memory=memory
             )
             del period
             so_far[index] = _with_period(
@@ -1092,18 +1092,22 @@ def _simulate_windows_period_by_period(
 def _offload_period(
     *,
     period: _PeriodResults,
+    regimes: frozendict[RegimeName, Regime],
     host_device: jax.Device,
     memory: SimulationMemory | None,
 ) -> tuple[_PeriodResults, SimulationMemory | None]:
-    """Copy one chunk's period results to the host, regime by sorted name.
+    """Copy one chunk's period results to the host, regime by regime id.
 
     Returns the host copies and the memory after the copies.
     """
-    offloaded = {}
-    for name in sorted(period):
-        offloaded[name], memory = offload_chunk(
+    offloaded: tuple[tuple[RegimeName, PeriodRegimeSimulationData], ...] = ()
+    for name in by_position(
+        items=frozenset(period), position=lambda name: regimes[name].regime_id
+    ):
+        copy, memory = offload_chunk(
             tree=period[name], host_device=host_device, memory=memory
         )
+        offloaded = (*offloaded, (name, copy))
     return frozendict(offloaded), memory
 
 
@@ -1840,23 +1844,25 @@ def _concatenate_chunk_results(
     if len(chunk_results) == 1:
         return chunk_results[0], memory
 
-    combined: dict[RegimeName, dict[int, PeriodRegimeSimulationData]] = {
-        regime_name: {} for regime_name in regimes
-    }
+    combined: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]] = (
+        frozendict.fromkeys(regimes, frozendict())
+    )
     for regime_name, period_data in chunk_results[0].items():
         for period in period_data:
-            per_chunk = [chunk[regime_name][period] for chunk in chunk_results]
-            merged: dict[str, PytreeValue] = {}
+            per_chunk = tuple(chunk[regime_name][period] for chunk in chunk_results)
+            merged: tuple[tuple[str, PytreeValue], ...] = ()
             for field in fields(PeriodRegimeSimulationData):
-                merged[field.name], memory = _map_leaves(
+                leaves, memory = _map_leaves(
                     trees=tuple(getattr(data, field.name) for data in per_chunk),
                     function=concatenate_arrays,
                     memory=memory,
                 )
-            combined[regime_name][period] = replace(per_chunk[0], **merged)
-    return frozendict(
-        {regime_name: frozendict(periods) for regime_name, periods in combined.items()}
-    ), memory
+                merged = (*merged, (field.name, leaves))
+            combined = combined | {
+                regime_name: combined[regime_name]
+                | {period: replace(per_chunk[0], **frozendict(merged))}
+            }
+    return combined, memory
 
 
 def _map_leaves(
@@ -1873,12 +1879,12 @@ def _map_leaves(
     """
     leaves, treedef = jax.tree.flatten(trees[0])
     others = tuple(treedef.flatten_up_to(tree) for tree in trees[1:])
-    mapped = []
+    mapped: tuple[jax.Array, ...] = ()
     for index, leaf in enumerate(leaves):
         result, memory = function(
             arrays=(leaf, *(other[index] for other in others)), memory=memory
         )
-        mapped.append(result)
+        mapped = (*mapped, result)
     return jax.tree.unflatten(treedef, mapped), memory
 
 
@@ -1892,7 +1898,7 @@ def _population_windows(
 
     Returns the chunk's arrays, in order, and the memory holding them.
     """
-    taken = []
+    taken: tuple[jax.Array, ...] = ()
     for array in arrays:
         if isinstance(window, AgentRows):
             rows, memory = chunk_operations.take_population(
@@ -1905,8 +1911,8 @@ def _population_windows(
                 width=window.stop - window.start,
                 memory=memory,
             )
-        taken.append(rows)
-    return tuple(taken), memory
+        taken = (*taken, rows)
+    return taken, memory
 
 
 def _restore_agent_order(
@@ -1931,17 +1937,20 @@ def _restore_agent_order(
     ) -> tuple[jax.Array, SimulationMemory | None]:
         return take_rows(array=arrays[0], rows=plan.positions, memory=memory)
 
-    restored: dict[RegimeName, frozendict[int, PeriodRegimeSimulationData]] = {}
+    restored: tuple[
+        tuple[RegimeName, frozendict[int, PeriodRegimeSimulationData]], ...
+    ] = ()
     for regime_name, periods in results.items():
-        by_period: dict[int, PeriodRegimeSimulationData] = {}
+        by_period: tuple[tuple[int, PeriodRegimeSimulationData], ...] = ()
         for period, data in periods.items():
-            gathered: dict[str, PytreeValue] = {}
+            gathered: tuple[tuple[str, PytreeValue], ...] = ()
             for field in fields(PeriodRegimeSimulationData):
-                gathered[field.name], memory = _map_leaves(
+                leaves, memory = _map_leaves(
                     trees=(getattr(data, field.name),), function=take, memory=memory
                 )
-            by_period[period] = replace(data, **gathered)
-        restored[regime_name] = frozendict(by_period)
+                gathered = (*gathered, (field.name, leaves))
+            by_period = (*by_period, (period, replace(data, **frozendict(gathered))))
+        restored = (*restored, (regime_name, frozendict(by_period)))
     return frozendict(restored), memory
 
 
@@ -1982,7 +1991,9 @@ def _require_next_period_values(
         )
         for target in required_targets
     }
-    missing = tuple(sorted(t for t, values in landed.items() if t not in values))
+    missing = tuple(
+        target for target in required_targets if target not in landed[target]
+    )
     if missing:
         msg = (
             f"Missing continuation values for source regime '{source_regime_name}' "
@@ -2020,7 +2031,6 @@ def _referenced_value_kwargs(
         Mapping of engine argument names to their per-regime mappings.
 
     """
-    kwargs: dict[ReferenceName, QAndFArg] = {}
     # The same per-period set the AOT lowering consults, so a compiled
     # program's pytree and this call's arguments name the same channels — and
     # only the regimes this period's edges land in, since an edge whose target
@@ -2028,18 +2038,22 @@ def _referenced_value_kwargs(
     edge_reference_regimes = regime.simulation.edge_reference_regimes_by_period.get(
         period
     )
-    if edge_reference_regimes is not None:
-        landing_V = period_to_regime_to_V_arr.get(period + 1, frozendict({}))
-        kwargs[EDGE_REF_V_ARG] = frozendict(
-            {ref: landing_V[ref] for ref in edge_reference_regimes}
-        )
-        kwargs[EDGE_REF_PARAMS_ARG] = frozendict(
-            {
-                ref: regime_kernel_params(flat_params=flat_params, regime_name=ref)
-                for ref in edge_reference_regimes
-            }
-        )
-    return frozendict(kwargs)
+    if edge_reference_regimes is None:
+        return frozendict()
+    landing_V = period_to_regime_to_V_arr.get(period + 1, frozendict({}))
+    return frozendict(
+        {
+            EDGE_REF_V_ARG: frozendict(
+                {ref: landing_V[ref] for ref in edge_reference_regimes}
+            ),
+            EDGE_REF_PARAMS_ARG: frozendict(
+                {
+                    ref: regime_kernel_params(flat_params=flat_params, regime_name=ref)
+                    for ref in edge_reference_regimes
+                }
+            ),
+        }
+    )
 
 
 def _read_external_replay(
@@ -2125,7 +2139,7 @@ def _canonicalize_external_replay_actions(
     period: int,
 ) -> frozendict[ActionName, FloatND | IntND]:
     """Broadcast reader actions and reject invalid values before canonical scoring."""
-    actions: dict[ActionName, FloatND | IntND] = {}
+    actions: tuple[tuple[ActionName, FloatND | IntND], ...] = ()
     for name in state_action_space.action_names:
         try:
             action = jnp.broadcast_to(
@@ -2169,7 +2183,7 @@ def _canonicalize_external_replay_actions(
                 )
             action = action.astype(domain.dtype)
 
-        actions[name] = action
+        actions = (*actions, (name, action))
 
     return frozendict(actions)
 
@@ -3595,7 +3609,7 @@ def _fail_if_a_finite_bank_state_is_off_grid(
         if isinstance(grid := regime.simulation.grids[name], ContinuousGrid)
         and not isinstance(grid, _ContinuousStochasticProcess)
     )
-    counts = []
+    counts: tuple[jax.Array, ...] = ()
     for name, points in checked:
         count, memory = run_simulation_operation(
             memory=memory,
@@ -3605,21 +3619,25 @@ def _fail_if_a_finite_bank_state_is_off_grid(
             ),
             agent_arg_names=("values", "feasible"),
         )
-        counts.append(count)
+        counts = (*counts, count)
     if not counts or not int(functools.reduce(jnp.add, counts)):
         return memory
     agent_mask = np.asarray(agents)
-    found, off_names = [], []
+    found: tuple[str, ...] = ()
+    off_names: tuple[str, ...] = ()
     for name, points in checked:
         values = np.asarray(states[name])[agent_mask]
         low, high = float(points[0]), float(points[-1])
         off = values[(values < low) | (values > high)]
         if off.size:
-            off_names.append(f"'{name}'")
-            found.append(
-                f"{off.size} agent(s) hold '{name}' in "
-                f"[{off.min():.6g}, {off.max():.6g}], outside its grid "
-                f"[{low:.6g}, {high:.6g}]"
+            off_names = (*off_names, f"'{name}'")
+            found = (
+                *found,
+                (
+                    f"{off.size} agent(s) hold '{name}' in "
+                    f"[{off.min():.6g}, {off.max():.6g}], outside its grid "
+                    f"[{low:.6g}, {high:.6g}]"
+                ),
             )
     names = ", ".join(off_names)
     raise OffGridStateError(
@@ -4228,13 +4246,14 @@ def _read_egm_policy_rows(
     within_budget = action <= budget + rounding
     action = jnp.minimum(action, budget)
     winner_positions = jnp.unravel_index(winner, branch_shape)
-    actions = {
-        name: grid[positions]
-        for name, grid, positions in zip(
-            branch_names, branch_grids, winner_positions, strict=True
-        )
-    }
-    actions[read.action_name] = action
+    actions = frozendict(
+        {
+            name: grid[positions]
+            for name, grid, positions in zip(
+                branch_names, branch_grids, winner_positions, strict=True
+            )
+        }
+    ) | {read.action_name: action}
     read_ok = (
         jnp.all(~live | jnp.stack(in_support), axis=0)
         & jnp.isfinite(winner_value)
@@ -4242,7 +4261,7 @@ def _read_egm_policy_rows(
         & (action > 0.0)
         & within_budget
     )
-    return frozendict(actions), winner_value, read_ok
+    return actions, winner_value, read_ok
 
 
 def _constrained_head(
@@ -4296,21 +4315,21 @@ def _rescore_branches(
     savings_lower_bound: float,
 ) -> FloatND:
     """Rank a rescored agent's live branches by their action's canonical value."""
-    scores = []
+    scores: tuple[FloatND, ...] = ()
     for k, branch in enumerate(branches):
         n_agents = resources[k].shape[0]
-        actions = {
-            name: jnp.full((n_agents,), grid[position], dtype=grid.dtype)
-            for name, grid, position in zip(
-                branch_names, branch_grids, branch, strict=True
-            )
-        }
-        actions[action_name] = jnp.minimum(
-            policies[k], resources[k] - savings_lower_bound
-        )
-        value, feasible = score(frozendict(actions))
-        scores.append(
-            jnp.where(live[k] & feasible & jnp.isfinite(value), value, -jnp.inf)
+        actions = frozendict(
+            {
+                name: jnp.full((n_agents,), grid[position], dtype=grid.dtype)
+                for name, grid, position in zip(
+                    branch_names, branch_grids, branch, strict=True
+                )
+            }
+        ) | {action_name: jnp.minimum(policies[k], resources[k] - savings_lower_bound)}
+        value, feasible = score(actions)
+        scores = (
+            *scores,
+            jnp.where(live[k] & feasible & jnp.isfinite(value), value, -jnp.inf),
         )
     return jnp.where(rescored, jnp.stack(scores), ranked)
 
@@ -4359,7 +4378,7 @@ def _read_nbegm_grid_policy(
         lo=lo,
         weight=weight,
     )
-    actions: dict[ActionName, FloatND | IntND] = {}
+    actions: frozendict[ActionName, FloatND | IntND] = frozendict()
     live = jnp.ones((n_agents,), dtype=bool)
     if sim_policy.branch_value is None or sim_policy.branch_inner_action is None:
         action = surface_read(surface=sim_policy.action)
@@ -4377,10 +4396,12 @@ def _read_nbegm_grid_policy(
             winner=winner,
         )
         codes = jnp.asarray(sim_policy.branch_discrete_actions)[winner]
-        actions = {
-            name: codes[:, column]
-            for column, name in enumerate(sim_policy.discrete_action_names)
-        }
+        actions = frozendict(
+            {
+                name: codes[:, column]
+                for column, name in enumerate(sim_policy.discrete_action_names)
+            }
+        )
     resources = jnp.reshape(
         jnp.asarray(
             _compute_targets(
@@ -4402,7 +4423,7 @@ def _read_nbegm_grid_policy(
     budget = resources - read.savings_lower_bound
     rounding = 8 * jnp.finfo(action.dtype).eps * jnp.maximum(1.0, jnp.abs(budget))
     within_budget = action <= budget + rounding
-    actions[read.action_name] = jnp.minimum(action, budget)
+    actions = actions | {read.action_name: jnp.minimum(action, budget)}
     read_ok = (
         jnp.isfinite(liquid)
         & (liquid >= nodes[0])
@@ -4412,7 +4433,7 @@ def _read_nbegm_grid_policy(
         & (action > 0.0)
         & within_budget
     )
-    return frozendict(actions), None, read_ok
+    return actions, None, read_ok
 
 
 def _state_grid_read(
@@ -4430,15 +4451,16 @@ def _state_grid_read(
     contributes nothing, not even a non-finite surface value.
     """
     rows = jnp.moveaxis(surface, liquid_axis, -1)
-    reads = []
+    reads: tuple[FloatND, ...] = ()
     for index, coefficient in selections:
         row_read = _weighted(coefficient=1.0 - weight, value=rows[(*index, lo)]) + (
             _weighted(coefficient=weight, value=rows[(*index, lo + 1)])
         )
-        reads.append(
+        reads = (
+            *reads,
             row_read
             if coefficient is None
-            else _weighted(coefficient=coefficient, value=row_read)
+            else _weighted(coefficient=coefficient, value=row_read),
         )
     return functools.reduce(jnp.add, reads)
 
@@ -4638,14 +4660,18 @@ def _read_nested_policy(
         & (inner_action <= resources - payload.savings_lower_bound)
     )
 
-    new_actions = dict(optimal_actions)
-    new_actions[payload.inner_action_name] = jnp.where(
-        accepted, inner_action, jnp.asarray(optimal_actions[payload.inner_action_name])
-    )
-    new_actions[payload.outer_action_name] = jnp.where(
-        accepted, outer_action, jnp.asarray(optimal_actions[payload.outer_action_name])
-    )
-    return frozendict(new_actions), ~accepted
+    return optimal_actions | {
+        payload.inner_action_name: jnp.where(
+            accepted,
+            inner_action,
+            jnp.asarray(optimal_actions[payload.inner_action_name]),
+        ),
+        payload.outer_action_name: jnp.where(
+            accepted,
+            outer_action,
+            jnp.asarray(optimal_actions[payload.outer_action_name]),
+        ),
+    }, ~accepted
 
 
 def _nested_resources(
@@ -4698,20 +4724,21 @@ def _resolve_function_kwargs(
     n_agents: int,
 ) -> frozendict[str, FloatND | IntND] | None:
     """Bind a simulate-phase function's parameters, or `None` if any is unmet."""
-    kwargs: dict[str, FloatND | IntND] = {}
+    kwargs: tuple[tuple[str, FloatND | IntND], ...] = ()
     for name in inspect.signature(func).parameters:
         if name in bindings:
-            kwargs[name] = jnp.asarray(bindings[name])
+            value = jnp.asarray(bindings[name])
         elif name in states:
-            kwargs[name] = jnp.asarray(states[name])
+            value = jnp.asarray(states[name])
         elif name == "period":
-            kwargs[name] = jnp.full(n_agents, period, dtype=jnp.int32)
+            value = jnp.full(n_agents, period, dtype=jnp.int32)
         elif name == "age":
-            kwargs[name] = jnp.full(n_agents, age)
+            value = jnp.full(n_agents, age)
         elif name in flat_params:
-            kwargs[name] = jnp.asarray(flat_params[name])
+            value = jnp.asarray(flat_params[name])
         else:
             return None
+        kwargs = (*kwargs, (name, value))
     return frozendict(kwargs)
 
 
@@ -4956,16 +4983,17 @@ def _row_selections(
         if isinstance(regime.simulation.grids[name], _ContinuousStochasticProcess)
     }
     shared = set(names) == process_names
-    per_axis: list[tuple[tuple[IntND | int, FloatND | None], ...]] = []
+    per_axis: tuple[tuple[tuple[IntND | int, FloatND | None], ...], ...] = ()
     for name in names:
         values = jnp.asarray(states[name])
         nodes = jnp.asarray(regime.simulation.grids[name].to_jax())
         if name not in process_names:
-            per_axis.append(
-                ((_grid_position(regime=regime, name=name, values=values), None),)
+            per_axis = (
+                *per_axis,
+                ((_grid_position(regime=regime, name=name, values=values), None),),
             )
         elif nodes.shape[0] == 1:
-            per_axis.append(((0, None),))
+            per_axis = (*per_axis, ((0, None),))
         else:
             lo, weight = _node_bracket(nodes=nodes, values=values)
             process = cast(
@@ -4973,7 +5001,8 @@ def _row_selections(
             )
             if process.off_grid in ("clip_lookup", "clip_state"):
                 weight = jnp.clip(weight, 0.0, 1.0)
-            per_axis.append(
+            per_axis = (
+                *per_axis,
                 tuple(
                     (
                         node,
@@ -4983,20 +5012,21 @@ def _row_selections(
                     for node in range(int(nodes.shape[0]))
                 )
                 if shared
-                else ((lo, 1.0 - weight), (lo + 1, weight))
+                else ((lo, 1.0 - weight), (lo + 1, weight)),
             )
-    selections = []
+    selections: tuple[_RowSelection, ...] = ()
     for combo in itertools.product(*per_axis):
-        coefficients = [
+        coefficients = tuple(
             coefficient for _, coefficient in combo if coefficient is not None
-        ]
-        selections.append(
+        )
+        selections = (
+            *selections,
             (
                 tuple(position for position, _ in combo),
                 functools.reduce(jnp.multiply, coefficients) if coefficients else None,
-            )
+            ),
         )
-    return tuple(selections)
+    return selections
 
 
 def _node_bracket(*, nodes: Float1D, values: FloatND) -> tuple[IntND, FloatND]:
@@ -5531,7 +5561,7 @@ def _prepare_nnbegm_candidate_bank(
     state; a process state's draw is in support wherever it is finite.
     """
     n_agents = states[sim_policy.state_names[0]].shape[0]
-    coordinates = []
+    coordinates: tuple[FloatND | IntND, ...] = ()
     in_support = jnp.ones((n_agents,), dtype=bool)
     for name in sim_policy.state_names:
         values = jnp.asarray(states[name])
@@ -5554,9 +5584,9 @@ def _prepare_nnbegm_candidate_bank(
             in_support &= (
                 jnp.isfinite(values) & (values >= points[0]) & (values <= points[-1])
             )
-        coordinates.append(coordinate)
+        coordinates = (*coordinates, coordinate)
 
-    read_bank = functools.partial(_read_candidate_bank, coordinates=tuple(coordinates))
+    read_bank = functools.partial(_read_candidate_bank, coordinates=coordinates)
     candidate_inner = read_bank(bank=sim_policy.candidate_inner_action)
     candidate_target = read_bank(bank=sim_policy.candidate_outer_target)
     candidate_value = read_bank(bank=sim_policy.candidate_value)

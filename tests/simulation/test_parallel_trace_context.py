@@ -8,9 +8,10 @@ worker count, and every program is traced under the caller's settings.
 """
 
 import contextvars
+import logging
 import re
 import threading
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, Hashable, Sequence
 from contextlib import ExitStack, contextmanager
 from fractions import Fraction
 from typing import Never, NotRequired, TypedDict, Unpack
@@ -20,6 +21,12 @@ import jax.numpy as jnp
 import pandas as pd
 import pytest
 
+from _lcm.solution import backward_induction
+from _lcm.solution.backward_induction import (
+    CompilationWave,
+    ExecutableCache,
+    close_lowered_wave,
+)
 from lcm import (
     AgeGrid,
     LinSpacedGrid,
@@ -27,6 +34,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import ExecutionConfig
 from lcm.solver_api import SolutionResult
 from lcm.typing import ContinuousAction, ContinuousState, FloatND, RegimeName, ScalarInt
@@ -35,6 +43,7 @@ from tests.execution._jax_callback_types import (
     CompilerOptions,
     LowerOptions,
 )
+from tests.solution.test_pipelined_lowering import _CompileKwargs
 
 type TraceSettings = tuple[str, str | None, bool]
 type TraceObservation = tuple[int, str, str, str | None, bool]
@@ -427,3 +436,57 @@ def test_a_compile_error_is_raised_on_the_caller_naming_the_program(
         re.fullmatch(rf"while compiling {_PROGRAM}", _without_widths(note)) is not None
         for note in notes
     ] == [True]
+
+
+def _run_out_of_memory_compiling(
+    *, monkeypatch: pytest.MonkeyPatch, program: str
+) -> None:
+    """Make XLA's compile of `program` run out of device memory on the pool."""
+    compile_and_log = backward_induction._compile_and_log
+
+    def failing(
+        **kwargs: Unpack[_CompileKwargs],
+    ) -> tuple[Hashable, jax.stages.Compiled]:
+        if _without_widths(kwargs["label"]) == program:
+            raise jax.errors.JaxRuntimeError(
+                "RESOURCE_EXHAUSTED: Out of memory while trying to allocate 64B"
+            )
+        return compile_and_log(**kwargs)
+
+    monkeypatch.setattr(backward_induction, "_compile_and_log", failing)
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_a_compile_running_out_of_memory_is_raised_naming_the_program(
+    *, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    """Simulation refuses no compile: a program whose compile runs out of device
+    memory is raised when its wave closes, noted with the program."""
+    model = _model()
+    solution = model.solve(params=_PARAMS, log_level="off", max_compilation_workers=1)
+    _run_out_of_memory_compiling(
+        monkeypatch=monkeypatch, program="alive decision (period 0)"
+    )
+    with pytest.raises(
+        jax.errors.JaxRuntimeError, match=r"^RESOURCE_EXHAUSTED"
+    ) as raised:
+        _simulate_two_agents(model=model, solution=solution, workers=workers)
+    assert list(map(_without_widths, _program_notes(raised.value))) == [
+        "while compiling alive decision (period 0)"
+    ]
+
+
+def test_closing_a_simulation_wave_that_refuses_a_compile_is_refused() -> None:
+    """A wave that may refuse a compile would leave a program without an
+    executable; simulation closes no such wave."""
+    with (
+        CompilationWave.open(
+            n_workers=1,
+            logger=logging.getLogger(__name__),
+            log_kernel_memory=False,
+            cache=ExecutableCache(),
+            refusable=frozenset({"program"}),
+        ) as wave,
+        pytest.raises(ExecutionPlanningError, match="refuses no compile"),
+    ):
+        close_lowered_wave(wave=wave)

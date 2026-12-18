@@ -629,8 +629,7 @@ def test_closing_a_lowered_wave_publishes_each_compiled_program() -> None:
         wave, _ = opened.lower(
             lowering_key="double", label="double", lower=lower_double, publish=publish
         )
-        refused = backward_induction.close_lowered_wave(wave=wave)
+        backward_induction.close_lowered_wave(wave=wave)
 
-    assert refused == frozendict({})
     assert len(published) == 1
     np.testing.assert_array_equal(published[0](jnp.arange(3.0)), [0.0, 2.0, 4.0])

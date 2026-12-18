@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 
 from _lcm.engine import PeriodRegimeSimulationData
+from _lcm.simulation import simulate
 from _lcm.simulation.initial_conditions import trim_pad_from_raw_results
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.simulate import _concatenate_chunk_results, _offload_period
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_budget_lifecycle import _stateful_target_model
@@ -18,6 +20,7 @@ from tests.simulation.test_population_allocation_budget import (
     _memory,
     _UnadmittedAllocationError,
 )
+from tests.test_models.deterministic.regression import get_model
 
 
 def _record(*, start: int) -> PeriodRegimeSimulationData:
@@ -96,13 +99,42 @@ def test_offloading_a_period_keeps_every_regime_copy_in_the_memory() -> None:
     first, second = _record(start=0), _record(start=2)
     memory = _memory(inputs=(_leaves(first), _leaves(second)), budget=1_000_000)
     offloaded, after = _offload_period(
-        period=frozendict({"alive": first, "other": second}),
+        period=frozendict({"working_life": first, "dead": second}),
+        regimes=get_model(n_periods=2)._regimes,
         host_device=jax.devices("cpu")[0],
         memory=memory,
     )
     assert after is not None
-    for name, original in (("alive", first), ("other", second)):
+    for name, original in (("working_life", first), ("dead", second)):
         copy = offloaded[name]
         assert any(held is copy for held in after.held)
         for observed, reference in zip(_leaves(copy), _leaves(original), strict=True):
             np.testing.assert_array_equal(observed, reference)
+
+
+def test_a_period_goes_to_the_host_in_regime_id_order(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`working_life` (id 0) is copied before `dead` (id 1), against name order."""
+    regimes = get_model(n_periods=2)._regimes
+    records = frozendict({"dead": _record(start=0), "working_life": _record(start=2)})
+    copied: list[str] = []
+
+    def record_offload(
+        *,
+        tree: PeriodRegimeSimulationData,
+        host_device: jax.Device,  # noqa: ARG001 - the signature of offload_chunk
+        memory: SimulationMemory | None,
+    ) -> tuple[PeriodRegimeSimulationData, SimulationMemory | None]:
+        copied.extend(name for name, record in records.items() if record is tree)
+        return tree, memory
+
+    monkeypatch.setattr(simulate, "offload_chunk", record_offload)
+    _offload_period(
+        period=records,
+        regimes=regimes,
+        host_device=jax.devices("cpu")[0],
+        memory=None,
+    )
+
+    assert copied == ["working_life", "dead"]

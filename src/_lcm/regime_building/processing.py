@@ -7681,15 +7681,15 @@ def _source_draw_functions(
     Returns the functions to add to the processed functions, and the keys of the
     axis and support functions, which belong to the target's transition bundle.
     """
-    added: dict[str, EconFunction] = {}
-    keys: list[str] = []
+    added: tuple[tuple[str, EconFunction], ...] = ()
+    keys: tuple[str, ...] = ()
     for (target, state), grid in source_draw_grids.items():
         axis_name = f"{target}__next_{state}"
         support_name = f"{target}__support_next_{state}"
         if isinstance(grid, _ContinuousStochasticProcess):
-            added[axis_name] = _joint_support_indices(grid.n_points)
-            added[support_name] = _get_source_process_nodes(name=state, grid=grid)
-            added[f"weight_{axis_name}"] = (
+            axis = _joint_support_indices(grid.n_points)
+            support = _get_source_process_nodes(name=state, grid=grid)
+            weights = (
                 _get_entry_weights_for_process(
                     name=state, grid=post_decision_shocks[state]
                 )
@@ -7700,11 +7700,11 @@ def _source_draw_functions(
             )
         else:
             codes = cast("DiscreteGrid", grid).to_jax()
-            added[axis_name] = _joint_support_indices(codes.shape[0])
-            added[support_name] = _literal_joint_support(
+            axis = _joint_support_indices(codes.shape[0])
+            support = _literal_joint_support(
                 support=codes, node_annotation="DiscreteState"
             )
-            added[f"weight_{axis_name}"] = _rename_params_to_qnames(
+            weights = _rename_params_to_qnames(
                 func=markov_draw_laws[state],
                 regime_params_template=regime_params_template,
                 param_key=axis_name,
@@ -7712,8 +7712,14 @@ def _source_draw_functions(
                     func_name=axis_name, regime_params_template=regime_params_template
                 ),
             )
-        keys += [axis_name, support_name]
-    return frozendict(added), tuple(keys)
+        added = (
+            *added,
+            (axis_name, axis),
+            (support_name, support),
+            (f"weight_{axis_name}", weights),
+        )
+        keys = (*keys, axis_name, support_name)
+    return frozendict(added), keys
 
 
 def _reads_by_target_law(
