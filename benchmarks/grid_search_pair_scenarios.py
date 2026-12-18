@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from benchmarks.asv import _gpu_mem
-from lcm.typing import ContinuousAction, ContinuousState, DiscreteState
 
 if TYPE_CHECKING:
     from _lcm.typing import DataclassInstance
@@ -211,7 +210,12 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         categorical,
         fixed_transition,
     )
-    from lcm.typing import ScalarInt
+    from lcm.typing import (
+        ContinuousAction,
+        ContinuousState,
+        DiscreteState,
+        ScalarInt,
+    )
 
     @categorical(ordered=False)
     class RegimeId:

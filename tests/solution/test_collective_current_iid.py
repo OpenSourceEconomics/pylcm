@@ -729,7 +729,7 @@ def _female_offer(
     *,
     action: DiscreteAction,
     wealth: ContinuousState,
-    married_last_period: IntND,
+    married_last_period: DiscreteState,
     offer_f_code: IntND,
 ) -> FloatND:
     return 20.0 - 14.0 * action + offer_f_code + 0 * wealth + 0 * married_last_period
@@ -739,7 +739,7 @@ def _male_offer(
     *,
     action: DiscreteAction,
     wealth: ContinuousState,
-    married_last_period: IntND,
+    married_last_period: DiscreteState,
     offer_m_code: IntND,
 ) -> FloatND:
     return 4.0 + 2.0 * action + offer_m_code + 0 * wealth + 0 * married_last_period

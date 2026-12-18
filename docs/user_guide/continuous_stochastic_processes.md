@@ -328,6 +328,12 @@ its own transition:
 
 ```python
 from lcm import LinSpacedGrid, NormalIIDProcess, Regime
+from lcm.typing import ContinuousState, FloatND
+
+
+def earnings(*, wage: FloatND, income_shock: ContinuousState) -> FloatND:
+    return wage * jnp.exp(income_shock)
+
 
 working = Regime(
     states={
@@ -347,7 +353,7 @@ working = Regime(
     actions={...},
     functions={
         "utility": utility,
-        "earnings": lambda wage, income_shock: wage * jnp.exp(income_shock),
+        "earnings": earnings,
     },
 )
 ```
@@ -410,14 +416,16 @@ wealth, is the typical case. Declare it as an IID process state, or as a `ShockG
 ```python
 from lcm import Regime
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import ContinuousState
+from lcm.typing import ContinuousAction, ContinuousState
 
 
 def medical_bill(next_xi):
     return 0.4 * jnp.exp(0.5 * next_xi)
 
 
-def next_wealth(*, wealth: ContinuousState, consumption, medical_bill):
+def next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, medical_bill
+):
     return wealth - consumption - medical_bill
 
 

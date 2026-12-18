@@ -705,11 +705,11 @@ def _shared_source_flow(shared_signal: FloatND) -> FloatND:
     return 0.5 + 0.0 * shared_signal
 
 
-def _mapped_location(location: FloatND) -> FloatND:
+def _mapped_location(location: ContinuousState) -> FloatND:
     return location + 10
 
 
-def _location_mean(location: FloatND) -> FloatND:
+def _location_mean(location: ContinuousState) -> FloatND:
     return location
 
 

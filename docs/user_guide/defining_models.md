@@ -290,7 +290,7 @@ def next_wealth(
     return (wealth - consumption) * (1 + interest_rate)
 
 
-def next_regime(*, labor_supply, age):
+def next_regime(*, labor_supply: DiscreteAction, age):
     return jnp.where(
         (age < 74) & (labor_supply == LaborSupply.work),
         RegimeId.working,

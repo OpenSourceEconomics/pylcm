@@ -25,7 +25,7 @@ from _lcm.solution.feasibility import BoundedResult, summarize_bound_inputs
 from _lcm.typing import ArgumentTree, ConstraintFunction, EconFunction, PytreeValue
 from lcm import ExecutionConfig
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
+from lcm.typing import BoolND, ContinuousState, FloatND, RegimeName, ScalarInt
 from tests.constraints.test_dynamic_lower_bound import TemporalRegimeId, _temporal_model
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS
 from tests.solution.test_dynamic_bound_authority import _bound
@@ -142,7 +142,7 @@ def test_public_agent_sharding_keeps_callable_floor_integrity(
     """Padded public cohorts retain global validity at their later decision."""
     devices = _devices(count=2, reverse=reverse)
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(

@@ -18,7 +18,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from lcm.typing import ContinuousState
+from lcm.typing import ContinuousAction, ContinuousState
 from tests.test_models import n_nbegm_toy as toy
 
 _PARAMS = {"discount_factor": 0.95}
@@ -30,10 +30,10 @@ DEPRECIATION = 0.7
 APPRECIATION = 1.2
 
 
-def _scaled_law(alpha: float) -> Callable[[ContinuousState], ContinuousState]:
+def _scaled_law(alpha: float) -> Callable[[ContinuousAction], ContinuousState]:
     """The durable law `Z' = alpha * s'`, in the vocabulary every variant reads."""
 
-    def durable_transition(new_illiquid: ContinuousState) -> ContinuousState:
+    def durable_transition(new_illiquid: ContinuousAction) -> ContinuousState:
         return alpha * new_illiquid
 
     return durable_transition

@@ -32,7 +32,7 @@ from _lcm.solution.artifacts import OwnedSolutionView
 from _lcm.typing import PytreeValue, frozen_host_array
 from lcm import AgeGrid, CollectiveUtility, ExecutionConfig, Model
 from lcm.solver_api import SIMULATION_POLICY, ResultRetention
-from lcm.typing import DiscreteAction, FloatND
+from lcm.typing import ContinuousState, DiscreteAction, FloatND
 from tests.conftest import DECIMAL_PRECISION, ApplyValueTransferKwargs
 
 try:
@@ -510,12 +510,12 @@ def test_a_copy_that_reuses_an_original_shard_is_never_explicitly_deleted() -> N
     np.testing.assert_array_equal(stored, np.arange(8))
 
 
-def _query_copy_terminal_wage(*, wage: FloatND) -> FloatND:
+def _query_copy_terminal_wage(*, wage: ContinuousState) -> FloatND:
     return wage
 
 
 def _query_copy_collective_terminal_wage(
-    *, wage: FloatND, work: DiscreteAction
+    *, wage: ContinuousState, work: DiscreteAction
 ) -> FloatND:
     return wage + 0.0 * work
 

@@ -36,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -365,6 +366,136 @@ def declared_edits(paths: list[Path]) -> tuple[list[Edit], list[str]]:
     return edits, conflicts
 
 
+def _embedded(tree: ast.Module) -> list[ast.Module]:
+    """Return the modules written inside string literals (subprocess scripts).
+
+    An f-string counts with each placeholder read as `0`.
+    """
+    texts = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    ] + [
+        "".join(
+            part.value if isinstance(part, ast.Constant) else "0"
+            for part in node.values
+        )
+        for node in ast.walk(tree)
+        if isinstance(node, ast.JoinedStr)
+    ]
+    modules = []
+    for text in texts:
+        if "def " not in text:
+            continue
+        try:
+            module = ast.parse(textwrap.dedent(text))
+        except SyntaxError:
+            continue
+        modules += [module, *_embedded(module)]
+    return modules
+
+
+def _built_kind(
+    *, node: ast.expr, grids: dict[str, str], builders: dict[str, str]
+) -> str | None:
+    if isinstance(node, ast.Call) and _callee(node) in builders:
+        return builders[_callee(node)]
+    return _kind(node=node, grids=grids)
+
+
+def report(paths: list[Path]) -> list[str]:
+    """List arguments whose names a file declares as states or actions, unaliased.
+
+    Each file is read with its notebook cells, Markdown fences and the scripts
+    written in its string literals. An argument named like a state or action
+    that some `Regime(...)` or `Model(...)` of the file declares is reported
+    when its annotation is not a role alias ("missing"), or is a role alias
+    that no declaration of the file gives the name ("wrong").
+    """
+    findings: list[str] = []
+    for path in paths:
+        trees = [tree for chunk in _chunks(path) if (tree := _parse(chunk))]
+        trees += [module for tree in trees for module in _embedded(tree)]
+        # A local function annotated to return a grid builds one of its kind.
+        builders = {
+            node.name: kind
+            for tree in trees
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.returns is not None
+            and (kind := _kind(node=ast.Call(func=node.returns), grids={}))
+        }
+
+        grids: dict[str, str] = {}
+        # Dicts bound to a name, for `states=<name>`.
+        bound: dict[str, list[ast.Dict]] = defaultdict(list)
+        for tree in trees:
+            for node in ast.walk(tree):
+                if not (
+                    isinstance(node, ast.Assign)
+                    and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name)
+                ):
+                    continue
+                if kind := _built_kind(node=node.value, grids=grids, builders=builders):
+                    grids[node.targets[0].id] = kind
+                bound[node.targets[0].id] += [
+                    d for d in ast.walk(node.value) if isinstance(d, ast.Dict)
+                ]
+        allowed: dict[str, set[Alias]] = defaultdict(set)
+        for tree in trees:
+            for call in ast.walk(tree):
+                if not isinstance(call, ast.Call) or not (
+                    _callee(call).endswith("Regime") or _callee(call) == "Model"
+                ):
+                    continue
+                for keyword, role in (("states", "State"), ("actions", "Action")):
+                    value = next(
+                        (k.value for k in call.keywords if k.arg == keyword), None
+                    )
+                    dicts = (
+                        bound.get(value.id, [])
+                        if isinstance(value, ast.Name)
+                        else [value]
+                        if isinstance(value, ast.Dict)
+                        else []
+                    )
+                    items = [
+                        (key.value, item)
+                        for d in dicts
+                        for key, item in zip(d.keys, d.values, strict=True)
+                        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                    ]
+                    for name, value in items:
+                        kind = _built_kind(node=value, grids=grids, builders=builders)
+                        kinds = [kind] if kind else ["continuous", "discrete"]
+                        allowed[name] |= {f"{k.capitalize()}{role}" for k in kinds}
+        for tree in trees:
+            for node in ast.walk(tree):
+                if not isinstance(
+                    node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
+                ):
+                    continue
+                for argument in _arguments(node):
+                    if argument.arg not in allowed:
+                        continue
+                    spelled = (
+                        ""
+                        if argument.annotation is None
+                        else ast.unparse(argument.annotation).rpartition(".")[2]
+                    )
+                    if spelled in allowed[argument.arg]:
+                        continue
+                    verdict = "wrong" if spelled in ROLE_ALIASES else "missing"
+                    function = getattr(node, "name", "<lambda>")
+                    findings.append(
+                        f"{path}: {verdict} {function}({argument.arg}: "
+                        f"{spelled or '<none>'}) expected one of "
+                        f"{sorted(allowed[argument.arg])}"
+                    )
+    return findings
+
+
 def _roles(*, call: ast.Call, grids: dict[str, str]) -> dict[str, Alias]:
     roles = {}
     for keyword, role in (("states", "State"), ("actions", "Action")):
@@ -591,7 +722,9 @@ def harmonize(*, text: str) -> tuple[str, int]:
     return text, len(replacements)
 
 
-def _arguments(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.arg]:
+def _arguments(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda,
+) -> list[ast.arg]:
     return [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
 
 
@@ -671,6 +804,11 @@ def main() -> None:
         help="directory for what the built models report; required with --tests",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="only list unaliased or wrongly aliased arguments; rewrite nothing",
+    )
     args = parser.parse_args()
     root = args.root.resolve()
     files = sorted(
@@ -687,6 +825,10 @@ def main() -> None:
             and ".pixi" not in file.parts
         }
     )
+    if args.report:
+        findings = report(files)
+        print("\n".join(findings))
+        sys.exit(1 if findings else 0)
     built = (
         built_edits(
             root=root,
