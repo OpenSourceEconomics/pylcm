@@ -53,7 +53,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   needs the full continuation value. The solve now includes the cost of gathering it
   even when both regimes use the same devices. This applies to stored values and
   point queries. A tight device memory budget can now prevent the solve.
-- Grid search now finds a fixed state by name on the grid for the next period. For
+- Grid search and NB-EGM now find a fixed state by name on the next period’s grid. For
   example, suppose education stays fixed and health first enters the model at
   retirement. If health came first on the retirement grid, the solver used the
   education code to select a health state. This could give wrong values when the

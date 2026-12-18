@@ -229,3 +229,86 @@ def test_nbegm_boundary_folds_installed_query_status_over_savings_rows(
         assert not isinstance(rows, BoundedResult)
     np.testing.assert_array_equal(rows[0], [7.0, 9.0, 11.0])
     np.testing.assert_array_equal(rows[1], [2.0, 2.0, 2.0])
+
+
+@pytest.mark.parametrize("entered_extent", [2, 3])
+def test_nbegm_co_map_slices_each_child_by_remaining_state_name(
+    entered_extent: int,
+) -> None:
+    """Map a then c, leaving b intact even when all three axes have size two."""
+    read = continuation_module._ChildRead(
+        next_state_func=_probabilities,
+        next_state_key="next_liquid",
+        euler_state_func=_probabilities,
+        euler_state_name="liquid",
+        has_taste_shocks=False,
+        resources_func=_resources,
+        resources_arg_names=frozenset({"liquid"}),
+        resources_param_names=frozenset(),
+        age_values=jnp.arange(2, dtype=jnp.int32),
+        resources_is_simple=True,
+        discrete_state_names=("b", "a", "c"),
+        stochastic_flags=(False, False, False),
+        stochastic_state_names=(),
+        stochastic_node_values=(),
+        process_grid_names=(),
+        weight_keys=(),
+        weights_func=None,
+        passive_state_names=(),
+        passive_grids=(),
+        row_arg_names=(),
+        row_values=(),
+        row_block_shape=(),
+        n_outer_candidates=0,
+    )
+    plan = replace(
+        _continuation(bounded=False).plan,
+        stateful_targets=("child", "other"),
+        child_reads=frozendict(
+            {
+                "child": read,
+                "other": replace(
+                    read, discrete_state_names=("c",), stochastic_flags=(False,)
+                ),
+            }
+        ),
+    )
+    values = jnp.arange(entered_extent * 4.0).reshape(entered_extent, 2, 2, 1)
+    child = EGMCarry(
+        endog_grid=jnp.zeros_like(values),
+        value=values,
+        marginal_utility=jnp.ones_like(values),
+        taste_shock_scale=jnp.asarray(0.0),
+    )
+    other = EGMCarry(
+        endog_grid=jnp.zeros((2, 1)),
+        value=jnp.asarray([[5.0], [6.0]]),
+        marginal_utility=jnp.ones((2, 1)),
+        taste_shock_scale=jnp.asarray(0.0),
+    )
+
+    def rows(
+        *,
+        carry: frozendict[RegimeName, EGMCarry],
+        comap_bindings: EconFunctionKwargs,
+    ) -> tuple[FloatND, ...]:
+        del comap_bindings
+        return carry["child"].value[None, :, 0], carry["other"].value
+
+    result = nbegm_consumer._solve_nbegm_over_co_map(
+        kwargs=frozendict(
+            {"a": jnp.arange(2, dtype=jnp.int32), "c": jnp.arange(2, dtype=jnp.int32)}
+        ),
+        carry=frozendict({"child": child, "other": other}),
+        continuation_plan=plan,
+        co_map_names=("a", "c"),
+        solve_inner=rows,
+    )
+    assert isinstance(result, tuple)
+    expected = [
+        [4 * b + 2 * a + c for b in range(entered_extent)]
+        for a in range(2)
+        for c in range(2)
+    ]
+    np.testing.assert_array_equal(result[0], expected)
+    np.testing.assert_array_equal(result[1], [5, 6, 5, 6])

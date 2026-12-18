@@ -343,6 +343,7 @@ lazy from _lcm.egm.validation import (
     fail_if_off_node_process_enters_utility,
 )
 lazy from _lcm.regime_building.age_normalization import periodized_tree_signature
+lazy from _lcm.regime_building.max_Q_over_a import continuation_in_axes
 lazy from lcm.exceptions import NBEGMCaseError
 lazy from lcm.transition import StochasticTransition
 
@@ -7090,9 +7091,8 @@ def _nbegm_ride_along_statics[M: DatedGenerationMaterializer | None](
     ride_names = schedule_spec.ride_along_state_names
     state_names = (liquid_name, *ride_names)
 
-    # The co-mapped ride states must be a leading prefix of the ride axes: the
-    # tile-local core's outer `vmap` peels them off the front of both the ride
-    # mesh and each carry leaf, so they have to be the carry's leading axes in order.
+    # The outer maps peel a prefix from the source ride mesh. Each child
+    # carry can place those same states on different axes.
     co_map_ride_names = tuple(name for name in ride_names if name in co_map_state_names)
     if co_map_ride_names != ride_names[: len(co_map_ride_names)]:
         msg = (
@@ -7655,27 +7655,22 @@ def _next_euler_state(
 def _carry_comap_in_axes(
     *,
     carry: frozendict[RegimeName, EGMCarry],
-    slice_targets: frozenset[RegimeName],
+    target_axes: frozendict[RegimeName, int | None],
 ) -> frozendict[RegimeName, EGMCarry]:
-    """Build the `vmap` `in_axes` pytree slicing each sliced target's leading axis.
-
-    A target in `slice_targets` carries the co-mapped state as its leading axis,
-    so its array leaves map over axis `0` and its scalar taste-shock leaf passes
-    through (`None`). Every other target — a scalar target, an unread carry, or a
-    carry target that does not carry this co-mapped state (e.g. a terminal target
-    whose value is kind-independent) — passes through whole.
-    """
+    """Map each child on its named axis and broadcast scalar or unread leaves."""
     result: dict[RegimeName, EGMCarry] = {}
     for target, target_carry in carry.items():
-        axis = 0 if target in slice_targets else None
+        axis = target_axes.get(target)
         result[target] = jax.tree_util.tree_map(
-            functools.partial(_leading_axis_or_none, axis=axis), target_carry
+            functools.partial(_carry_axis_or_none, axis=axis), target_carry
         )
     return frozendict(result)
 
 
 # keyword-only-exempt: library-callback=jax.tree_util.tree_map
-def _leading_axis_or_none(leaf: FloatND, *, axis: int | None) -> int | None:
+def _carry_axis_or_none(
+    leaf: FloatND | IntND | BoolND, *, axis: int | None
+) -> int | None:
     """`axis` for an array leaf, `None` for a scalar leaf that passes through."""
     return axis if jnp.ndim(leaf) > 0 else None
 
@@ -8706,12 +8701,27 @@ def _solve_nbegm_over_co_map(
     The leading co-map axes are merged into the flat inner-cell axis, keeping
     co-map states outermost — the meshgrid-`ij` order over every ride state.
     """
+    # Each child carries its own discrete axes before the row dimensions.
+    # Earlier maps remove only the names present on that child.
+    carry_axes = (
+        continuation_in_axes(
+            co_map_state_names=co_map_names,
+            target_states=frozendict(
+                {
+                    target: continuation_plan.child_reads[target].discrete_state_names
+                    for target in continuation_plan.stateful_targets
+                }
+            ),
+        )
+        if co_map_names
+        else ()
+    )
     return _solve_with_co_map(
         carry=carry,
         remaining=co_map_names,
         comap_bindings=frozendict({}),
         kwargs=kwargs,
-        continuation_plan=continuation_plan,
+        carry_axes=carry_axes,
         solve_inner=solve_inner,
     )
 
@@ -8722,7 +8732,7 @@ def _solve_with_co_map(
     remaining: tuple[str, ...],
     comap_bindings: frozendict[StateName, _RideCoordinate],
     kwargs: EconFunctionKwargs,
-    continuation_plan: ContinuationPlan,
+    carry_axes: tuple[frozendict[RegimeName, int | None], ...],
     solve_inner: Callable[..., _NBEGMCellOutput],
 ) -> _NBEGMCellOutput:
     """Peel one co-mapped state off `remaining` per `vmap` level, then solve."""
@@ -8730,15 +8740,7 @@ def _solve_with_co_map(
         return solve_inner(carry=carry, comap_bindings=comap_bindings)
     head, *tail = remaining
     head_grid = jnp.asarray(kwargs[head])
-    # Only slice targets whose carry actually carries this co-mapped state as
-    # a discrete axis; a target that does not (e.g. a kind-independent terminal
-    # carry) is read whole for every slice.
-    slice_targets = frozenset(
-        target
-        for target in continuation_plan.stateful_targets
-        if head in continuation_plan.child_reads[target].discrete_state_names
-    )
-    in_axes = _carry_comap_in_axes(carry=carry, slice_targets=slice_targets)
+    in_axes = _carry_comap_in_axes(carry=carry, target_axes=carry_axes[0])
     stacked = jax.vmap(
         functools.partial(
             _slice_solve,
@@ -8746,7 +8748,7 @@ def _solve_with_co_map(
             tail=tuple(tail),
             comap_bindings=comap_bindings,
             kwargs=kwargs,
-            continuation_plan=continuation_plan,
+            carry_axes=carry_axes[1:],
             solve_inner=solve_inner,
         ),
         in_axes=(0, in_axes),
@@ -8782,7 +8784,7 @@ def _slice_solve(
     tail: tuple[str, ...],
     comap_bindings: frozendict[StateName, _RideCoordinate],
     kwargs: EconFunctionKwargs,
-    continuation_plan: ContinuationPlan,
+    carry_axes: tuple[frozendict[RegimeName, int | None], ...],
     solve_inner: Callable[..., _NBEGMCellOutput],
 ) -> _NBEGMCellOutput:
     """Solve one slice of the co-mapped state `head` against its carry slice."""
@@ -8791,7 +8793,7 @@ def _slice_solve(
         remaining=tail,
         comap_bindings=frozendict({**comap_bindings, head: head_value}),
         kwargs=kwargs,
-        continuation_plan=continuation_plan,
+        carry_axes=carry_axes,
         solve_inner=solve_inner,
     )
 
