@@ -272,18 +272,20 @@ class _TerminalRegimeId:
     done: ScalarInt
 
 
-def _terminal_child_model(*, passive_first: bool) -> Model:
-    """A parent whose terminal child declares `z` before or after `liquid`."""
-    passive = IrregSpacedGrid(points=np.array([0.0, 1.0]))
+def _named_euler_parent() -> ConsumptionSavingsRegime:
+    """A parent whose Euler state `liquid` is declared before the passive `z`."""
     margin = LiquidMargin(
         state="liquid",
         action="consumption",
         resources="resources",
         post_decision_state="savings",
     )
-    parent = ConsumptionSavingsRegime(
+    return ConsumptionSavingsRegime(
         liquid=margin,
-        states={"liquid": IrregSpacedGrid(points=np.array([2.0, 3.0])), "z": passive},
+        states={
+            "liquid": IrregSpacedGrid(points=np.array([2.0, 3.0])),
+            "z": IrregSpacedGrid(points=np.array([0.0, 1.0])),
+        },
         actions={
             "consumption": IrregSpacedGrid(
                 points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
@@ -301,24 +303,84 @@ def _terminal_child_model(*, passive_first: bool) -> Model:
             envelope_arithmetic="ordinary",
         ),
     )
+
+
+def _child_states(*, passive_first: bool) -> dict[str, IrregSpacedGrid]:
+    """The child's `liquid` and passive `z`, `z` declared first or second."""
     liquid = IrregSpacedGrid(points=np.array([1.0, 2.0]))
-    child_states = (
+    passive = IrregSpacedGrid(points=np.array([0.0, 1.0]))
+    return (
         {"z": passive, "liquid": liquid}
         if passive_first
         else {"liquid": liquid, "z": passive}
     )
+
+
+def _terminal_child_model(*, passive_first: bool) -> Model:
+    """A parent whose terminal child declares `z` before or after `liquid`."""
     done = Regime(
-        states=child_states,
+        states=_child_states(passive_first=passive_first),
         functions={"utility": _terminal_utility},
         solver=GridSearch(),
     )
     return Model(
-        regimes={"parent": parent, "done": done},
+        regimes={"parent": _named_euler_parent(), "done": done},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"parent": {"done": 0}},
         regime_id_class=_TerminalRegimeId,
         initial_nodes={0: "parent"},
     )
+
+
+def _living_child_model(*, passive_first: bool) -> Model:
+    """A parent whose living child declares `z` before or after `liquid`."""
+    living = Regime(
+        states=_child_states(passive_first=passive_first),
+        functions={"utility": _zero_utility},
+        state_transitions={"liquid": _identity_liquid, "z": fixed_transition("z")},
+        solver=GridSearch(),
+    )
+    done = Regime(
+        states=_child_states(passive_first=False),
+        functions={"utility": _terminal_utility},
+        solver=GridSearch(),
+    )
+    return Model(
+        regimes={"parent": _named_euler_parent(), "living": living, "done": done},
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        edges={"parent": {"living": 0}, "living": {"done": 1}},
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "parent"},
+    )
+
+
+def _parent_values_and_consumption(
+    *, model: Model, params: UserParams
+) -> tuple[np.ndarray, np.ndarray]:
+    """The parent's first-period values and simulated consumption at liquid = 2."""
+    solution = model.solve(params=params, log_level="off")
+    values = np.asarray(solution.values[0]["parent"])
+    dtype = values.dtype
+    frame = (
+        model.simulate(
+            params=params,
+            solution=solution,
+            seed=0,
+            log_level="off",
+            initial_conditions={
+                "age": np.zeros(2, dtype=np.int32),
+                "regime_id": np.full(
+                    2, model.regime_names_to_ids["parent"], dtype=np.int32
+                ),
+                "liquid": np.full(2, 2.0, dtype=dtype),
+                "z": np.array([0.0, 1.0], dtype=dtype),
+            },
+        )
+        .to_dataframe()
+        .reset_index()
+    )
+    first = frame.loc[frame["period"] == 0].sort_values("agent_id")
+    return values, first["consumption"].to_numpy(dtype=dtype)
 
 
 def test_a_terminal_child_reads_the_parents_euler_state_by_name() -> None:
@@ -333,37 +395,50 @@ def test_a_terminal_child_reads_the_parents_euler_state_by_name() -> None:
         "parent": {"koopmans_aggregator": {"discount_factor": 1.0}},
         "done": {},
     }
-    z = np.array([0.0, 1.0])
-    values = {}
-    consumption = {}
-    for passive_first in (False, True):
-        model = _terminal_child_model(passive_first=passive_first)
-        solution = model.solve(params=params, log_level="off")
-        values[passive_first] = np.asarray(solution.values[0]["parent"])
-        dtype = values[passive_first].dtype
-        frame = (
-            model.simulate(
+    values, consumption = zip(
+        *(
+            _parent_values_and_consumption(
+                model=_terminal_child_model(passive_first=passive_first),
                 params=params,
-                solution=solution,
-                seed=0,
-                log_level="off",
-                initial_conditions={
-                    "age": np.zeros(2, dtype=np.int32),
-                    "regime_id": np.full(
-                        2, model.regime_names_to_ids["parent"], dtype=np.int32
-                    ),
-                    "liquid": np.full(2, 2.0, dtype=dtype),
-                    "z": z.astype(dtype),
-                },
             )
-            .to_dataframe()
-            .reset_index()
-        )
-        first = frame.loc[frame["period"] == 0].sort_values("agent_id")
-        consumption[passive_first] = first["consumption"].to_numpy(dtype=dtype)
+            for passive_first in (False, True)
+        ),
+        strict=True,
+    )
     expected = np.repeat([4.745649577850099, 8.0], 2).reshape(2, 2, 1)
     np.testing.assert_allclose(
-        values[False], expected, rtol=64 * np.finfo(values[False].dtype).eps, atol=0
+        values[0], expected, rtol=64 * np.finfo(values[0].dtype).eps, atol=0
     )
-    np.testing.assert_array_equal(values[True], values[False])
-    np.testing.assert_array_equal(consumption[True], consumption[False])
+    np.testing.assert_array_equal(values[1], values[0])
+    np.testing.assert_array_equal(consumption[1], consumption[0])
+
+
+def test_a_living_child_reads_the_parents_euler_state_by_name() -> None:
+    """The order of a living child's continuous states does not change the solution.
+
+    The living child is solved by grid search and carries `liquid` to a terminal
+    regime. Before, a living child that declared the passive `z` first had `z` read
+    as the Euler state, which changed the parent's value at liquid = 2 from
+    5.054089850944687 to 3.8068528194400547.
+    """
+    params: UserParams = {
+        "parent": {"koopmans_aggregator": {"discount_factor": 1.0}},
+        "living": {"koopmans_aggregator": {"discount_factor": 1.0}},
+        "done": {},
+    }
+    values, consumption = zip(
+        *(
+            _parent_values_and_consumption(
+                model=_living_child_model(passive_first=passive_first),
+                params=params,
+            )
+            for passive_first in (False, True)
+        ),
+        strict=True,
+    )
+    expected = np.repeat([5.054089850944687, 8.0], 2).reshape(2, 2, 1)
+    np.testing.assert_allclose(
+        values[0], expected, rtol=64 * np.finfo(values[0].dtype).eps, atol=0
+    )
+    np.testing.assert_array_equal(values[1], values[0])
+    np.testing.assert_array_equal(consumption[1], consumption[0])

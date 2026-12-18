@@ -69,14 +69,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   kink or another jump, read cash-on-hand or a one-sided continuation limit from
   the empty interval between them and publish a value above the feasible maximum.
   Values change only for models with such coincident breakpoints.
-- When NB-EGM reads a terminal regime solved by grid search that has several
-  continuous grid states, it takes the parent's Euler state by name. Earlier versions
-  took the child's first declared continuous state, so a child that declared another
-  continuous state before it (a passive one, say) changed the parent's values and
-  policies, and the result depended on the declaration order. Values change for such
-  models; both orders now give the same solution. A child with several continuous
-  grid states and no Euler state of its own must carry a state named like the
-  parent's Euler state; otherwise it is refused.
+- When NB-EGM reads a regime solved by grid search that has several continuous grid
+  states, living or terminal, it takes the parent's Euler state by name. Earlier
+  versions took the child's first declared continuous state, so a child that declared
+  another continuous state before it (a passive one, say) changed the derivative in
+  the parent's Euler equation, and with it the parent's values and policies; the
+  result depended on the declaration order. Values change for such models, also when
+  the budget has no breakpoints; both orders now give the same solution. A child with
+  several continuous grid states and no Euler state of its own must carry a state
+  named like the parent's Euler state; otherwise it is refused. A child with one
+  continuous grid state can give it another name.
 - Factored grid search refuses an argument that could bind to several other
   regimes' runtime parameters. Supply the parameter in the source regime or
   use an unambiguous qualified name.
