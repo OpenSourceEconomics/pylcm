@@ -134,6 +134,7 @@ from _lcm.egm.query_data import (
 )
 from _lcm.egm.upper_envelope.query import ComparisonArithmetic
 from _lcm.engine import StateActionSpace, placed_devices_for_ids
+from _lcm.execution.compiler_memory import is_device_out_of_memory
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
     CoreArguments,
@@ -3956,10 +3957,10 @@ def _fail_if_budget_nonaffine_in_liquid[M: DatedGenerationMaterializer | None]( 
             ),
             materializer=materializer,
         )
-    except BeartypeException:
+    except BeartypeException, MemoryError, ExecutionPlanningError:
         raise
     except Exception as probe_error:
-        if materializer is not None and isinstance(probe_error, ExecutionPlanningError):
+        if is_device_out_of_memory(error=probe_error):
             raise
         unprobeable(probe_error=probe_error)
         worst_second = None
@@ -3984,12 +3985,10 @@ def _fail_if_budget_nonaffine_in_liquid[M: DatedGenerationMaterializer | None]( 
                 ),
                 materializer=materializer,
             )
-        except BeartypeException:
+        except BeartypeException, MemoryError, ExecutionPlanningError:
             raise
         except Exception as probe_error:
-            if materializer is not None and isinstance(
-                probe_error, ExecutionPlanningError
-            ):
+            if is_device_out_of_memory(error=probe_error):
                 raise
             unprobeable(probe_error=probe_error)
     offending = (
@@ -4079,9 +4078,11 @@ def _fail_if_flow_not_single_power(
         flows = list(readings.flows)
         marginals = list(readings.marginals)
         elasticities = list(readings.elasticities)
-    except BeartypeException:
+    except BeartypeException, MemoryError, ExecutionPlanningError:
         raise
     except Exception as probe_error:
+        if is_device_out_of_memory(error=probe_error):
+            raise
         msg = (
             f"NBEGM could not verify that regime {regime_name!r}'s period flow "
             f"is a single power of {consumption_action_name!r}: the "
@@ -5276,7 +5277,7 @@ def _evaluate_probe_fill_rungs[T](
     the model declares correctly and hides the failure that actually blocks the
     probe.
     """
-    errors: list[Exception] = []
+    first_error: Exception | None = None
     for array_floats, array_rank, leaf_rank in _PROBE_FILL_RUNGS:
         try:
             return evaluate(
@@ -5284,15 +5285,22 @@ def _evaluate_probe_fill_rungs[T](
                 array_rank=array_rank,
                 leaf_rank=leaf_rank,
             )
-        except BeartypeException:
+        except BeartypeException, MemoryError, ExecutionPlanningError:
             raise
         except Exception as rung_error:
-            if materializer is not None and isinstance(
-                rung_error, ExecutionPlanningError
-            ):
+            if is_device_out_of_memory(error=rung_error):
                 raise
-            errors.append(rung_error)
-    raise errors[0]
+            # A traceback keeps the failed child owner and its placements alive.
+            # The next attempt has only the parent's budget inventory.
+            if materializer is not None:
+                rung_error.__traceback__ = None
+                rung_error.__context__ = None
+                rung_error.__cause__ = None
+            if first_error is None:
+                first_error = rung_error
+    if first_error is None:
+        raise RuntimeError("The NB-EGM probe has no fill shapes.")
+    raise first_error
 
 
 def _probe_annotation_sources(
@@ -5729,10 +5737,10 @@ def _max_abs_first_liquid_derivative[M: DatedGenerationMaterializer | None](
             ),
             materializer=materializer,
         )
-    except BeartypeException:
+    except BeartypeException, MemoryError, ExecutionPlanningError:
         raise
     except Exception as probe_error:
-        if materializer is not None and isinstance(probe_error, ExecutionPlanningError):
+        if is_device_out_of_memory(error=probe_error):
             raise
         msg = (
             f"NBEGM could not verify that a liquid-reading law in regime "

@@ -563,8 +563,6 @@ def test_a_failed_probe_rung_leaves_no_placement_in_the_next_owner() -> None:
     assert not any(failed is held for held in owner.pending)
     reference = weakref.ref(failed)
     del failed, placed
-    # The kept first error's traceback is a cycle through the ladder's frame.
-    gc.collect()
     assert reference() is None, "nothing holds the failed rung's placement"
 
 
@@ -618,3 +616,83 @@ def test_validated_device_input_keeps_its_admitted_buffer(*, integer: bool) -> N
     assert result is source
     assert held.pending[-1] is source
     assert held.snapshot().spans == owner.snapshot().spans
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_probe_retry_charges_only_live_placements(*, retained: bool) -> None:
+    """A failed child dies before retry, but a retained parent stays charged."""
+    owner = _owner(budget=64)
+    if retained:
+        _, owner = owner.with_written(
+            value=np.arange(4, dtype=np.int32), dtype=np.dtype(np.int32), name="held"
+        )
+    attempts: list[int] = []
+    live_at_retry: list[bool] = []
+    failed: list[weakref.ReferenceType[jax.Array]] = []
+
+    def evaluate(
+        *, array_floats: bool, array_rank: int, leaf_rank: int
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
+        del array_floats, array_rank
+        attempts.append(leaf_rank)
+        if len(attempts) == 1:
+            leaf, child = owner.with_written(
+                value=np.arange(4, dtype=np.int32),
+                dtype=np.dtype(np.int32),
+                name="first",
+            )
+            failed.append(weakref.ref(leaf))
+            assert child.pending[-1] is leaf
+            raise TypeError("incompatible probe shape")
+        live_at_retry.append(failed[0]() is not None)
+        return owner.with_written(
+            value=np.arange(7, dtype=np.int32), dtype=np.dtype(np.int32), name="next"
+        )
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        if retained:
+            with pytest.raises(ExecutionPlanningError, match="budget"):
+                _evaluate_probe_fill_rungs(evaluate=evaluate, materializer=owner)
+        else:
+            leaf, returned = _evaluate_probe_fill_rungs(
+                evaluate=evaluate, materializer=owner
+            )
+            assert returned.pending[-1] is leaf
+        assert attempts == [1, 2]
+        assert live_at_retry == [False]
+    finally:
+        if enabled:
+            gc.enable()
+
+
+@pytest.mark.parametrize(
+    "error", [MemoryError(), jax.errors.JaxRuntimeError("RESOURCE_EXHAUSTED: device")]
+)
+def test_probe_never_retries_resource_failure(error: Exception) -> None:
+    attempts: list[int] = []
+
+    def evaluate(*, array_floats: bool, array_rank: int, leaf_rank: int) -> None:
+        del array_floats, array_rank
+        attempts.append(leaf_rank)
+        raise error
+
+    with pytest.raises(type(error)):
+        _evaluate_probe_fill_rungs(evaluate=evaluate, materializer=_owner(budget=64))
+    assert attempts == [1]
+
+
+def test_probe_reports_first_shape_failure_when_all_rungs_fail() -> None:
+    attempts: list[int] = []
+
+    def evaluate(*, array_floats: bool, array_rank: int, leaf_rank: int) -> None:
+        del array_floats, array_rank
+        attempts.append(leaf_rank)
+        if len(attempts) == 1:
+            raise TypeError("expected a matrix")
+        raise ValueError("later failure")
+
+    with pytest.raises(TypeError, match="expected a matrix"):
+        _evaluate_probe_fill_rungs(evaluate=evaluate, materializer=_owner(budget=64))
+    assert len(attempts) > 1
