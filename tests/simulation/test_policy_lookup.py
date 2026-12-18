@@ -837,3 +837,76 @@ def test_lookup_policy_refuses_a_python_list_as_an_action_grid(solved: Solved) -
             states={"wealth": WEALTH},
             action_grids={"consumption": [1.0, 2.0]},  # ty: ignore[invalid-argument-type]
         )
+
+
+@pytest.mark.parametrize("shape", [(), (0,), (1, 1)], ids=["scalar", "empty", "matrix"])
+def test_lookup_policy_requires_a_nonempty_action_grid_vector(
+    *, solved: Solved, shape: tuple[int, ...]
+) -> None:
+    """A grid has one axis even when the caller fixes a single action."""
+    with pytest.raises(
+        InvalidSimulationInputError,
+        match=r"action_grids\['consumption'\].*nonempty.*one-dimensional",
+    ):
+        _lookup(
+            solved,
+            period=0,
+            states={"wealth": WEALTH},
+            action_grids={"consumption": jnp.ones(shape)},
+        )
+
+
+def test_lookup_policy_names_all_malformed_action_grids(solved: Solved) -> None:
+    """The refusal identifies both shapes, independently of mapping order."""
+    grids = (
+        ("labor_supply", jnp.empty((0,), dtype=jnp.int32)),
+        ("consumption", jnp.asarray(1.0)),
+    )
+    for ordered in (grids, grids[::-1]):
+        with pytest.raises(
+            InvalidSimulationInputError,
+            match=r"(?s)'consumption'.*\(\).*'labor_supply'.*\(0,\)",
+        ):
+            _lookup(
+                solved,
+                period=0,
+                states={"wealth": WEALTH},
+                action_grids=dict(ordered),
+            )
+
+
+def test_lookup_policy_accepts_an_interior_continuous_action_grid(
+    solved: Solved,
+) -> None:
+    """At the last decision, the largest affordable replacement node wins."""
+    got = _lookup(
+        solved,
+        period=LAST_ALIVE_PERIOD,
+        states={"wealth": WEALTH},
+        action_grids={"consumption": jnp.asarray([1.25, 2.5])},
+    )
+    assert got.actions is not None
+    np.testing.assert_array_equal(got.actions["consumption"], 2.5)
+
+
+@pytest.mark.parametrize("as_list", [True, False], ids=["list", "nan"])
+def test_lookup_policy_checks_the_second_action_grid(
+    *, solved: Solved, as_list: bool
+) -> None:
+    """A valid first grid cannot hide an invalid type or value in another grid."""
+    consumption = (
+        cast("jax.Array", [1.0, 2.0]) if as_list else jnp.asarray([1.0, jnp.nan])
+    )
+    message = (
+        re.escape("action_grids['consumption']") if as_list else r"'consumption'.*nan"
+    )
+    with pytest.raises(InvalidSimulationInputError, match=message):
+        _lookup(
+            solved,
+            period=0,
+            states={"wealth": WEALTH},
+            action_grids={
+                "labor_supply": jnp.asarray([0], dtype=jnp.int32),
+                "consumption": consumption,
+            },
+        )

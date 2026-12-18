@@ -5769,8 +5769,9 @@ class Model:
                 composite state is given by its generated code under the name
                 `state_names` lists, not by the members `initial_state_names`
                 lists.
-            action_grids: Optional replacement grids for some actions, e.g. a
-                single code of a discrete action to obtain the conditional argmax
+            action_grids: Optional nonempty one-dimensional arrays of replacement
+                nodes for some actions. Supply one discrete code in an array
+                to obtain the conditional argmax
                 and value of that branch. Values must lie on the declared grid; a
                 discrete action declared with `values` is given by those numbers.
             keep_intermediates: Which intermediates of the decision to keep over
@@ -5852,12 +5853,15 @@ class Model:
             if use_categorical_codes
             else value_grids_by_regime(self._user_regimes)[regime_name]
         )
+        if action_grids is not None:
+            action_grids = frozendict(action_grids)
+            _fail_if_invalid_action_grids(action_grids)
         states = _encode_lookup_values(
             given=frozendict(states), value_grids=value_grids, kind="state"
         )
         if action_grids is not None:
             action_grids = _encode_lookup_values(
-                given=frozendict(action_grids), value_grids=value_grids, kind="action"
+                given=action_grids, value_grids=value_grids, kind="action"
             )
         allocations = self._open_entry_allocations(
             params=params, inputs=(states, action_grids), solution=solution
@@ -7158,6 +7162,19 @@ def _joint_policy_rows(*, states: PolicyStates) -> int:
             "Joint normal policy inputs must have matching lengths."
         )
     return max(lengths, default=1)
+
+
+def _fail_if_invalid_action_grids(
+    grids: frozendict[ActionName, ValueND],
+) -> None:
+    """Require one nonempty axis per replacement grid before encoding values."""
+    if messages := tuple(
+        f"action_grids[{name!r}] must be a nonempty one-dimensional array, "
+        f"got shape {grids[name].shape}."
+        for name in in_message_order(grids)
+        if grids[name].ndim != 1 or grids[name].size == 0
+    ):
+        raise InvalidSimulationInputError(format_messages(messages))
 
 
 def _fail_if_invalid_intermediates(

@@ -501,7 +501,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `Model.lookup_policy` holds every entry of `states` and `action_grids` to its type
   before anything else runs; a Python list as an action grid is refused with
   `InvalidSimulationInputError` naming `action_grids['...']` instead of being
-  converted. A NaN or infinite value in a continuous action grid is refused as off
+  converted. Each replacement grid must be a nonempty one-dimensional array.
+  A NaN or infinite value in a continuous action grid is refused as off
   the grid, and every action grid off its grid is named in one refusal.
 - `ShockGroup.transform` and `ShockGroup.realise` check every entry of `params` and
   `inputs` before converting any; a list-valued parameter is refused with

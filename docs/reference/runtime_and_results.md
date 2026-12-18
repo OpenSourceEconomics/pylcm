@@ -822,9 +822,11 @@ period and regime. It returns a `PolicyLookup` with `actions`, a mapping from ac
 name to the chosen grid values, and `value`, the maximised value at each state, with a
 trailing member axis in member order: one entry for a regime declared with a plain
 utility function. Continuous states off the grid extrapolate as in simulate; discrete
-states and restricted `action_grids` values must lie on their grids. `Model.state_names`
-gives the order of the state axes of `solution.values[step][regime]`, which precede its
-member axis, and `Model.state_grid` gives a state's grid nodes after runtime parameters.
+states and restricted `action_grids` values must lie on their grids. Each entry in
+`action_grids` must be a nonempty one-dimensional JAX array. To fix an action, supply a
+one-element array. `Model.state_names` gives the order of the state axes of
+`solution.values[step][regime]`, which precede its member axis, and `Model.state_grid`
+gives a state's grid nodes after runtime parameters.
 
 A regime that reads a `shocks=` group on the integrated current-IID route, that is a
 group no endogenous-grid regime reads, raises `UnsupportedOperationError`: its decision
