@@ -2691,6 +2691,128 @@ def _action_streaming_errors(tree: ast.Module) -> list[str]:
     )
 
 
+# The edge update runs after the action splat. Both helpers and the final
+# argument dictionary must retain their reviewed statements.
+_GRID_SEARCH_ARGUMENT_METHODS = """
+def __call__(self, context: CoreBuildContext) -> CoreArguments:
+    context = solve_context(context)
+    state_action_space = context.state_action_space
+    next_regime_to_V_arr = context.next_regime_to_V_arr
+    flat_params = context.flat_params
+    ages = context.ages
+    raw_next_regime_to_V_arr = next_regime_to_V_arr
+    next_regime_to_V_arr = self._with_edge_substitution(
+        next_regime_to_V_arr=frozendict(
+            {name: raw_next_regime_to_V_arr[name] for name in self.target_regimes}
+        ),
+        edge_regime_to_V_arr=context.edge_regime_to_V_arr,
+    )
+    arguments: dict[ReferenceName, ArgumentTree] = {
+        **state_action_space.states,
+        **state_action_space.actions,
+        "next_regime_to_V_arr": next_regime_to_V_arr,
+        **regime_kernel_params(
+            flat_params=flat_params, regime_name=self.regime_name
+        ),
+        "period": jnp.int32(context.period),
+        "age": ages.values[context.period],
+    }
+    if self.current_iid_plan is not None:
+        arguments[CURRENT_IID_ARGUMENT] = frozendict(
+            {
+                name: flat_params.get(name, frozendict())
+                for name, _, _ in self.current_iid_plan.bindings
+            }
+        )
+        arguments[CURRENT_IID_NODES_ARGUMENT] = self.current_iid_plan.node_operands
+        arguments[CURRENT_IID_ROWS_ARGUMENT] = self.current_iid_plan.indices
+    arguments.update(
+        self._edge_reference_args(
+            next_regime_to_V_arr=raw_next_regime_to_V_arr,
+            flat_params=flat_params,
+        )
+    )
+    return frozendict(arguments)
+
+def _with_edge_substitution(
+    self,
+    *,
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None,
+) -> frozendict[RegimeName, ValueTemplate]:
+    if not self.edge_target_regimes:
+        return next_regime_to_V_arr
+    if edge_regime_to_V_arr is None:
+        msg = (
+            f"Regime '{self.regime_name}' declares gated edges into "
+            f"{self.edge_target_regimes} but the solve loop passed no edge "
+            "continuation arrays."
+        )
+        raise RuntimeError(msg)
+    return frozendict(
+        {
+            name: (
+                edge_regime_to_V_arr[name]
+                if name in self.edge_target_regimes
+                else arr
+            )
+            for name, arr in next_regime_to_V_arr.items()
+        }
+    )
+
+def _edge_reference_args(
+    self,
+    *,
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    flat_params: FlatParams,
+) -> CoreArguments:
+    if not self.edge_reference_regimes:
+        return frozendict()
+    return frozendict(
+        {
+            "edge_reference_regime_to_V_arr": frozendict(
+                {
+                    name: next_regime_to_V_arr[name]
+                    for name in self.edge_reference_regimes
+                }
+            ),
+            "edge_reference_regime_to_params": frozendict(
+                {
+                    name: regime_kernel_params(
+                        flat_params=flat_params, regime_name=name
+                    )
+                    for name in self.edge_reference_regimes
+                }
+            ),
+        }
+    )
+"""
+
+
+def _grid_search_argument_errors(tree: ast.Module) -> list[str]:
+    """Reject changes to the arguments shared by lowering and execution."""
+    errors: list[str] = []
+    label = "solve caller shared argument builder"
+    for expected in _expected_statements(_GRID_SEARCH_ARGUMENT_METHODS):
+        if not isinstance(expected, ast.FunctionDef):
+            raise ValueError(f"{label}: expected a method declaration")
+        try:
+            _, method = _method_definition(
+                tree=tree,
+                class_name="_GridSearchArgumentBuilder",
+                method_name=expected.name,
+            )
+        except ValueError as error:
+            errors.append(f"{label}: {error}")
+            continue
+        observed = copy.replace(method, body=_body_without_docstring(method))
+        if _ast_key(observed) != _ast_key(expected):
+            errors.append(
+                f"{label}: _GridSearchArgumentBuilder.{expected.name} transport changed"
+            )
+    return errors
+
+
 def _grid_search_caller_errors(tree: ast.Module) -> list[str]:
     """Pin GridSearch's sole native program declaration and shared builder."""
     errors: list[str] = []
@@ -2775,6 +2897,7 @@ def category(self) -> str:
             ),
         )
     )
+    errors.extend(_grid_search_argument_errors(tree))
     errors.extend(
         _class_surface_errors(
             tree=tree,
@@ -5483,6 +5606,25 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
 
 
 _SUPPLEMENTAL_SOURCE_MUTATIONS = {
+    "native_builder:overwritten_action_menu": (
+        GRID_SEARCH_SOURCE,
+        "        arguments.update(\n",
+        (
+            '        if "choice" in state_action_space.actions:\n'
+            '            arguments["choice"] = arguments["choice"][1:]\n'
+            "        arguments.update(\n"
+        ),
+    ),
+    "native_builder:edge_substitution_bypassed": (
+        GRID_SEARCH_SOURCE,
+        "if not self.edge_target_regimes:",
+        "if self.edge_target_regimes:",
+    ),
+    "native_builder:edge_reference_overwrites_action": (
+        GRID_SEARCH_SOURCE,
+        '            "edge_reference_regime_to_V_arr": frozendict(',
+        '            "choice": frozendict(',
+    ),
     # Native single-array admission and source inventory; these controls are
     # semantic AST rejections, separate from executable topology evidence.
     # The grouped route dispatches the type-local decision family in place of
@@ -6741,6 +6883,9 @@ _CASE_DIAGNOSTICS = {
     "current_iid:rewire_stream_reducer": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
     "current_iid:wrong_dense_guard": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
     "current_iid:wrong_stream_guard": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "native_builder:overwritten_action_menu": "solve caller shared argument builder: _GridSearchArgumentBuilder.__call__ transport changed",
+    "native_builder:edge_substitution_bypassed": "solve caller shared argument builder: _GridSearchArgumentBuilder._with_edge_substitution transport changed",
+    "native_builder:edge_reference_overwrites_action": "solve caller shared argument builder: _GridSearchArgumentBuilder._edge_reference_args transport changed",
     "type_local_decision:reducer_reads_ordinary_q_and_f": "simulate caller: live type_local_per_agent_decisions transport changed",
     "retained_prefix:multi_stub_type": "retained DC/NB dependency: "
     "nbegm_multi_interval_step_savings "
