@@ -43,8 +43,8 @@ correctness can be read from signatures; a value changes by being returned
 anew. Four more rules apply in both packages:
 
 - `IMM013`: an attribute set or deleted after construction: an assignment,
-  augmented or annotated assignment, `del`, `for` or `with` target that is an
-  attribute of any object (`self.x = ...`, `obj.x += 1`), and a call of
+  augmented or annotated assignment, `del`, loop, comprehension or `with` target
+  that is an attribute of any object (`self.x = ...`, `obj.x += 1`), and a call of
   `setattr`, `delattr`, `X.__setattr__` or `X.__delattr__` (including
   `object.__setattr__` and `super().__setattr__`);
 - `IMM014`: a `global` or `nonlocal` statement, which rebinds a name of an
@@ -249,6 +249,32 @@ _CACHES = frozenset({"cache", "cached_property", "lru_cache"})
 _ARRAY_OPAQUE = _NO_ARGUMENTS_READ | {"Callable"}
 
 
+# Only these additional imports affect boundary checks. Keep their resolution
+# in source order with the typing imports so a later import can replace either.
+_BOUNDARY_EXPORTS = frozenset(
+    {
+        ("_lcm.typing", "HostArray"),
+        ("_lcm.typing", "HostArraySource"),
+        ("contextvars", "ContextVar"),
+        ("copy", "copy"),
+        ("dataclasses", "dataclass"),
+        ("dataclasses", "field"),
+        ("dataclasses", "InitVar"),
+        ("functools", "cache"),
+        ("functools", "cached_property"),
+        ("functools", "lru_cache"),
+        ("functools", "partial"),
+        ("jax.tree_util", "register_pytree_node"),
+        ("jax.tree_util", "register_pytree_with_keys"),
+        ("numpy", "ndarray"),
+        ("numpy.typing", "NDArray"),
+        ("weakref", "WeakKeyDictionary"),
+        ("weakref", "WeakSet"),
+        ("weakref", "WeakValueDictionary"),
+    }
+)
+
+
 def writable_array_names(
     *, source: SourceText, known: frozenset[str] = _ARRAY_TYPES
 ) -> frozenset[str]:
@@ -259,7 +285,9 @@ def writable_array_names(
     """
     tree = ast.parse(source)
     return _array_names(
-        tree=tree, names=_imported_names(tree=tree, path=None), known=known
+        tree=tree,
+        names=_imported_names(tree=tree, path=None, extra_exports=_BOUNDARY_EXPORTS),
+        known=known,
     )
 
 
@@ -401,7 +429,7 @@ def _findings_for_source(
 ) -> list[_Finding]:
     comments = _comments(source=source)
     tree = ast.parse(source)
-    names = _imported_names(tree=tree, path=path)
+    names = _imported_names(tree=tree, path=path, extra_exports=_BOUNDARY_EXPORTS)
     raw = (
         *_raw_findings(tree=tree, names=names, public=public),
         *(
@@ -547,9 +575,7 @@ def _heads(
     The arguments of a head in `opaque` are not read.
     """
     if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
-        head = _head_name(
-            node=node.value if isinstance(node, ast.Subscript) else node, names=names
-        )
+        head = _head_name(node=_unspecialized(node), names=names)
         if head is not None:
             yield head
         if head in opaque:
@@ -808,11 +834,18 @@ def _class(
 def _typed_dict_classes(*, tree: ast.Module, names: _Names) -> frozenset[str]:
     """Name the classes of `tree` that are a `TypedDict`, through local bases too."""
     classes = tuple(
-        (node.name, tuple(node.bases))
+        (node.name, tuple(_unspecialized(base) for base in node.bases))
         for node in ast.walk(tree)
         if isinstance(node, ast.ClassDef)
     )
-    found: frozenset[str] = frozenset()
+    found = frozenset(
+        target.id
+        for statement in _own_statements(tree.body)
+        if isinstance(statement, ast.Assign)
+        and _call_head(node=statement.value, names=names) == "TypedDict"
+        for target in statement.targets
+        if isinstance(target, ast.Name)
+    )
     # ponytail: one pass per inheritance depth, quadratic in the class count.
     while grown := frozenset(
         name
@@ -899,13 +932,7 @@ def _assignment(*, node: ast.Assign, names: _Names, kind: _Scope) -> Iterator[_F
     if (
         kind == "module"
         and isinstance(value, ast.Call)
-        and _head_name(
-            node=value.func.value
-            if isinstance(value.func, ast.Subscript)
-            else value.func,
-            names=names,
-        )
-        == "ContextVar"
+        and _call_head(node=value, names=names) == "ContextVar"
     ):
         yield from _context_variable(call=value, target=target, names=names)
     elif _call_head(node=node.value, names=names) == "TypedDict":
@@ -1002,7 +1029,10 @@ def _module_state(*, statements: list[ast.stmt], names: _Names) -> Iterator[_Fin
             if (
                 statement.value is not None
                 and _is_mutable_value(node=statement.value, names=names)
-                and not any(_target_name(target) == "__all__" for target in targets)
+                and any(
+                    not (isinstance(target, ast.Name) and target.id == "__all__")
+                    for target in targets
+                )
             ):
                 yield _Finding(
                     line=statement.lineno,
@@ -1063,8 +1093,7 @@ def _refused(*, node: ast.expr, names: _Names, top: bool) -> Iterator[str]:
         for child, _ in _type_children(node=node, line_offset=0, names=names):
             yield from _refused(node=child, names=names, top=top)
         return
-    head_node = node.value if isinstance(node, ast.Subscript) else node
-    head = _head_name(node=head_node, names=names)
+    head = _head_name(node=_unspecialized(node), names=names)
     if head in _REFUSED and not (top and head == "Iterable"):
         yield head
     if head in _NO_ARGUMENTS_READ:
@@ -1073,10 +1102,15 @@ def _refused(*, node: ast.expr, names: _Names, top: bool) -> Iterator[str]:
         yield from _refused(node=child, names=names, top=False)
 
 
+def _unspecialized(node: ast.expr) -> ast.expr:
+    """Return the constructor or base class without its type arguments."""
+    return node.value if isinstance(node, ast.Subscript) else node
+
+
 def _builds_mutable(*, factory: ast.expr, names: _Names) -> bool:
     if isinstance(factory, ast.Lambda):
         return _is_mutable_value(node=factory.body, names=names)
-    return _head_name(node=factory, names=names) in _MUTABLE
+    return _head_name(node=_unspecialized(factory), names=names) in _MUTABLE
 
 
 def _is_mutable_value(*, node: ast.expr, names: _Names) -> bool:
@@ -1090,7 +1124,7 @@ def _is_mutable_value(*, node: ast.expr, names: _Names) -> bool:
 
 def _call_head(*, node: ast.expr | None, names: _Names) -> str | None:
     if isinstance(node, ast.Call):
-        return _head_name(node=node.func, names=names)
+        return _head_name(node=_unspecialized(node.func), names=names)
     return None
 
 
@@ -1180,15 +1214,31 @@ def _rebinding_in(
         return
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
         yield from _cached_properties(node=node, names=names)
+        # Defaults and decorators execute in the defining scope. Only the body
+        # can use the constructor or registered callback exemption.
+        for expression in (
+            *node.decorator_list,
+            *node.args.defaults,
+            *(value for value in node.args.kw_defaults if value is not None),
+        ):
+            yield from _rebinding_in(
+                node=expression,
+                names=names,
+                fresh=fresh,
+                context_variables=context_variables,
+                callbacks=frozenset(),
+                helpers=helpers,
+                shared_cache=False,
+                owner=None,
+                writes_exempt=writes_exempt,
+            )
         statements = _fresh_per_statement(
             node=node,
+            names=names,
             constructs=owner is not None
             and (node.name in _CONSTRUCTORS or (owner.name, node.name) in helpers),
         )
-        for child, fresh_here in (
-            *statements,
-            *((decorator, frozenset()) for decorator in node.decorator_list),
-        ):
+        for child, fresh_here in statements:
             yield from _rebinding_in(
                 node=child,
                 names=names,
@@ -1222,7 +1272,7 @@ def _rebinding_in(
 
 
 def _fresh_per_statement(
-    *, node: ast.FunctionDef | ast.AsyncFunctionDef, constructs: bool
+    *, node: ast.FunctionDef | ast.AsyncFunctionDef, names: _Names, constructs: bool
 ) -> Iterator[tuple[ast.stmt, frozenset[str]]]:
     """Pair each statement of a function body with the objects fresh in it.
 
@@ -1240,7 +1290,7 @@ def _fresh_per_statement(
     for statement in node.body:
         live = fresh - _bound_in(statement)
         yield statement, live
-        fresh = live | frozenset(_constructed_names(statement))
+        fresh = live | frozenset(_constructed_names(statement=statement, names=names))
 
 
 def _bound_in(statement: ast.stmt) -> frozenset[str]:
@@ -1352,24 +1402,20 @@ def _own_statements(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
                 yield from _own_statements(block)
 
 
-def _constructed_names(statement: ast.stmt) -> Iterator[str]:
+def _constructed_names(*, statement: ast.stmt, names: _Names) -> Iterator[str]:
     if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
         yield statement.name
     elif (
-        isinstance(statement, ast.Assign)
+        isinstance(statement, ast.Assign | ast.AnnAssign)
         and isinstance(statement.value, ast.Call)
-        and _called_name(statement.value) in _FRESH_CALLS
+        and _head_name(node=statement.value.func, names=names) in _FRESH_CALLS
     ):
-        yield from (
-            target.id for target in statement.targets if isinstance(target, ast.Name)
+        targets = (
+            statement.targets
+            if isinstance(statement, ast.Assign)
+            else (statement.target,)
         )
-
-
-def _called_name(call: ast.Call) -> str | None:
-    function = call.func
-    if isinstance(function, ast.Name):
-        return function.id
-    return function.attr if isinstance(function, ast.Attribute) else None
+        yield from (target.id for target in targets if isinstance(target, ast.Name))
 
 
 def _is_dunder(name: str) -> bool:
@@ -1413,7 +1459,7 @@ def _assigned(node: ast.AST) -> tuple[ast.expr, ...]:
         return (node.target,)
     if isinstance(node, ast.AnnAssign):
         return (node.target,) if node.value is not None else ()
-    if isinstance(node, ast.For | ast.AsyncFor):
+    if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
         return (node.target,)
     if isinstance(node, ast.With | ast.AsyncWith):
         return tuple(
@@ -1476,13 +1522,14 @@ def _call_rebinding(
     head = _head_name(node=function, names=names)
     if head not in _ATTRIBUTE_WRITERS:
         return
-    if (
-        isinstance(function, ast.Attribute)
-        and isinstance(function.value, ast.Call)
-        and _head_name(node=function.value.func, names=names) == "super"
+    # Bound dunder methods take the attribute first. In the unbound form
+    # (object.__setattr__) the first argument is the receiver instead.
+    if isinstance(function, ast.Attribute) and (
+        (head == "__setattr__" and len(node.args) == 2)
+        or (head == "__delattr__" and len(node.args) == 1)
     ):
         owner: ast.expr | None = function.value
-        attribute = node.args[0] if node.args else None
+        attribute = node.args[0]
     else:
         owner = node.args[0] if node.args else None
         attribute = node.args[1] if len(node.args) > 1 else None
@@ -1516,14 +1563,10 @@ def _module_context_variables(*, tree: ast.Module, names: _Names) -> frozenset[s
         for statement in _own_statements(tree.body)
         if isinstance(statement, ast.Assign | ast.AnnAssign)
         and statement.value is not None
-        and _head_name(
-            node=statement.value.func.value
+        and (
+            _call_head(node=statement.value, names=names)
             if isinstance(statement.value, ast.Call)
-            and isinstance(statement.value.func, ast.Subscript)
-            else statement.value.func
-            if isinstance(statement.value, ast.Call)
-            else statement.value,
-            names=names,
+            else _head_name(node=statement.value, names=names)
         )
         == "ContextVar"
         for target in (

@@ -1053,7 +1053,11 @@ def _cast_target(node: ast.Call) -> ast.expr | None:
 
 
 def _imported_names(
-    *, tree: ast.Module, path: Path | None, previous: _Names | None = None
+    *,
+    tree: ast.Module,
+    path: Path | None,
+    previous: _Names | None = None,
+    extra_exports: frozenset[tuple[str, str]] = frozenset(),
 ) -> _Names:
     """Collect the names that module-level imports from known modules bind.
 
@@ -1074,7 +1078,10 @@ def _imported_names(
             imported.pop(local, None)
             modules.pop(local, None)
             jaxtyping.discard(local)
-            if isinstance(node, ast.ImportFrom) and node.module in _TYPING_SOURCES:
+            if isinstance(node, ast.ImportFrom) and (
+                node.module in _TYPING_SOURCES
+                or (node.module, alias.name) in extra_exports
+            ):
                 imported[local] = alias.name
                 if node.module == "jaxtyping":
                     jaxtyping.add(local)

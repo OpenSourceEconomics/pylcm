@@ -1518,3 +1518,123 @@ def test_nested_engine_paths_cannot_claim_public_or_cache_exemptions(
     )
     findings = find_boundary_violations(repository_root=tmp_path, paths=[public, cache])
     assert _summarize(findings) == [(1, "IMM001"), (2, "IMM013")]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("items = list[int]()\n", [(1, "IMM004")], id="generic"),
+        pytest.param("__all__ = items = []\n", [(1, "IMM004")], id="also-exported"),
+        pytest.param("items = __all__ = []\n", [(1, "IMM004")], id="exported-last"),
+        pytest.param(
+            "from weakref import WeakValueDictionary as Cache\n"
+            "class C:\n    index = Cache[str, int]()\n",
+            [(3, "IMM003")],
+            id="renamed-generic",
+        ),
+        pytest.param(
+            "from dataclasses import field as slot\n"
+            "class C:\n    items = slot(default_factory=list[int])\n",
+            [(3, "IMM003")],
+            id="factory",
+        ),
+        pytest.param(
+            "from dataclasses import field\n"
+            "class C:\n    items = field(default_factory=lambda: set[int]())\n",
+            [(3, "IMM003")],
+            id="factory-body",
+        ),
+        pytest.param(
+            CAST + "x = cast(tuple[int], list[int]())\n", [(2, "IMM007")], id="cast"
+        ),
+        pytest.param(
+            METHOD + "        self.index = dict[str, int]()\n",
+            [(3, "IMM009")],
+            id="instance",
+        ),
+        pytest.param(
+            "from typing import TypedDict\n"
+            "class Base[T](TypedDict): value: T\n"
+            "class Child(Base[int]): items: list[int]\n"
+            "class Leaf(Child): tag: str\n",
+            [(2, "IMM005"), (3, "IMM005"), (4, "IMM005")],
+            id="typed-base",
+        ),
+        pytest.param(
+            "from typing import TypedDict\n"
+            "Base = TypedDict('Base', {'value': int})\n"
+            "class Child(Base): items: list[int]\n",
+            [(2, "IMM005"), (3, "IMM005")],
+            id="functional-base",
+        ),
+        pytest.param(
+            "from functools import cached_property as cached\n"
+            "from numpy import ndarray as Matrix\n"
+            "class C:\n    @cached\n    def data(self) -> Matrix: ...\n",
+            [(4, "IMM016"), (5, "IMM012")],
+            id="cached-array",
+        ),
+        pytest.param(
+            "from contextvars import ContextVar as Variable\n"
+            "value = Variable('value')\nvalue.set(1)\n",
+            [(2, "IMM010"), (3, "IMM015")],
+            id="context",
+        ),
+        pytest.param(
+            "from contextvars import ContextVar as Variable\n"
+            "value = Variable[int]('value')\nvalue.set(1)\n",
+            [(3, "IMM015")],
+            id="typed-context",
+        ),
+        pytest.param(
+            "from copy import copy as clone\n"
+            "def make(original):\n    other: C = clone(original)\n"
+            "    other.x = 1\n    other = original\n    other.x = 2\n",
+            [(6, "IMM013")],
+            id="fresh-until-rebound",
+        ),
+        pytest.param(
+            METHOD
+            + "        self.__setattr__('x', 1)\n        self.__delattr__('x')\n",
+            [],
+            id="bound-constructor",
+        ),
+        pytest.param(
+            METHOD_F + "        self.__setattr__('x', '__name__')\n"
+            "        self.__setattr__('__name__', 'x')\n"
+            "        object.__setattr__(self, 'x', '__name__')\n",
+            [(3, "IMM013"), (5, "IMM013")],
+            id="writer-argument",
+        ),
+        pytest.param(
+            "def f(x=setattr(o, 'x', 1), *, y=delattr(o, 'y')): ...\n",
+            [(1, "IMM013"), (1, "IMM013")],
+            id="defaults",
+        ),
+        pytest.param(
+            "tuple(item for obj.item in items)\n",
+            [(1, "IMM013")],
+            id="comprehension",
+        ),
+        pytest.param(
+            "from functools import cached_property as cached\n"
+            "from other import cached\n"
+            "class C:\n    @cached\n    def data(self) -> int: ...\n",
+            [],
+            id="replaced-import",
+        ),
+        pytest.param(
+            "def make(copy, original):\n"
+            "    other = copy[0](original)\n    other.x = 2\n",
+            [(3, "IMM013")],
+            id="indexed-function-is-not-copy",
+        ),
+    ],
+)
+def test_boundary_expression_roles(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str]]
+) -> None:
+    """Check constructor origin, receiver and evaluation scope at the written line."""
+    source = _write_module(tmp_path=tmp_path, parts=ENGINE)
+    source.write_text(text, encoding="utf-8")
+    assert _summarize(find_boundary_violations(paths=[source])) == expected
