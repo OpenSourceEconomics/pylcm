@@ -3202,6 +3202,43 @@ def test_executable_mapping_context_is_local_to_the_callback() -> None:
     assert digest((callback, callback, forward)) != digest((changed, changed, forward))
 
 
+def test_record_dtype_keys_are_refused_at_model_construction() -> None:
+    """Different field orders share a NumPy string code but select different rates."""
+    fields = [("gain", "<i4"), ("loss", "<i4")]
+    gain, loss = np.dtype(fields), np.dtype(fields[::-1])
+    assert gain != loss
+    assert gain.str == loss.str
+    rates = {gain: 1, loss: -1}
+    order = {loss: 0, gain: 0}
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return rates[next(iter(order))] * wealth
+
+    with pytest.raises(ModelInitializationError, match="structured NumPy dtype"):
+        _model_with_utility(utility)
+
+
+def test_record_dtype_refused_in_captured_values() -> None:
+    """Record layout can also hide inside subarrays, arrays and scalars."""
+    record = np.dtype([("rate", "<i4")])
+    array = np.zeros(2, dtype=record)
+    for value in (record, np.dtype([]), np.dtype((record, (2,))), array, array[0]):
+        with pytest.raises(TypeError, match="structured NumPy dtype"):
+            fingerprints._semantic_fingerprint(_dependency_closure(value))
+    nested = frozendict({("rate", record): 0})
+    with pytest.raises(TypeError, match="structured NumPy dtype"):
+        fingerprints._semantic_fingerprint(_dependency_closure(nested))
+
+
+def test_numeric_dtype_keys_still_bind_order() -> None:
+    """Ordinary numeric dtype keys keep their distinct string codes."""
+    a, b = np.dtype("int32"), np.dtype("float32")
+    digest = fingerprints._semantic_fingerprint
+    forward = digest(_dependency_closure({a: 0, b: 0}))
+    assert forward == digest(_dependency_closure({a: 0, b: 0}))
+    assert forward != digest(_dependency_closure({b: 0, a: 0}))
+
+
 def test_executable_mapping_kind_is_observable() -> None:
     """Callbacks can distinguish a mutable mapping even with a single entry."""
     digest = fingerprints._semantic_fingerprint

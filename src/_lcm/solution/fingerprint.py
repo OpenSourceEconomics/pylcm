@@ -591,7 +591,7 @@ def _param_shape_signature(value: ParamsLeaf) -> _ParamShapeSignature:
     if isinstance(data, tuple | list):
         return tuple(_param_shape_signature(child) for child in data)
     array = np.asarray(value)
-    return (tuple(array.shape), array.dtype.str)
+    return (tuple(array.shape), _dtype_code(array.dtype))
 
 
 def _solution_parameter_usage(
@@ -1195,6 +1195,20 @@ def _project_transition_slot_to_solve(value: _Reachable) -> _Reachable:
     return value
 
 
+def _dtype_code(dtype: np.dtype) -> str:
+    """Refuse records whose string code omits the names and layout of fields."""
+    base = dtype
+    while base.subdtype is not None:
+        base = base.subdtype[0]
+    if base.fields is not None:
+        msg = (
+            "Cannot fingerprint a structured NumPy dtype. Use field names as "
+            "keys and store each field in a separate numeric array."
+        )
+        raise TypeError(msg)
+    return dtype.str
+
+
 def _semantic_fingerprint(value: _Reachable) -> str:
     """Return a durable digest for one nested semantic value.
 
@@ -1593,7 +1607,7 @@ class _SemanticHasher:
             )
             return
         if isinstance(value, np.dtype):
-            self.frame(label="dtype", payload=value.str.encode())
+            self.frame(label="dtype", payload=_dtype_code(value).encode())
             return
         is_exact_numpy_value = type(value) is np.ndarray or _has_exact_type(
             value=value, candidates=_NUMPY_SCALAR_TYPES
@@ -1613,7 +1627,7 @@ class _SemanticHasher:
             self.frame(
                 label="array-shape", payload=json.dumps(list(array.shape)).encode()
             )
-            self.frame(label="array-dtype", payload=array.dtype.str.encode())
+            self.frame(label="array-dtype", payload=_dtype_code(array.dtype).encode())
             self.frame(label="array-bytes", payload=array.tobytes(order="C"))
             return
         if isinstance(value, np.ndarray | np.generic):

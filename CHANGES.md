@@ -121,6 +121,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Factored grid search refuses an argument that could bind to several other
   regimes' runtime parameters. Supply the parameter in the source regime or
   use an unambiguous qualified name.
+- Model construction rejects structured NumPy dtypes and record arrays captured
+  by callbacks. The saved fingerprint could miss differences in field layout.
+  Use field names as keys and a separate numeric array for each field.
 - A saved solution now distinguishes callbacks that read the same entries in
   different orders, including data stored on a callable's class. Rebuild saved
   results when the model fingerprint changes. For a durable callback, prefer
