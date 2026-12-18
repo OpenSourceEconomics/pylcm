@@ -417,7 +417,7 @@ from lcm.initial_nodes import (
 )
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.lowering import LoweredPeriodCandidate, PeriodCandidate
-from lcm.params import UserMappingLeaf, UserSequenceLeaf
+from lcm.params import UserMappingLeaf, UserSequenceLeaf, _snapshot_parameter_values
 from lcm.period_capture import CapturedPeriodReplay, PeriodCapture
 from lcm.phased import Phased
 from lcm.processes import (
@@ -1445,7 +1445,9 @@ class Model:
             shocks=ensure_containers_are_immutable(shocks),
             enable_jit=enable_jit,
             durable_identity=durable_identity,
-            fixed_params=ensure_containers_are_immutable(fixed_params),
+            fixed_params=_snapshot_parameter_values(
+                ensure_containers_are_immutable(fixed_params)
+            ),
             derived_categoricals=ensure_containers_are_immutable(derived_categoricals),
             functions=ensure_containers_are_immutable(functions),
             constraints=ensure_containers_are_immutable(constraints),

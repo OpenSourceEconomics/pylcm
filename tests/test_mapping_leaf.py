@@ -2,6 +2,8 @@ from collections.abc import Mapping
 
 import jax
 import jax.numpy as jnp
+import numpy as np
+import pandas as pd
 import pytest
 
 from _lcm.solution.nbegm import _ProbeMappingLeaf
@@ -223,3 +225,44 @@ def test_leaf_payload_cannot_be_replaced_or_deleted(
             setattr(candidate, attr, candidate.data)
         with pytest.raises(AttributeError):
             delattr(candidate, attr)
+
+
+@pytest.mark.parametrize("export", [False, True], ids=["locked-owner", "buffer"])
+def test_as_leaf_snapshots_nested_host_parameters(*, export: bool) -> None:
+    owner = np.array([3, 5], dtype=np.float32)
+    writer = owner.view()
+    owner.flags.writeable = False
+    source = np.frombuffer(memoryview(owner), dtype=owner.dtype) if export else owner
+    captured = as_leaf({"nested": UserSequenceLeaf((source, source))})
+    writer[0] = 17
+    nested = captured.data["nested"]
+    assert isinstance(nested, UserSequenceLeaf)
+    first, second = nested.data
+    assert isinstance(first, np.ndarray)
+    assert first is second
+    assert not first.flags.writeable
+    np.testing.assert_array_equal(first, [3, 5])
+
+
+def test_as_leaf_detaches_series_values_and_index() -> None:
+    amounts = np.array([1.0, 2.0])
+    labels = np.array([10, 20])
+    series = pd.Series(
+        amounts, index=pd.Index(labels, name="age", copy=False), copy=False
+    )
+    captured = as_leaf((series,))
+    amounts[0] = 9.0
+    labels[1] = 30
+    series.index.name = "changed"
+    stored = captured.data[0]
+    assert isinstance(stored, pd.Series)
+    pd.testing.assert_series_equal(
+        stored, pd.Series([1.0, 2.0], index=pd.Index([10, 20], name="age"))
+    )
+
+
+def test_as_leaf_reconstruction_preserves_opaque_and_array_children() -> None:
+    structure = jax.tree.structure(as_leaf({"nested": as_leaf((1,))}))
+    for child in (object(), np.array([3, 5])):
+        rebuilt = structure.unflatten([child])
+        assert jax.tree.leaves(rebuilt)[0] is child

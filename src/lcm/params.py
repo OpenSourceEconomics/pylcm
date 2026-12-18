@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, overload
 
 import jax
+import numpy as np
+import pandas as pd
 from beartype import beartype
 
 from _lcm.beartype_conf import PARAMS_CONF
@@ -22,6 +24,7 @@ lazy import lcm.typing as public_typing
 lazy from _lcm.entry_validation import mistyped_entries
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
+lazy from _lcm.typing import read_only_host_array
 lazy from _lcm.utils.containers import _make_immutable, in_message_order
 lazy from _lcm.utils.error_messages import format_messages
 lazy from lcm.exceptions import InvalidParamsError
@@ -64,6 +67,10 @@ class UserMappingLeaf:
     arrays, `pd.Series`, JAX arrays, nested `UserMappingLeaf` /
     `UserSequenceLeaf`).
 
+    Direct construction freezes the containers and preserves the children JAX
+    provides when rebuilding the tree. Use `as_leaf` to take an independent
+    snapshot of NumPy arrays and Series.
+
     Prevents `flatten_regime_namespace` from recursing into contents while
     allowing JAX to trace through array values. The `data` attribute is
     deep-converted to immutable containers (`frozendict`, `tuple`,
@@ -103,6 +110,10 @@ class UserSequenceLeaf:
     `Model.solve` / `Model.simulate` parameters (Python scalars, numpy
     arrays, `pd.Series`, JAX arrays, nested `UserMappingLeaf` /
     `UserSequenceLeaf`).
+
+    Direct construction freezes the containers and preserves the children JAX
+    provides when rebuilding the tree. Use `as_leaf` to take an independent
+    snapshot of NumPy arrays and Series.
 
     Prevents `flatten_regime_namespace` from recursing into contents while
     allowing JAX to trace through array values. Data is frozen to
@@ -169,7 +180,37 @@ def as_leaf(
         raise TypeError(msg)
     if errors := _leaf_errors(wrapped=wrapped, label="as_leaf(data=...)"):
         raise InvalidParamsError(format_messages(errors))
-    return wrapped
+    return _snapshot_parameter_values(wrapped)
+
+
+def _snapshot_parameter_values[Tree](tree: Tree) -> Tree:
+    """Detach caller storage once per distinct host leaf at declaration time.
+
+    JAX also calls the wrapper constructors with abstract children when it
+    reconstructs a tree. Keep storage capture at the two public boundaries.
+    """
+    leaves, structure = jax.tree.flatten(tree)
+    sources = frozendict(
+        {id(leaf): leaf for leaf in leaves if isinstance(leaf, np.ndarray | pd.Series)}
+    )
+    if not sources:
+        return tree
+    copies = frozendict(
+        {
+            key: _copy_series(source)
+            if isinstance(source, pd.Series)
+            else read_only_host_array(value=source)
+            for key, source in sources.items()
+        }
+    )
+    return structure.unflatten(tuple(copies.get(id(leaf), leaf) for leaf in leaves))
+
+
+def _copy_series(source: pd.Series) -> pd.Series:
+    """A deep Series copy can still share its index's underlying array."""
+    copied = source.copy(deep=True)
+    copied.index = source.index.copy(deep=True)
+    return copied
 
 
 def _leaf_errors(

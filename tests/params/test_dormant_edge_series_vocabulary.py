@@ -166,3 +166,35 @@ def test_invalid_declared_category_still_raises_at_both_horizons(
     series = pd.Series([0.0, 1.0], index=pd.Index(["low", "missing"], name="x"))
     with pytest.raises(ValueError, match=r"Invalid labels for level 'x'.*missing"):
         solve_with_leaf(n_periods=n_periods, binding=binding, leaf=series)
+
+
+@pytest.mark.parametrize("labelled", [False, True])
+def test_fixed_cutoffs_keep_independent_values_after_model_construction(
+    *, labelled: bool
+) -> None:
+    amounts = np.array([0.0, 1.0])
+    writer = amounts.view()
+    amounts.flags.writeable = False
+    cutoffs = (
+        pd.Series(amounts, index=pd.Index(["low", "high"], name="x"), copy=False)
+        if labelled
+        else amounts
+    )
+    instance = model(
+        n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": cutoffs}}}
+    )
+    writer[0] = 9.0
+    if isinstance(cutoffs, pd.Series):
+        cutoffs.index.name = "changed"
+    edges = instance._constructor_inputs.fixed_params["edges"]
+    assert isinstance(edges, Mapping)
+    alive = edges["alive"]
+    assert isinstance(alive, Mapping)
+    stored = alive["cutoffs"]
+    assert isinstance(stored, np.ndarray | pd.Series)
+    np.testing.assert_array_equal(np.asarray(stored), [0.0, 1.0])
+    if isinstance(stored, pd.Series):
+        assert stored.index.name == "x"
+    else:
+        assert not stored.flags.writeable
+    instance._constructor_inputs.check_retained()
