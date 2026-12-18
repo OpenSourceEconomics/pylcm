@@ -404,19 +404,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   expected continuation value and the mass in value order; it used to sum them in the
   order of the targets. Under either solver, neither the regime ids nor the names reach
   the sum.
-- Under both solvers, these sums over three or more target regimes are compensated:
-  the rounding error of every addition is carried and added back once, so the result
-  is the exact sum or one of the two floats next to it, and it is the exact sum when
-  that is representable. Probabilities that sum to exactly one give a mass of exactly
-  one. A plain sum in value order lost round-to-even midpoints on the way (five
-  probabilities that sum to one gave `1 - 4h`, `h` a quarter unit in the last place,
-  and a choice with a threshold at one turned out the other way), could overflow to
-  `-inf` with terms near the largest float, and could lose a small term between two
-  large ones of opposite sign (`-L + 0 + 1 + L` gave `0`, not `1`). Such values are
-  now right; other values with three or more targets can change in the last bits, and
-  a choice between two alternatives whose values agree to rounding can turn out the
-  other way. Sums with one or two targets, and sums with an infinite or NaN term, are
-  unchanged.
+- For three or more targets, both solvers now keep a running sum of the rounding
+  errors and add it back once. This recovers the small term in `-L + 0 + 1 + L`
+  and improves the calculation of transition probabilities. Sums with one or
+  two targets and sums containing an infinite value or NaN are unchanged.
+- **Large gains and losses can still change the best action when they cancel.**
+  The sum of the rounding errors can itself lose a small term. For example, in
+  double precision, five weighted payoffs of `-2**110`, `2**110`, `-2**55`,
+  `2**55` and `1` sum to one. The solver can compute zero and select a sure
+  payoff of 0.5 instead. A scaled lottery can also lose a small payoff when it
+  expresses all payoffs on the scale of the largest one. This can happen even
+  when each payoff and probability is exactly representable. If your model
+  combines such different scales, check the preferred action against a
+  higher-precision calculation. See [#701](https://github.com/OpenSourceEconomics/pylcm/issues/701).
 - `FactoredGridSearch` reduces the lottery of a nonlinear certainty equivalent as
   `GridSearch` does: it carries each node's probability with its own base-two scale and
   calls `aggregate_scaled`, not `aggregate`. It used to multiply the probabilities into
