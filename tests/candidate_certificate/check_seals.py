@@ -63,7 +63,7 @@ DIRECT_FLOW_PATH = "tests/candidate_certificate/direct_flow.py"
 _SEAL_MISMATCH = re.compile(r"^(?P<path>[^:]+): source seal mismatch: ")
 
 
-def _load_direct_flow(*, root: Path) -> ModuleType:
+def _load_direct_flow(*, root: Path, text: str | None = None) -> ModuleType:
     """Load the seal map and verifier from the tree under check, not this script's.
 
     The map is read fresh on every call, so a check after `--fix` sees the rewritten
@@ -80,7 +80,10 @@ def _load_direct_flow(*, root: Path) -> ModuleType:
     sys.modules[name] = module
     completed = False
     try:
-        spec.loader.exec_module(module)
+        if text is None:
+            text = path.read_text(encoding="utf-8")
+        code = compile(text, str(path), "exec", dont_inherit=True)
+        exec(code, vars(module))  # noqa: S102 - Execute the checked source without a bytecode cache.
         if Path(cast("str", module.__file__)).resolve() != path:
             raise ImportError(f"loaded verifier origin differs from {path}")
         completed = True
@@ -93,10 +96,25 @@ def _load_direct_flow(*, root: Path) -> ModuleType:
                 sys.modules[name] = cast("ModuleType", previous)
 
 
+def _read_source_seals(*, root: Path) -> tuple[str, ast.Dict]:
+    """Require one explicit store before checking or rewriting any file."""
+    original = (root / DIRECT_FLOW_PATH).read_text(encoding="utf-8")
+    store = single_assignment(
+        tree=ast.parse(original), name="_SOURCE_SEALS", path=DIRECT_FLOW_PATH
+    )
+    if not isinstance(store, ast.Dict) or not store.keys:
+        raise ValueError("_SOURCE_SEALS must be one explicit nonempty dictionary")
+    return original, store
+
+
 def check(*, repo_root: Path) -> tuple[list[str], list[str]]:
     """Return the seal mismatches and every other verifier error, as messages."""
     root = repo_root.resolve()
-    direct_flow = _load_direct_flow(root=root)
+    try:
+        original, _store = _read_source_seals(root=root)
+    except (OSError, SyntaxError, ValueError) as error:
+        return [], [str(error)]
+    direct_flow = _load_direct_flow(root=root, text=original)
     seal_errors: list[str] = []
     other_errors: list[str] = []
 
@@ -286,14 +304,9 @@ def _source_seal_key(
 
 
 def _with_current_source_seals(
-    *, original: str, direct_flow: ModuleType, root: Path
+    *, original: str, store: ast.Dict, direct_flow: ModuleType, root: Path
 ) -> str:
     """Refresh every stored code seal and add each explicitly certified source."""
-    store = single_assignment(
-        tree=ast.parse(original), name="_SOURCE_SEALS", path=DIRECT_FLOW_PATH
-    )
-    if not isinstance(store, ast.Dict):
-        raise ValueError("The source seal store must be one explicit dictionary")
     entries = [_source_seal_key(key=key, direct_flow=direct_flow) for key in store.keys]
     present = {source for source, _key in entries}
     entries.extend(
@@ -319,7 +332,12 @@ def _with_current_source_seals(
 def fix(*, repo_root: Path) -> list[str]:
     """Regenerate the inventory and rewrite the seal map; return the rewritten files."""
     root = repo_root.resolve()
-    # First, so a refused authority repin leaves every file as it was.
+    original, store = _read_source_seals(root=root)
+    direct_flow = _load_direct_flow(root=root, text=original)
+    seal_map_path = root / DIRECT_FLOW_PATH
+    updated = _with_current_source_seals(
+        original=original, store=store, direct_flow=direct_flow, root=root
+    )
     rewritten: list[str] = [CONTRACT_PATH] if fix_authority_pins(repo_root=root) else []
 
     inventory_path = root / INVENTORY_PATH
@@ -328,12 +346,6 @@ def fix(*, repo_root: Path) -> list[str]:
         inventory_path.write_text(inventory, encoding="utf-8")
         rewritten.append(INVENTORY_PATH)
 
-    direct_flow = _load_direct_flow(root=root)
-    seal_map_path = root / DIRECT_FLOW_PATH
-    original = seal_map_path.read_text(encoding="utf-8")
-    updated = _with_current_source_seals(
-        original=original, direct_flow=direct_flow, root=root
-    )
     if updated != original:
         seal_map_path.write_text(updated, encoding="utf-8")
         rewritten.append(DIRECT_FLOW_PATH)

@@ -1,6 +1,8 @@
 """Canonical loaders preserve callback identity and reseal every certified owner."""
 
 import ast
+import os
+import py_compile
 import shutil
 from pathlib import Path
 from types import ModuleType
@@ -198,3 +200,42 @@ def test_a_certificate_matrix_or_source_rebound_in_any_form_is_refused(
     errors, _offending = verify._certificate_matrix_errors(certificate)
 
     assert any(message in error for error in errors), errors
+
+
+def test_rebound_seal_store_prevents_check_and_repair(
+    *, certificate_root: Path
+) -> None:
+    """A second binding is ambiguous even if both maps hold the same digests."""
+    checker = certificate_root / _CHECKER
+    with checker.open("a", encoding="utf-8") as stream:
+        stream.write("\n_SOURCE_SEALS = _SOURCE_SEALS.copy()\n")
+    inventory = certificate_root / "tests/candidate_certificate/sources.json"
+
+    drift, errors = check_seals.check(repo_root=certificate_root)
+    assert any("_SOURCE_SEALS" in error for error in errors)
+    assert not drift
+    unchanged = inventory.read_bytes() + b"\n"
+    inventory.write_bytes(unchanged)
+    with pytest.raises(ValueError, match="_SOURCE_SEALS"):
+        check_seals.fix(repo_root=certificate_root)
+    assert inventory.read_bytes() == unchanged
+
+
+def test_check_reads_equal_size_seal_edits(*, certificate_root: Path) -> None:
+    """A timestamp cache hit cannot hide a changed seal."""
+    checker = certificate_root / _CHECKER
+    stamp = checker.stat().st_mtime_ns
+    py_compile.compile(
+        str(checker),
+        doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+    )
+    digest = sha256_code(certificate_root / _LITERAL_OWNER)
+    source = checker.read_text(encoding="utf-8")
+    assert source.count(digest) == 1
+    checker.write_text(source.replace(digest, "0" * len(digest)), encoding="utf-8")
+    os.utime(checker, ns=(stamp, stamp))
+
+    drift, errors = check_seals.check(repo_root=certificate_root)
+    assert not errors
+    assert any(_LITERAL_OWNER in message for message in drift)
