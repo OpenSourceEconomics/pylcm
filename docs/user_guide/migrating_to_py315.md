@@ -83,10 +83,15 @@ refuses a set of objects that Python compares by identity, such as `Phased` obje
 functions could otherwise get the same model identifier even when they give different
 results. Represent membership by stable names or codes instead.
 
+Use names or integer codes as keys in lookup tables that a model function reads. PyLCM
+rejects NumPy record types in these tables. Store the fields in separate numeric arrays
+and use the field names as keys.
+
 Use `lcm.params.as_leaf` to store a collection of parameters as one input. PyLCM copies
 NumPy arrays and pandas Series when you call `as_leaf` or supply `fixed_params` to a
-model. To change a fixed parameter, build a new model. Leave the stored values
-unchanged.
+model. If you use `copy=False` to share a NumPy array with a pandas category index,
+leave that array unchanged. Keep the stored values unchanged as well. To change a fixed
+parameter, build a new model.
 
 For a joint transition with a fixed set of possible outcomes, put each variable in an
 array with one entry per outcome. If you group the arrays in a record, use a named tuple
@@ -131,6 +136,10 @@ other in the same period. A regime can refer the agent back to itself.
 Compare choices, regime names and values at the same states. A different order of
 addition can change the last bits of a continuation value. If two actions are nearly
 tied, compare their values before you interpret a change in the chosen action.
+
+Check choices near a threshold if a small change in expected utility triggers a large
+bonus or penalty. When very large gains and losses nearly cancel, rounding can also
+change the best choice even if the final values appear far apart.
 
 A tight device memory budget can now give a smaller simulation batch. PyLCM counts the
 work to update retained states and sizes a missing initial state like the age column. A
