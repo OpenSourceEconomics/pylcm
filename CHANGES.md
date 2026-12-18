@@ -217,7 +217,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   included. Where one is missing or leaves an entry out, the finder raises
   `DeclarationError` naming the regime and the entries; it used to sort them by name. A
   graph captured from a `Model` carries all three orders. A policy-query owner lists its
-  states and actions in the regime's declared order, not by name.
+  states and actions in the regime's declared order, not by name. The finder numbers
+  its relations in declared orders only: cells by date and regime id, gates by the
+  regime id of their target, gate legs and composition-action destinations by the
+  regime's member order. The order in which `gated_edges`, `legs` or `destinations`
+  are written no longer changes a reason or an interface option id. Each relation of
+  stored finder declarations must state its `phase` (`solve`, `simulation` or
+  `both`); a relation without one raises `DeclarationError` naming it.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
   a read-only copy, unless no array can write to its memory: a read-only view of a

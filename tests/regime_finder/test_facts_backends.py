@@ -7,11 +7,12 @@ status point identically, and fixing a status only removes reads.
 
 import json
 import sys
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 
 import pytest
 
+from _lcm_regime_finder import find_regimes
 from _lcm_regime_finder.declarations import DeclarationError, normalize_declarations
 from _lcm_regime_finder.facts import (
     Facts,
@@ -645,3 +646,207 @@ def test_the_signature_order_holds_in_every_process(hash_seed: int) -> None:
     orders = run_with_hash_seed(script=script, hash_seed=hash_seed)
 
     assert orders == [["draws_q2", "draws_q1"], ["draws_q2", "draws_q1"]]
+
+
+_GATE_TARGETS = ("landing", "dormant", "third")
+
+
+def _gate_graph(*, order: tuple[int, ...]) -> dict[str, JSONValue]:
+    """A captured graph whose source reaches `len(order)` gated targets.
+
+    Every gate projects onto `outside`; `landing` is the target with the
+    smallest regime id. `order` lists the targets in the order `gated_edges`
+    writes them; nothing else depends on it.
+    """
+    grid: JSONValue = {
+        "kind": "object",
+        "type": "lcm.DiscreteGrid",
+        "fields": {"values": [0, 1], "codes": [0, 1]},
+    }
+
+    def regime(name: str) -> JSONValue:
+        return {
+            "kind": "dataclass",
+            "type": "lcm.Regime",
+            "fields": {
+                "states": {"history": grid, "x": grid},
+                "actions": {},
+                "functions": {
+                    "utility": _callback("pay", ["x"], "x")
+                    if name == "final"
+                    else _callback("now", [], "0")
+                },
+                "constraints": {},
+                "state_transitions": {
+                    axis: _callback("carry_" + axis, [axis], axis)
+                    for axis in ("history", "x")
+                },
+                "state_order": ["history", "x"],
+                "action_order": [],
+            },
+        }
+
+    fallback: JSONValue = {
+        "kind": "dataclass",
+        "type": "lcm.ProjectedRegimeValue",
+        "fields": {
+            "regime": "outside",
+            "projection": {
+                axis: _callback("project_" + axis, [axis], axis)
+                for axis in ("history", "x")
+            },
+        },
+    }
+    gate: JSONValue = {
+        "kind": "dataclass",
+        "type": "_lcm.gated_edge.GatedEdge",
+        "fields": {
+            "gate": _callback("accept", ["history"], "history > 0"),
+            "gate_refs": {},
+            "legs": {
+                "person": {
+                    "kind": "dataclass",
+                    "type": "lcm.MemberRoute",
+                    "fields": {"fallback": fallback},
+                }
+            },
+            "off_grid": "extrapolate",
+        },
+    }
+    targets = list(_GATE_TARGETS[: len(order)])
+    middle = [*targets, "outside"]
+    nodes = [[0, "source"], *[[1, name] for name in middle], [2, "final"]]
+    rows = [{"source": targets}, {name: ["final"] for name in middle}]
+    side = {"kind": "dataclass", "fields": {"targets_by_period": rows}}
+    split = [0.0, *{2: [0.5, 0.5], 3: [0.5, 0.25, 0.25]}[len(targets)], 0.0, 0.0]
+    laws: dict[str, JSONValue] = {
+        "source": {
+            "kind": "dataclass",
+            "fields": {
+                "transition": _callback("split", [], str(split)),
+                "gated_edges": {targets[i]: gate for i in order},
+            },
+        },
+        **{
+            name: {
+                "kind": "dataclass",
+                "fields": {
+                    "transition": _callback(
+                        "go", [], str([0.0] * (len(middle) + 1) + [1.0])
+                    )
+                },
+            }
+            for name in middle
+        },
+    }
+    names = ["source", *middle, "final"]
+    return json.loads(
+        json.dumps(
+            {
+                "schema": "constructed-pylcm-model-graph-1",
+                "n_periods": 3,
+                "ages": {"kind": "object", "fields": {"exact_values": [0, 1, 2]}},
+                "regime_names_to_ids": {name: i for i, name in enumerate(names)},
+                "user_regimes": {name: regime(name) for name in names},
+                "graph": {
+                    "kind": "dataclass",
+                    "fields": {
+                        "coordinate_kind": "age",
+                        "reachability": {
+                            "kind": "dataclass",
+                            "fields": {
+                                "nodes": nodes,
+                                "solution": side,
+                                "simulation": side,
+                            },
+                        },
+                        "initial_nodes": [[0, "source"]],
+                        "laws": laws,
+                    },
+                },
+                "semantic_contract": {
+                    "stages": {"outside": "outside"},
+                    "roles": dict.fromkeys(names, "one-person"),
+                    "allocation": {"status": "known", "kind": "per_block"},
+                    "production_metadata": {
+                        "status": "regression",
+                        "no_production_claim": True,
+                    },
+                },
+            }
+        )
+    )
+
+
+def _gate_reason(
+    *, order: tuple[int, ...], backend: FactsBackendName
+) -> tuple[str, str, str, list[str]]:
+    """Return the source identity, the reason that keeps `x` at `landing`, the
+    option id and the relation ids of the gates in their creation order."""
+    original = _gate_graph(order=order)
+    declarations = apply_scope(original, normalize_declarations(original))
+    analysis = MetadataAnalysis(declarations, facts_backend=backend)
+    result = analysis.run()
+    landing = next(
+        cell["id"] for cell in declarations["cells"] if cell["regime"] == "landing"
+    )
+    (option,) = result["interfaces"][landing]["options"]
+    (reason,) = option["witnesses"][0]["retained"]["x"]
+    assert result["projection_policies"][0]["option_by_cell"][landing] == option["id"]
+    assert not check_semantics(original, declarations, result, facts=analysis.facts)[
+        "errors"
+    ]
+    cells = {cell["id"]: cell["regime"] for cell in declarations["cells"]}
+    gates = [
+        f"{row['id']}:{cells[row['source']]}:{row['phase']}"
+        for row in declarations["relations"]
+        if row["kind"] == "gate"
+    ]
+    return declarations["source_identity"], reason, option["id"], gates
+
+
+@pytest.mark.parametrize("backend", ["metadata", "dense", "implicit"])
+@pytest.mark.parametrize("n_targets", [2, 3])
+def test_the_order_of_gated_edges_changes_no_reason_and_no_option_id(
+    backend: FactsBackendName, n_targets: int
+) -> None:
+    """Gate relations follow the regime ids of their targets: every order in
+    which `gated_edges` writes the targets gives the answer of the id order."""
+    declared = _gate_reason(order=tuple(range(n_targets)), backend=backend)
+    for order in permutations(range(n_targets)):
+        assert _gate_reason(order=order, backend=backend) == declared, order
+    assert [gate.split(":")[1] for gate in declared[3]] == [
+        *_GATE_TARGETS[:n_targets]
+    ] * 2
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_the_order_of_gated_edges_holds_in_every_process(hash_seed: int) -> None:
+    from tests.hash_seed import run_with_hash_seed
+
+    script = (
+        "from tests.regime_finder.test_facts_backends import _gate_reason\n"
+        "report([list(_gate_reason(order=o, backend='metadata')[1:3])"
+        " for o in ((0, 1, 2), (2, 1, 0))])\n"
+    )
+
+    reasons = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert isinstance(reasons, list)
+    assert reasons[0] == reasons[1]
+
+
+def test_a_stored_relation_without_a_phase_is_refused_by_name() -> None:
+    declarations = _tiny()
+    relations = declarations["relations"]
+    assert isinstance(relations, list)
+    relation = relations[0]
+    assert isinstance(relation, dict)
+    del relation["phase"]
+    message = f"Relation {relation['id']} declares no phase"
+
+    with pytest.raises(DeclarationError, match=message):
+        normalize_declarations(declarations)
+    report = find_regimes(declarations, facts_backend="metadata")
+    assert report["status"] == "UNRESOLVED"
+    assert report["error"].startswith("DeclarationError: " + message)

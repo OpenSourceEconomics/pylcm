@@ -220,10 +220,34 @@ def _schedule_law(value,phase,period,times,coordinate_kind):
     return schedule_law(selected,phase,period,times,coordinate_kind) if selected is not None else None
 
 
+def _in_member_order(mapping,members,what,path):
+    """Return a member-keyed mapping's items in the regime's declared member order.
+
+    A regime without members (an individual) declares one entry under any key;
+    the order of the mapping is never used.
+    """
+    items=list(_items(mapping))
+    if len(items)<=1:return items
+    order=list(members or ())
+    unknown=[key for key,_ in items if key not in order]
+    if unknown:raise DeclarationError(what+' names no declared member at '+path+': '+', '.join(map(str,unknown)))
+    return sorted(items,key=lambda item:order.index(item[0]))
+
+
 def _transition_gates(data,*names):
     from .current_api_contract import gate_maps
     try:return gate_maps(data,*names)
     except ValueError as exc:raise DeclarationError(str(exc)) from exc
+
+
+def _regime_ids(source):
+    """Return the declared regime ids; legacy JSON declarations can lack them."""
+    raw_ids=source.get('regime_names_to_ids') or {}
+    if not isinstance(raw_ids,dict):raise DeclarationError('Regime IDs must be a mapping')
+    # read_declarations captures a scalar array code as an array record; decode it.
+    ids={name:plain(code) for name,code in raw_ids.items()}
+    if any(type(code) is not int for code in ids.values()) or len(set(ids.values()))!=len(ids):raise DeclarationError('Regime IDs must be distinct scalar integers')
+    return ids
 
 
 def declaration_graph(source,regimes,times,starts,coordinate_kind):
@@ -235,11 +259,7 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
     if 'edges' not in source:raise DeclarationError('Pre-program spec needs original edges or an explicitly captured effective graph')
     phases={};laws={};gates={};n=len(times)
     # Legacy JSON declarations can lack IDs. Canonicalize their labels on input.
-    raw_ids=source.get('regime_names_to_ids') or {}
-    if not isinstance(raw_ids,dict):raise DeclarationError('Regime IDs must be a mapping')
-    # read_declarations captures a scalar array code as an array record; decode it.
-    ids={name:plain(code) for name,code in raw_ids.items()}
-    if any(type(code) is not int for code in ids.values()) or len(set(ids.values()))!=len(ids):raise DeclarationError('Regime IDs must be distinct scalar integers')
+    ids=_regime_ids(source)
     def priority(name):return (0,ids[name]) if name in ids else (1,name)
     for phase in ('solve','simulation'):
         edge_source=_select(source['edges'],phase,0,times[0])
@@ -299,7 +319,7 @@ def declaration_graph(source,regimes,times,starts,coordinate_kind):
                         if short(fallback)!='ProjectedRegimeValue':
                             raise DeclarationError('Physical fallback transfer contract unavailable for '+short(fallback))
                         pending.append((period+1,fields(fallback).get('regime')))
-    return [[times[p],name] for p,name in sorted(admitted)],phases,laws,gates
+    return [[times[p],name] for p,name in sorted(admitted,key=lambda pair:(pair[0],priority(pair[1])))],phases,laws,gates  # noqa: MOR006 - ordered by date and declared regime id
 
 
 def _literal(value, budget=None, depth=0):
@@ -772,6 +792,17 @@ class Normalizer:
         self.relations.append(record);return record
 
 
+def read_stored_declarations(document):
+    """Return a copy of a stored `regime-declarations/v1` document.
+
+    Every relation states its phase (`solve`, `simulation` or `both`); the
+    normalizer always writes one, and a stored relation without it is refused.
+    """
+    missing=[str(relation.get('id')) for relation in document.get('relations',[]) if relation.get('phase') not in ('solve','simulation','both')]
+    if missing:raise DeclarationError('Relation '+', '.join(missing)+' declares no phase (solve, simulation or both)')
+    return copy.deepcopy(document)
+
+
 def normalize_declarations(snapshot,production_contract=None):
     """Normalize an original captured graph or declaration spec; no model rows.
 
@@ -781,7 +812,7 @@ def normalize_declarations(snapshot,production_contract=None):
     if not isinstance(snapshot,dict):raise DeclarationError('A declaration/spec mapping is required before program installation')
     from .structural_context import validate_references
     validate_references(snapshot)
-    if snapshot.get('schema')=='regime-declarations/v1':return copy.deepcopy(snapshot)
+    if snapshot.get('schema')=='regime-declarations/v1':return read_stored_declarations(snapshot)
     from .current_api_contract import validate_original_types
     try:validate_original_types(snapshot)
     except ValueError as exc:raise DeclarationError(str(exc)) from exc
@@ -844,6 +875,11 @@ def normalize_declarations(snapshot,production_contract=None):
             pairs,phase_targets,declaration_laws,declaration_gates=declaration_graph(source,regimes,time,starts,coordinate_kind)
             graph_origin='resolved_original_declarations'
     start_set={(period_of(a),r) for a,r in starts if r in regimes}
+    # Cells, and so the relations numbered while visiting them, follow dates and
+    # regime ids; a captured node set arrives sorted by its serialization. A
+    # regime without an id keeps its place in the input, after the declared ids.
+    ids=_regime_ids(source)
+    pairs=sorted(pairs,key=lambda pair:(period_of(pair[0]),(0,ids[pair[1]]) if pair[1] in ids else (1,)))
     by_pair={};by_id={};functions_by_cell={}
     contract=production_contract or source.get('semantic_contract',{})
     for date,name in pairs:
@@ -1003,16 +1039,23 @@ def normalize_declarations(snapshot,production_contract=None):
     # from admitted decision cells; their evaluation remains a local obligation.
     query_owners={}
     query_declarations={}
-    def query_references(value,path,phase):
+    def query_references(value,path,phase,members):
         if short(value)=='Phased':
             side='solve' if phase=='solve' else 'simulate'
-            yield from query_references(fields(value).get(side),pointer(pointer(path,'fields'),side),phase)
+            yield from query_references(fields(value).get(side),pointer(pointer(path,'fields'),side),phase,members)
         elif short(value) in {'ProjectedRegimeValue','ArrivalRead','Destination','Counterparty'}:
             yield value,path
+        elif short(value)=='CompositionAction':
+            # Destinations are read in the regime's member order.
+            for key,child in fields(value).items():
+                entries=(_in_member_order(child,members,'Composition action destination',path) if key=='destinations' else [(None,child)])
+                for member,entry in entries:
+                    child_path=pointer(pointer(path,'fields'),key)
+                    yield from query_references(entry,child_path if member is None else pointer(child_path,member),phase,members)
         elif isinstance(value,dict):
-            for key,child in value.items():yield from query_references(child,pointer(path,key),phase)
+            for key,child in value.items():yield from query_references(child,pointer(path,key),phase,members)
         elif isinstance(value,list):
-            for index,child in enumerate(value):yield from query_references(child,pointer(path,index),phase)
+            for index,child in enumerate(value):yield from query_references(child,pointer(path,index),phase,members)
     def query_owner(target,period,phase):
         if target not in regimes or not 0<=period<len(time):return None
         if (period,target) in by_pair:return None
@@ -1033,7 +1076,7 @@ def normalize_declarations(snapshot,production_contract=None):
         query_owners[qid]=record
         fp=pointer(path,'fields') if raw.get('kind') in {'dataclass','object'} else path
         for key in ('composition_action',):
-            for reference,reference_path in query_references(declaration.get(key) or {},pointer(fp,key),phase):
+            for reference,reference_path in query_references(declaration.get(key) or {},pointer(fp,key),phase,declaration.get('members')):
                 name=fields(reference).get('regime')
                 if (period,name) in by_pair:
                     destination={'cell':by_pair[(period,name)]}
@@ -1178,6 +1221,14 @@ def normalize_declarations(snapshot,production_contract=None):
                         raise DeclarationError('Target ownership must be a list')
                     if ownership not in owners:owners.append(ownership)
                 return
+            if short(value)=='CompositionAction':
+                # Destinations are numbered in the regime's member order.
+                fp_action=pointer(path,'fields')
+                for k,v in fields(value).items():
+                    entries=(_in_member_order(v,declaration.get('members'),'Composition action destination',path) if k=='destinations' else [(None,v)])
+                    for member,entry in entries:
+                        references(entry,pointer(fp_action,k) if member is None else pointer(pointer(fp_action,k),member),kind,ownership,phase,offset,origin,incoming_source)
+                return
             if isinstance(value,dict):
                 for k,v in value.items():references(v,pointer(path,k),kind,ownership,phase,offset,origin,incoming_source)
             elif isinstance(value,list):
@@ -1190,12 +1241,14 @@ def normalize_declarations(snapshot,production_contract=None):
                                 observes=copy.deepcopy((fields(value) or {}).get('observes',[])))
         declared_source_law=fields(laws.get(name,{})) or {}
         gate_rows=[(phase,_transition_gates(declared_source_law,'gated_edges','arrivals')) for phase in ('solve','simulation')] if not declaration_gates else [(phase,declaration_gates.get((phase,period,name),{})) for phase in ('solve','simulation')]
-        for gate_phase,target,gate in ((phase,target,gate) for phase,mapping in gate_rows for target,gate in mapping.items()):
-            # A declaration may carry a gate for a route used only at later
-            # dates. Ownership is an incidence of an admitted incoming edge,
-            # not of the Cartesian product of all dates and static gate names.
-            rows=phase_targets[gate_phase]
-            if period>=len(rows) or target not in rows[period].get(name,[]):continue
+        # Gate relations follow the source's scheduled targets (regime-id order),
+        # never the order of the gate mapping. A declaration may carry a gate for
+        # a route used only at later dates. Ownership is an incidence of an
+        # admitted incoming edge, not of the Cartesian product of all dates and
+        # static gate names.
+        for gate_phase,target,gate in ((phase,target,mapping[target]) for phase,mapping in gate_rows
+                                       for target in (phase_targets[phase][period].get(name,[]) if period<len(phase_targets[phase]) else [])
+                                       if target in mapping):
             gate=_select(gate,gate_phase,period+1,time[period+1])
             gf=fields(gate) or {};gp=pointer(pointer(pointer(pointer(pointer(base,'graph'),'fields'),'laws'),name),'gated_edges')
             tid=by_pair.get((period+1,target))
@@ -1209,7 +1262,7 @@ def normalize_declarations(snapshot,production_contract=None):
                             observes=gf.get('observes',[]),original=copy.deepcopy(gate))
             references(gf.get('references',gf.get('reads',gf.get('gate_refs',{}))),pointer(gp,'references'),'value_read',
                        {'source_regime':name,'target_regime':target},phase=gate_phase,offset=1,origin=tid,incoming_source=cell['id'])
-            for leg,route in gf.get('legs',gf.get('routes',{})).items():
+            for leg,route in _in_member_order(gf.get('legs',gf.get('routes',{})),declaration.get('members'),'Gate leg',gp):
                 owner={'source_regime':name,'target_regime':target,'leg':leg}
                 references((fields(route) or {}).get('fallback'),pointer(pointer(gp,'legs'),leg),'fallback',owner,phase=gate_phase,offset=1,origin=tid,incoming_source=cell['id'])
     allocation=contract.get('allocation',source.get('allocation_contract',{'status':'unknown'}))

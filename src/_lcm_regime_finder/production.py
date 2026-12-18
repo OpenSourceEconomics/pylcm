@@ -190,13 +190,13 @@ def analyze_production(original, *, facts_backend, limits=None, recommendation=N
     phase_timings = {}
     active_phase = 'normalization'
     phase_started = started
-    from .declarations import normalize_declarations
+    from .declarations import normalize_declarations, read_stored_declarations
     try:
         if not isinstance(original, dict):
             from .model_snapshot import read_model
             original = read_model(original)
         if isinstance(original, dict) and original.get('schema') == 'regime-declarations/v1':
-            declarations = deepcopy(original)
+            declarations = read_stored_declarations(original)
         else:
             declarations = normalize_declarations(original, production_contract=production_contract)
         from .graph_scope import apply_scope
@@ -232,7 +232,7 @@ def analyze_production(original, *, facts_backend, limits=None, recommendation=N
     from .semantic_check import check_semantics
     captured_original = original if isinstance(original, dict) else declarations.get('original', original)
     phase_started = time.perf_counter()
-    semantic = check_semantics(captured_original, declarations, analysis,  # ty: ignore[invalid-argument-type]
+    semantic = check_semantics(captured_original, declarations, analysis,
                                facts=metadata.facts)
     phase_timings['source_check_seconds'] = time.perf_counter() - phase_started
     if checkpoint:

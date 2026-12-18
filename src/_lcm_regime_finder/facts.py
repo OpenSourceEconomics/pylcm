@@ -235,9 +235,11 @@ def live_states(
     A propagated reason does not depend on the order in which the fixed point met
     the relations: once the live sets are final, every relation that keeps a
     state is a candidate, and the first by `RELATION_KIND_ORDER`'s rule wins.
-    Relations are numbered in declared orders only (regime ids, phases, the
-    target's `state_order` for joint transitions), so "first relation from the
-    source" to a target cell is a declared order as well.
+    Relations are numbered in declared orders only (dates and regime ids of the
+    cells, phases, the regime ids of gate targets, the member order of gate legs
+    and composition destinations, the target's `state_order` for joint
+    transitions), so "first relation from the source" to a target cell is a
+    declared order as well.
     """
     live: dict[str, set[str]] = {}
     reasons: dict[str, dict[str, list[str]]] = {}

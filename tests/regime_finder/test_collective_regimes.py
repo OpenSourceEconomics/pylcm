@@ -751,6 +751,46 @@ def test_gates_with_legs_and_shared_fallbacks_stay_complete(label: str) -> None:
     )
 
 
+def _reversed(node: JSONValue, keys: tuple[str, ...]) -> JSONValue:
+    """Return `node` with the mappings and lists under `keys` in reverse order."""
+    if isinstance(node, list):
+        return [_reversed(child, keys) for child in node]
+    if not isinstance(node, dict):
+        return node
+    flipped = {key: _reversed(child, keys) for key, child in node.items()}
+    return {
+        key: (
+            dict(reversed(value.items()))
+            if isinstance(value, dict)
+            else value[::-1]
+            if isinstance(value, list)
+            else value
+        )
+        if key in keys
+        else value
+        for key, value in flipped.items()
+    }
+
+
+@pytest.mark.parametrize("label", ["survivor_gate", "twin"])
+@pytest.mark.parametrize(
+    "keys", [("legs", "destinations"), ("nodes", "visited_nodes")], ids=str
+)
+def test_relations_follow_declared_orders_not_the_input(
+    label: str, keys: tuple[str, ...]
+) -> None:
+    """Gate legs and composition destinations are numbered in the regime's member
+    order, cells in the order of dates and regime ids; writing the input in
+    reverse changes no relation."""
+    captured = _captured(label)
+    declared, reversed_ = (
+        normalize_declarations(snapshot)["relations"]
+        for snapshot in (captured, _reversed(captured, keys))
+    )
+
+    assert declared == reversed_
+
+
 def test_roles_equal_their_lowered_gate() -> None:
     """`Transition(roles=...)` and its hand-lowered exact gate give one layout curve."""
     curves = [
