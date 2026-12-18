@@ -12,10 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
-from dags import concatenate_functions, get_annotations, with_signature
-from dags.annotations import ensure_annotations_are_strings
+from dags import concatenate_functions, with_signature
 from dags.tree import qname_from_tree_path
 
+from _lcm.argument_annotations import replacement_annotation
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.params.regime_template import create_regime_params_template
 from _lcm.processes import _ContinuousStochasticProcess
@@ -24,10 +24,8 @@ from _lcm.regime_law import RegimeLaw
 from _lcm.solution.dcegm import _BoundDCEGM
 from _lcm.solution.negm import _BoundNEGM
 from _lcm.typing import ActionName, FunctionName, RegimeName, StateName
-from _lcm.utils.containers import in_message_order
 from _lcm.utils.functools import array_result, get_union_of_args
 from _lcm.variables import from_regime, get_grids
-from lcm.exceptions import ModelInitializationError
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
 from lcm.solvers import DCEGM, NEGM
@@ -297,22 +295,16 @@ def _keeper_no_adjustment_function(
 
     `keep` is the regime's no-adjustment candidate (e.g. the depreciated stock
     `durable (1 - delta)`); with none declared it is the identity. The injected
-    function declares the durable state as its single argument and copies its
-    annotation off the first regime function that declares it, so the DAG's
-    annotation-consistency check (which requires every consumer of a leaf to
-    agree) stays satisfied.
+    function reads the durable, a continuous state, and returns the annotation
+    the readers of the outer post-decision agree on.
     """
-    # The keeper replaces the outer post-decision's producer, so it returns the
-    # annotation that value's readers give it.
+    # The keeper replaces the outer post-decision's producer; the durable is a
+    # continuous state.
+    outer_annotation = replacement_annotation(
+        name=outer_post_decision, functions=functions
+    )
     keep_outer_post_decision = with_signature(
-        args={
-            durable_state: _annotation_of_arg(
-                functions=functions, arg_name=durable_state
-            )
-        },
-        return_annotation=_annotation_of_arg(
-            functions=functions, arg_name=outer_post_decision
-        ),
+        args={durable_state: "ContinuousState"}, return_annotation=outer_annotation
     )(
         _KeeperNoAdjustment(
             durable_state=durable_state, no_adjustment_func=no_adjustment_func
@@ -336,35 +328,3 @@ class _KeeperNoAdjustment:
         if self.no_adjustment_func is None:
             return kwargs[self.durable_state]
         return array_result(self.no_adjustment_func(kwargs[self.durable_state]))
-
-
-def _annotation_of_arg(
-    *, functions: frozendict[str, UserFunction], arg_name: StateName
-) -> str:
-    """Return the annotation the regime's functions use for one argument.
-
-    Falls back to `"FloatND"` when no function annotates it.
-
-    Raises:
-        ModelInitializationError: If the functions annotate the argument
-            differently; the error names each function and its annotation.
-    """
-    annotations: dict[str, str] = {}
-    for function_name in in_message_order(functions):
-        annotation = ensure_annotations_are_strings(
-            get_annotations(functions[function_name])
-        ).get(arg_name, "no_annotation_found")
-        if annotation != "no_annotation_found":
-            annotations[function_name] = annotation
-    distinct = sorted(set(annotations.values()))
-    if len(distinct) > 1:
-        listed = ", ".join(
-            f"'{function_name}': {annotation}"
-            for function_name, annotation in annotations.items()
-        )
-        msg = (
-            f"The argument '{arg_name}' is annotated differently by the regime's "
-            f"functions ({listed}). An argument has one annotation across them."
-        )
-        raise ModelInitializationError(msg)
-    return distinct[0] if distinct else "FloatND"

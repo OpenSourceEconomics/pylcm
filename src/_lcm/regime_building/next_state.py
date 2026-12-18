@@ -11,6 +11,7 @@ import jax.numpy as jnp
 from dags import concatenate_functions
 from dags.tree import qname_from_tree_path
 
+from _lcm.argument_annotations import role_alias
 from _lcm.grids import Grid
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.processes.ar1 import _AR1Process
@@ -20,6 +21,7 @@ from _lcm.simulation.random_address import draw_categorical_index
 from _lcm.transition_plans import (
     LotteryLifetime,
     TargetTransitionPlans,
+    supplied_draw_is_discrete,
 )
 from _lcm.typing import (
     ArrayTree,
@@ -140,12 +142,12 @@ def get_next_state_function_for_simulation(
             next_name = f"next_{name}"
             if next_name not in plan.lotteries:
                 continue
-            grid = all_grids[target_regime_name].get(name)
-            annotation = (
-                "DiscreteState"
-                if isinstance(grid, DiscreteGrid)
-                or plan.lotteries[next_name].node_annotation == "DiscreteState"
-                else "ContinuousState"
+            annotation = role_alias(
+                state=True,
+                discrete=supplied_draw_is_discrete(
+                    target_grid=all_grids[target_regime_name].get(name),
+                    lottery=plan.lotteries[next_name],
+                ),
             )
             supplied[next_name] = _GivenNextState(
                 argument=(

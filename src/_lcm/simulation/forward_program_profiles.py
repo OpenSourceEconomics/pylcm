@@ -48,6 +48,7 @@ from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _states_for_period
 from _lcm.solution.host_values import DeclaredValues
 from _lcm.time import TimeAxis, landing_step, step_count
+from _lcm.transition_plans import supplied_draw_is_discrete
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
@@ -528,16 +529,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 ) is not None:
                     state, destination = shock
                     integer = any(
-                        (f"next_{state}" in plan.lotteries)
-                        and (
-                            plan.lotteries[f"next_{state}"].node_annotation
-                            == "DiscreteState"
-                            or (
-                                state in base_spaces[target].states
-                                and np.issubdtype(
-                                    base_spaces[target].states[state].dtype, np.integer
-                                )
-                            )
+                        f"next_{state}" in plan.lotteries
+                        and supplied_draw_is_discrete(
+                            target_grid=regimes[target].simulation.grids.get(state),
+                            lottery=plan.lotteries[f"next_{state}"],
                         )
                         for target, plan in regime.simulation.transition_plans.items()
                         if destination is None or target == destination

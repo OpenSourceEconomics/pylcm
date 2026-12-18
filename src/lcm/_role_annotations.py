@@ -10,11 +10,13 @@ Return annotations are not covered.
 
 import inspect
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
 from dags import get_annotations
 from dags.annotations import ensure_annotations_are_strings
 
+from _lcm.argument_annotations import RoleAlias, role_alias
+from _lcm.gated_edge import GatedEdge
 from _lcm.grids import Grid
 from _lcm.regime_building.transitions import _is_process_state
 from _lcm.regime_law import RegimeLaw, RegimeLaws
@@ -36,9 +38,6 @@ from lcm.typing import (
     UserFunction,
 )
 
-type RoleAlias = Literal[
-    "ContinuousState", "DiscreteState", "ContinuousAction", "DiscreteAction"
-]
 type RegimeRoles = frozendict[Phase, frozendict[StateOrActionName, RoleAlias]]
 
 PHASES: tuple[Phase, Phase] = ("solve", "simulate")
@@ -113,6 +112,20 @@ def declared_roles(
     )
 
 
+def regime_roles(
+    *, regime: UserRegime, phase: Phase
+) -> frozendict[StateOrActionName, RoleAlias]:
+    """Return the role alias of each state and action a regime declares in a phase."""
+    return frozendict(
+        {
+            **_phase_roles(entries=frozendict(regime.states), phase=phase, state=True),
+            **_phase_roles(
+                entries=frozendict(regime.actions), phase=phase, state=False
+            ),
+        }
+    )
+
+
 def role_annotation_violations(
     *,
     roles: frozendict[RegimeName, RegimeRoles],
@@ -122,6 +135,9 @@ def role_annotation_violations(
     coordinates: frozendict[RegimeName, frozendict[Phase, AgeValue]],
 ) -> tuple[RoleAnnotationViolation, ...]:
     """Return every argument of a model that reads a state or action without its alias.
+
+    A gate and the projections of its routes run on the target regime's grid,
+    so they are checked against the target's states and actions.
 
     Args:
         roles: The declared roles (see `declared_roles`).
@@ -134,8 +150,8 @@ def role_annotation_violations(
 
     Returns:
         The violations by regime in declared order, then by function name, then
-        by argument in signature order. A function that runs in both phases
-        appears once.
+        by argument in signature order; a regime's gates follow its own
+        functions. A function that runs in both phases appears once.
 
     """
     return unique_in_order(
@@ -157,17 +173,35 @@ def role_annotation_violations(
                 regime=regimes[regime_name], law=laws.get(regime_name)
             )
             for phase in PHASES
-            for readers in (
-                _readers(
-                    regime=regimes[regime_name],
-                    phase=phase,
-                    law=laws.get(regime_name),
-                    coordinate=coordinates.get(regime_name, frozendict()).get(phase),
+            for readers, read_roles in (
+                (
+                    _readers(
+                        regime=regimes[regime_name],
+                        phase=phase,
+                        law=laws.get(regime_name),
+                        coordinate=coordinates.get(regime_name, frozendict()).get(
+                            phase
+                        ),
+                    ),
+                    roles[regime_name][phase],
+                ),
+                *(
+                    (
+                        _gate_readers(
+                            edge=edge,
+                            target=target,
+                            phase=phase,
+                            coordinate=coordinates.get(target, frozendict()).get(phase),
+                        ),
+                        roles[target][phase],
+                    )
+                    for target, edge in _gated_edges(laws.get(regime_name)).items()
+                    if target in roles
                 ),
             )
             for function_name in in_message_order(readers)
             for argument in _parameters(readers[function_name])
-            if (expected := roles[regime_name][phase].get(argument)) is not None
+            if (expected := read_roles.get(argument)) is not None
             if (
                 annotation := _annotation(
                     function=readers[function_name], argument=argument
@@ -175,6 +209,40 @@ def role_annotation_violations(
             )
             != expected
         )
+    )
+
+
+def _gated_edges(law: RegimeLaw | None) -> frozendict[RegimeName, GatedEdge]:
+    return frozendict() if law is None else law.gated_edges
+
+
+def _gate_readers(
+    *,
+    edge: GatedEdge,
+    target: RegimeName,
+    phase: Phase,
+    coordinate: AgeValue | None,
+) -> frozendict[FunctionName, UserFunction]:
+    """Return the gate of an edge and the projections its routes use in the phase."""
+    return _checkable(
+        candidates=frozendict(
+            {
+                f"gates['{target}'].predicate": edge.gate,
+                **{
+                    f"gates['{target}'].routes['{leg}'].projection['{state}']": (
+                        fallback.projection[state]
+                    )
+                    for leg in in_message_order(edge.legs)
+                    for fallback in (
+                        edge.legs[leg].solve_fallback
+                        if phase == "solve"
+                        else edge.legs[leg].simulate_fallback,
+                    )
+                    for state in in_message_order(frozendict(fallback.projection))
+                },
+            }
+        ),
+        coordinate=coordinate,
     )
 
 
@@ -244,10 +312,7 @@ def _alias(
     # the engine derives from it, so the group name carries no role.
     if not isinstance(side, Grid | _AgeSpecialized):
         return None
-    discrete = isinstance(side, DiscreteGrid)
-    if state:
-        return "DiscreteState" if discrete else "ContinuousState"
-    return "DiscreteAction" if discrete else "ContinuousAction"
+    return role_alias(state=state, discrete=isinstance(side, DiscreteGrid))
 
 
 def _lacks_a_state_law(*, regime: UserRegime, law: RegimeLaw | None) -> bool:
@@ -277,12 +342,7 @@ def _readers(
     law: RegimeLaw | None,
     coordinate: AgeValue | None,
 ) -> frozendict[FunctionName, UserFunction]:
-    """Return every user function the regime evaluates in the phase.
-
-    Constraints written as conditions, grid builders and `fixed_transition`
-    identities carry no user annotation and are left out; the engine annotates
-    an identity from its state's grid.
-    """
+    """Return every user function the regime evaluates in the phase (`_checkable`)."""
     kernels = {
         f"joint_transitions['{target}']['{key}']": (
             (raw.solve if phase == "solve" else raw.simulate)
@@ -313,28 +373,124 @@ def _readers(
             }
         ),
     }
+    return _checkable(candidates=frozendict(candidates), coordinate=coordinate)
+
+
+def _checkable(
+    *,
+    candidates: frozendict[str, object],  # noqa: PAN001 - regime slots hold functions, conditions, grid builders and `None` masks
+    coordinate: AgeValue | None,
+) -> frozendict[FunctionName, UserFunction]:
+    """Return the functions the user wrote behind the candidates, built where needed.
+
+    Constraints written as conditions, grid builders and `fixed_transition`
+    identities carry no user annotation and are left out; the engine annotates
+    an identity from its state's grid. A callable the engine built stands for
+    the user functions it names (`_user_functions`); where it names several,
+    each is listed under the candidate's name and its position.
+    """
+    built = tuple(
+        (
+            name,
+            function.build(coordinate)
+            if isinstance(function, AgeSpecializedFunction)
+            else function,
+        )
+        for name in in_message_order(candidates)
+        for function in (candidates[name],)
+        if _carries_user_annotations(function)
+        and (
+            not isinstance(function, _AgeSpecialized)
+            or (isinstance(function, AgeSpecializedFunction) and coordinate is not None)
+        )
+    )
     return frozendict(
         {
-            name: cast(
-                "UserFunction",
-                function.build(coordinate)
-                if isinstance(function, AgeSpecializedFunction)
-                # A finalized regime holds the engine's adapters, each naming
-                # the function the user wrote.
-                else getattr(function, "__lcm_source__", function),
+            (name if len(sources) == 1 else f"{name}[{position}]"): source
+            for name, function in built
+            for sources in (
+                tuple(
+                    source
+                    for source in _user_functions(function)
+                    if _carries_user_annotations(source)
+                ),
             )
-            for name, function in candidates.items()
-            if callable(function)
-            and not isinstance(function, Condition)
-            and (
-                not isinstance(function, _AgeSpecialized)
-                or (
-                    isinstance(function, AgeSpecializedFunction)
-                    and coordinate is not None
-                )
-            )
-            and not getattr(function, "_is_auto_identity", False)
+            for position, source in enumerate(sources)
         }
+    )
+
+
+def _carries_user_annotations(function: object) -> bool:  # noqa: PAN001 - any slot value
+    return (
+        callable(function)
+        and not isinstance(function, Condition)
+        and not getattr(function, "_is_auto_identity", False)
+    )
+
+
+def _user_functions(function: object) -> tuple[UserFunction, ...]:  # noqa: PAN001 - any callable a regime slot holds
+    """Return the functions the user wrote that `function` stands for.
+
+    A callable object the engine defines names them: `__lcm_source__` (one),
+    `__lcm_sources__` (several, or none for a function the engine writes
+    itself), or `__wrapped__`. A function, a callable object the user defines,
+    and an engine object that holds no user function stand for themselves.
+
+    Raises:
+        ModelInitializationError: If a callable object the engine defines holds
+            a user function and names no source; that function's annotations
+            would go unchecked.
+
+    """
+    source = getattr(function, "__lcm_source__", None)
+    if source is not None:
+        return _user_functions(source)
+    sources = getattr(function, "__lcm_sources__", None)
+    if sources is not None:
+        return tuple(found for item in sources for found in _user_functions(item))
+    wrapped = getattr(function, "__wrapped__", None)
+    if wrapped is not None and _is_engine_object(function):
+        return _user_functions(wrapped)
+    if not _is_engine_object(function) or not _holds_user_function(function):
+        return (cast("UserFunction", function),)
+    msg = (
+        f"The engine's callable {type(function).__qualname__} holds a user "
+        "function but names none it stands for, so the role annotations of its "
+        "arguments cannot be checked."
+    )
+    raise ModelInitializationError(msg)
+
+
+# Packages whose callables are no user functions when an engine object holds them.
+_LIBRARY_PACKAGES = frozenset(
+    {"lcm", "_lcm", "dags", "jax", "jaxlib", "numpy", "beartype", "builtins"}
+)
+
+
+def _package(value: object) -> str:  # noqa: PAN001 - any callable
+    module = (
+        getattr(value, "__module__", None)
+        if inspect.isroutine(value)
+        else type(value).__module__
+    )
+    return (module or "").split(".")[0]
+
+
+def _is_engine_object(function: object) -> bool:  # noqa: PAN001 - any callable
+    return not inspect.isroutine(function) and _package(function) in {"lcm", "_lcm"}
+
+
+def _holds_user_function(function: object) -> bool:  # noqa: PAN001 - any callable
+    """Whether an engine object holds a callable a user wrote (or a tuple of them)."""
+    attributes = frozendict(getattr(function, "__dict__", {}))
+    return any(
+        callable(item) and _package(item) not in _LIBRARY_PACKAGES
+        for name in in_message_order(attributes)
+        for item in (
+            attributes[name]
+            if isinstance(attributes[name], tuple)
+            else (attributes[name],)
+        )
     )
 
 

@@ -277,7 +277,7 @@ def test_a_constraint_materializes_into_a_callable_that_evaluates_it() -> None:
         constraints=frozendict({"borrowing": ref("savings") >= 0.0})
     )
 
-    built = processed["borrowing"].as_function()
+    built = processed["borrowing"].as_function(pool=frozendict(), roles=frozendict())
 
     assert_array_equal(built(savings=jnp.array([-1.0, 1.0])), jnp.array([False, True]))
 
@@ -288,6 +288,6 @@ def test_a_materialized_constraint_keeps_the_name_it_was_declared_under() -> Non
         constraints=frozendict({"borrowing": ref("savings") >= 0.0})
     )
 
-    built = processed["borrowing"].as_function()
+    built = processed["borrowing"].as_function(pool=frozendict(), roles=frozendict())
 
     assert getattr(built, "__name__", None) == "borrowing"

@@ -1809,6 +1809,15 @@ class Model:
             schedules=schedules,
             declared_transitions=prepared_graph.declarations,
             code_by_name=regime_names_to_ids,
+            # The role check names the alias a state or action must carry.
+            role_names=frozendict(
+                {
+                    name: frozenset(
+                        variable for phase in by_phase.values() for variable in phase
+                    )
+                    for name, by_phase in roles.items()
+                }
+            ),
             n_stages=self._time.n_stages,
         )
         laws = frozendict(
@@ -1843,7 +1852,6 @@ class Model:
             koopmans_aggregator=koopmans_aggregator,
             ages=self._time,
             active_periods_by_regime=schedules.context_periods_by_regime,
-            visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             discrete_names=discrete_names,
         )
         # Every state left after pruning has its law, so each function of each

@@ -34,6 +34,11 @@ from dags.tree import qname_from_tree_path, tree_path_from_qname
 from jax import numpy as jnp
 lazy from dags import get_ancestors
 
+from _lcm.argument_annotations import (
+    agreed_annotation,
+    role_alias,
+    variable_roles,
+)
 from _lcm.certainty_equivalent import (
     CertaintyEquivalent,
     LinearExpectation,
@@ -1973,7 +1978,9 @@ def _prepare_dcegm_query_models(
             **phase.functions,
             **{
                 target: as_constraint_function(
-                    constraint=constraint, pool=phase.functions
+                    constraint=constraint,
+                    pool=phase.functions,
+                    roles=variable_roles(processor.regime_to_variables[name]),
                 )
                 for target, constraint in phase.constraints.items()
             },
@@ -2372,7 +2379,11 @@ def _nbegm_query_function_pools(
     declarations = {
         **phase.functions,
         **{
-            target: as_constraint_function(constraint=constraint, pool=phase.functions)
+            target: as_constraint_function(
+                constraint=constraint,
+                pool=phase.functions,
+                roles=variable_roles(processor.regime_to_variables[name]),
+            )
             for target, constraint in phase.constraints.items()
         },
     }
@@ -7001,7 +7012,9 @@ def _partition_phase_functions(
     # functions know whether a name is continuous or an integer-coded state.
     # Everything below this point sees ordinary annotated callables.
     constraint_functions = {
-        name: as_constraint_function(constraint=constraint, pool=functions)
+        name: as_constraint_function(
+            constraint=constraint, pool=functions, roles=variable_roles(variables)
+        )
         for name, constraint in constraints.items()
     }
 
@@ -7811,30 +7824,53 @@ def _joint_node_annotation(
     A joint output may read its node through ordinary helpers.  The sampled
     node's synthetic DAG function must therefore carry the annotation used by
     the entire reachable output closure, not only by the public output wrapper.
-    Otherwise a valid helper boundary is typed as ``Any`` and DAG composition
-    rejects it before the model can solve or simulate.
-    """
-    annotations: set[str] = set()
-    walked: set[str] = set()
-    frontier: list[UserFunction] = list(kernel.outputs.values())  # noqa: MOR002 - worklist of a closure collected as sets
-    while frontier:
-        func = frontier.pop()
-        func_annotations = ensure_annotations_are_strings(get_annotations(func))
-        if annotation := func_annotations.get(kernel_name):
-            annotations.add(annotation)
-        for arg_name in func_annotations:
-            if arg_name == "return" or arg_name in walked or arg_name not in functions:
-                continue
-            walked.add(arg_name)
-            frontier.append(functions[arg_name])
 
-    if len(annotations) > 1:
-        raise ModelInitializationError(
-            f"Joint transition node '{kernel_name}' has inconsistent output-DAG "
-            f"annotations: {sorted(map(repr, annotations))}."
+    A node that no function of the closure reads takes `Any`: nothing in the
+    graph compares its annotation.
+
+    Raises:
+        ModelInitializationError: If the closure's functions annotate the node
+            differently, or read it and none annotates it.
+    """
+    closure: frozendict[str, UserFunction] = frozendict(
+        {f"outputs['{name}']": kernel.outputs[name] for name in kernel.outputs}
+    )
+    while added := frozendict(
+        {
+            arg_name: functions[arg_name]
+            for func in closure.values()
+            for arg_name in _argument_names(func)
+            if arg_name in functions and arg_name not in closure
+        }
+    ):
+        closure = frozendict({**closure, **added})
+    readers = frozendict(
+        {
+            name: func
+            for name, func in closure.items()
+            if kernel_name in _argument_names(func)
+        }
+    )
+    if not readers:
+        return "Any"
+    annotation = agreed_annotation(name=kernel_name, functions=readers)
+    if annotation is None:
+        msg = (
+            f"Joint transition node '{kernel_name}' is read by "
+            f"{', '.join(map(repr, readers))} and annotated by none; annotate it "
+            "where it is read."
         )
-    (annotation,) = annotations or ("Any",)
+        raise ModelInitializationError(msg)
     return annotation
+
+
+def _argument_names(func: UserFunction) -> tuple[str, ...]:
+    """Return the names a function reads, as the function graph sees them."""
+    return tuple(
+        name
+        for name in ensure_annotations_are_strings(get_annotations(func))
+        if name != "return"
+    )
 
 
 def _literal_joint_support(
@@ -8040,9 +8076,9 @@ def _build_transition_plans(
                     ),
                     weight_name=weight_name,
                     support_provider_name=support_provider_name,
-                    node_annotation="ContinuousState"
-                    if is_process
-                    else "DiscreteState",
+                    # The declared kind of the source's grid; a target that
+                    # holds no grid for the state reads it from here.
+                    node_annotation=role_alias(state=True, discrete=not is_process),
                     continuous_draw=_continuous_post_decision_draw(
                         process=post_decision_shocks.get(source_draw[1]),
                         phase_name=phase_name,

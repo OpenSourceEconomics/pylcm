@@ -84,6 +84,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from _lcm.utils.functools import is_user_function
+from lcm._role_annotations import regime_roles
 from lcm.exceptions import (
     InvalidParamsError,
     ModelInitializationError,
@@ -681,7 +682,10 @@ def _validate_function_usage(
         for phase in ("solve", "simulate"):
             functions = dict(complete.get_all_functions(phase=phase, law=laws[name]))
             functions |= {
-                key: constraint.as_function(pool=frozendict(functions))
+                key: constraint.as_function(
+                    pool=frozendict(functions),
+                    roles=regime_roles(regime=complete, phase=phase),
+                )
                 for key, constraint in normalize_constraints(
                     constraints=_resolved_constraints(complete.decomposed_constraints)
                 ).items()

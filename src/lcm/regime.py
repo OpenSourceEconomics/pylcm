@@ -53,6 +53,7 @@ lazy from _lcm.constraints.processed import (
     resolved_constraint_declarations,
 )
 lazy from _lcm.user_regime_validation import validate_regime
+lazy from lcm._role_annotations import regime_roles
 lazy from lcm.condition import Ref
 
 # One `Regime.states` value; `None` masks a model-level state of the same name.
@@ -861,7 +862,10 @@ class Regime:
             if isinstance(constraint.declaration, _PostDecisionLowerBound) and callable(
                 constraint.declaration.lower_bound
             ):
-                result[name] = constraint.as_function(pool=frozendict(result))
+                result[name] = constraint.as_function(
+                    pool=frozendict(result),
+                    roles=regime_roles(regime=self, phase=phase),
+                )
         return frozendict(result)
 
     def _augment_phase_functions(

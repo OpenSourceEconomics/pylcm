@@ -14,6 +14,7 @@ import pytest
 
 from lcm import (
     AgeGrid,
+    ByAge,
     CollectiveUtility,
     DiscreteGrid,
     LinSpacedGrid,
@@ -21,7 +22,9 @@ from lcm import (
     Phased,
     Regime,
     Transition,
+    time_varying_params,
 )
+from lcm._role_annotations import _user_functions
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     BoolND,
@@ -405,3 +408,152 @@ def shared_utility_f(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
 def test_model_level_state_read_with_its_alias_is_allowed() -> None:
     model = _collective_model(utility_f=shared_utility_f)
     assert model.state_names(regime_name="couple") == ("wage",)
+
+
+# Every engine callable is traced to the functions the user wrote ---------------
+
+
+def _law_reads_work(*, labor_supply: DiscreteAction, age: int) -> IntND:
+    return jnp.where(
+        (labor_supply == tiny.LaborSupply.work) & (age < 45),
+        tiny.RegimeId.working_life,
+        tiny.RegimeId.retirement,
+    )
+
+
+def _law_reads_work_unannotated(*, labor_supply, age: int) -> IntND:  # noqa: ANN001 - the defect under test
+    return jnp.where(
+        (labor_supply > 0) & (age < 45),
+        tiny.RegimeId.working_life,
+        tiny.RegimeId.retirement,
+    )
+
+
+def _model_with_law(law: ByAge) -> Model:
+    ages = AgeGrid(start=25, inclusive_stop=65, step="20Y")
+    return Model(
+        edges={
+            "working_life": Transition(
+                targets={
+                    "retirement": tuple(ages.exact_values[:-1]),
+                    "working_life": tuple(ages.exact_values[:-2]),
+                },
+                law=law,
+            )
+        },
+        regimes={"working_life": tiny.working_life, "retirement": tiny.retirement},
+        ages=ages,
+        regime_id_class=tiny.RegimeId,
+        initial_nodes={ages.exact_values[0]: "working_life"},
+    )
+
+
+@pytest.mark.parametrize(
+    "cases",
+    [
+        {25: _law_reads_work, 45: _law_reads_work_unannotated},
+        {25: _law_reads_work_unannotated, 45: _law_reads_work},
+    ],
+    ids=["second-case", "first-case"],
+)
+def test_every_case_of_an_age_dispatched_law_is_checked(
+    *, cases: dict[int, UserFunction]
+) -> None:
+    """The dispatch the engine builds over the cases publishes, per argument, the
+    first annotation a case gives; a case without one went unchecked."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"regime 'working_life', function '[^']*', argument 'labor_supply': "
+        r"no annotation, expected DiscreteAction",
+    ):
+        _model_with_law(ByAge(cases=cases))
+
+
+def _law_reads_work_as_float(*, labor_supply: FloatND, age: int) -> IntND:
+    return jnp.where(
+        (labor_supply > 0) & (age < 45),
+        tiny.RegimeId.working_life,
+        tiny.RegimeId.retirement,
+    )
+
+
+def test_laws_that_disagree_on_an_action_get_the_role_message() -> None:
+    """The laws' own agreement check leaves states and actions to the role check,
+    which names the alias the argument must carry."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"regime 'working_life', function '[^']*', argument 'labor_supply': "
+        r"FloatND, expected DiscreteAction",
+    ):
+        _model_with_law(
+            ByAge(cases={25: _law_reads_work, 45: _law_reads_work_as_float})
+        )
+
+
+def _utility_time_varying_float(
+    *,
+    wealth: FloatND,
+    consumption: ContinuousAction,
+    labor_supply: DiscreteAction,
+    disutility: float,
+) -> FloatND:
+    return jnp.log(consumption) - disutility * labor_supply + 0.0 * wealth
+
+
+def test_a_time_varying_parameter_wrapper_is_checked_as_its_function() -> None:
+    """`time_varying_params` wraps the function; the check reads the user's own."""
+    wrapped = time_varying_params("disutility")(_utility_time_varying_float)
+    with pytest.raises(
+        ModelInitializationError,
+        match=_line(
+            regime="working_life",
+            function="utility",
+            argument="wealth",
+            found="FloatND",
+            expected="ContinuousState",
+        ),
+    ):
+        _model(
+            working_life=tiny.working_life.replace(
+                functions={**tiny.working_life.functions, "utility": wrapped}
+            )
+        )
+
+
+def test_an_engine_callable_that_names_no_user_function_is_refused() -> None:
+    """A wrapper without a source would leave its user function unchecked."""
+
+    class _Wrapper:
+        def __init__(self) -> None:
+            self.function = utility_retirement_float
+
+        def __call__(self, *, wealth: ContinuousState) -> FloatND:
+            return self.function(wealth=wealth, risk_aversion=2.0)
+
+    _Wrapper.__module__ = "_lcm.regime_building.example"
+    with pytest.raises(ModelInitializationError, match=r"_Wrapper.*names none"):
+        _user_functions(_Wrapper())
+
+
+def test_an_engine_callable_that_holds_no_user_function_stands_for_itself() -> None:
+    class _EngineWritten:
+        def __call__(self, *, wealth: ContinuousState) -> FloatND:
+            return wealth
+
+    _EngineWritten.__module__ = "_lcm.regime_building.example"
+    written = _EngineWritten()
+    assert _user_functions(written) == (written,)
+
+
+def test_an_engine_callable_stands_for_the_functions_it_names() -> None:
+    def _user(wealth: FloatND) -> FloatND:
+        return wealth
+
+    class _Wrapper:
+        __lcm_sources__ = (_user, _user)
+
+        def __call__(self, *, wealth: FloatND) -> FloatND:
+            return wealth
+
+    _Wrapper.__module__ = "_lcm.regime_building.example"
+    assert _user_functions(_Wrapper()) == (_user, _user)

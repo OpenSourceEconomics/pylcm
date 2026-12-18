@@ -19,6 +19,8 @@ from typing import no_type_check
 import numpy as np
 from jax.tree_util import PyTreeDef
 
+from _lcm.argument_annotations import role_alias
+from _lcm.grids import Grid
 from _lcm.processes.iid import _IIDProcess
 from _lcm.typing import (
     EconFunctionArg,
@@ -27,6 +29,8 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
+from lcm.exceptions import ModelInitializationError
+from lcm.grids import DiscreteGrid
 from lcm.typing import (
     DiscreteState,
     FloatND,
@@ -210,6 +214,33 @@ class TransitionLotteryInfo:
     Set on a simulation plan's post-decision draw unless its process asks for
     `simulated_draws="nodes"`; the solve always sums over the support.
     """
+
+
+def supplied_draw_is_discrete(
+    *, target_grid: Grid | None, lottery: TransitionLotteryInfo
+) -> bool:
+    """Return whether a supplied realization of a lottery's state is a discrete code.
+
+    The target's own grid decides. A target that holds no grid for the state
+    reads a draw from the source (a post-decision shock or a source process),
+    whose nodes processing built from the source's declared grid: discrete codes
+    for a `DiscreteGrid`, process nodes otherwise. Its node annotation records
+    that kind.
+
+    Raises:
+        ModelInitializationError: If the target holds no grid for the state and
+            the lottery is no draw from the source.
+
+    """
+    if target_grid is not None:
+        return isinstance(target_grid, DiscreteGrid)
+    if lottery.support_origin is not SupportOrigin.SOURCE_PROCESS:
+        msg = (
+            f"The supplied realization of '{lottery.name}' has neither a grid in "
+            "its target nor a draw from its source."
+        )
+        raise ModelInitializationError(msg)
+    return lottery.node_annotation == role_alias(state=True, discrete=True)
 
 
 @dataclass(frozen=True)

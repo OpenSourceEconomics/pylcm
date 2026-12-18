@@ -21,6 +21,7 @@ from beartype.vale import IsInstance
 from dags import get_annotations
 from dags.annotations import ensure_annotations_are_strings
 
+from _lcm.argument_annotations import RoleAlias, agreed_annotation, argument_annotation
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.egm.nbegm import PieceSet
 from _lcm.grids import Grid
@@ -51,6 +52,7 @@ from _lcm.user_regime_validation import (
 )
 from _lcm.utils.containers import in_message_order, unique_in_order
 from _lcm.utils.error_messages import format_messages
+from lcm._role_annotations import regime_roles
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.case_piece import CaseBoundary
 from lcm.collective import CollectiveUtility
@@ -246,7 +248,11 @@ def finalize_regimes(
         }
         if regime_name in without_utility:
             authored["utility"] = no_utility
-        functions = _compose_case_piece_outputs(functions=frozendict(authored))
+        functions = _compose_case_piece_outputs(
+            functions=frozendict(authored),
+            # Case pieces run where the regime is solved.
+            roles=regime_roles(regime=user_regime, phase="solve"),
+        )
         functions |= _compose_margin_resources(
             regime_name=regime_name,
             user_regime=user_regime,
@@ -576,7 +582,9 @@ def _fail_if_a_joint_coordinate_is_a_discrete_state(
 
 
 def _compose_case_piece_outputs(
-    *, functions: frozendict[FunctionName, UserFunction | Phased | None]
+    *,
+    functions: frozendict[FunctionName, UserFunction | Phased | None],
+    roles: frozendict[ReferenceName, RoleAlias],
 ) -> frozendict[FunctionName, UserFunction | Phased | None]:
     """Add the split output each complete pair of case pieces declares.
 
@@ -601,7 +609,9 @@ def _compose_case_piece_outputs(
         function = updated[name]
         if callable(function) and not isinstance(function, _AgeSpecialized):
             annotated = _with_inferred_case_annotations(
-                function=cast("UserFunction", function), functions=frozendict(updated)
+                function=cast("UserFunction", function),
+                functions=frozendict(updated),
+                roles=roles,
             )
             if isinstance(function, CaseBoundary):
                 object.__setattr__(annotated, "__lcm_case_boundary__", function)
@@ -684,12 +694,18 @@ def _with_inferred_case_annotations(
     *,
     function: UserFunction,
     functions: frozendict[FunctionName, UserFunction | Phased | None],
+    roles: frozendict[ReferenceName, RoleAlias],
 ) -> UserFunction:
     """Fill only missing DAG annotations on an internal case-function proxy."""
     annotations = ensure_annotations_are_strings(get_annotations(function))
     argument_annotations: list[tuple[ReferenceName, str]] = []
     for name in inspect.signature(function).parameters:
-        inferred = _annotation_for_argument(functions=functions, name=name)
+        # A name no function annotates keeps the proxy's own annotation, or its
+        # lack of one: this fills in only what another function states.
+        inferred = (
+            argument_annotation(name=name, roles=roles, functions=functions)
+            or "no_annotation_found"
+        )
         declared = annotations.get(name)
         argument_annotations.append(
             (
@@ -767,39 +783,6 @@ _PROTECTED_WRAPPER_ATTRIBUTES: frozenset[str] = frozenset(
 )
 
 
-def _annotation_for_argument(
-    *,
-    functions: frozendict[FunctionName, UserFunction | Phased | None],
-    name: str,
-) -> str:
-    """Return a concrete annotation used for a generated function argument.
-
-    Raises:
-        ModelInitializationError: If the functions annotate the argument
-            differently; the error names each function and its annotation.
-    """
-    annotations: dict[FunctionName, str] = {}
-    for function_name in in_message_order(functions):
-        func = functions[function_name]
-        if not callable(func) or isinstance(func, (Condition, _AgeSpecialized)):
-            continue
-        annotation = ensure_annotations_are_strings(get_annotations(func)).get(name)
-        if annotation not in {None, "no_annotation_found"}:
-            annotations[function_name] = annotation
-    distinct = sorted(set(annotations.values()))
-    if len(distinct) > 1:
-        listed = ", ".join(
-            f"'{function_name}': {annotation}"
-            for function_name, annotation in annotations.items()
-        )
-        msg = (
-            f"The argument '{name}' is annotated differently by the regime's "
-            f"functions ({listed}). An argument has one annotation across them."
-        )
-        raise ModelInitializationError(msg)
-    return distinct[0] if distinct else "no_annotation_found"
-
-
 def _case_output_annotation(
     *,
     functions: frozendict[FunctionName, UserFunction | Phased | None],
@@ -807,8 +790,8 @@ def _case_output_annotation(
     branch_names: tuple[str, str],
 ) -> str:
     """Return the declared output annotation from a consumer or piece branch."""
-    consumer_annotation = _annotation_for_argument(functions=functions, name=output)
-    if consumer_annotation != "no_annotation_found":
+    consumer_annotation = agreed_annotation(name=output, functions=functions)
+    if consumer_annotation is not None:
         return consumer_annotation
     for name in branch_names:
         annotation = _return_annotation(functions[name])

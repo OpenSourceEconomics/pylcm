@@ -104,7 +104,9 @@ def test_callable_floor_resolves_helper_and_parameter_leaves() -> None:
     constraint = constraints["borrowing"]
     pool = dict(cast("Mapping[str, UserFunction]", regime.decomposed_functions))
     assert "borrowing_lower" in pool
-    pool["borrowing"] = constraint.as_function(pool=frozendict(pool))
+    pool["borrowing"] = constraint.as_function(
+        pool=frozendict(pool), roles=frozendict({"wealth": "ContinuousState"})
+    )
     evaluate = concatenate_functions(functions=pool, targets="borrowing")
     assert evaluate(
         wealth=jnp.array(2.0),

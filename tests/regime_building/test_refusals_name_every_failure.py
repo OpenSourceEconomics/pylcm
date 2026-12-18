@@ -14,8 +14,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.argument_annotations import agreed_annotation
 from _lcm.certainty_equivalent import LinearExpectation
-from _lcm.egm.regime_introspection import _annotation_of_arg
 from _lcm.engine import Regime as EngineRegime
 from _lcm.params.processing import create_params_template
 from _lcm.params.regime_template import (
@@ -23,7 +23,7 @@ from _lcm.params.regime_template import (
 )
 from _lcm.regime_building.broadcast import ModelSlotOrder, ModelSlots, merge_model_slots
 from _lcm.regime_building.composite_states import _fail_if_members_are_unsupported
-from _lcm.regime_building.finalize import _annotation_for_argument, finalize_regimes
+from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.fixed_components import _create_splits
 from _lcm.regime_building.processing import (
     _fail_if_a_pareto_weight_reads_an_action,
@@ -94,7 +94,6 @@ from lcm.typing import (
     ParameterName,
     RegimeName,
     ScalarInt,
-    UserFunction,
 )
 from tests.conftest import bind_laws
 from tests.regime_building.test_process_params import MockRegime
@@ -186,35 +185,21 @@ def _reads_x_as_int(x: IntND) -> FloatND:
     return x + jnp.asarray(0.0)
 
 
-def _finalize_lookup(functions: frozendict[str, UserFunction]) -> str:
-    return _annotation_for_argument(functions=functions, name="x")
-
-
-def _introspection_lookup(functions: frozendict[str, UserFunction]) -> str:
-    return _annotation_of_arg(functions=functions, arg_name="x")
-
-
-@pytest.mark.parametrize(
-    "lookup",
-    [_finalize_lookup, _introspection_lookup],
-    ids=["finalize", "regime_introspection"],
-)
 @pytest.mark.parametrize("names", [("f", "g"), ("g", "f")])
 def test_annotation_lookup_refuses_disagreeing_functions(
-    *, lookup: Callable[[frozendict[str, UserFunction]], str], names: tuple[str, str]
+    *, names: tuple[str, str]
 ) -> None:
     by_name = {"f": _reads_x_as_float, "g": _reads_x_as_int}
     functions = frozendict({name: by_name[name] for name in names})
     with pytest.raises(
         ModelInitializationError, match=r"'x'(?s:.*)'f'.*FloatND(?s:.*)'g'.*IntND"
     ):
-        lookup(functions)
+        agreed_annotation(name="x", functions=functions)
 
 
 def test_annotation_lookup_returns_the_agreed_annotation() -> None:
     functions = frozendict({"f": _reads_x_as_float, "g": _next_a_reads_next_y})
-    assert _annotation_for_argument(functions=functions, name="x") == "FloatND"
-    assert _annotation_of_arg(functions=functions, arg_name="x") == "FloatND"
+    assert agreed_annotation(name="x", functions=functions) == "FloatND"
 
 
 @categorical(ordered=False)

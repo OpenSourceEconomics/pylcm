@@ -8,27 +8,16 @@ action a condition names is known.
 """
 
 import inspect
-from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 import jax.numpy as jnp
-from dags import get_annotations
-from dags.annotations import ensure_annotations_are_strings
 
-from _lcm.regime_building.age_specialization import resolve_node
-from _lcm.time import TimeAxis, specialization_coordinate_at
 from _lcm.typing import DiscreteGridValue
-from lcm.collective import CollectiveUtility
 from lcm.grids import ConditionalAction, DiscreteGrid
-from lcm.phased import Phased
 from lcm.regime import (
     ActionEntry,
     ConstraintEntry,
-    FunctionEntry,
-    StateTransitionEntry,
 )
-from lcm.regime import Regime as UserRegime
-from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     ActionName,
     BoolND,
@@ -36,13 +25,8 @@ from lcm.typing import (
     FloatND,
     FunctionName,
     IntND,
-    ReferenceName,
     RegimeName,
-    UserFunction,
 )
-
-# A regime entry whose callables may read a conditional action's arguments.
-type _Reader = FunctionEntry | ConstraintEntry | StateTransitionEntry
 
 
 def add_conditional_action_pins(
@@ -51,7 +35,6 @@ def add_conditional_action_pins(
     actions: frozendict[ActionName, ActionEntry],
     action_order: tuple[ActionName, ...],
     constraints: frozendict[FunctionName, ConstraintEntry],
-    readers: tuple[_Reader, ...],
 ) -> tuple[
     frozendict[FunctionName, ConstraintEntry],
     tuple[FunctionName, ...],
@@ -65,8 +48,6 @@ def add_conditional_action_pins(
         actions: Mapping of the regime's merged action names to their grids.
         constraints: Mapping of the regime's merged constraint names to
             constraints.
-        readers: The regime's merged functions, constraints and state
-            transitions, read for the annotations the pins copy.
 
     Returns:
         The constraints with the pins added, the pin names and error messages for
@@ -117,7 +98,6 @@ def add_conditional_action_pins(
                 action=grid,
                 discrete=discrete,
                 nodes=nodes,
-                readers=readers,
             )
     return frozendict(pinned), tuple(pin_names), tuple(errors)
 
@@ -216,18 +196,13 @@ def _create_pin(
     action: ConditionalAction,
     discrete: frozendict[ActionName, DiscreteGrid],
     nodes: Float1D,
-    readers: tuple[_Reader, ...],
 ) -> _SignedPin:
-    """Return the pin, signed with the annotations the regime's readers give.
+    """Return the pin, signed with the role aliases of the actions it reads.
 
     Each condition holds the listed values as the discrete grid takes them, so an
     integer grid compares integers: the float `2.0**24` names the int `2**24` and
     cannot round `2**24 + 1` onto it in float32. `_condition_errors` has checked
     that the grid takes every listed value.
-
-    A reader built per age or period is not a callable yet, so its arguments keep
-    the default annotations here; `bind_specialized_annotations` signs them once
-    the model's time axis is known.
     """
     pin = _ConditionalActionPin(
         action_name=action_name,
@@ -246,134 +221,20 @@ def _create_pin(
         inactive_node=float(nodes[action.inactive_index]),
         node_dtype=str(nodes.dtype),
     )
-    return _sign(pin=pin, readers=readers)
+    return _sign(pin=pin)
 
 
-def bind_specialized_annotations(
-    *,
-    user_regimes: frozendict[RegimeName, UserRegime],
-    ages: TimeAxis | None,
-    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
-) -> frozendict[RegimeName, UserRegime]:
-    """Re-sign conditional-action pins whose readers are built per age or period.
-
-    Every concrete callable such a reader builds has the same call signature at
-    every age or period. Each phase's reader is built where that phase needs it:
-    a solve reader at the regime's first solved period, a simulation reader at the
-    first period agents visit, since a simulation factory need not be defined at
-    a period the regime is only valued in.
-
-    Args:
-        user_regimes: Mapping of regime names to merged regimes.
-        ages: The model's time axis; `None` leaves the regimes unchanged.
-        active_periods_by_regime: The periods each regime is solved in; `None`
-            leaves the regimes unchanged.
-        visited_periods_by_regime: The periods agents can be in each regime;
-            `None`, or no visited period, builds simulation readers at the first
-            solved period too.
-
-    Returns:
-        The regimes, with re-signed pins where a reader is built per age or period.
-
-    """
-    if ages is None or active_periods_by_regime is None:
-        return user_regimes
-    bound: dict[RegimeName, UserRegime] = {}
-    for name, regime in user_regimes.items():
-        pins = {
-            pin_name: constraint
-            for pin_name, constraint in regime.constraints.items()
-            if isinstance(constraint, _SignedPin)
-        }
-        readers = (
-            *(regime.functions[key] for key in sorted(regime.functions)),
-            *(regime.constraints[key] for key in sorted(regime.constraints)),
-            *(
-                regime.state_transitions[key]
-                for key in sorted(regime.state_transitions)
-            ),
-        )
-        periods = active_periods_by_regime.get(name, ())
-        if not pins or not periods or not any(_specialized(readers)):
-            bound[name] = regime
-            continue
-        visited = (
-            periods
-            if visited_periods_by_regime is None
-            else visited_periods_by_regime.get(name, ()) or periods
-        )
-        resolved = tuple(
-            _resolved(
-                readers=readers,
-                coordinate=specialization_coordinate_at(ages=ages, step=periods[0]),
-                simulated_coordinate=specialization_coordinate_at(
-                    ages=ages, step=visited[0]
-                ),
-            )
-        )
-        bound[name] = regime.rebuild(
-            constraints={
-                key: _sign(pin=pins[key].pin, readers=resolved)
-                if key in pins
-                else regime.constraints[key]
-                for key in regime.constraint_order
-            }
-        )
-    return frozendict(bound)
-
-
-def _sign(*, pin: _ConditionalActionPin, readers: tuple[_Reader, ...]) -> _SignedPin:
-    arg_names = (*pin.condition_names, pin.action_name)
+def _sign(*, pin: _ConditionalActionPin) -> _SignedPin:
+    """Sign the pin: it reads its conditional action and the discrete actions."""
     return _SignedPin(
         pin=pin,
         annotations=frozendict(
-            (
-                name,
-                _find_annotation(callables=_callables(readers), arg_name=name)
-                or (
-                    "ContinuousAction" if name == pin.action_name else "DiscreteAction"
-                ),
-            )
-            for name in arg_names
+            {
+                **dict.fromkeys(pin.condition_names, "DiscreteAction"),
+                pin.action_name: "ContinuousAction",
+            }
         ),
     )
-
-
-def _resolved[A: (int, float)](
-    *,
-    readers: tuple[_Reader, ...],
-    coordinate: A,
-    simulated_coordinate: A,
-) -> Iterator[_Reader]:
-    """Yield `readers` with every callable built per age or period built, through
-    phased and per-target entries.
-
-    The simulation side of a phased reader is built at `simulated_coordinate`;
-    everything else, including readers shared by both phases, at `coordinate`.
-    """
-    for reader in readers:
-        if isinstance(reader, AgeSpecializedFunction):
-            yield resolve_node(node=reader, age=coordinate)
-        elif isinstance(reader, Phased):
-            yield from _resolved(
-                readers=(reader.solve,),
-                coordinate=coordinate,
-                simulated_coordinate=coordinate,
-            )
-            yield from _resolved(
-                readers=(reader.simulate,),
-                coordinate=simulated_coordinate,
-                simulated_coordinate=simulated_coordinate,
-            )
-        elif isinstance(reader, Mapping):
-            yield from _resolved(
-                readers=tuple(reader[key] for key in sorted(reader)),
-                coordinate=coordinate,
-                simulated_coordinate=simulated_coordinate,
-            )
-        else:
-            yield reader
 
 
 def _repeated_node_errors(
@@ -444,55 +305,3 @@ def _condition_errors(
 def _values_taken(*, grid: DiscreteGrid) -> frozenset[DiscreteGridValue]:
     """Return the values user functions see for a discrete action."""
     return frozenset(grid.values if grid.values is not None else grid.codes)
-
-
-def _find_annotation(
-    *, callables: Iterator[UserFunction], arg_name: ReferenceName
-) -> str | None:
-    """Copy an agreed annotation, leaving conflicting reader types to DAG validation."""
-    declared = set()
-    for func in callables:
-        if isinstance(func, _SignedPin):
-            continue
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        if arg_name in annotations:
-            declared.add(annotations[arg_name])
-    if len(declared) != 1:
-        return None
-    (annotation,) = declared
-    return annotation
-
-
-def _callables(readers: tuple[_Reader, ...]) -> Iterator[UserFunction]:
-    """Yield the plain callables in `readers`, through phased and per-target entries.
-
-    Callables built per age or period are left to `_specialized`.
-    """
-    for reader in readers:
-        if isinstance(reader, Phased):
-            yield from _callables((reader.solve, reader.simulate))
-        elif isinstance(reader, Mapping):
-            yield from _callables(tuple(reader[key] for key in sorted(reader)))
-        elif isinstance(reader, CollectiveUtility):
-            yield from _callables(
-                tuple(reader.utilities[key] for key in sorted(reader.utilities))
-            )
-        elif callable(reader) and not isinstance(
-            reader, AgeSpecializedFunction | _SignedPin
-        ):
-            yield reader
-
-
-def _specialized(readers: tuple[_Reader, ...]) -> Iterator[AgeSpecializedFunction]:
-    """Yield the callables in `readers` built per age or period, through entries."""
-    for reader in readers:
-        if isinstance(reader, AgeSpecializedFunction):
-            yield reader
-        elif isinstance(reader, Phased):
-            yield from _specialized((reader.solve, reader.simulate))
-        elif isinstance(reader, Mapping):
-            yield from _specialized(tuple(reader[key] for key in sorted(reader)))
-        elif isinstance(reader, CollectiveUtility):
-            yield from _specialized(
-                tuple(reader.utilities[key] for key in sorted(reader.utilities))
-            )

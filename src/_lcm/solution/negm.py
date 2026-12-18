@@ -28,6 +28,7 @@ from beartype import beartype
 from dags import concatenate_functions, get_annotations, with_signature
 from dags.annotations import ensure_annotations_are_strings
 
+from _lcm.argument_annotations import replacement_annotation
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.bounds import proves_the_savings_grids_lower_bound
 from _lcm.constraints.routes import (
@@ -138,7 +139,6 @@ from lcm.typing import (
     ReferenceName,
     ScalarFloat,
     StateName,
-    StateOrActionName,
 )
 lazy from _lcm.continuation import build_query_model_authority
 lazy from _lcm.egm.negm_validation import validate_negm_regime
@@ -2153,18 +2153,14 @@ def _with_no_adjustment_outer_function(
     The injected function replaces whatever the regime declares under the
     post-decision's name, so the keeper's level is what every consumer reads.
     """
-    # The outer post-decision keeps its consumer annotation off the existing
-    # functions so the DAG's annotation-consistency check stays satisfied.
-    outer_annotation = _annotation_of_arg(
-        functions=functions, arg_name=outer_post_decision
+    # The keeper replaces the outer post-decision's producer; the durable is a
+    # continuous state.
+    outer_annotation = replacement_annotation(
+        name=outer_post_decision, functions=functions
     )
     if no_adjustment_func is None:
         arg_names: tuple[ReferenceName, ...] = (durable_state,)
-        args_spec = {
-            durable_state: _annotation_of_arg(
-                functions=functions, arg_name=durable_state
-            )
-        }
+        args_spec = {durable_state: "ContinuousState"}
     else:
         annotations = ensure_annotations_are_strings(
             get_annotations(no_adjustment_func)
@@ -2221,24 +2217,6 @@ class _KeeperOuterPostDecision:
         return self.no_adjustment_func(
             **{name: kwargs[name] for name in self.arg_names}
         )
-
-
-def _annotation_of_arg(
-    *, functions: EconFunctionsMapping, arg_name: StateOrActionName
-) -> str:
-    """Return the annotation the regime's functions use for one argument.
-
-    The DAG's annotation-consistency check requires every consumer of a leaf to
-    agree on its annotation, so the injected keeper function copies it from the
-    first regime function that declares the argument. Falls back to `"FloatND"`
-    when no function annotates it.
-    """
-    for func in functions.values():
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        annotation = annotations.get(arg_name, "no_annotation_found")
-        if annotation != "no_annotation_found":
-            return annotation
-    return "FloatND"
 
 
 def _with_outer_post_decision(

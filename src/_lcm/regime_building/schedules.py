@@ -41,6 +41,7 @@ from typing import Literal, NoReturn, cast, no_type_check
 
 import jax.numpy as jnp
 
+from _lcm.argument_annotations import agreed_annotation
 from _lcm.gated_edge import GatedEdge
 from _lcm.output_roles import OutputRole, in_role
 from _lcm.reachability import PhaseName
@@ -62,7 +63,14 @@ from lcm.transition import (
     _period_by_age,
     _select_periods,
 )
-from lcm.typing import FloatND, IntND, Period, UserAge, UserFunction
+from lcm.typing import (
+    FloatND,
+    IntND,
+    Period,
+    StateOrActionName,
+    UserAge,
+    UserFunction,
+)
 lazy from _lcm.regime_law import RegimeLaw
 
 type PhaseKey = str
@@ -419,6 +427,7 @@ def lower_demanded_transitions(
     schedules: RegimeSchedules,
     declared_transitions: frozendict[RegimeName, RegimeTransitionLaw],
     code_by_name: frozendict[str, int],
+    role_names: frozendict[RegimeName, frozenset[StateOrActionName]],
     n_stages: int = 1,
 ) -> frozendict[RegimeName, EngineLaw | None]:
     """Lower each regime's law over the periods demand requires, only.
@@ -452,6 +461,7 @@ def lower_demanded_transitions(
         if schedules.context_periods_by_regime[name]:
             _fail_if_conflicting_annotations(
                 regime_name=name,
+                role_names=role_names.get(name, frozenset()),
                 laws=_demanded_sides(
                     law_by_period=law_by_period,
                     solve_periods=solve_periods,
@@ -543,23 +553,32 @@ def _demanded_sides(
 
 
 def _fail_if_conflicting_annotations(
-    *, regime_name: RegimeName, laws: tuple[PhaseLaw, ...]
+    *,
+    regime_name: RegimeName,
+    laws: tuple[PhaseLaw, ...],
+    role_names: frozenset[StateOrActionName],
 ) -> None:
-    """Refuse one argument name annotated differently by two required laws."""
-    annotations: dict[str, AnnotationForm] = {}
-    for func in _distinct(tuple(func for law in laws for func in _law_functions(law))):
-        for name, parameter in inspect.signature(func).parameters.items():
-            annotation = parameter.annotation
-            if annotation is inspect.Parameter.empty:
-                continue
-            existing = annotations.setdefault(name, annotation)
-            if existing != annotation:
-                raise ModelInitializationError(
-                    f"Argument '{name}' of regime '{regime_name}' is annotated as "
-                    f"{_annotation_name(existing)} by one required law and as "
-                    f"{_annotation_name(annotation)} by another. An argument name "
-                    "has one schema across the laws a regime requires."
-                )
+    """Refuse one argument name annotated differently by two required laws.
+
+    A state or action of the regime is left to the role check, which names the
+    alias each argument must carry.
+    """
+    functions = _distinct(tuple(func for law in laws for func in _law_functions(law)))
+    readers = frozendict(
+        {
+            f"{regime_name} law {position} ({_label(func)})": func
+            for position, func in enumerate(functions)
+        }
+    )
+    for name in unique_in_order(
+        tuple(name for func in functions for name in inspect.signature(func).parameters)
+    ):
+        if name not in role_names:
+            agreed_annotation(name=name, functions=readers)
+
+
+def _label(func: UserFunction) -> str:
+    return getattr(func, "__name__", type(func).__name__)
 
 
 def _law_functions(law: PhaseLaw | ProbabilityCell) -> tuple[UserFunction, ...]:
@@ -575,10 +594,6 @@ def _law_functions(law: PhaseLaw | ProbabilityCell) -> tuple[UserFunction, ...]:
     if isinstance(law, DeterministicTransition | StochasticTransition):
         return (law.func,)
     return ()
-
-
-def _annotation_name(annotation: AnnotationForm) -> str:
-    return getattr(annotation, "__name__", repr(annotation))
 
 
 def _lower(

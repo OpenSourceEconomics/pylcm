@@ -55,6 +55,11 @@ class ScalarFloor:
     constraint_name: str
     """Declaration named in result diagnostics."""
 
+    @property
+    def __lcm_sources__(self) -> tuple[UserFunction, ...]:
+        """The producer the user wrote, for the role check."""
+        return (self.function,)
+
     def __post_init__(self) -> None:
         object.__setattr__(self, "__signature__", inspect.signature(self.function))
         object.__setattr__(self, "__annotations__", get_annotations(self.function))

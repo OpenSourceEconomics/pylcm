@@ -178,7 +178,11 @@ def identity(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def identity_income(*, income: FloatND | IntND) -> FloatND | IntND:
+def identity_income(*, income: ContinuousState) -> FloatND:
+    return income
+
+
+def identity_income_code(*, income: DiscreteState) -> IntND:
     return income
 
 
@@ -262,7 +266,9 @@ def _floor_landing_model(
                                 regime=f"fallback_{name}" if household else "done",
                                 projection={
                                     "wealth": identity,
-                                    "income": identity_income,
+                                    "income": identity_income_code
+                                    if invariant
+                                    else identity_income,
                                 },
                             ),
                         )

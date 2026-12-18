@@ -47,7 +47,6 @@ from _lcm.regime_building.age_specialization import resolve_node
 from _lcm.regime_building.collective import member_name, member_slots
 from _lcm.regime_building.conditional_actions import (
     add_conditional_action_pins,
-    bind_specialized_annotations,
 )
 from _lcm.regime_building.fixed_process_laws import StateDeclaration
 from _lcm.regime_building.phases import (
@@ -240,11 +239,6 @@ def merge_model_slots(
             action_order=action_order,
             actions=actions,
             constraints=constraints,
-            readers=(
-                *(functions[name] for name in sorted(functions)),
-                *(constraints[name] for name in sorted(constraints)),
-                *(state_transitions[name] for name in sorted(state_transitions)),
-            ),
         )
         defined = set(functions) | set(constraints)
         duplicate = set(output_only_functions) & set(user_regime.output_only_functions)
@@ -339,7 +333,6 @@ def prune_broadcast_variables(
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
-    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> tuple[
     frozendict[RegimeName, UserRegime],
@@ -373,9 +366,6 @@ def prune_broadcast_variables(
             `AgeSpecializedFunction` markers to a representative age so a
             broadcast variable read only through a marker is not misread as
             unused. `None` skips resolution (no marker can appear then).
-        visited_periods_by_regime: The periods agents can be in each regime,
-            where conditional-action pins build their simulation readers. `None`
-            builds them at the first solved period.
         discrete_names: Every discrete variable of the model, declared in a
             regime, at model level or as a derived categorical. A read of
             `<name>_code` is a read of `<name>`.
@@ -384,14 +374,6 @@ def prune_broadcast_variables(
         Tuple of the pruned regimes and, per regime, the pruned names.
 
     """
-    # Pins of conditional actions copy their readers' annotations; a reader built
-    # per age or period is only a callable once the time axis is known, here.
-    user_regimes = bind_specialized_annotations(
-        user_regimes=user_regimes,
-        ages=ages,
-        active_periods_by_regime=active_periods_by_regime,
-        visited_periods_by_regime=visited_periods_by_regime,
-    )
     all_regime_names = frozenset(user_regimes)
     kept = compute_kept_variables(
         current_iid_state_inputs=current_iid_state_inputs,

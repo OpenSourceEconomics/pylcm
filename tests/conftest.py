@@ -837,6 +837,7 @@ def build_prepared_structure(
             {name: law.transition for name, law in laws.items()}
         ),
         code_by_name=frozendict({name: code for code, name in enumerate(regime_order)}),
+        role_names=frozendict(),
     )
     # Lowering keeps the law; source-owned gates stay attached.
     bound = frozendict(

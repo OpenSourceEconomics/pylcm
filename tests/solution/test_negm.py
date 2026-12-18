@@ -239,8 +239,9 @@ def test_keeper_outer_function_threads_every_declared_argument() -> None:
     in — not only the durable leaf.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
     def growth(perm_income: FloatND) -> FloatND:
         return perm_income
@@ -275,8 +276,9 @@ def test_keeper_outer_function_identity_holds_the_durable_stock() -> None:
     unchanged.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
     functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     updated = _with_no_adjustment_outer_function(
@@ -300,8 +302,9 @@ def test_keeper_outer_function_names_itself_in_an_invalid_argument_error() -> No
     name so a modeller can find it.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
     functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     injected = _with_no_adjustment_outer_function(
