@@ -408,9 +408,9 @@ def wealth_W(
     utility: float,
     CE: float,
     discount_factor: float,
-    wealth: float,
+    wealth: ContinuousState,
     wealth_weight: float,
-) -> float:
+) -> FloatND:
     return utility + discount_factor * CE + wealth_weight * wealth
 
 
@@ -459,9 +459,9 @@ def consumption_W(
     utility: float,
     CE: float,
     discount_factor: float,
-    consumption: float,
+    consumption: ContinuousAction,
     action_weight: float,
-) -> float:
+) -> FloatND:
     return utility + discount_factor * CE + action_weight * consumption
 
 
@@ -594,8 +594,8 @@ def mixed_W(
     CE: float,
     discount_factor: float,
     ies: float,
-    wealth: float,
-    consumption: float,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
     pref_type: DiscreteState,
 ) -> FloatND:
     rho = 1 - ies
