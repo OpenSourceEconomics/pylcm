@@ -323,6 +323,7 @@ def test_original_period_age_provider_forces_correct_decision_dates() -> None:
         "def allowed(choice, age):\n    return (choice == 0) | (age < 22)\n",
         ["choice", "age"],
     )
+    declaration["constraint_order"] = ["choice"]
     source, normalized, analysis = _produce(snapshot)
     for cell in json_rows(normalized, "cells"):
         cell_id, period = cell["id"], cell["period"]
@@ -348,6 +349,7 @@ def test_categorical_action_codes_do_not_replace_decoded_values() -> None:
     json_member(declaration, "constraints")["code"] = record(
         "def allowed(choice_code):\n    return choice_code == 3\n", ["choice_code"]
     )
+    declaration["constraint_order"] = ["code"]
     source, normalized, analysis = _produce(snapshot)
     for interface in json_entries(analysis, "interfaces"):
         option = json_rows(interface, "options")[0]
@@ -386,6 +388,17 @@ def test_a_graph_that_leaves_an_axis_without_a_declared_place_is_refused() -> No
     with pytest.raises(
         DeclarationError,
         match=r"original\.state_order lacks history; original\.action_order lacks choice",
+    ):
+        normalize_declarations(source)
+
+
+def test_a_graph_that_leaves_a_constraint_without_a_declared_place_is_refused() -> None:
+    directory = Path(__file__).with_name("fixtures_metadata")
+    source = json.loads((directory / "native-basic.json").read_text())
+    fields = json_member(source, "user_regimes", "original", "fields")
+    fields["constraint_order"] = []
+    with pytest.raises(
+        DeclarationError, match=r"original\.constraint_order lacks allowed"
     ):
         normalize_declarations(source)
 

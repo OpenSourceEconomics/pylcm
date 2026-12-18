@@ -109,6 +109,21 @@ def test_every_listed_error_belongs_to_a_kept_case() -> None:
     ) == (set(), set())
 
 
+def test_no_declared_error_is_the_start_of_another() -> None:
+    """A declared error that starts another one also matches that other check."""
+    declared = {
+        direct_flow._mutation_diagnostic(name)
+        for build in direct_flow._MUTATION_POPULATIONS.values()
+        for name in build(repo_root=_ROOT)
+    }
+    assert {
+        (short, long)
+        for short in declared
+        for long in declared
+        if short != long and long.startswith(short)
+    } == set()
+
+
 @pytest.fixture
 def certified_tree(tmp_path: Path) -> Path:
     for relative in direct_flow._CERTIFIED_CORRIDOR_SOURCES:

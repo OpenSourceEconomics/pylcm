@@ -18,7 +18,7 @@ from _lcm_regime_finder import verify_production_result
 from tests.regime_finder.test_model_adapter import (
     function,
     snapshot,
-    with_sorted_axis_orders,
+    with_sorted_orders,
 )
 from tests.regime_finder.test_query_owners import policy_snapshot
 
@@ -430,7 +430,7 @@ def _conditioned_ar1_capture(
             )
         },
     )
-    return with_sorted_axis_orders(original)
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize(
@@ -694,7 +694,7 @@ def _target_process_capture(
             },
         },
     )
-    return with_sorted_axis_orders(original)
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize("composed", [False, True])
@@ -883,7 +883,7 @@ def _create_source_only_draw_capture(*, axis: StateName) -> dict[str, JSONValue]
             f"def next_x(next_{axis}):\n    return next_{axis}\n", [f"next_{axis}"]
         )
     }
-    return with_sorted_axis_orders(original)
+    return with_sorted_orders(original)
 
 
 def _forge_provider_report(*, analysis: dict[str, JSONValue]) -> dict[str, JSONValue]:
@@ -1107,7 +1107,7 @@ def _create_joint_draw_capture(*, axis: StateName) -> dict[str, JSONValue]:
             }
         },
     }
-    return with_sorted_axis_orders(original)
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize("axis", ["z", "earnings_draw"])

@@ -800,13 +800,14 @@ def normalize_declarations(snapshot,production_contract=None):
         for k in ('koopmans_aggregator','certainty_equivalent','pareto_objective'):
             if r.get(k) is None and source.get(k) is not None:r[k]=source[k]
         r['output_only_functions']=list(unique_in_order([*source.get('output_only_functions',[]),*r.get('output_only_functions',[])]))
-    # The declared order is the layout. A graph that leaves an axis without a
+    # The declared order is the layout and the order constraints are
+    # evaluated in. A graph that leaves an axis or a constraint without a
     # place is refused, never completed by name; a regime's order lists the
-    # global axes it carries too.
+    # global entries it carries too.
     unplaced=[name+'.'+field+' lacks '+', '.join(missing)
-              for name,r in regimes.items() for kind,field in (('states','state_order'),('actions','action_order'))  # noqa: MOR002 - lists the regimes as the input file writes them, at the I/O boundary
-              for missing in [[axis for axis in r[kind] if axis not in r.get(field,())]] if missing]
-    if unplaced:raise DeclarationError('Axes without a place in the declared order: '+'; '.join(unplaced))
+              for name,r in regimes.items() for kind,field in (('states','state_order'),('actions','action_order'),('constraints','constraint_order'))  # noqa: MOR002 - lists the regimes as the input file writes them, at the I/O boundary
+              for missing in [[entry for entry in r[kind] if entry not in r.get(field,())]] if missing]
+    if unplaced:raise DeclarationError('Entries without a place in the declared order: '+'; '.join(unplaced))
     time=plain((fields(source.get('ages',{})) or {}).get('exact_values'))
     n=source.get('n_periods')
     if time is None and isinstance(n,int):time=list(range(n))
@@ -935,14 +936,12 @@ def normalize_declarations(snapshot,production_contract=None):
         # their simulate variants. A state that either variant reads is live.
         # Constraints are phase-invariant; reported outputs are simulated.
         constraints = declaration.get('constraints', {})
-        # Keep declared constraint order. Older snapshots may omit it or
-        # inherit constraints from the model outside the local declaration.
-        declared = declaration.get('constraint_order') or ()
-        for output in unique_in_order([*declared, *sorted(constraints.keys() - set(declared))]):
-            value = constraints.get(output)
-            if value is not None:
-                cell['consumers'].append({'kind':'feasible','callback':normal.callback(_select(value,'simulation',period,date),pointer(pointer(fp,'constraints'),output),'simulation'),
-                                          'phase':'simulation','decision_phases':['solve','simulation']})
+        declared = [output for output in declaration.get('constraint_order', ()) if output in constraints]
+        if len(set(declared)) != len(declared):
+            raise DeclarationError('Duplicate constraint in constraint_order')
+        for output in declared:
+            cell['consumers'].append({'kind':'feasible','callback':normal.callback(_select(constraints[output],'simulation',period,date),pointer(pointer(fp,'constraints'),output),'simulation'),
+                                      'phase':'simulation','decision_phases':['solve','simulation']})
         for output in declaration.get('output_only_functions',[]):
             if output in declaration.get('functions',{}):cell['consumers'].append({'kind':'reporting','callback':normal.callback(_select(declaration['functions'][output],'simulation',period,date),pointer(pointer(fp,'functions'),output)),'phase':'simulation'})
         for phase in ('solve','simulation'):
@@ -1026,7 +1025,8 @@ def normalize_declarations(snapshot,production_contract=None):
         record={'id':qid,'regime':target,'period':period,'phase':phase,
                 'coordinate':str(Fraction(str(plain(time[period])))),'coordinate_kind':coordinate_kind,
                 'source_path':path,'declaration_sha256':query_declarations[target],
-                'states':sorted(declaration.get('states',{})),'actions':sorted(declaration.get('actions',{})),
+                'states':[axis for axis in declaration.get('state_order',()) if axis in declaration['states']],
+                'actions':[axis for axis in declaration.get('action_order',()) if axis in declaration['actions']],
                 'role':copy.deepcopy(contract.get('roles',{}).get(target,declaration.get('semantic_role'))),
                 'stage':contract.get('stages',{}).get(target,declaration.get('stage')),
                 'admission':'policy_query_only','storage':'not_asserted','dependencies':[]}

@@ -2450,6 +2450,7 @@ def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
                 expected_roots.append(("certainty_equivalent", "solve", selected(declaration["certainty_equivalent"], "solve", period)))
             if phase == "simulation":
                 # Constraints are phase-invariant and reported outputs simulated.
+                # Sorted only to list them; `root_keys` compares the roots as a multiset.
                 expected_roots += [("feasible", phase, selected(value, phase, period))
                                    for key in sorted(declaration.get("constraints", {})) if (value := declaration["constraints"][key]) is not None]
                 expected_roots += [("reporting", phase, selected(declaration["functions"][name], phase, period))
@@ -2635,7 +2636,8 @@ def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
         expected = {"id": qid, "regime": name, "period": period, "phase": phase,
                     "coordinate": number(time[period]), "coordinate_kind": coordinate_kind,
                     "source_path": ptr(ptr(base, regime_key), name), "declaration_sha256": declaration_digests[name],
-                    "states": sorted(declaration.get("states", {})), "actions": sorted(declaration.get("actions", {})),
+                    "states": [axis for axis in declaration.get("state_order", ()) if axis in declaration["states"]],
+                    "actions": [axis for axis in declaration.get("action_order", ()) if axis in declaration["actions"]],
                     "role": contract.get("roles", {}).get(name, declaration.get("semantic_role")),
                     "stage": contract.get("stages", {}).get(name, declaration.get("stage")),
                     "admission": "policy_query_only", "storage": "not_asserted", "dependencies": []}

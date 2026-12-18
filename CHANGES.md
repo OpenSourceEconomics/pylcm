@@ -210,10 +210,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   in which they were written. The reason is part of the interface option id, so ids
   change for models with such ties. Stored finder declarations
   (`regime-declarations/v1`) must give each cell a `state_order`, and a graph passed to
-  the finder as JSON must give each regime a `state_order` and an `action_order` that
-  place every state and action, global ones included. Where one is missing or leaves an
-  axis out, the finder raises `DeclarationError` naming the regime and the axes; it used
-  to sort them by name. A graph captured from a `Model` carries both orders.
+  the finder as JSON must give each regime a `state_order`, an `action_order` and a
+  `constraint_order` that place every state, action and constraint, global ones
+  included. Where one is missing or leaves an entry out, the finder raises
+  `DeclarationError` naming the regime and the entries; it used to sort them by name. A
+  graph captured from a `Model` carries all three orders. A policy-query owner lists its
+  states and actions in the regime's declared order, not by name.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
   a read-only copy, unless no array can write to its memory: a read-only view of a

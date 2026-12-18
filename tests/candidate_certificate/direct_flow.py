@@ -5247,10 +5247,11 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         "            weights=_evaluate_pareto_weights(",
         occurrence=1,
     )
-    mutations["collective_simulate:action_axis_slice"] = source.replace(
-        "name: Q_arr[..., index] for index, name in enumerate(self.members)",
-        "name: Q_arr[1:, ..., index] for index, name in enumerate(self.members)",
-        2,
+    mutations["collective_simulate:action_axis_slice"] = _replace_nth(
+        text=source,
+        marker="name: Q_arr[..., index] for index, name in enumerate(self.members)",
+        replacement="name: Q_arr[1:, ..., index] for index, name in enumerate(self.members)",
+        occurrence=2,
     )
     mutations["solve:wrapped_productmap_input"] = source.replace(
         "func=action_kernel,\n        variables=action_names,",
@@ -6325,8 +6326,6 @@ def _mutation_diagnostic(name: str) -> str:
         return _final_nested_primary_diagnostic(name=name)
     if name.startswith("child_native:"):
         return _CHILD_NATIVE_DIAGNOSTIC
-    if name.startswith("decoupled_bound:"):
-        return "Decoupled bound metadata:"
     if name not in _CASE_DIAGNOSTICS:
         raise ValueError(f"{name}: no declared error; add it to _CASE_DIAGNOSTICS")
     return _CASE_DIAGNOSTICS[name]
@@ -6599,7 +6598,7 @@ _CASE_DIAGNOSTICS = {
     "caller_simulate:live_taste_flag_rebinding": "simulate caller: live taste/program bindings changed",
     "caller_simulate:published_empty_mapping": "simulate caller: certified program bundle is not published",
     "candidate_materialization:grid_base_intercepts_to_jax": "grid base: Grid may contain only its docstring and the abstract coordinate materializer",
-    "collective_simulate:action_axis_slice": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:action_axis_slice": "simulate: household corridor contains a non-allowlisted transformation",
     "collective_simulate:attribute_collective_argmax": "simulate: household corridor contains a non-allowlisted transformation",
     "collective_simulate:candidate_index_0": "simulate: household corridor contains a non-allowlisted transformation",
     "collective_simulate:candidate_index_1": "simulate: household corridor contains a non-allowlisted transformation",
@@ -6620,6 +6619,14 @@ _CASE_DIAGNOSTICS = {
     "collective_solve:inline_feasibility_transform": "solve: household corridor contains a non-allowlisted transformation",
     "collective_solve:q_order": "solve: household corridor contains a non-allowlisted transformation",
     "collective_solve:support_size": "solve: household corridor contains a non-allowlisted transformation",
+    "decoupled_bound:action_adapter_bypassed": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "decoupled_bound:action_summary_disabled": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "decoupled_bound:ev1_simulate_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:ev1_solve_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:hard_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:readout_parts_recomputed": "Decoupled bound metadata: __call__.parts transport changed",
+    "decoupled_bound:state_tiled_summary_disabled": "Decoupled bound metadata: tiled_productmap loses state summaries",
+    "decoupled_bound:state_untiled_summary_disabled": "Decoupled bound metadata: productmap loses state summaries",
     "feasibility_summary:empty_count_reversed": "native feasibility summary: producer value or counters changed",
     "feasibility_summary:published_value_changed": "native feasibility summary: producer value or counters changed",
     "native_graph:duplicate_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",

@@ -72,6 +72,9 @@
         "action_order": [
           "choice"
         ],
+        "constraint_order": [
+          "allowed"
+        ],
         "functions": {
           "utility": {
             "kind": "callable",
