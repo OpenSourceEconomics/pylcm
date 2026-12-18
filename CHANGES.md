@@ -487,6 +487,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   Wherever an annotation reads `Phased[S, T]`, each phase's value is now checked
   against its own annotation.
 - `JointTransition(support=...)` accepts a writable NumPy array again.
+  Literal supports keep named tuples and copy NumPy arrays inside registered
+  frozen dataclasses. Mutable records, mutable metadata and callbacks that replace
+  frozen children now raise `RegimeInitializationError`. Use a named tuple or a
+  frozen dataclass registered with JAX and keep labels immutable.
 - `CompositeState.start_codes` is stored as a `frozendict`; a later change to the
   caller's mapping no longer reaches the declaration.
 - `as_leaf` holds every entry to the leaf types of a parameter; a string or `None`,

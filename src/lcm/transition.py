@@ -29,6 +29,8 @@ from _lcm.dtypes import as_canonical_float, name_of
 from _lcm.entry_validation import check_fields_first, checked_first, mistyped_entries
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
+from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
 from _lcm.typing import (
     EconFunctionArg,
@@ -50,6 +52,12 @@ from lcm.typing import (
     UserFunction,
     UserFunctionResult,
 )
+lazy from lcm._solver_api.authority import _artifact_dataclass_field_values
+lazy from lcm._solver_api.contract import (
+    _same_inert_pytree_metadata,
+    _snapshot_inert_pytree_metadata,
+)
+lazy from lcm._solver_api.identity import ArtifactValue
 
 
 def fixed_transition(state_name: StateName) -> UserFunction:
@@ -516,6 +524,65 @@ type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user
 )
 
 
+def _joint_record_fields(
+    value: DataclassInstance | tuple[LiteralJointSupport, ...],
+) -> tuple[ArtifactValue, ...]:
+    """Include fields omitted from the JAX children, even in a custom pytree."""
+    if isinstance(value, tuple):
+        if hasattr(value, "__dict__"):
+            raise TypeError("Named support records cannot carry extra state.")
+        return tuple(tuple.__iter__(value))
+    return tuple(item for _, _, item in _artifact_dataclass_field_values(value))
+
+
+def _joint_record_children(
+    value: LiteralJointSupport,
+) -> tuple[tuple[LiteralJointSupport, ...], PyTreeDef]:
+    """Stop at immediate children so each nested record can be checked in turn."""
+
+    def below_record(item: LiteralJointSupport) -> bool:
+        return item is not value
+
+    children, tree = jax.tree_util.tree_flatten(value, is_leaf=below_record)
+    return tuple(children), tree
+
+
+def _freeze_joint_record(
+    value: DataclassInstance | tuple[LiteralJointSupport, ...],
+) -> PytreeValue:
+    """Rebuild one record and check both its stored fields and its JAX view."""
+    fields = _joint_record_fields(value)
+    children, tree = _joint_record_children(value)
+    node = tree.node_data()
+    if node is None:
+        raise TypeError("Unregistered support record.")
+    metadata = _snapshot_inert_pytree_metadata(value=node[1])
+    owned = tuple(freeze_joint_support(child) for child in children)
+    rebuilt = tree.unflatten(owned)
+    if type(rebuilt) is not type(value):
+        raise TypeError("Reconstruction changed the support type.")
+    actual, actual_tree = _joint_record_children(rebuilt)
+    actual_node = actual_tree.node_data()
+    if actual_node is None:
+        raise TypeError("Reconstruction lost the support node.")
+    labels = actual_node[1]
+    if not _same_inert_pytree_metadata(actual=labels, expected=metadata) or any(
+        item is not expected for item, expected in zip(actual, owned, strict=True)
+    ):
+        raise TypeError("Reconstruction changed the support children or metadata.")
+    for before, after in zip(fields, _joint_record_fields(rebuilt), strict=True):
+        if any(
+            before is child and after is saved
+            for child, saved in zip(children, owned, strict=True)
+        ):
+            continue
+        if not _same_inert_pytree_metadata(
+            actual=after, expected=_snapshot_inert_pytree_metadata(value=before)
+        ):
+            raise TypeError("Reconstruction changed a static support field.")
+    return rebuilt
+
+
 def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
     """Freeze a literal joint-support pytree: its containers and its NumPy leaves.
 
@@ -527,10 +594,31 @@ def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
         return frozendict(
             {key: freeze_joint_support(item) for key, item in value.items()}
         )
+    if isinstance(value, DataclassInstance) or (
+        isinstance(value, tuple) and hasattr(value, "_fields")
+    ):
+        try:
+            return _freeze_joint_record(value)
+        except Exception as error:
+            raise RegimeInitializationError(
+                "Literal `JointTransition.support` records must be named tuples or "
+                "frozen dataclasses registered with JAX, with immutable metadata. "
+                "Reconstruction must preserve their fields and frozen children."
+            ) from error
     if isinstance(value, list | tuple):
         return tuple(freeze_joint_support(item) for item in value)
     if isinstance(value, np.ndarray):
         return read_only_host_array(value=value)
+    if type(value) in (MappingLeaf, SequenceLeaf):
+        children, tree = _joint_record_children(value)
+        return tree.unflatten(tuple(freeze_joint_support(child) for child in children))
+    if value is not None and not isinstance(
+        value, jax.Array | np.generic | int | float
+    ):
+        raise RegimeInitializationError(
+            "Unsupported literal `JointTransition.support` node. Use an array, "
+            "mapping, sequence, named tuple or registered frozen dataclass."
+        )
     return value
 
 
@@ -558,7 +646,9 @@ class JointTransition:
     A source regime owns joint transitions on an explicitly named target edge.
     ``support`` is either a literal JAX pytree whose leaves have leading axis
     ``support_size``, or a callable returning such a pytree. Every mapping returned
-    by a callable must be a ``frozendict``. ``probabilities`` returns the matching
+    by a callable must be a ``frozendict``. Use named tuples or JAX-registered
+    frozen dataclasses with immutable metadata for literal records.
+    ``probabilities`` returns the matching
     probability vector. Each entry of ``outputs`` is a
     target-state law; its function can read the sampled support node through the
     joint-transition mapping key declared on :class:`lcm.Regime`.
@@ -637,7 +727,8 @@ class JointTransition:
             )
 
         if not callable(self.support):
-            leaves, _ = jax.tree_util.tree_flatten(self.support)
+            snapshot = freeze_joint_support(self.support)
+            leaves, _ = jax.tree_util.tree_flatten(snapshot)
             if not leaves:
                 raise RegimeInitializationError(
                     "`JointTransition.support` must contain at least one support leaf."
@@ -669,7 +760,7 @@ class JointTransition:
                     "only finite numeric or boolean values; nonfinite or "
                     f"unsupported leaf index(es): {nonfinite_leaves}."
                 )
-            object.__setattr__(self, "support", freeze_joint_support(self.support))
+            object.__setattr__(self, "support", snapshot)
 
         object.__setattr__(self, "outputs", frozendict(self.outputs))
         self._init_output_order()

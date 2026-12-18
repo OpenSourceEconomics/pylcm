@@ -224,7 +224,10 @@ illness can reduce both health and wealth. PyLCM uses the same draw for both sta
 - `support_size` is the number of possible outcomes.
 - `support` lists the outcomes. Entries at the same position belong together. You can
   supply the values directly or write a function that computes them. If the function
-  returns a dictionary, use `frozendict`.
+  returns a dictionary, use `frozendict`. For literal records, use named tuples or
+  frozen dataclasses registered with JAX. Keep static labels immutable and expose each
+  array field as a child. If you write a custom reconstruction function, store the
+  children JAX supplies unchanged.
 - `probabilities` gives the probability of each outcome in the same order.
 - `outputs` gives the function that computes each state in the next period.
 - `output_order` lists the state names. Include each name once. You can omit it for a
