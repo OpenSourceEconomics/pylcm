@@ -87,6 +87,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
     agent_slice: slice | AgentRows,
     original_n_agents: int,
     memory: SimulationMemory | None,
+    period_inputs: ArrayTree,
     current_iid_overrides: CurrentIIDOverrides | None = None,
     taste_key: PRNGKeyND | None = None,
     taste_addresses: frozendict[tuple[int, RegimeName], tuple[int, ...]] = frozendict(
@@ -102,6 +103,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
 ]:
     """Choose at entry, route simultaneously, reveal, then prepare final actions.
 
+    The caller still needs `period_inputs` after both decisions.
     Also returns the period's reads, holding every value the queries read, and
     the memory holding every intermediate.
     """
@@ -210,6 +212,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             n_agents=regime_ids.size,
             memory=memory,
             roots=(
+                period_inputs,
                 states,
                 regime_ids,
                 roles,
@@ -408,6 +411,7 @@ def prepare_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
             n_agents=regime_ids.size,
             memory=memory,
             roots=(
+                period_inputs,
                 states,
                 regime_ids,
                 roles,

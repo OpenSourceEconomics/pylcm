@@ -169,15 +169,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `initial_nodes={25: ("single", "couple")}`, one entry per age. A bare mapping now
   accepts a set of names as a value, and its errors are those of `InitialNodes`. The
   regime finder reads `initial_nodes` from model source as such a mapping.
-- Budgeted simulation reserves device memory differently in two places, so for
-  the same rows it can choose another chunk width or refuse a width that used to fit.
-  Where a member's rule updates a retained state, the reservation now includes the
-  projection of that state and the operation that applies the update; the simulation
-  always ran them but did not count them. Where a regime carries a state that the
-  initial conditions do not supply, the column filled in for it is sized like the
-  `age` column. It used to be sized like the first other column passed, so the
-  reservation rises where that column has a narrower element type than `age` and
-  falls where it has a wider one. Simulated values are unchanged.
+- Three changes affect how much device memory a simulation needs. With the same
+  budget, PyLCM may select a different chunk width. A run that previously fit
+  can exceed the budget, and a run that exceeded it can now fit.
+  - If a validated integer or floating-point JAX array already has the required
+    dtype and placement, PyLCM reuses it. The budget counts the existing buffer
+    once and no longer reserves space to upload another copy.
+  - When a member’s rule updates a retained state, PyLCM now counts the memory
+    for projecting the state and applying the update.
+  - When the initial conditions omit a state, PyLCM sizes the missing column
+    like the `age` column. It used to size it like the first other column
+    supplied. The reservation increases if that column had smaller elements
+    than `age` and decreases if it had larger elements.
 - Simulation orders a period's regimes only by the gates that land in that period.
   An agent with no feasible action in a gated target acts in the gate's fallback in
   the same period. Earlier versions also counted gates landing in other periods: two

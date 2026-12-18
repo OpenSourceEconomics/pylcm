@@ -1,6 +1,7 @@
 """Composition actions choose with caller information and act once after revelation."""
 
 import math
+import weakref
 from functools import partial
 from typing import Literal, Unpack, cast
 
@@ -15,6 +16,8 @@ from pandas.testing import assert_frame_equal
 from _lcm.current_iid import _draw_base_value
 from _lcm.execution.workspace_planning import BOOTSTRAP_TILE_WIDTH_CAP
 from _lcm.params.edges import regime_kernel_params
+from _lcm.simulation import membership
+from _lcm.simulation.chunk_operations import _period_age
 from _lcm.simulation.chunk_profiles import profile_simulation_chunk
 from _lcm.simulation.composition_actions import (
     CompositionRoute,
@@ -24,6 +27,7 @@ from _lcm.simulation.composition_actions import (
     apply_retained_state_updates,
     route_original_agents,
 )
+from _lcm.simulation.dissolution_route import empty_gated_entries
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.random_address import (
     RandomAddress,
@@ -1429,3 +1433,78 @@ def test_profile_covers_composition_update_specializations(
         assert "apply_retained_state_updates" in dispatched
     assert "route_original_agents" in dispatched
     assert not missing
+
+
+def test_composition_dispatch_owns_only_live_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replace the empty membership and keep every pending period input charged."""
+    spent: list[weakref.ReferenceType[jax.Array]] = []
+    pending: list[weakref.ReferenceType[jax.Array]] = []
+    seen: set[str] = set()
+    host_dispatch = ProfiledSimulationOperations.dispatch
+    native_dispatch = SimulationRuntime.dispatch
+
+    def observe_host(
+        self: ProfiledSimulationOperations, **call: Unpack[HostDispatch]
+    ) -> PytreeValue:
+        operation = call["function"]
+        if operation is membership._activate_agent_membership:
+            for name in ("regime_ids", "own_member"):
+                original = call["arguments"][name]
+                assert isinstance(original, jax.Array)
+                spent.append(weakref.ref(original))
+        output = host_dispatch(self, **call)
+        if operation in (
+            _period_age,
+            membership._activate_agent_membership,
+            empty_gated_entries,
+        ):
+            pending.extend(weakref.ref(leaf) for leaf in jax.tree.leaves(output))
+        return output
+
+    def observe_native(
+        self: SimulationRuntime, **call: Unpack[RuntimeDispatch]
+    ) -> PytreeValue:
+        family = call["program"].name
+        if family in {"simulate_exit_full", "simulate_exit_participating"}:
+            seen.add(family)
+            assert len(spent) == 2
+            assert all(ref() is None for ref in spent)
+            live = tuple(ref() for ref in pending)
+            assert len(live) == 4
+            assert all(leaf is not None for leaf in live)
+            residency = call["residency"]
+            assert residency is not None
+            missing = resident_bytes_by_device(
+                live=measure_buffer_footprint(tree=live),
+                arguments=residency.live_footprint(),
+                devices=residency.budget_devices,
+            )
+            assert all(size == 0 for size in missing.values())
+        return native_dispatch(self, **call)
+
+    model = _hidden_offer_model(
+        observed=True,
+        enable_jit=True,
+        execution_config=ExecutionConfig(
+            device_memory_bytes=2**30, axis_widths={"agent": 3}
+        ),
+    )
+    solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", observe_host)
+    monkeypatch.setattr(SimulationRuntime, "dispatch", observe_native)
+    model.simulate(
+        params={},
+        solution=solution,
+        initial_conditions={
+            "period": jnp.zeros(3, dtype=jnp.int32),
+            "regime_id": jnp.full(
+                3, model.regime_names_to_ids["source"], dtype=jnp.int32
+            ),
+        },
+        seed=17,
+        log_level="off",
+        runtime_checks=False,
+    )
+    assert seen == {"simulate_exit_full", "simulate_exit_participating"}

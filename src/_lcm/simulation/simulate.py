@@ -1513,8 +1513,22 @@ def _agent_chunk_periods(  # noqa: PLR0915
             memory=memory,
         )
 
-        new_agent_regime_ids = agent_regime_ids
-        new_own_member = own_member
+        if memory is not None:
+            # Activation has completed. Replace both old carriers before the
+            # next allocation, including in the account held by this caller.
+            memory = memory.with_unit_inputs(
+                tree=(
+                    states,
+                    agent_regime_ids,
+                    own_member,
+                    key,
+                    taste_key,
+                    original_age,
+                    age,
+                    source_roles,
+                    entered_through,
+                )
+            )
         new_entered_through, memory = run_simulation_operation(
             memory=memory,
             function=empty_gated_entries,
@@ -1589,6 +1603,15 @@ def _agent_chunk_periods(  # noqa: PLR0915
             if original_n_agents is None
             else original_n_agents,
             memory=memory,
+            period_inputs=(
+                key,
+                taste_key,
+                original_age,
+                age,
+                source_roles,
+                entered_through,
+                new_entered_through,
+            ),
             taste_key=taste_key,
             taste_addresses=taste_addresses,
             current_iid_overrides=current_iid_overrides,
@@ -1611,6 +1634,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
                         new_own_member,
                         key,
                         taste_key,
+                        original_age,
                         age,
                         source_roles,
                         entered_through,
@@ -1768,6 +1792,7 @@ def _agent_chunk_periods(  # noqa: PLR0915
         entered_through = new_entered_through
         agent_regime_ids = new_agent_regime_ids
         own_member = new_own_member
+        del new_agent_regime_ids, new_own_member, new_entered_through
 
         counts, memory = _transition_counts(
             logger=logger,
