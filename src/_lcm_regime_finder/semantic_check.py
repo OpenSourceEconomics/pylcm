@@ -2607,16 +2607,41 @@ def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
     regime_key = "user_regimes" if "user_regimes" in source else "regimes"
     def ptr(parent, key):
         return parent + "/" + str(key).replace("~", "~0").replace("/", "~1")
-    def reference_locations(value, path, phase):
+    def reference_locations(value, path, phase, members):
         if short(value) == "Phased":
             side = "solve" if phase == "solve" else "simulate"
-            yield from reference_locations(fields(value).get(side), ptr(ptr(path, "fields"), side), phase)
+            yield from reference_locations(fields(value).get(side), ptr(ptr(path, "fields"), side), phase, members)
         elif short(value) in {"ProjectedRegimeValue", "ArrivalRead", "Destination", "Counterparty"}:
             yield value, path
+        elif short(value) == "CompositionAction":
+            for key, child in fields(value).items():
+                field_path = ptr(ptr(path, "fields"), key)
+                if key != "destinations":
+                    yield from reference_locations(child, field_path, phase, members)
+                    continue
+                # Replay from the original member declaration. A single destination
+                # may use an arbitrary label, even without declared members.
+                if isinstance(child, dict) and child.get("kind") == "mapping":
+                    entries = child.get("items", [])
+                elif isinstance(child, dict):
+                    entries = child.items()
+                else:
+                    entries = child or ()
+                if len(entries) > 1:
+                    if any(label not in members for label, _ in entries):
+                        fail("undeclared query destination member", path=field_path)
+                        continue
+                    destinations = dict(entries)
+                    if len(destinations) != len(entries):
+                        fail("duplicate query destination member", path=field_path)
+                        continue
+                    entries = [(member, destinations[member]) for member in members if member in destinations]
+                for label, target in entries:
+                    yield from reference_locations(target, ptr(field_path, label), phase, members)
         elif isinstance(value, dict):
-            for key, child in value.items(): yield from reference_locations(child, ptr(path, key), phase)
+            for key, child in value.items(): yield from reference_locations(child, ptr(path, key), phase, members)
         elif isinstance(value, list):
-            for index, child in enumerate(value): yield from reference_locations(child, ptr(path, index), phase)
+            for index, child in enumerate(value): yield from reference_locations(child, ptr(path, index), phase, members)
     def original_references(name, phase):
         raw = source.get(regime_key, {}).get(name, {})
         declaration = original_regimes[name]
@@ -2624,7 +2649,7 @@ def _check_capture(original: Record, normalized: Record, fail, unknown) -> None:
         root_fields = ptr(root, "fields") if raw.get("kind") in {"object", "dataclass"} else root
         for key in ("composition_action",):
             location = ptr(root_fields, key) if key in fields(raw) else ptr(base, key)
-            yield from reference_locations(declaration.get(key) or {}, location, phase)
+            yield from reference_locations(declaration.get(key) or {}, location, phase, declaration.get("members") or ())
     def demand(name, period, phase):
         if name not in original_regimes or not 0 <= period < len(time): return None
         if (period, name) in by_pair: return None
