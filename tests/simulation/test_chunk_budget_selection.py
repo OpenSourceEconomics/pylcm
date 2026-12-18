@@ -53,7 +53,7 @@ def test_budgeted_public_chunks_prepare_without_real_prewarm_templates(
         assert abstract_preparations, (
             "The whole chunk was dispatched before abstract admission"
         )
-        chunk_sizes.append(len(inputs.initial_regime_ids))
+        chunk_sizes.append(inputs.width)
         return run_chunk(inputs=inputs, memory=memory)
 
     def forbid_real_templates[Ignored](*_args: Ignored, **_kwargs: Ignored) -> Never:

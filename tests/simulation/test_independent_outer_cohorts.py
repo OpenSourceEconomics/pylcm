@@ -354,10 +354,7 @@ def _observe_execution(
         assert isinstance(inputs.agent_slice, slice)
         assert inputs.original_n_agents is not None
         chunks.append((inputs.agent_slice, inputs.n_agents, inputs.original_n_agents))
-        assert (
-            len(inputs.initial_regime_ids)
-            == inputs.agent_slice.stop - inputs.agent_slice.start
-        )
+        assert inputs.width == inputs.agent_slice.stop - inputs.agent_slice.start
         before = len(placed_agents)
         result = run_chunk(inputs=inputs, memory=memory)
         assert len(placed_agents) > before

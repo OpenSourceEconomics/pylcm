@@ -40,7 +40,7 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
     def observe_chunk(
         *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
     ) -> ChunkResults:
-        full_chunks.append(inputs.initial_regime_ids.shape[0])
+        full_chunks.append(inputs.width)
         return run_chunk(inputs=inputs, memory=memory)
 
     with monkeypatch.context() as capture:

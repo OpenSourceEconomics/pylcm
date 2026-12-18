@@ -43,7 +43,7 @@ def test_a_fixed_agent_width_bounds_complete_dispatched_chunks(
     def observe_chunk(
         *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
     ) -> ChunkResults:
-        chunks.append(int(inputs.initial_regime_ids.shape[0]))
+        chunks.append(inputs.width)
         window = inputs.agent_slice
         assert isinstance(window, slice)
         assert isinstance(window.start, int)

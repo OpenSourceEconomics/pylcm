@@ -56,7 +56,7 @@ def test_full_cohort_is_profiled_once_before_dispatch_on_each_public_call(
     ) -> ChunkResults:
         # A whole-shape profile must finish before this numerical execution starts.
         assert len(profiles) == len(chunks) + 1
-        chunks.append(int(inputs.initial_regime_ids.shape[0]))
+        chunks.append(inputs.width)
         return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", observe_profile)

@@ -75,6 +75,7 @@ from _lcm.simulation.assembly import concatenate_arrays, take_rows
 from _lcm.simulation.chunk_admission import PreparedSimulationChunks
 from _lcm.simulation.chunk_inputs import (
     SimulationCallInputs,
+    SimulationChunkInputs,
     prepare_simulation_call_inputs,
     prepare_simulation_chunk_inputs,
 )
@@ -605,7 +606,8 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
             else None
         )
 
-        chunk_results: list[AgentChunkResults] = []
+        chunk_results: tuple[AgentChunkResults, ...] = ()
+        population_states = tuple((name, initial_states[name]) for name in state_names)
         dissolution_records: tuple[DissolutionFallback, ...] = ()
         completed_setup = (
             None
@@ -634,58 +636,43 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
         with solve_phase(
             name="simulation_chunks_by_period", logger=logger, call_id=call_id
         ):
-            window_inputs: list[AgentChunkInputs] = []
-            for window, _ in windows:
-                window_columns, memory = _population_windows(
-                    arrays=(
-                        *(initial_states[name] for name in state_names),
-                        initial_conditions["regime_id"],
-                        initial_own_member,
-                        starting_periods,
-                    ),
-                    window=window,
-                    memory=memory,
-                )
-                window_inputs.append(
-                    AgentChunkInputs(
-                        initial_states=frozendict(
-                            zip(state_names, window_columns[:-3], strict=True)
-                        ),
-                        initial_regime_ids=window_columns[-3],
-                        initial_own_member=window_columns[-2],
-                        starting_periods=window_columns[-1],
-                        n_agents=n_agents,
-                        agent_slice=window,
-                        original_n_agents=original_n_agents,
-                        regimes=regimes,
-                        regime_names_to_ids=regime_names_to_ids,
-                        regime_ids_to_names=regime_ids_to_names,
-                        period_to_regime_to_V_arr=period_to_regime_to_V_arr,
-                        period_to_regime_to_sim_policy=(period_to_regime_to_sim_policy),
-                        period_to_regime_to_replay_reader=(
-                            period_to_regime_to_replay_reader
-                        ),
-                        flat_params=flat_params,
-                        ages=ages,
-                        seed=seed,
-                        taste_shock_seed=taste_shock_seed,
-                        taste_addresses=taste_addresses,
-                        logger=logger,
-                        device_ids=device_ids,
-                        call_inputs=call_inputs,
-                        process_grid_resolver=process_grid_resolver,
-                        shock_paths=shock_paths,
-                        current_iid_overrides=current_iid_overrides,
-                        node_axis_inputs=node_axis_inputs,
-                        process_code_reads=process_code_reads,
-                    )
-                )
-                # The chunk's inputs now own the window: no other reference to it
-                # may outlive the chunks.
-                del window_columns
             windows_results, windows_records, memory = (
                 _simulate_windows_period_by_period(
-                    chunks=tuple(window_inputs),
+                    chunks=tuple(
+                        AgentChunkInputs(
+                            population_states=population_states,
+                            population_regime_ids=initial_conditions["regime_id"],
+                            population_own_member=initial_own_member,
+                            population_starting_periods=starting_periods,
+                            n_agents=n_agents,
+                            agent_slice=window,
+                            original_n_agents=original_n_agents,
+                            regimes=regimes,
+                            regime_names_to_ids=regime_names_to_ids,
+                            regime_ids_to_names=regime_ids_to_names,
+                            period_to_regime_to_V_arr=period_to_regime_to_V_arr,
+                            period_to_regime_to_sim_policy=(
+                                period_to_regime_to_sim_policy
+                            ),
+                            period_to_regime_to_replay_reader=(
+                                period_to_regime_to_replay_reader
+                            ),
+                            flat_params=flat_params,
+                            ages=ages,
+                            seed=seed,
+                            taste_shock_seed=taste_shock_seed,
+                            taste_addresses=taste_addresses,
+                            logger=logger,
+                            device_ids=device_ids,
+                            call_inputs=call_inputs,
+                            process_grid_resolver=process_grid_resolver,
+                            shock_paths=shock_paths,
+                            current_iid_overrides=current_iid_overrides,
+                            node_axis_inputs=node_axis_inputs,
+                            process_code_reads=process_code_reads,
+                        )
+                        for window, _ in windows
+                    ),
                     n_steps=step_count(ages),
                     host_device=cast("jax.Device", host_device),
                     memory=memory,
@@ -702,8 +689,7 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                     regimes=regimes,
                 )
             )
-            del window_inputs
-            chunk_results.extend(windows_results)
+            chunk_results = windows_results
             # Reported in the order chunk by chunk would report them.
             dissolution_records = (*dissolution_records, *windows_records)
     progress = ComponentProgress()
@@ -740,24 +726,12 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                     # rows; the trailing pad rows are dropped once, after the loop,
                     # by `trim_pad_from_raw_results`. Grouped, every chunk gathers
                     # `batch_size` original rows of one code.
-                    window_columns, memory = _population_windows(
-                        arrays=(
-                            *(initial_states[name] for name in state_names),
-                            initial_conditions["regime_id"],
-                            initial_own_member,
-                            starting_periods,
-                        ),
-                        window=agent_slice,
-                        memory=memory,
-                    )
                     chunk, chunk_records, memory = _simulate_agent_chunk(
                         inputs=AgentChunkInputs(
-                            initial_states=frozendict(
-                                zip(state_names, window_columns[:-3], strict=True)
-                            ),
-                            initial_regime_ids=window_columns[-3],
-                            initial_own_member=window_columns[-2],
-                            starting_periods=window_columns[-1],
+                            population_states=population_states,
+                            population_regime_ids=initial_conditions["regime_id"],
+                            population_own_member=initial_own_member,
+                            population_starting_periods=starting_periods,
                             n_agents=n_agents,
                             agent_slice=agent_slice,
                             code=code,
@@ -791,7 +765,6 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                         ),
                         memory=memory,
                     )
-                    del window_columns
                     dissolution_records = (*dissolution_records, *chunk_records)
                     if host_device is not None:
                         # `block_until_ready` forces the D2H copy to complete
@@ -801,12 +774,12 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                         chunk, memory = offload_chunk(
                             tree=chunk, host_device=host_device, memory=memory
                         )
-                    chunk_results.append(chunk)
+                    chunk_results = (*chunk_results, chunk)
                     if memory is not None:
                         memory = (
                             memory.with_unit_closed()
                             .with_chunk_inputs(tree=())
-                            .with_outputs(tree=tuple(chunk_results))
+                            .with_outputs(tree=chunk_results)
                         )
             if component_values is not None and group_windows:
                 # Every chunk of the code has finished reading its values
@@ -826,7 +799,7 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
         ] = frozendict()
         if chunk_results:
             simulation_results, memory = _concatenate_chunk_results(
-                chunk_results=tuple(chunk_results), regimes=regimes, memory=memory
+                chunk_results=chunk_results, regimes=regimes, memory=memory
             )
         if group_plan is not None:
             simulation_results, memory = _restore_agent_order(
@@ -1234,11 +1207,18 @@ def _initialize_chunk_state(
 
 @dataclass(frozen=True, kw_only=True)
 class AgentChunkInputs:
-    """Inputs `_simulate_agent_chunk` and `_agent_chunk_periods` take for one chunk."""
+    """Inputs `_simulate_agent_chunk` and `_agent_chunk_periods` take for one chunk.
 
-    initial_states: frozendict[StateOrActionName, Float1D | IntND]
-    initial_regime_ids: Int1D
-    starting_periods: Int1D
+    The record holds the whole population's columns and the chunk's window of rows,
+    never the chunk's own rows: the chunk takes those when it starts, so they live
+    only until they are placed.
+    """
+
+    population_states: tuple[tuple[StateOrActionName, Float1D | IntND], ...]
+    """Every agent's initial state, by state name in the order of the columns."""
+    population_regime_ids: Int1D
+    population_own_member: Int1D
+    population_starting_periods: Int1D
     n_agents: int
     agent_slice: slice | AgentRows
     code: int | None = None
@@ -1252,7 +1232,6 @@ class AgentChunkInputs:
     ages: TimeAxis
     seed: int | PRNGKey
     logger: logging.Logger
-    initial_own_member: Int1D
     period_to_regime_to_sim_policy: PeriodToRegimeToSimulationPolicy | None = None
     period_to_regime_to_replay_reader: _PeriodToRegimeToReplayReader = frozendict({})
     device_ids: tuple[int, ...] = ()
@@ -1268,6 +1247,14 @@ class AgentChunkInputs:
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({})
+
+    @property
+    def width(self) -> int:
+        """The number of rows the chunk simulates."""
+        window = self.agent_slice
+        if isinstance(window, AgentRows):
+            return len(window.rows)
+        return window.stop - window.start
 
 
 type AgentChunkResults = frozendict[
@@ -1340,6 +1327,60 @@ def _simulate_agent_chunk(
         step += 1
 
 
+def _place_chunk_window(
+    *, inputs: AgentChunkInputs, memory: SimulationMemory | None
+) -> tuple[
+    tuple[SimulationChunkInputs, tuple[StatesPerRegime, Int1D, Int1D, PRNGKeyND]],
+    SimulationMemory | None,
+]:
+    """Take the chunk's rows of the population and place them on its devices.
+
+    The rows taken live only in this call and in the memory, which charges them
+    until the chunk's first unit opens; the chunk keeps only the placed copies.
+
+    Returns the placed chunk inputs, the chunk's carriers and the memory.
+    """
+    columns, memory = _population_windows(
+        arrays=(
+            *(array for _, array in inputs.population_states),
+            inputs.population_regime_ids,
+            inputs.population_own_member,
+            inputs.population_starting_periods,
+        ),
+        window=inputs.agent_slice,
+        memory=memory,
+    )
+    initial_states = frozendict(
+        zip(
+            (name for name, _ in inputs.population_states),
+            columns[:-3],
+            strict=True,
+        )
+    )
+    chunk_inputs, memory = prepare_simulation_chunk_inputs(
+        initial_states=initial_states,
+        initial_regime_ids=columns[-3],
+        initial_own_member=columns[-2],
+        starting_periods=columns[-1],
+        flat_params=inputs.flat_params,
+        regimes=inputs.regimes,
+        device_ids=inputs.device_ids,
+        memory=memory,
+        call_inputs=inputs.call_inputs,
+        process_grid_resolver=inputs.process_grid_resolver,
+    )
+    carriers, memory = _initialize_chunk_state(
+        initial_states=initial_states,
+        initial_regime_ids=chunk_inputs.initial_regime_ids,
+        initial_own_member=chunk_inputs.initial_own_member,
+        regimes=inputs.regimes,
+        device_ids=inputs.device_ids,
+        seed=inputs.seed,
+        memory=memory,
+    )
+    return (chunk_inputs, carriers), memory
+
+
 def _agent_chunk_periods(  # noqa: PLR0915
     *,
     inputs: AgentChunkInputs,
@@ -1361,8 +1402,8 @@ def _agent_chunk_periods(  # noqa: PLR0915
     per chunk can instead run every chunk through one period before any starts
     the next.
 
-    `initial_states`, `initial_regime_ids`, and `starting_periods` are already
-    sliced to this chunk's agents; `n_agents` and `agent_slice` describe the
+    The chunk takes its rows of the population when it starts, see
+    `_place_chunk_window`; `n_agents` and `agent_slice` describe the
     chunk's position in the full population so RNG keys stay full-population and are
     sliced, or for a grouped chunk gathered, by original row. `code` is the code of
     the grouping state every agent of a grouped chunk holds, `None` ungrouped;
@@ -1370,9 +1411,8 @@ def _agent_chunk_periods(  # noqa: PLR0915
     axis, `None` for every code.
     The key stream is re-derived from `seed` here so the per-period carry is
     identical across chunks (it is agent-count-independent).
-    `initial_own_member`: each agent's seeded role, already sliced to
-    this chunk. It is carried through the period loop and updated wherever a
-    gated edge routes a row, so a dissolution follows the row's own leg.
+    Each agent's seeded role is carried through the period loop and updated
+    wherever a gated edge routes a row, so a dissolution follows the row's own leg.
     `device_ids`: the model's device ids, ascending; empty names every device
     JAX reports.
 
@@ -1384,9 +1424,6 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
     Returns the dissolution fallbacks of this chunk's agents with the memory.
     """
-    initial_states = inputs.initial_states
-    initial_regime_ids = inputs.initial_regime_ids
-    starting_periods = inputs.starting_periods
     n_agents = inputs.n_agents
     agent_slice = inputs.agent_slice
     code = inputs.code
@@ -1396,50 +1433,27 @@ def _agent_chunk_periods(  # noqa: PLR0915
     regime_names_to_ids = inputs.regime_names_to_ids
     regime_ids_to_names = inputs.regime_ids_to_names
     period_to_regime_to_V_arr = inputs.period_to_regime_to_V_arr
-    flat_params = inputs.flat_params
     ages = inputs.ages
-    seed = inputs.seed
     logger = inputs.logger
-    initial_own_member = inputs.initial_own_member
     period_to_regime_to_sim_policy = inputs.period_to_regime_to_sim_policy
     period_to_regime_to_replay_reader = inputs.period_to_regime_to_replay_reader
-    device_ids = inputs.device_ids
-    call_inputs = inputs.call_inputs
     taste_shock_seed = inputs.taste_shock_seed
     taste_addresses = inputs.taste_addresses
-    process_grid_resolver = inputs.process_grid_resolver
     shock_paths = inputs.shock_paths
     current_iid_overrides = inputs.current_iid_overrides
     node_axis_inputs = inputs.node_axis_inputs
     process_code_reads = inputs.process_code_reads
     dissolution_records: tuple[DissolutionFallback, ...] = ()
-    chunk_inputs, memory = prepare_simulation_chunk_inputs(
-        initial_states=initial_states,
-        initial_regime_ids=initial_regime_ids,
-        initial_own_member=initial_own_member,
-        starting_periods=starting_periods,
-        flat_params=flat_params,
-        regimes=regimes,
-        device_ids=device_ids,
-        memory=memory,
-        call_inputs=call_inputs,
-        process_grid_resolver=process_grid_resolver,
-    )
+    (
+        (chunk_inputs, (states, agent_regime_ids, own_member, key)),
+        memory,
+    ) = _place_chunk_window(inputs=inputs, memory=memory)
     devices = chunk_inputs.devices
     flat_params = chunk_inputs.flat_params
     initial_regime_ids = chunk_inputs.initial_regime_ids
     initial_own_member = chunk_inputs.initial_own_member
     starting_periods = chunk_inputs.starting_periods
     base_state_action_spaces = chunk_inputs.base_state_action_spaces
-    (states, agent_regime_ids, own_member, key), memory = _initialize_chunk_state(
-        initial_states=initial_states,
-        initial_regime_ids=initial_regime_ids,
-        initial_own_member=initial_own_member,
-        regimes=regimes,
-        device_ids=device_ids,
-        seed=seed,
-        memory=memory,
-    )
 
     taste_key, memory = create_taste_shock_key(
         seed=taste_shock_seed if taste_addresses else None,

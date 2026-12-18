@@ -162,6 +162,21 @@ class ChunkPreparation(TypedDict):
     current_iid_override_schema: NotRequired[chunk_admission.CurrentIIDOverrideSchema]
 
 
+class ChunkInputPlacement(TypedDict):
+    initial_states: frozendict[
+        simulation.StateOrActionName, simulation.Float1D | simulation.IntND
+    ]
+    initial_regime_ids: simulation.Int1D
+    initial_own_member: simulation.Int1D
+    starting_periods: simulation.Int1D
+    flat_params: simulation.FlatParams
+    regimes: frozendict[simulation.RegimeName, simulation.Regime]
+    device_ids: tuple[int, ...]
+    memory: simulation.SimulationMemory | None
+    call_inputs: NotRequired[simulation.SimulationCallInputs | None]
+    process_grid_resolver: NotRequired[simulation.ProcessGridResolver | None]
+
+
 type ChunkResults = simulation.ChunkOutcome
 type EntryCaptureResult = entry_inputs.SimulationEntryInputs | None
 type ChunkPreparationResult = chunk_admission.PreparedSimulationChunks
