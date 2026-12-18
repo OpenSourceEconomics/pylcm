@@ -63,7 +63,7 @@ def _half() -> FloatND:
     return jnp.asarray(0.5)
 
 
-def _left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # The raw Cartesian check must fail, but only economically infeasible rows
     # are undefined. Feasibility cannot be manufactured from this validity mask.
     return jnp.where(consumption <= wealth, 0.5, jnp.nan)
@@ -73,7 +73,7 @@ def _right(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND
     return 1.0 - _left(wealth=wealth, consumption=consumption)
 
 
-def _bad_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # This cell is feasible under every scale in this module.
     return jnp.where((wealth == 1.0) & (consumption == 0.0), 1.5, 0.5)
 
@@ -93,7 +93,7 @@ def _constraint_factory(age: float) -> UserFunction:
     def budget(
         *,
         wealth: ContinuousState,
-        consumption: ContinuousState,
+        consumption: ContinuousAction,
         spending_scale: float,
     ) -> BoolND:
         return consumption <= spending_scale * (

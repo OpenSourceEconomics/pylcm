@@ -67,9 +67,10 @@ from lcm.exceptions import RegimeInitializationError
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
     BoolND,
+    ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
-    IntND,
     RegimeName,
     ScalarInt,
     UserFunction,
@@ -115,21 +116,23 @@ class _Kind:
     high: ScalarInt
 
 
-def _source_utility(*, wealth: FloatND, kind: DiscreteState) -> FloatND:
+def _source_utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
     return 1.0 + wealth + 0.6 * kind
 
 
-def _blind_source_utility(*, wealth: FloatND) -> FloatND:
+def _blind_source_utility(*, wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
 def _destination_utility(
-    *, wealth: FloatND, work: IntND, kind: DiscreteState
+    *, wealth: ContinuousState, work: DiscreteAction, kind: DiscreteState
 ) -> FloatND:
     return 2.0 * wealth + work * (0.9 + 0.1 * kind) + (1 - work) * 0.6
 
 
-def _blind_destination_utility(*, wealth: FloatND, work: IntND) -> FloatND:
+def _blind_destination_utility(
+    *, wealth: ContinuousState, work: DiscreteAction
+) -> FloatND:
     return 2.0 * wealth + work * 0.9 + (1 - work) * 0.6
 
 

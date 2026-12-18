@@ -62,7 +62,7 @@ def _consumption(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
-def _valid_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _valid_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return jnp.where(consumption <= wealth, 0.5, jnp.nan)
 
 
@@ -70,7 +70,7 @@ def _valid_right(*, wealth: ContinuousState, consumption: ContinuousAction) -> F
     return 1.0 - _valid_left(wealth=wealth, consumption=consumption)
 
 
-def _bad_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # (wealth, consumption) = (1, 0) is feasible at every age.
     return jnp.where((wealth == 1.0) & (consumption == 0.0), 1.5, 0.5)
 
@@ -87,7 +87,7 @@ def _limit_factory(age: float) -> UserFunction:
 
 
 def _constraint_factory(age: float) -> UserFunction:
-    def feasible(*, wealth: ContinuousState, consumption: ContinuousState) -> BoolND:
+    def feasible(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
         limit = wealth if age >= 1.0 else jnp.ones_like(wealth)
         return consumption <= limit
 

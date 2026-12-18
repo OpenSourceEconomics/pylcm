@@ -66,6 +66,7 @@ from lcm.solver_api import SolutionResult
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
+    DiscreteState,
     FloatND,
     RegimeName,
     ScalarInt,
@@ -230,16 +231,16 @@ def _utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_of_a(*, consumption: ContinuousAction, a: ScalarInt) -> FloatND:
+def _utility_of_a(*, consumption: ContinuousAction, a: DiscreteState) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a)
 
 
-def _utility_of_b(*, consumption: ContinuousAction, b: ScalarInt) -> FloatND:
+def _utility_of_b(*, consumption: ContinuousAction, b: DiscreteState) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.2 * b)
 
 
 def _utility_of_a_and_b(
-    *, consumption: ContinuousAction, a: ScalarInt, b: ScalarInt
+    *, consumption: ContinuousAction, a: DiscreteState, b: DiscreteState
 ) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a + 0.2 * b)
 
@@ -248,16 +249,16 @@ def _bequest(*, wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_of_a(*, wealth: ContinuousState, a: ScalarInt) -> FloatND:
+def _bequest_of_a(*, wealth: ContinuousState, a: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a)
 
 
-def _bequest_of_b(*, wealth: ContinuousState, b: ScalarInt) -> FloatND:
+def _bequest_of_b(*, wealth: ContinuousState, b: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.2 * b)
 
 
 def _bequest_of_a_and_b(
-    *, wealth: ContinuousState, a: ScalarInt, b: ScalarInt
+    *, wealth: ContinuousState, a: DiscreteState, b: DiscreteState
 ) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a + 0.2 * b)
 
