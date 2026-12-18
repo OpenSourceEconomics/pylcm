@@ -416,16 +416,16 @@ wealth, is the typical case. Declare it as an IID process state, or as a `ShockG
 ```python
 from lcm import Regime
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import ContinuousAction, ContinuousState
+from lcm.typing import ContinuousAction, ContinuousState, FloatND
 
 
-def medical_bill(next_xi):
+def medical_bill(next_xi: FloatND) -> FloatND:
     return 0.4 * jnp.exp(0.5 * next_xi)
 
 
 def next_wealth(
-    *, wealth: ContinuousState, consumption: ContinuousAction, medical_bill
-):
+    *, wealth: ContinuousState, consumption: ContinuousAction, medical_bill: FloatND
+) -> ContinuousState:
     return wealth - consumption - medical_bill
 
 

@@ -97,6 +97,12 @@ def resolve_law(*, transition: Transition | Phased, regime_name: RegimeName) -> 
 def resolve_law(*, transition: object, regime_name: str) -> Law: ...
 ```
 
+A model function's argument that reads a state or action carries the alias of its role
+and grid kind (`ContinuousState`, `DiscreteState`, `ContinuousAction`,
+`DiscreteAction`), also in tests and docs; `Model(...)` refuses anything else (see
+`agent-guide/model-interface.md`). `tools/rewrite_role_annotations.py` rewrites a tree
+that misses them.
+
 `object` and `Any` are for slots that genuinely hold unrelated types. The
 `precise-annotations` hook (`tests/ci/precise_annotations.py`) checks every annotation
 under `src/`, `tests/`, `benchmarks/` and in the `docs/` notebooks, string

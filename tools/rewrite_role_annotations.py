@@ -153,6 +153,15 @@ pytest_runtest_call.hookwrapper = True  # ty: ignore[unresolved-attribute]
 
 
 def _innermost(function: object) -> object:
+    """Return the function the user wrote behind wrappers.
+
+    `__wrapped__` is followed first: a decorator such as a beartype claw
+    returns a function of its own, with a `__code__` whose source is not the
+    user's file.
+    """
+    seen = 0
+    while callable(getattr(function, "__wrapped__", None)) and seen < 10:  # noqa: PLR2004
+        function, seen = function.__wrapped__, seen + 1
     if not callable(function) or hasattr(function, "__code__"):
         return function
     call = type(function).__call__
@@ -227,6 +236,27 @@ def built_edits(
     return [
         (row["file"], row["line"], row["argument"], row["expected"]) for row in rows
     ]
+
+
+def kept_records(*, records: list[Edit], root: Path) -> tuple[list[Edit], Counter[str]]:
+    """Return the records whose function lies in a `.py` file under `root`.
+
+    Every other record is counted by why it is dropped, so that a run which
+    reports violations and rewrites nothing says why.
+    """
+    kept: list[Edit] = []
+    dropped: Counter[str] = Counter()
+    for record in records:
+        file = record[0]
+        if file.startswith("<") or not Path(file).exists():
+            dropped["no source file"] += 1
+        elif not file.endswith(".py"):
+            dropped["not a .py file"] += 1
+        elif not Path(file).resolve().is_relative_to(root):
+            dropped["source file outside the root"] += 1
+        else:
+            kept.append(record)
+    return kept, dropped
 
 
 # Declarations -----------------------------------------------------------------
@@ -622,7 +652,7 @@ def _after_docstring(tree: ast.Module) -> int:
     return 0
 
 
-def harmonize(*, text: str) -> tuple[str, int]:
+def harmonize(*, text: str, skip: frozenset[str] = frozenset()) -> tuple[str, int]:
     """Give every reader and producer of a role-annotated name the same alias.
 
     The function graph requires one annotation per name. A name that is a state
@@ -631,7 +661,8 @@ def harmonize(*, text: str) -> tuple[str, int]:
     and its other readers have to read it. Within one source text, a name read
     with exactly one role alias has its `FloatND` and `IntND` readers and the
     return of its producers (a function of that name, or one declared under
-    that key in `functions=`) set to the alias.
+    that key in `functions=`) set to the alias. A name in `skip`, one the built
+    models read under different aliases, is left alone.
     """
     tree = ast.parse(text)
     functions = [
@@ -646,7 +677,11 @@ def harmonize(*, text: str) -> tuple[str, int]:
                 spelled = ast.unparse(argument.annotation)
                 if spelled in ROLE_ALIASES:
                     aliases[argument.arg].add(spelled)
-    single = {name: found.pop() for name, found in aliases.items() if len(found) == 1}
+    single = {
+        name: found.pop()
+        for name, found in aliases.items()
+        if len(found) == 1 and name not in skip
+    }
     producers = {node.name: node.name for node in functions if node.name in single}
     declared = (
         keyword.value
@@ -841,11 +876,8 @@ def main() -> None:
         if args.records is not None
         else []
     )
-    built = [
-        (file, line, argument, alias)
-        for file, line, argument, alias in built
-        if Path(file).resolve().is_relative_to(root) and file.endswith(".py")
-    ]
+    recorded = len(built)
+    built, dropped = kept_records(records=built, root=root)
     declared, conflicts = declared_edits(files)
     by_argument: dict[tuple[str, int, str], set[Alias]] = defaultdict(set)
     for file, line, argument, alias in (*built, *declared):
@@ -864,7 +896,12 @@ def main() -> None:
         for file in counts:
             path = Path(file)
             if path.suffix == ".py":
-                text, harmonized[file] = harmonize(text=path.read_text())
+                text, harmonized[file] = harmonize(
+                    text=path.read_text(),
+                    skip=frozenset(
+                        argument for unit, _, argument in unsatisfiable if unit == file
+                    ),
+                )
                 path.write_text(text)
     print(f"{sum(harmonized.values()):6d}  readers and producers harmonized")
     per_directory: Counter[str] = Counter()
@@ -875,9 +912,18 @@ def main() -> None:
         print(f"{n:6d}  {directory}")
     print(f"{sum(counts.values()):6d}  total arguments rewritten")
     for key in sorted(unsatisfiable):
-        print(f"unsatisfiable: {key[0]}:{key[1]} {key[2]} {sorted(by_argument[key])}")
+        print(
+            "needs two functions or a hand decision: "
+            f"{key[0]}:{key[1]} {key[2]} {sorted(by_argument[key])}"
+        )
     for line in conflicts:
-        print(f"unsatisfiable (declarations): {line}")
+        print(f"needs two functions or a hand decision (declarations): {line}")
+    print(f"{recorded:6d}  violations recorded by built models")
+    for reason, n in sorted(dropped.items()):
+        print(f"{n:6d}  records dropped: {reason}")
+    if recorded and not sum(counts.values()):
+        print("Built models reported violations, and nothing was rewritten.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

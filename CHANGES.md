@@ -5,6 +5,31 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### An argument that reads a state or action carries its role alias (breaking)
+
+- Every model function that reads a state or action of its regime annotates that
+  argument with the alias for its role and grid kind from `lcm.typing`:
+  `ContinuousState`, `DiscreteState`, `ContinuousAction` or `DiscreteAction`. A
+  `DiscreteGrid` is discrete, also with float category values; every other grid and
+  every stochastic process is continuous. `Model(...)` raises one
+  `ModelInitializationError` listing each argument that carries another annotation or
+  none. The rule holds per regime and phase for functions, constraints, state and
+  regime laws, `JointTransition` parts, Pareto weights, and `Gate` predicates and route
+  projections (against the target regime's states). Return annotations, parameters and
+  derived values are not covered. Each case of a `ByAge` law is checked on its own;
+  a case without an annotation used to pass when another case had one.
+- A function shared by two regimes in which one name has different kinds is refused;
+  write one function per regime. A union of aliases is not accepted.
+- `tools/rewrite_role_annotations.py` rewrites a project's annotations from the models
+  its tests build and from the declarations in its docs and notebooks (see "Annotating
+  States and Actions" in the model-definition guide).
+- Functions the engine builds annotate a state or action with its alias and any other
+  name with the annotation its readers agree on. Two functions that annotate one
+  derived name differently, a joint-transition node read without an annotation, a
+  derived name a condition reads whose producer has no return annotation, and a
+  nested endogenous-grid keeper whose outer post-decision no function annotates now
+  raise `ModelInitializationError` where a default was used before.
+
 ### A read across a sharded discrete state that can change its code is planned and charged
 
 - In a model with `sharded_states`, a sharded state whose law toward the target regime is

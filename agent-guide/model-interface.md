@@ -85,6 +85,27 @@ Model(
   and owning regimes), also when `fixed_params` supplies it. Gate predicates and route
   projections are exempt: they run on the target's grid, so such a name is an edge
   parameter there.
+- An argument that names a state or action of its regime, in that phase, is annotated
+  with the alias for its role and grid kind: `ContinuousState`, `DiscreteState`,
+  `ContinuousAction`, `DiscreteAction` (`DiscreteGrid` is discrete, any other grid or
+  process continuous). `Model(...)` refuses any other annotation, or none, in one
+  `ModelInitializationError` listing regime, function, argument, found and expected
+  (`src/lcm/_role_annotations.py`, called in `Model._init_declarations` after
+  pruning). It covers functions, constraints, state and regime
+  laws, joint-transition parts, Pareto weights, and gate predicates and route
+  projections, which are checked against the TARGET's states and actions. Return
+  annotations, parameters and derived values are not covered; a role alias on a name
+  that is no state or action is allowed. A function shared by two regimes in which one
+  name has different kinds is refused: write two functions (a union of aliases is not
+  accepted). Functions the engine builds take the same aliases from
+  `_lcm.argument_annotations.role_alias`; any other name they read takes the
+  annotation its readers agree on (`agreed_annotation`); only an unread
+  joint-transition node (`Any`) and a runtime parameter a condition reads
+  (`FloatND`) take a fixed annotation.
+  The check reads the functions the user wrote: a callable object the engine
+  defines names them in `__lcm_source__`, `__lcm_sources__` (empty for a function
+  the engine writes itself) or `__wrapped__`, and one that names none is refused
+  with `ModelInitializationError`. A new engine wrapper declares its sources.
 - Edge parameters belong to the edges: the parameter path of an edge-declared callable
   is its declaration path under `params["edges"]` — `[source][arg]` for a law over all
   targets, `[source][target][arg]` for a per-target cell (gated or not), and

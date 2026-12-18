@@ -208,6 +208,85 @@ Use this for irregular age spacing.
 - `ages.period_to_age(period)` — convert period index to age
 - `ages.get_periods_where(predicate)` — get periods matching a condition
 
+## Annotating States and Actions
+
+A function argument that names a state or action of its regime is annotated with the
+alias for its role and grid kind from `lcm.typing`: `ContinuousState`, `DiscreteState`,
+`ContinuousAction` or `DiscreteAction`. A `DiscreteGrid` is discrete, also when its
+categories carry float values, and every other grid, a stochastic process included, is
+continuous. `Model(...)` refuses an argument that reads a state or action under any
+other annotation or under none, and lists every such argument at once.
+
+```python
+import jax.numpy as jnp
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+)
+
+
+def utility(
+    *,
+    consumption: ContinuousAction,  # LinSpacedGrid action
+    labor_supply: DiscreteAction,  # DiscreteGrid action
+    wealth: ContinuousState,  # LinSpacedGrid state
+    health: DiscreteState,  # DiscreteGrid state
+) -> FloatND:
+    return jnp.log(consumption) - labor_supply + 0.0 * wealth * health
+
+
+def refused_utility(
+    *, consumption: FloatND
+) -> FloatND:  # refused: not ContinuousAction
+    return jnp.log(consumption)
+```
+
+The rule covers the arguments of every function of the regime in each phase: utility,
+helper functions, constraints, state transitions, the regime transition, the outputs,
+support and probabilities of a `JointTransition`, Pareto weights, and the predicate and
+route projections of a `Gate`, which read the states of the gate's target regime. It
+does not cover return annotations, parameters, or a derived value that is no state or
+action of the regime (a role alias there is allowed). A name that is a state in one
+phase only, such as a `Phased(solve=function, simulate=grid)` state, follows the rule in
+the phase where it is a state.
+
+One function shared by two regimes in which one name has different kinds (a continuous
+process in one regime, a `DiscreteGrid` in the other) is refused: write one function per
+regime. A union such as `ContinuousState | DiscreteState` is not accepted.
+
+To annotate an existing project, run `tools/rewrite_role_annotations.py` from pylcm's
+repository, from the project's root and in its environment:
+
+```console
+pixi run python <pylcm>/tools/rewrite_role_annotations.py \
+    --root . --tests tests --records role-records --paths src tests docs
+```
+
+It builds the models the project's tests build, records every argument `Model(...)`
+refuses and rewrites those annotations; for documentation and notebooks it reads the
+`states=` and `actions=` of each `Regime(...)` and `Model(...)` call instead. Add
+`--dry-run` to list the edits without writing them. By default a test stops at its first
+model; `--thorough` goes on past a model that passes, and `--seconds N` stops a test
+that builds no model within `N` seconds (default 5). Its limits:
+
+- A model built only inside a subprocess, or by code no test runs, is not seen.
+- Within one file, a `FloatND` or `IntND` reader and the return of a name's producers
+  are changed only when the name is read under exactly one alias; arguments typed
+  `float`, `int` or `Scalar*` are changed only where a built model reports them.
+- A function argument that built models or declarations read under different aliases is
+  listed as "needs two functions or a hand decision" and left alone; run with
+  `--thorough` so every model of a test reports.
+- The summary counts the records it could not rewrite and says why (no source file, not
+  a `.py` file, outside `--root`); when models reported violations and nothing was
+  rewritten, the tool exits with status 1.
+- A deliberately unannotated helper must be passed with `--exclude`.
+
+Run the project's formatter and linter afterwards; `ruff check --fix` removes imports
+that no longer serve.
+
 ## Model Validation Rules
 
 The `Model` constructor validates:
@@ -220,6 +299,8 @@ The `Model` constructor validates:
   with `_`. `edges` is reserved: it names the root of the edge parameters, so no regime,
   function or function argument may take it.
 - `regime_id_class` fields must exactly match the `regimes` dict keys.
+- Every argument that reads a state or action carries its role alias (see
+  [Annotating States and Actions](#annotating-states-and-actions)).
 - All states and actions must be used by at least one function (utility, constraints, or
   transitions). A state a regime only carries, for example with `fixed_transition`, is
   used when a regime it can transition into keeps the state, because that regime's value
