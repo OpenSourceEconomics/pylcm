@@ -358,6 +358,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   value in its last bit. In a DC-EGM model with taste shocks a few cells differ by one
   unit in the last place at float64, and the values equal the previous release's bit
   for bit when the regime ids are declared in the order of the names.
+- When NB-EGM tries another input shape during a budgeted simulation, it releases
+  the arrays from the failed attempt first. It reports a memory or planning error
+  immediately, even with `probe_failure="assume_declared"`.
 - With `NBEGM(probe_schedule=...)`, a validation probe that reads a parameter which the
   probed regime does not supply now takes the value of the regime the probed law
   targets. If no target is known and other regimes set the parameter to different

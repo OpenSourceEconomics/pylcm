@@ -169,7 +169,7 @@ class ReplayReader(Protocol):
         states: frozendict[StateName, FloatND | IntND],
         fallback_actions: frozendict[ActionName, ValueND],
     ) -> ActionOutput:
-        """Return each named action as a scalar or per-agent-broadcastable array.
+        """Return a JAX array per action that broadcasts to one value per agent.
 
         ``states`` contains the regime's full per-agent simulation state, including
         any carried-only states omitted from ``SimulationBuildContext``.

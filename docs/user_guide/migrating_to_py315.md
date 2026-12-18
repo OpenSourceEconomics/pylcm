@@ -61,6 +61,12 @@ each age-specific function. Use named functions for model inputs. For large proj
 follow the [annotation tool instructions](defining_models.md) and review the resulting
 changes.
 
+For a composition action, use the state and action types of the source regime in the
+functions that check availability, adjust utility or calculate transfers. Use the same
+types in projections to a destination or counterparty. A gate and its route projections
+read the target regime. For a shock probability or coefficient, check the types in each
+regime that uses the shock.
+
 ## Make model functions pure
 
 For the same inputs, a function must give the same result and leave its inputs and the
