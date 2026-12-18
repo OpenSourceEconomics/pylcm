@@ -1086,7 +1086,8 @@ def _imported_names(
                 if node.module == "jaxtyping":
                     jaxtyping.add(local)
             elif isinstance(node, ast.Import) and alias.name in _TYPING_SOURCES:
-                modules[local] = alias.name
+                # A dotted import binds the top-level package unless it has an alias.
+                modules[local] = alias.name if alias.asname else local
     return _Names(
         imported=frozendict(imported),
         modules=frozendict(modules),

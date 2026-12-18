@@ -119,6 +119,11 @@ COUNTED = (
         id="collections-abc-attribute",
     ),
     pytest.param(
+        "import collections.abc as abc\nx: abc.Mapping[str, int]\n",
+        (2,),
+        id="collections-abc-alias",
+    ),
+    pytest.param(
         "import collections as c\nx: c.abc.Mapping[str, int]\n"
         "y: 'c.abc.MutableMapping[str, int]'",
         (2, 3),
