@@ -509,8 +509,9 @@ surfaces as early as it can be seen.
 - Every parent that reads the continuation declares that same `key` in
   `required_continuation_keys`. A reachable target that publishes another key, or none,
   is refused while the model builds, with both regimes and the demanded version named.
-- The child kernel returns `KernelOutput(value=..., continuations={key: payload})`. A
-  missing required continuation, a payload under a key other than the child's declared
+- The child kernel returns
+  `KernelOutput(value=..., continuations=frozendict({key: payload}))`. A missing
+  required continuation, a payload under a key other than the child's declared
   `ContinuationSpec.artifact_key`, or a payload that is not a `ContinuationArtifact` is
   refused during the solve, with the regime and period named.
 
@@ -680,7 +681,7 @@ The reader receives only this public `SimulationBuildContext` and the validated
 `ReplayRouteSnapshot`. Its call has this shape:
 
 ```text
-reader(states={...}, fallback_actions={...})
+reader(states=frozendict({...}), fallback_actions=frozendict({...}))
     -> ActionOutput(actions=frozendict({"consumption": ...}))
 ```
 
