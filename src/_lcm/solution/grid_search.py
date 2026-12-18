@@ -120,8 +120,10 @@ lazy from _lcm.current_iid import (
     CURRENT_IID_NODES_ARGUMENT,
     CURRENT_IID_ROWS_ARGUMENT,
 )
+lazy from _lcm.regime_building.age_normalization import continuation_info_lookup
 lazy from _lcm.regime_building.decoupled import get_decoupled_max_Q_over_a
 lazy from _lcm.regime_building.max_Q_over_a import (
+    continuation_in_axes,
     get_action_partitioned_max_Q_over_a,
     get_max_Q_over_a,
     get_streaming_max_Q_over_a,
@@ -195,6 +197,22 @@ def _select_width_keyword(*, context: SolverBuildContext, prefix: str) -> str:
         suffix += 1
         candidate = f"{prefix}_{suffix}"
     return candidate
+
+
+type _ProgramKey = tuple[int, frozendict[RegimeName, tuple[StateName, ...]]]
+
+
+def _co_map_target_states(
+    *, context: SolverBuildContext, step: int, target_regimes: tuple[RegimeName, ...]
+) -> frozendict[RegimeName, tuple[StateName, ...]]:
+    """Read each continuation layout on its target-period grid."""
+    if not context.co_map_state_names:
+        return frozendict()
+    target_info = continuation_info_lookup(
+        period_to_regime_v_interp=context.period_to_regime_v_interp,
+        regime_to_v_interpolation_info=context.regime_to_v_interpolation_info,
+    )(step)
+    return frozendict({name: target_info[name].state_names for name in target_regimes})
 
 
 @beartype(conf=REGIME_CONF)
@@ -311,13 +329,13 @@ class GridSearch(Solver):
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Build one max-Q-over-a period adapter per period.
 
-        Periods sharing the same Q_and_F object reuse the same selected program
+        Periods sharing the same Q_and_F object and target layouts reuse the program
         function so the execution layer can deduplicate their lowerings. An eligible
         route constructs only the streamed function; its dense evaluator remains an
         independently constructed test oracle rather than a second production path.
         """
-        program_functions: dict[int, Callable[..., PytreeValue]] = {}
-        broadcast_extents: dict[int, int] = {}
+        program_functions: dict[_ProgramKey, Callable[..., PytreeValue]] = {}
+        broadcast_extents: dict[_ProgramKey, int] = {}
         result: dict[int, PeriodKernel] = {}
         action_streaming = _classify_action_streaming(context=context)
         stream_actions = action_streaming is _ActionStreamingDisposition.STREAMED
@@ -357,10 +375,9 @@ class GridSearch(Solver):
             _select_cell_width_keyword(context=context) if cell_extent > 1 else None
         )
         n_discrete_action_axes = len(context.state_action_space.discrete_actions)
-        flattened_bound_programs: set[int] = set()
+        flattened_bound_programs: set[_ProgramKey] = set()
         for step, Q_and_F in context.Q_and_F_functions.items():
             current_iid_plan = context.current_iid_plans.get(step)
-            q_id = id(current_iid_plan) if current_iid_plan is not None else id(Q_and_F)
             target_regimes = (
                 ()
                 if step == context.solution_reachability.n_steps - 1
@@ -368,6 +385,13 @@ class GridSearch(Solver):
                     step=step,
                     source=context.regime_name,
                 )
+            )
+            target_states = _co_map_target_states(
+                context=context, step=step, target_regimes=target_regimes
+            )
+            q_id: _ProgramKey = (
+                id(current_iid_plan) if current_iid_plan is not None else id(Q_and_F),
+                target_states,
             )
             if q_id not in program_functions:
                 broadcast_state_names = (
@@ -391,10 +415,9 @@ class GridSearch(Solver):
                     "untiled_state_names": untiled_state_names,
                     "broadcast_state_names": broadcast_state_names,
                     "co_map_state_names": context.co_map_state_names,
-                    # Periods sharing one `Q_and_F` share its target tuple.
-                    "co_map_v_arr_in_axes": tuple(
-                        frozendict({name: axes[name] for name in target_regimes})
-                        for axes in context.co_map_v_arr_in_axes
+                    "co_map_v_arr_in_axes": continuation_in_axes(
+                        co_map_state_names=context.co_map_state_names,
+                        target_states=target_states,
                     ),
                     "members": context.members,
                     "pareto_weights": context.pareto_weights,
@@ -443,6 +466,7 @@ class GridSearch(Solver):
                     reducer = (
                         get_streaming_max_Q_over_a(
                             **common_kwargs,
+                            co_map_target_states=target_states,
                             current_iid_plan=current_iid_plan,
                             action_width_keyword=action_width_keyword,
                         )

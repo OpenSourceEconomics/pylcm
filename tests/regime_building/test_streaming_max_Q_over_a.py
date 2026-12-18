@@ -523,9 +523,9 @@ def _co_map_arguments() -> _CoMapArguments:
     }
 
 
-def _co_map_kernels() -> tuple[
-    MaxQOverAFunction[BoundedMaxOutput], MaxQOverAFunction[BoundedMaxOutput]
-]:
+def _co_map_kernels(
+    *, reverse_target: bool = False
+) -> tuple[MaxQOverAFunction[BoundedMaxOutput], MaxQOverAFunction[BoundedMaxOutput]]:
     kwargs = _single(
         Q_and_F=_co_mapped_Q_and_F,
         batch_sizes=frozendict({"kind": 0, "region": 0, "row": 0}),
@@ -551,17 +551,38 @@ def _co_map_kernels() -> tuple[
             ),
         ),
     )
-    return get_max_Q_over_a(**kwargs), get_streaming_max_Q_over_a(**kwargs)
+    target_states = None
+    if reverse_target:
+        target_states = frozendict(
+            {
+                "carrying_both": ("region", "kind", "row"),
+                "carrying_kind": ("kind", "row"),
+                "carrying_region": ("region", "row"),
+                "passed_through": ("row",),
+            }
+        )
+        kwargs["co_map_v_arr_in_axes"] = max_Q_over_a_module.continuation_in_axes(
+            co_map_state_names=("kind", "region"), target_states=target_states
+        )
+    return get_max_Q_over_a(**kwargs), get_streaming_max_Q_over_a(
+        **kwargs, co_map_target_states=target_states
+    )
 
 
 @pytest.mark.parametrize("block_width", [3])
 @pytest.mark.parametrize("execution", ["aot"])
+@pytest.mark.parametrize("reverse_target", [False, True])
 def test_co_mapped_full_V_streaming_matches_dense_and_preserves_state_axes(
-    *, block_width: int, execution: str
+    *, block_width: int, execution: str, reverse_target: bool
 ) -> None:
-    dense, raw_streamed = _co_map_kernels()
+    dense, raw_streamed = _co_map_kernels(reverse_target=reverse_target)
     streamed = functools.partial(raw_streamed, _lcm_action_block_width=block_width)
     arguments = _co_map_arguments()
+    if reverse_target:
+        leaves = arguments["next_regime_to_V_arr"]
+        arguments["next_regime_to_V_arr"] = frozendict(
+            {**leaves, "carrying_both": jnp.swapaxes(leaves["carrying_both"], 0, 1)}
+        )
 
     def evaluate(func: Callable[..., BoundedMaxOutput]) -> BoundedMaxOutput:
         if execution == "eager":
@@ -727,9 +748,6 @@ def _action_streaming_route_context(
         "has_taste_shocks": has_taste_shocks,
         "enable_jit": enable_jit,
         "co_map_state_names": co_map_state_names,
-        "co_map_v_arr_in_axes": tuple(
-            frozendict({"target": 0}) for _ in co_map_state_names
-        ),
         "edge_reference_regimes": edge_reference_regimes,
         "edge_target_regimes": edge_target_regimes,
     }

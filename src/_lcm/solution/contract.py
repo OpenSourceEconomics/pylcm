@@ -490,17 +490,9 @@ class SolverBuildContext:
     co_map_state_names: tuple[StateName, ...] = ()
     """Fixed, distributed state names co-mapped with the continuation V.
 
-    Their axes are the leading axes of the value-function array; a solver that reads
-    the continuation V slices each off and reads only the device-local slice, so no
-    all-gather is inserted. Empty when no state qualifies.
-    """
-
-    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = ()
-    """Per-co-map-state `in_axes` for the continuation-V mapping, aligned with
-    `co_map_state_names`.
-
-    Each entry maps a regime name to `0` (its value-function leaf carries that state —
-    slice it) or `None` (the state is pruned from that regime — pass the leaf through).
+    These names lead the source grid. Each target can carry a different subset
+    in different positions. Map each name at its position on the target grid
+    after the earlier maps have sliced their axes.
     """
 
     invariant_bindings: tuple[StateName, ...] = ()

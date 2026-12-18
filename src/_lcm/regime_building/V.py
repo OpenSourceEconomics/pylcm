@@ -139,8 +139,8 @@ def get_V_interpolator(
         co_map_state_names: Tuple of discrete state names whose axes the caller has
             already sliced off `V_arr` (one device-local slice per value, via the
             backward-induction co-map). Their coordinates are dropped from the lookup
-            so the interpolation reads the sliced array directly. These must be the
-            leading axes of `V_arr`; only fixed (never-transitioning) states qualify.
+            so the interpolation reads the sliced array directly. Only fixed discrete
+            states qualify. The remaining axes keep their target order.
         interpolate_process_axes: When `True`, build a PROCESS-AWARE interpolator
             (`_get_V_interpolator_process_aware`) instead of the ordinary
             integer-lookup / trailing-continuous-axes interpolator. A non-folded

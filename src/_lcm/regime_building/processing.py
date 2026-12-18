@@ -4791,7 +4791,6 @@ def _prepare_numerical_solution_phase(
     # kernel reads only its device-local slice (no all-gather). Terminal regimes have
     # no continuation, so the set is empty there.
     co_map_state_names: tuple[StateName, ...] = ()
-    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = ()
     counts_raise_landings = _counts_raise_landings(
         gated_continuations=gated_continuations
     )
@@ -4875,19 +4874,6 @@ def _prepare_numerical_solution_phase(
                 f"Current IID in regime {regime_name!r} is not yet composed "
                 "with co-map."
             )
-        # A co-mapped state's axis is sliced only off the leaves that carry it; a
-        # target regime where the state is pruned keeps its full leaf (`None`).
-        co_map_v_arr_in_axes = tuple(
-            frozendict(
-                {
-                    target: 0
-                    if state in regime_to_v_interpolation_info[target].state_names
-                    else None
-                    for target in regime_to_v_interpolation_info
-                }
-            )
-            for state in co_map_state_names
-        )
         decision_Q_and_F = functools.partial(
             _build_Q_and_F_per_period,
             constraint_order=routing.evaluated_names,
@@ -5058,7 +5044,6 @@ def _prepare_numerical_solution_phase(
         has_taste_shocks=has_taste_shocks,
         certainty_equivalent=certainty_equivalent,
         co_map_state_names=co_map_state_names,
-        co_map_v_arr_in_axes=co_map_v_arr_in_axes,
         invariant_bindings=invariant_bindings,
         members=members,
         pareto_weights=pareto_weights,

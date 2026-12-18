@@ -197,9 +197,8 @@ def get_max_Q_over_a(
             of `state_names`.
         co_map_v_arr_in_axes: Per-co-map-state `in_axes` for `next_regime_to_V_arr`,
             aligned with `co_map_state_names`. Each entry is an immutable mapping of
-            regime name to `0` (the leaf carries that state as its current leading
-            axis — slice it) or `None` (the leaf does not carry it — pass it through,
-            e.g. a target regime where the state is pruned).
+            regime name to the current axis of that state on the target leaf,
+            or `None` if the leaf does not carry the state.
         members: Ordered member names. `Q_and_F` returns a stacked per-member
             `Q` (trailing member axis) and the inner reduction reads off each
             member's own value at the shared argmax of the Pareto-weighted
@@ -305,14 +304,8 @@ def get_max_Q_over_a(
     if not co_map_state_names:
         return mapped
 
-    # Co-map each fixed distributed state — the leading V-array axes — with the
-    # matching axis of every `next_regime_to_V_arr` leaf that carries it, outermost
-    # state first. Each map peels the state's leading axis off both the state grid and
-    # the continuation V, so the interpolation reads the device-local slice and
-    # produces axes in `state_names` order. A leaf that does not carry the state (e.g.
-    # a target regime where it is pruned) maps with `None` and passes through. The
-    # vmaps need positional dispatch, so `allow_args` first and restore the kwargs
-    # interface afterwards.
+    # Build from the inside out so source axes appear in declared order.
+    # Each map slices the matching target axis or passes the leaf through.
     mapped = allow_args(mapped)
     for state_name, v_arr_in_axes in zip(
         reversed(co_map_state_names), reversed(co_map_v_arr_in_axes), strict=True
@@ -473,6 +466,7 @@ def get_streaming_max_Q_over_a(
     co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
+    co_map_target_states: frozendict[RegimeName, tuple[StateName, ...]] | None = None,
     action_width_keyword: str = "_lcm_action_block_width",
     cell_width_keyword: str | None = None,
     untiled_state_names: tuple[StateName, ...] = (),
@@ -487,13 +481,14 @@ def get_streaming_max_Q_over_a(
     evaluates actions in canonical C order and publishes each member's value at
     one shared winner plus the empty-feasible-set flag. Ordinary
     states use the existing state productmap. Fixed distributed states retain the
-    dense route co-map access law: each state axis is mapped in lockstep with axis
-    zero of every continuation leaf that carries it.
+    dense route's access pattern. Supply `co_map_target_states` to validate
+    the current position of each state on each continuation leaf.
     """
     _fail_if_streaming_co_map_layout_is_invalid(
         state_names=state_names,
         co_map_state_names=co_map_state_names,
         co_map_v_arr_in_axes=co_map_v_arr_in_axes,
+        co_map_target_states=co_map_target_states,
     )
     extra_param_names = tuple(
         unique_in_order(
@@ -563,11 +558,8 @@ def get_streaming_max_Q_over_a(
     if not co_map_state_names:
         return cast("MaxQOverAFunction[BoundedMaxOutput]", mapped)
 
-    # Preserve the dense route's device-local continuation access exactly. Build
-    # the maps from the innermost co-map axis outward: at runtime the outer map
-    # removes the original leading V axis first, leaving the next co-map axis at
-    # position zero for the nested map. Leaves that do not carry a state use
-    # ``None`` and pass through unchanged.
+    # Build in reverse so each target axis is relative to the leaf that
+    # remains after the outer maps have sliced their own named axes.
     mapped = allow_args(mapped)
     for state_name, v_arr_in_axes in zip(
         reversed(co_map_state_names), reversed(co_map_v_arr_in_axes), strict=True
@@ -910,21 +902,34 @@ def _fail_if_action_width_keyword_collides(
         )
 
 
+def continuation_in_axes(
+    *,
+    co_map_state_names: tuple[StateName, ...],
+    target_states: frozendict[RegimeName, tuple[StateName, ...]],
+) -> tuple[frozendict[RegimeName, int | None], ...]:
+    """Locate each fixed state on each target leaf after the outer maps."""
+
+    def axis(*, names: tuple[StateName, ...], i: int) -> int | None:
+        remaining = tuple(name for name in names if name not in co_map_state_names[:i])
+        state = co_map_state_names[i]
+        return remaining.index(state) if state in remaining else None
+
+    return tuple(
+        frozendict(
+            {target: axis(names=names, i=i) for target, names in target_states.items()}
+        )
+        for i in range(len(co_map_state_names))
+    )
+
+
 def _fail_if_streaming_co_map_layout_is_invalid(
     *,
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...],
     co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...],
+    co_map_target_states: frozendict[RegimeName, tuple[StateName, ...]] | None,
 ) -> None:
-    """Validate the complete named-axis contract of the streamed co-map.
-
-    One ``in_axes`` mapping belongs to each leading co-map state. A carrying
-    continuation leaf is sliced only on its current leading axis (``0``); a
-    leaf without that state is passed through (``None``). Refusing every other
-    spelling prevents a malformed internal layout from degrading into an
-    ordinary state productmap or silently slicing a different continuation
-    coordinate.
-    """
+    """Require named evidence for nonleading continuation axes."""
     _fail_if_co_map_states_not_leading(
         state_names=state_names, co_map_state_names=co_map_state_names
     )
@@ -962,13 +967,25 @@ def _fail_if_streaming_co_map_layout_is_invalid(
         )
         for target in sorted(target_names)
         if (axis := target_axes[target]) is not None
-        and (not isinstance(axis, int) or isinstance(axis, bool) or axis != 0)
+        and (
+            not isinstance(axis, int)
+            or isinstance(axis, bool)
+            or (co_map_target_states is None and axis != 0)
+        )
     ]
     if invalid:
         raise ValueError(
             "Streaming co-map continuation in_axes must contain only 0 or None; "
             f"got {invalid}."
         )
+    if (
+        co_map_target_states is not None
+        and co_map_v_arr_in_axes
+        != continuation_in_axes(
+            co_map_state_names=co_map_state_names, target_states=co_map_target_states
+        )
+    ):
+        raise ValueError("Streaming co-map axes disagree with the target state names.")
 
 
 def get_argmax_and_max_Q_over_a(
@@ -1300,9 +1317,8 @@ def _fail_if_co_map_states_not_leading(
 ) -> None:
     """Fail if the co-mapped states are not a leading prefix of `state_names`.
 
-    The co-map peels axes off the front of each `next_regime_to_V_arr` leaf, so the
-    co-mapped states must be exactly the leading axes of the value-function array, in
-    order.
+    Outer maps produce the leading source axes in declared order. Each target
+    leaf has its own layout.
     """
     leading = state_names[: len(co_map_state_names)]
     if tuple(co_map_state_names) != leading:

@@ -514,6 +514,11 @@ def report_matrix(*, decimal: int) -> _MatrixReport:
         },
         "source_reads_both": {"working_reads": ("a", "b"), "retired_reads": ("b",)},
         "target_reads_both": {"working_reads": ("a",), "retired_reads": ("a", "b")},
+        "target_reads_both_b_first": {
+            "working_reads": ("a",),
+            "retired_reads": ("a", "b"),
+            "states_lead_with_b": True,
+        },
         "b_declared_first": {"states_lead_with_b": True},
         "retired_declared_first": {"retired_declared_first": True},
     }
@@ -1048,6 +1053,7 @@ def test_the_two_axis_simulation_equals_the_single_device_simulation(
         "both_read_b",
         "source_reads_both",
         "target_reads_both",
+        "target_reads_both_b_first",
         "b_declared_first",
         "retired_declared_first",
     ],
@@ -1066,6 +1072,7 @@ def test_every_placement_variant_publishes_the_reference_values(
         "both_read_b",
         "source_reads_both",
         "target_reads_both",
+        "target_reads_both_b_first",
         "b_declared_first",
         "retired_declared_first",
     ],
