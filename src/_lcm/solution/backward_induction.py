@@ -2059,7 +2059,7 @@ def _run_dispatch_unit(
             )
         value = write_block(
             value=value,
-            block=cast("FloatND", output.value),
+            block=output.value,
             binding=binding,
             axis=axis_names.index(binding.state_name),
             template=value_template,

@@ -2157,13 +2157,13 @@ def _canonicalize_external_replay_actions(
     for name in state_action_space.action_names:
         try:
             action = jnp.broadcast_to(
-                jnp.asarray(replay_output.actions[name]),
+                replay_output.actions[name],
                 (n_agents,),
             )
         except (TypeError, ValueError) as error:
             raise InvalidSimulationInputError(
-                "External replay reader returned an action that cannot be converted "
-                f"and broadcast for {name!r} at ({period}, {regime_name!r}): {error}"
+                "External replay reader returned an action that cannot be "
+                f"broadcast for {name!r} at ({period}, {regime_name!r}): {error}"
             ) from error
 
         if not (

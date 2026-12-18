@@ -13,8 +13,6 @@ producer-side artifact without its engine reader cannot ship.
 from dataclasses import dataclass
 from typing import cast
 
-import jax.numpy as jnp
-
 from _lcm.continuation import ContinuationPayload
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import EGMSimPolicy, NBEGMGridPolicy, NNBEGMSimPolicy
@@ -237,7 +235,7 @@ def consume_kernel_output(
     )
 
     return ConsumedKernelOutput(
-        value=jnp.asarray(output.value),
+        value=output.value,
         continuation=continuation,
         simulation_policy=simulation_policy,
         generated_replay_authority=generated_replay_authority,

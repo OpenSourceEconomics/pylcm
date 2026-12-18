@@ -907,11 +907,15 @@ class _ScalarActionReader:
         """Return the selected scalar without Python data dependence."""
         if self.kind == "wrong_key_type":
             return ActionOutput(
-                actions=cast("frozendict[str, float]", frozendict({0: 0.5}))
+                actions=cast(
+                    "frozendict[str, FloatND]", frozendict({0: jnp.asarray(0.5)})
+                )
             )
         if self.kind == "wrong_value_type":
             return ActionOutput(
-                actions=cast("frozendict[str, float]", frozendict({"consumption": "x"}))
+                actions=cast(
+                    "frozendict[str, FloatND]", frozendict({"consumption": "x"})
+                )
             )
         values = {
             "finite": jnp.asarray(0.5),
@@ -1274,8 +1278,8 @@ def test_external_reader_rejects_non_finite_actions_with_validation_off(
 @pytest.mark.parametrize(
     ("kind", "match"),
     [
-        ("wrong_key_type", r"incompatible action names"),
-        ("wrong_value_type", r"cannot be converted.*'consumption'"),
+        ("wrong_key_type", r"External replay reader failed.*actions"),
+        ("wrong_value_type", r"External replay reader failed.*actions"),
     ],
 )
 def test_external_reader_actions_with_a_wrongly_typed_entry_are_refused(
@@ -2877,26 +2881,54 @@ def test_solver_output_requires_immutable_actions() -> None:
         ActionOutput(actions=cast("frozendict[str, FloatND]", {}))
 
 
-def test_solver_output_refuses_a_writable_numpy_action() -> None:
-    """A writable action array is refused with what the solver author must do."""
-    read_only = np.asarray([0.5])
-    read_only.setflags(write=False)
-    ActionOutput(actions=frozendict({"consumption": read_only}))
-    with pytest.raises(
-        TypeError, match=r"ActionOutput\.actions\['consumption'\].*setflags"
-    ):
-        ActionOutput(actions=frozendict({"consumption": np.asarray([0.5])}))
+@pytest.mark.parametrize("action", [np.asarray([0.5]), np.float32(0.5), 0.5, 1, True])
+def test_solver_output_checks_every_action(
+    *,
+    action: np.ndarray | np.generic | float | bool,
+) -> None:
+    actions = frozendict({"first": jnp.asarray(1.0), "second": action})
+    with pytest.raises(TypeError):
+        ActionOutput(actions=cast("frozendict[str, FloatND]", actions))
 
 
-def test_solver_output_refuses_a_read_only_view_of_a_writable_action() -> None:
-    """A read-only view still shows the solver's later writes to its base."""
-    base = np.asarray([0.5])
-    view = base.view()
-    view.setflags(write=False)
-    with pytest.raises(
-        TypeError, match=r"ActionOutput\.actions\['consumption'\].*owns"
-    ):
-        ActionOutput(actions=frozendict({"consumption": view}))
+def test_solver_output_refuses_a_read_only_numpy_action() -> None:
+    action = np.asarray([0.5])
+    action.setflags(write=False)
+    with pytest.raises(TypeError):
+        ActionOutput(actions=frozendict({"consumption": cast("FloatND", action)}))
+
+
+def test_solver_output_checks_every_action_name() -> None:
+    actions = frozendict({"first": jnp.asarray(1.0), 2: jnp.asarray(0.5)})
+    with pytest.raises(TypeError):
+        ActionOutput(actions=cast("frozendict[str, FloatND]", actions))
+
+
+def test_solver_output_accepts_a_scalar_jax_tracer() -> None:
+    @jax.jit
+    def read_action(value: FloatND) -> FloatND:
+        output = ActionOutput(actions=frozendict({"consumption": value}))
+        return output.actions["consumption"]
+
+    result = read_action(jnp.asarray(0.5))
+    assert (result.shape, float(result)) == ((), 0.5)
+
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_lazy_artifact_copies_an_owner_with_a_writable_sibling(
+    *, writable: bool
+) -> None:
+    owner = np.asarray([0.5])
+    sibling = owner.view()
+    owner.setflags(write=writable)
+    stored = _frozen_host_leaves(owner)
+    sibling[0] = 1.0
+    assert isinstance(stored, np.ndarray)
+    assert (stored.tolist(), stored.flags.writeable, owner.flags.writeable) == (
+        [0.5],
+        False,
+        writable,
+    )
 
 
 def test_lazy_artifact_refuses_a_read_only_view_of_a_writable_array() -> None:

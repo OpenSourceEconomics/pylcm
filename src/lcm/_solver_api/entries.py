@@ -158,7 +158,7 @@ def _materialize_entry[C: _ArrayCopier | None](
 
 
 def _frozen_host_leaves(payload: UncheckedArtifact) -> ArtifactPayload:
-    """Replace a writable host array a lazy entry returned by a read-only copy.
+    """Replace a host array a lazy entry returned by a read-only copy.
 
     A lazy entry may hand back an array it still holds or shares with a user, so
     the engine never flips that array's flag: it stores its own frozen copy. An
@@ -169,21 +169,19 @@ def _frozen_host_leaves(payload: UncheckedArtifact) -> ArtifactPayload:
 
 
 def _frozen_host_leaf(leaf: UncheckedArtifact) -> UncheckedArtifact:
-    """Return a read-only copy of a writable NumPy leaf, any other leaf as is.
+    """Copy every NumPy leaf, including an owner with a writable sibling.
 
     A read-only view of a writable array is refused rather than copied: an
     artifact can be large, and the entry would see the holder's later writes.
     """
     if not isinstance(leaf, np.ndarray):
         return leaf
-    if not leaf.flags.writeable:
-        if may_be_written(leaf):
-            raise TypeError(
-                "A lazy artifact entry returned a read-only view of a writable "
-                "NumPy array, so a later write to that array would reach pylcm. "
-                "Return an array that owns its memory, or a read-only copy."
-            )
-        return leaf
+    if not leaf.flags.writeable and may_be_written(leaf):
+        raise TypeError(
+            "A lazy artifact entry returned a read-only view of a writable "
+            "NumPy array, so a later write to that array would reach pylcm. "
+            "Return an array that owns its memory, or a read-only copy."
+        )
     copied = np.array(leaf, copy=True)
     copied.flags.writeable = False
     return copied

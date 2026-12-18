@@ -13,13 +13,12 @@ import dataclasses
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from typing import Unpack, cast, get_args, get_type_hints
+from typing import Unpack, cast, get_type_hints
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jaxtyping import Float
 
 from _lcm.continuation import EGMContinuationSpec
 from _lcm.egm.carry import EGMCarry
@@ -152,27 +151,26 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
     with pytest.raises(TypeError):
         output.continuations[key] = "changed"  # ty: ignore[invalid-assignment]
 
-    numpy_value = np.asarray([2.0], dtype=np.float32)
-    numpy_value.setflags(write=False)
-    numpy_output = KernelOutput(value=numpy_value)
-    assert numpy_output.value is numpy_value
 
-
-def test_kernel_output_refuses_a_writable_numpy_value() -> None:
-    """A solver keeps no write access to a value pylcm reads; pylcm does not copy."""
-    with pytest.raises(TypeError, match=r"KernelOutput\.value.*setflags"):
-        KernelOutput(value=np.asarray([2.0], dtype=np.float32))
+@pytest.mark.parametrize("writable", [True, False])
+def test_kernel_output_refuses_numpy_values(*, writable: bool) -> None:
+    value = np.asarray([2.0], dtype=np.float32)
+    value.setflags(write=writable)
+    with pytest.raises(TypeError):
+        KernelOutput(value=cast("FloatND", value))
 
 
 def test_kernel_output_value_annotation_matches_runtime_float_contract() -> None:
-    """The public hint excludes array dtypes that construction rejects."""
-    annotation = get_type_hints(KernelOutput)["value"]
+    assert get_type_hints(KernelOutput)["value"] is FloatND
 
-    expected = {repr(FloatND), repr(Float[np.ndarray, "*shape"])}
-    assert {
-        repr(member if member is FloatND else member.__value__)
-        for member in get_args(annotation)
-    } == expected
+
+def test_kernel_output_accepts_a_scalar_jax_tracer() -> None:
+    @jax.jit
+    def read_value(value: FloatND) -> FloatND:
+        return KernelOutput(value=value).value
+
+    result = read_value(jnp.asarray(2.0))
+    assert (result.shape, float(result)) == ((), 2.0)
 
 
 @pytest.mark.parametrize(
@@ -248,20 +246,6 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
     assert consumed.simulation_policy is None
     assert consumed.generated_replay_authority is None
     assert consumed.diagnostics is None
-
-
-def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
-    value = np.asarray([3.0], dtype=np.float32)
-    value.setflags(write=False)
-    output = KernelOutput(
-        value=value,
-        continuations=frozendict({EGM_CONTINUATION: _carry()}),
-    )
-
-    consumed = _consume(output=output)
-
-    assert isinstance(consumed.value, jax.Array)
-    np.testing.assert_array_equal(consumed.value, output.value)
 
 
 @pytest.mark.parametrize(

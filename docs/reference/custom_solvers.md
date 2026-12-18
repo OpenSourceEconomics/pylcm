@@ -93,10 +93,11 @@ artifact channels of `KernelOutput`. For example, publish a continuation with
 `ActionOutput(actions=frozendict({"consumption": values}))`. Use tuples for ordered axis
 names and frozensets for unordered artifact requirements.
 
-A NumPy array in `KernelOutput.value` or `ActionOutput.actions` must refuse writes: mark
-it read-only with `array.setflags(write=False)` before returning it, or return a JAX
-array. PyLCM refuses a writable NumPy array there with a `TypeError` rather than copying
-it, since value arrays can be large.
+Return a floating-point JAX array for `KernelOutput.value` and a JAX array for each
+action in `ActionOutput.actions`. For a constant action, use a zero-dimensional array
+such as `jax.numpy.asarray(0.5)`. If your solver uses NumPy, convert its results with
+`jax.numpy.array(result, copy=True)`. PyLCM rejects even a read-only NumPy array because
+another view can still change its contents.
 
 ```python
 import dataclasses
@@ -680,11 +681,11 @@ The reader receives only this public `SimulationBuildContext` and the validated
 
 ```text
 reader(states={...}, fallback_actions={...})
-    -> ActionOutput(actions={"consumption": ...})
+    -> ActionOutput(actions=frozendict({"consumption": ...}))
 ```
 
-It must be pure and JAX-transformable. Every declared action is returned by name as a
-scalar or an array broadcastable to one entry per agent; it must not invoke Python I/O
+The reader must be pure and JAX-transformable. Return each declared action by name as a
+JAX array that broadcasts to one entry per agent. The reader must not invoke Python I/O
 or inspect an engine-private object.
 
 ## Persistence

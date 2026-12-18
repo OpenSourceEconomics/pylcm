@@ -5603,7 +5603,7 @@ class _TerminalCarryPeriodKernel:
                 "that continuation and cannot overwrite it."
             )
             raise RuntimeError(msg)
-        value = jnp.asarray(output.value)
+        value = output.value
         carry = self.carry_producer(
             V_arr=value[..., self.member_index],
             **state_action_space.states,

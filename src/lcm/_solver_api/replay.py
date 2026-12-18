@@ -8,9 +8,7 @@ from typing import (
 
 import jax
 import numpy as np
-import numpy.typing as npt
 from beartype import beartype
-from jaxtyping import Float
 
 from lcm._solver_api.authority import (
     ArtifactAuthority,
@@ -27,7 +25,6 @@ from lcm._solver_api.identity import (
     ReplayRouteIdentity,
     SolverIdentity,
     UncheckedArtifact,
-    may_be_written,
 )
 from lcm.typing import (
     ActionName,
@@ -39,8 +36,6 @@ from lcm.typing import (
     StateName,
     ValueND,
 )
-
-type _HostFloats = Float[np.ndarray, "*shape"]
 
 type ContinuationLeaf = FloatND | IntND | BoolND | jax.ShapeDtypeStruct
 
@@ -148,39 +143,20 @@ class SimulationBuildContext:
 class ActionOutput:
     """Named action arrays returned by an external replay reader."""
 
-    actions: frozendict[  # noqa: IMM011 - a writable NumPy array is refused in `__post_init__`; beartype checks this hint first and cannot tell the solver author what to do
-        ActionName, ValueND | npt.NDArray[np.generic] | np.generic | float | int | bool
-    ]
-    """Immutable mapping of action names to their scalar or per-agent values.
-
-    A NumPy array must refuse writes; a writable one is refused, not copied.
-    """
+    actions: frozendict[ActionName, ValueND]
+    """One JAX array per action. Use a zero-dimensional array for a scalar."""
 
     def __post_init__(self) -> None:
         if type(self.actions) is not frozendict:
             raise TypeError("ActionOutput.actions must be a frozendict.")
         for name, value in self.actions.items():
-            # Any other entry is checked where the action is converted.
-            if isinstance(value, np.ndarray):
-                _refuse_writable_numpy(
-                    array=value, field=f"ActionOutput.actions[{name!r}]"
+            if not isinstance(name, str):
+                raise TypeError("ActionOutput.actions keys must be action names.")
+            if not isinstance(value, jax.Array):
+                raise TypeError(
+                    f"ActionOutput.actions[{name!r}] must be a JAX array. "
+                    "Use jnp.asarray for scalar actions."
                 )
-
-
-def _refuse_writable_numpy(*, array: npt.NDArray[np.generic], field: str) -> None:
-    """Refuse a NumPy array a solver could still write after handing it over."""
-    if array.flags.writeable:
-        raise TypeError(
-            f"{field} is a writable NumPy array. Return it read-only, for "
-            "example after `array.setflags(write=False)`, or return a JAX array; "
-            "pylcm does not copy solver outputs."
-        )
-    if may_be_written(array):
-        raise TypeError(
-            f"{field} is a read-only view of a writable NumPy array, so a later "
-            "write to that array would reach pylcm. Return an array that owns its "
-            "memory, or a read-only copy; pylcm does not copy solver outputs."
-        )
 
 
 @runtime_checkable
@@ -409,11 +385,8 @@ class KernelOutput:
     until that payload is represented as a public artifact.
     """
 
-    value: FloatND | _HostFloats  # noqa: IMM011 - a writable NumPy array is refused in `__post_init__`; beartype checks this hint first, and `ReadOnlyHostArray` cannot carry the float dtype
-    """The regime's value-function array on its exogenous state grid.
-
-    A NumPy array must refuse writes; a writable one is refused, not copied.
-    """
+    value: FloatND
+    """Floating JAX array on the regime's exogenous state grid."""
 
     continuations: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Cross-period artifacts required while backward induction is running."""
@@ -428,23 +401,10 @@ class KernelOutput:
     """Optional, solver-defined artifacts for inspection or persistence."""
 
     def __post_init__(self) -> None:
-        if not hasattr(self.value, "shape") or not hasattr(self.value, "dtype"):
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf."
-            )
-        try:
-            value_dtype = np.dtype(self.value.dtype)
-        except TypeError as error:
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf."
-            ) from error
-        if not np.issubdtype(value_dtype, np.floating):
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf; "
-                f"got dtype {value_dtype}."
-            )
-        if isinstance(self.value, np.ndarray):
-            _refuse_writable_numpy(array=self.value, field="KernelOutput.value")
+        if not isinstance(self.value, jax.Array) or not np.issubdtype(
+            self.value.dtype, np.floating
+        ):
+            raise TypeError("KernelOutput.value must be a floating JAX array.")
 
         key_to_channel: dict[ArtifactKey, str] = {}
         for field_name in (

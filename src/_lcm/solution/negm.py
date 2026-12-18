@@ -1222,7 +1222,7 @@ class _NEGMPeriodKernel:
             ages=ages,
             logger=logger,
         )
-        keeper_value = jnp.asarray(keeper_output.value)
+        keeper_value = keeper_output.value
         keeper_carry = cast("EGMCarry", keeper_output.continuations[EGM_CONTINUATION])
         arguments = dict(
             self._core_programs["outer_sweep"].argument_builder(

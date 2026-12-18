@@ -314,10 +314,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `frozendict`s, construct a `SolveBuildContext` where a kernel built a
   `CoreBuildContext`, and read the state-action space and ages in an argument builder
   through `solve_context`.
-- In solver API version 6, `KernelOutput` and `ActionOutput` refuse a writable NumPy
-  array as the value or an action, with a `TypeError`; they do not copy it. Migration:
-  call `array.setflags(write=False)` on a NumPy array before returning it, or return a
-  JAX array. JAX arrays are unaffected.
+- Solver API version 6 requires a floating-point JAX array for `KernelOutput.value` and
+  a JAX array for every entry of `ActionOutput.actions`. Use `jax.numpy.array` for
+  NumPy outputs and scalar actions. This applies to read-only NumPy arrays too.
 - `SolverBuildContext.regimes_on_other_devices` is removed. The engine now plans a
   read of a value stored on other devices itself, so a solver only declares its reads
   and no longer needs to know which regimes run elsewhere. A custom solver that read
@@ -514,9 +513,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `ShockGroup.transform` and `ShockGroup.realise` check every entry of `params` and
   `inputs` before converting any; a list-valued parameter is refused with
   `ShockDeclarationError` naming its key, whatever the order of the keys.
-- In solver API version 6, `ActionOutput` and a lazy artifact entry refuse a
-  read-only view of a writable NumPy array too: a later write to that array would
-  reach pylcm. Return an array that owns its memory, or a read-only copy.
+- A lazy artifact entry refuses a read-only view of a writable NumPy array. A later
+  write to the underlying array would change the artifact.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 

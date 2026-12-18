@@ -77,6 +77,16 @@ refuses a set of objects that Python compares by identity, such as `Phased` obje
 functions could otherwise get the same model identifier even when they give different
 results. Represent membership by stable names or codes instead.
 
+Use `lcm.params.as_leaf` to store a collection of parameters as one input. PyLCM copies
+NumPy arrays and pandas Series when you call `as_leaf` or supply `fixed_params` to a
+model. To change a fixed parameter, build a new model. Leave the stored values
+unchanged.
+
+For a joint transition with a fixed set of possible outcomes, put each variable in an
+array with one entry per outcome. If you group the arrays in a record, use a named tuple
+or a frozen dataclass registered with JAX. Register the arrays as children and keep the
+metadata immutable.
+
 ## Declare the order that affects the model
 
 | Where                                   | What to specify                                                                                                            |
@@ -123,5 +133,6 @@ read values from other devices.
 
 If you supply a solver, follow the [custom solver guide](../reference/custom_solvers.md)
 for solver API version 6. Give kernels with several programs an explicit
-`core_program_order()`. Return JAX arrays or read-only NumPy arrays with independent
-storage.
+`core_program_order()`. Return a floating-point JAX array for the value function. Return
+a JAX array for each action, including constant actions such as
+`jax.numpy.asarray(0.5)`.
