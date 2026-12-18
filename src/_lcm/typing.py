@@ -65,7 +65,6 @@ lazy from _lcm.egm.published_policy import (
 lazy from _lcm.execution.output_layout import StateAxesLeading
 lazy from _lcm.solution.host_values import _ViewPeriods
 lazy from lcm._solver_api.authority import _ArtifactLeafToken
-lazy from lcm._solver_api.identity import may_be_written
 lazy from lcm._solver_api.stores import ValueStore
 lazy from lcm.solver_api import ArtifactKey
 
@@ -527,20 +526,13 @@ def read_only_host_array(
 ) -> ReadOnlyHostArray:
     """Return `value` as a host array that refuses writes, never flipping a caller's.
 
-    An array built here (from a scalar, a sequence, a JAX array or by a dtype
-    conversion) is marked read-only in place. A caller's NumPy array is copied
-    when any array whose memory it shares can still be written, a read-only view
-    of a writable array included, so the caller's array keeps its flag and later
-    writes to it cannot reach the engine's value. A read-only array over memory
-    no one can write through is returned as is.
+    A read-only NumPy array can share storage with an older writable view.
+    Copy each caller array, including empty arrays, so the declaration owns
+    both its data and its shape and write flag.
     """
-    array = np.asarray(value, dtype=dtype)
-    if isinstance(value, np.ndarray) and np.may_share_memory(array, value):
-        if not may_be_written(array):
-            return array
-        array = array.copy()
-    elif not array.flags.writeable:
-        return array
+    array = np.asarray(
+        value, dtype=dtype, copy=True if isinstance(value, np.ndarray) else None
+    )
     array.flags.writeable = False
     return array
 

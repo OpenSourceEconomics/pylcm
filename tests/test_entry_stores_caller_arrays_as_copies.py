@@ -32,13 +32,6 @@ def test_read_only_view_of_a_writable_array_is_copied() -> None:
     assert (stored.tolist(), stored.flags.writeable) == ([1.0, 2.0], False)
 
 
-def test_read_only_array_that_owns_its_memory_is_not_copied() -> None:
-    """An array no one can write through is stored as is."""
-    owner = np.array([1.0, 2.0])
-    owner.flags.writeable = False
-    assert read_only_host_array(value=owner) is owner
-
-
 def test_time_varying_values_ignore_a_later_write_to_the_callers_array() -> None:
     """A read-only view passed to `TimeVarying` is detached from its base."""
     base = np.array([1, 2], dtype=np.float32)
@@ -95,3 +88,32 @@ def test_one_caller_array_in_two_slots_stays_one_shared_copy() -> None:
     first, second = _read_only_host_leaves((shared, shared))
     assert first is second
     assert first is not shared
+
+
+@pytest.mark.parametrize("export", [False, True], ids=["locked-owner", "buffer"])
+def test_period_values_ignore_a_write_through_a_sibling(*, export: bool) -> None:
+    """A view created before write protection can still change its owner's data."""
+    owner = np.array([3, 5], dtype=np.float32)
+    writer = owner.view()
+    owner.flags.writeable = False
+    values = np.frombuffer(memoryview(owner), dtype=owner.dtype) if export else owner
+    record = TimeVarying(values=values, periods=(0, 1))
+    writer[0] = 9
+    np.testing.assert_array_equal(record.values, [3, 5])
+
+
+def test_period_values_own_their_array_header() -> None:
+    """The array header belongs to the declaration even for immutable bytes."""
+    source = np.frombuffer(bytes([1, 2]), dtype=np.uint8)
+    record = TimeVarying(values=source, periods=(0, 1))
+    assert record.values is not source
+
+
+def test_empty_array_keeps_the_callers_write_flag() -> None:
+    """An empty input has independent metadata despite having no data bytes."""
+    source = np.empty((2, 0), dtype=np.float32)
+    record = TimeVarying(values=source, periods=(0, 1))
+    assert (source.flags.writeable, np.asarray(record.values).flags.writeable) == (
+        True,
+        False,
+    )

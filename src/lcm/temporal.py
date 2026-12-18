@@ -36,7 +36,7 @@ class TimeVarying:
     values: ValueND | np.ndarray
     """Numeric values whose leading dimension matches the supplied coordinates.
 
-    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
     """
 
     # Coordinates are validated deterministically in preflight, including rows

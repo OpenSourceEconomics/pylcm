@@ -705,7 +705,7 @@ _SOURCE_SEALS = {
     "src/_lcm/egm/ez_kernel.py": "0a9e78144155e9a89488a6f1f02771a59854001818a9309a6611027cfa8e8748",
     "src/_lcm/power_mean.py": "19cfff166027b2ef98411b4169ecf3202c63256a170a08354e39f4884731c971",
     "src/_lcm/simulation/random_address.py": "0bd2da33145fb3fc2cf65f77f7727212003b294b4e9f0d51566864e8037c364e",
-    "src/lcm/shocks.py": "d639c6d2fa97646254069eea5a7afc067839ff689e8f7d294863b393e9a293cd",
+    "src/lcm/shocks.py": "2b17e7a8b060c789f194b54a7726dd3c9fd56a0103196cea89a5596376804e40",
     "src/_lcm/shock_overrides.py": "ad85208e43a3a6fbdcbf7808be960d3900a0d934cbb8de51326a1df683bcd195",
     "src/_lcm/simulation/current_iid_overrides.py": "188041d9e173adc0ce38dcb82c327bfc345297276f958d89913e5c9a0fb8fb06",
 }

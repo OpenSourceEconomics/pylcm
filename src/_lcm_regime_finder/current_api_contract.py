@@ -79,7 +79,7 @@ _AUTHORITIES = frozendict({
     ),
     'lcm.temporal._TemporalDecorator': (
         'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('79607678f1c17dee0636985471d15f12841fd1b52c3e53a25ca4d5c4abf079f7',),
+        ('519979ffb47be7b32f444a669bc0182ade61a61c8eeec1f7076c313cdde7aba6',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -142,7 +142,7 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = '6d69b7a5c73cd112a16c3af2d447c6cbceea6ecc4030e513fe7bac1b1184815c'
-_TEMPORAL_FILE = '79607678f1c17dee0636985471d15f12841fd1b52c3e53a25ca4d5c4abf079f7'
+_TEMPORAL_FILE = '519979ffb47be7b32f444a669bc0182ade61a61c8eeec1f7076c313cdde7aba6'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'

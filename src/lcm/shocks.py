@@ -84,7 +84,7 @@ class BaseInnovations:
     values: FloatND | IntND | HostArray
     """Scalar cell, entry vector, or common/agent-specific dated input array.
 
-    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
     """
 
     def __post_init__(self) -> None:
@@ -108,7 +108,7 @@ class PhysicalValues:
     values: FloatND | IntND | HostArray
     """Physical values; categorical observations use integer category codes.
 
-    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
     """
 
     def __post_init__(self) -> None:

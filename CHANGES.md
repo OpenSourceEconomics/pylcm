@@ -258,10 +258,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `both`); a relation without one raises `DeclarationError` naming it.
 - `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
   `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
-  a read-only copy, unless no array can write to its memory: a read-only view of a
-  writable array is copied as well. A later write to the caller's array no longer
-  reaches the record,
-  and writing to the stored array raises `ValueError`. Code that changed a record
+  a read-only copy, even when the original array already refuses writes. A later
+  write through a view created before write protection cannot change the record.
+  Writing to the stored array raises `ValueError`. Code that changed a record
   through its array must build a new record. Fixed law parameters (`Normal`,
   `Discrete`, ...) were already stored as floats.
 

@@ -69,7 +69,7 @@ class PeriodCaptureRecord:
     reference: np.ndarray | None
     """Completed in-context value on the host, absent for an interrupted entry.
 
-    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
     """
 
     in_context_seconds: float | None
@@ -98,7 +98,7 @@ class CapturedPeriodReplay:
     value: jax.Array | np.ndarray
     """The value returned by the production period adapter.
 
-    A NumPy array is stored as a read-only copy unless it already refuses writes.
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
     """
 
     reference_matches: bool | None
