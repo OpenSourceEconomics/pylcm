@@ -30,9 +30,9 @@ reported. It is recognised by where it stands, not by its text: in
 `src/_lcm/typing.py` (`CHECKED_FROZENDICT_MODULE`), spelled as
 `CHECKED_FROZENDICT_ALIAS`, as the last statement of the `else:` branch of a
 module-level `if TYPE_CHECKING:` whose body is the `type` statement ty reads,
-with every name it reads bound exactly once in the module, by the expected
-module-level import, and `frozendict` the builtin. A copy anywhere else, or one
-whose names are rebound, is an ordinary alias.
+with independent `_K` and `_V` parameters bound once in the runtime branch,
+the expected module-level imports bound once, and `frozendict` the builtin.
+A copy anywhere else, or one whose names are rebound, is an ordinary alias.
 
 A function, class or variable annotation written into `__annotations__` is
 checked like any other: an assignment of a dict display or `dict(...)` call
@@ -144,6 +144,7 @@ CHECKED_FROZENDICT_MODULE = (
     Path(__file__).resolve().parents[2] / "src" / "_lcm" / "typing.py"
 )
 _CHECKED_FROZENDICT_GUARDED = "type CheckedFrozenDict[K, V] = frozendict[K, V]"
+_CHECKED_FROZENDICT_PARAMETERS = frozenset({"_K = TypeVar('_K')", "_V = TypeVar('_V')"})
 _CHECKED_FROZENDICT_IMPORTS = frozendict(
     {
         "Annotated": "typing",
@@ -1058,19 +1059,21 @@ def _checked_frozendict_definition(
 
     It is the last statement of the `else:` branch of a module-level
     `if TYPE_CHECKING:` whose body is the `type` statement ty reads, in
-    `CHECKED_FROZENDICT_MODULE`, spelled as `CHECKED_FROZENDICT_ALIAS`, with each
-    name it reads bound once, by its module-level import, and `frozendict` never
-    bound.
+    `CHECKED_FROZENDICT_MODULE`. Its runtime branch declares two independent
+    type variables. Each variable and required import binds once in the file,
+    and `frozendict` names the builtin.
     """
     if path is None or path.resolve() != CHECKED_FROZENDICT_MODULE:
         return None
     module_imports = {
         alias.asname or alias.name: (node.module, alias.name)
         for node in tree.body
-        if isinstance(node, ast.ImportFrom)
+        if isinstance(node, ast.ImportFrom) and node.level == 0
         for alias in node.names
     }
     bindings = Counter(_bound_names(tree))
+    if bindings["_K"] != 1 or bindings["_V"] != 1:
+        return None
     if bindings["frozendict"] or any(
         bindings[name] != 1 or module_imports.get(name) != (module, name)
         for name, module in _CHECKED_FROZENDICT_IMPORTS.items()
@@ -1084,7 +1087,9 @@ def _checked_frozendict_definition(
         and statement.test.id == "TYPE_CHECKING"
         and [ast.unparse(line) for line in statement.body]
         == [_CHECKED_FROZENDICT_GUARDED]
-        and statement.orelse
+        and len(statement.orelse) == 3
+        and {ast.unparse(line) for line in statement.orelse[:-1]}
+        == _CHECKED_FROZENDICT_PARAMETERS
         and ast.unparse(statement.orelse[-1]) == CHECKED_FROZENDICT_ALIAS
     ]
     return found[0] if len(found) == 1 else None
@@ -1099,13 +1104,23 @@ def _bound_names(tree: ast.Module) -> Iterator[str]:
             )
         elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
             yield node.id
-        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        elif isinstance(
+            node,
+            ast.FunctionDef
+            | ast.AsyncFunctionDef
+            | ast.ClassDef
+            | ast.TypeVar
+            | ast.ParamSpec
+            | ast.TypeVarTuple,
+        ):
             yield node.name
         elif isinstance(node, ast.arg):
             yield node.arg
         elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar):
             if node.name is not None:
                 yield node.name
+        elif isinstance(node, ast.MatchMapping) and node.rest is not None:
+            yield node.rest
         elif isinstance(node, ast.Global | ast.Nonlocal):
             yield from node.names
 

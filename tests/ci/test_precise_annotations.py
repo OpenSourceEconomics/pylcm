@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.ci import precise_annotations
+from tests.ci.engine_mapping_annotations import count_source
 from tests.ci.precise_annotations import (
     CHECKED_FROZENDICT_ALIAS,
     CHECKED_FROZENDICT_MODULE,
@@ -1075,6 +1076,25 @@ _CHECKED_FROZENDICT_LINE = 11
 
 # Edits of the sanctioned module that each void the sanction.
 CHECKED_FROZENDICT_BREAKS = (
+    pytest.param(("TypeVar('_V')", "_K"), id="shared-parameter"),
+    pytest.param(("TypeVar('_K')", "TypeVar('_K', bound=str)"), id="bounded-key"),
+    pytest.param(
+        ("_V = TypeVar('_V')", "_V = TypeVar('_V')\n    _V = _K"),
+        id="rebound-value",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "_K = str\nif TYPE_CHECKING:"),
+        id="extra-key-binding",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "match data:\n    case {**_K}: pass\nif TYPE_CHECKING:"),
+        id="mapping-rest-key",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "type Other[_V] = tuple[_V]\nif TYPE_CHECKING:"),
+        id="local-type-parameter",
+    ),
+    pytest.param(("from typing import", "from .typing import"), id="relative-import"),
     pytest.param(
         ("import Mapping\n", "import MutableMapping as Mapping\n"),
         id="mapping-imported-under-another-name",
@@ -1129,6 +1149,22 @@ def test_the_sanctioned_definition_passes_where_it_belongs(
     assert find_annotation_violations(paths=[checked_frozendict_module]) == ()
 
 
+def test_parameter_order_follows_the_runtime_mapping_arguments(
+    checked_frozendict_module: Path,
+) -> None:
+    """Independent parameters may be declared in either order."""
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+        "_K = TypeVar('_K')\n    _V = TypeVar('_V')",
+        "_V = TypeVar('_V')\n    _K = TypeVar('_K')",
+    )
+    checked_frozendict_module.write_text(text)
+
+    assert (
+        find_annotation_violations(paths=[checked_frozendict_module]),
+        count_source(source=text, path=checked_frozendict_module).lines,
+    ) == ((), ())
+
+
 @pytest.mark.parametrize("edit", CHECKED_FROZENDICT_BREAKS)
 def test_the_sanctioned_definition_is_reported_when_its_bindings_change(
     *, checked_frozendict_module: Path, edit: tuple[str, str]
@@ -1142,6 +1178,18 @@ def test_the_sanctioned_definition_is_reported_when_its_bindings_change(
     assert (line, "PAN007", "type-alias") in _summarize(
         find_annotation_violations(paths=[checked_frozendict_module])
     )
+
+
+@pytest.mark.parametrize("edit", CHECKED_FROZENDICT_BREAKS)
+def test_engine_counts_mapping_when_the_alias_loses_its_exemption(
+    *, checked_frozendict_module: Path, edit: tuple[str, str]
+) -> None:
+    """An invalid runtime alias exposes its abstract mapping to the engine check."""
+    old, new = edit
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(old, new, 1)
+    line = text.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+
+    assert count_source(source=text, path=checked_frozendict_module).lines == (line,)
 
 
 def test_the_engine_typing_module_passes_only_through_the_sanction(
