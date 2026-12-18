@@ -2814,6 +2814,55 @@ def _grid_search_argument_errors(tree: ast.Module) -> list[str]:
     return errors
 
 
+_GRID_SEARCH_DISPATCH = """
+(core_key,) = (name for name in compiled_cores if name in self._core_programs)
+program = self._core_programs[core_key]
+if program.invariant_binding is not None:
+    state_action_space = block_state_action_space(
+        space=state_action_space, binding=program.invariant_binding
+    )
+argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
+arguments = program.argument_builder(
+    SolveBuildContext(
+        state_action_space=state_action_space,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        next_regime_to_continuation=next_regime_to_continuation,
+        flat_params=flat_params,
+        period=period,
+        ages=ages,
+        edge_regime_to_V_arr=edge_regime_to_V_arr,
+    )
+)
+out = compiled_cores[core_key](**arguments)
+"""
+
+
+def _grid_search_dispatch_errors(tree: ast.Module) -> list[str]:
+    """Require one direct delivery from the selected program to its compiled core."""
+    label = "solve caller: _GridSearchPeriodKernel.__call__"
+    try:
+        _, method = _method_definition(
+            tree=tree, class_name="_GridSearchPeriodKernel", method_name="__call__"
+        )
+    except ValueError as error:
+        return [f"{label}: {error}"]
+    body = _body_without_docstring(method)
+    expected = _expected_statements(_GRID_SEARCH_DISPATCH)
+    # The output checks have their own contracts. They cannot dispatch again.
+    if (
+        method.decorator_list
+        or [_ast_key(item) for item in body[: len(expected)]]
+        != [_ast_key(item) for item in expected]
+        or any(
+            _name(node=node, expected="compiled_cores")
+            for statement in body[len(expected) :]
+            for node in ast.walk(statement)
+        )
+    ):
+        return [f"{label} argument delivery changed"]
+    return []
+
+
 def _grid_search_caller_errors(tree: ast.Module) -> list[str]:
     """Pin GridSearch's sole native program declaration and shared builder."""
     errors: list[str] = []
@@ -2899,6 +2948,7 @@ def category(self) -> str:
         )
     )
     errors.extend(_grid_search_argument_errors(tree))
+    errors.extend(_grid_search_dispatch_errors(tree))
     errors.extend(
         _class_surface_errors(
             tree=tree,
@@ -3830,6 +3880,13 @@ def _corridor_errors(
         errors.append(
             f"{label}: household corridor contains a non-allowlisted transformation"
         )
+    if simulate and len(household) == 5 and _exact_action_axes(household[0]):
+        if not _exact_member_split(household[1]):
+            errors.append("simulate: member_Q split changed")
+        if not _exact_collective_reducer_assignment(
+            statement=household[2], simulate=True
+        ):
+            errors.append("simulate: collective argmax assignment changed")
     for statement in ast.walk(nested):
         if isinstance(statement, ast.stmt) and statement is not origin:
             assigned = _assigned_names(statement)
@@ -5213,6 +5270,34 @@ def _replace_nth(*, text: str, marker: str, replacement: str, occurrence: int) -
     return text[:start] + replacement + text[start + len(marker) :]
 
 
+def _simulate_collective_edit(
+    *, source: SourceText, original: str, replacement: str
+) -> SourceText:
+    """Replace one expression in the simulation method, preserving surrounding prose."""
+    _, method = _method_definition(
+        tree=ast.parse(source),
+        class_name="_HardMaxArgmaxQOverA",
+        method_name="__call__",
+    )
+    expected = _ast_key(ast.parse(original, mode="eval").body)
+    matches = [
+        item
+        for item in ast.walk(method)
+        if isinstance(item, ast.expr) and _ast_key(item) == expected
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one simulation expression {original!r}")
+    node = matches[0]
+    if node.end_lineno is None or node.end_col_offset is None:
+        raise ValueError("Missing simulation expression span")
+    # Python AST column offsets count UTF-8 bytes.
+    encoded = source.encode()
+    lines = encoded.splitlines(keepends=True)
+    start = sum(map(len, lines[: node.lineno - 1])) + node.col_offset
+    end = sum(map(len, lines[: node.end_lineno - 1])) + node.end_col_offset
+    return (encoded[:start] + replacement.encode() + encoded[end:]).decode()
+
+
 def direct_flow_mutations(source: SourceText) -> dict[str, str]:
     """Generate the required route/value/support/shape/index perturbation family."""
     mutations: dict[str, str] = {}
@@ -5371,11 +5456,8 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         "            weights=_evaluate_pareto_weights(",
         occurrence=1,
     )
-    mutations["collective_simulate:action_axis_slice"] = _replace_nth(
-        text=source,
-        marker="name: Q_arr[..., index] for index, name in enumerate(self.members)",
-        replacement="name: Q_arr[1:, ..., index] for index, name in enumerate(self.members)",
-        occurrence=2,
+    mutations["collective_simulate:action_axis_slice"] = _simulate_collective_edit(
+        source=source, original="Q_arr[..., index]", replacement="Q_arr[1:, ..., index]"
     )
     mutations["solve:wrapped_productmap_input"] = source.replace(
         "func=action_kernel,\n        variables=action_names,",
@@ -5585,11 +5667,12 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         replacement="candidate_filter.collective_readout(",
         occurrence=1,
     )
-    mutations["collective_simulate:attribute_collective_argmax"] = _replace_nth(
-        text=source,
-        marker="collective_argmax_and_readout(",
-        replacement="candidate_filter.collective_argmax_and_readout(",
-        occurrence=1,
+    mutations["collective_simulate:attribute_collective_argmax"] = (
+        _simulate_collective_edit(
+            source=source,
+            original="collective_argmax_and_readout",
+            replacement="candidate_filter.collective_argmax_and_readout",
+        )
     )
     mutations["solve:attribute_productmap"] = _replace_nth(
         text=source,
@@ -5607,6 +5690,15 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
 
 
 _SUPPLEMENTAL_SOURCE_MUTATIONS = {
+    "native_dispatch:late_action_overwrite": (
+        GRID_SEARCH_SOURCE,
+        "        out = compiled_cores[core_key](**arguments)",
+        (
+            '        if "choice" in arguments:\n'
+            '            arguments = frozendict({**arguments, "choice": arguments["choice"] + 1})\n'
+            "        out = compiled_cores[core_key](**arguments)"
+        ),
+    ),
     "native_builder:overwritten_action_menu": (
         GRID_SEARCH_SOURCE,
         "        arguments.update(\n",
@@ -6392,6 +6484,13 @@ def current_iid_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     return specs
 
 
+# These statements share a route diagnostic. Each must also fail its own check.
+_STATEMENT_ERRORS = {
+    "collective_simulate:action_axis_slice": "simulate: member_Q split changed",
+    "collective_simulate:attribute_collective_argmax": "simulate: collective argmax assignment changed",
+}
+
+
 def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationControls:
     """Show every fault-injection case is rejected by the statement analysis.
 
@@ -6399,6 +6498,7 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
     code seal of its file renewed, so the seal cannot be what rejects it. A case
     counts as rejected when the clean tree verifies, the changed tree does not, no
     error is a seal error, and the error the case is named for is among them.
+    The simulation split and reducer also require their own statement errors.
     """
     root = repo_root.resolve()
     clean = verify_direct_candidate_flow(repo_root=root)
@@ -6445,6 +6545,10 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
                     and any(
                         error.startswith(diagnostics[name])
                         for error in result["errors"]
+                    )
+                    and (
+                        name not in _STATEMENT_ERRORS
+                        or _STATEMENT_ERRORS[name] in result["errors"]
                     )
                 ),
                 "errors": result["errors"],
@@ -6884,6 +6988,7 @@ _CASE_DIAGNOSTICS = {
     "current_iid:rewire_stream_reducer": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
     "current_iid:wrong_dense_guard": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
     "current_iid:wrong_stream_guard": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "native_dispatch:late_action_overwrite": "solve caller: _GridSearchPeriodKernel.__call__ argument delivery changed",
     "native_builder:overwritten_action_menu": "solve caller shared argument builder: _GridSearchArgumentBuilder.__call__ transport changed",
     "native_builder:edge_substitution_bypassed": "solve caller shared argument builder: _GridSearchArgumentBuilder._with_edge_substitution transport changed",
     "native_builder:edge_reference_overwrites_action": "solve caller shared argument builder: _GridSearchArgumentBuilder._edge_reference_args transport changed",

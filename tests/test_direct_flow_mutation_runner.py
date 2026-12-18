@@ -153,3 +153,46 @@ def test_a_code_edit_in_a_certified_source_fails_its_seal(
     assert [error.split(":")[:2] for error in report["errors"]] == [
         [_UNREAD_SOURCE, " source seal mismatch"]
     ]
+
+
+@pytest.mark.parametrize("count", [0, 1, 2, 3])
+def test_simulation_slice_ignores_matching_comments(count: int) -> None:
+    marker = "name: Q_arr[..., index] for index, name in enumerate(self.members)"
+    prefix = f"# {marker}\n" * count
+    text = prefix + (_ROOT / direct_flow.MAX_Q_SOURCE).read_text(encoding="utf-8")
+    mutant = direct_flow.direct_flow_mutations(text)[
+        "collective_simulate:action_axis_slice"
+    ]
+    assert mutant.startswith(prefix)
+    owner = text.index("class _HardMaxArgmaxQOverA:")
+    expected = text[:owner] + text[owner:].replace(
+        "Q_arr[..., index]", "Q_arr[1:, ..., index]", 1
+    )
+    assert mutant == expected
+
+
+def test_a_different_statement_in_the_same_method_gets_no_credit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    split = "collective_simulate:action_axis_slice"
+    callee = "collective_simulate:attribute_collective_argmax"
+    path = direct_flow.MAX_Q_SOURCE
+    mutations = direct_flow.direct_flow_mutations(
+        (_ROOT / path).read_text(encoding="utf-8")
+    )
+
+    def swapped(*, repo_root: Path) -> dict[str, dict[str, str]]:
+        assert repo_root == _ROOT
+        return {
+            split: {"path": path, "source": mutations[callee]},
+            callee: {"path": path, "source": mutations[split]},
+        }
+
+    monkeypatch.setattr(direct_flow, "_MUTATION_POPULATIONS", {"probe": swapped})
+    report = direct_flow.run_direct_flow_mutation_controls(repo_root=_ROOT)
+    assert report["clean"]["ok"]
+    assert report["admitted_mutations"] == [split, callee]
+    for case in report["mutations"].values():
+        assert case["offending_paths"] == [path]
+        assert case["errors"]
+        assert not any("source seal mismatch" in error for error in case["errors"])

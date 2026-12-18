@@ -486,6 +486,26 @@ def test_period_kernel_runtime_uses_the_declared_argument_builder() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "dispatch",
+    [
+        'out = compiled_cores[core_key](**{**arguments, "choice": 1})',
+        "out = compiled_cores[core_key](**arguments); compiled_cores[core_key]()",
+    ],
+)
+def test_period_kernel_refuses_an_altered_or_second_dispatch(dispatch: str) -> None:
+    """Finding the correct builder call does not prove which menu the core sees."""
+    path = _SRC_ROOT.parent / direct_flow.GRID_SEARCH_SOURCE
+    source = path.read_text(encoding="utf-8")
+    call = "out = compiled_cores[core_key](**arguments)"
+    assert source.count(call) == 1
+    assert not direct_flow._grid_search_caller_errors(ast.parse(source))
+    changed = ast.parse(source.replace(call, dispatch))
+    assert direct_flow._grid_search_caller_errors(changed) == [
+        "solve caller: _GridSearchPeriodKernel.__call__ argument delivery changed"
+    ]
+
+
 def test_actions_are_product_mapped_over_the_whole_action_tuple() -> None:
     """`Q_and_F` is product-mapped over the action-name tuple itself."""
     tree = _parse("src/_lcm/regime_building/max_Q_over_a.py")
