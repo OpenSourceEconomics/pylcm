@@ -1297,11 +1297,14 @@ def query_value_reads(
     """Address a query's continuation reads inside the program that evaluates it.
 
     The program takes every query's arguments under `query_arguments`, keyed by
-    query, so each read moves below its query's key.
+    query. Both the outside table and the point bank compute the whole query
+    grid on each device. The root's state law cannot prove a query reads only
+    the local shard, even when that law keeps the state fixed.
     """
     return tuple(
         replace(
             read,
+            requires_full_replica=True,
             source=replace(
                 read.source,
                 source_regime=regime,

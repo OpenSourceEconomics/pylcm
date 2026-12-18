@@ -104,6 +104,9 @@ class ValueRead:
     narrowed to a block, or widened to the whole value, by its plan.
     """
 
+    requires_full_replica: bool = False
+    """Each device must receive the complete requested value or selected block."""
+
     def __post_init__(self) -> None:
         """Require the shared, already-validated logical address types."""
         if not isinstance(self.target, ValueArtifactAddress):
@@ -1788,6 +1791,9 @@ def _validate_transfer_argument_metadata(
     stored shape; an abstract one describes what the core receives, so it is
     checked against the consumer shape, which a selected view makes smaller.
     """
+    if read.requires_full_replica and not transfer.source_sharding.is_fully_replicated:
+        msg = f"Value read at {read.source!r} requires a full replica on every device."
+        raise ValueError(msg)
     if transfer.view != read.view:
         msg = (
             f"Input transfer view mismatch at {read.source!r}: the read declares "

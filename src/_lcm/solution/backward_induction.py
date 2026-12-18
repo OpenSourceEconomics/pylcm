@@ -8883,7 +8883,8 @@ def _resolve_value_input_transfer_plan(
         kind, source_sharding = _resolve_value_transfer_layout(
             stored_sharding=stored_sharding,
             source_execution_sharding=source_execution_sharding,
-            require_full_replica=(
+            require_full_replica=read.requires_full_replica
+            or (
                 require_full_next_value
                 and read.source.channel is ValueInputChannel.NEXT_REGIME_VALUE
             ),
@@ -8973,8 +8974,8 @@ def _resolve_value_transfer_layout(
     Args:
         stored_sharding: Concrete layout the target regime's value is stored on.
         source_execution_sharding: Concrete layout the reading core runs on.
-        require_full_replica: Whether the read consumes the complete target line
-            and so needs a replica of it on the source mesh.
+        require_full_replica: Whether each device on the source mesh consumes
+            the complete requested value.
         gathered_axes: Mesh axes, named after sharded states, a read on the
             stored mesh needs whole because the state's law can change its code.
         target_regime: Regime owning the stored value, named in a refusal.
@@ -8992,9 +8993,8 @@ def _resolve_value_transfer_layout(
         raise TypeError(msg)
 
     if require_full_replica:
-        # Continuous interpolation consumes the complete target line, including
-        # remote shard crossings. Declare the replica before lowering so transfer
-        # classification, liveness and budget admission own it outside the core.
+        # Interpolation and replicated queries can read remote shards. Declare
+        # the replica before lowering so admission charges it outside the core.
         source_sharding = (
             jax.NamedSharding(
                 mesh=source_execution_sharding.mesh,

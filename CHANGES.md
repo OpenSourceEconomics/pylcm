@@ -31,7 +31,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   nested endogenous-grid keeper whose outer post-decision no function annotates now
   raise `ModelInitializationError` where a default was used before.
 
-### A read across a sharded discrete state that can change its code is planned and charged
+### Reading continuation values on several devices
 
 - In a model with `sharded_states`, a sharded state whose law toward the target regime is
   anything other than `fixed_transition` can send a code to another device's code. The
@@ -40,8 +40,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   bytes in budget admission. It used to plan the read as device-local and leave the
   crossing to the compiled program, uncharged. Values are unchanged. Such a model needs
   more device memory, and under a tight `device_memory_bytes` the solve can now raise
-  `ExecutionPlanningError` where it ran before. States with `fixed_transition` keep their
-  reads local.
+  `ExecutionPlanningError` where it ran before. Direct reads of states with
+  `fixed_transition` stay local.
 - The same holds for the next-period continuation an endogenous-grid solver reads, and for
   the value of a gated edge's fold, which is read through the law toward the edge's
   target.
@@ -49,6 +49,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   projection, a function the solve cannot inspect. When the reference regime's value
   lies on the reading regime's devices, the solve now gathers every sharded axis of it,
   even if the projection keeps the codes.
+- For a composition action, each device that evaluates the entire destination grid
+  needs the full continuation value. The solve now includes the cost of gathering it
+  even when both regimes use the same devices. This applies to stored values and
+  point queries. A tight device memory budget can now prevent the solve.
+- Grid search now finds a fixed state by name on the grid for the next period. For
+  example, suppose education stays fixed and health first enters the model at
+  retirement. If health came first on the retirement grid, the solver used the
+  education code to select a health state. This could give wrong values when the
+  two grids had the same size or stop the solve when their sizes differed.
 
 ### Python 3.15 and explicit orders for stages, transition outputs and policy axes
 
