@@ -200,7 +200,7 @@ def test_bound_composition_action_model_cannot_silently_run_a_stay_only_problem(
     np.testing.assert_array_equal(solution.values[0]["source"][..., 0], [1.0, 1.0, 2.0])
 
 
-def _switch_wealth(wealth: ContinuousState) -> FloatND:
+def _switch_wealth(wealth: DiscreteState) -> FloatND:
     import jax.numpy as jnp  # noqa: PLC0415
 
     return jnp.where(wealth > 15, 10.0, 20.0)
