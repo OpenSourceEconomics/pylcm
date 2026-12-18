@@ -164,7 +164,8 @@ Rules:
 - Fields must be annotated as `ScalarInt` — the 0-d `jnp.int32` scalar pylcm produces
   for category codes. Other annotations raise `CategoricalDefinitionError` at decoration
   time.
-- Fields must match the keys of the `regimes` dict exactly (sorted alphabetically).
+- Fields must match the keys of `regimes` exactly. Their declaration order sets the
+  regime IDs.
 - Values are auto-assigned as consecutive `jnp.int32` scalars starting from 0.
 - Use `RegimeId.working` (class attribute access) to reference regime IDs in transition
   functions.
