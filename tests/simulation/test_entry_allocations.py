@@ -604,3 +604,17 @@ def test_solve_parameters_are_placed_in_regime_id_order(
     )
 
     assert placed == ["work", "retired", "dead"]
+
+
+@pytest.mark.parametrize("integer", [False, True])
+def test_validated_device_input_keeps_its_admitted_buffer(*, integer: bool) -> None:
+    """A host range check must not create another live device allocation."""
+    source = jnp.arange(32, dtype=jnp.int32 if integer else jnp.asarray(1.0).dtype)
+    owner = _owner(budget=source.nbytes, arrays=(source,))
+    convert = (
+        safe_to_int_dtype_with_writer if integer else safe_to_float_dtype_with_writer
+    )
+    result, held = convert(value=source, name="state", array_writer=owner)
+    assert result is source
+    assert held.pending[-1] is source
+    assert held.snapshot().spans == owner.snapshot().spans

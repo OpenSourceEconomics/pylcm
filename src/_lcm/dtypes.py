@@ -127,8 +127,14 @@ def safe_to_int_dtype_with_writer[W: CanonicalArrayWriter | None](
             )
             raise ValueError(msg)
     if array_writer is not None:
+        # Keep the original device allocation after host validation. Placement
+        # can then recognize a column it already holds on the requested device.
         return array_writer.with_written(
-            value=np_value, dtype=np.dtype(np.int32), name=name
+            value=value
+            if isinstance(value, jax.Array) and value.dtype == np.int32
+            else np_value,
+            dtype=np.dtype(np.int32),
+            name=name,
         )
     return jnp.asarray(np_value, dtype=jnp.int32), array_writer
 
@@ -198,8 +204,14 @@ def safe_to_float_dtype_with_writer[W: CanonicalArrayWriter | None](
             )
             raise OverflowError(msg)
     if array_writer is not None:
+        # Keep the original device allocation after host validation. Placement
+        # can then recognize a column it already holds on the requested device.
         return array_writer.with_written(
-            value=np_value, dtype=np.dtype(target_dtype), name=name
+            value=value
+            if isinstance(value, jax.Array) and value.dtype == target_dtype
+            else np_value,
+            dtype=np.dtype(target_dtype),
+            name=name,
         )
     return jnp.asarray(np_value, dtype=target_dtype), array_writer
 

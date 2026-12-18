@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "0dc0a2c7355933614aa7fd887d966233b6efe2ce4903db061fdc9169cb058825",
+  "source_inventory_sha256": "7ef4762a6e5f81f69f531af01b17117cff2b1948fb2954b7ed0b814a4976ec56",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -38,7 +38,7 @@
     },
     {
       "path": "src/_lcm/dtypes.py",
-      "sha256": "9f7860faddb2e8e8c376db2612e80d8827acf45cdbb38bc4ba7cdd3a1a1d94aa"
+      "sha256": "6e7e3328ce8ff2a1c9e89e821b52e71b2cdd06bdb976bb91417ae55206aa02a3"
     },
     {
       "path": "src/_lcm/egm/adaptive_nbegm_producer.py",
@@ -282,7 +282,7 @@
     },
     {
       "path": "src/_lcm/persistence/solution.py",
-      "sha256": "7b1e7b3dbb14418995249d0ab54302000253fcd01680bbea557a46a1b87ec414"
+      "sha256": "7c14305e3a721ca525e69f9b4dcd6eae7482cb47309226b31a073af3a173e065"
     },
     {
       "path": "src/_lcm/post_decision_bound.py",
@@ -418,7 +418,7 @@
     },
     {
       "path": "src/_lcm/simulation/entry_allocations.py",
-      "sha256": "6b0c915ffefe65b9d86ff65dbcb8c0266e41063c12ccde282bbe2ec8be3025d6"
+      "sha256": "3a4aa67f515c232aef7be1daad7c041164f440b2a9c0c1b0425d17328346c93c"
     },
     {
       "path": "src/_lcm/simulation/entry_inputs.py",

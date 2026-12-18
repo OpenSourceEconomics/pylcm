@@ -457,11 +457,15 @@ class SimulationEntryAllocations:
         self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
     ) -> tuple[jax.Array, Self]:
         """Admit one validated leaf before creating its canonical device payload."""
-        # Integer/float helpers already supplied their host-validated arrays.
-        # Boolean JAX leaves retain the existing no-host-roundtrip fast path.
+        # A verified archive leaf has immutable bytes as its immediate base.
+        # A read-only view or a locked NumPy owner alone cannot prove this.
         canonical = (
             value
-            if isinstance(value, jax.Array) and value.dtype == dtype
+            if value.dtype == dtype
+            and (
+                isinstance(value, jax.Array)
+                or (type(value) is np.ndarray and type(value.base) is bytes)
+            )
             else read_only_host_array(value=value, dtype=dtype)
         )
         live = self.snapshot()

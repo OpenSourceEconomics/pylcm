@@ -60,7 +60,6 @@ from _lcm.typing import (
     SolutionResultBoundary,
     UncheckedArtifact,
     ValueND,
-    frozen_host_array,
 )
 from _lcm.utils.containers import freeze_json, in_message_order
 from _lcm.utils.error_messages import format_messages
@@ -2026,7 +2025,7 @@ def _read_and_verify_leaves(
                     name=f"leaf_{index:04d}",
                     label=f"{label} leaf {index}",
                 )
-                array = np.array(dataset[()], copy=True, order="C", subok=False)
+                array = np.asarray(dataset[()])
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} cannot be read."
@@ -2041,7 +2040,14 @@ def _read_and_verify_leaves(
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} checksum does not match."
                 )
-            arrays.append(frozen_host_array(array))
+            # Keep the verified payload on immutable storage. The upload
+            # writer can use these bytes directly even though an ordinary
+            # read-only NumPy owner could have a writable sibling.
+            arrays.append(
+                np.ndarray(
+                    array.shape, dtype=array.dtype, buffer=array.tobytes(order="C")
+                )
+            )
     return tuple(arrays)
 
 
