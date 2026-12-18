@@ -19,10 +19,11 @@ from lcm.temporal import (
     time_varying_params,
 )
 lazy import lcm.typing as public_typing
-lazy from _lcm.entry_validation import fail_if_mistyped
+lazy from _lcm.entry_validation import mistyped_entries
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
-lazy from _lcm.utils.containers import _make_immutable
+lazy from _lcm.utils.containers import _make_immutable, in_message_order
+lazy from _lcm.utils.error_messages import format_messages
 lazy from lcm.exceptions import InvalidParamsError
 
 if TYPE_CHECKING:
@@ -159,21 +160,44 @@ def as_leaf(
     output of `cast_params_to_canonical_dtypes`.
 
     """
-    # Read here, at the call: `lcm.typing` defines the leaf types after importing
-    # this module, so the annotation above stands for `object`.
-    leaf = public_typing.UserParamsLeaf
-    fail_if_mistyped(
-        label="as_leaf(data=...)",
-        value=data,
-        hint=Mapping[str, leaf] | Sequence[leaf],
-        error=InvalidParamsError,
-    )
     if isinstance(data, Mapping):
-        return UserMappingLeaf(dict(data))
-    if isinstance(data, Sequence):
-        return UserSequenceLeaf(data)
-    msg = f"as_leaf() expects a Mapping or Sequence, got {type(data).__name__}"
-    raise TypeError(msg)
+        wrapped = UserMappingLeaf(data)
+    elif isinstance(data, Sequence):
+        wrapped = UserSequenceLeaf(data)
+    else:
+        msg = f"as_leaf() expects a Mapping or Sequence, got {type(data).__name__}"
+        raise TypeError(msg)
+    if errors := _leaf_errors(wrapped=wrapped, label="as_leaf(data=...)"):
+        raise InvalidParamsError(format_messages(errors))
+    return wrapped
+
+
+def _leaf_errors(
+    *, wrapped: UserMappingLeaf | UserSequenceLeaf, label: str
+) -> tuple[str, ...]:
+    """Check the captured entries, including children JAX can reconstruct.
+
+    JAX can rebuild a wrapper with opaque placeholders. Only the public factory
+    requires every child to be a parameter, even inside another wrapper.
+    """
+    leaf = public_typing.UserParamsLeaf
+    errors = mistyped_entries(
+        label=label, value=wrapped.data, hint=Mapping[str, leaf] | Sequence[leaf]
+    )
+    entries = (
+        wrapped.data.items()
+        if isinstance(wrapped, UserMappingLeaf)
+        else enumerate(wrapped.data)  # noqa: MOR004 - UserSequenceLeaf.data is a tuple
+    )
+    nested = tuple(
+        error
+        for key, child in entries
+        if isinstance(child, UserMappingLeaf | UserSequenceLeaf)
+        for error in _leaf_errors(wrapped=child, label=f"{label}[{key!r}]")
+    )
+    if isinstance(wrapped, UserMappingLeaf) and nested:
+        return errors + in_message_order(nested)
+    return errors + nested
 
 
 __all__ = [

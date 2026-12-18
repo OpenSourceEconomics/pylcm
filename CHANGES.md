@@ -489,7 +489,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   caller's mapping no longer reaches the declaration.
 - `as_leaf` holds every entry to the leaf types of a parameter; a string or `None`,
   such as `as_leaf(data={"ok": 1.0, "bad": "typo"})`, is refused with
-  `InvalidParamsError` naming `['bad']`.
+  `InvalidParamsError` naming `['bad']`. The check covers all sequences and
+  the contents of nested parameter leaves.
 - `ConsumptionSavingsRegime` and `NestedConsumptionSavingsRegime` check every entry of
   their regime slots as `Regime` does, and any other subclass of `Regime` is checked
   when it is created.

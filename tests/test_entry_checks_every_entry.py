@@ -1,10 +1,12 @@
 """The entry layer checks every entry it is handed, not the one beartype samples."""
 
 import re
+from collections import UserList
 from collections.abc import Mapping
 from operator import attrgetter
 from typing import NamedTuple
 
+import jax
 import jax.numpy as jnp
 import pytest
 
@@ -177,3 +179,38 @@ def test_shock_parameters_are_checked_whatever_their_order() -> None:
         messages.append(str(error.value))
     assert messages[0] == messages[1]
     assert "['eps__sigma']" in messages[0]
+
+
+@pytest.mark.parametrize("position", [0, 1])
+def test_as_leaf_checks_every_position_of_a_user_sequence(position: int) -> None:
+    """An invalid entry of a sequence is reported at its own position."""
+    values: UserList[float | None] = UserList([2.0, 3.0])
+    values[position] = None
+    with pytest.raises(
+        InvalidParamsError, match=re.escape(f"as_leaf(data=...)[{position}]")
+    ):
+        as_leaf(values)  # ty: ignore[no-matching-overload]
+
+
+def test_as_leaf_captures_a_user_sequence_before_the_caller_edits_it() -> None:
+    values = UserList([2.0, 3.0])
+    stored = as_leaf(values)
+    values[0] = 8.0
+    assert stored.data == (2.0, 3.0)
+
+
+def test_as_leaf_checks_nested_leaves_after_jax_reconstruction() -> None:
+    """JAX may supply opaque children, but parameters may not contain them."""
+    nested = as_leaf({"rate": as_leaf((2.0, 3.0))})
+    structure = jax.tree.structure(nested)
+    rebuilt = jax.tree.unflatten(structure, [2.0, object()])
+    with pytest.raises(
+        InvalidParamsError, match=re.escape("as_leaf(data=...)[0]['rate'][1]")
+    ):
+        as_leaf(UserList([rebuilt]))
+
+
+def test_as_leaf_accepts_valid_nested_leaves_after_jax_reconstruction() -> None:
+    nested = as_leaf({"rate": as_leaf((2.0, 3.0))})
+    rebuilt = jax.tree.unflatten(jax.tree.structure(nested), [4.0, 5.0])
+    assert jax.tree.leaves(as_leaf(UserList([rebuilt]))) == [4.0, 5.0]
