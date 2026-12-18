@@ -22,6 +22,7 @@ from _lcm.composition_actions import (
 )
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import Grid
+from _lcm.regime_building.collective import member_slots
 from _lcm.regime_building.transitions import _is_process_state
 from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.shock_registry import ShockRegistry
@@ -33,7 +34,12 @@ from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.regime import ActionEntry, StateEntry
 from lcm.regime import Regime as UserRegime
-from lcm.transition import AgeSpecializedFunction, JointTransition, _AgeSpecialized
+from lcm.transition import (
+    AgeSpecializedFunction,
+    AgeSpecializedGrid,
+    JointTransition,
+    _AgeSpecialized,
+)
 from lcm.typing import (
     FunctionName,
     Phase,
@@ -137,6 +143,7 @@ def role_annotation_violations(
     regime_names: tuple[RegimeName, ...],
     regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
+    koopmans_aggregator: UserFunction,
     composition_demand: CompositionActionFunctionDemand,
     shock_registry: ShockRegistry,
     coordinates: frozendict[RegimeName, frozendict[Phase, AgeValue]],
@@ -151,6 +158,7 @@ def role_annotation_violations(
         regime_names: The regimes in declared order.
         regimes: The regimes with model-level slots merged.
         laws: Each regime's law; its regime transition is one of the functions.
+        koopmans_aggregator: The model default for a regime with no override.
         composition_demand: Paths that the policy reads in each phase.
         shock_registry: Original law declarations and their consumer bindings.
         coordinates: Per regime and phase, the first age or period the phase
@@ -185,6 +193,7 @@ def role_annotation_violations(
             for readers, read_roles in (
                 (
                     _readers(
+                        koopmans_aggregator=koopmans_aggregator,
                         regime=regimes[regime_name],
                         phase=phase,
                         law=laws.get(regime_name),
@@ -317,6 +326,7 @@ def fail_if_role_annotations_are_missing(
     regime_names: tuple[RegimeName, ...],
     regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
+    koopmans_aggregator: UserFunction,
     composition_demand: CompositionActionFunctionDemand,
     shock_registry: ShockRegistry,
     coordinates: frozendict[RegimeName, frozendict[Phase, AgeValue]],
@@ -334,6 +344,7 @@ def fail_if_role_annotations_are_missing(
         regime_names=regime_names,
         regimes=regimes,
         laws=laws,
+        koopmans_aggregator=koopmans_aggregator,
         composition_demand=composition_demand,
         shock_registry=shock_registry,
         coordinates=coordinates,
@@ -379,7 +390,7 @@ def _alias(
     )
     # A joint normal group is a vector; its readers take the scalar coordinates
     # the engine derives from it, so the group name carries no role.
-    if not isinstance(side, Grid | _AgeSpecialized):
+    if not isinstance(side, Grid | AgeSpecializedGrid):
         return None
     return role_alias(state=state, discrete=isinstance(side, DiscreteGrid))
 
@@ -404,11 +415,41 @@ def _lacks_a_state_law(*, regime: UserRegime, law: RegimeLaw | None) -> bool:
     )
 
 
+def _aggregator_readers(
+    *,
+    regime: UserRegime,
+    phase: Phase,
+    law: RegimeLaw | None,
+    koopmans_aggregator: UserFunction,
+) -> frozendict[FunctionName, UserFunction]:
+    """Collect the value and choice functions active in this phase."""
+    if law is None or law.terminal:
+        return frozendict()
+    value = regime.get_koopmans_aggregator(phase=phase)
+    objective = regime.get_objective_aggregator(phase=phase)
+    slots: tuple[tuple[str, UserFunction], ...] = member_slots(
+        base="koopmans_aggregator",
+        declaration=koopmans_aggregator if value is None else value,
+        members=regime.members,
+    )
+    return frozendict(
+        {
+            **dict(slots),
+            **(
+                {"koopmans_aggregator.objective": objective}
+                if objective is not None
+                else {}
+            ),
+        }
+    )
+
+
 def _readers(
     *,
     regime: UserRegime,
     phase: Phase,
     law: RegimeLaw | None,
+    koopmans_aggregator: UserFunction,
     coordinate: AgeValue | None,
 ) -> frozendict[FunctionName, UserFunction]:
     """Return every user function the regime evaluates in the phase (`_checkable`)."""
@@ -423,6 +464,9 @@ def _readers(
     }
     candidates = {
         **regime.get_all_functions(phase=phase, law=law),
+        **_aggregator_readers(
+            regime=regime, phase=phase, law=law, koopmans_aggregator=koopmans_aggregator
+        ),
         **{
             f"{prefix}.{part}": function
             for prefix, kernel in kernels.items()

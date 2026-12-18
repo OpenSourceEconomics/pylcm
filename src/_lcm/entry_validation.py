@@ -36,6 +36,7 @@ from typing import (
 )
 
 import numpy as np
+import pandas as pd
 from beartype.door import is_bearable
 from jaxtyping._array_types import _MetaAbstractArray
 
@@ -44,6 +45,8 @@ from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.phased import Phased
 from lcm.typing import DataclassInstance
+lazy from lcm.params import UserMappingLeaf, UserSequenceLeaf, _parameter_errors
+lazy from lcm.typing import UserParamsLeaf, UserParamsNode
 
 _MAPPING_ORIGINS = frozenset({Mapping, dict, frozendict})
 _SEQUENCE_ORIGINS = frozenset({Sequence, tuple, list})
@@ -91,6 +94,7 @@ class _Plan:
     """What an annotation admits, resolved once per annotation."""
 
     hint: object  # noqa: PAN001 - any annotation object
+    parameter_types: tuple[type[object], ...]  # noqa: PAN001 - classes with additional parameter storage checks
     plain: tuple[type[object], ...]  # noqa: PAN001 - any class
     """Classes whose instances the value's type alone decides (`_admits_type`)."""
     any_shape: tuple[type[object], ...]  # noqa: PAN001 - any class
@@ -141,6 +145,8 @@ def _check(
     path: tuple[object, ...],  # noqa: PAN001 - the keys and positions on the way
 ) -> tuple[str, ...] | None:
     """Describe the wrong entries of `value`; `None` if no alternative takes it."""
+    if plan.parameter_types and isinstance(value, plan.parameter_types):
+        return _parameter_errors(value=value, label=_label(label=label, path=path))
     if (
         _admits_type(plan=plan, kind=type(value))
         or (plan.any_shape and _admits_array(plan=plan, value=value))
@@ -337,9 +343,21 @@ def _plan(hint: object) -> _Plan:  # noqa: PAN001 - any annotation object
         classes.extend((float, int))
     elif float in classes:
         classes.append(int)
+    # These leaves need more than a type check. Keep them out of the
+    # mapping and sequence fast paths when the caller supplied parameters.
+    parameter_types = (
+        (np.ndarray, pd.Series, UserMappingLeaf, UserSequenceLeaf)
+        if hint is UserParamsLeaf or hint is UserParamsNode
+        else ()
+    )
     return _Plan(
         hint=hint,
-        plain=tuple(item for item in classes if type(item) in _PLAIN_METACLASSES),
+        parameter_types=parameter_types,
+        plain=tuple(
+            item
+            for item in classes
+            if type(item) in _PLAIN_METACLASSES and item not in parameter_types
+        ),
         any_shape=tuple(item for item in classes if _is_any_shape_array(item)),
         dependent=tuple(
             item

@@ -16,7 +16,9 @@ from lcm import (
     AgeGrid,
     ByAge,
     CollectiveUtility,
+    Decoupled,
     DiscreteGrid,
+    LinearAggregator,
     LinSpacedGrid,
     Model,
     Phased,
@@ -24,8 +26,9 @@ from lcm import (
     Transition,
     time_varying_params,
 )
-from lcm._role_annotations import _user_functions
+from lcm._role_annotations import _user_functions, regime_roles
 from lcm.exceptions import ModelInitializationError
+from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -44,10 +47,14 @@ _WEALTH = tiny.WEALTH_GRID
 
 
 def _model(
-    *, working_life: Regime = tiny.working_life, retirement: Regime = tiny.retirement
+    *,
+    working_life: Regime = tiny.working_life,
+    retirement: Regime = tiny.retirement,
+    koopmans_aggregator: UserFunction = LinearAggregator(),
 ) -> Model:
     ages = AgeGrid(start=25, inclusive_stop=65, step="20Y")
     return Model(
+        koopmans_aggregator=koopmans_aggregator,
         edges={
             "working_life": Transition(
                 targets={
@@ -332,6 +339,78 @@ def _carrying(utility: UserFunction) -> Regime:
         },
         functions={**tiny.working_life.functions, "utility": utility},
     )
+
+
+def _untyped_hours(*, utility: FloatND, CE: FloatND, labor_supply: IntND) -> FloatND:
+    return utility + CE - labor_supply
+
+
+@pytest.mark.parametrize("slot", ["model", "regime", "objective", "value"])
+def test_aggregator_reads_the_regime_action(slot: str) -> None:
+    working = tiny.working_life
+    if slot == "regime":
+        working = working.replace(koopmans_aggregator=_untyped_hours)
+    elif slot == "objective":
+        working = working.replace(
+            koopmans_aggregator=Decoupled(
+                objective=Phased(solve=LinearAggregator(), simulate=_untyped_hours),
+                value=LinearAggregator(),
+            )
+        )
+    elif slot == "value":
+        working = working.replace(
+            koopmans_aggregator=Decoupled(
+                objective=LinearAggregator(), value=_untyped_hours
+            )
+        )
+    with pytest.raises(
+        ModelInitializationError,
+        match=_line(
+            regime="working_life",
+            function="koopmans_aggregator.objective"
+            if slot == "objective"
+            else "koopmans_aggregator",
+            argument="labor_supply",
+            found="IntND",
+            expected="DiscreteAction",
+        ),
+    ):
+        _model(
+            working_life=working,
+            koopmans_aggregator=_untyped_hours
+            if slot == "model"
+            else LinearAggregator(),
+        )
+
+
+def test_overridden_model_aggregator_is_not_a_reader() -> None:
+    working = tiny.working_life.replace(koopmans_aggregator=LinearAggregator())
+    _model(working_life=working, koopmans_aggregator=_untyped_hours)
+
+
+def _career_at_age(_age: float) -> UserFunction:
+    return impute_career
+
+
+def _career_key(_age: float) -> int:
+    return 0
+
+
+def test_specialized_imputation_is_a_solve_function_and_a_simulated_state() -> None:
+    working = _carrying(utility_with_career_role)
+    carried = working.replace(
+        states={
+            **working.states,
+            "career": Phased(
+                solve=AgeSpecializedFunction(
+                    build=_career_at_age, signature=_career_key
+                ),
+                simulate=LinSpacedGrid(start=0.0, stop=3.0, n_points=4),
+            ),
+        }
+    )
+    assert "career" not in regime_roles(regime=carried, phase="solve")
+    assert regime_roles(regime=carried, phase="simulate")["career"] == "ContinuousState"
 
 
 def test_carried_state_reader_with_the_role_alias_is_allowed() -> None:

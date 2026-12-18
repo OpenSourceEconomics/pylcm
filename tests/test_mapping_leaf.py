@@ -11,6 +11,7 @@ from _lcm.utils.containers import (
     ensure_containers_are_immutable,
 )
 from _lcm.utils.namespace import flatten_regime_namespace
+from lcm.exceptions import InvalidParamsError
 from lcm.params import (
     MappingLeaf,
     SequenceLeaf,
@@ -266,3 +267,53 @@ def test_as_leaf_reconstruction_preserves_opaque_and_array_children() -> None:
     for child in (object(), np.array([3, 5])):
         rebuilt = structure.unflatten([child])
         assert jax.tree.leaves(rebuilt)[0] is child
+
+
+class _TaggedSequence(UserSequenceLeaf):
+    pass
+
+
+class _TaggedMapping(UserMappingLeaf):
+    pass
+
+
+@pytest.mark.parametrize("dtype", ["U1", "complex64", "object"])
+def test_as_leaf_rejects_nonnumeric_arrays_in_wrappers(dtype: str) -> None:
+    nested = UserSequenceLeaf((1, np.zeros(2, dtype=dtype)))
+    with pytest.raises(InvalidParamsError, match=r"as_leaf.*\['table'\]\[1\]"):
+        as_leaf({"table": nested})
+
+
+@pytest.mark.parametrize("wrapper", [_TaggedSequence((1,)), _TaggedMapping({"x": 1})])
+def test_as_leaf_rejects_nested_subclasses(
+    wrapper: UserMappingLeaf | UserSequenceLeaf,
+) -> None:
+    with pytest.raises(InvalidParamsError, match=r"as_leaf.*\['table'\]\[1\].*as_leaf"):
+        as_leaf({"table": UserSequenceLeaf((1, wrapper))})
+
+
+def test_as_leaf_rejects_array_in_object_series() -> None:
+    cells = pd.Series([1.0, np.array(2.0)], dtype=object)
+    with pytest.raises(InvalidParamsError, match=r"as_leaf.*\[0\].*\[1\]"):
+        as_leaf((cells,))
+
+
+def test_as_leaf_accepts_numeric_object_series() -> None:
+    cells = pd.Series([1.0, 2.0], dtype=object)
+    stored = as_leaf((cells,)).data[0]
+    assert isinstance(stored, pd.Series)
+    pd.testing.assert_series_equal(stored, cells)
+
+
+@pytest.mark.parametrize("dtype", ["bool", "int32", "uint32", "float32", "float64"])
+def test_as_leaf_keeps_numeric_arrays_in_canonical_wrappers(dtype: str) -> None:
+    owner = np.zeros(2, dtype=dtype)
+    nested = MappingLeaf(frozendict({"x": SequenceLeaf((owner,))}))
+    stored = as_leaf({"table": nested}).data["table"]
+    assert isinstance(stored, MappingLeaf)
+    child = stored.data["x"]
+    assert isinstance(child, SequenceLeaf)
+    copied = child.data[0]
+    assert isinstance(copied, np.ndarray)
+    assert not np.shares_memory(copied, owner)
+    np.testing.assert_array_equal(copied, owner, strict=True)

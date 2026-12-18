@@ -66,7 +66,7 @@ from lcm.exceptions import (
     ShockDeclarationError,
 )
 from lcm.execution import ExecutionConfig, WidthSearchPolicy
-from lcm.params import as_leaf
+from lcm.params import UserMappingLeaf, UserSequenceLeaf, as_leaf
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.solvers import SolutionResult
 from lcm.typing import (
@@ -1297,3 +1297,29 @@ def test_to_dataframe_refuses_a_wrong_target_name(
         InvalidAdditionalTargetsError, match=rf"additional_targets\[{at}\] is 1 "
     ):
         result.to_dataframe(additional_targets=_with_item(items=_NAMES, item=1, at=at))
+
+
+@pytest.mark.parametrize("dtype", ["U1", "complex64", "object"])
+def test_fixed_params_rejects_nonnumeric_arrays(dtype: str) -> None:
+    with pytest.raises(InvalidParamsError, match=r"params\['discount_factor'\]"):
+        _model(fixed_params={"discount_factor": np.zeros(2, dtype=dtype)})
+
+
+class _CustomGroup(UserMappingLeaf):
+    pass
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("fixed", [False, True])
+def test_params_reject_custom_leaf(*, nested: bool, fixed: bool) -> None:
+    custom = _CustomGroup({"beta": 0.9})
+    leaf = UserSequenceLeaf((1, custom)) if nested else custom
+    params = {"discount_factor": leaf}
+    path = r"params\['discount_factor'\]" + (r"\[1\]" if nested else "")
+    expected = path + r".*_CustomGroup.*as_leaf"
+    if fixed:
+        with pytest.raises(InvalidParamsError, match=expected):
+            _model(fixed_params=params)
+    else:
+        with pytest.raises(InvalidParamsError, match=expected):
+            _model().solve(params=params, log_level="off")

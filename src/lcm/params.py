@@ -25,7 +25,7 @@ lazy from _lcm.entry_validation import mistyped_entries
 lazy from _lcm.params.mapping_leaf import MappingLeaf
 lazy from _lcm.params.sequence_leaf import SequenceLeaf
 lazy from _lcm.typing import read_only_host_array
-lazy from _lcm.utils.containers import _make_immutable, in_message_order
+lazy from _lcm.utils.containers import _make_immutable
 lazy from _lcm.utils.error_messages import format_messages
 lazy from lcm.exceptions import InvalidParamsError
 
@@ -178,7 +178,7 @@ def as_leaf(
     else:
         msg = f"as_leaf() expects a Mapping or Sequence, got {type(data).__name__}"
         raise TypeError(msg)
-    if errors := _leaf_errors(wrapped=wrapped, label="as_leaf(data=...)"):
+    if errors := _parameter_errors(value=wrapped, label="as_leaf(data=...)"):
         raise InvalidParamsError(format_messages(errors))
     return _snapshot_parameter_values(wrapped)
 
@@ -213,32 +213,43 @@ def _copy_series(source: pd.Series) -> pd.Series:
     return copied
 
 
-def _leaf_errors(
-    *, wrapped: UserMappingLeaf | UserSequenceLeaf, label: str
+def _parameter_errors(
+    *, value: UserMappingLeaf | UserSequenceLeaf | np.ndarray | pd.Series, label: str
 ) -> tuple[str, ...]:
-    """Check the captured entries, including children JAX can reconstruct.
+    """Validate parameter storage when its Python class alone is insufficient.
 
-    JAX can rebuild a wrapper with opaque placeholders. Only the public factory
-    requires every child to be a parameter, even inside another wrapper.
+    Only the public entry walk checks these contents. JAX can still rebuild
+    the wrappers with opaque children.
     """
+    if isinstance(value, np.ndarray):
+        if value.dtype.kind in ("b", "i", "u", "f"):
+            return ()
+        return (
+            f"{label} has array dtype {value.dtype} (expected bool / int / float).",
+        )
+    if isinstance(value, pd.Series):
+        if value.dtype != np.dtype("O"):
+            return ()
+        return tuple(
+            f"{label}[{index}] is an array in a Series cell. Use a scalar value."
+            for index, cell in enumerate(value)
+            if isinstance(cell, np.ndarray | jax.Array)
+        )
+    if type(value) not in (
+        UserMappingLeaf,
+        UserSequenceLeaf,
+        MappingLeaf,
+        SequenceLeaf,
+    ):
+        msg = (
+            f"{label} has unsupported wrapper {type(value).__name__}. "
+            "Use as_leaf(data=...) with a tuple or dict."
+        )
+        return (msg,)
     leaf = public_typing.UserParamsLeaf
-    errors = mistyped_entries(
-        label=label, value=wrapped.data, hint=Mapping[str, leaf] | Sequence[leaf]
+    return mistyped_entries(
+        label=label, value=value.data, hint=Mapping[str, leaf] | Sequence[leaf]
     )
-    entries = (
-        wrapped.data.items()
-        if isinstance(wrapped, UserMappingLeaf)
-        else enumerate(wrapped.data)  # noqa: MOR004 - UserSequenceLeaf.data is a tuple
-    )
-    nested = tuple(
-        error
-        for key, child in entries
-        if isinstance(child, UserMappingLeaf | UserSequenceLeaf)
-        for error in _leaf_errors(wrapped=child, label=f"{label}[{key!r}]")
-    )
-    if isinstance(wrapped, UserMappingLeaf) and nested:
-        return errors + in_message_order(nested)
-    return errors + nested
 
 
 __all__ = [

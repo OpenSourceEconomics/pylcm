@@ -1868,6 +1868,7 @@ class Model:
         # Every state left after pruning has its law, so each function of each
         # phase can be collected.
         fail_if_role_annotations_are_missing(
+            koopmans_aggregator=koopmans_aggregator,
             composition_demand=demanded_composition_action_function_paths(
                 regimes=pruned_regimes, schedules=schedules, ages=self._time
             ),

@@ -524,3 +524,45 @@ def test_schedule_preserves_the_terminal_message_for_a_missing_phase() -> None:
     missing: Phased = Phased(solve="alive", simulate=None)
     with pytest.raises(RegimeInitializationError, match="marks a terminal regime"):
         ByAge(cases={0: "alive"}, default=missing)
+
+
+class _CallableTable[T](dict[str, T]):
+    def __call__(self) -> ScalarInt:
+        return _RegimeId.dead
+
+
+@pytest.mark.parametrize("valid_cells", [True, False])
+def test_transition_refuses_callable_tables_even_with_valid_cells(
+    *, valid_cells: bool
+) -> None:
+    table = _CallableTable[StochasticTransition | int](_EXIT_LAW)
+    if not valid_cells:
+        table["dead"] = 0
+    with pytest.raises(RegimeInitializationError, match="callable mapping"):
+        Transition(law=table)
+
+
+@pytest.mark.parametrize("schedule", [ByAge, ByPeriod])
+@pytest.mark.parametrize("phase", ["solve", "simulate"])
+def test_schedule_refuses_a_callable_table_in_either_phase(
+    *, schedule: type[ByAge], phase: str
+) -> None:
+    table = _CallableTable[StochasticTransition | int](_EXIT_LAW)
+    law = Phased(
+        solve=table if phase == "solve" else _EXIT_LAW,
+        simulate=table if phase == "simulate" else _EXIT_LAW,
+    )
+    with pytest.raises(RegimeInitializationError, match="callable mapping"):
+        schedule(cases={0: "alive"}, default=law)
+
+
+def test_transition_accepts_a_function_or_a_table() -> None:
+    function = Transition(targets={"dead": (0, 1)}, law=_always_dead)
+    assert function.law is _always_dead
+    assert Transition(law=_EXIT_LAW).law == _EXIT_LAW
+
+
+def test_model_refuses_a_callable_edge_table() -> None:
+    table = _CallableTable[AgeSelector]({"dead": (0, 1, 2)})
+    with pytest.raises(RegimeInitializationError, match="callable mapping"):
+        _model_with_edges(edges={"alive": table})

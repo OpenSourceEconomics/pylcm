@@ -15,7 +15,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   is continuous. `Model(...)` raises one
   `ModelInitializationError` listing each argument that carries another annotation or
   none. The rule holds per regime and phase for functions, constraints, state and
-  regime laws, `JointTransition` parts, Pareto weights, and `Gate` predicates and route
+  regime laws, `JointTransition` parts, Pareto weights, Koopmans aggregators (including
+  a separate choice objective and model defaults), and `Gate` predicates and route
   projections (against the target regime's states). Return annotations, parameters and
   derived values are not covered. Each case of a `ByAge` law is checked on its own;
   a case without an annotation used to pass when another case had one.
@@ -518,6 +519,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   such as `as_leaf(data={"ok": 1.0, "bad": "typo"})`, is refused with
   `InvalidParamsError` naming `['bad']`. The check covers all sequences and
   the contents of nested parameter leaves.
+- Parameter arrays must have boolean, integer or real floating-point dtype. Use
+  scalar values in pandas Series cells. For grouped parameters, pass a tuple or
+  dict to `as_leaf(data=...)`. Custom subclasses of parameter leaf wrappers now
+  raise `InvalidParamsError` with the input path.
 - `ConsumptionSavingsRegime` and `NestedConsumptionSavingsRegime` check every entry of
   their regime slots as `Regime` does, and any other subclass of `Regime` is checked
   when it is created.

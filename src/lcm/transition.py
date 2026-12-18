@@ -353,6 +353,11 @@ def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable:
     Transition and ByAge declarations own their containers at construction.
     """
     if isinstance(value, Mapping):
+        if callable(value):
+            raise RegimeInitializationError(
+                "A callable mapping is ambiguous in a transition declaration. "
+                "Pass a plain mapping or a separate function."
+            )
         return frozendict(
             {key: snapshot_transition_containers(item) for key, item in value.items()}
         )

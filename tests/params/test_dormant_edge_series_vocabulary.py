@@ -26,6 +26,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.exceptions import InvalidParamsError
 from lcm.typing import (
     DiscreteState,
     Float1D,
@@ -198,3 +199,22 @@ def test_fixed_cutoffs_keep_independent_values_after_model_construction(
     else:
         assert not stored.flags.writeable
     instance._constructor_inputs.check_retained()
+
+
+@pytest.mark.parametrize("ndim", [0, 1])
+def test_fixed_params_reject_array_in_object_series(ndim: int) -> None:
+    cell = np.array(1.0) if ndim == 0 else np.array([1.0])
+    series = pd.Series(
+        [0.0, cell], index=pd.Index(["low", "high"], name="x"), dtype=object
+    )
+    with pytest.raises(
+        InvalidParamsError, match=r"params\['edges'\]\['alive'\]\['cutoffs'\].*\[1\]"
+    ):
+        model(n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": series}}})
+
+
+def test_fixed_params_accept_numeric_object_series() -> None:
+    series = pd.Series(
+        [0.0, 1.0], index=pd.Index(["low", "high"], name="x"), dtype=object
+    )
+    model(n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": series}}})
