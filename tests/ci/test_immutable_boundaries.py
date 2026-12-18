@@ -946,7 +946,7 @@ def test_public_input_in_a_public_lcm_module_passes(
     source = _write_module(tmp_path=tmp_path, parts=("src", "lcm", "public.py"))
     source.write_text(text)
 
-    assert find_boundary_violations(paths=[source]) == ()
+    assert find_boundary_violations(repository_root=tmp_path, paths=[source]) == ()
 
 
 @pytest.mark.parametrize("text", PUBLIC_INPUTS)
@@ -965,7 +965,10 @@ def test_public_input_rule_does_not_reach_private_or_engine_modules(
     for source in sources:
         source.write_text(text)
 
-    assert all(find_boundary_violations(paths=[source]) for source in sources)
+    assert all(
+        find_boundary_violations(repository_root=tmp_path, paths=[source])
+        for source in sources
+    )
 
 
 @pytest.mark.parametrize(("text", "expected"), PUBLIC_MODULE_STILL_CHECKED)
@@ -976,7 +979,10 @@ def test_a_public_lcm_module_is_checked_outside_its_public_inputs(
     source = _write_module(tmp_path=tmp_path, parts=("src", "lcm", "public.py"))
     source.write_text(text)
 
-    assert _summarize(find_boundary_violations(paths=[source])) == expected
+    assert (
+        _summarize(find_boundary_violations(repository_root=tmp_path, paths=[source]))
+        == expected
+    )
 
 
 @pytest.mark.parametrize(
@@ -984,7 +990,8 @@ def test_a_public_lcm_module_is_checked_outside_its_public_inputs(
     [
         (("src", "lcm", "model.py"), True),
         (("src", "lcm", "__init__.py"), True),
-        (("repo", "src", "lcm", "sub", "__init__.py"), True),
+        (("src", "lcm", "sub", "__init__.py"), True),
+        (("tests", "src", "lcm", "sub", "__init__.py"), False),
         (("src", "lcm", "_compilation_cache.py"), False),
         (("src", "lcm", "_solver_api", "authority.py"), False),
         (("src", "lcm", "_solver_api", "__init__.py"), False),
@@ -1336,7 +1343,9 @@ def test_a_public_method_is_checked_for_rebinding_not_for_its_inputs(
         "        self.values = values\n"
     )
 
-    assert _summarize(find_boundary_violations(paths=[source])) == [(3, "IMM013")]
+    assert _summarize(
+        find_boundary_violations(repository_root=tmp_path, paths=[source])
+    ) == [(3, "IMM013")]
 
 
 def test_the_shared_cache_class_in_its_module_may_replace_its_snapshot(
@@ -1357,7 +1366,9 @@ def test_the_shared_cache_class_in_its_module_may_replace_its_snapshot(
 
     assert [
         (violation.path, violation.code)
-        for violation in find_boundary_violations(paths=[sanctioned, old_home, other])
+        for violation in find_boundary_violations(
+            repository_root=tmp_path, paths=[sanctioned, old_home, other]
+        )
     ] == [(old_home, "IMM013"), (other, "IMM013")]
 
 
@@ -1378,7 +1389,9 @@ def test_the_shared_cache_class_is_exempt_from_attribute_writes_only(
         "    @functools.cached_property\n    def x(self) -> int:\n        return 1\n"
     )
 
-    assert _summarize(find_boundary_violations(paths=[sanctioned])) == [
+    assert _summarize(
+        find_boundary_violations(repository_root=tmp_path, paths=[sanctioned])
+    ) == [
         (8, "IMM014"),
         (9, "IMM015"),
         (10, "IMM016"),
@@ -1489,3 +1502,19 @@ def test_main_refuses_an_argument_that_names_no_source(
 
     assert exit_code == 2
     assert name in capsys.readouterr().err
+
+
+def test_nested_engine_paths_cannot_claim_public_or_cache_exemptions(
+    tmp_path: Path,
+) -> None:
+    nested = tmp_path / "src/_lcm/other/src/lcm"
+    public = nested / "__init__.py"
+    cache = nested / "_solver_api/shared_cache.py"
+    cache.parent.mkdir(parents=True)
+    public.write_text("def f(values: list[int]) -> None: ...\n", encoding="utf-8")
+    cache.write_text(
+        "class SharedCache:\n    def put(self) -> None: self.value = 1\n",
+        encoding="utf-8",
+    )
+    findings = find_boundary_violations(repository_root=tmp_path, paths=[public, cache])
+    assert _summarize(findings) == [(1, "IMM001"), (2, "IMM013")]

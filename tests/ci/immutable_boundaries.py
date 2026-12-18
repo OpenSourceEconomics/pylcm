@@ -181,7 +181,13 @@ from tests.ci.precise_annotations import (
     _noqa_reason,
     _type_children,
 )
-from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
+from tests.ci.source_paths import (
+    REPOSITORY_ROOT,
+    SourcePathError,
+    expand_source_paths,
+    repository_parts,
+    usage_error,
+)
 
 _MUTABLE = frozenset(
     {
@@ -298,17 +304,21 @@ class _Finding:
     message: str
 
 
-def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolation, ...]:
+def find_boundary_violations(
+    *, paths: Iterable[Path], repository_root: Path = REPOSITORY_ROOT
+) -> tuple[BoundaryViolation, ...]:
     """Return the violations in the `.py` files among `paths`.
 
     Findings keep the order of `paths`, and within a file are sorted by line,
     column and code.
     """
     violations: list[BoundaryViolation] = []
+    root = repository_root.resolve()
     for path in paths:
         if path.suffix != ".py":
             continue
         source = path.read_text(encoding="utf-8")
+        parts = repository_parts(path=path, repository_root=root)
         violations.extend(
             BoundaryViolation(
                 path=path,
@@ -320,29 +330,23 @@ def find_boundary_violations(*, paths: Iterable[Path]) -> tuple[BoundaryViolatio
             for finding in _findings_for_source(
                 source=source,
                 path=path,
-                public=is_public_module(path),
+                public=is_public_module(Path(*parts)),
                 rebinding=checks_rebinding(path),
-                shared_cache=_is_sanctioned_cache_module(path),
+                shared_cache=parts == SANCTIONED_CACHE_MODULE,
             )
         )
     return tuple(violations)
 
 
 def is_public_module(path: Path) -> bool:
-    """Return whether `path` is a public module of `src/lcm`.
+    """Return whether the repository-relative path names a public module.
 
     That is a module below `src/lcm` none of whose path parts below `src/lcm`
     starts with an underscore; `__init__.py` is the package's own module.
     """
-    parts = path.parts
-    starts = [
-        index + 2
-        for index in range(len(parts) - 1)
-        if parts[index : index + 2] == ("src", "lcm")
-    ]
-    if not starts:
+    if path.parts[:2] != ("src", "lcm"):
         return False
-    below = parts[starts[-1] :]
+    below = path.parts[2:]
     if below and below[-1] == "__init__.py":
         below = below[:-1]
     return all(not part.startswith("_") for part in below)
@@ -1101,10 +1105,6 @@ def checks_rebinding(path: Path) -> bool:
 
 # The module whose `SharedCache` class may replace its own attributes (`IMM013`).
 SANCTIONED_CACHE_MODULE = ("src", "lcm", "_solver_api", "shared_cache.py")
-
-
-def _is_sanctioned_cache_module(path: Path) -> bool:
-    return path.parts[-4:] == SANCTIONED_CACHE_MODULE
 
 
 def _rebinding(

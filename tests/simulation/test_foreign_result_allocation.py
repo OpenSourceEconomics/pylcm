@@ -303,7 +303,7 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
     copied: list[weakref.ReferenceType[jax.Array]] = []
     original = SimulationEntryAllocations.with_copied_leaf
 
-    # keyword-only-exempt: library-callback=functools.partialmethod
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe(
         self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
     ) -> tuple[jax.Array, SimulationEntryAllocations]:

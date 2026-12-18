@@ -129,7 +129,7 @@ def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
         "    return path\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [
         (violation.line, violation.qualified_name, violation.code)
@@ -184,7 +184,10 @@ def test_primary_argument_exemption_is_for_reviewed_public_loaders_only(
     source.write_text(body.replace("(value,", "(path,"))
 
     assert [
-        violation.code for violation in find_keyword_only_violations(paths=[source])
+        violation.code
+        for violation in find_keyword_only_violations(
+            paths=[source], repository_root=tmp_path
+        )
     ] == ["KWO005"]
 
 
@@ -207,7 +210,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         "    return left + right\n"
     )
 
-    assert find_keyword_only_violations(paths=[source]) == ()
+    assert find_keyword_only_violations(paths=[source], repository_root=tmp_path) == ()
 
     source.write_text(
         source.read_text()
@@ -215,7 +218,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         + "    return left + right\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [(violation.qualified_name, violation.code) for violation in violations] == [
         ("unrelated_helper", "KWO004")
@@ -227,7 +230,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         "    return left + right\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [(violation.qualified_name, violation.code) for violation in violations] == [
         ("<module>", "KWO003")
@@ -385,3 +388,66 @@ def test_main_refuses_an_argument_that_names_no_source(
 
     assert exit_code == 2
     assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("module", "contents", "expected"),
+    [
+        (
+            "tests/copy/src/lcm/persistence.py",
+            (
+                "# keyword-only-exempt: primary-argument=path\n"
+                "def load_snapshot(path, *, exclude=()): return path\n"
+            ),
+            [(1, "KWO005")],
+        ),
+        (
+            "tests/copy/src/_lcm/egm/upper_envelope/double_double.py",
+            (
+                '"Keyword-only exemption: arithmetic-only module."\n'
+                "def two_sum(left, right): return left + right\n"
+            ),
+            [(2, "KWO001")],
+        ),
+        (
+            "utility.py",
+            (
+                "# keyword-only-exempt: library-callback=dags.concatenate_functions\n"
+                "def utility(left, right): return left + right\n"
+            ),
+            [(1, "KWO002")],
+        ),
+    ],
+)
+def test_only_the_reviewed_caller_can_claim_an_exemption(
+    *, tmp_path: Path, module: str, contents: str, expected: list[tuple[int, str]]
+) -> None:
+    path = tmp_path / module
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents, encoding="utf-8")
+    findings = find_keyword_only_violations(paths=[path], repository_root=tmp_path)
+    assert [(item.line, item.code) for item in findings] == expected
+
+
+def test_arithmetic_operators_cannot_hide_markers_or_methods(tmp_path: Path) -> None:
+    path = tmp_path / "src/_lcm/egm/upper_envelope/double_double.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '"Keyword-only exemption: arithmetic-only module."\n'
+        "# keyword-only-exempt: primary-argument=left\n"
+        "def two_sum(left, *, right): return left + right\n"
+        "# keyword-only-exempt: library-callback=jax.vmap\n"
+        "def two_prod(left, right): return left * right\n"
+        "# keyword-only-exempt: invalid\n"
+        "def dd_add(left, right): return left + right\n"
+        "class Extra:\n"
+        "    def two_sum(self, left, right): return left + right\n",
+        encoding="utf-8",
+    )
+    findings = find_keyword_only_violations(paths=[path], repository_root=tmp_path)
+    assert [(item.line, item.code) for item in findings] == [
+        (2, "KWO005"),
+        (4, "KWO003"),
+        (6, "KWO002"),
+        (9, "KWO004"),
+    ]

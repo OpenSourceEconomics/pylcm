@@ -11,6 +11,16 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def repository_parts(*, path: Path, repository_root: Path) -> tuple[str, ...]:
+    """Identify a file within one checkout, granting no exemptions outside it."""
+    resolved = path.resolve()
+    if not resolved.is_relative_to(repository_root):
+        return ()
+    return resolved.relative_to(repository_root).parts
+
 
 class SourcePathError(ValueError):
     """An argument of a gate names no source file it checks."""

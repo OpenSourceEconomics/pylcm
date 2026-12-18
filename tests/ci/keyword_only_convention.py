@@ -6,7 +6,8 @@ exactly three exemptions, and each is checked here:
 
 1. A callback whose caller is a library that passes positionally, marked
    `# keyword-only-exempt: library-callback=<dotted caller>` directly above the
-   definition (above its decorators).
+   definition (above its decorators). The gate checks marker syntax and excludes
+   `dags`, which accepts keyword arguments. Review the named caller separately.
 2. A module that implements an arithmetic and nothing else: only
    `src/_lcm/egm/upper_envelope/double_double.py`, whose docstring declares
    `Keyword-only exemption: arithmetic-only module.`, and only its operators
@@ -42,7 +43,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
+from tests.ci.source_paths import (
+    REPOSITORY_ROOT,
+    SourcePathError,
+    expand_source_paths,
+    repository_parts,
+    usage_error,
+)
 
 type SourceText = str
 type QualifiedName = str
@@ -50,7 +57,8 @@ type QualifiedName = str
 
 _EXEMPTION_PREFIX = "# keyword-only-exempt:"
 _LIBRARY_CALLBACK_EXEMPTION = re.compile(
-    rf"{_EXEMPTION_PREFIX} library-callback=[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
+    rf"{_EXEMPTION_PREFIX} library-callback="
+    r"(?!dags(?:\.|$))[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*"
 )
 _PRIMARY_ARGUMENT_EXEMPTION = re.compile(
     rf"{_EXEMPTION_PREFIX} primary-argument=(?P<name>[A-Za-z_]\w*)"
@@ -66,7 +74,7 @@ PRIMARY_ARGUMENT_LOADERS = frozenset(
 )
 
 
-_ARITHMETIC_MODULE_SUFFIX = (
+_ARITHMETIC_MODULE = (
     "src",
     "_lcm",
     "egm",
@@ -205,25 +213,12 @@ def _exemption_for(
     return "malformed", marker_line
 
 
-def _is_reviewed_loader(*, path: Path, definition: _Definition) -> bool:
-    """Whether `definition` is on the reviewed list of public loaders."""
-    return any(
-        path.parts[-len(parts) :] == parts and definition.qualified_name == name
-        for parts, name in PRIMARY_ARGUMENT_LOADERS
-    )
-
-
-def _is_declared_arithmetic_module(*, path: Path, tree: ast.Module) -> bool:
-    suffix_length = len(_ARITHMETIC_MODULE_SUFFIX)
-    has_expected_path = path.parts[-suffix_length:] == _ARITHMETIC_MODULE_SUFFIX
-    docstring = ast.get_docstring(tree, clean=False) or ""
-    return has_expected_path and _ARITHMETIC_DECLARATION in docstring
-
-
 def _regular_violation(
     *,
     definition: _Definition,
     is_noncompliant: bool,
+    arithmetic_module: bool,
+    parts: tuple[str, ...],
     path: Path,
     positional_parameters: tuple[str, ...],
     comments: dict[int, str],
@@ -233,7 +228,7 @@ def _regular_violation(
     if exemption == "malformed":
         code = "KWO002"
     elif exemption == "library-callback":
-        if is_noncompliant:
+        if is_noncompliant and not arithmetic_module:
             return None
         code = "KWO003"
     elif exemption is not None and exemption.startswith("primary-argument="):
@@ -242,11 +237,11 @@ def _regular_violation(
             code = "KWO003"
         elif positional_parameters != (primary_argument,):
             code = "KWO002"
-        elif not _is_reviewed_loader(path=path, definition=definition):
+        elif (parts, definition.qualified_name) not in PRIMARY_ARGUMENT_LOADERS:
             code = "KWO005"
         else:
             return None
-    elif not is_noncompliant:
+    elif not is_noncompliant or arithmetic_module:
         return None
     else:
         code = "KWO001"
@@ -266,7 +261,7 @@ def _arithmetic_violation(
     path: Path,
     positional_parameters: tuple[str, ...],
 ) -> KeywordOnlyViolation | None:
-    if definition.node.name in _ARITHMETIC_OPERATORS:
+    if definition.qualified_name in _ARITHMETIC_OPERATORS:
         return None
     return KeywordOnlyViolation(
         path=path,
@@ -316,11 +311,14 @@ def _orphaned_exemption_violations(
 
 
 def _violations_for_source(
-    *, path: Path, source_unit: _SourceUnit
+    *, path: Path, source_unit: _SourceUnit, repository_root: Path
 ) -> list[KeywordOnlyViolation]:
     tree = ast.parse(source_unit.source, filename=str(path))
     comments = _standalone_comments(source=source_unit.source)
-    arithmetic_module = _is_declared_arithmetic_module(path=path, tree=tree)
+    parts = repository_parts(path=path, repository_root=repository_root)
+    arithmetic_module = parts == _ARITHMETIC_MODULE and _ARITHMETIC_DECLARATION in (
+        ast.get_docstring(tree, clean=False) or ""
+    )
     used_arithmetic_exemption = False
     violations: list[KeywordOnlyViolation] = []
     visitor = _DefinitionVisitor()
@@ -343,17 +341,18 @@ def _violations_for_source(
                 path=path,
                 positional_parameters=positional_parameters,
             )
-            used_arithmetic_exemption |= (
-                is_noncompliant and definition.node.name in _ARITHMETIC_OPERATORS
-            )
-        else:
-            violation = _regular_violation(
-                definition=definition,
-                is_noncompliant=is_noncompliant,
-                path=path,
-                positional_parameters=positional_parameters,
-                comments=comments,
-            )
+            if violation is not None:
+                violations.append(violation)
+            used_arithmetic_exemption |= is_noncompliant and violation is None
+        violation = _regular_violation(
+            definition=definition,
+            is_noncompliant=is_noncompliant,
+            arithmetic_module=arithmetic_module,
+            parts=parts,
+            path=path,
+            positional_parameters=positional_parameters,
+            comments=comments,
+        )
         if violation is not None:
             violations.append(violation)
 
@@ -439,14 +438,17 @@ def _source_units_for_path(*, path: Path) -> tuple[_SourceUnit, ...]:
 
 
 def find_keyword_only_violations(
-    *, paths: Iterable[Path]
+    *, paths: Iterable[Path], repository_root: Path = REPOSITORY_ROOT
 ) -> tuple[KeywordOnlyViolation, ...]:
     """Return convention violations in ``paths`` in stable source order."""
+    root = repository_root.resolve()
     return tuple(
         violation
         for path in paths
         for source_unit in _source_units_for_path(path=path)
-        for violation in _violations_for_source(path=path, source_unit=source_unit)
+        for violation in _violations_for_source(
+            path=path, source_unit=source_unit, repository_root=root
+        )
     )
 
 

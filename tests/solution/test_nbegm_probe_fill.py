@@ -17,8 +17,9 @@ reach. The constancy probe differentiates laws of motion, so a parameter that
 only ever appears in a state-transition law is classified from that law.
 """
 
-from collections.abc import Callable, Mapping
-from typing import Never, NotRequired, TypedDict, Unpack, cast
+from collections.abc import Mapping
+from typing import NotRequired, TypedDict, Unpack, cast
+from unittest.mock import create_autospec
 
 import jax
 import jax.numpy as jnp
@@ -778,19 +779,14 @@ def _law_on_the_action(action: FloatND) -> FloatND:
     return action
 
 
-# keyword-only-exempt: library-callback=dags.concatenate_functions
-def _failing_composition(
-    functions: Mapping[str, Callable[..., FloatND]], /, *, targets: str
-) -> Never:
-    del functions, targets
-    raise RuntimeError("composition sentinel")
-
-
 def test_a_law_that_cannot_be_composed_raises_instead_of_passing_the_feed_gate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed composition is reported, not read as a law free of the action."""
-    monkeypatch.setattr(nbegm, "concatenate_functions", _failing_composition)
+    failing_composition = create_autospec(
+        nbegm.concatenate_functions, side_effect=RuntimeError("composition sentinel")
+    )
+    monkeypatch.setattr(nbegm, "concatenate_functions", failing_composition)
 
     with pytest.raises(RegimeInitializationError, match="composition sentinel") as info:
         _law_reads_action(
