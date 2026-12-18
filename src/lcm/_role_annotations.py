@@ -9,17 +9,22 @@ Return annotations are not covered.
 """
 
 import inspect
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import cast
 
 from dags import get_annotations
 from dags.annotations import ensure_annotations_are_strings
 
 from _lcm.argument_annotations import RoleAlias, role_alias
+from _lcm.composition_actions import (
+    CompositionActionFunctionDemand,
+    composition_action_functions,
+)
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import Grid
 from _lcm.regime_building.transitions import _is_process_state
 from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.shock_registry import ShockRegistry
 from _lcm.typing import AgeValue
 from _lcm.utils.containers import in_message_order, unique_in_order
 from lcm.condition import Condition
@@ -132,6 +137,8 @@ def role_annotation_violations(
     regime_names: tuple[RegimeName, ...],
     regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
+    composition_demand: CompositionActionFunctionDemand,
+    shock_registry: ShockRegistry,
     coordinates: frozendict[RegimeName, frozendict[Phase, AgeValue]],
 ) -> tuple[RoleAnnotationViolation, ...]:
     """Return every argument of a model that reads a state or action without its alias.
@@ -144,6 +151,8 @@ def role_annotation_violations(
         regime_names: The regimes in declared order.
         regimes: The regimes with model-level slots merged.
         laws: Each regime's law; its regime transition is one of the functions.
+        composition_demand: Paths that the policy reads in each phase.
+        shock_registry: Original law declarations and their consumer bindings.
         coordinates: Per regime and phase, the first age or period the phase
             evaluates the regime at, where a function built per age or period is
             built to read its annotations; every build has the same signature.
@@ -185,6 +194,19 @@ def role_annotation_violations(
                     ),
                     roles[regime_name][phase],
                 ),
+                (
+                    _callback_readers(
+                        regime_name=regime_name,
+                        regime=regimes[regime_name],
+                        phase=phase,
+                        composition_demand=composition_demand,
+                        shock_registry=shock_registry,
+                        coordinate=coordinates.get(regime_name, frozendict()).get(
+                            phase
+                        ),
+                    ),
+                    roles[regime_name][phase],
+                ),
                 *(
                     (
                         _gate_readers(
@@ -209,6 +231,49 @@ def role_annotation_violations(
             )
             != expected
         )
+    )
+
+
+def _callback_readers(
+    *,
+    regime_name: RegimeName,
+    regime: UserRegime,
+    phase: Phase,
+    composition_demand: CompositionActionFunctionDemand,
+    shock_registry: ShockRegistry,
+    coordinate: AgeValue | None,
+) -> frozendict[FunctionName, UserFunction]:
+    """Composition projections read the source, as do the other composition slots.
+
+    Each shock law reads its own consuming regime, which can be a destination.
+    Read its original callbacks before categorical adapters change their signatures.
+    """
+    paths = composition_demand[regime_name][phase]
+    composition = composition_action_functions(
+        declaration=regime.composition_action, phase=phase
+    )
+    return _checkable(
+        candidates=frozendict(
+            {
+                **{
+                    ".".join(path): function
+                    for path, function in composition.items()
+                    if path in paths
+                },
+                **{
+                    f"shocks['{name}']['{shock}'].{field.name}": value
+                    for name in regime.shocks
+                    if (regime_name, phase, name) in shock_registry.bindings
+                    for group in (shock_registry.groups[name],)
+                    for shock in group.order
+                    for law in (group.shocks[shock],)
+                    for field in fields(law)
+                    if field.name != "categories"
+                    and callable(value := getattr(law, field.name))
+                },
+            }
+        ),
+        coordinate=coordinate,
     )
 
 
@@ -252,6 +317,8 @@ def fail_if_role_annotations_are_missing(
     regime_names: tuple[RegimeName, ...],
     regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
+    composition_demand: CompositionActionFunctionDemand,
+    shock_registry: ShockRegistry,
     coordinates: frozendict[RegimeName, frozendict[Phase, AgeValue]],
 ) -> None:
     """Raise one error listing every argument that lacks its role alias.
@@ -267,6 +334,8 @@ def fail_if_role_annotations_are_missing(
         regime_names=regime_names,
         regimes=regimes,
         laws=laws,
+        composition_demand=composition_demand,
+        shock_registry=shock_registry,
         coordinates=coordinates,
     )
     if not violations:

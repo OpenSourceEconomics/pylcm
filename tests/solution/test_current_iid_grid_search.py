@@ -76,7 +76,14 @@ from lcm.shocks import (
     UserNodes,
 )
 from lcm.taste_shocks import ExtremeValueTasteShocks
-from lcm.typing import ContinuousState, DiscreteAction, FloatND, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 from tests.simulation._callback_types import ChunkProfileInputs
 from tests.solution import test_decoupled
@@ -552,7 +559,7 @@ def test_fixed_literal_law_cannot_accept_unknown_fixed_slot() -> None:
         model.solve(params={}, log_level="off", runtime_checks=False)
 
 
-def _physical_scale(health: float) -> FloatND:
+def _physical_scale(health: DiscreteState) -> FloatND:
     return jnp.asarray(health)
 
 

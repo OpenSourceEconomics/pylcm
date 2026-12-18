@@ -163,7 +163,7 @@ def _impute_status_code(wealth: ContinuousState) -> ScalarInt:
     return jnp.where(wealth == 0, jnp.int32(0), jnp.int32(1))
 
 
-def _class_location(status: ScalarInt) -> FloatND:
+def _class_location(status: DiscreteState) -> FloatND:
     return 0.25 + 0.25 * status
 
 
@@ -172,7 +172,7 @@ def _status_probabilities(status: DiscreteState) -> FloatND:
     return jnp.stack((1 - high, high))
 
 
-def _class_probabilities(status: ScalarInt) -> FloatND:
+def _class_probabilities(status: DiscreteState) -> FloatND:
     high = _class_location(status)
     return jnp.stack((1 - high, high))
 

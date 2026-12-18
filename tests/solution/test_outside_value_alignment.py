@@ -149,7 +149,7 @@ def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
@@ -480,11 +480,11 @@ def test_an_observed_destination_group_is_kept_from_the_caller_that_draws_it() -
     )
 
 
-def _experience(experience: FloatND) -> FloatND:
+def _experience(experience: ContinuousState) -> FloatND:
     return experience
 
 
-def _experience_f_state(experience_f: FloatND) -> FloatND:
+def _experience_f_state(experience_f: ContinuousState) -> FloatND:
     return experience_f
 
 

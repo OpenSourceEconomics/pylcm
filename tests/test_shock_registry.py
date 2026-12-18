@@ -190,7 +190,7 @@ def test_unlowered_physical_draw_is_not_an_ordinary_parameter() -> None:
         )
 
 
-def _state_scale(*, wealth: float, multiplier: float) -> FloatND:
+def _state_scale(*, wealth: ContinuousState, multiplier: float) -> FloatND:
     return jnp.asarray(wealth * multiplier)
 
 

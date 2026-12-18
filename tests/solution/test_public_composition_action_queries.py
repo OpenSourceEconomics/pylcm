@@ -59,13 +59,16 @@ from lcm import (
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    MutualConsent,
     ParetoObjective,
     Regime,
+    Transfer,
     categorical,
 )
 from lcm.composition_actions import CompositionRule, PCOnActions
 from lcm.exceptions import (
     InvalidParamsError,
+    ModelInitializationError,
     OffGridStateError,
     RegimeInitializationError,
     ShockDeclarationError,
@@ -73,6 +76,7 @@ from lcm.exceptions import (
 from lcm.shocks import (
     Discrete,
     GaussHermite,
+    LawCallable,
     Normal,
     PhysicalValues,
     Product,
@@ -167,6 +171,7 @@ def _household(
     enable_jit: bool,
     source_only: bool = False,
     outside_lag: bool = False,
+    counterparty_wealth: UserFunction = _wealth,
 ) -> Model:
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
@@ -191,7 +196,7 @@ def _household(
                         counterparty=Counterparty(
                             regime="single_m",
                             role="m",
-                            projection={"wealth": _wealth},
+                            projection={"wealth": counterparty_wealth},
                         )
                     ),
                 ),
@@ -504,6 +509,7 @@ def _offer_model(
     observed: bool,
     shared: bool = False,
     flipped: bool = False,
+    probabilities: LawCallable = _offer_probs,
 ) -> Model:
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     return Model(
@@ -537,7 +543,7 @@ def _offer_model(
                 shocks={
                     "offer": Discrete(
                         categories=_Offer,
-                        probs=_offer_probs if shared else np.asarray([0.5, 0.5]),
+                        probs=probabilities if shared else np.asarray([0.5, 0.5]),
                     )
                 },
             )
@@ -2540,3 +2546,103 @@ def test_consent_formation_prices_the_couple_at_the_capped_dissolution_landing(
     np.testing.assert_array_almost_equal(
         solution.values[0]["single"][..., 0], expected, decimal=DECIMAL_PRECISION
     )
+
+
+def _untyped_offer(wealth: FloatND) -> FloatND:
+    return jnp.stack([1.0 - wealth, wealth])
+
+
+def test_shared_shock_readers_need_each_consumers_state_role() -> None:
+    with pytest.raises(
+        ModelInitializationError, match=r"wealth.*FloatND, expected ContinuousState"
+    ) as exc:
+        _offer_model(observed=True, shared=True, probabilities=_untyped_offer)
+    for consumer in ("single_f", "single_m"):
+        assert (
+            f"regime '{consumer}', function 'shocks['offers']['offer'].probs'"
+            in str(exc.value)
+        )
+    _offer_model(observed=True, shared=True)
+
+
+def _untyped_amount(married_last_period: IntND) -> FloatND:
+    return 1.0 - married_last_period
+
+
+def _untyped_available(married_last_period: IntND) -> BoolND:
+    return married_last_period == 0
+
+
+def _typed_available(married_last_period: DiscreteState) -> BoolND:
+    return married_last_period == 0
+
+
+def _settlement_share(share: FloatND) -> FloatND:
+    return share
+
+
+def _settlement_model(*, amount: UserFunction, available: UserFunction) -> Model:
+    base = _household(newlywed=True, enable_jit=False)
+    couple = base.user_regimes["couple"]
+    settlement = CompositionAction(
+        available=available,
+        destinations={
+            member: Destination(
+                regime=f"single_{member}",
+                projection={"wealth": amount},
+                utility_adjustment=amount if member == "f" else _settlement_share,
+            )
+            for member in ("m", "f")
+        },
+        rule=MutualConsent(
+            transfer=Transfer(
+                name="share",
+                candidates=LinSpacedGrid(start=0, stop=1, n_points=2),
+                increasing_favours="m",
+                default=amount,
+            )
+        ),
+    )
+    return Model(
+        regimes={
+            **base.user_regimes,
+            "couple": replace(couple, composition_action=settlement),
+        },
+        regime_id_class=_Household,
+        n_periods=1,
+        edges={},
+        initial_nodes=InitialNodes(by_period={0: ("couple", "single_m", "single_f")}),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+def test_composition_readers_use_the_source_state_role() -> None:
+    """Only the couple declares the lag, including when projecting to wealth."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"married_last_period.*IntND, expected DiscreteState",
+    ) as exc:
+        _settlement_model(amount=_untyped_amount, available=_untyped_available)
+    for path in (
+        "available",
+        "transfer.default",
+        "destinations.f.utility_adjustment",
+        "destinations.m.projection.wealth",
+    ):
+        assert f"regime 'couple', function 'composition_action.{path}'" in str(
+            exc.value
+        )
+    _settlement_model(amount=_school_projection, available=_typed_available)
+
+
+def _untyped_wealth(wealth: FloatND) -> FloatND:
+    return wealth
+
+
+def test_counterparty_projection_readers_need_the_source_state_role() -> None:
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"single_f.*counterparty\.projection\.wealth.*expected ContinuousState",
+    ):
+        _household(newlywed=True, enable_jit=False, counterparty_wealth=_untyped_wealth)
+    _household(newlywed=True, enable_jit=False)

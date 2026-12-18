@@ -686,7 +686,7 @@ def _pays_charge(charge: FloatND) -> FloatND:
     return charge
 
 
-def _pays_kept(kept: FloatND) -> FloatND:
+def _pays_kept(kept: ContinuousState) -> FloatND:
     return kept
 
 

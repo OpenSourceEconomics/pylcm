@@ -97,14 +97,8 @@ def pytest_configure(config: object) -> None:  # noqa: ARG001 - pytest hook sign
 
     out = Path(os.environ[_RECORD_DIR]) / f"{os.getpid()}.jsonl"
 
-    def record(*, roles, regime_names, regimes, laws, coordinates) -> None:  # noqa: ANN001
-        violations = role_annotation_violations(
-            roles=roles,
-            regime_names=regime_names,
-            regimes=regimes,
-            laws=laws,
-            coordinates=coordinates,
-        )
+    def record(**inputs) -> None:  # noqa: ANN003 - forward the full model role check to the recorder
+        violations = role_annotation_violations(**inputs)
         with out.open("a") as handle:
             for violation in violations:
                 function = _innermost(violation.function)
