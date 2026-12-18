@@ -580,7 +580,7 @@ def inspect_native_first_array_return(
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
         if hashlib.sha256(source).hexdigest() not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
-                                                     '267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df'}:
+                                                     '3d5b78c553d9fc619eac7c9286ac30d72c717d729ad0eb0dbaf40286b73aad8b'}:
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -881,7 +881,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
         _, array_hash = _source_file(array_filename)
         if (file_hash not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99',
-                             '267390f2ad59623f29f443742fde518c91c2a51877eb2ec408add615e292e6df'}
+                             '3d5b78c553d9fc619eac7c9286ac30d72c717d729ad0eb0dbaf40286b73aad8b'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None
         from _lcm.solution import fingerprint as numerical
