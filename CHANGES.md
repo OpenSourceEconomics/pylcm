@@ -88,9 +88,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
   establish what a receiver contributes, for example through dynamic
   `getattr(self, name)`, it raises an error during model construction. A set a
-  callback captures is identified by its members, not by the order in which it is
-  walked: two callbacks that capture equal sets share a fingerprint. A callback
-  whose result depends on that order should capture a tuple.
+  callback captures is identified by the values of its members, not by the order in
+  which it is walked: two callbacks that capture sets of equal values share a
+  fingerprint. Such a set may hold only members that compare by value: numbers,
+  strings, `None`, enum members, and tuples, frozensets, `frozendict`s and dataclasses with
+  generated equality made of these. A set holding a member that compares by
+  identity, such as a function, a class or a `Phased` value, cannot be told apart
+  from another set of equal-valued members, so model construction raises an error
+  that names the callback and the captured name. Capture a tuple instead; a
+  callback whose result depends on the order of a set should capture a tuple as
+  well.
 - `CertaintyEquivalent.aggregate` and `aggregate_scaled` now receive `params` as a
   `frozendict`. A subclass that overrides either method annotates `params` as
   `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.

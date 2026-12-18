@@ -4,7 +4,7 @@ import dataclasses
 import inspect
 import itertools
 from abc import ABCMeta
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
@@ -1114,7 +1114,23 @@ class _Carrier(Protocol):
     def __call__(self, *, config: _Carried, reader: _CarrierReader) -> _Utility: ...
 
 
-type _SetMember = _EntriesConfig | int
+type _SetMember = _EntriesConfig | int | str | tuple[str, int]
+
+
+class _Tag(Enum):
+    LOW = 1
+    HIGH = 2
+
+
+@dataclass(frozen=True)
+class _ValueRecord:
+    name: str
+    weight: int
+
+
+@dataclass(frozen=True)
+class _RecordHoldingPhased:
+    config: _EntriesConfig
 
 
 def _gain_first() -> _EntriesConfig:
@@ -1149,46 +1165,99 @@ def _counts_captured(captured: frozenset[_SetMember]) -> _Utility:
     return utility
 
 
-def _first_simulate_entry_in_set(captured: frozenset[_SetMember]) -> _Utility:
+def _counts_nested(captured: frozenset[_SetMember]) -> _Utility:
+    carrier = ((captured,),)
+
     def utility(*, wealth: float) -> float:
-        return (
-            min(
-                next(iter(member.simulate.values()))
-                for member in captured
-                if isinstance(member, Phased)
-            )
-            * wealth
-        )
+        return len(carrier[0][0]) * wealth
 
     return utility
 
 
-def test_equal_captured_sets_of_phased_values_agree_in_either_walk() -> None:
-    """Two members whose canonical keys tie still sort by what is emitted for them,
-    so an equal set gives one fingerprint whatever its iteration order."""
-    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
-    walks = (frozenset((a, b)), frozenset((b, a)))
-    assert walks[0] == walks[1]
-    assert tuple(walks[0]) != tuple(walks[1])
+def _reads_the_shared_member(sign: int) -> Callable[..., FloatND]:
+    """Two captured sets share one `Phased` member; the utility pays its entry.
 
+    By value both sets are {+1, -1} for either sign, so a fingerprint taken from
+    the members' values alone cannot tell the two utilities apart.
+    """
+    shared = Phased(solve={}, simulate={"value": sign})
+    left = frozenset((shared, Phased(solve={}, simulate={"value": -sign})))
+    right = frozenset((shared, Phased(solve={}, simulate={"value": -sign})))
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        (winner,) = left & right
+        return winner.simulate["value"] * wealth
+
+    return utility
+
+
+_IDENTITY_MEMBER = (
+    r"test_solution_fingerprint\._reads_the_shared_member\.<locals>\.utility "
+    r"\(name '(left|right)'\) captures a set that holds a member of type "
+    r"lcm\.phased\.Phased, which compares by identity.*Capture a tuple instead"
+)
+
+
+def test_two_sets_sharing_a_phased_member_are_refused_naming_the_capture() -> None:
+    """Two utilities that pay +1 and -1 would get one fingerprint from the values
+    of their sets' members; a set of members that compare by identity is refused."""
+    for sign in (1, -1):
+        with pytest.raises(TypeError, match=_IDENTITY_MEMBER):
+            fingerprints._semantic_fingerprint(_reads_the_shared_member(sign))
+
+
+def test_a_model_capturing_such_a_set_cannot_be_built_so_no_archive_is_shared() -> None:
+    """Neither model builds, so neither can save a solution the other would load."""
+    for sign in (1, -1):
+        with pytest.raises(ModelInitializationError, match=_IDENTITY_MEMBER):
+            _model_with_utility(_reads_the_shared_member(sign))
+
+
+@pytest.mark.parametrize("capture", [_counts_captured, _counts_nested])
+def test_a_set_of_phased_values_is_refused_in_either_walk(
+    capture: Callable[[frozenset[_SetMember]], _Utility],
+) -> None:
+    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
+    for walk in (frozenset((a, b)), frozenset((b, a))):
+        with pytest.raises(TypeError, match="compares by identity"):
+            fingerprints._semantic_fingerprint(capture(walk))
+
+
+@pytest.mark.parametrize(
+    ("member", "refused"),
+    [
+        (1, None),
+        ("name", None),
+        (("name", 1), None),
+        (_Tag.LOW, None),
+        (None, None),
+        (_ValueRecord(name="name", weight=1), None),
+        (frozenset({("name", 1)}), None),
+        (frozendict({"name": 1}), None),
+        (_gain_first(), Phased),
+        ((_gain_first(),), Phased),
+        (_RecordHoldingPhased(config=_gain_first()), Phased),
+        (_terminal_utility, FunctionType),
+        (_Tag, type(_Tag)),
+    ],
+)
+def test_a_set_member_compares_by_value_unless_some_part_compares_by_identity(
+    *, member: Hashable, refused: type[Hashable] | None
+) -> None:
+    assert fingerprints._identity_compared_type(member) is refused
+
+
+@pytest.mark.parametrize("capture", [_counts_captured, _counts_nested])
+def test_equal_sets_of_value_members_agree_in_either_order(
+    capture: Callable[[frozenset[_SetMember]], _Utility],
+) -> None:
+    members: tuple[_SetMember, ...] = (("gain", 1), ("loss", -1), "gain", 4, -4)
     digests = {
-        fingerprints._semantic_fingerprint(_counts_captured(walk)) for walk in walks
+        fingerprints._semantic_fingerprint(capture(frozenset(order)))
+        for order in (members, members[::-1])
     }
 
     assert len(digests) == 1
-
-
-def test_captured_sets_whose_members_differ_in_entry_order_separate() -> None:
-    """A member that reads its entries in another order makes another set, in
-    either walk of the set."""
-    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
-    other = _loss_first()
-
-    for walk in (frozenset((a, b)), frozenset((b, a))):
-        changed = frozenset(other if member is a else member for member in walk)
-        assert fingerprints._semantic_fingerprint(
-            _first_simulate_entry_in_set(walk)
-        ) != fingerprints._semantic_fingerprint(_first_simulate_entry_in_set(changed))
 
 
 def test_equal_captured_sets_of_ints_agree_in_either_walk() -> None:
@@ -1239,15 +1308,6 @@ def _carried_in_tuple(*, config: _Carried, reader: _CarrierReader) -> _Utility:
     return utility
 
 
-def _carried_in_frozenset(*, config: _Carried, reader: _CarrierReader) -> _Utility:
-    carrier = frozenset({config})
-
-    def utility(*, wealth: float) -> float:
-        return reader(next(iter(carrier))) * wealth
-
-    return utility
-
-
 def _carried_as_frozendict_value(
     *, config: _Carried, reader: _CarrierReader
 ) -> _Utility:
@@ -1294,7 +1354,6 @@ def _carried_in_partial(*, config: _Carried, reader: _CarrierReader) -> _Utility
 
 _CARRIERS = (
     _carried_in_tuple,
-    _carried_in_frozenset,
     _carried_as_frozendict_value,
     _carried_nested,
     _carried_in_closure_cell,

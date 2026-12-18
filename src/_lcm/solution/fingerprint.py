@@ -1268,6 +1268,56 @@ class _FunctionVisit:
     entered_bound_methods: frozenset[tuple[int, int]]
 
 
+class _IdentityMemberError(TypeError):
+    """A set the fingerprint walks holds a member that compares by identity."""
+
+    def __init__(
+        self, *, member_type: type[_Reachable], owner: str | None = None
+    ) -> None:
+        self.member_type = member_type
+        self.owner = owner
+        type_name = f"{member_type.__module__}.{member_type.__qualname__}"
+        where = "A set" if owner is None else f"{owner} captures a set that"
+        super().__init__(
+            f"{where} holds a member of type {type_name}, which compares by "
+            "identity: two sets of equal-valued members can differ, and their "
+            "iteration order is fixed by no value. Capture a tuple instead."
+        )
+
+
+def _identity_compared_type(value: _Reachable) -> type[_Reachable] | None:
+    """Return the type of the first part of `value` that compares by identity.
+
+    A part compares by value when two equal parts give one fingerprint: `None`,
+    an enum member (a singleton), a tuple, frozenset or frozendict of such parts,
+    a dataclass whose generated `__eq__` compares its fields (each such a part),
+    and any other object whose type defines its own `__eq__` (numbers, strings,
+    bytes). A part whose `__eq__` is `object.__eq__` compares by identity:
+    functions, classes, `Phased` and other `eq=False` dataclasses, plain
+    objects.
+    """
+    if value is None or isinstance(value, Enum):
+        return None
+    if isinstance(value, tuple | frozenset) and type(value) in (tuple, frozenset):
+        parts: tuple[_Reachable, ...] = tuple(value)
+    elif isinstance(value, frozendict) and type(value) is frozendict:
+        parts = tuple(part for item in value.items() for part in item)  # noqa: MOR002 - any part that compares by identity refuses; the order only picks the type the message names
+    elif type(value).__eq__ is object.__eq__:
+        return type(value)
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        parts = tuple(
+            getattr(value, field.name)
+            for field in dataclasses.fields(value)
+            if field.compare
+        )
+    else:
+        return None
+    return next(
+        (found for part in parts if (found := _identity_compared_type(part))),
+        None,
+    )
+
+
 class _SemanticHasher:
     """Length-framed serializer feeding a SHA-256 digest.
 
@@ -1731,6 +1781,18 @@ class _SemanticHasher:
             ) and isinstance(value, tuple | list | frozenset | set):
                 # Members sort by the digest of what is emitted for them, in the
                 # same context, so an equal set gives one digest in every walk.
+                # That holds only for members that compare by value.
+                if isinstance(value, frozenset | set):
+                    member_type = next(
+                        (
+                            found
+                            for member in value
+                            if (found := _identity_compared_type(member))
+                        ),
+                        None,
+                    )
+                    if member_type is not None:
+                        raise _IdentityMemberError(member_type=member_type)
                 children = (
                     sorted(
                         value,
@@ -2268,6 +2330,26 @@ class _SemanticHasher:
         paths: frozenset[tuple[str, ...]],
     ) -> None:
         """Bind metadata positions only where a callback consumes namespace keys."""
+        try:
+            self._visit_bound_value(
+                function=function, name=name, value=value, paths=paths
+            )
+        except _IdentityMemberError as error:
+            if error.owner is not None:
+                raise
+            raise _IdentityMemberError(
+                member_type=error.member_type,
+                owner=f"{function.__module__}.{function.__qualname__} (name {name!r})",
+            ) from None
+
+    def _visit_bound_value(
+        self,
+        *,
+        function: types.FunctionType,
+        name: str,
+        value: _Reachable,
+        paths: frozenset[tuple[str, ...]],
+    ) -> None:
         raw = frozenset(path for path in paths if path[:1] == ("__dict__",))
         if (
             type(value) is types.FunctionType
