@@ -103,17 +103,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   changes the solution. Earlier versions could, for a jump at the same value as a
   kink or another jump, read cash-on-hand or a one-sided continuation limit from
   the empty interval between them and publish a value above the feasible maximum.
-  Values change only for models with such coincident breakpoints.
-- When NB-EGM reads a regime solved by grid search that has several continuous grid
-  states, living or terminal, it takes the parent's Euler state by name. Earlier
-  versions took the child's first declared continuous state, so a child that declared
-  another continuous state before it (a passive one, say) changed the derivative in
-  the parent's Euler equation, and with it the parent's values and policies; the
-  result depended on the declaration order. Values change for such models, also when
-  the budget has no breakpoints; both orders now give the same solution. A child with
-  several continuous grid states and no Euler state of its own must carry a state
-  named like the parent's Euler state; otherwise it is refused. A child with one
-  continuous grid state can give it another name.
+  This correction affects models with coincident breakpoints.
+- When a parent reads continuation values on a child's Euler grid, it now
+  uses the child's configured liquid state (the inner margin for nested
+  solvers). This includes an NB-EGM parent reading another NB-EGM regime or
+  its own next period.
+  - If the child has no Euler state of its own, the parent looks for a
+    continuous grid state with the same name as its Euler state. This covers
+    living and terminal grid-search regimes. A single eligible state can have
+    another name where the solver allows it. With several candidates and no
+    matching name, the model is refused.
+  - Earlier versions could treat the first declared continuous grid state as
+    the Euler state. Declaring a passive state first could make the parent
+    read the wrong point and differentiate the wrong transition, even when
+    the grids had equal sizes. Correcting these reads can change values and
+    policies that depend on them, even in models without breakpoints.
 - Factored grid search refuses an argument that could bind to several other
   regimes' runtime parameters. Supply the parameter in the source regime or
   use an unambiguous qualified name.

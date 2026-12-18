@@ -355,7 +355,7 @@ def _living_child_model(*, passive_first: bool) -> Model:
 
 
 def _parent_values_and_consumption(
-    *, model: Model, params: UserParams
+    *, model: Model, params: UserParams, z: tuple[float, float] = (0.0, 1.0)
 ) -> tuple[np.ndarray, np.ndarray]:
     """The parent's first-period values and simulated consumption at liquid = 2."""
     solution = model.solve(params=params, log_level="off")
@@ -373,7 +373,7 @@ def _parent_values_and_consumption(
                     2, model.regime_names_to_ids["parent"], dtype=np.int32
                 ),
                 "liquid": np.full(2, 2.0, dtype=dtype),
-                "z": np.array([0.0, 1.0], dtype=dtype),
+                "z": np.array(z, dtype=dtype),
             },
         )
         .to_dataframe()
@@ -442,3 +442,86 @@ def test_a_living_child_reads_the_parents_euler_state_by_name() -> None:
     )
     np.testing.assert_array_equal(values[1], values[0])
     np.testing.assert_array_equal(consumption[1], consumption[0])
+
+
+def _reciprocal_utility(
+    *, consumption: ContinuousAction, z: ContinuousState
+) -> FloatND:
+    return -1.0 / consumption + 0.0 * z
+
+
+def _bequest(*, liquid: ContinuousState, z: ContinuousState) -> FloatND:
+    return liquid + 0.0 * z
+
+
+def _configured_nb(*, floor: float, passive_first: bool) -> ConsumptionSavingsRegime:
+    margin = LiquidMargin(
+        state="liquid",
+        action="consumption",
+        resources="resources",
+        post_decision_state="savings",
+    )
+    liquid = IrregSpacedGrid(points=np.array([floor + 1.0, floor + 2.0]))
+    z = IrregSpacedGrid(points=np.array([1.0, 2.0]))
+    return ConsumptionSavingsRegime(
+        liquid=margin,
+        states={"z": z, "liquid": liquid}
+        if passive_first
+        else {"liquid": liquid, "z": z},
+        actions={
+            "consumption": IrregSpacedGrid(
+                points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
+            )
+        },
+        functions={
+            "utility": _reciprocal_utility,
+            "resources": _resources,
+            "savings": _savings,
+        },
+        constraints={
+            "borrowing": post_decision_lower_bound(margin=margin, lower=floor)
+        },
+        state_transitions={"liquid": _next_liquid, "z": fixed_transition("z")},
+        solver=NBEGM(
+            savings_grid=IrregSpacedGrid(points=np.array([floor, floor + 1.0])),
+            envelope_arithmetic="ordinary",
+        ),
+    )
+
+
+@pytest.mark.parametrize("passive_first", [False, True])
+def test_parent_reads_nb_child_at_savings(*, passive_first: bool) -> None:
+    """The child configures liquid even when its first continuous state is z."""
+    done = Regime(
+        states={
+            "liquid": IrregSpacedGrid(points=np.array([0.0, 1.0])),
+            "z": IrregSpacedGrid(points=np.array([1.0, 2.0])),
+        },
+        functions={"utility": _bequest},
+        solver=GridSearch(),
+    )
+    model = Model(
+        regimes={
+            "parent": _configured_nb(floor=1.0, passive_first=False),
+            "living": _configured_nb(floor=0.0, passive_first=passive_first),
+            "done": done,
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        edges={"parent": {"living": 0}, "living": {"done": 1}},
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "parent"},
+    )
+    params: UserParams = {
+        "parent": {"koopmans_aggregator": {"discount_factor": 1.0 / 16}},
+        "living": {"koopmans_aggregator": {"discount_factor": 1.0 / 16}},
+        "done": {},
+    }
+    values, consumption = _parent_values_and_consumption(
+        model=model, params=params, z=(1.0, 2.0)
+    )
+    # At c <= 2 the marginal cost of saving is at least 1/4. The discounted
+    # marginal gain is at most 1/16 in either period. The child saves zero
+    # and has W(x) = -1/x. The parent saves one and must read W(1) even at z=2.
+    np.testing.assert_array_equal(consumption, np.ones(2))
+    expected = np.array([[-17.0, -17.0], [-9.0, -9.0]]) / 16
+    np.testing.assert_array_equal(values, expected[..., None])
