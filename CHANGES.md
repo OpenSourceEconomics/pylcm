@@ -99,12 +99,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   contributes its breakpoints once, at its first use when following the budget
   function's arguments recursively in signature order. Each schedule must be
   reachable from that budget.
-- NB-EGM treats breakpoints at the same liquid value as one group. Which of them
-  is a jump, and the order in which schedules are declared or read, no longer
-  changes the solution. Earlier versions could, for a jump at the same value as a
-  kink or another jump, read cash-on-hand or a one-sided continuation limit from
-  the empty interval between them and publish a value above the feasible maximum.
-  This correction affects models with coincident breakpoints.
+- NB-EGM groups breakpoints at the same liquid value, including a jump and a kink
+  in one schedule. The solution no longer depends on the position of the jump in
+  the group or the order in which schedules are declared or read. Earlier versions
+  could reject equal thresholds in one schedule. Across schedules, they could read
+  cash on hand or a one-sided continuation limit from the empty interval between
+  breakpoints and report a value above the feasible maximum.
 - When a parent reads continuation values on a child's Euler grid, it now
   uses the child's configured liquid state (the inner margin for nested
   solvers). This includes an NB-EGM parent reading another NB-EGM regime or
@@ -125,8 +125,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Model construction rejects structured NumPy dtypes and record arrays captured
   by callbacks. The saved fingerprint could miss differences in field layout.
   Use field names as keys and a separate numeric array for each field.
-- A saved solution now distinguishes callbacks that read the same entries in
-  different orders, including data stored on a callable's class. Rebuild saved
+- A saved solution now distinguishes callbacks that read the same mapping entries
+  in different orders, including data stored on a callable's class. Rebuild saved
   results when the model fingerprint changes. For a durable callback, prefer
   direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
   establish what a receiver contributes, for example through dynamic
@@ -372,12 +372,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - When NB-EGM tries another input shape during a budgeted simulation, it releases
   the arrays from the failed attempt first. It reports a memory or planning error
   immediately, even with `probe_failure="assume_declared"`.
-- With `NBEGM(probe_schedule=...)`, a validation probe that reads a parameter which the
-  probed regime does not supply now takes the value of the regime the probed law
-  targets. If no target is known and other regimes set the parameter to different
-  values, the probe raises `InvalidParamsError`. It used to take the value of the
-  regime that came last. Supply the parameter in the probed regime, or give it one
-  value.
 - Where several declarations are invalid at once, the error that is raised first, and
   the order of the lines of a combined message, no longer depend on the order in which
   a mapping was written.

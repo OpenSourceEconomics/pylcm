@@ -79,10 +79,14 @@ mappings inside tuples or other mappings. For example, replace
 `return {"net": net, "tax": tax}` with `return frozendict(net=net, tax=tax)`. You can
 still use a dictionary to supply declarations to the model.
 
-A set of names or numbers can represent membership. Use a tuple if order matters. PyLCM
-refuses a set of objects that Python compares by identity, such as `Phased` objects. Two
-functions could otherwise get the same model identifier even when they give different
-results. Represent membership by stable names or codes instead.
+Use a set to test membership. The model fingerprint records the members of a captured
+set. It ignores their iteration order. If you pair wages with probabilities by position,
+store the wages in a tuple. Iterating over a set can pair a wage with the wrong
+probability without invalidating the saved solution.
+
+PyLCM refuses a set of objects that Python compares by identity, such as `Phased`
+objects. Two functions could otherwise get the same model identifier even when they give
+different results. Represent membership by stable names or codes instead.
 
 Use names or integer codes as keys in lookup tables that a model function reads. PyLCM
 rejects NumPy record types in these tables. Store the fields in separate numeric arrays

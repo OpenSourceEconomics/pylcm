@@ -15,7 +15,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.solution.nbegm import _partition_jumps, _ride_along_jump_config
+from _lcm.solution.nbegm import (
+    _partition_jumps,
+    _ride_along_jump_config,
+    _sorted_thresholds,
+)
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.typing import FloatND, RegimeName
@@ -38,6 +42,18 @@ def test_thresholds_in_declared_ascending_order_solve() -> None:
     """The declared order `(cliff, exemption)` ascends, so the solve runs."""
     solution = _solve(cliff=6.0, exemption=16.0, log_level="debug")
     assert not np.isnan(np.asarray(solution[0]["alive"])).any()
+
+
+def test_subsidy_cliff_and_tax_exemption_can_coincide() -> None:
+    """The common cut retains the subsidy drop as the tax starts."""
+    solution = _solve(cliff=10.0, exemption=10.0, log_level="debug")
+    liquid = np.linspace(0.1, 30.0, 30)
+    right = int(np.searchsorted(liquid, 10.0))
+    for period in solution.values():
+        if "alive" in period:
+            values = np.asarray(period["alive"])
+            assert np.isfinite(values).all()
+            assert np.all(values[right - 1] > values[right])
 
 
 def test_thresholds_arriving_out_of_declared_order_are_refused() -> None:
@@ -72,3 +88,26 @@ def test_a_single_variable_mixed_schedule_recovers_its_jump_positions() -> None:
     )
     np.testing.assert_allclose(np.asarray(sorted_preimages), [3.0, 8.0])
     assert int(jump_positions[0]) == 1
+
+
+@pytest.mark.parametrize(
+    ("kinds", "cuts"),
+    [
+        (("hard_constraint", "continuous_kink"), (10.0, 10.0)),
+        (("jump", "continuous_kink"), (10.0, np.inf)),
+        (("continuous_kink", "jump"), (-np.inf, 10.0)),
+        (("jump", "continuous_kink"), (np.nan, 10.0)),
+    ],
+)
+def test_floor_ties_and_nonfinite_thresholds_are_refused(
+    *, kinds: tuple[str, ...], cuts: tuple[float, ...]
+) -> None:
+    thresholds = _sorted_thresholds(raw=jnp.asarray(cuts), kinds=kinds)
+    assert np.isnan(np.asarray(thresholds)).all()
+
+
+def test_one_kind_still_sorts_thresholds_in_any_order() -> None:
+    thresholds = _sorted_thresholds(
+        raw=jnp.asarray([16.0, 6.0, 6.0]), kinds=("jump", "jump", "jump")
+    )
+    np.testing.assert_array_equal(np.asarray(thresholds), [6.0, 6.0, 16.0])

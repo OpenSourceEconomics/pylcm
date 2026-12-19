@@ -6098,7 +6098,7 @@ def _derived_variable_dag(
     return dag, params, states_read
 
 
-def _sorted_thresholds(*, raw: Float1D, order_sensitive: bool) -> Float1D:
+def _sorted_thresholds(*, raw: Float1D, kinds: tuple[str, ...]) -> Float1D:
     """Sort declared thresholds, poisoning a set that arrives out of order.
 
     The interval partition is built from the sorted thresholds while the step's
@@ -6111,20 +6111,28 @@ def _sorted_thresholds(*, raw: Float1D, order_sensitive: bool) -> Float1D:
     the thresholds are NaN-poisoned and the solve's NaN check reports it.
 
     A schedule whose breakpoints are all of one kind has an order-independent
-    mask, so its thresholds sort without the check.
+    mask, so its thresholds sort without the order check. The unified step
+    groups coincident jumps and kinks. Mixed schedules with a floor still
+    need distinct cuts.
 
     Args:
         raw: The declared thresholds in declaration order.
-        order_sensitive: Whether the step's masks depend on that order.
+        kinds: The breakpoint kinds in declaration order.
 
     Returns:
-        The ascending thresholds, or NaN where the declared order is violated.
+        The sorted thresholds, or NaN for nonfinite or misordered mixed cuts.
 
     """
-    if not order_sensitive:
+    distinct = frozenset(kinds)
+    if len(distinct) <= 1:
         return jnp.sort(a=raw)
-    ascending = jnp.all(jnp.diff(raw) > 0.0)
-    return jnp.where(ascending, jnp.sort(a=raw), jnp.nan)
+    ordered = (
+        raw[:-1] <= raw[1:]
+        if distinct == {"jump", "continuous_kink"}
+        else raw[:-1] < raw[1:]
+    )
+    valid = jnp.all(jnp.isfinite(raw)) & jnp.all(ordered)
+    return jnp.where(valid, raw, jnp.nan)
 
 
 def _fail_if_single_liquid_schedules_unsupported(
@@ -6449,7 +6457,6 @@ class _NBEGMContinuousCore:
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(kinds)
         )
-        order_sensitive = len(set(kinds)) > 1
         param_pool = frozendict(params)
         preferences = self.build_preferences(param_pool)
         coh_of_liquid = _BoundScalarFunction(
@@ -6467,14 +6474,14 @@ class _NBEGMContinuousCore:
                 raw=jnp.stack(
                     [params[name] for name in self.schedule_spec.threshold_param_names]
                 ),
-                order_sensitive=order_sensitive,
+                kinds=kinds,
             )
             if self.schedule_spec.threshold_param_names
             else jnp.zeros((0,), dtype=liquid.dtype)
         )
         if self._evaluate_preimages is not None:
             cuts, _orientation = self._evaluate_preimages(param_pool)
-            breakpoints = _sorted_thresholds(raw=cuts, order_sensitive=order_sensitive)
+            breakpoints = _sorted_thresholds(raw=cuts, kinds=kinds)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
         feasibility = _resolve_nbegm_feasibility(
@@ -10628,17 +10635,16 @@ class _NBEGMScheduleDiscreteCore:
         is_single_jump, is_multi_jump, is_mixed, jump_mask, flat_mask = (
             _schedule_kind_flags(spec.breakpoint_kinds)
         )
-        order_sensitive = len(set(spec.breakpoint_kinds)) > 1
         coh_params = {name: params[name] for name in spec.coh_param_names}
         breakpoints = _sorted_thresholds(
             raw=jnp.stack([params[name] for name in spec.threshold_param_names]),
-            order_sensitive=order_sensitive,
+            kinds=spec.breakpoint_kinds,
         )
         if self.interval_recipe is not None:
             cuts, _orientation = self.interval_recipe.evaluate_preimages(
                 frozendict(params)
             )
-            breakpoints = _sorted_thresholds(raw=cuts, order_sensitive=order_sensitive)
+            breakpoints = _sorted_thresholds(raw=cuts, kinds=spec.breakpoint_kinds)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
         values: list[Float1D] = []
