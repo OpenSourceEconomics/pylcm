@@ -263,7 +263,7 @@ def _file_provenance(path: Path) -> dict[str, JSONValue]:
 def _profile_subprocess_env(
     *, base_env: Mapping[str, str], phase_root: Path
 ) -> dict[str, str]:
-    """Give one profile phase fresh temporary and compilation-cache directories."""
+    """Give one measurement fresh temporary and compilation-cache directories."""
     env = _subprocess_env(base_env)
     directories = {
         "TMPDIR": phase_root / "tmp",
@@ -541,6 +541,19 @@ def measure_gpu_memory_profile(
     return peaks
 
 
+def _run_cold_measurement(*, command: list[str]) -> subprocess.CompletedProcess[str]:
+    """Start with empty caches and keep them for the child's warm samples."""
+    with tempfile.TemporaryDirectory(prefix="pylcm-cold-") as tmp:
+        return subprocess.run(
+            [sys.executable, "-m", "benchmarks.asv._gpu_mem", *command],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=_PROJECT_ROOT,
+            env=_profile_subprocess_env(base_env=os.environ, phase_root=Path(tmp)),
+        )
+
+
 def measure_gpu_peak(*, bench_module: str, bench_class: str) -> int:
     """Run a benchmark in a subprocess and return peak GPU bytes.
 
@@ -553,14 +566,7 @@ def measure_gpu_peak(*, bench_module: str, bench_class: str) -> int:
         with autotuning disabled.
 
     """
-    result = subprocess.run(
-        [sys.executable, "-m", "benchmarks.asv._gpu_mem", bench_module, bench_class],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=_PROJECT_ROOT,
-        env=_subprocess_env(os.environ),
-    )
+    result = _run_cold_measurement(command=[bench_module, bench_class])
     if result.returncode != 0:
         msg = (
             f"GPU memory subprocess failed (exit {result.returncode}).\n"
@@ -581,20 +587,12 @@ def measure_gpu_peak(*, bench_module: str, bench_class: str) -> int:
 
 def measure_combined(*, bench_module: str, bench_class: str) -> dict[str, float]:
     """Collect cold/warm timing and CPU peak memory in one isolated process."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "benchmarks.asv._gpu_mem",
+    result = _run_cold_measurement(
+        command=[
             "--combined",
             bench_module,
             bench_class,
         ],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=_PROJECT_ROOT,
-        env=_subprocess_env(os.environ),
     )
     if result.returncode != 0:
         msg = (
@@ -628,21 +626,13 @@ def measure_combined_with_warm_samples(
     elapsed seconds, so a cheap tracker can derive a summary statistic
     without re-running the model.
     """
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "benchmarks.asv._gpu_mem",
+    result = _run_cold_measurement(
+        command=[
             "--combined-warm-samples",
             str(warm_samples),
             bench_module,
             bench_class,
         ],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=_PROJECT_ROOT,
-        env=_subprocess_env(os.environ),
     )
     if result.returncode != 0:
         msg = (
@@ -714,21 +704,13 @@ def measure_combined_with_warm_samples_and_gpu_peak(
     time spent in the compiler alone; it includes dispatch and execution
     overhead of that first call.
     """
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "benchmarks.asv._gpu_mem",
+    result = _run_cold_measurement(
+        command=[
             "--combined-warm-samples-gpu-peak",
             str(warm_samples),
             bench_module,
             bench_class,
         ],
-        capture_output=True,
-        text=True,
-        check=False,
-        cwd=_PROJECT_ROOT,
-        env=_subprocess_env(os.environ),
     )
     if result.returncode != 0:
         msg = (
