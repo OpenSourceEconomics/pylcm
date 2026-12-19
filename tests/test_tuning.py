@@ -7,11 +7,10 @@ in the evaluator's AB/BA order (baseline, candidate, candidate, baseline).
 
 import ast
 import inspect
-import json
 from collections.abc import Callable, Sequence
-from types import MappingProxyType
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -28,6 +27,7 @@ from lcm.tuning import (
     _classify_timing_blocks,
     _count_materialised,
     _paired_timing,
+    _param_shape_text,
     _relative_repeat_spread,
     classify_reduce_fusions,
     evaluate_execution_settings,
@@ -376,16 +376,6 @@ def test_tuned_settings_key_carries_the_identity_field(
     assert getattr(faster_record.key, field) == expected()
 
 
-def test_a_record_written_before_value_storage_existed_is_a_device_record(
-    faster_record: TunedSettings,
-) -> None:
-    """Every record without the field was taken with values on the device."""
-    raw = json.loads(faster_record.to_json())
-    del raw["key"]["value_storage"]
-
-    assert TunedSettings.from_json(json.dumps(raw)).key.value_storage == "device"
-
-
 def test_tuned_settings_key_carries_the_parameter_shape_signature(
     faster_record: TunedSettings,
 ) -> None:
@@ -412,7 +402,7 @@ def test_tuned_settings_key_is_parameter_value_free() -> None:
 def test_tuned_settings_carries_the_baseline_ceilings_on_no_change() -> None:
     record = _evaluate(candidates=(_CEILING_ABOVE_EVERY_CELL_COUNT,))
 
-    assert record.axis_width_ceilings == MappingProxyType({})
+    assert record.axis_width_ceilings == frozendict({})
 
 
 def _steps(
@@ -668,3 +658,26 @@ def test_tuned_settings_round_trips_a_pruned_record_through_json() -> None:
     record, _ = _evaluate_classified(materialised_configs=(_NARROWER_CELLS,))
 
     assert TunedSettings.from_json(record.to_json()) == record
+
+
+def test_param_shape_text_does_not_depend_on_insertion_order() -> None:
+    """Two insertion orders of the same leaves give the same settings key text."""
+    scalar = jnp.float32(1.0)
+    vector = jnp.zeros(3, dtype=jnp.float32)
+    first = frozendict(
+        {
+            "work": frozendict({"wage": scalar, "beta": vector}),
+            "edges": frozendict({"work": frozendict({"survival": vector})}),
+        }
+    )
+    second = frozendict(
+        {
+            "edges": frozendict({"work": frozendict({"survival": vector})}),
+            "work": frozendict({"beta": vector, "wage": scalar}),
+        }
+    )
+
+    assert _param_shape_text(first) == _param_shape_text(second)
+    assert _param_shape_text(first).index("'beta'") < _param_shape_text(first).index(
+        "'wage'"
+    )

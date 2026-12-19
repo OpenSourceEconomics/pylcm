@@ -22,7 +22,7 @@ import inspect
 import types
 import typing
 from annotationlib import Format, ForwardRef
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from enum import Enum
 from typing import Self, TypeAliasType, cast
 
@@ -56,14 +56,13 @@ class TemplateAnnotation(str):  # noqa: SLOT000 - a str subclass holds no non-em
 
     role: NumericRole
 
-    # keyword-only-exempt: primary-argument=text
-    def __new__(cls, text: str, *, role: NumericRole) -> Self:
+    def __new__(cls, *, text: str, role: NumericRole) -> Self:
         leaf = super().__new__(cls, text)
         leaf.role = role
         return leaf
 
-    def __getnewargs_ex__(self) -> tuple[tuple[str], dict[str, NumericRole]]:
-        return (str(self),), {"role": self.role}
+    def __getnewargs_ex__(self) -> tuple[tuple[()], dict[str, str | NumericRole]]:  # noqa: IMM001 - the pickle protocol's keyword dict
+        return (), {"text": str(self), "role": self.role}
 
 
 def role_of_annotation(annotation: object) -> NumericRole:  # noqa: PAN001 - any annotation object
@@ -79,36 +78,43 @@ def role_of_annotation(annotation: object) -> NumericRole:  # noqa: PAN001 - any
 
 def callable_param_roles(
     func: Callable[..., object],  # noqa: PAN001 - any user callable
-) -> dict[str, NumericRole]:
+) -> frozendict[str, NumericRole]:
     """Return the numeric role of each parameter of `func`, from its annotations.
 
     String annotations are resolved against the callable's module and the public
     `lcm.typing` aliases; one that does not resolve keeps the value's kind.
+    An annotation that resolves but fails to evaluate raises its error.
     """
     try:
         signature = inspect.signature(func, annotation_format=Format.FORWARDREF)
     except TypeError, ValueError:
-        return {}
+        return frozendict({})
     namespace = {
         **vars(lcm.typing),
         **getattr(inspect.unwrap(func), "__globals__", {}),
     }
-    return {
-        name: role_of_annotation(
-            _resolve(annotation=parameter.annotation, namespace=namespace)
-        )
-        for name, parameter in signature.parameters.items()
-    }
+    return frozendict(
+        {
+            name: role_of_annotation(
+                _resolve(annotation=parameter.annotation, namespace=namespace)
+            )
+            for name, parameter in signature.parameters.items()
+        }
+    )
 
 
 def annotated_params(
-    *, params: Mapping[str, str], roles: Mapping[str, NumericRole]
-) -> dict[str, TemplateAnnotation]:
+    *, params: frozendict[str, str], roles: frozendict[str, NumericRole]
+) -> frozendict[str, TemplateAnnotation]:
     """Attach each parameter's role to its display text."""
-    return {
-        name: TemplateAnnotation(text, role=roles.get(name, NumericRole.AS_GIVEN))
-        for name, text in params.items()
-    }
+    return frozendict(
+        {
+            name: TemplateAnnotation(
+                text=text, role=roles.get(name, NumericRole.AS_GIVEN)
+            )
+            for name, text in params.items()
+        }
+    )
 
 
 def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericRole:
@@ -131,8 +137,10 @@ def merge_roles(*, name: str, left: NumericRole, right: NumericRole) -> NumericR
 
 
 def merge_template_params[Node](
-    *, left: Mapping[str, Node], right: Mapping[str, Node]
-) -> dict[str, Node]:
+    *,
+    left: frozendict[str, Node],
+    right: frozendict[str, Node],
+) -> frozendict[str, Node]:
     """Union two consumers' parameters, merging the roles of a shared leaf.
 
     The display text of a shared leaf, and a shared branch, are `right`'s.
@@ -144,9 +152,9 @@ def merge_template_params[Node](
             role = merge_roles(
                 name=name, left=role_of_leaf(previous), right=role_of_leaf(node)
             )
-            node = cast("Node", TemplateAnnotation(str(node), role=role))  # noqa: PLW2901
+            node = cast("Node", TemplateAnnotation(text=str(node), role=role))  # noqa: PLW2901
         merged[name] = node
-    return merged
+    return frozendict(merged)
 
 
 def role_of_leaf(leaf: str) -> NumericRole:
@@ -159,9 +167,9 @@ def role_of_leaf(leaf: str) -> NumericRole:
 
 def template_roles(
     template: ParamsTemplate,
-) -> types.MappingProxyType[QualifiedName, NumericRole]:
+) -> frozendict[QualifiedName, NumericRole]:
     """Return the role of every slot of a params template, keyed by qualified name."""
-    return types.MappingProxyType(
+    return frozendict(
         {
             qname: role_of_leaf(leaf)
             for qname, leaf in flatten_regime_namespace(template).items()
@@ -211,13 +219,16 @@ def _has_prefix(*, dtype: object, prefixes: tuple[str, ...]) -> bool:  # noqa: P
 def _resolve(
     *,
     annotation: object,  # noqa: PAN001 - any annotation object
-    namespace: Mapping[str, object],  # noqa: PAN001 - a module namespace
+    namespace: dict[str, object],  # noqa: PAN001, IMM001 - a module namespace, a dict by Python
 ) -> object:  # noqa: PAN001 - any annotation object
     if isinstance(annotation, str):
         annotation = ForwardRef(annotation)
     if isinstance(annotation, ForwardRef):
         try:
             return annotation.evaluate(globals=dict(namespace))
-        except Exception:  # noqa: BLE001 - an unresolvable annotation types nothing
+        except NameError, AttributeError:
+            # A name the namespace does not define, or does not carry, does not
+            # resolve: such an annotation types nothing. Any other failure of a
+            # resolved annotation propagates.
             return inspect.Parameter.empty
     return annotation

@@ -37,7 +37,24 @@ from lcm.persistence import load_solution
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement, StateEntry, StateTransitionEntry
 from lcm.transition import TransitionLaw
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserFunction, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserFunction,
+    UserParams,
+)
+
+
+def _keep_aime(aime: ContinuousState) -> ContinuousState:
+    return aime
+
+
+def _zero_utility() -> float:
+    return 0.0
 
 
 def _solve_variant(wealth: float) -> FloatND:
@@ -80,7 +97,7 @@ def test_phased_accepts_grid_and_callable() -> None:
     assert phased.simulate is grid
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
@@ -92,15 +109,17 @@ def _next_regime_probs(age: float) -> FloatND:  # noqa: ARG001
     return jnp.asarray([1.0, 0.0])
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _impute_pension_wealth(aime: float) -> float:
+def _impute_pension_wealth(aime: ContinuousState) -> ContinuousState:
     return aime * 0.1
 
 
-def _evolve_pension_wealth(pension_wealth: float) -> float:
+def _evolve_pension_wealth(pension_wealth: ContinuousState) -> ContinuousState:
     return pension_wealth * 1.03
 
 
@@ -129,8 +148,8 @@ def _build_regime(
     }
     spec.update(overrides)
     regime = UserRegime(**spec)
-    bound = bind_regime_law(law)
-    validate_regime_law(regime, law=bound)
+    bound = bind_regime_law(transition=law)
+    validate_regime_law(regime=regime, law=bound)
     return regime, bound
 
 
@@ -147,7 +166,7 @@ def _carried_states() -> dict[str, StateEntry]:
 def _carried_state_transitions() -> dict[str, StateTransitionEntry]:
     return {
         "wealth": _next_wealth,
-        "aime": lambda aime: aime,
+        "aime": _keep_aime,
         "pension_wealth": _evolve_pension_wealth,
     }
 
@@ -155,7 +174,7 @@ def _carried_state_transitions() -> dict[str, StateTransitionEntry]:
 def test_bare_slot_values_broadcast_to_both_phases() -> None:
     """A regime without `Phased` values normalizes to two identical phase specs."""
     regime, law = _build_regime()
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.functions["utility"] is _utility
     assert spec.simulation.functions["utility"] is _utility
     assert dict(spec.solution.grid_states) == dict(spec.simulation.grid_states)
@@ -174,7 +193,7 @@ def test_phased_function_splits_into_phase_variants() -> None:
             "bonus": Phased(solve=_solve_variant, simulate=_simulate_variant),
         }
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.functions["bonus"] is _solve_variant
     assert spec.simulation.functions["bonus"] is _simulate_variant
 
@@ -190,7 +209,7 @@ def test_carried_state_derivation() -> None:
         states=_carried_states(),
         state_transitions=_carried_state_transitions(),
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.carried_only_state_names == frozenset({"pension_wealth"})
     assert spec.solution.functions["pension_wealth"] is _impute_pension_wealth
     assert "pension_wealth" not in spec.solution.grid_states
@@ -212,7 +231,7 @@ def test_phased_state_transition_splits_into_phase_variants() -> None:
     regime, law = _build_regime(
         state_transitions={"wealth": Phased(solve=_belief_law, simulate=_true_law)}
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.state_transitions["wealth"] is _belief_law
     assert spec.simulation.state_transitions["wealth"] is _true_law
 
@@ -224,7 +243,7 @@ def test_phased_regime_transition_splits_into_phase_variants() -> None:
         return jnp.asarray(0, dtype=jnp.int32)
 
     regime, law = _build_regime(law=Phased(solve=_planned, simulate=_next_regime))
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.regime_transition is _planned
     assert spec.simulation.regime_transition is _next_regime
     assert spec.solution.stochastic_regime_transition is False
@@ -240,7 +259,7 @@ def test_phased_markov_regime_transition_sets_stochastic_flags() -> None:
             simulate=StochasticTransition(func=_next_regime_probs),
         )
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.stochastic_regime_transition is True
     assert spec.simulation.stochastic_regime_transition is True
 
@@ -304,13 +323,13 @@ def test_carried_state_without_law_of_motion_is_rejected() -> None:
     when the model finalizes its regimes."""
     regime, law = _build_regime(
         states=_carried_states(),
-        state_transitions={"wealth": _next_wealth, "aime": lambda aime: aime},
+        state_transitions={"wealth": _next_wealth, "aime": _keep_aime},
     )
     with pytest.raises(RegimeInitializationError, match="state_transitions"):
         finalize_regimes(
-            user_regimes={"regime": regime},
-            laws={"regime": law},
-            derived_categoricals={},
+            user_regimes=frozendict({"regime": regime}),
+            laws=frozendict({"regime": law}),
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -348,7 +367,7 @@ def test_terminal_regime_with_carried_state_is_rejected() -> None:
     """Terminal regimes have no next period to carry a state into."""
     with pytest.raises(RegimeInitializationError, match=r"[Tt]erminal"):
         validate_regime_law(
-            UserRegime(
+            regime=UserRegime(
                 states={
                     "pension_wealth": Phased(
                         solve=_impute_pension_wealth, simulate=_pension_grid()
@@ -356,7 +375,7 @@ def test_terminal_regime_with_carried_state_is_rejected() -> None:
                 },
                 functions={"utility": lambda pension_wealth: pension_wealth},
             ),
-            law=bind_regime_law(None),
+            law=bind_regime_law(transition=None),
         )
 
 
@@ -411,15 +430,21 @@ def _next_regime_working(age: float) -> ScalarInt:
     return jnp.where(age < 62, _RegimeId.working, _RegimeId.dead)
 
 
-def _belief_next_wealth(*, wealth: float, consumption: float) -> float:
+def _belief_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return wealth - consumption
 
 
-def _true_next_wealth(*, wealth: float, consumption: float) -> float:
+def _true_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return (wealth - consumption) * 1.1
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -429,7 +454,7 @@ def _exit_at_62(*, law: TransitionLaw) -> dict[str, Transition]:
 
 
 def _build_phased_law_model(*, phased_law: bool) -> Model:
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10)},
         state_transitions={
@@ -512,17 +537,19 @@ def test_phased_law_solution_matches_bare_solve_law() -> None:
             assert bool(jnp.allclose(phased_solution[period][regime_name], expected_V))
 
 
-def _belief_drift_law(*, wealth: float, belief_drift: float) -> float:
+def _belief_drift_law(
+    *, wealth: ContinuousState, belief_drift: float
+) -> ContinuousState:
     return wealth * belief_drift
 
 
-def _true_drift_law(*, wealth: float, true_drift: float) -> float:
+def _true_drift_law(*, wealth: ContinuousState, true_drift: float) -> ContinuousState:
     return wealth * true_drift
 
 
 def test_phased_law_params_template_unions_both_variants() -> None:
     """The params template lists both laws' parameters under `next_<state>`."""
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10)},
         state_transitions={
@@ -543,13 +570,21 @@ def test_phased_law_params_template_unions_both_variants() -> None:
     assert "true_drift" in template["working"]["next_wealth"]
 
 
-def _income_law(*, income: float, rho: float, sigma: float) -> float:
+def _income_law(
+    *, income: ContinuousState, rho: float, sigma: float
+) -> ContinuousState:
     return rho * income + sigma
+
+
+def _wrong_beliefs_utility(
+    *, consumption: ContinuousAction, income: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption + 0.1 * income)
 
 
 def _build_wrong_beliefs_model() -> Model:
     """One shared law, `rho` renamed apart per phase, `sigma` shared."""
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={"income": LinSpacedGrid(start=0.0, stop=10.0, n_points=11)},
         state_transitions={
@@ -559,9 +594,7 @@ def _build_wrong_beliefs_model() -> Model:
             ),
         },
         actions={"consumption": LinSpacedGrid(start=0.1, stop=1.0, n_points=3)},
-        functions={
-            "utility": lambda consumption, income: jnp.log(consumption + 0.1 * income)
-        },
+        functions={"utility": _wrong_beliefs_utility},
     )
     return Model(
         regimes={"working": working, "dead": dead},
@@ -681,7 +714,9 @@ def test_persisted_solution_binds_beliefs_but_accepts_new_transition_truth(
     def _forward_loop_must_not_run(**_kwargs: Never) -> None:
         raise AssertionError("forward simulation ran before belief preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     belief_changed_params = _wrong_beliefs_params(
         rho_belief=0.75,
         rho_true=0.25,
@@ -794,7 +829,7 @@ def test_per_target_dicts_with_different_targets_are_phase_local() -> None:
             )
         }
     )
-    spec = normalize_regime_phases(regime, law=law)
+    spec = normalize_regime_phases(user_regime=regime, law=law)
     assert spec.solution.state_transitions["wealth"] == {"working": _next_wealth}
     assert spec.simulation.state_transitions["wealth"] == {"retired": _next_wealth}
 
@@ -810,7 +845,7 @@ def _realized_next_regime(age: float) -> ScalarInt:  # noqa: ARG001
 
 
 def _build_phased_transition_model(*, phased_transition: bool) -> Model:
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     law = (
         Phased(solve=_plan_next_regime, simulate=_realized_next_regime)
         if phased_transition
@@ -878,7 +913,9 @@ def test_phased_regime_transition_solution_matches_bare_solve_variant() -> None:
             assert bool(jnp.allclose(phased_solution[period][regime_name], expected_V))
 
 
-def _retire_when_pension_rich(*, pension_wealth: float, age: float) -> ScalarInt:
+def _retire_when_pension_rich(
+    *, pension_wealth: ContinuousState, age: float
+) -> ScalarInt:
     return jnp.where(
         (pension_wealth > 10.0) | (age >= 62), _RegimeId.dead, _RegimeId.working
     )
@@ -892,7 +929,7 @@ def test_regime_draw_reads_carried_value() -> None:
     reads the carried state; the decision itself still follows the policy
     solved on the imputation.
     """
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _zero_utility})
     working = UserRegime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=100.0, n_points=10),
@@ -903,7 +940,7 @@ def test_regime_draw_reads_carried_value() -> None:
         },
         state_transitions={
             "wealth": _next_wealth,
-            "aime": lambda aime: aime,
+            "aime": _keep_aime,
             "pension_wealth": _evolve_pension_wealth,
         },
         actions={"consumption": LinSpacedGrid(start=1.0, stop=10.0, n_points=5)},
@@ -950,19 +987,19 @@ def test_model_builds_when_a_transition_reads_a_phased_function() -> None:
         dead: ScalarInt
 
     def solve_adjustment(
-        *, wealth: ScalarFloat, solve_rate: ScalarFloat
+        *, wealth: ContinuousState, solve_rate: ScalarFloat
     ) -> ScalarFloat:
         return wealth * solve_rate
 
     def simulate_adjustment(
-        *, wealth: ScalarFloat, simulate_rate: ScalarFloat
+        *, wealth: ContinuousState, simulate_rate: ScalarFloat
     ) -> ScalarFloat:
         return wealth * simulate_rate
 
     def next_wealth(adjustment: ScalarFloat) -> ScalarFloat:
         return adjustment
 
-    def utility(wealth: ScalarFloat) -> ScalarFloat:
+    def utility(wealth: ContinuousState) -> ScalarFloat:
         return wealth
 
     wealth_grid = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)

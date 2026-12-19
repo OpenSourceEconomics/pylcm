@@ -20,10 +20,13 @@ _PARAMS = {"discount_factor": 1.0}
 def _assert_child_terminal_values(
     *, solution: SolutionResult, literal_child: bool
 ) -> None:
-    """The terminal-zero child consumes its budget at the winning outer target."""
-    np.testing.assert_array_equal(solution.values[2]["done"], np.zeros((4, 2, 1)))
-    liquid = np.asarray([0.0, 0.5, 1.0, 2.0])[:, None]
-    stock = np.asarray([0.0, 1.0])[None, :]
+    """The terminal-zero child consumes its budget at the winning outer target.
+
+    Value arrays lay out their states in declaration order: `stock`, then `liquid`.
+    """
+    np.testing.assert_array_equal(solution.values[2]["done"], np.zeros((2, 4, 1)))
+    liquid = np.asarray([0.0, 0.5, 1.0, 2.0])[None, :]
+    stock = np.asarray([0.0, 1.0])[:, None]
     floor = np.zeros_like(stock) if literal_child else stock / 4.0
     candidates = []
     for target in (stock, np.ones_like(stock), 2.0 * np.ones_like(stock)):

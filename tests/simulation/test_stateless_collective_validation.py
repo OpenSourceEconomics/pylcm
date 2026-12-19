@@ -8,8 +8,6 @@ it holds at `log_level="debug"`, which switches the value-function validation
 on, exactly as it does at every quieter level.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -17,6 +15,7 @@ from numpy.testing import assert_array_almost_equal as aaae
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation.simulate import simulate
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.utils.logging import get_logger
 from lcm.ages import AgeGrid
 from tests.conftest import DECIMAL_PRECISION
@@ -25,7 +24,10 @@ from tests.regime_building.test_simulate_guards import (
     _make_stateless_collective_regime,
     _stateless_collective_laws,
 )
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 _REGIME_NAME = "stateless_couple"
 
@@ -49,9 +51,9 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         regimes_dict=regimes_dict,
         laws=_stateless_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("stateless_couple",),
     )
-    flat_params = MappingProxyType({_REGIME_NAME: MappingProxyType({})})
+    flat_params = frozendict({_REGIME_NAME: frozendict({})})
     solution = solve(
         program_fingerprint="test_stateless_collective_validation",
         flat_params=flat_params,
@@ -60,7 +62,8 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
-    initial_conditions = MappingProxyType(
+    assert values_not_on_disk(solution)
+    initial_conditions = frozendict(
         {
             "age": jnp.zeros(_N_AGENTS),
             "regime_id": jnp.zeros(_N_AGENTS, dtype=jnp.int32),
@@ -74,7 +77,9 @@ def _simulate_stateless_collective_at_debug() -> PeriodRegimeSimulationData:
         logger=get_logger(log_level="debug"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     return result.raw_results[_REGIME_NAME][0]

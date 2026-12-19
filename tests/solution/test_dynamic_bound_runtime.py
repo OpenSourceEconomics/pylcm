@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Never, TypedDict, Unpack, cast
 
 import jax
@@ -74,6 +73,9 @@ from lcm.transition import AgeSpecializedFunction, StochasticTransition
 from lcm.typing import (
     ActionName,
     BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
     FloatND,
     Intermediate,
     IntND,
@@ -98,10 +100,11 @@ from tests.solution.test_dynamic_bound_authority import _bound
 
 class _StateOwnerKwargs(TypedDict, total=False):
     co_map_state_names: tuple[StateName, ...]
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...]
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...]
 
 
 class _TerminalKwargs(TypedDict):
+    constraint_order: tuple[str, ...]
     flat_param_names: frozenset[QualifiedName]
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
@@ -121,7 +124,7 @@ def test_public_policy_lookup_keeps_integrity_with_retained_action_parts(
     publication.
     """
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(
@@ -171,11 +174,15 @@ def test_public_policy_lookup_keeps_integrity_with_retained_action_parts(
         )
 
 
-def identity(*, wealth: FloatND) -> FloatND:
+def identity(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def identity_income(*, income: FloatND | IntND) -> FloatND | IntND:
+def identity_income(*, income: ContinuousState) -> FloatND:
+    return income
+
+
+def identity_income_code(*, income: DiscreteState) -> IntND:
     return income
 
 
@@ -189,25 +196,37 @@ def _floor_landing_model(
     invariant: bool = False,
     raised: bool = True,
 ) -> Model:
-    def floor(*, income: FloatND | IntND) -> FloatND:
+    # The income grid is discrete or continuous by parametrization, and its
+    # readers carry the role alias of that kind.
+    income_alias = DiscreteState if invariant else ContinuousState
+
+    def floor(*, income: income_alias) -> FloatND:  # ty: ignore[invalid-type-form]
         return jnp.where(invalid & (income == 1.0), jnp.nan, 0.0)
 
-    def resources(*, wealth: FloatND) -> FloatND:
+    def resources(*, wealth: ContinuousState) -> FloatND:
         return wealth
 
-    def savings(*, resources: FloatND, consumption: FloatND) -> FloatND:
+    def savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
         return resources - consumption
 
-    def utility(*, consumption: FloatND, income: FloatND | IntND) -> FloatND:
+    def utility(
+        *,
+        consumption: ContinuousAction,
+        income: income_alias,  # ty: ignore[invalid-type-form]
+    ) -> FloatND:
         return consumption + 0.0 * income
 
     def next_wealth(*, savings: FloatND) -> FloatND:
         return savings + 3.0
 
-    def terminal(*, wealth: FloatND, income: FloatND | IntND) -> FloatND:
+    def terminal(
+        *,
+        wealth: ContinuousState,
+        income: income_alias,  # ty: ignore[invalid-type-form]
+    ) -> FloatND:
         return wealth + 0.0 * income
 
-    def gate(*, wealth: FloatND) -> BoolND:
+    def gate(*, wealth: ContinuousState) -> BoolND:
         return wealth >= -jnp.inf
 
     def certain(*, age: FloatND) -> FloatND:
@@ -247,7 +266,9 @@ def _floor_landing_model(
                                 regime=f"fallback_{name}" if household else "done",
                                 projection={
                                     "wealth": identity,
-                                    "income": identity_income,
+                                    "income": identity_income_code
+                                    if invariant
+                                    else identity_income,
                                 },
                             ),
                         )
@@ -275,7 +296,8 @@ def _floor_landing_model(
                 },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"alice": utility, "bob": utility}
+                        utilities={"bob": utility, "alice": utility},
+                        tie_order=("alice", "bob"),
                     )
                     if household
                     else utility,
@@ -301,7 +323,8 @@ def _floor_landing_model(
                 },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"alice": terminal, "bob": terminal}
+                        utilities={"bob": terminal, "alice": terminal},
+                        tie_order=("alice", "bob"),
                     )
                     if household
                     else terminal
@@ -472,27 +495,26 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
     exchange.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     partitioned = build_partitioned_streaming_max_Q_over_a(
@@ -502,10 +524,10 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
         n_partitions=4,
         axis_name="owners",
         members=SELF,
-        weights={"self": 1.0},
+        weights=frozendict({"self": 1.0}),
     )
     arguments = {
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "period": jnp.int32(0),
         "age": jnp.asarray(0.0),
         "income": jnp.asarray(jnp.nan if invalid else -3.0),
@@ -541,7 +563,7 @@ def test_decorated_floor_cohorts_never_use_wrong_period_evaluator(
     """Decorated floors reject nonfinite values at actual agent decision periods."""
 
     def build(coordinate: float) -> UserFunction:
-        def floor(*, income: FloatND) -> FloatND:
+        def floor(*, income: ContinuousState) -> FloatND:
             return jnp.where((coordinate == 1) & (income == 0.5), jnp.nan, 0.0)
 
         return floor
@@ -579,30 +601,29 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
 ) -> None:
     """Zero household weight cannot hide invalid shared bound arithmetic."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility_a(*, consumption: FloatND) -> FloatND:
+    def utility_a(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def utility_b(*, consumption: FloatND) -> FloatND:
+    def utility_b(*, consumption: ContinuousAction) -> FloatND:
         return 3.0 * consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility_a": cast("EconFunction", utility_a),
                 "utility_b": cast("EconFunction", utility_b),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         members=("a", "b"),
         bound_specs=(_bound(),),
     )
@@ -614,7 +635,7 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         members=("a", "b"),
@@ -622,7 +643,7 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -639,32 +660,31 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
 def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     """The canonical EV1 reduction transports validity independently of logsum mass."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset({"taste_shocks__scale"}),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     mapped = get_max_Q_over_a(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         has_taste_shocks=True,
@@ -674,7 +694,7 @@ def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -695,32 +715,31 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     value.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     mapped = (get_streaming_max_Q_over_a if streamed else get_max_Q_over_a)(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=(),
         state_names=("income",),
         members=SELF,
@@ -728,7 +747,7 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan]),
@@ -751,7 +770,7 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
     actions.
     """
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -763,16 +782,18 @@ def test_supplied_actual_actions_cannot_drop_invalid_agent_floor(
     )
     with pytest.raises(InvalidValueFunctionError, match="floor"):
         _canonical_Q_at_actions(
-            candidate_actions={"consumption": jnp.asarray([1.0, 1.0, 1.0])},
+            candidate_actions=frozendict({"consumption": jnp.asarray([1.0, 1.0, 1.0])}),
             regime=model._regimes["done"],
-            canonical_states={
-                "wealth": jnp.asarray([2.0, 2.0, 2.0]),
-                "income": jnp.asarray([0.0, 0.5, 1.0]),
-            },
+            canonical_states=frozendict(
+                {
+                    "wealth": jnp.asarray([2.0, 2.0, 2.0]),
+                    "income": jnp.asarray([0.0, 0.5, 1.0]),
+                }
+            ),
             action_names=("consumption",),
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             flat_params=regime_kernel_params(
-                model._process_params({}, runtime_checks=False),
+                flat_params=model._process_params(params={}, runtime_checks=False),
                 regime_name="done",
             ),
             period=0,
@@ -787,7 +808,7 @@ def test_simulation_rejects_invalid_floor_only_at_actual_agent(
 ) -> None:
     """A valid solve grid cannot authorize a nonfinite floor at an actual agent."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -823,7 +844,7 @@ def test_later_agent_decision_rejects_invalid_floor_before_empty_actions(
 ) -> None:
     """A floor valid at entry remains mandatory at the agent's later decision."""
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(lower_function=floor, handwritten=handwritten)
@@ -856,27 +877,26 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
         "Agent tile owners need explicit mandatory-summary declarations."
     )
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     tiled = _AgentTiled(
@@ -886,7 +906,7 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
     )
     result = jax.jit(
         lambda: tiled(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             age=jnp.asarray(0.0),
             period=jnp.int32(0),
             income=jnp.asarray([-1.0, jnp.nan, 0.0]),
@@ -931,37 +951,36 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
 ) -> None:
     """Co-maps produce scalar summaries that keep each cell's invalidity."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     owner_kwargs: _StateOwnerKwargs = {
         "co_map_state_names": ("income",),
-        "co_map_v_arr_in_axes": (MappingProxyType({"future": 0}),),
+        "co_map_v_arr_in_axes": (frozendict({"future": 0}),),
     }
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"income": 1},
+        batch_sizes=frozendict({"income": 1}),
         action_names=("consumption",),
         state_names=("income",),
         members=SELF,
@@ -970,7 +989,7 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({"future": jnp.asarray([0.0, 0.0])}),
+            next_regime_to_V_arr=frozendict({"future": jnp.asarray([0.0, 0.0])}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=jnp.asarray([0.0, jnp.nan]),
@@ -994,33 +1013,32 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
 ) -> None:
     """An infeasible action's nonfinite RHS survives action and state reductions."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, consumption: FloatND) -> FloatND:
+    def utility(*, consumption: ContinuousAction) -> FloatND:
         return consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     builder = get_streaming_max_Q_over_a if streamed else get_max_Q_over_a
     mapped = builder(
         Q_and_F=kernel,
-        batch_sizes={"consumption": 1},
+        batch_sizes=frozendict({"consumption": 1}),
         action_names=("income",),
         state_names=("consumption",),
         members=SELF,
@@ -1028,7 +1046,7 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
     )
     result = jax.jit(
         lambda: mapped(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.asarray(0, dtype=jnp.int32),
             age=jnp.asarray(0.0),
             income=jnp.asarray([-1.0, jnp.nan, 0.0]),
@@ -1133,9 +1151,9 @@ def _marked_stream(
     consumption = jnp.asarray(_MARKED_CONSUMPTION)
     action_names = ("work", "consumption")
     members, weights = (
-        (("a", "b"), {"a": 1.0, "b": 0.5})
+        (("a", "b"), frozendict({"a": 1.0, "b": 0.5}))
         if route == "collective"
-        else (SELF, {"self": 1.0})
+        else (SELF, frozendict({"self": 1.0}))
     )
     if route == "partitioned":
         partitioned = build_partitioned_streaming_max_Q_over_a(
@@ -1148,10 +1166,10 @@ def _marked_stream(
             weights=weights,
         )
 
-        def run_partitioned(income: FloatND) -> _MarkedStreamResult:
+        def run_partitioned(income: ContinuousState) -> _MarkedStreamResult:
             return jax.vmap(
                 lambda _: partitioned(
-                    next_regime_to_V_arr=MappingProxyType({}),
+                    next_regime_to_V_arr=frozendict({}),
                     period=jnp.int32(0),
                     age=jnp.asarray(0.0),
                     income=income,
@@ -1172,9 +1190,9 @@ def _marked_stream(
         weights=weights,
     )
 
-    def run(income: FloatND) -> _MarkedStreamResult:
+    def run(income: ContinuousState) -> _MarkedStreamResult:
         return stream(
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             period=jnp.int32(0),
             age=jnp.asarray(0.0),
             income=income,
@@ -1188,27 +1206,28 @@ def _marked_stream(
 def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
     """Build a terminal kernel whose utility carries a single rounding marker."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return income
 
-    def utility(*, work: FloatND, consumption: FloatND) -> FloatND:
+    def utility(*, work: FloatND, consumption: ContinuousAction) -> FloatND:
         rounded = jax.lax.round(
             4.0 * consumption, jax.lax.RoundingMethod.TO_NEAREST_EVEN
         )
         return rounded - 0.1 * consumption * consumption + 0.5 * work
 
-    def utility_b(*, consumption: FloatND) -> FloatND:
+    def utility_b(*, consumption: ContinuousAction) -> FloatND:
         return 2.0 - consumption
 
-    def borrowing(*, consumption: FloatND, floor: FloatND) -> BoolND:
+    def borrowing(*, consumption: ContinuousAction, floor: FloatND) -> BoolND:
         return -consumption >= floor
 
-    constraints = MappingProxyType({"borrowing": cast("ConstraintFunction", borrowing)})
+    constraints = frozendict({"borrowing": cast("ConstraintFunction", borrowing)})
     bound_specs = (_bound(),) if bounded else ()
     if route == "collective":
         return get_Q_and_F_terminal_collective(
+            constraint_order=("borrowing",),
             flat_param_names=frozenset(),
-            functions=MappingProxyType(
+            functions=frozendict(
                 {
                     "utility_a": cast("EconFunction", utility),
                     "utility_b": cast("EconFunction", utility_b),
@@ -1220,8 +1239,9 @@ def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
             bound_specs=bound_specs,
         )
     return get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
@@ -1241,7 +1261,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
 ) -> None:
     """External actions retain valid holder scores and refuse an actual bad floor."""
 
-    def floor(*, income: FloatND) -> FloatND:
+    def floor(*, income: ContinuousState) -> FloatND:
         return jnp.where(income == 0.5, jnp.nan, 0.0)
 
     model = _model(
@@ -1253,7 +1273,7 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
     )
     if fixed_parameter:
 
-        def utility(*, consumption: FloatND, multiplier: float) -> FloatND:
+        def utility(*, consumption: ContinuousAction, multiplier: float) -> FloatND:
             return multiplier * consumption
 
         declared = model.user_regimes["done"]
@@ -1272,9 +1292,10 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
         assert isinstance(model._regimes["done"].simulation.Q_and_F[0], partial)
     regime = model._regimes["done"]
     flat_params = regime_kernel_params(
-        model._process_params({}, runtime_checks=False), regime_name="done"
+        flat_params=model._process_params(params={}, runtime_checks=False),
+        regime_name="done",
     )
-    states = MappingProxyType(
+    states = frozendict(
         {
             "wealth": jnp.asarray([2.0, 2.0, 2.0]),
             "income": jnp.asarray([0.0, 0.5, 1.0]),
@@ -1294,10 +1315,10 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
     ) -> ActionOutput:
         assert tuple(fallback_actions) == ("consumption",)
         return ActionOutput(
-            actions={"consumption": jnp.full_like(states["wealth"], 1.0)}
+            actions=frozendict({"consumption": jnp.full_like(states["wealth"], 1.0)})
         )
 
-    def evaluate() -> tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]:
+    def evaluate() -> tuple[frozendict[ActionName, FloatND | IntND], FloatND]:
         return _read_external_replay(
             reader=reader,
             regime_name="done",
@@ -1306,9 +1327,9 @@ def test_external_replay_scores_integrity_only_for_actual_regime_holders(
             age=jnp.asarray(0.0),
             states=states,
             state_action_space=space,
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
             flat_params=flat_params,
-            referenced_value_kwargs={},
+            referenced_value_kwargs=frozendict(),
             agent_ids_in_regime=holders,
         )
 

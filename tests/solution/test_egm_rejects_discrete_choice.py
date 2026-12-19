@@ -65,8 +65,8 @@ def test_a_discrete_action_is_refused_at_model_construction() -> None:
     """A regime with a discrete action and `EGM` names the action and fails."""
     saving = ConsumptionSavingsRegime(
         actions={
-            "consumption": LinSpacedGrid(start=0.05, stop=60.0, n_points=50),
             "effort": DiscreteGrid(category_class=Effort),
+            "consumption": LinSpacedGrid(start=0.05, stop=60.0, n_points=50),
         },
         states={"wealth": _WEALTH_GRID},
         state_transitions={"wealth": {"saving": next_wealth, "done": next_wealth}},

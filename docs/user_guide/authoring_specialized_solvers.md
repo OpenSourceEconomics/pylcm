@@ -63,7 +63,7 @@ model = Model(
     regimes={"working": working, "dead": dead},
     regime_id_class=RegimeId,
     edges={"working": {"dead": 0}},
-    initial_nodes=((0, "working"),),
+    initial_nodes={0: "working"},
     ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
 )
 
@@ -193,7 +193,7 @@ model = Model(
     regimes={"working": working, "dead": dead},
     regime_id_class=RegimeId,
     edges={"working": {"dead": 0}},
-    initial_nodes=((0, "working"),),
+    initial_nodes={0: "working"},
     ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
 )
 
@@ -306,7 +306,7 @@ model = Model(
     regimes={"working": working, "dead": dead},
     regime_id_class=RegimeId,
     edges={"working": {"dead": 0}},
-    initial_nodes=((0, "working"),),
+    initial_nodes={0: "working"},
     ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
 )
 

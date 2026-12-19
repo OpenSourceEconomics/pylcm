@@ -13,14 +13,12 @@ import dataclasses
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
-from typing import Unpack, cast, get_args, get_type_hints
+from typing import Unpack, cast, get_type_hints
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jaxtyping import Float
 
 from _lcm.continuation import EGMContinuationSpec
 from _lcm.egm.carry import EGMCarry
@@ -142,27 +140,37 @@ def test_kernel_output_is_public_dependency_safe_and_defensively_immutable() -> 
 
     key = ArtifactKey(type_id="example.continuation")
     source = {key: cast("ArtifactPayload", "payload")}
-    output = KernelOutput(value=jnp.asarray([1.0]), continuations=source)
+    output = KernelOutput(value=jnp.asarray([1.0]), continuations=frozendict(source))
     source.clear()
 
     assert output.continuations == {key: "payload"}
-    assert isinstance(output.continuations, MappingProxyType)
-    assert isinstance(output.solve_time_artifacts, MappingProxyType)
-    assert isinstance(output.replay, MappingProxyType)
-    assert isinstance(output.auxiliary, MappingProxyType)
+    assert isinstance(output.continuations, frozendict)
+    assert isinstance(output.solve_time_artifacts, frozendict)
+    assert isinstance(output.replay, frozendict)
+    assert isinstance(output.auxiliary, frozendict)
     with pytest.raises(TypeError):
         output.continuations[key] = "changed"  # ty: ignore[invalid-assignment]
 
-    numpy_output = KernelOutput(value=np.asarray([2.0], dtype=np.float32))
-    assert isinstance(numpy_output.value, np.ndarray)
+
+@pytest.mark.parametrize("writable", [True, False])
+def test_kernel_output_refuses_numpy_values(*, writable: bool) -> None:
+    value = np.asarray([2.0], dtype=np.float32)
+    value.setflags(write=writable)
+    with pytest.raises(TypeError):
+        KernelOutput(value=cast("FloatND", value))
 
 
 def test_kernel_output_value_annotation_matches_runtime_float_contract() -> None:
-    """The public hint excludes array dtypes that construction rejects."""
-    annotation = get_type_hints(KernelOutput)["value"]
+    assert get_type_hints(KernelOutput)["value"] is FloatND
 
-    expected = {repr(FloatND), repr(Float[np.ndarray, "*shape"])}
-    assert {repr(member) for member in get_args(annotation)} == expected
+
+def test_kernel_output_accepts_a_scalar_jax_tracer() -> None:
+    @jax.jit
+    def read_value(value: FloatND) -> FloatND:
+        return KernelOutput(value=value).value
+
+    result = read_value(jnp.asarray(2.0))
+    assert (result.shape, float(result)) == ((), 2.0)
 
 
 @pytest.mark.parametrize(
@@ -188,8 +196,8 @@ def test_kernel_output_rejects_one_artifact_identity_in_multiple_channels(
         KernelOutput(
             value=jnp.asarray([1.0]),
             **{
-                left_channel: {key: cast("ArtifactPayload", "left")},
-                right_channel: {key: cast("ArtifactPayload", "right")},
+                left_channel: frozendict({key: cast("ArtifactPayload", "left")}),
+                right_channel: frozendict({key: cast("ArtifactPayload", "right")}),
             },
         )
 
@@ -228,7 +236,7 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
     carry = _carry()
     output = KernelOutput(
         value=jnp.asarray([3.0]),
-        continuations={EGM_CONTINUATION: carry},
+        continuations=frozendict({EGM_CONTINUATION: carry}),
     )
 
     consumed = _consume(output=output)
@@ -238,18 +246,6 @@ def test_the_consumer_reads_the_declared_continuation() -> None:
     assert consumed.simulation_policy is None
     assert consumed.generated_replay_authority is None
     assert consumed.diagnostics is None
-
-
-def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
-    output = KernelOutput(
-        value=np.asarray([3.0], dtype=np.float32),
-        continuations={EGM_CONTINUATION: _carry()},
-    )
-
-    consumed = _consume(output=output)
-
-    assert isinstance(consumed.value, jax.Array)
-    np.testing.assert_array_equal(consumed.value, output.value)
 
 
 @pytest.mark.parametrize(
@@ -262,23 +258,27 @@ def test_the_consumer_normalizes_an_accepted_numpy_value_to_jax() -> None:
         (
             KernelOutput(
                 value=jnp.asarray([1.0]),
-                continuations={
-                    ArtifactKey(type_id="example.unknown", schema_version=1): cast(
-                        "ArtifactPayload", object()
-                    )
-                },
+                continuations=frozendict(
+                    {
+                        ArtifactKey(type_id="example.unknown", schema_version=1): cast(
+                            "ArtifactPayload", object()
+                        )
+                    }
+                ),
             ),
             "Regime 'saving'.*period 2.*unconsumed.*example.unknown",
         ),
         (
             KernelOutput(
                 value=jnp.asarray([1.0]),
-                continuations={
-                    ArtifactKey(
-                        type_id=EGM_CONTINUATION.type_id,
-                        schema_version=EGM_CONTINUATION.schema_version + 1,
-                    ): cast("ArtifactPayload", object())
-                },
+                continuations=frozendict(
+                    {
+                        ArtifactKey(
+                            type_id=EGM_CONTINUATION.type_id,
+                            schema_version=EGM_CONTINUATION.schema_version + 1,
+                        ): cast("ArtifactPayload", object())
+                    }
+                ),
             ),
             (
                 "Regime 'saving'.*period 2.*version.*"
@@ -304,8 +304,8 @@ def test_the_consumer_refuses_every_unconsumed_artifact_channel(channel: str) ->
     key = ArtifactKey(type_id=f"example.{channel}")
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        continuations={EGM_CONTINUATION: _carry()},
-        **{channel: {key: cast("ArtifactPayload", object())}},
+        continuations=frozendict({EGM_CONTINUATION: _carry()}),
+        **{channel: frozendict({key: cast("ArtifactPayload", object())})},
     )
 
     with pytest.raises(
@@ -318,7 +318,7 @@ def test_the_consumer_refuses_every_unconsumed_artifact_channel(channel: str) ->
 def test_the_consumer_refuses_a_wrong_payload_under_the_continuation_key() -> None:
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        continuations={EGM_CONTINUATION: cast("ArtifactPayload", object())},
+        continuations=frozendict({EGM_CONTINUATION: cast("ArtifactPayload", object())}),
     )
 
     with pytest.raises(
@@ -337,11 +337,13 @@ def test_the_consumer_reads_the_policy_diagnostics_and_generated_authority() -> 
     authority = GeneratedReplayAuthority(adaptive_outer_nodes=(0.0, 1.0))
     output = KernelOutput(
         value=jnp.asarray([1.0, 2.0]),
-        replay={SIMULATION_POLICY: policy},
-        auxiliary={
-            SOLVER_DIAGNOSTICS: diagnostics,
-            GENERATED_REPLAY_AUTHORITY: authority,
-        },
+        replay=frozendict({SIMULATION_POLICY: policy}),
+        auxiliary=frozendict(
+            {
+                SOLVER_DIAGNOSTICS: diagnostics,
+                GENERATED_REPLAY_AUTHORITY: authority,
+            }
+        ),
     )
 
     consumed = _consume(output=output, continuation_key=None)
@@ -354,11 +356,13 @@ def test_the_consumer_reads_the_policy_diagnostics_and_generated_authority() -> 
 def test_the_consumer_refuses_a_generated_authority_without_a_policy() -> None:
     output = KernelOutput(
         value=jnp.asarray([1.0]),
-        auxiliary={
-            GENERATED_REPLAY_AUTHORITY: GeneratedReplayAuthority(
-                adaptive_outer_nodes=(0.0,)
-            )
-        },
+        auxiliary=frozendict(
+            {
+                GENERATED_REPLAY_AUTHORITY: GeneratedReplayAuthority(
+                    adaptive_outer_nodes=(0.0,)
+                )
+            }
+        ),
     )
 
     with pytest.raises(RuntimeError, match=r"'saving'.*period 2.*no matching.*policy"):
@@ -378,7 +382,8 @@ def test_the_consumer_refuses_a_known_key_with_the_wrong_payload_type(
     *, channel: str, key: ArtifactKey
 ) -> None:
     output = KernelOutput(
-        value=jnp.asarray([1.0]), **{channel: {key: cast("ArtifactPayload", object())}}
+        value=jnp.asarray([1.0]),
+        **{channel: frozendict({key: cast("ArtifactPayload", object())})},
     )
 
     with pytest.raises(RuntimeError, match=f"'saving'.*period 2.*{key.type_id}"):
@@ -551,7 +556,7 @@ def test_a_kernel_output_survives_a_dataclass_replace_of_its_value() -> None:
     """The loop's placement seam may re-place the value without touching channels."""
     carry = _carry()
     output = KernelOutput(
-        value=jnp.asarray([1.0]), continuations={EGM_CONTINUATION: carry}
+        value=jnp.asarray([1.0]), continuations=frozendict({EGM_CONTINUATION: carry})
     )
 
     replaced = dataclasses.replace(output, value=jnp.asarray([2.0]))
@@ -634,7 +639,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -644,7 +650,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
+                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -653,7 +660,8 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -672,13 +680,13 @@ def _make_dissolution_model() -> tuple[Model, UserParams]:
     )
     model = Model(
         regimes={
-            "married": married,
-            "married_ir": married_ir,
-            "married_terminal": married_terminal,
-            "single_f": single_f,
-            "single_f_terminal": single_f_terminal,
-            "single_m": single_m,
             "single_m_terminal": single_f_terminal.replace(),
+            "single_m": single_m,
+            "single_f_terminal": single_f_terminal,
+            "single_f": single_f,
+            "married_terminal": married_terminal,
+            "married_ir": married_ir,
+            "married": married,
         },
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=DissolutionRegimeId,

@@ -1,21 +1,44 @@
 import inspect
 import re
 from functools import partial
-from types import MappingProxyType
 
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from jax import vmap
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.utils.functools import (
+    ComposedProjection,
+    _split_bound_arguments,
     all_as_kwargs,
     allow_args,
     allow_only_kwargs,
     convert_kwargs_to_args,
     get_union_of_args,
 )
-from lcm.typing import IntND
+from lcm.typing import FloatND, IntND
+
+
+def test_positional_forwarding_follows_the_signature() -> None:
+    signature = inspect.Signature(
+        [
+            inspect.Parameter("z", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter("a", inspect.Parameter.POSITIONAL_ONLY),
+            inspect.Parameter(
+                "optional", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=0
+            ),
+        ]
+    )
+    bound = inspect.BoundArguments(signature, {"a": 2, "z": 7})
+    args, kwargs = _split_bound_arguments(
+        bound=bound,
+        n_positional=2,
+        original_signature=signature,
+        adapted_signature=signature,
+    )
+    assert args == (7, 2)
+    assert not kwargs
 
 
 def test_get_union_of_args() -> None:
@@ -25,7 +48,7 @@ def test_get_union_of_args() -> None:
     def g(*, b: int, c: int) -> None:
         pass
 
-    got = get_union_of_args([f, g])
+    got = get_union_of_args(f, g)
     assert got == {"a", "b", "c"}
 
 
@@ -33,7 +56,7 @@ def test_get_union_of_args_no_args() -> None:
     def f() -> None:
         pass
 
-    got = get_union_of_args([f])
+    got = get_union_of_args(f)
     assert got == set()
 
 
@@ -43,14 +66,18 @@ def test_get_union_of_args_returns_a_frozen_set() -> None:
     def f(*, a: int, b: int) -> None:
         pass
 
-    assert isinstance(get_union_of_args([f]), frozenset)
+    assert isinstance(get_union_of_args(f), frozenset)
 
 
 def test_all_as_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2),
-        kwargs={"c": 3},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({"c": 3}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
@@ -58,8 +85,12 @@ def test_all_as_kwargs() -> None:
 def test_all_as_kwargs_empty_args() -> None:
     got = all_as_kwargs(
         args=(),
-        kwargs={"a": 1, "b": 2, "c": 3},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({"a": 1, "b": 2, "c": 3}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
@@ -67,21 +98,32 @@ def test_all_as_kwargs_empty_args() -> None:
 def test_all_as_kwargs_empty_kwargs() -> None:
     got = all_as_kwargs(
         args=(1, 2, 3),
-        kwargs={},
-        arg_names=["a", "b", "c"],
+        kwargs=frozendict({}),
+        arg_names=(
+            "a",
+            "b",
+            "c",
+        ),
     )
     assert got == {"a": 1, "b": 2, "c": 3}
 
 
 def test_all_as_kwargs_returns_a_read_only_mapping() -> None:
     """The keyword view of the arguments cannot be mutated."""
-    got = all_as_kwargs(args=(1,), kwargs={"b": 2}, arg_names=["a", "b"])
-    assert isinstance(got, MappingProxyType)
+    got = all_as_kwargs(
+        args=(1,),
+        kwargs=frozendict({"b": 2}),
+        arg_names=(
+            "a",
+            "b",
+        ),
+    )
+    assert isinstance(got, frozendict)
 
 
 def test_convert_kwargs_to_args() -> None:
-    kwargs = {"a": 1, "b": 2, "c": 3}
-    parameters = ["c", "a", "b"]
+    kwargs = frozendict({"a": 1, "b": 2, "c": 3})
+    parameters = ("c", "a", "b")
     exp = (3, 1, 2)
     got = convert_kwargs_to_args(kwargs=kwargs, arg_names=parameters)
     assert got == exp
@@ -115,7 +157,7 @@ def test_allow_only_kwargs_too_many_args() -> None:
     def f(a: int, /, b: int) -> int:
         return a + b
 
-    too_many_match = re.escape("Expected arguments: ['a', 'b'], got extra: {'c'}")
+    too_many_match = re.escape("Expected arguments: ['a', 'b'], got extra: ['c']")
     with pytest.raises(ValueError, match=too_many_match):
         allow_only_kwargs(func=f)(a=1, b=2, c=3)
 
@@ -125,7 +167,7 @@ def test_allow_only_kwargs_too_few_args() -> None:
     def f(a: int, /, b: int) -> int:
         return a + b
 
-    too_few_match = re.escape("Expected arguments: ['a', 'b'], missing: {'b'}")
+    too_few_match = re.escape("Expected arguments: ['a', 'b'], missing: ['b']")
     with pytest.raises(ValueError, match=too_few_match):
         allow_only_kwargs(func=f)(a=1)
 
@@ -252,3 +294,39 @@ def test_allow_args_signature_change() -> None:
     assert parameters["a"].kind == inspect.Parameter.POSITIONAL_ONLY
     assert parameters["b"].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert parameters["c"].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+
+
+def _double_wealth(*, wealth: FloatND, shock: FloatND) -> FloatND:
+    return 2 * wealth + shock
+
+
+def _wealth_from_state(*, state: FloatND) -> FloatND:
+    return state
+
+
+def _projection() -> ComposedProjection:
+    return ComposedProjection(
+        projection=frozendict({"wealth": _wealth_from_state}),
+        function=_double_wealth,
+        source="producer",
+        context_argument="physical_contexts",
+    )
+
+
+def test_composed_projection_reads_its_source_physical_frame() -> None:
+    result = _projection()(
+        state=jnp.asarray(1.0),
+        physical_contexts=frozendict(
+            {"producer": frozendict({"shock": jnp.asarray(0.5)})}
+        ),
+    )
+    np.testing.assert_array_equal(np.asarray(result), 2.5)
+
+
+def test_composed_projection_refuses_contexts_that_are_not_frozen_frames() -> None:
+    with pytest.raises(TypeError, match="must map each producing query"):
+        _projection()(
+            state=jnp.asarray(1.0),
+            # A frame must be a frozendict of operands; a tuple of them is not.
+            physical_contexts=frozendict({"producer": (jnp.asarray(0.5),)}),
+        )

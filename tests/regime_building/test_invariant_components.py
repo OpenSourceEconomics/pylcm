@@ -177,7 +177,7 @@ def _model(
     work_states: dict[str, DiscreteGrid] = {}
     work_laws: dict[str, StochasticTransition] = {}
     if typed_health:
-        work_states["health"] = DiscreteGrid(_Health)
+        work_states["health"] = DiscreteGrid(category_class=_Health)
         work_laws["health"] = StochasticTransition(func=_next_health)
     return Model(
         edges={
@@ -208,7 +208,7 @@ def _model(
         regime_id_class=_RegimeId,
         states={
             "wealth": LinSpacedGrid(start=1, stop=10, n_points=5),
-            "pref_type": DiscreteGrid(_PrefType),
+            "pref_type": DiscreteGrid(category_class=_PrefType),
         },
         state_transitions={
             "wealth": _next_wealth,
@@ -255,7 +255,7 @@ def _entry_model(*, drop_and_reenter: bool) -> Model:
             state_transitions={"wealth": _next_wealth, "pref_type": entry_law},
         ),
         "work": Regime(
-            states={"pref_type": DiscreteGrid(_PrefType)},
+            states={"pref_type": DiscreteGrid(category_class=_PrefType)},
             actions=consumption,
             functions={"utility": _work_utility},
             constraints={"feasible": _feasible},
@@ -324,10 +324,10 @@ def test_identity_law_with_typed_terminal_is_eligible(phase: str) -> None:
 def test_identity_chain_records_every_preserving_edge() -> None:
     """Each solved `work` period hands the type on to both of its targets."""
     assert _pref_type(_model()).solve.preserving_edges == (
-        RegimeEdge(period=0, source="work", target="dead"),
         RegimeEdge(period=0, source="work", target="work"),
-        RegimeEdge(period=1, source="work", target="dead"),
+        RegimeEdge(period=0, source="work", target="dead"),
         RegimeEdge(period=1, source="work", target="work"),
+        RegimeEdge(period=1, source="work", target="dead"),
         RegimeEdge(period=2, source="work", target="dead"),
     )
 
@@ -506,7 +506,9 @@ def test_continuous_fixed_state_has_no_code_mapping() -> None:
 def test_eligible_explicit_blocking_passes() -> None:
     """A width-one block of an eligible type is accepted before dispatch."""
     fail_if_invariant_blocking_is_unsafe(
-        components=_components(_model()), block_widths={"pref_type": 1}, phase="solve"
+        components=frozendict(_components(_model())),
+        block_widths=frozendict({"pref_type": 1}),
+        phase="solve",
     )
 
 
@@ -530,8 +532,8 @@ def test_unsafe_explicit_blocking_fails_before_dispatch(
     """An unsafe request raises naming the failed condition."""
     with pytest.raises(ExecutionPlanningError, match=fragment):
         fail_if_invariant_blocking_is_unsafe(
-            components=_components(model_factory()),
-            block_widths=block_widths,
+            components=frozendict(_components(model_factory())),
+            block_widths=frozendict(block_widths),
             phase="solve",
         )
 
@@ -540,8 +542,8 @@ def test_unsafe_explicit_blocking_names_a_remedy() -> None:
     """The refusal tells the caller how to proceed without blocking."""
     with pytest.raises(ExecutionPlanningError, match="Remove"):
         fail_if_invariant_blocking_is_unsafe(
-            components=_components(_model(pref_law=_PER_TARGET_RESET)),
-            block_widths={"pref_type": 1},
+            components=frozendict(_components(_model(pref_law=_PER_TARGET_RESET))),
+            block_widths=frozendict({"pref_type": 1}),
             phase="solve",
         )
 

@@ -22,7 +22,11 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -35,7 +39,7 @@ def _zero() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock(shock: ScalarFloat) -> ScalarFloat:
+def _shock(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
@@ -56,12 +60,12 @@ def test_target_only_lognormal_iid_uses_quadrature_weights(*, enable_jit: bool) 
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": _shock},
+            ),
+            "source": Regime(
+                functions={"utility": _zero},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

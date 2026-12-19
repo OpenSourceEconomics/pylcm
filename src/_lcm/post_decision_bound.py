@@ -107,6 +107,13 @@ class _PostDecisionLowerBound:
     instance calls its declared producer directly.
     """
 
+    @property
+    def __lcm_sources__(self) -> tuple[UserFunction, ...]:
+        """The declared producer a standalone instance calls, for the role check."""
+        if self.lower_target is None and not isinstance(self.lower_bound, float | int):
+            return (self.lower_bound,)
+        return ()
+
     post_decision: FunctionName
     """Name of the post-decision function the bound applies to."""
     lower_bound: float | UserFunction

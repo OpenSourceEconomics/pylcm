@@ -26,7 +26,13 @@ from lcm.exceptions import InvalidParamsError
 # `mu=1, sigma=0.5, n_std=2` at three points puts equidistant nodes on
 # `(0, 1, 2)`, so the unconditional mean is `mu` and a dropped continuation
 # would publish `0.0` instead.
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 
 _MU = 1.0
 _PROCESS_LAW = {"mu": _MU, "sigma": 0.5, "n_std": 2.0}
@@ -51,7 +57,7 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
@@ -61,12 +67,12 @@ def _entered_process_model(*, at_construction: bool) -> Model:
     fixed_params = {} if at_construction else {"target": {"shock": _PROCESS_LAW}}
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -125,11 +131,11 @@ def test_carried_process_law_from_fixed_params_matches_construction() -> None:
         )
         return Model(
             regimes={
-                "source": Regime(
+                "target": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
-                "target": Regime(
+                "source": Regime(
                     states={"shock": process},
                     functions={"utility": _shock_utility},
                 ),
@@ -165,12 +171,12 @@ def _model_with_law_value(value: FloatND) -> Model:
     """Build the entered-process model with one law field set to `value`."""
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": _process(at_construction=False)},
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

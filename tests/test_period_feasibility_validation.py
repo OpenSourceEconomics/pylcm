@@ -29,7 +29,14 @@ from lcm import (
 from lcm.exceptions import InvalidRegimeTransitionProbabilitiesError
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, FunctionEntry
-from lcm.typing import BoolND, ContinuousState, FloatND, ScalarInt, UserFunction
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+)
 
 
 @categorical(ordered=False)
@@ -51,24 +58,24 @@ def _half() -> FloatND:
     return jnp.asarray(0.5)
 
 
-def _consumption(*, consumption: ContinuousState) -> FloatND:
+def _consumption(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
-def _valid_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _valid_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return jnp.where(consumption <= wealth, 0.5, jnp.nan)
 
 
-def _valid_right(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _valid_right(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return 1.0 - _valid_left(wealth=wealth, consumption=consumption)
 
 
-def _bad_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # (wealth, consumption) = (1, 0) is feasible at every age.
     return jnp.where((wealth == 1.0) & (consumption == 0.0), 1.5, 0.5)
 
 
-def _bad_right(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_right(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return 1.0 - _bad_left(wealth=wealth, consumption=consumption)
 
 
@@ -80,7 +87,7 @@ def _limit_factory(age: float) -> UserFunction:
 
 
 def _constraint_factory(age: float) -> UserFunction:
-    def feasible(*, wealth: ContinuousState, consumption: ContinuousState) -> BoolND:
+    def feasible(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
         limit = wealth if age >= 1.0 else jnp.ones_like(wealth)
         return consumption <= limit
 
@@ -92,7 +99,7 @@ def _age_signature(age: float) -> float:
 
 
 def _uses_limit(
-    *, consumption: ContinuousState, spending_limit: ContinuousState
+    *, consumption: ContinuousAction, spending_limit: ContinuousState
 ) -> BoolND:
     return consumption <= spending_limit
 

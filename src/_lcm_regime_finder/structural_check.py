@@ -4,18 +4,17 @@ No writer intern table, normalizer, digest function or exclusion list is used.
 """
 from array import array
 from collections.abc import Mapping
-from typing import cast
+from typing import Literal
 from dataclasses import dataclass
 import hashlib
 import json
 import struct
 import sys
-from types import MappingProxyType
 
 
 @dataclass(frozen=True)
 class LogicalArray:
-    shape: tuple
+    shape: tuple[int, ...]
     dtype: str
     order: str
     data: bytearray
@@ -23,7 +22,9 @@ class LogicalArray:
 
 @dataclass(frozen=True)
 class BufferView:
-    chunks: tuple
+    """Borrow the payload store so file-backed chunks remain lazy."""
+
+    chunks: tuple[str, ...]
     size: int
     payloads: Mapping[str, bytes]
 
@@ -33,19 +34,21 @@ class BufferView:
 
 @dataclass(frozen=True)
 class NativeArrayView:
-    flavor: str
-    shape: tuple
+    flavor: Literal["numpy", "jax-value"]
+    shape: tuple[int, ...]
     dtype: str
-    strides: tuple
+    strides: tuple[int, ...]
     offset: int
     buffer: BufferView
     readonly: bool
 
 
 @dataclass(frozen=True)
-class DataclassView:
-    authority: tuple
-    fields: object
+class DataclassView[Value]:
+    """Preserve the field graph returned by the caller's array factory."""
+
+    authority: tuple[str, str, list[list[str]]]
+    fields: frozendict[str, Value]
 
 
 def encoded(value):
@@ -83,9 +86,9 @@ def logical_observation(source, *, array_type=LogicalArray):
         seen[key] = index
         objects.append(None)
         kind = type(value)
-        if kind in (dict, MappingProxyType): item = ['dict' if kind is dict else 'mappingproxy', [[walk(k), walk(v)] for k, v in value.items()]]
-        elif kind in (tuple, list): item = [kind.__name__, [walk(v) for v in value]]
-        elif kind in (set, frozenset): item = [kind.__name__, [walk(v) for v in sorted(value, key=sort_key)]]
+        if kind in (dict, frozendict): item = ['dict' if kind is dict else 'frozendict', [[walk(k), walk(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
+        elif kind in (tuple, list): item = [kind.__name__, [walk(v) for v in value]]  # noqa: MOR002 - branch accepts only sequences
+        elif kind in (set, frozenset): item = [kind.__name__, [walk(v) for v in sorted(value, key=sort_key)]]  # noqa: MOR002 - only sets reach this branch
         elif kind is bytearray: item = ['bytearray', bytes(value).hex()]
         elif kind is array_type: item = ['array', walk(value.shape), value.dtype, value.order, walk(value.data)]
         elif kind is BufferView:
@@ -196,11 +199,11 @@ class Reader:
         if kind in ('list', 'tuple', 'set', 'frozenset'):
             if kind in ('set', 'frozenset') and len(set(values)) != len(values): raise ValueError('Duplicate logical set member')
             value = {'list': list, 'tuple': tuple, 'set': set, 'frozenset': frozenset}[kind](values)
-        elif kind in ('dict', 'mappingproxy'):
+        elif kind in ('dict', 'frozendict'):
             pairs = [(self.read(k), self.read(v)) for k, v in record[1]]
             value = dict(pairs)
             if len(value) != len(pairs): raise ValueError('Duplicate mapping key')
-            if kind == 'mappingproxy': value = MappingProxyType(value)
+            if kind == 'frozendict': value = frozendict(value)
         elif kind == 'native-dataclass':
             info, payload = record[1:]
             if type(info) is not list or len(info) != 3 or type(info[0]) is not str or type(info[1]) is not str or len(info[1]) != 64:
@@ -208,7 +211,7 @@ class Reader:
             names = [row[0] for row in info[2]]
             if len(set(names)) != len(names) or [row[0] for row in payload] != names:
                 raise ValueError('Dataclass field inventory changed')
-            value = DataclassView(tuple(info), MappingProxyType({name: self.read(ref) for name, ref in payload}))
+            value = DataclassView((info[0], info[1], info[2]), frozendict({name: self.read(ref) for name, ref in payload}))
         elif kind == 'bytearray': value = bytearray(self.blob(record[1]))
         elif kind == 'array': value = self.factory(self.read(record[1]), record[2], record[3], self.read(record[4]))
         elif kind == 'native-buffer':
@@ -229,14 +232,13 @@ class Reader:
                 raise ValueError('Unsupported primitive dtype descriptor')
             storage = self.read(buffer)
             if type(storage) is not BufferView: raise ValueError('Wrong native buffer reference type')
-            shape = cast(tuple[int, ...], shape)
-            strides = cast(tuple[int, ...], strides)
+            shape, strides = tuple(shape), tuple(strides)
             low = offset + sum(min(0, (n - 1) * s) for n, s in zip(shape, strides))
             high = offset + sum(max(0, (n - 1) * s) for n, s in zip(shape, strides)) + int(match[2])
             if 0 not in shape and (low < 0 or high > storage.size): raise ValueError('Native view escapes source buffer')
             if 0 in shape and not 0 <= offset <= storage.size: raise ValueError('Invalid empty view offset')
             if flavor == 'jax-value' and not readonly: raise ValueError('JAX value view cannot be mutable')
-            value = NativeArrayView(flavor, tuple(shape), dtype, tuple(strides), offset, storage, readonly)
+            value = NativeArrayView(flavor, shape, dtype, strides, offset, storage, readonly)
         else: raise ValueError('Unknown structural record kind')
         self.active.remove(index)
         self.cache[index] = value
@@ -280,7 +282,7 @@ class Reader:
                         value = self.handles[width][identity]
                         if value in values_seen: raise ValueError('Duplicate row in structural set')
                         values_seen.add(value)
-            elif kind in ('dict', 'mappingproxy', 'list', 'tuple', 'set', 'frozenset') or kind.startswith('items_'):
+            elif kind in ('dict', 'frozendict', 'list', 'tuple', 'set', 'frozenset') or kind.startswith('items_'):
                 if kind.startswith('items_'):
                     if kind[6:] not in ('list', 'tuple', 'set', 'frozenset') or len(record) != 3:
                         raise ValueError('Invalid packed item view')
@@ -290,7 +292,7 @@ class Reader:
                 else:
                     if len(record) != 2 or type(record[1]) is not list: raise ValueError('Invalid structural container')
                     tokens = record[1]
-                if kind in ('dict', 'mappingproxy'):
+                if kind in ('dict', 'frozendict'):
                     keys = set()
                     for pair in tokens:
                         if type(pair) is not list or len(pair) != 2: raise ValueError('Invalid mapping pair')

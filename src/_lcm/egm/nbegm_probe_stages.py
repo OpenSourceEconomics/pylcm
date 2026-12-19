@@ -1,6 +1,6 @@
 """Original NB host-probe numerical stages, preserving primitive evaluation order."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 
 import jax.numpy as jnp
 from jax.typing import DTypeLike
@@ -18,16 +18,19 @@ from lcm.typing import (
 )
 
 
-def evaluate_probe_stage[T: PytreeValue](
+def evaluate_probe_stage[T: PytreeValue, M: DatedGenerationMaterializer | None](
     *,
     function: Callable[..., T],
-    arguments: Mapping[ReferenceName, PytreeValue],
-    materializer: DatedGenerationMaterializer | None,
-) -> T:
-    """Evaluate the same original stage directly or through its existing owner."""
+    arguments: frozendict[ReferenceName, PytreeValue],
+    materializer: M,
+) -> tuple[T, M]:
+    """Evaluate the same original stage directly or through its existing owner.
+
+    The result comes with the owner that holds what the stage placed.
+    """
     if materializer is None:
-        return function(**arguments)
-    return materializer.evaluate_validation(function=function, arguments=arguments)
+        return function(**arguments), materializer
+    return materializer.with_validation(function=function, arguments=arguments)
 
 
 def probe_scalar(*, value: ValueND | float, dtype: DTypeLike) -> ScalarFloat:

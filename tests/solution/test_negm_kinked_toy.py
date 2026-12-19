@@ -124,10 +124,10 @@ def _build_matched_negm_model(*, savings_n: int = 80, outer_n: int = 40) -> Mode
             "illiquid": negm_kinked_toy.durable_transition,
         },
         actions={
-            "consumption": _grid(start=0.1, stop=_CONSUMPTION_MAX, n_points=25),
             "illiquid_investment": _grid(
                 start=-_INVESTMENT_BOUND, stop=_INVESTMENT_BOUND, n_points=25
             ),
+            "consumption": _grid(start=0.1, stop=_CONSUMPTION_MAX, n_points=25),
         },
         functions={
             "utility": negm_kinked_toy.utility,
@@ -159,7 +159,7 @@ def _build_matched_negm_model(*, savings_n: int = 80, outer_n: int = 40) -> Mode
         functions={"utility": _zero_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges=_EDGES,
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=30, step="5Y"),
@@ -222,11 +222,11 @@ def _build_matched_brute_model(*, n_consumption: int, n_investment: int) -> Mode
             "illiquid": _brute_next_illiquid,
         },
         actions={
-            "consumption": _grid(
-                start=0.1, stop=_CONSUMPTION_MAX, n_points=n_consumption
-            ),
             "illiquid_investment": _grid(
                 start=-_INVESTMENT_BOUND, stop=_INVESTMENT_BOUND, n_points=n_investment
+            ),
+            "consumption": _grid(
+                start=0.1, stop=_CONSUMPTION_MAX, n_points=n_consumption
             ),
         },
         constraints={
@@ -243,7 +243,7 @@ def _build_matched_brute_model(*, n_consumption: int, n_investment: int) -> Mode
         functions={"utility": _zero_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges=_EDGES,
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=30, step="5Y"),

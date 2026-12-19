@@ -33,18 +33,18 @@ inspect grids, signatures, and Python source) are a separate concern.
 import inspect
 import logging
 import struct
-from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field, replace
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from math import prod
-from types import MappingProxyType
-from typing import Literal, NotRequired, TypedDict, cast, no_type_check
+from typing import Literal, cast, no_type_check
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
+from beartype.roar import BeartypeException
 from dags import concatenate_functions
 from dags.tree import tree_path_from_qname
 
@@ -137,6 +137,13 @@ from _lcm.typing import (
     StateOrActionName,
     TransitionFunction,
     TransitionFunctionName,
+    frozen_host_array,
+)
+from _lcm.utils.containers import (
+    by_position,
+    in_message_order,
+    unique_in_order,
+    values_in_order,
 )
 from _lcm.utils.counts import COUNT_CAPACITY, add_counts, sum_counts
 from _lcm.utils.dispatchers import productmap
@@ -176,9 +183,9 @@ _OFF_GRID_BLOCK_ROWS = 1 << 14
 # if large budgets ever need wider blocks.
 _OFF_GRID_MAX_BLOCK_ROWS = 1 << 22
 
-_NO_EXTRA_GRIDS: Mapping[StateOrActionName, FloatND | IntND] = MappingProxyType({})
-_NO_FUNCTIONS: EconFunctionsMapping = MappingProxyType({})
-_NO_FUNCTION_PARAMS: FlatRegimeParams = MappingProxyType({})
+_NO_EXTRA_GRIDS: frozendict[StateOrActionName, FloatND | IntND] = frozendict({})
+_NO_FUNCTIONS: EconFunctionsMapping = frozendict({})
+_NO_FUNCTION_PARAMS: FlatRegimeParams = frozendict({})
 _CURRENT_IID_ROW = "__off_grid_current_row"
 _CURRENT_IID_SUPPORT = "__off_grid_current_support"
 
@@ -215,7 +222,8 @@ def _flatten_current_iid_off_grid_counts_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_current_iid_off_grid_counts(
-    _aux: None, children: Iterable[PytreeValue | PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeValue | PytreeChild],
 ) -> _CurrentIIDOffGridCounts:
     """Restore JAX transport leaves without widening checked numeric construction."""
     counts, invalid_law = children
@@ -234,38 +242,81 @@ jax.tree_util.register_pytree_with_keys(
 
 
 type _OffGridOutput = IntND | BoundedResult[IntND] | _CurrentIIDOffGridCounts
-type _OffGridGrid = Mapping[StateOrActionName, FloatND | IntND | HostArray]
-type _OffGridArguments = Mapping[ReferenceName, PytreeValue]
+type _OffGridGrid = frozendict[StateOrActionName, FloatND | IntND | HostArray]
+type _OffGridArguments = frozendict[ReferenceName, PytreeValue]
 
 
-class _OffGridCellInputs(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class _OffGridCellInputs:
     """Named model-owned inputs of the off-grid cell builder."""
 
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction]
+    constraint_order: tuple[str, ...]
+    bundle: frozendict[TransitionFunctionName, TransitionFunction]
     transition_plans: TargetTransitionPlans
     target: RegimeName
     law: RegimeTransitionFunction
     states: tuple[StateName, ...]
-    bound_specs: NotRequired[tuple[PostDecisionBoundSpec, ...]]
-    bound_periods: NotRequired[tuple[int, ...]]
-    current_iid_plan: NotRequired[CurrentIIDPlan]
-    current_iid_bindings: NotRequired[Mapping[ShockGroupName, ShockBinding] | None]
+    bound_specs: tuple[PostDecisionBoundSpec, ...] = ()
+    bound_periods: tuple[int, ...] = ()
+    current_iid_plan: CurrentIIDPlan | None = None
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] | None = None
+
+    def build_cell(self) -> Callable[..., _OffGridOutput]:
+        """Build the off-grid cell outside any producer cache."""
+        return _build_off_grid_cell(
+            functions=self.functions,
+            constraints=self.constraints,
+            constraint_order=self.constraint_order,
+            bundle=self.bundle,
+            transition_plans=self.transition_plans,
+            target=self.target,
+            law=self.law,
+            states=self.states,
+            bound_specs=self.bound_specs,
+            bound_periods=self.bound_periods,
+            current_iid_plan=self.current_iid_plan,
+            current_iid_bindings=self.current_iid_bindings,
+        )
+
+    def keywords(self) -> frozendict[str, _BuilderInput]:
+        """The builder's keyword arguments, without the optional ones left unset.
+
+        Leaving them out keeps the producer cache's key what the builder is
+        called with.
+        """
+        unset = frozenset(
+            (() if self.bound_specs else ("bound_specs", "bound_periods"))
+            + (
+                ("current_iid_plan", "current_iid_bindings")
+                if self.current_iid_plan is None
+                else ()
+            )
+        )
+        return frozendict(
+            {
+                item.name: getattr(self, item.name)
+                for item in fields(self)
+                if item.name not in unset
+            }
+        )
 
 
 type _RegimeProbabilityOutput = tuple[
-    Mapping[RegimeName, FloatND], Mapping[StateOrActionName, FloatND | IntND]
+    frozendict[RegimeName, FloatND], frozendict[StateOrActionName, FloatND | IntND]
 ]
 # What a law evaluated on feasible rows returns, by name: a regime law's target
 # probabilities, or the codes deterministic laws of discrete states land on.
-type _FeasibleRowsLawOutput = Mapping[str, ValueND]
+type _FeasibleRowsLawOutput = frozendict[str, ValueND]
 type _FeasibleRowsOutput = tuple[
-    _FeasibleRowsLawOutput, BoolND, Mapping[StateOrActionName, FloatND | IntND]
+    _FeasibleRowsLawOutput, BoolND, frozendict[StateOrActionName, FloatND | IntND]
 ]
 type _SupportSchema = tuple[
     str, int, jax.tree_util.PyTreeDef, tuple[tuple[tuple[int, ...], str], ...]
 ]
+# Each joint support's first schema, by regime, target and kernel.
+type _SupportSchemas = frozendict[tuple[RegimeName, RegimeName, str], _SupportSchema]
 # One input a state-probability check binds: the period, the age, a grid or a
 # parameter leaf.
 type _BoundInput = int | float | ValueND | MappingLeaf | SequenceLeaf
@@ -276,6 +327,7 @@ type _BindingToken = (
 )
 # What a cached state probability is keyed by: the law's regime, state, target,
 # phase and function identity, and its exact bound inputs.
+type _SpaceKey = tuple[RegimeName, frozenset[tuple[str, int]]]
 type _StateProbabilityKey = tuple[
     RegimeName,
     StateName,
@@ -286,7 +338,7 @@ type _StateProbabilityKey = tuple[
 ]
 # What one phase feeds a state law: the identities of the functions it reads and
 # the names of the carried grids it reads.
-type _ConsumedContext = tuple[tuple[tuple[FunctionName, int], ...], tuple[str, ...]]
+type _ConsumedContext = tuple[frozenset[tuple[FunctionName, int]], frozenset[str]]
 # The law and the inputs a cached state probability was computed from.
 type _BoundInputs = tuple[Callable[..., FloatND] | _BoundInput, ...]
 # One leaf of a placed producer operand: an array, or a host array or scalar.
@@ -309,73 +361,144 @@ class _StateProbabilitySummary:
 
 @dataclass(kw_only=True)
 class _ValidationSummary:
-    """Call-owned flags and bindings, never validity retained across calls."""
+    """Call-owned flags and bindings, never validity retained across calls.
 
-    memory: SimulationMemory | None = None
+    The summary holds no simulation memory: each method that charges one takes
+    the memory as it stands and returns the next memory.
+    """
+
     producers: ProfiledSimulationOperations | None = None
     """Model-owned owner of unbudgeted off-grid counts; `None` keeps them per call."""
     process_grid_resolver: ProcessGridResolver | None = None
-    flags: list[jax.Array] = field(default_factory=list)
-    spaces: dict[tuple[RegimeName, tuple[tuple[str, int], ...]], StateActionSpace] = (
-        field(default_factory=dict, repr=False)
+    _flags: tuple[jax.Array, ...] = ()
+    _spaces: frozendict[_SpaceKey, StateActionSpace] = field(
+        default=frozendict(), repr=False
     )
-    state_probabilities: dict[_StateProbabilityKey, _StateProbabilitySummary] = field(
-        default_factory=dict, repr=False
+    _probabilities: frozendict[_StateProbabilityKey, _StateProbabilitySummary] = field(
+        default=frozendict(), repr=False
     )
 
     def state_action_space(
-        self, *, regime: Regime, params: FlatRegimeParams
-    ) -> StateActionSpace:
-        """Reuse one concrete space only within this call and exact binding."""
+        self,
+        *,
+        regime: Regime,
+        params: FlatRegimeParams,
+        memory: SimulationMemory | None,
+    ) -> tuple[StateActionSpace, SimulationMemory | None]:
+        """Reuse one concrete space only within this call and exact binding.
+
+        Returns:
+            The space, with the memory holding a space built by this call.
+
+        """
         key = (
             regime.name,
-            tuple(sorted((name, id(value)) for name, value in params.items())),
+            frozenset((name, id(value)) for name, value in params.items()),
         )
-        if key not in self.spaces:
+        if key not in self._spaces:
             space = regime.solution.state_action_space(
                 regime_params=params, process_grid_resolver=self.process_grid_resolver
             )
-            self.spaces[key] = space
-            if self.memory is not None:
-                self.memory.hold(tree=(space.states, space.actions))
-        return self.spaces[key]
+            self._spaces = self._spaces | {key: space}  # noqa: IMM013 - validator's summary of the checks it reports once
+            if memory is not None:
+                memory = memory.with_held(tree=(space.states, space.actions))
+        return self._spaces[key], memory
 
     def append(
         self,
         *,
         function: Callable[..., jax.Array],
-        arguments: Mapping[str, ArrayTree],
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
-    ) -> None:
-        """Admit and retain only one check's reduced output."""
-        self.flags.append(
-            run_simulation_operation(
-                memory=self.memory,
-                function=function,
-                arguments=arguments,
-                static_arguments=static_arguments,
-            )
-        )
+        arguments: frozendict[str, ArrayTree],
+        memory: SimulationMemory | None,
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
+    ) -> SimulationMemory | None:
+        """Admit and retain only one check's reduced output.
 
-    def valid(self) -> bool:
-        """Read the packed reduced flags once on the valid numerical path."""
-        if not self.flags:
-            return True
-        packed = run_simulation_operation(
-            memory=self.memory,
-            function=_pack_validation_flags,
-            arguments={"flags": tuple(self.flags)},
+        Returns:
+            The memory holding the reduced output.
+
+        """
+        flag, memory = run_simulation_operation(
+            memory=memory,
+            function=function,
+            arguments=arguments,
+            static_arguments=static_arguments,
         )
-        return not np.asarray(packed).any()
+        self._flags = (*self._flags, flag)  # noqa: IMM013 - validator's summary of the checks it reports once
+        return memory
+
+    def reuse_state_probability(
+        self, key: _StateProbabilityKey
+    ) -> _StateProbabilitySummary | None:
+        """Append the flag of a retained reduction for `key` and return it."""
+        cached = self._probabilities.get(key)
+        if cached is not None:
+            self._flags = (*self._flags, cached.flag)  # noqa: IMM013 - validator's summary of the checks it reports once
+        return cached
+
+    def remember_state_probability(
+        self,
+        *,
+        key: _StateProbabilityKey,
+        shape: tuple[int, ...],
+        bound_inputs: _BoundInputs,
+    ) -> None:
+        """Retain the latest flag as the reduction of `key`, not its probabilities."""
+        self._probabilities = self._probabilities | {  # noqa: IMM013 - validator's summary of the checks it reports once
+            key: _StateProbabilitySummary(
+                shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
+            )
+        }
+
+    def valid(
+        self, *, memory: SimulationMemory | None
+    ) -> tuple[bool, SimulationMemory | None]:
+        """Read the packed reduced flags once on the valid numerical path.
+
+        Returns:
+            Whether every flag is clear, with the memory holding the packed flags.
+
+        """
+        if not self._flags:
+            return True, memory
+        packed, memory = run_simulation_operation(
+            memory=memory,
+            function=_pack_validation_flags,
+            arguments=frozendict({"flags": self._flags}),
+        )
+        return not np.asarray(packed).any(), memory
 
     def close(self) -> None:
-        """Release all concrete temporary roots after validation completes."""
-        jax.block_until_ready(self.flags)
-        self.flags.clear()
-        self.spaces.clear()
-        self.state_probabilities.clear()
-        if self.memory is not None:
-            self.memory.close_unit()
+        """Release all concrete temporary roots after validation completes.
+
+        The memory that charged them closes its unit separately, on the
+        normal path, with `SimulationMemory.with_unit_closed`.
+        """
+        jax.block_until_ready(self._flags)
+        self._flags = ()  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._spaces = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._probabilities = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
+
+
+def _base_state_action_space(
+    *,
+    regime: Regime,
+    params: FlatRegimeParams,
+    summary: _ValidationSummary | None,
+    process_grid_resolver: ProcessGridResolver | None,
+    memory: SimulationMemory | None,
+) -> tuple[StateActionSpace, SimulationMemory | None]:
+    """Build the regime's space, reusing the summary's within one call.
+
+    Returns:
+        The space, with the memory holding a space the summary built.
+
+    """
+    if summary is None:
+        return regime.solution.state_action_space(
+            regime_params=params, process_grid_resolver=process_grid_resolver
+        ), memory
+    return summary.state_action_space(regime=regime, params=params, memory=memory)
 
 
 @jax.jit
@@ -468,7 +591,7 @@ def _support_finiteness_flags(*, leaves: tuple[jax.Array, ...]) -> jax.Array:
 
 def validate_transitions(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -476,7 +599,7 @@ def validate_transitions(
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
     producers: ProfiledSimulationOperations | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate regime and state transition probabilities before solve / simulate.
 
     Runs the regime-transition check then the state-transition check, both
@@ -494,9 +617,12 @@ def validate_transitions(
         producers: Model-owned owner that keeps an unbudgeted call's off-grid
             counts compiled across calls, or `None` to keep them for this call.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call.
+
     """
     if not validation_enabled(logger):
-        _validate_off_grid_under(
+        return _validate_off_grid_under(
             memory=memory,
             producers=producers,
             regimes=regimes,
@@ -505,9 +631,8 @@ def validate_transitions(
             logger=logger,
             process_grid_resolver=process_grid_resolver,
         )
-        return
     if summary is not None:
-        _validate_transition_sequence(
+        return _validate_transition_sequence(
             regimes=regimes,
             flat_params=flat_params,
             ages=ages,
@@ -517,41 +642,61 @@ def validate_transitions(
             simulation_memory=memory,
             simulation_producers=producers,
         )
-        return
     pending = _ValidationSummary(
-        memory=memory, producers=producers, process_grid_resolver=process_grid_resolver
+        producers=producers, process_grid_resolver=process_grid_resolver
     )
+    speculative_error: Exception | None = None
     try:
         try:
-            _validate_transition_sequence(
+            memory = _validate_transition_sequence(
                 regimes=regimes,
                 flat_params=flat_params,
                 ages=ages,
                 logger=logger,
                 summary=pending,
                 process_grid_resolver=process_grid_resolver,
+                simulation_memory=memory,
             )
-            accepted = pending.valid()
+            accepted, memory = pending.valid(memory=memory)
         except ExecutionPlanningError, MemoryError, jax.errors.JaxRuntimeError:
             raise
         # Speculation publishes nothing; the serial retry preserves the first
-        # user-law diagnostic while resource failures above propagate directly.
-        except Exception:  # noqa: BLE001
+        # user-law diagnostic while resource failures and hint violations
+        # propagate directly. A failure the retry does not reproduce is raised
+        # as it was.
+        except BeartypeException:
+            raise
+        # The summary declined a check it cannot run reduced: the serial
+        # route runs it, and nothing failed.
+        except _SerialValidationRequired:
+            accepted = False
+        except Exception as error:  # noqa: BLE001 - raised after the serial pass
+            speculative_error = error
             accepted = False
     finally:
         pending.close()
+    if memory is not None:
+        memory = memory.with_unit_closed()
     if not accepted:
-        _validate_transition_sequence(
-            regimes=regimes,
-            flat_params=flat_params,
-            ages=ages,
-            logger=logger,
-            summary=None,
-            process_grid_resolver=process_grid_resolver,
-            simulation_memory=memory,
-            simulation_producers=producers,
-        )
-    _validate_off_grid_under(
+        # The speculative error's traceback holds this frame, so the name is
+        # cleared on every exit: a reference cycle would keep the pass's
+        # arrays alive until the cyclic collector runs.
+        try:
+            memory = _validate_transition_sequence(
+                regimes=regimes,
+                flat_params=flat_params,
+                ages=ages,
+                logger=logger,
+                summary=None,
+                process_grid_resolver=process_grid_resolver,
+                simulation_memory=memory,
+                simulation_producers=producers,
+            )
+            if speculative_error is not None:
+                raise speculative_error
+        finally:
+            speculative_error = None
+    return _validate_off_grid_under(
         memory=memory,
         producers=producers,
         regimes=regimes,
@@ -566,41 +711,48 @@ def _validate_off_grid_under(
     *,
     memory: SimulationMemory | None,
     producers: ProfiledSimulationOperations | None,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
     process_grid_resolver: ProcessGridResolver | None,
-) -> None:
-    """Run every off-grid count through one call-owned summary of `memory`."""
+) -> SimulationMemory | None:
+    """Run every off-grid count through one call-owned summary of `memory`.
+
+    Returns:
+        The next memory, its unit closed.
+
+    """
     summary = _ValidationSummary(
-        memory=memory,
         producers=producers,
         process_grid_resolver=process_grid_resolver,
     )
     try:
-        validate_off_grid_transitions(
+        memory = validate_off_grid_transitions(
             regimes=regimes,
             flat_params=flat_params,
             ages=ages,
             logger=logger,
             summary=summary,
             process_grid_resolver=process_grid_resolver,
+            memory=memory,
         )
     finally:
         summary.close()
+    return None if memory is None else memory.with_unit_closed()
 
 
 def validate_off_grid_transitions(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
     mandatory_only: bool = False,
     summary: _ValidationSummary | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> None:
+    memory: SimulationMemory | None = None,
+) -> SimulationMemory | None:
     """Enforce `off_grid="raise"` grids, and count every grid at `"debug"`.
 
     A `"raise"` grid is always counted and refuses an exterior landing. The
@@ -611,6 +763,9 @@ def validate_off_grid_transitions(
     A regime whose solve kernels count its landings is left out: its gated
     edges decide which landings are reached only once values are known. Its
     realized landings are counted as simulation advances.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
     """
     checked = (
         validation_enabled(logger)
@@ -618,7 +773,10 @@ def validate_off_grid_transitions(
         and logger.isEnabledFor(logging.DEBUG)
     )
     for step in range(step_count(ages) - 1):
-        for name, regime in regimes.items():
+        for name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
+            regime = regimes[name]
             if regime.solution.counts_raise_landings:
                 continue
             for law, reachability, realized in _regime_laws_at_period(
@@ -651,29 +809,36 @@ def validate_off_grid_transitions(
                         continue
                     base = regimes[target].solution.state_action_space(
                         regime_params=regime_kernel_params(
-                            flat_params, regime_name=target
+                            flat_params=flat_params, regime_name=target
                         ),
                         process_grid_resolver=process_grid_resolver,
                     )
                     axes = _state_action_space_for_period(
                         regime=regimes[target], base=base, period=step + 1
                     ).states
-                    points = {
-                        state: axes[state] if state in axes else grid.to_jax()
-                        for state, grid in grids.items()
-                    }
-                    counts = _off_grid_target_counts(
+                    points = frozendict(
+                        {
+                            state: axes[state] if state in axes else grid.to_jax()
+                            for state, grid in grids.items()
+                        }
+                    )
+                    states = tuple(
+                        name for name in target_phase.state_names if name in points
+                    )
+                    counts, memory = _off_grid_target_counts(
                         regime=regime,
                         phase=phase,
                         target=target,
                         law=law,
                         points=points,
+                        states=states,
                         target_axes=axes,
                         period=step,
                         flat_params=flat_params,
                         ages=ages,
                         summary=summary,
                         process_grid_resolver=process_grid_resolver,
+                        memory=memory,
                     )
                     counts = _validate_off_grid_bound_status(
                         counts=counts,
@@ -682,7 +847,8 @@ def validate_off_grid_transitions(
                         period=step,
                         ages=ages,
                     )
-                    for index, (state, grid) in enumerate(grids.items()):
+                    for index, state in enumerate(states):
+                        grid = grids[state]
                         if grid.off_grid == "raise" and int(counts[index, 1]):
                             raise OffGridStateError(
                                 off_grid_message(
@@ -706,6 +872,7 @@ def validate_off_grid_transitions(
                             logger=logger,
                             stage=stage_of_step(ages=ages, step=step),
                         )
+    return memory
 
 
 def _validate_off_grid_bound_status(
@@ -737,57 +904,61 @@ def _validate_off_grid_bound_status(
     return cast("IntND", counts)
 
 
-def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from the unchanged unbudgeted route
+def _off_grid_target_counts(
     *,
     regime: Regime,
     phase: SolutionPhase | SimulationPhase,
     target: RegimeName,
     law: RegimeTransitionFunction,
-    points: Mapping[StateName, Float1D],
-    target_axes: Mapping[StateName, FloatND | IntND],
+    states: tuple[StateName, ...],
+    points: frozendict[StateName, Float1D],
+    target_axes: frozendict[StateName, FloatND | IntND],
     period: int,
     flat_params: FlatParams,
     ages: TimeAxis,
     summary: _ValidationSummary | None,
     process_grid_resolver: ProcessGridResolver | None,
-) -> _OffGridOutput:
-    """Reuse canonical DAG/node resolution and admitted Cartesian-law execution."""
-    params = regime_kernel_params(flat_params, regime_name=regime.name)
-    base = (
-        regime.solution.state_action_space(
-            regime_params=params, process_grid_resolver=process_grid_resolver
-        )
-        if summary is None
-        else summary.state_action_space(regime=regime, params=params)
+    memory: SimulationMemory | None,
+) -> tuple[_OffGridOutput, SimulationMemory | None]:
+    """Reuse canonical DAG/node resolution and admitted Cartesian-law execution.
+
+    Returns:
+        The counts, with the memory holding the summary's space.
+
+    """
+    params = regime_kernel_params(flat_params=flat_params, regime_name=regime.name)
+    base, memory = _base_state_action_space(
+        regime=regime,
+        params=params,
+        summary=summary,
+        process_grid_resolver=process_grid_resolver,
+        memory=memory,
     )
     space = _state_action_space_for_period(regime=regime, base=base, period=period)
     functions, constraints = phase.feasibility_pools_by_period[period]
     plan = phase.transition_plans[target]
     bundle = phase.transitions[target]
-    memory = None if summary is None else summary.memory
-    builder_inputs: _OffGridCellInputs = {
-        "functions": functions,
-        "constraints": constraints,
-        "bundle": bundle,
-        "transition_plans": phase.transition_plans,
-        "target": target,
-        "law": law,
-        "states": tuple(points),
-    }
     current_plan = regime.solution.current_iid_plans.get(period)
-    if current_plan is not None:
-        builder_inputs["current_iid_plan"] = current_plan
-        builder_inputs["current_iid_bindings"] = _off_grid_current_bindings(
-            regime=regime, phase=phase
-        )
-    if any(bound.kind == "dag" for bound in phase.post_decision_bounds):
-        builder_inputs.update(
-            bound_specs=tuple(
-                bound for bound in phase.post_decision_bounds if bound.kind == "dag"
-            ),
-            bound_periods=(period,),
-        )
-    owned_inputs = cast("Mapping[str, _BuilderInput]", builder_inputs)
+    dag_bounds = tuple(
+        bound for bound in phase.post_decision_bounds if bound.kind == "dag"
+    )
+    cell_inputs = _OffGridCellInputs(
+        functions=functions,
+        constraints=constraints,
+        constraint_order=phase.constraint_order,
+        bundle=bundle,
+        transition_plans=phase.transition_plans,
+        target=target,
+        law=law,
+        states=states,
+        bound_specs=dag_bounds,
+        bound_periods=(period,) if dag_bounds else (),
+        current_iid_plan=current_plan,
+        current_iid_bindings=None
+        if current_plan is None
+        else _off_grid_current_bindings(regime=regime, phase=phase),
+    )
+    owned_inputs = cell_inputs.keywords()
     available: dict[StateOrActionName, FloatND | IntND | HostArray] = {
         **space.states,
         **space.actions,
@@ -795,10 +966,14 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     if phase is regime.simulation:
         available |= dict(_phase_extra_grids(regime=regime, phase="simulate"))
     if current_plan is not None:
-        available[_CURRENT_IID_ROW] = np.arange(
-            current_plan.indices.shape[0], dtype=np.int32
+        available[_CURRENT_IID_ROW] = frozen_host_array(
+            np.arange(current_plan.indices.shape[0], dtype=np.int32)
         )
-    grid_names = tuple(available)
+    grid_names = (
+        *phase.state_names,
+        *space.action_names,
+        *((_CURRENT_IID_ROW,) if current_plan is not None else ()),
+    )
     scalar_inputs: dict[ReferenceName, PytreeValue] = {
         **regime.resolved_fixed_params,
         **params,
@@ -814,15 +989,17 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     if current_plan is not None:
         scalar_inputs.update(
             {
-                CURRENT_IID_ARGUMENT: {
-                    name: flat_params.get(name, {})
-                    for name, _, _ in current_plan.bindings
-                },
+                CURRENT_IID_ARGUMENT: frozendict(
+                    {
+                        name: flat_params.get(name, frozendict({}))
+                        for name, _, _ in current_plan.bindings
+                    }
+                ),
                 CURRENT_IID_NODES_ARGUMENT: current_plan.node_operands,
                 CURRENT_IID_ROWS_ARGUMENT: current_plan.indices,
             }
         )
-    scalar_kwargs = MappingProxyType(scalar_inputs)
+    scalar_kwargs = frozendict(scalar_inputs)
     if memory is None:
         owner = None if summary is None else summary.producers
         n_rows = prod(jnp.shape(axis)[0] for axis in available.values())
@@ -834,18 +1011,20 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
                 grid_names=grid_names,
                 **owned_inputs,
             )
-            return count(grid_args=available, scalar_kwargs=scalar_kwargs)
+            return count(
+                grid_args=frozendict(available), scalar_kwargs=scalar_kwargs
+            ), memory
         return _off_grid_counts_law(
-            grid_args=available,
+            grid_args=frozendict(available),
             scalar_kwargs=scalar_kwargs,
             grid_names=grid_names,
             func=(
-                _build_off_grid_cell(**builder_inputs)
+                cell_inputs.build_cell()
                 if owner is None
                 else owner.built(builder=_build_off_grid_cell, **owned_inputs)
             ),
             largest_count=1,
-        )
+        ), memory
     point_call = memory.producers.built(
         builder=_build_off_grid_cell,
         **owned_inputs,
@@ -855,7 +1034,7 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     if consumed is not None and all(
         jnp.shape(axis)[0] > 0 for axis in available.values()
     ):
-        grid_names = tuple(name for name in available if name in consumed)
+        grid_names = tuple(name for name in grid_names if name in consumed)
         multiplicity = min(
             prod(
                 jnp.shape(axis)[0]
@@ -864,23 +1043,22 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
             ),
             COUNT_CAPACITY,
         )
-    arguments = {"grid_args": available, "scalar_kwargs": scalar_kwargs}
+    arguments = frozendict(
+        {"grid_args": frozendict(available), "scalar_kwargs": scalar_kwargs}
+    )
 
     def admitted_count(block_rows: int) -> _OffGridOutput:
-        return cast(
-            "_OffGridOutput",
-            _evaluate_admitted_transition_producer(
-                function=partial(
-                    _off_grid_counts_law,
-                    grid_names=grid_names,
-                    func=point_call,
-                    block_rows=block_rows,
-                    largest_count=1,
-                    multiplicity=multiplicity,
-                ),
-                arguments=arguments,
-                memory=memory,
+        return _evaluate_admitted_transition_producer(
+            function=partial(
+                _off_grid_counts_law,
+                grid_names=grid_names,
+                func=point_call,
+                block_rows=block_rows,
+                largest_count=1,
+                multiplicity=multiplicity,
             ),
+            arguments=arguments,
+            memory=memory,
         )
 
     *wider, narrowest = _off_grid_block_candidates(
@@ -888,13 +1066,13 @@ def _off_grid_target_counts(  # noqa: C901 - keep admitted pruning separate from
     )
     for block_rows in wider:
         with suppress(ExecutionPlanningError):
-            return admitted_count(block_rows)
-    return admitted_count(narrowest)
+            return admitted_count(block_rows), memory
+    return admitted_count(narrowest), memory
 
 
 def _off_grid_current_bindings(
     *, regime: Regime, phase: SolutionPhase | SimulationPhase
-) -> Mapping[ShockGroupName, ShockBinding] | None:
+) -> frozendict[ShockGroupName, ShockBinding] | None:
     """Use actual simulation laws on the model's exact-age solve support."""
     if phase is not regime.simulation:
         return None
@@ -924,7 +1102,8 @@ def _build_unbudgeted_off_grid_count(
     grid_names: tuple[StateOrActionName, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    constraint_order: tuple[str, ...],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
     law: RegimeTransitionFunction,
@@ -932,7 +1111,7 @@ def _build_unbudgeted_off_grid_count(
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     bound_periods: tuple[int, ...] = (),
     current_iid_plan: CurrentIIDPlan | None = None,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] | None = None,
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] | None = None,
 ) -> Callable[..., _OffGridOutput]:
     """Compile one cell's whole count, reused for as long as its owner keeps it."""
     return jax.jit(
@@ -942,6 +1121,7 @@ def _build_unbudgeted_off_grid_count(
             func=_build_off_grid_cell(
                 functions=functions,
                 constraints=constraints,
+                constraint_order=constraint_order,
                 bundle=bundle,
                 transition_plans=transition_plans,
                 target=target,
@@ -961,7 +1141,8 @@ def _build_off_grid_cell(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
-    bundle: MappingProxyType[TransitionFunctionName, TransitionFunction],
+    constraint_order: tuple[str, ...],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     transition_plans: TargetTransitionPlans,
     target: RegimeName,
     law: RegimeTransitionFunction,
@@ -969,29 +1150,26 @@ def _build_off_grid_cell(
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     bound_periods: tuple[int, ...] = (),
     current_iid_plan: CurrentIIDPlan | None = None,
-    current_iid_bindings: Mapping[ShockGroupName, ShockBinding] | None = None,
+    current_iid_bindings: frozendict[ShockGroupName, ShockBinding] | None = None,
 ) -> Callable[..., _OffGridOutput]:
     """Compose a model-owned cell while leaving all numerical nodes as operands."""
     feasibility = _get_feasibility(
         functions=functions,
         constraints=constraints,
+        constraint_order=constraint_order,
         bound_specs=bound_specs,
         bound_periods=bound_periods,
     )
     plan = transition_plans[target]
-    lotteries = tuple(plan.lotteries)
-    support_names = MappingProxyType(
-        {
-            name: lottery.support_provider_name
-            for name, lottery in plan.lotteries.items()
-            if lottery.support_provider_name is not None
-        }
+    lotteries = plan.lottery_order
+    support_names = tuple(
+        provider
+        for name in lotteries
+        if (provider := plan.lotteries[name].support_provider_name) is not None
     )
     raw_reader = _OffGridNode(
         states=states,
-        lotteries=tuple(
-            (name, lottery.weight_name) for name, lottery in plan.lotteries.items()
-        ),
+        lotteries=tuple((name, plan.lotteries[name].weight_name) for name in lotteries),
     )
     resolution = _get_interpolator_resolving_draws(
         next_V_interpolator=raw_reader,
@@ -999,10 +1177,11 @@ def _build_off_grid_cell(
         functions=functions,
         stochastic_names=lotteries,
         draw_dependent_names=tuple(f"next_{name}" for name in states),
-        node_values=MappingProxyType({}),
-        support_provider_names=MappingProxyType(
+        node_values=frozendict({}),
+        support_provider_names=frozendict(
             {
-                name: support_names.get(name, f"__off_grid_nodes_{name}")
+                name: plan.lotteries[name].support_provider_name
+                or f"__off_grid_nodes_{name}"
                 for name in lotteries
             }
         ),
@@ -1011,7 +1190,7 @@ def _build_off_grid_cell(
         productmap(
             func=resolution.interpolator,
             variables=lotteries,
-            batch_sizes=dict.fromkeys(lotteries, 0),
+            batch_sizes=frozendict.fromkeys(lotteries, 0),
         )
         if lotteries
         else resolution.interpolator
@@ -1019,7 +1198,7 @@ def _build_off_grid_cell(
     next_inputs = get_next_state_function_for_solution(
         transitions=bundle,
         functions=functions,
-        targets=[*lotteries, *support_names.values()],
+        targets=(*lotteries, *support_names),
     )
     weights = get_next_stochastic_weights_function(
         regime_name=target,
@@ -1301,10 +1480,10 @@ class _OffGridCell:
     caller sums them together with the cells in one reduction.
     """
 
-    next_inputs: Callable[..., Mapping[str, FloatND | IntND]]
-    weights: Callable[..., Mapping[str, FloatND | IntND]]
+    next_inputs: Callable[..., frozendict[str, FloatND | IntND]]
+    weights: Callable[..., frozendict[str, FloatND | IntND]]
     feasibility: Callable[..., BoolND | BoundedResult[BoolND]]
-    regime_law: Callable[..., Mapping[RegimeName, FloatND]]
+    regime_law: Callable[..., frozendict[RegimeName, FloatND]]
     reader: Callable[..., IntND]
     target: RegimeName
 
@@ -1353,7 +1532,7 @@ class _CurrentIIDOffGridCell:
     ) -> _CurrentIIDOffGridCounts:
         row = kwargs.pop(_CURRENT_IID_ROW)
         physical, factors, valid = self.plan.realise_nodes(
-            arguments=kwargs,
+            arguments=frozendict(kwargs),
             group_params=_lcm_current_iid,
             node_operands=_lcm_current_iid_nodes,
             indices=jnp.take(_lcm_current_iid_rows, jnp.asarray(row)[None], axis=0),
@@ -1372,7 +1551,7 @@ class _CurrentIIDOffGridCell:
 
 def _validate_transition_sequence(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -1380,14 +1559,15 @@ def _validate_transition_sequence(
     process_grid_resolver: ProcessGridResolver | None = None,
     simulation_memory: SimulationMemory | None = None,
     simulation_producers: ProfiledSimulationOperations | None = None,
-) -> None:
-    """Preserve family and item ordering for collection and serial diagnostics."""
-    memory = (
-        summary.memory
-        if summary is not None and summary.memory is not None
-        else simulation_memory
-    )
-    validate_regime_transition_probs_all_periods(
+) -> SimulationMemory | None:
+    """Preserve family and item ordering for collection and serial diagnostics.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
+
+    """
+    memory = simulation_memory
+    memory = validate_regime_transition_probs_all_periods(
         regimes=regimes,
         flat_params=flat_params,
         ages=ages,
@@ -1396,7 +1576,7 @@ def _validate_transition_sequence(
         process_grid_resolver=process_grid_resolver,
         memory=memory,
     )
-    validate_state_transitions_all_periods(
+    memory = validate_state_transitions_all_periods(
         regimes=regimes,
         flat_params=flat_params,
         ages=ages,
@@ -1405,7 +1585,7 @@ def _validate_transition_sequence(
         process_grid_resolver=process_grid_resolver,
         memory=memory,
     )
-    validate_joint_transitions_all_periods(
+    memory = validate_joint_transitions_all_periods(
         regimes=regimes,
         flat_params=flat_params,
         ages=ages,
@@ -1414,7 +1594,7 @@ def _validate_transition_sequence(
         process_grid_resolver=process_grid_resolver,
         memory=memory,
     )
-    validate_discrete_state_laws_all_periods(
+    return validate_discrete_state_laws_all_periods(
         regimes=regimes,
         flat_params=flat_params,
         ages=ages,
@@ -1462,12 +1642,12 @@ def _params_callable_for_state_transition(
             and parts[1] == law_name
         }
         if granular:
-            return MappingProxyType(granular)
+            return frozendict(granular)
 
         # A law with no temporally retained carrying target keeps its original
         # template-qualified binding. It may still be checked as a user declaration.
         prefix = f"{law_name}__"
-        return MappingProxyType(
+        return frozendict(
             {
                 name.removeprefix(prefix): value
                 for name, value in merged.items()
@@ -1476,7 +1656,7 @@ def _params_callable_for_state_transition(
         )
 
     prefix = f"{transition.target_regime_name}__next_{transition.state_name}__"
-    return MappingProxyType(
+    return frozendict(
         {
             name.removeprefix(prefix): value
             for name, value in merged.items()
@@ -1487,12 +1667,12 @@ def _params_callable_for_state_transition(
 
 def validate_regime_selection(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate every regime-selection law, at every log level.
 
     Every covered source period's selection must put finite mass in [0, 1] that
@@ -1501,11 +1681,14 @@ def validate_regime_selection(
     `process_grid_resolver` and each law producer is admitted against `memory`
     before it runs, so validation allocates nothing unadmitted.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call.
+
     Raises:
         InvalidRegimeTransitionProbabilitiesError: On the first invalid row.
 
     """
-    validate_regime_transition_probs_all_periods(
+    return validate_regime_transition_probs_all_periods(
         regimes=regimes,
         flat_params=flat_params,
         ages=ages,
@@ -1517,14 +1700,14 @@ def validate_regime_selection(
 
 def validate_regime_transition_probs_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger | None,
     summary: _ValidationSummary | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate regime transition probabilities for all periods before solve.
 
     For each period (except the last), for each active non-terminal regime, evaluate
@@ -1539,6 +1722,10 @@ def validate_regime_transition_probs_all_periods(
             checks return immediately; enabled checks raise. `None` validates
             regardless of the log level and raises on the first failure.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call. A warned failure drops
+        what its check charged.
+
     Raises:
         InvalidRegimeTransitionProbabilitiesError: If a regime transition produces
             invalid probabilities and `logger` is `None` or implies raise mode.
@@ -1551,10 +1738,13 @@ def validate_regime_transition_probs_all_periods(
     # plausible number. These checks name the regime, the period and the
     # offending target instead, which a NaN cannot.
     if logger is not None and not validation_enabled(logger):
-        return
+        return memory
 
     for step in range(step_count(ages) - 1):
-        for regime_name, regime in regimes.items():
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
+            regime = regimes[regime_name]
             if regime.terminal:
                 continue
             laws = _regime_laws_at_period(
@@ -1562,10 +1752,10 @@ def validate_regime_transition_probs_all_periods(
             )
             for law, reachability, realized in laws:
                 try:
-                    _validate_regime_transition_single(
+                    memory = _validate_regime_transition_single(
                         regimes=regimes,
                         regime_params=regime_kernel_params(
-                            flat_params, regime_name=regime_name
+                            flat_params=flat_params, regime_name=regime_name
                         ),
                         active_regimes_next_period=reachability.targets(
                             step=step, source=regime_name
@@ -1585,11 +1775,12 @@ def validate_regime_transition_probs_all_periods(
                     if logger is None:
                         raise
                     raise_or_warn(logger=logger, error=error)
+    return memory
 
 
 def _regime_laws_at_period(
     *, regime: Regime, regime_name: RegimeName, period: int
-) -> list[tuple[RegimeTransitionFunction, PhaseReachability, bool]]:
+) -> tuple[tuple[RegimeTransitionFunction, PhaseReachability, bool], ...]:
     """The regime laws to validate at one period, with the graph of each.
 
     Solved periods check the solve law against its own targets; visited periods
@@ -1607,12 +1798,12 @@ def _regime_laws_at_period(
         and regime_name in simulation_reachability.active_regimes_by_period[period]
     ):
         laws.append((realized, simulation_reachability, True))
-    return laws
+    return tuple(laws)
 
 
 def _validate_regime_transition_single(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_params: FlatRegimeParams,
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
@@ -1623,7 +1814,7 @@ def _validate_regime_transition_single(
     memory: SimulationMemory | None = None,
     law: RegimeTransitionFunction,
     realized: bool = False,
-) -> None:
+) -> SimulationMemory | None:
     """Validate `law`, one phase's regime transition of one regime, at one period.
 
     Evaluate the law with `jax.vmap` on the Cartesian product of the grid
@@ -1637,14 +1828,17 @@ def _validate_regime_transition_single(
     others. The mask comes from the constraints only, never from the
     probabilities, so a bad law at a feasible row still raises.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call.
+
     """
     regime = regimes[regime_name]
-    base_space = (
-        regime.solution.state_action_space(
-            regime_params=regime_params, process_grid_resolver=process_grid_resolver
-        )
-        if summary is None
-        else summary.state_action_space(regime=regime, params=regime_params)
+    base_space, memory = _base_state_action_space(
+        regime=regime,
+        params=regime_params,
+        summary=summary,
+        process_grid_resolver=process_grid_resolver,
+        memory=memory,
     )
     state_action_space = _state_action_space_for_period(
         regime=regime, base=base_space, period=period
@@ -1656,28 +1850,31 @@ def _validate_regime_transition_single(
     if realized:
         available_grids |= {
             name: regime.simulation.grids[name].to_jax()
-            for name in sorted(regime.simulation.carried_only_state_names)
+            for name in regime.simulation.state_names
+            if name in regime.simulation.carried_only_state_names
         }
     law_names = frozenset(inspect.signature(law).parameters)
     # Pin to int32: a Python-int `period` traced through `jax.vmap` becomes
     # int64 under x64, breaking any int32 `period` contract downstream.
     period_kwargs = {"period": jnp.int32(period), "age": ages.values[period]}  # noqa: PD011
-    current_memory = (
-        summary.memory if summary is not None and summary.memory is not None else memory
-    )
     regime_transition_probs, point = _evaluate_regime_probability_law(
-        func=cast("Callable[..., Mapping[RegimeName, FloatND]]", law),
-        grid_args=MappingProxyType(
+        func=law,
+        grid_args=frozendict(
             {k: v for k, v in available_grids.items() if k in law_names}
         ),
-        scalar_kwargs=MappingProxyType(
+        scalar_kwargs=frozendict(
             {k: v for k, v in regime_params.items() if k in law_names} | period_kwargs
         ),
-        memory=current_memory,
+        memory=memory,
     )
     try:
-        _check_and_release_regime_probability(
+        return _check_and_release_regime_probability(
             regime_transition_probs=regime_transition_probs,
+            regime_order=tuple(
+                by_position(
+                    items=regimes, position=lambda name: regimes[name].regime_id
+                )
+            ),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
             age=ages.values[period],  # noqa: PD011
@@ -1685,44 +1882,48 @@ def _validate_regime_transition_single(
             period=period,
             state_action_values=point,
             summary=summary,
-            memory=current_memory,
+            memory=memory,
         )
     except InvalidRegimeTransitionProbabilitiesError:
         phase = regime.simulation if realized else regime.solution
         if not phase.constraints:
             raise
         del regime_transition_probs, point
-        _validate_regime_law_on_feasible_rows(
-            law=cast("Callable[..., Mapping[RegimeName, FloatND]]", law),
+        return _validate_regime_law_on_feasible_rows(
+            law=law,
             phase=phase,
-            available_grids=MappingProxyType(available_grids),
+            available_grids=frozendict(available_grids),
             # The feasibility pools are not partialled over fixed params, while
             # `regime_params` holds only the free ones: bind both.
-            regime_params=MappingProxyType(
-                {**regime.resolved_fixed_params, **regime_params}
+            regime_params=frozendict({**regime.resolved_fixed_params, **regime_params}),
+            scalar_kwargs=frozendict(period_kwargs),
+            regime_order=tuple(
+                by_position(
+                    items=regimes, position=lambda name: regimes[name].regime_id
+                )
             ),
-            scalar_kwargs=MappingProxyType(period_kwargs),
             active_regimes_next_period=active_regimes_next_period,
             regime_name=regime_name,
             period=period,
             ages=ages,
-            memory=current_memory,
+            memory=memory,
         )
 
 
 def _validate_regime_law_on_feasible_rows(
     *,
-    law: Callable[..., Mapping[RegimeName, FloatND]],
+    law: Callable[..., frozendict[RegimeName, FloatND]],
     phase: SolutionPhase | SimulationPhase,
-    available_grids: Mapping[StateOrActionName, FloatND | IntND],
+    available_grids: frozendict[StateOrActionName, FloatND | IntND],
     regime_params: FlatRegimeParams,
     scalar_kwargs: EconFunctionKwargs,
+    regime_order: tuple[RegimeName, ...],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     period: int,
     ages: TimeAxis,
     memory: SimulationMemory | None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate a regime law on the rows where the regime's constraints hold.
 
     The constraints and the functions they read are the phase's own at
@@ -1730,34 +1931,34 @@ def _validate_regime_law_on_feasible_rows(
     law's age. The law and the conjunction of those constraints are evaluated on one
     Cartesian grid over the variables either reads, so a row is counted exactly
     when its state-action combination is economically feasible.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
     """
     regime_transition_probs, feasible, point = _evaluate_on_feasible_rows(
         law=law,
         phase=phase,
         period=period,
         grids=available_grids,
-        scalar_kwargs={**regime_params, **scalar_kwargs},
+        scalar_kwargs=frozendict({**regime_params, **scalar_kwargs}),
         memory=memory,
     )
-    _set_transition_outputs(
+    memory = _set_transition_outputs(
         memory=memory, outputs=(regime_transition_probs, feasible, point)
     )
-    try:
-        _validate_regime_transition_probs(
-            regime_transition_probs=cast(
-                "MappingProxyType[RegimeName, FloatND]", regime_transition_probs
-            ),
-            active_regimes_next_period=active_regimes_next_period,
-            regime_name=regime_name,
-            age=ages.values[period],  # noqa: PD011
-            next_age=ages.values[period + 1],  # noqa: PD011
-            period=period,
-            state_action_values=point,
-            memory=memory,
-            rows=feasible,
-        )
-    finally:
-        _set_transition_outputs(memory=memory, outputs=())
+    memory = _validate_regime_transition_probs(
+        regime_transition_probs=frozendict(regime_transition_probs),
+        regime_order=regime_order,
+        active_regimes_next_period=active_regimes_next_period,
+        regime_name=regime_name,
+        age=ages.values[period],  # noqa: PD011
+        next_age=ages.values[period + 1],  # noqa: PD011
+        period=period,
+        state_action_values=point,
+        memory=memory,
+        rows=feasible,
+    )
+    return _set_transition_outputs(memory=memory, outputs=())
 
 
 def _state_action_space_for_period(
@@ -1768,33 +1969,30 @@ def _state_action_space_for_period(
     period_states = None if axes is None else axes.get(period)
     if not period_states:
         return base
-    return base.replace(
-        states=MappingProxyType(dict(base.states) | dict(period_states))
-    )
+    return base.replace(states=frozendict(dict(base.states) | dict(period_states)))
 
 
 def _evaluate_feasible_rows(
     *,
     law: Callable[..., _FeasibleRowsLawOutput],
     feasibility: Callable[..., BoolND],
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_names: tuple[StateOrActionName, ...],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     memory: SimulationMemory | None,
 ) -> tuple[
     _FeasibleRowsLawOutput,
     Bool1D,
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Admit one regime law and the regime's feasibility on one shared grid."""
     function = partial(
         _feasible_rows_law,
-        grid_names=tuple(grid_args),
+        grid_names=grid_names,
         law=law,
         feasibility=feasibility,
     )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     produced = (
         function(grid_args=grid_args, scalar_kwargs=scalar_kwargs)
         if memory is None
@@ -1802,22 +2000,18 @@ def _evaluate_feasible_rows(
             function=function, arguments=arguments, memory=memory
         )
     )
-    probabilities, feasible, point = cast("_FeasibleRowsOutput", produced)
-    return (
-        MappingProxyType(probabilities),
-        jnp.atleast_1d(feasible),
-        MappingProxyType(point),
-    )
+    probabilities, feasible, point = produced
+    return probabilities, jnp.atleast_1d(feasible), point
 
 
 def _feasible_rows_law(
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     grid_names: tuple[StateOrActionName, ...],
     law: Callable[..., _FeasibleRowsLawOutput],
     feasibility: Callable[..., BoolND],
-) -> tuple[_FeasibleRowsLawOutput, BoolND, Mapping[StateOrActionName, FloatND | IntND]]:
+) -> _FeasibleRowsOutput:
     """Evaluate a regime law and feasibility at every point of one Cartesian grid."""
     point_call = _GridPointCall(
         names=grid_names,
@@ -1828,35 +2022,41 @@ def _feasible_rows_law(
         probabilities, feasible = point_call()
         # A constant law may return its code as a Python `int`.
         return (
-            {name: jnp.asarray(value) for name, value in probabilities.items()},
+            frozendict(
+                {name: jnp.asarray(value) for name, value in probabilities.items()}
+            ),
             jnp.asarray(feasible),
-            {},
+            frozendict(),
         )
     mesh = jnp.meshgrid(*(grid_args[name] for name in grid_names), indexing="ij")
     flat_arrays = tuple(array.ravel() for array in mesh)
     probabilities, feasible = jax.vmap(point_call)(*flat_arrays)
-    return probabilities, feasible, dict(zip(grid_names, flat_arrays, strict=True))
+    return (
+        probabilities,
+        feasible,
+        frozendict(zip(grid_names, flat_arrays, strict=True)),
+    )
 
 
 def _evaluate_regime_probability_law(
     *,
-    func: Callable[..., Mapping[RegimeName, FloatND]],
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    func: Callable[..., frozendict[RegimeName, FloatND]],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     memory: SimulationMemory | None,
 ) -> tuple[
-    MappingProxyType[RegimeName, FloatND],
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[RegimeName, FloatND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Admit one regime-law mapping and its diagnostic grid coordinates."""
     function = partial(
         _regime_probability_law,
-        grid_names=tuple(grid_args),
+        grid_names=tuple(
+            name for name in inspect.signature(func).parameters if name in grid_args
+        ),
         func=func,
     )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     produced = (
         function(grid_args=grid_args, scalar_kwargs=scalar_kwargs)
         if memory is None
@@ -1866,74 +2066,79 @@ def _evaluate_regime_probability_law(
             memory=memory,
         )
     )
-    probabilities, point = cast("_RegimeProbabilityOutput", produced)
-    return MappingProxyType(probabilities), MappingProxyType(point)
+    probabilities, point = produced
+    return frozendict(probabilities), frozendict(point)
 
 
 def _regime_probability_law(
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     grid_names: tuple[StateOrActionName, ...],
-    func: Callable[..., Mapping[RegimeName, FloatND]],
-) -> tuple[Mapping[RegimeName, FloatND], Mapping[StateOrActionName, FloatND | IntND]]:
+    func: Callable[..., frozendict[RegimeName, FloatND]],
+) -> _RegimeProbabilityOutput:
     """Evaluate one regime law and retain its Cartesian diagnostic coordinates."""
     if not grid_names:
-        return func(**scalar_kwargs), {}
+        return func(**scalar_kwargs), frozendict()
     mesh = jnp.meshgrid(*(grid_args[name] for name in grid_names), indexing="ij")
     flat_arrays = tuple(array.ravel() for array in mesh)
     probabilities = jax.vmap(
         _GridPointCall(names=grid_names, scalar_kwargs=scalar_kwargs, func=func)
     )(*flat_arrays)
-    return probabilities, dict(zip(grid_names, flat_arrays, strict=True))
+    return probabilities, frozendict(zip(grid_names, flat_arrays, strict=True))
 
 
 def _check_and_release_regime_probability(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
+    regime_order: tuple[RegimeName, ...],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     next_age: float | ScalarInt | ScalarFloat,
     period: int,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND],
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND],
     summary: _ValidationSummary | None,
     memory: SimulationMemory | None,
-) -> None:
-    """Own completed regime-law outputs through their admitted validation."""
-    _set_transition_outputs(
+) -> SimulationMemory | None:
+    """Own completed regime-law outputs through their admitted validation.
+
+    Returns:
+        The next memory, the outputs released.
+
+    """
+    memory = _set_transition_outputs(
         memory=memory, outputs=(regime_transition_probs, state_action_values)
     )
-    try:
-        _validate_regime_transition_probs(
-            regime_transition_probs=regime_transition_probs,
-            active_regimes_next_period=active_regimes_next_period,
-            regime_name=regime_name,
-            age=age,
-            next_age=next_age,
-            period=period,
-            state_action_values=state_action_values,
-            summary=summary,
-            memory=memory,
-        )
-    finally:
-        _set_transition_outputs(memory=memory, outputs=())
+    memory = _validate_regime_transition_probs(
+        regime_transition_probs=regime_transition_probs,
+        regime_order=regime_order,
+        active_regimes_next_period=active_regimes_next_period,
+        regime_name=regime_name,
+        age=age,
+        next_age=next_age,
+        period=period,
+        state_action_values=state_action_values,
+        summary=summary,
+        memory=memory,
+    )
+    return _set_transition_outputs(memory=memory, outputs=())
 
 
 def _validate_regime_transition_probs(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
+    regime_order: tuple[RegimeName, ...],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     next_age: float | ScalarInt | ScalarFloat | None,
     period: int | None = None,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND]
-    | None = None,
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND] | None = None,
     summary: _ValidationSummary | None = None,
     memory: SimulationMemory | None = None,
     rows: Bool1D | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate regime transition probabilities.
 
     Check that probabilities are finite, sum to 1 across all regimes, and that
@@ -1943,6 +2148,7 @@ def _validate_regime_transition_probs(
     Args:
         regime_transition_probs: Immutable mapping of regime names to probability
             arrays.
+        regime_order: All possible targets in regime ID order.
         active_regimes_next_period: Tuple of regime names active in the next period.
         regime_name: Name of the source regime (for error messages).
         age: Current age (for error messages).
@@ -1951,45 +2157,50 @@ def _validate_regime_transition_probs(
         state_action_values: Optional immutable mapping of state/action names to arrays,
             included in error messages to help diagnose which inputs cause violations.
 
+    Returns:
+        The memory holding the reduced flags, `None` for an unbudgeted call.
+
     Raises:
         InvalidRegimeTransitionProbabilitiesError: If probabilities are non-finite,
             outside [0, 1], don't sum to 1, or assign positive probability to a
             regime outside the declared targets.
 
     """
-    names = tuple(regime_transition_probs)
+    names = tuple(name for name in regime_order if name in regime_transition_probs)
     flag_arguments: dict[str, ArrayTree] = {
-        "probabilities": tuple(regime_transition_probs.values())
+        "probabilities": values_in_order(mapping=regime_transition_probs, names=names)
     }
     if rows is not None:
         flag_arguments["rows"] = rows
-    static_arguments = {
-        "inactive_indices": regime_probability_inactive_indices(
-            names=names, active_regimes_next_period=active_regimes_next_period
-        )
-    }
+    static_arguments = frozendict(
+        {
+            "inactive_indices": regime_probability_inactive_indices(
+                names=names, active_regimes_next_period=active_regimes_next_period
+            )
+        }
+    )
     if summary is not None:
-        summary.append(
+        return summary.append(
             function=regime_probability_flags,
-            arguments=flag_arguments,
+            arguments=frozendict(flag_arguments),
+            memory=memory,
             static_arguments=static_arguments,
         )
-        return
-    flags = (
-        regime_probability_flags(**flag_arguments, **static_arguments)
-        if memory is None
-        else run_simulation_operation(
+    if memory is None:
+        flags = regime_probability_flags(**flag_arguments, **static_arguments)
+    else:
+        flags, memory = run_simulation_operation(
             memory=memory,
             function=regime_probability_flags,
-            arguments=flag_arguments,
+            arguments=frozendict(flag_arguments),
             static_arguments=static_arguments,
         )
-    )
     nonfinite, outside_bounds, invalid_mass, *inactive_flags = np.asarray(
         flags
     ).tolist()
     if not (nonfinite or outside_bounds or invalid_mass or any(inactive_flags)):
-        return
+        return memory
+
     # Formatting a device-held age is a host read, so it waits for a violation.
     span = (
         f"after age {format_age(age)}"
@@ -2012,7 +2223,9 @@ def _validate_regime_transition_probs(
         )
 
     if invalid_mass:
-        sum_all = jnp.sum(jnp.stack(list(regime_transition_probs.values())), axis=0)
+        sum_all = jnp.sum(
+            jnp.stack(tuple(regime_transition_probs[name] for name in names)), axis=0
+        )
         detail = _format_sum_violation(
             sum_all=sum_all,
             state_action_values=state_action_values,
@@ -2026,8 +2239,8 @@ def _validate_regime_transition_probs(
             f"Check the 'next_regime' function of the '{regime_name}' regime."
         )
         # Lets the model name graph edges whose missing cells explain the mass.
-        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
-        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]
+        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
         raise error
 
     for r, has_mass in zip(inactive, inactive_flags, strict=True):
@@ -2044,26 +2257,28 @@ def _validate_regime_transition_probs(
                 f"at that age or give it probability 0 there."
             )
             # Lets the model name the graph edge whose absence strands the mass.
-            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
-            error.mass_detail = (  # ty: ignore[missing-attribute]
+            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+            error.mass_detail = (  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
                 f"Regime transition probabilities from '{regime_name}' {span} put "
                 f"positive mass on '{r}', which is not a target at age "
                 f"{format_age(age)}."
             )
-            error.outside_target = r  # ty: ignore[missing-attribute]
+            error.outside_target = r  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
             raise error
+    return memory
 
 
 def validate_realized_regime_transition_probs(
     *,
-    regime_transition_probs: MappingProxyType[RegimeName, FloatND],
+    regime_transition_probs: frozendict[RegimeName, FloatND],
     rows: Bool1D,
+    regime_order: tuple[RegimeName, ...],
     active_regimes_next_period: tuple[RegimeName, ...],
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     period: int,
     memory: SimulationMemory | None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate an actual regime law on the agents it moves, at every log level.
 
     Runs on the full output of the law, before any projection onto the
@@ -2072,12 +2287,16 @@ def validate_realized_regime_transition_probs(
     applies: finite values, values in [0, 1], unit mass and zero mass outside
     the declared targets.
 
+    Returns:
+        The memory holding the reduced flags, `None` for an unbudgeted call.
+
     Raises:
         InvalidRegimeTransitionProbabilitiesError: On the first violated predicate.
 
     """
-    _validate_regime_transition_probs(
+    return _validate_regime_transition_probs(
         regime_transition_probs=regime_transition_probs,
+        regime_order=regime_order,
         active_regimes_next_period=active_regimes_next_period,
         regime_name=regime_name,
         age=age,
@@ -2091,8 +2310,7 @@ def validate_realized_regime_transition_probs(
 def _format_sum_violation(
     *,
     sum_all: FloatND,
-    state_action_values: MappingProxyType[StateOrActionName, FloatND | IntND]
-    | None = None,
+    state_action_values: frozendict[StateOrActionName, FloatND | IntND] | None = None,
 ) -> str:
     """Format a human-readable description of probability sum violations.
 
@@ -2107,7 +2325,7 @@ def _format_sum_violation(
     """
     sum_all = jnp.atleast_1d(sum_all)
     if state_action_values is not None:
-        state_action_values = MappingProxyType(
+        state_action_values = frozendict(
             {name: jnp.atleast_1d(arr) for name, arr in state_action_values.items()}
         )
     failing_mask = _unit_mass_violations(sum_all)
@@ -2132,14 +2350,14 @@ def _format_sum_violation(
 
 def validate_state_transitions_all_periods(  # noqa: C901
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
     summary: _ValidationSummary | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate every `StochasticTransition` state transition before solve.
 
     For each non-terminal active period of each active regime, iterate the
@@ -2162,6 +2380,10 @@ def validate_state_transitions_all_periods(  # noqa: C901
         logger: Logger carrying the explicit runtime-check policy. Disabled
             checks return immediately; enabled checks raise.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call. A warned failure drops
+        what its check charged.
+
     Raises:
         InvalidStateTransitionProbabilitiesError: If a `StochasticTransition`
             function returns the wrong outcome-axis size, values outside
@@ -2170,12 +2392,15 @@ def validate_state_transitions_all_periods(  # noqa: C901
 
     """
     if not validation_enabled(logger):
-        return
+        return memory
     if not any(r.stochastic_state_transitions for r in regimes.values()):
-        return
+        return memory
 
     for step in range(step_count(ages) - 1):
-        for regime_name, regime in regimes.items():
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
+            regime = regimes[regime_name]
             if step not in regime.active_periods:
                 continue
             if regime.terminal:
@@ -2183,18 +2408,14 @@ def validate_state_transitions_all_periods(  # noqa: C901
             if not regime.stochastic_state_transitions:
                 continue
 
-            state_action_space = (
-                regime.solution.state_action_space(
-                    regime_params=regime_kernel_params(
-                        flat_params, regime_name=regime_name
-                    ),
-                    process_grid_resolver=process_grid_resolver,
-                )
-                if summary is None
-                else summary.state_action_space(
-                    regime=regime,
-                    params=regime_kernel_params(flat_params, regime_name=regime_name),
-                )
+            state_action_space, memory = _base_state_action_space(
+                regime=regime,
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                memory=memory,
             )
             state_action_space = _state_action_space_for_period(
                 regime=regime, base=state_action_space, period=step
@@ -2202,13 +2423,17 @@ def validate_state_transitions_all_periods(  # noqa: C901
             age = ages.values[step]  # noqa: PD011
             # The regime functions a law may read are evaluated as the solve
             # does: not partialled over fixed params, so bind both.
-            function_params = MappingProxyType(
+            function_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             )
-            for transition in regime.stochastic_state_transitions.values():
+            transitions = regime.stochastic_state_transitions
+            for transition_name in in_message_order(transitions):
+                transition = transitions[transition_name]
                 # Each demanded phase supplies its own functions and grids, and
                 # the law labelled with the phase its diagnostics name.
                 for phase_law, functions, extra_grids in _demanded_phase_contexts(
@@ -2218,12 +2443,12 @@ def validate_state_transitions_all_periods(  # noqa: C901
                     state_action_space=state_action_space,
                 ):
                     try:
-                        _validate_state_transition_single(
+                        memory = _validate_state_transition_single(
                             transition=phase_law,
                             regime_params=_params_callable_for_state_transition(
                                 regime=regime,
                                 flat_params_for_regime=regime_kernel_params(
-                                    flat_params, regime_name=regime_name
+                                    flat_params=flat_params, regime_name=regime_name
                                 ),
                                 transition=transition,
                             ),
@@ -2242,11 +2467,12 @@ def validate_state_transitions_all_periods(  # noqa: C901
                         if summary is not None:
                             raise _SerialValidationRequired from error
                         raise_or_warn(logger=logger, error=error)
+    return memory
 
 
 def validate_discrete_state_laws_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
@@ -2254,7 +2480,7 @@ def validate_discrete_state_laws_all_periods(
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
     producers: ProfiledSimulationOperations | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Validate that every deterministic law of a discrete state stays on its grid.
 
     For each active non-terminal period of each regime and each phase, evaluate
@@ -2270,13 +2496,17 @@ def validate_discrete_state_laws_all_periods(
     cannot exclude a cell whose code is off the grid, since that code has no
     value; a value-free restriction belongs among the ordinary constraints.
 
+    Returns:
+        The next memory, `None` for an unbudgeted call. A warned failure drops
+        what its check charged.
+
     Raises:
         InvalidStateTransitionError: At the first feasible cell a law leaves its
             grid, naming the regime, period, law, target and cell.
 
     """
     if not validation_enabled(logger):
-        return
+        return memory
     if not any(
         isinstance(grid, DiscreteGrid)
         for regime in regimes.values()
@@ -2284,41 +2514,39 @@ def validate_discrete_state_laws_all_periods(
         for name, grid in phase.grids.items()
         if name in phase.state_names
     ):
-        return
+        return memory
     for step in range(step_count(ages) - 1):
-        for regime_name, regime in regimes.items():
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
+            regime = regimes[regime_name]
             if regime.terminal or step not in regime.active_periods:
                 continue
-            regime_params = regime_kernel_params(flat_params, regime_name=regime_name)
-            state_action_space = _state_action_space_for_period(
-                regime=regime,
-                base=(
-                    regime.solution.state_action_space(
-                        regime_params=regime_params,
-                        process_grid_resolver=process_grid_resolver,
-                    )
-                    if summary is None
-                    else summary.state_action_space(regime=regime, params=regime_params)
-                ),
-                period=step,
+            regime_params = regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
             )
-            current_memory = (
-                summary.memory
-                if summary is not None and summary.memory is not None
-                else memory
+            base, memory = _base_state_action_space(
+                regime=regime,
+                params=regime_params,
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                memory=memory,
+            )
+            state_action_space = _state_action_space_for_period(
+                regime=regime, base=base, period=step
             )
             try:
-                _validate_discrete_state_laws(
+                memory = _validate_discrete_state_laws(
                     regimes=regimes,
                     regime_name=regime_name,
                     period=step,
                     ages=ages,
                     age=ages.values[step],  # noqa: PD011
                     state_action_space=state_action_space,
-                    params=MappingProxyType(
+                    params=frozendict(
                         {**regime.resolved_fixed_params, **regime_params}
                     ),
-                    memory=current_memory,
+                    memory=memory,
                     producers=(
                         summary.producers
                         if summary is not None and summary.producers is not None
@@ -2329,11 +2557,12 @@ def validate_discrete_state_laws_all_periods(
                 if summary is not None:
                     raise _SerialValidationRequired from error
                 raise_or_warn(logger=logger, error=error)
+    return memory
 
 
 def _validate_discrete_state_laws(  # noqa: C901
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_name: RegimeName,
     period: int,
     ages: TimeAxis,
@@ -2342,7 +2571,7 @@ def _validate_discrete_state_laws(  # noqa: C901
     params: FlatRegimeParams,
     memory: SimulationMemory | None,
     producers: ProfiledSimulationOperations | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Check one regime's deterministic discrete laws at one period, each phase.
 
     The laws to each target are composed as the solve composes them, through the
@@ -2355,6 +2584,9 @@ def _validate_discrete_state_laws(  # noqa: C901
     when some code leaves its grid there are they evaluated again together with the
     feasibility, on the larger grid of everything either reads, to tell whether a
     feasible cell is affected.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
     """
     regime = regimes[regime_name]
     for side, phase in (("solve", regime.solution), ("simulate", regime.simulation)):
@@ -2381,17 +2613,23 @@ def _validate_discrete_state_laws(  # noqa: C901
                 if side == "simulate"
                 else regimes[target].solution
             )
-            transitions = phase.transitions.get(target, MappingProxyType({}))
+            transitions = phase.transitions.get(target, frozendict({}))
             plan = phase.transition_plans.get(target)
+            lottery_order = () if plan is None else plan.lottery_order
             lotteries = (
-                set()
+                ()
                 if plan is None
-                else {
-                    name
-                    for lottery_name, lottery in plan.lotteries.items()
-                    for name in (lottery_name, lottery.support_provider_name)
-                    if name is not None
-                }
+                else unique_in_order(
+                    tuple(
+                        name
+                        for lottery_name in plan.lottery_order
+                        for name in (
+                            lottery_name,
+                            plan.lotteries[lottery_name].support_provider_name,
+                        )
+                        if name is not None
+                    )
+                )
             )
             draws = (
                 {}
@@ -2419,6 +2657,15 @@ def _validate_discrete_state_laws(  # noqa: C901
                     if name in plan.lotteries and name not in draws
                 }
             )
+            excluded = (
+                lotteries
+                if plan is not None
+                else tuple(
+                    f"next_{state}"
+                    for state in target_phase.state_names
+                    if f"next_{state}" in stochastic
+                )
+            )
             target_grids = {
                 name: grid
                 for name in transitions
@@ -2432,8 +2679,13 @@ def _validate_discrete_state_laws(  # noqa: C901
             }
             if not target_grids:
                 continue
+            target_names = tuple(
+                f"next_{state}"
+                for state in target_phase.state_names
+                if f"next_{state}" in target_grids
+            )
             laws = get_next_state_function_for_solution(
-                transitions=MappingProxyType(
+                transitions=frozendict(
                     {
                         k: v
                         for k, v in transitions.items()
@@ -2441,7 +2693,7 @@ def _validate_discrete_state_laws(  # noqa: C901
                     }
                 ),
                 functions=functions,
-                targets=tuple(target_grids),
+                targets=target_names,
             )
             law_grids = {
                 **grids,
@@ -2450,7 +2702,9 @@ def _validate_discrete_state_laws(  # noqa: C901
                     for name in stochastic
                 },
             }
-            scalar_kwargs = {**params, "period": jnp.int32(period), "age": age}
+            scalar_kwargs = frozendict(
+                {**params, "period": jnp.int32(period), "age": age}
+            )
             read = frozenset(inspect.signature(laws).parameters)
             supports = {
                 name: _support_events(
@@ -2471,7 +2725,9 @@ def _validate_discrete_state_laws(  # noqa: C901
                     law=laws,
                     supports=tuple(
                         (name, jax.tree_util.tree_structure(events), len(leaves))
-                        for name, events in supports.items()
+                        for name in lottery_order
+                        if name in supports
+                        for events in (supports[name],)
                         for leaves in (jax.tree_util.tree_leaves(events),)
                     ),
                 )
@@ -2484,7 +2740,7 @@ def _validate_discrete_state_laws(  # noqa: C901
                         f"__support_{name}_{index}": leaf
                         for index, leaf in enumerate(leaves)
                     }
-            # Preserve the old all-output coordinate order for diagnostics only.
+            # Report source axes first, then any additional law coordinates.
             # Each law below evaluates only its own actual DAG dependencies.
             all_law_names = frozenset(inspect.signature(laws).parameters)
             if any(
@@ -2501,30 +2757,46 @@ def _validate_discrete_state_laws(  # noqa: C901
                 target=target,
                 owner=owner,
             )
-            feasibility_names = frozenset(inspect.signature(feasibility).parameters)
             diagnostic_names = tuple(
-                name for name in law_grids if name in all_law_names | feasibility_names
+                name
+                for name in unique_in_order(
+                    (
+                        *phase.state_names,
+                        *phase.action_names,
+                        *inspect.signature(laws).parameters,
+                        *inspect.signature(feasibility).parameters,
+                    )
+                )
+                if name in law_grids
+                and (
+                    name in all_law_names
+                    or name in inspect.signature(feasibility).parameters
+                )
             )
-            for name, target_grid in target_grids.items():
-                inputs = {
-                    "transitions": transitions,
-                    "functions": functions,
-                    "targets": (name,),
-                    "excluded": tuple(sorted(stochastic | lotteries)),
-                }
+            for name in target_names:
+                target_grid = target_grids[name]
                 single = (
                     _build_single_discrete_law(
                         transitions=transitions,
                         functions=functions,
                         targets=(name,),
-                        excluded=tuple(sorted(stochastic | lotteries)),
+                        excluded=excluded,
                     )
                     if owner is None
                     else owner.built(
                         builder=_build_single_discrete_law,
-                        **cast("Mapping[str, _BuilderInput]", inputs),
+                        **cast(
+                            "dict[str, _BuilderInput]",
+                            {
+                                "transitions": transitions,
+                                "functions": functions,
+                                "targets": (name,),
+                                "excluded": excluded,
+                            },
+                        ),
                     )
                 )
+
                 single_reads = frozenset(inspect.signature(single).parameters)
                 single_supports = {
                     draw: events
@@ -2536,38 +2808,41 @@ def _validate_discrete_state_laws(  # noqa: C901
                         law=single,
                         supports=tuple(
                             (draw, jax.tree_util.tree_structure(events), len(leaves))
-                            for draw, events in single_supports.items()
+                            for draw in lottery_order
+                            if draw in single_supports
+                            for events in (single_supports[draw],)
                             for leaves in (jax.tree_util.tree_leaves(events),)
                         ),
                     )
-                if not _consume_discrete_off_grid_flag(
+                off_grid, memory = _consume_discrete_off_grid_flag(
                     memory=memory,
                     result=_find_discrete_law_off_grid(
                         law=single,
                         feasibility=_every_cell_feasible,
                         name=name,
                         target_size=len(target_grid.codes),
-                        grids=law_grids,
+                        grids=frozendict(law_grids),
                         scalar_kwargs=scalar_kwargs,
                         memory=memory,
                         owner=owner,
                     ),
-                ):
+                )
+                if not off_grid:
                     continue
-                cell = _consume_discrete_off_grid_cell(
+                cell, memory = _consume_discrete_off_grid_cell(
                     memory=memory,
                     result=_find_discrete_law_off_grid(
                         law=single,
                         feasibility=feasibility,
                         name=name,
                         target_size=len(target_grid.codes),
-                        grids=law_grids,
+                        grids=frozendict(law_grids),
                         scalar_kwargs=scalar_kwargs,
                         memory=memory,
                         owner=owner,
                     ),
                     diagnostic_names=diagnostic_names,
-                    law_grids=law_grids,
+                    law_grids=frozendict(law_grids),
                     source_grids=phase.grids,
                 )
                 if cell is None:
@@ -2582,51 +2857,67 @@ def _validate_discrete_state_laws(  # noqa: C901
                     ),
                     value_dependent=regime.solution.counts_raise_landings,
                 )
+    return memory
 
 
 def _consume_discrete_off_grid_cell(
     *,
     memory: SimulationMemory | None,
-    result: tuple[BoolND, Mapping[str, FloatND | IntND]],
+    result: tuple[BoolND, frozendict[str, FloatND | IntND]],
     diagnostic_names: tuple[StateOrActionName, ...],
-    law_grids: Mapping[StateOrActionName, FloatND | IntND],
-    source_grids: Mapping[StateOrActionName, Grid],
-) -> Mapping[str, int | float | str] | None:
-    """Consume the wider witness without retaining device roots in the law loop."""
-    with _own_transition_outputs(memory=memory, outputs=result):
-        found, point = result
-        if not bool(np.asarray(found)):
-            return None
-        # Restore irrelevant axes at their first occurrence in the old ij product.
-        return {
+    law_grids: frozendict[StateOrActionName, FloatND | IntND],
+    source_grids: frozendict[StateOrActionName, Grid],
+) -> tuple[frozendict[str, int | float | str] | None, SimulationMemory | None]:
+    """Consume the wider witness without retaining device roots in the law loop.
+
+    Returns:
+        The labelled cell, `None` when no cell is off the grid, with the memory
+        that released the witness.
+
+    """
+    memory = _set_transition_outputs(memory=memory, outputs=result)
+    found, point = result
+    if not bool(np.asarray(found)):
+        return None, _set_transition_outputs(memory=memory, outputs=())
+    # Restore irrelevant axes at their first occurrence in the old ij product.
+    cell = frozendict(
+        {
             key.removeprefix("__node_"): _cell_label(
                 code=point[key] if key in point else law_grids[key][0],
                 grid=source_grids.get(key.removeprefix("__node_")),
             )
             for key in diagnostic_names
         }
+    )
+    return cell, _set_transition_outputs(memory=memory, outputs=())
 
 
 def _consume_discrete_off_grid_flag(
     *,
     memory: SimulationMemory | None,
-    result: tuple[BoolND, Mapping[str, FloatND | IntND]],
-) -> bool:
-    """Own and release the compact law-only witness before any wider producer."""
-    with _own_transition_outputs(memory=memory, outputs=result):
-        return bool(np.asarray(result[0]))
+    result: tuple[BoolND, frozendict[str, FloatND | IntND]],
+) -> tuple[bool, SimulationMemory | None]:
+    """Own and release the compact law-only witness before any wider producer.
+
+    Returns:
+        Whether a code is off the grid, with the memory that released the witness.
+
+    """
+    memory = _set_transition_outputs(memory=memory, outputs=result)
+    off_grid = bool(np.asarray(result[0]))
+    return off_grid, _set_transition_outputs(memory=memory, outputs=())
 
 
 def _build_single_discrete_law(
     *,
-    transitions: Mapping[TransitionFunctionName, TransitionFunction],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     targets: tuple[TransitionFunctionName, ...],
     excluded: tuple[str, ...],
 ) -> Callable[..., _FeasibleRowsLawOutput]:
     """Cache per-output composition against the original immutable phase pools."""
     return get_next_state_function_for_solution(
-        transitions=MappingProxyType(
+        transitions=frozendict(
             {key: value for key, value in transitions.items() if key not in excluded}
         ),
         functions=functions,
@@ -2652,6 +2943,7 @@ def _discrete_law_feasibility(
     inputs = {
         "functions": functions,
         "constraints": constraints,
+        "constraint_order": phase.constraint_order,
         "regime_law": regime_law,
         "target": target,
     }
@@ -2661,7 +2953,7 @@ def _discrete_law_feasibility(
         if owner is None
         else owner.built(
             builder=_get_routed_feasibility,
-            **cast("Mapping[str, _BuilderInput]", inputs),
+            **cast("dict[str, _BuilderInput]", inputs),
         ),
     )
 
@@ -2670,6 +2962,7 @@ def _get_routed_feasibility(
     *,
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
+    constraint_order: tuple[str, ...],
     regime_law: RegimeTransitionFunction | None,
     target: RegimeName,
 ) -> Callable[..., BoolND]:
@@ -2677,7 +2970,11 @@ def _get_routed_feasibility(
     # Without bound specifications the conjunction is a plain boolean.
     feasibility = cast(
         "ConstraintFunction",
-        _get_feasibility(functions=functions, constraints=constraints),
+        _get_feasibility(
+            functions=functions,
+            constraints=constraints,
+            constraint_order=constraint_order,
+        ),
     )
     if regime_law is None:
         return feasibility
@@ -2698,22 +2995,32 @@ def _find_discrete_law_off_grid(
     feasibility: Callable[..., BoolND],
     name: str,
     target_size: int,
-    grids: Mapping[StateOrActionName, FloatND | IntND],
-    scalar_kwargs: Mapping[ReferenceName, EconFunctionArg],
+    grids: frozendict[StateOrActionName, FloatND | IntND],
+    scalar_kwargs: frozendict[ReferenceName, EconFunctionArg],
     memory: SimulationMemory | None,
     owner: ProfiledSimulationOperations | None,
-) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
     """Reduce the complete actual read population to its first invalid cell."""
     reads = frozenset(inspect.signature(law).parameters) | frozenset(
         inspect.signature(feasibility).parameters
     )
     grid_args = {key: value for key, value in grids.items() if key in reads}
-    arguments = {
-        "grid_args": grid_args,
-        "scalar_kwargs": {
-            key: value for key, value in scalar_kwargs.items() if key in reads
-        },
-    }
+    grid_names = unique_in_order(
+        tuple(
+            name
+            for function in (law, feasibility)
+            for name in inspect.signature(function).parameters
+            if name in grid_args
+        )
+    )
+    arguments = frozendict(
+        {
+            "grid_args": frozendict(grid_args),
+            "scalar_kwargs": frozendict(
+                {key: value for key, value in scalar_kwargs.items() if key in reads}
+            ),
+        }
+    )
     widths = (
         (_OFF_GRID_BLOCK_ROWS,)
         if memory is None
@@ -2722,12 +3029,12 @@ def _find_discrete_law_off_grid(
         )
     )
 
-    def evaluate(width: int) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    def evaluate(width: int) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         inputs = {
             "law": law,
             "feasibility": feasibility,
             "name": name,
-            "grid_names": tuple(grid_args),
+            "grid_names": grid_names,
             "limits": (target_size, width),
         }
         function = (
@@ -2735,22 +3042,21 @@ def _find_discrete_law_off_grid(
                 law=law,
                 feasibility=feasibility,
                 name=name,
-                grid_names=tuple(grid_args),
+                grid_names=grid_names,
                 limits=(target_size, width),
             )
             if owner is None
             else owner.built(
                 builder=_build_discrete_off_grid_search,
-                **cast("Mapping[str, _BuilderInput]", inputs),
+                **cast("dict[str, _BuilderInput]", inputs),
             )
         )
-        return cast(
-            "tuple[BoolND, Mapping[str, FloatND | IntND]]",
+        return (
             function(**arguments)
             if memory is None
             else _evaluate_admitted_transition_producer(
                 function=function, arguments=arguments, memory=memory
-            ),
+            )
         )
 
     # Only planning refusals retry, before an executable is dispatched.
@@ -2767,7 +3073,7 @@ def _build_discrete_off_grid_search(
     name: str,
     grid_names: tuple[StateOrActionName, ...],
     limits: tuple[int, int],
-) -> Callable[..., PytreeValue]:
+) -> Callable[..., tuple[BoolND, frozendict[str, FloatND | IntND]]]:
     """Retain one block traversal under the original model-owned producers."""
     return jax.jit(
         partial(
@@ -2789,7 +3095,7 @@ def _build_discrete_off_grid_search(
 
 def _discrete_off_grid_search(  # noqa: C901
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     law: Callable[..., _FeasibleRowsLawOutput],
     feasibility: Callable[..., BoolND],
@@ -2797,7 +3103,7 @@ def _discrete_off_grid_search(  # noqa: C901
     grid_names: tuple[StateOrActionName, ...],
     target_size: int,
     block_rows: int,
-) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
     """Visit every declared row with block-bounded scratch and scalar witnesses.
 
     The trailing-axis layout is the existing off-grid count layout. Complete
@@ -2816,13 +3122,15 @@ def _discrete_off_grid_search(  # noqa: C901
 
     point = _GridPointCall(names=grid_names, scalar_kwargs=scalar_kwargs, func=at_point)
     if not axes:
-        return point(), {}
+        return point(), frozendict()
     neutral = (
         jnp.zeros((), dtype=bool),
-        {
-            key: jnp.zeros((), dtype=axis.dtype)
-            for key, axis in zip(grid_names, axes, strict=True)
-        },
+        frozendict(
+            {
+                key: jnp.zeros((), dtype=axis.dtype)
+                for key, axis in zip(grid_names, axes, strict=True)
+            }
+        ),
     )
     if any(axis.shape[0] == 0 for axis in axes):
         return neutral
@@ -2841,7 +3149,7 @@ def _discrete_off_grid_search(  # noqa: C901
 
     def scan_block(
         index: ScalarInt | int,
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         fixed = tuple(
             axis[position]
             for axis, position in zip(
@@ -2849,24 +3157,26 @@ def _discrete_off_grid_search(  # noqa: C901
             )
         )
         if not inner:
-            return point(*fixed), dict(zip(grid_names, fixed, strict=True))
+            return point(*fixed), frozendict(zip(grid_names, fixed, strict=True))
         mesh = tuple(array.ravel() for array in jnp.meshgrid(*inner, indexing="ij"))
         invalid = jax.vmap(partial(point, *fixed))(*mesh)
         first = jnp.argmax(invalid).astype(jnp.int32)
         coordinates = (*fixed, *(array[first] for array in mesh))
-        return jnp.any(invalid), dict(zip(grid_names, coordinates, strict=True))
+        return jnp.any(invalid), frozendict(zip(grid_names, coordinates, strict=True))
 
     # keyword-only-exempt: library-callback=jax.lax.fori_loop
     def merge(
         index: ScalarInt | int,
-        current: tuple[BoolND, Mapping[str, FloatND | IntND]],
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+        current: tuple[BoolND, frozendict[str, FloatND | IntND]],
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         found, coordinates = scan_block(index)
         take = ~current[0] & found
-        return current[0] | found, {
-            key: jnp.where(take, coordinates[key], current[1][key])
-            for key in grid_names
-        }
+        return current[0] | found, frozendict(
+            {
+                key: jnp.where(take, coordinates[key], current[1][key])
+                for key in grid_names
+            }
+        )
 
     if not outer:
         return scan_block(jnp.int32(0))
@@ -2879,7 +3189,9 @@ def _discrete_off_grid_search(  # noqa: C901
 
 
 def _support_events(
-    *, func: Callable[..., PytreeValue], scalar_kwargs: Mapping[str, EconFunctionArg]
+    *,
+    func: Callable[..., PytreeValue],
+    scalar_kwargs: frozendict[str, EconFunctionArg],
 ) -> PytreeValue | None:
     """Evaluate a joint support, or `None` if it reads more than params and time."""
     names = inspect.signature(func).parameters
@@ -2902,7 +3214,7 @@ class _AtSupportEvents:
     """Each draw's name, support tree structure and number of leaves."""
 
     def __post_init__(self) -> None:
-        drawn = {name for name, _, _ in self.supports}
+        drawn = tuple(name for name, _, _ in self.supports)
         _publish_signature(
             target=self,
             arg_names=(
@@ -2943,13 +3255,13 @@ def _evaluate_on_feasible_rows(
     law: Callable[..., _FeasibleRowsLawOutput],
     phase: SolutionPhase | SimulationPhase,
     period: int,
-    grids: Mapping[StateOrActionName, FloatND | IntND],
-    scalar_kwargs: Mapping[ReferenceName, EconFunctionArg],
+    grids: frozendict[StateOrActionName, FloatND | IntND],
+    scalar_kwargs: frozendict[ReferenceName, EconFunctionArg],
     memory: SimulationMemory | None,
 ) -> tuple[
     _FeasibleRowsLawOutput,
     Bool1D,
-    MappingProxyType[StateOrActionName, FloatND | IntND],
+    frozendict[StateOrActionName, FloatND | IntND],
 ]:
     """Evaluate `law` and the phase's feasibility at `period` on one shared grid.
 
@@ -2958,10 +3270,17 @@ def _evaluate_on_feasible_rows(
     """
     functions, constraints = phase.feasibility_pools_by_period[period]
     feasibility = (
-        _get_feasibility(functions=functions, constraints=constraints)
+        _get_feasibility(
+            functions=functions,
+            constraints=constraints,
+            constraint_order=phase.constraint_order,
+        )
         if memory is None
         else memory.producers.built(
-            builder=_get_feasibility, functions=functions, constraints=constraints
+            builder=_get_feasibility,
+            functions=functions,
+            constraints=constraints,
+            constraint_order=phase.constraint_order,
         )
     )
     feasibility = cast("ConstraintFunction", feasibility)
@@ -2971,8 +3290,16 @@ def _evaluate_on_feasible_rows(
     return _evaluate_feasible_rows(
         law=_NamedArgumentsCall(func=law, names=law_names),
         feasibility=_NamedArgumentsCall(func=feasibility, names=feasibility_names),
-        grid_args=MappingProxyType({k: v for k, v in grids.items() if k in read_names}),
-        scalar_kwargs=MappingProxyType(
+        grid_names=unique_in_order(
+            tuple(
+                name
+                for function in (law, feasibility)
+                for name in inspect.signature(function).parameters
+                if name in grids
+            )
+        ),
+        grid_args=frozendict({k: v for k, v in grids.items() if k in read_names}),
+        scalar_kwargs=frozendict(
             {k: v for k, v in scalar_kwargs.items() if k in read_names}
         ),
         memory=memory,
@@ -2981,14 +3308,14 @@ def _evaluate_on_feasible_rows(
 
 def _raise_off_grid_at_cell(
     *,
-    cell: Mapping[str, int | float | str],
+    cell: frozendict[str, int | float | str],
     target_grid: DiscreteGrid,
     description: str,
     value_dependent: bool,
 ) -> None:
     """Keep the existing first-cell diagnostic for compact and array readers."""
     raise InvalidStateTransitionError(
-        f"{description} leaves its grid at the feasible cell {cell}. "
+        f"{description} leaves its grid at the feasible cell {_render_cell(cell)}. "
         + _off_grid_remedy(target_grid)
         + (
             " A gated edge cannot exclude that cell, since an off-grid code has no "
@@ -2999,6 +3326,11 @@ def _raise_off_grid_at_cell(
             else ""
         )
     )
+
+
+def _render_cell(cell: frozendict[str, int | float | str]) -> str:
+    """Render a cell as the message has always shown it, in a `dict`'s spelling."""
+    return "{" + ", ".join(f"{name!r}: {label!r}" for name, label in cell.items()) + "}"
 
 
 def _every_cell_feasible() -> BoolND:
@@ -3030,55 +3362,58 @@ def _cell_label(*, code: FloatND | IntND, grid: Grid | None) -> int | float | st
 
 def validate_joint_transitions_all_periods(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     logger: logging.Logger,
     summary: _ValidationSummary | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
     memory: SimulationMemory | None = None,
-) -> None:
-    """Validate every transition-local lottery before solve or simulation."""
+) -> SimulationMemory | None:
+    """Validate every transition-local lottery before solve or simulation.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
+
+    """
     if not validation_enabled(logger):
-        return
+        return memory
 
     # A callable support is resolved only after params are bound, so its full
     # pytree signature cannot be checked during ``Regime`` construction.  Compare
     # every active period and both phases in this one preflight instead.  Values
     # may differ, but tree structure, event shapes, and dtypes are a static JIT/AOT
     # contract and must not depend on the period or on the phase (solve or simulate).
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema] = {}
-    current_memory = (
-        summary.memory if summary is not None and summary.memory is not None else memory
-    )
+    support_schemas: _SupportSchemas = frozendict()
 
     for step in range(step_count(ages) - 1):
         period_int32 = jnp.int32(step)
         age = ages.values[step]  # noqa: PD011
-        for regime_name, regime in regimes.items():
+        for regime_name in by_position(
+            items=regimes, position=lambda key: regimes[key].regime_id
+        ):
+            regime = regimes[regime_name]
             if regime.terminal or step not in regime.active_periods:
                 continue
             # The weight and support DAGs are built here, not partialled over
             # fixed params, while the kernel params hold only the free ones: bind
             # both.
-            joint_params = MappingProxyType(
+            joint_params = frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=regime_name),
+                    **regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
                 }
             )
-            state_action_space = (
-                regime.solution.state_action_space(
-                    regime_params=regime_kernel_params(
-                        flat_params, regime_name=regime_name
-                    ),
-                    process_grid_resolver=process_grid_resolver,
-                )
-                if summary is None
-                else summary.state_action_space(
-                    regime=regime,
-                    params=regime_kernel_params(flat_params, regime_name=regime_name),
-                )
+            state_action_space, memory = _base_state_action_space(
+                regime=regime,
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
+                summary=summary,
+                process_grid_resolver=process_grid_resolver,
+                memory=memory,
             )
             state_action_space = _state_action_space_for_period(
                 regime=regime, base=state_action_space, period=step
@@ -3086,10 +3421,11 @@ def validate_joint_transitions_all_periods(
             # A carried state has no solve grid axis, so a simulate-phase law
             # reading one is not resolvable on the solution state-action space.
             # Sweep its simulate-phase domain alongside the solve grids instead.
-            carried_only_grids = MappingProxyType(
+            carried_only_grids = frozendict(
                 {
                     name: regime.simulation.grids[name].to_jax()
-                    for name in sorted(regime.simulation.carried_only_state_names)
+                    for name in regime.simulation.state_names
+                    if name in regime.simulation.carried_only_state_names
                 }
             )
             for phase_name, phase in (
@@ -3104,11 +3440,12 @@ def validate_joint_transitions_all_periods(
                     plan = phase.transition_plans.get(target)
                     if plan is None:
                         continue
-                    joint_laws = {
-                        name: lottery
-                        for name, lottery in plan.lotteries.items()
-                        if lottery.lifetime is LotteryLifetime.TRANSITION_LOCAL
-                    }
+                    joint_laws = tuple(
+                        (name, plan.lotteries[name])
+                        for name in plan.lottery_order
+                        if plan.lotteries[name].lifetime
+                        is LotteryLifetime.TRANSITION_LOCAL
+                    )
                     if not joint_laws:
                         continue
                     weight_inputs = {
@@ -3119,8 +3456,8 @@ def validate_joint_transitions_all_periods(
                     }
                     compute_weights = (
                         get_next_stochastic_weights_function(**weight_inputs)
-                        if current_memory is None
-                        else current_memory.producers.built(
+                        if memory is None
+                        else memory.producers.built(
                             builder=get_next_stochastic_weights_function,
                             **weight_inputs,
                         )
@@ -3140,13 +3477,13 @@ def validate_joint_transitions_all_periods(
                         phase_name=phase_name,
                         logger=logger,
                         summary=summary,
-                        memory=current_memory,
+                        memory=memory,
                     )
                     if evaluated is None:
                         continue
                     weights, n_cells = evaluated
                     try:
-                        _validate_joint_laws(
+                        support_schemas, memory = _validate_joint_laws(
                             joint_laws=joint_laws,
                             transitions=phase.transitions[target],
                             weights=weights,
@@ -3161,48 +3498,43 @@ def validate_joint_transitions_all_periods(
                             logger=logger,
                             summary=summary,
                             support_schemas=support_schemas,
-                            memory=current_memory,
+                            memory=memory,
                         )
                     finally:
                         del evaluated, weights
-
-
-@contextmanager
-def _own_transition_outputs(
-    *, memory: SimulationMemory | None, outputs: PytreeValue, restore: PytreeValue = ()
-) -> Generator[None]:
-    """Publish temporary roots for admitted checks and release them reliably."""
-    _set_transition_outputs(memory=memory, outputs=outputs)
-    try:
-        yield
-    finally:
-        _set_transition_outputs(memory=memory, outputs=restore)
+    return memory
 
 
 def _set_transition_outputs(
     *, memory: SimulationMemory | None, outputs: PytreeValue
-) -> None:
-    """Expose every temporary mapping leaf to residency accounting."""
-    if memory is not None:
-        memory.set_derived(_transition_owner_tree(outputs))
+) -> SimulationMemory | None:
+    """Expose every temporary mapping leaf to residency accounting.
+
+    Returns:
+        The memory charging `outputs` as the derived inputs.
+
+    """
+    if memory is None:
+        return None
+    return memory.with_derived(tree=_transition_owner_tree(outputs))
 
 
 def _transition_owner_tree(tree: PytreeValue) -> PytreeValue:
     """Convert opaque mapping containers into ordinary JAX pytree nodes."""
     if isinstance(tree, Mapping):
-        return {key: _transition_owner_tree(value) for key, value in tree.items()}
+        return frozendict(
+            {key: _transition_owner_tree(value) for key, value in tree.items()}
+        )
     if isinstance(tree, tuple):
         return tuple(_transition_owner_tree(value) for value in tree)
-    if isinstance(tree, list):
-        return [_transition_owner_tree(value) for value in tree]
     return tree
 
 
 def _validate_joint_laws(
     *,
-    joint_laws: Mapping[str, TransitionLotteryInfo],
-    transitions: Mapping[TransitionFunctionName, TransitionFunction],
-    weights: Mapping[str, FloatND | IntND],
+    joint_laws: tuple[tuple[str, TransitionLotteryInfo], ...],
+    transitions: frozendict[TransitionFunctionName, TransitionFunction],
+    weights: frozendict[str, FloatND | IntND],
     n_cells: int | None,
     regime_params: FlatRegimeParams,
     period: ScalarInt,
@@ -3213,73 +3545,81 @@ def _validate_joint_laws(
     target: RegimeName,
     logger: logging.Logger,
     summary: _ValidationSummary | None,
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema],
+    support_schemas: _SupportSchemas,
     memory: SimulationMemory | None,
-) -> None:
-    """Validate one target's supports and weights while retaining their owners."""
-    with _own_transition_outputs(memory=memory, outputs=weights):
-        for kernel_name, law in joint_laws.items():
-            support_provider_name = law.support_provider_name
-            if support_provider_name is None:
-                raise RegimeInitializationError(
-                    f"Joint transition {kernel_name!r} has no support provider in "
-                    "its canonical plan."
-                )
-            support = _evaluate_joint_support(
-                func=transitions[support_provider_name],
-                regime_params=regime_params,
-                period=period,
-                age=age,
+) -> tuple[_SupportSchemas, SimulationMemory | None]:
+    """Validate one target's supports and weights while retaining their owners.
+
+    Returns:
+        `support_schemas` with the schema of each support met the first time,
+        and the memory that released the weights.
+
+    """
+    memory = _set_transition_outputs(memory=memory, outputs=weights)
+    for kernel_name, law in joint_laws:
+        support_provider_name = law.support_provider_name
+        if support_provider_name is None:
+            raise RegimeInitializationError(
+                f"Joint transition {kernel_name!r} has no support provider in "
+                "its canonical plan."
+            )
+        support = _evaluate_joint_support(
+            func=transitions[support_provider_name],
+            regime_params=regime_params,
+            period=period,
+            age=age,
+            kernel_name=kernel_name,
+            regime_name=regime_name,
+            phase_name=phase_name,
+            target=target,
+            logger=logger,
+            summary=summary,
+            memory=memory,
+        )
+        owned = weights if support is None else (weights, support)
+        memory = _set_transition_outputs(memory=memory, outputs=owned)
+        if support is not None:
+            valid_support, memory = _validate_joint_support(
+                support=support,
+                support_size=law.support_signature.size,
                 kernel_name=kernel_name,
                 regime_name=regime_name,
                 phase_name=phase_name,
                 target=target,
+                age=age,
                 logger=logger,
                 summary=summary,
                 memory=memory,
             )
-            owned = weights if support is None else (weights, support)
-            with _own_transition_outputs(memory=memory, outputs=owned, restore=weights):
-                if support is not None:
-                    valid_support = _validate_joint_support(
-                        support=support,
-                        support_size=law.support_signature.size,
-                        kernel_name=kernel_name,
-                        regime_name=regime_name,
-                        phase_name=phase_name,
-                        target=target,
-                        age=age,
-                        logger=logger,
-                        summary=summary,
-                        memory=memory,
-                    )
-                    if valid_support:
-                        _check_joint_support_schema(
-                            support=support,
-                            kernel_name=kernel_name,
-                            regime_name=regime_name,
-                            phase_name=phase_name,
-                            target=target,
-                            period=period_index,
-                            logger=logger,
-                            summary=summary,
-                            support_schemas=support_schemas,
-                        )
-                probs = weights[f"weight_{target}__{kernel_name}"]
-                _validate_joint_probabilities(
-                    probs=probs,
-                    support_size=law.support_signature.size,
-                    n_cells=n_cells,
+            if valid_support:
+                support_schemas = _check_joint_support_schema(
+                    support=support,
                     kernel_name=kernel_name,
                     regime_name=regime_name,
                     phase_name=phase_name,
                     target=target,
-                    age=age,
+                    period=period_index,
                     logger=logger,
                     summary=summary,
-                    memory=memory,
+                    support_schemas=support_schemas,
                 )
-            del owned, support
+        probs = weights[f"weight_{target}__{kernel_name}"]
+        memory = _validate_joint_probabilities(
+            probs=probs,
+            support_size=law.support_signature.size,
+            n_cells=n_cells,
+            kernel_name=kernel_name,
+            regime_name=regime_name,
+            phase_name=phase_name,
+            target=target,
+            age=age,
+            logger=logger,
+            summary=summary,
+            memory=memory,
+        )
+        memory = _set_transition_outputs(memory=memory, outputs=weights)
+        del owned, support
+    return support_schemas, _set_transition_outputs(memory=memory, outputs=())
 
 
 def _check_joint_support_schema(
@@ -3292,19 +3632,25 @@ def _check_joint_support_schema(
     period: int,
     logger: logging.Logger,
     summary: _ValidationSummary | None,
-    support_schemas: dict[tuple[RegimeName, RegimeName, str], _SupportSchema],
-) -> None:
-    """Preserve one support's pytree, event shapes, dtypes, and phase identity."""
+    support_schemas: _SupportSchemas,
+) -> _SupportSchemas:
+    """Preserve one support's pytree, event shapes, dtypes, and phase identity.
+
+    Returns:
+        `support_schemas`, with this support's schema if it is the first one met.
+
+    """
     leaves, tree = jax.tree_util.tree_flatten(support)
     leaf_schema = tuple((tuple(leaf.shape[1:]), str(leaf.dtype)) for leaf in leaves)
     signature_key = (regime_name, target, kernel_name)
     previous = support_schemas.get(signature_key)
     if previous is None:
-        support_schemas[signature_key] = (phase_name, period, tree, leaf_schema)
-        return
+        return support_schemas | {
+            signature_key: (phase_name, period, tree, leaf_schema)
+        }
     previous_phase, previous_period, previous_tree, previous_leaves = previous
     if tree == previous_tree and leaf_schema == previous_leaves:
-        return
+        return support_schemas
     if summary is not None:
         raise _SerialValidationRequired
     changed_support = (
@@ -3316,6 +3662,7 @@ def _check_joint_support_schema(
         f"{leaf_schema}."
     )
     raise_or_warn(logger=logger, error=RegimeInitializationError(changed_support))
+    return support_schemas
 
 
 def _evaluate_joint_support(
@@ -3358,7 +3705,7 @@ def _evaluate_joint_support(
         return func(**kwargs)
     return _evaluate_admitted_transition_producer(
         function=func,
-        arguments=MappingProxyType(kwargs),
+        arguments=frozendict(kwargs),
         memory=memory,
     )
 
@@ -3375,8 +3722,14 @@ def _validate_joint_support(
     logger: logging.Logger,
     summary: _ValidationSummary | None,
     memory: SimulationMemory | None,
-) -> bool:
-    """Validate one completed support while its full pytree remains owned."""
+) -> tuple[bool, SimulationMemory | None]:
+    """Validate one completed support while its full pytree remains owned.
+
+    Returns:
+        Whether the support is structurally valid, with the memory holding its
+        reduced flags.
+
+    """
     leaves, _ = jax.tree_util.tree_flatten(support)
     invalid_shapes = [
         getattr(leaf, "shape", None)
@@ -3397,24 +3750,23 @@ def _validate_joint_support(
         # The caller compares static schemas only for structurally valid
         # supports. With checks disabled validation continues, so returning the invalid
         # pytree here would make the comparison itself dereference missing shapes.
-        return False
+        return False, memory
 
     if summary is not None:
-        summary.append(
+        return True, summary.append(
             function=_support_finiteness_flags,
-            arguments={"leaves": tuple(leaves)},
+            arguments=frozendict({"leaves": tuple(leaves)}),
+            memory=memory,
         )
-        return True
     try:
-        flags = (
-            _support_finiteness_flags(leaves=tuple(leaves))
-            if memory is None
-            else run_simulation_operation(
+        if memory is None:
+            flags = _support_finiteness_flags(leaves=tuple(leaves))
+        else:
+            flags, memory = run_simulation_operation(
                 memory=memory,
                 function=_support_finiteness_flags,
-                arguments={"leaves": tuple(leaves)},
+                arguments=frozendict({"leaves": tuple(leaves)}),
             )
-        )
         has_nonfinite = bool(np.asarray(flags).any())
     except TypeError:
         has_nonfinite = True
@@ -3427,7 +3779,7 @@ def _validate_joint_support(
                 f"{regime_name}, target {target}, age {format_age(age)})."
             ),
         )
-    return True
+    return True, memory
 
 
 def _validate_joint_probabilities(
@@ -3443,8 +3795,13 @@ def _validate_joint_probabilities(
     logger: logging.Logger,
     summary: _ValidationSummary | None,
     memory: SimulationMemory | None,
-) -> None:
-    """Validate one completed joint weight array while its mapping stays owned."""
+) -> SimulationMemory | None:
+    """Validate one completed joint weight array while its mapping stays owned.
+
+    Returns:
+        The memory holding the reduced flags, `None` for an unbudgeted call.
+
+    """
     expected_shape = (support_size,) if n_cells is None else (n_cells, support_size)
     if probs.shape != expected_shape:
         if summary is not None:
@@ -3467,20 +3824,19 @@ def _validate_joint_probabilities(
             ),
         )
     if summary is not None:
-        summary.append(
+        return summary.append(
             function=_joint_probability_flags,
-            arguments={"probabilities": probs},
+            arguments=frozendict({"probabilities": probs}),
+            memory=memory,
         )
-        return
-    flags = (
-        _joint_probability_flags(probabilities=probs)
-        if memory is None
-        else run_simulation_operation(
+    if memory is None:
+        flags = _joint_probability_flags(probabilities=probs)
+    else:
+        flags, memory = run_simulation_operation(
             memory=memory,
             function=_joint_probability_flags,
-            arguments={"probabilities": probs},
+            arguments=frozendict({"probabilities": probs}),
         )
-    )
     if np.asarray(flags).any():
         raise_or_warn(
             logger=logger,
@@ -3491,13 +3847,14 @@ def _validate_joint_probabilities(
                 f"age {format_age(age)})."
             ),
         )
+    return memory
 
 
 def _evaluate_joint_weights(
     *,
-    func: Callable[..., Mapping[str, FloatND | IntND]],
+    func: Callable[..., frozendict[str, FloatND | IntND]],
     state_action_space: StateActionSpace,
-    extra_grids: Mapping[StateOrActionName, FloatND | IntND],
+    extra_grids: frozendict[StateOrActionName, FloatND | IntND],
     regime_params: FlatRegimeParams,
     period: ScalarInt,
     age: ScalarInt | ScalarFloat,
@@ -3506,7 +3863,7 @@ def _evaluate_joint_weights(
     logger: logging.Logger,
     summary: _ValidationSummary | None = None,
     memory: SimulationMemory | None = None,
-) -> tuple[Mapping[str, FloatND | IntND], int | None] | None:
+) -> tuple[frozendict[str, FloatND | IntND], int | None] | None:
     """Evaluate one compiled probability DAG on its accepted grids.
 
     `extra_grids` carries grid axes the solution state-action space does not
@@ -3554,17 +3911,21 @@ def _evaluate_joint_weights(
 
     function = partial(
         _joint_weight_law,
-        grid_names=tuple(grid_args),
+        grid_names=tuple(
+            name for name in inspect.signature(func).parameters if name in grid_args
+        ),
         func=func,
     )
-    arguments = MappingProxyType(
+    arguments = frozendict(
         {
-            "grid_args": MappingProxyType(grid_args),
-            "scalar_kwargs": MappingProxyType(scalar_kwargs),
+            "grid_args": frozendict(grid_args),
+            "scalar_kwargs": frozendict(scalar_kwargs),
         }
     )
     produced = (
-        function(grid_args=grid_args, scalar_kwargs=scalar_kwargs)
+        function(
+            grid_args=frozendict(grid_args), scalar_kwargs=frozendict(scalar_kwargs)
+        )
         if memory is None
         else _evaluate_admitted_transition_producer(
             function=function,
@@ -3572,18 +3933,18 @@ def _evaluate_joint_weights(
             memory=memory,
         )
     )
-    weights = cast("Mapping[str, FloatND | IntND]", produced)
+    weights = produced
     n_cells = prod(array.size for array in grid_args.values()) if grid_args else None
-    return MappingProxyType(weights), n_cells
+    return weights, n_cells
 
 
 def _joint_weight_law(
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     grid_names: tuple[StateOrActionName, ...],
-    func: Callable[..., Mapping[str, FloatND | IntND]],
-) -> Mapping[str, FloatND | IntND]:
+    func: Callable[..., frozendict[str, FloatND | IntND]],
+) -> frozendict[str, FloatND | IntND]:
     """Evaluate a joint weight DAG and its Cartesian grid in one producer."""
     if not grid_names:
         return func(**scalar_kwargs)
@@ -3615,7 +3976,7 @@ def _demanded_phase_contexts(
     tuple[
         _StochasticStateTransition,
         EconFunctionsMapping,
-        Mapping[StateOrActionName, FloatND | IntND],
+        frozendict[StateOrActionName, FloatND | IntND],
     ],
     ...,
 ]:
@@ -3657,7 +4018,7 @@ def _consumed_context(
     transition: _StochasticStateTransition,
     state_action_space: StateActionSpace,
     functions: EconFunctionsMapping,
-    extra_grids: Mapping[StateOrActionName, FloatND | IntND],
+    extra_grids: frozendict[StateOrActionName, FloatND | IntND],
 ) -> _ConsumedContext:
     """Identify what one phase's program feeds a state law at one period.
 
@@ -3678,14 +4039,16 @@ def _consumed_context(
             *declared.derived_categorical_codes,
         )
     )
-    pool = {name: func for name, func in functions.items() if name not in inputs}
+    pool = frozendict(
+        {name: func for name, func in functions.items() if name not in inputs}
+    )
     read = _functions_read(func=declared.func, pool=pool)
     arguments = frozenset(inspect.signature(declared.func).parameters).union(
         *(inspect.signature(pool[name]).parameters for name in read)
     )
     return (
-        tuple(sorted((name, id(pool[name])) for name in read)),
-        tuple(sorted(name for name in arguments if name in extra_grids)),
+        frozenset((name, id(pool[name])) for name in read),
+        frozenset(name for name in arguments if name in extra_grids),
     )
 
 
@@ -3731,8 +4094,8 @@ def _validate_state_transition_single(
     memory: SimulationMemory | None = None,
     functions: EconFunctionsMapping = _NO_FUNCTIONS,
     function_params: FlatRegimeParams = _NO_FUNCTION_PARAMS,
-    extra_grids: Mapping[StateOrActionName, FloatND | IntND] = _NO_EXTRA_GRIDS,
-) -> None:
+    extra_grids: frozendict[StateOrActionName, FloatND | IntND] = _NO_EXTRA_GRIDS,
+) -> SimulationMemory | None:
     """Evaluate one StochasticTransition on its grid args and validate the output.
 
     The law is evaluated as the solve evaluates it: an argument naming one of
@@ -3743,6 +4106,9 @@ def _validate_state_transition_single(
     A restricted fixed-component law is validated as its declared law over the
     original codes: the full outcome axis, every original source code, and zero
     mass outside each source code's group.
+
+    Returns:
+        The next memory, `None` for an unbudgeted call.
     """
     transition, original_codes, fixed_of_code = _as_declared_law(transition)
     states = {**state_action_space.states, **extra_grids, **original_codes}
@@ -3767,7 +4133,7 @@ def _validate_state_transition_single(
             period=period,
             extra_grids=extra_grids,
         )
-        if summary is not None and summary.memory is None
+        if summary is not None and memory is None
         else None
     )
     if _append_cached_state_probability(
@@ -3777,7 +4143,7 @@ def _validate_state_transition_single(
         regime_name=regime_name,
         age=age,
     ):
-        return
+        return memory
 
     grid_args: dict[StateOrActionName, FloatND | IntND] = {}
     scalar_kwargs: dict[ReferenceName, EconFunctionArg] = {}
@@ -3817,33 +4183,37 @@ def _validate_state_transition_single(
                 phase_suffix,
                 name,
             )
-            return
+            return memory
 
+    grid_names = tuple(name for name in sig_params if name in grid_args)
     source_codes = (
         None
         if fixed_of_code is None
-        else _source_codes(grid_args=grid_args, state_name=transition.state_name)
-    )
-    current_memory = (
-        summary.memory if summary is not None and summary.memory is not None else memory
+        else _source_codes(
+            names=grid_names,
+            grid_args=frozendict(grid_args),
+            state_name=transition.state_name,
+        )
     )
     probs = _evaluate_state_probability_law(
         func=func,
-        grid_args=MappingProxyType(grid_args),
-        scalar_kwargs=MappingProxyType(scalar_kwargs),
-        memory=current_memory,
+        grid_names=grid_names,
+        grid_args=frozendict(grid_args),
+        scalar_kwargs=frozendict(scalar_kwargs),
+        memory=memory,
     )
-    _check_and_release_state_probability(
+    memory = _check_and_release_state_probability(
         probs=probs,
         transition=transition,
         regime_name=regime_name,
         age=age,
         summary=summary,
-        memory=current_memory,
+        memory=memory,
         source_codes=source_codes,
         fixed_of_code=fixed_of_code,
     )
     _remember_state_probability(summary=summary, binding=binding, shape=probs.shape)
+    return memory
 
 
 _STATE_LAW = "__state_law__"
@@ -3867,7 +4237,7 @@ def _through_functions(
         return transition, regime_params
     return (
         replace(transition, func=law),
-        MappingProxyType({**function_params, **regime_params}),
+        frozendict({**function_params, **regime_params}),
     )
 
 
@@ -3883,7 +4253,9 @@ def _law_through_functions(
     solve. Grid variables and the derived categoricals the validator sweeps
     stay inputs. A law reading no regime function is returned unchanged.
     """
-    pool = {name: func for name, func in functions.items() if name not in inputs}
+    pool = frozendict(
+        {name: func for name, func in functions.items() if name not in inputs}
+    )
     read = _functions_read(func=law, pool=pool)
     if not read:
         return law
@@ -3897,7 +4269,7 @@ def _law_through_functions(
 
 
 def _functions_read(
-    *, func: Callable[..., FloatND], pool: Mapping[FunctionName, EconFunction]
+    *, func: Callable[..., FloatND], pool: frozendict[FunctionName, EconFunction]
 ) -> frozenset[FunctionName]:
     """The pool functions `func` reads, directly or through other pool functions."""
     read: set[FunctionName] = set()
@@ -3924,14 +4296,15 @@ def _phase_functions(
 
 def _phase_extra_grids(
     *, regime: Regime, phase: Side | None
-) -> Mapping[StateOrActionName, FloatND | IntND]:
+) -> frozendict[StateOrActionName, FloatND | IntND]:
     """The simulate grids of carried states, which the solve space lacks."""
     if phase != "simulate":
         return _NO_EXTRA_GRIDS
-    return MappingProxyType(
+    return frozendict(
         {
             name: regime.simulation.grids[name].to_jax()
-            for name in sorted(regime.simulation.carried_only_state_names)
+            for name in regime.simulation.state_names
+            if name in regime.simulation.carried_only_state_names
         }
     )
 
@@ -3940,7 +4313,7 @@ def _as_declared_law(
     transition: _StochasticStateTransition,
 ) -> tuple[
     _StochasticStateTransition,
-    Mapping[StateOrActionName, IntND],
+    frozendict[StateOrActionName, IntND],
     tuple[int, ...] | None,
 ]:
     """Replace a restricted fixed-component law by its declared law over codes.
@@ -3951,14 +4324,14 @@ def _as_declared_law(
     """
     declared = declared_law_over_codes(transition.func)
     if declared is None:
-        return transition, MappingProxyType({}), None
+        return transition, frozendict({}), None
     layout, func = declared
     n_codes = len(layout.fixed_of_code)
     return (
         replace(
             transition, func=func, state_name=layout.state_name, n_outcomes=n_codes
         ),
-        MappingProxyType({layout.state_name: jnp.arange(n_codes, dtype=jnp.int32)}),
+        frozendict({layout.state_name: jnp.arange(n_codes, dtype=jnp.int32)}),
         layout.fixed_of_code,
     )
 
@@ -3973,30 +4346,33 @@ def _check_and_release_state_probability(
     memory: SimulationMemory | None,
     source_codes: np.ndarray | None = None,
     fixed_of_code: tuple[int, ...] | None = None,
-) -> None:
-    """Own one completed state law until its admitted reduction is retained."""
+) -> SimulationMemory | None:
+    """Own one completed state law until its admitted reduction is retained.
+
+    Returns:
+        The next memory, the law's output released.
+
+    """
     if memory is not None:
-        memory.set_derived(probs)
-    try:
-        _check_state_probs(
-            probs=probs,
-            transition=transition,
-            regime_name=regime_name,
-            age=age,
-            summary=summary,
-            memory=memory,
-            source_codes=source_codes,
-            fixed_of_code=fixed_of_code,
-        )
-    finally:
-        if memory is not None:
-            memory.set_derived(())
+        memory = memory.with_derived(tree=probs)
+    memory = _check_state_probs(
+        probs=probs,
+        transition=transition,
+        regime_name=regime_name,
+        age=age,
+        summary=summary,
+        memory=memory,
+        source_codes=source_codes,
+        fixed_of_code=fixed_of_code,
+    )
+    return None if memory is None else memory.with_derived(tree=())
 
 
 def _evaluate_state_probability_law(
     *,
     func: Callable[..., FloatND],
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_names: tuple[StateOrActionName, ...],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     memory: SimulationMemory | None,
 ) -> FloatND:
@@ -4005,12 +4381,10 @@ def _evaluate_state_probability_law(
         return _state_probability_law(
             grid_args=grid_args,
             scalar_kwargs=scalar_kwargs,
-            grid_names=tuple(grid_args),
+            grid_names=grid_names,
             func=func,
         )
-    arguments = MappingProxyType(
-        {"grid_args": grid_args, "scalar_kwargs": scalar_kwargs}
-    )
+    arguments = frozendict({"grid_args": grid_args, "scalar_kwargs": scalar_kwargs})
     placed = place_simulation_arguments(
         arguments=arguments,
         agent_arg_names=(),
@@ -4036,10 +4410,10 @@ def _evaluate_state_probability_law(
     executable = memory.producers.admit_producer(
         function=partial(
             _state_probability_law,
-            grid_names=tuple(grid_args),
+            grid_names=grid_names,
             func=func,
         ),
-        arguments=jax.tree.map(_abstract_transition_operand, dict(placed)),
+        arguments=jax.tree.map(_abstract_transition_operand, placed),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,
@@ -4048,12 +4422,12 @@ def _evaluate_state_probability_law(
     return cast("FloatND", executable(**placed).block_until_ready())
 
 
-def _evaluate_admitted_transition_producer(
+def _evaluate_admitted_transition_producer[Output: PytreeValue](
     *,
-    function: Callable[..., PytreeValue],
-    arguments: Mapping[str, PytreeValue],
+    function: Callable[..., Output],
+    arguments: frozendict[str, PytreeValue],
     memory: SimulationMemory,
-) -> PytreeValue:
+) -> Output:
     """Place, profile, admit, and complete one transition validation producer."""
     placed = place_simulation_arguments(
         arguments=arguments,
@@ -4079,7 +4453,7 @@ def _evaluate_admitted_transition_producer(
     )
     executable = memory.producers.admit_producer(
         function=function,
-        arguments=jax.tree.map(_abstract_transition_operand, dict(placed)),
+        arguments=jax.tree.map(_abstract_transition_operand, placed),
         devices=memory.agent_devices,
         output_sharding=output_sharding,
         budget_bytes=memory.budget_bytes,
@@ -4090,7 +4464,7 @@ def _evaluate_admitted_transition_producer(
 
 def _state_probability_law(
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     scalar_kwargs: EconFunctionKwargs,
     grid_names: tuple[StateOrActionName, ...],
     func: Callable[..., FloatND],
@@ -4143,7 +4517,7 @@ def _append_cached_state_probability(
     """Append a call-owned flag only after checking this occurrence's shape."""
     if summary is None or binding is None:
         return False
-    cached = summary.state_probabilities.get(binding[0])
+    cached = summary.reuse_state_probability(binding[0])
     if cached is None:
         return False
     _check_state_outcome_axis(
@@ -4153,7 +4527,6 @@ def _append_cached_state_probability(
         age=age,
         summary=summary,
     )
-    summary.flags.append(cached.flag)
     return True
 
 
@@ -4167,9 +4540,7 @@ def _remember_state_probability(
     if summary is None or binding is None:
         return
     key, bound_inputs = binding
-    summary.state_probabilities[key] = _StateProbabilitySummary(
-        shape=shape, flag=summary.flags[-1], bound_inputs=bound_inputs
-    )
+    summary.remember_state_probability(key=key, shape=shape, bound_inputs=bound_inputs)
 
 
 def _state_probability_binding(
@@ -4181,7 +4552,7 @@ def _state_probability_binding(
     regime_name: RegimeName,
     age: float | ScalarInt | ScalarFloat,
     period: int,
-    extra_grids: Mapping[StateOrActionName, FloatND | IntND] = _NO_EXTRA_GRIDS,
+    extra_grids: frozendict[StateOrActionName, FloatND | IntND] = _NO_EXTRA_GRIDS,
 ) -> tuple[_StateProbabilityKey, _BoundInputs] | None:
     """Identify this pure law's exact immutable inputs inside one preflight.
 
@@ -4242,11 +4613,14 @@ def _check_state_probs(
     memory: SimulationMemory | None = None,
     source_codes: np.ndarray | None = None,
     fixed_of_code: tuple[int, ...] | None = None,
-) -> None:
+) -> SimulationMemory | None:
     """Assert outcome-axis size, [0, 1] range, and sum-to-1 on a probs array.
 
     Given each evaluated point's source code and the fixed component's groups,
     also assert that no mass leaves the source code's group.
+
+    Returns:
+        The memory holding the reduced flags, `None` for an unbudgeted call.
     """
     state_label = _check_state_outcome_axis(
         shape=probs.shape,
@@ -4268,15 +4642,18 @@ def _check_state_probs(
             )
         )
     if summary is not None:
-        summary.append(function=_state_probability_flags, arguments=arguments)
-        return
+        return summary.append(
+            function=_state_probability_flags,
+            arguments=frozendict(arguments),
+            memory=memory,
+        )
     if memory is None:
         flags = _state_probability_flags(**arguments)
     else:
-        flags = run_simulation_operation(
+        flags, memory = run_simulation_operation(
             memory=memory,
             function=_state_probability_flags,
-            arguments=arguments,
+            arguments=frozendict(arguments),
         )
     outside_bounds, invalid_mass, *leaks = np.asarray(flags).tolist()
     if outside_bounds:
@@ -4305,6 +4682,7 @@ def _check_state_probs(
             f"to code {target} (group {groups[target]}); its fixed_component "
             f"requires zero mass outside the source code's group."
         )
+    return memory
 
 
 def _check_state_outcome_axis(
@@ -4342,11 +4720,11 @@ def _check_state_outcome_axis(
 
 def _source_codes(
     *,
-    grid_args: Mapping[StateOrActionName, FloatND | IntND],
+    names: tuple[StateOrActionName, ...],
+    grid_args: frozendict[StateOrActionName, FloatND | IntND],
     state_name: StateOrActionName,
 ) -> np.ndarray:
     """Return the state's code at each point of the flattened Cartesian grid."""
-    names = tuple(grid_args)
     sizes = [len(grid_args[name]) for name in names]
     axis = names.index(state_name)
     codes = np.asarray(grid_args[state_name])
@@ -4391,7 +4769,7 @@ class _RoutedFeasibility:
 
     feasibility: _NamedArgumentsCall[BoolND]
     """The conjunction of the phase's ordinary constraints."""
-    regime_law: _NamedArgumentsCall[Mapping[RegimeName, FloatND]]
+    regime_law: _NamedArgumentsCall[frozendict[RegimeName, FloatND]]
     """The phase's regime transition probabilities, by target."""
     target: RegimeName
     """The target whose probability must be positive."""
@@ -4399,7 +4777,12 @@ class _RoutedFeasibility:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            arg_names=tuple(sorted(self.feasibility.names | self.regime_law.names)),
+            arg_names=unique_in_order(
+                (
+                    *inspect.signature(self.feasibility.func).parameters,
+                    *inspect.signature(self.regime_law.func).parameters,
+                )
+            ),
             return_annotation="BoolND",
             name="routed_feasibility",
         )
@@ -4433,7 +4816,7 @@ class _GridPointCall[R]:
 
     names: tuple[str, ...]
     """Grid variable names, in the order the positional values arrive."""
-    scalar_kwargs: _OffGridArguments = field(repr=False)
+    scalar_kwargs: _OffGridArguments | EconFunctionKwargs = field(repr=False)
     """Arguments held fixed across grid points."""
     func: Callable[..., R] = field(repr=False)
     """The transition function."""

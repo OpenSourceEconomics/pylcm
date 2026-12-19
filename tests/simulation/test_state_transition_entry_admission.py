@@ -34,6 +34,7 @@ from lcm.exceptions import (
 )
 from lcm.persistence import load_solution
 from lcm.typing import (
+    DiscreteState,
     FloatND,
     ScalarFloat,
     ScalarInt,
@@ -67,7 +68,7 @@ class _Health:
     good: ScalarInt
 
 
-def _utility(*, health: ScalarInt) -> ScalarFloat:
+def _utility(*, health: DiscreteState) -> ScalarFloat:
     return health.astype(_FLOAT_DTYPE)
 
 
@@ -77,12 +78,12 @@ def _costly_probability(*, health: ScalarInt) -> ScalarFloat:
     return _FLOAT_DTYPE(0.25) + _FLOAT_DTYPE(0) * jnp.sort(sample)[2048]
 
 
-def _valid_health_probabilities(*, health: ScalarInt) -> FloatND:
+def _valid_health_probabilities(*, health: DiscreteState) -> FloatND:
     probability = _costly_probability(health=health)
     return jnp.stack((probability, 1 - probability))
 
 
-def _invalid_health_probabilities(*, health: ScalarInt) -> FloatND:
+def _invalid_health_probabilities(*, health: DiscreteState) -> FloatND:
     probability = _costly_probability(health=health)
     return jnp.stack((probability, probability))
 
@@ -109,13 +110,13 @@ def _inputs(
     grid = DiscreteGrid(category_class=_Health)
     model = Model(
         regimes={
+            "done": Regime(
+                states={"health": grid},
+                functions={"utility": _utility},
+            ),
             "alive": Regime(
                 states={"health": grid},
                 state_transitions={"health": StochasticTransition(func=law)},
-                functions={"utility": _utility},
-            ),
-            "done": Regime(
-                states={"health": grid},
                 functions={"utility": _utility},
             ),
         },

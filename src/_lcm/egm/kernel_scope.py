@@ -9,9 +9,6 @@ model-time `validation` module does not have — so they live alongside the
 kernel build rather than with the model-construction validators.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 from _lcm.constraints.bounds import matches_installed_literal_bound
 from _lcm.constraints.processed import ProcessedConstraintsMapping
 from _lcm.egm.preferences import concatenate_felicity, concatenate_regime_function
@@ -38,6 +35,7 @@ from _lcm.typing import (
     StateName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.functools import get_union_of_args
 from lcm.regime import Regime as UserRegime
 
@@ -46,7 +44,7 @@ def _find_unsupported_feature(
     *,
     solver: _BoundDCEGM,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     utility_name: FunctionName,
@@ -56,9 +54,9 @@ def _find_unsupported_feature(
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]],
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
     own_discrete_action_names: tuple[ActionName, ...],
@@ -122,12 +120,12 @@ def _find_unsupported_feature(
 def _find_unsupported_target_feature(
     *,
     target: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     functions: EconFunctionsMapping,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     own_discrete_state_names: tuple[StateName, ...],
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
@@ -168,9 +166,14 @@ def _find_unsupported_target_feature(
                 f"'{target}' has no intrinsic transition from this regime "
                 "(both regimes must carry the same process state)."
             )
-    child_state_name = _get_child_state_name(user_regime=user_regimes[target])
+    child_state_name = _get_child_state_name(
+        user_regime=user_regimes[target], source_euler_state_name=euler_state_name
+    )
     _resources, resources_arg_names = _get_child_resources(
-        regime_name=target, user_regime=user_regimes[target], law=laws[target]
+        regime_name=target,
+        user_regime=user_regimes[target],
+        law=laws[target],
+        source_euler_state_name=euler_state_name,
     )
     child_action_names, _ = _get_child_discrete_actions(
         user_regime=user_regimes[target]
@@ -210,7 +213,7 @@ def _find_unsupported_terminal_target_feature(
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
 ) -> str | None:
-    """Return a message naming the first unsupported feature of a terminal target.
+    """Return a message naming every unsupported feature of a terminal target.
 
     A terminal carry covers the parent's Euler continuous state and no actions.
     It may additionally carry:
@@ -227,22 +230,24 @@ def _find_unsupported_terminal_target_feature(
     separate, unsupported gap.
     """
     own_discrete = set(own_discrete_state_names)
-    for name, grid in target_info.discrete_states.items():
-        if isinstance(grid, _ContinuousStochasticProcess):
-            return (
+    discrete_states = target_info.discrete_states
+    messages = []
+    for name in in_message_order(discrete_states):
+        if isinstance(discrete_states[name], _ContinuousStochasticProcess):
+            messages.append(
                 f"its terminal target regime '{target}' has the process state "
                 f"'{name}'; terminal carries cover deterministically-reached "
                 "discrete states only."
             )
-        if name not in own_discrete:
-            return (
+        elif name not in own_discrete:
+            messages.append(
                 f"its terminal target regime '{target}' has the discrete state "
                 f"'{name}', which the parent does not carry; a terminal carry's "
                 "discrete states must be shared with the parent's own discrete "
                 "combo axes."
             )
-        if transition_plans[target].is_lottery(f"next_{name}"):
-            return (
+        elif transition_plans[target].is_lottery(f"next_{name}"):
+            messages.append(
                 f"its terminal target regime '{target}' is reached by a "
                 f"stochastic transition into the discrete state '{name}'; a "
                 "terminal carry's discrete states must be reached "
@@ -251,26 +256,24 @@ def _find_unsupported_terminal_target_feature(
             )
     continuous_message = _find_unsupported_terminal_continuous_state(
         target=target,
-        user_regime=user_regime,
         target_info=target_info,
         euler_state_name=euler_state_name,
         own_passive_state_names=own_passive_state_names,
     )
     if continuous_message is not None:
-        return continuous_message
+        messages.append(continuous_message)
     if user_regime.actions:
-        return (
+        messages.append(
             f"its terminal target regime '{target}' has actions "
-            f"{list(user_regime.actions)}, so its carry is not "
+            f"{list(user_regime.action_order)}, so its carry is not "
             "its utility on the state grid."
         )
-    return None
+    return " ".join(in_message_order(tuple(messages))) if messages else None
 
 
 def _find_unsupported_terminal_continuous_state(
     *,
     target: RegimeName,
-    user_regime: UserRegime,
     target_info: VInterpolationInfo,
     euler_state_name: StateName,
     own_passive_state_names: tuple[StateName, ...],
@@ -278,23 +281,21 @@ def _find_unsupported_terminal_continuous_state(
     """Return a message if the terminal's continuous states are out of scope.
 
     The terminal carry's endogenous grid is the parent's Euler-state grid, so
-    the terminal must declare that state first (the parent's child read takes
-    the first state as the Euler axis); any further continuous states must be
-    passive states the parent itself carries (the durable / outer margin).
+    the terminal must carry that state (the parent's child read finds the Euler
+    axis by name); any further continuous states must be passive states the
+    parent itself carries (the durable / outer margin).
     """
-    continuous_state_names = list(target_info.continuous_states)
+    continuous_state_names = [
+        name
+        for name in target_info.state_names
+        if name in target_info.continuous_states
+    ]
     if euler_state_name not in continuous_state_names:
         return (
             f"its terminal target regime '{target}' has continuous states "
             f"{continuous_state_names}, none of which is the parent's Euler "
             f"state '{euler_state_name}'; the terminal carry's endogenous grid "
             "is the parent's Euler-state grid."
-        )
-    if next(iter(user_regime.states), None) != euler_state_name:
-        return (
-            f"its terminal target regime '{target}' must declare the parent's "
-            f"Euler state '{euler_state_name}' as its first state; the parent's "
-            "child read takes the terminal's first state as the Euler axis."
         )
     unsupported_extra = [
         name
@@ -320,7 +321,7 @@ def _find_unsupported_function_args(
     processed_constraints: ProcessedConstraintsMapping,
     stateful_targets: tuple[RegimeName, ...],
     compute_regime_transition_probs: RegimeTransitionFunction,
-    regime_to_v_interpolation_info: MappingProxyType[RegimeName, VInterpolationInfo],
+    regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
@@ -348,12 +349,12 @@ def _find_unsupported_function_args(
     arg_requirements: list[tuple[str, frozenset[str], set[str]]] = [
         (
             "the utility function",
-            frozenset(get_union_of_args([utility_func])),
+            frozenset(get_union_of_args(utility_func)),
             {solver.continuous_action} | allowed_combo_inputs | allowed_params,
         ),
         (
             "the regime transition probability function",
-            frozenset(get_union_of_args([compute_regime_transition_probs])),
+            frozenset(get_union_of_args(compute_regime_transition_probs)),
             allowed_savings_stage_inputs | allowed_params,
         ),
     ]
@@ -374,7 +375,7 @@ def _find_unsupported_function_args(
             arg_requirements.append(
                 (
                     f"the transition-weight function '{weight_key}'",
-                    frozenset(get_union_of_args([weight_func])),
+                    frozenset(get_union_of_args(weight_func)),
                     allowed_savings_stage_inputs | allowed_params,
                 )
             )
@@ -395,13 +396,13 @@ def _find_unsupported_function_args(
         ):
             continue
         constraint_func = concatenate_regime_function(
-            functions=MappingProxyType({**dict(functions), **dict(constraints)}),
+            functions=frozendict({**dict(functions), **dict(constraints)}),
             target=constraint_name,
         )
         arg_requirements.append(
             (
                 f"the constraint '{constraint_name}'",
-                frozenset(get_union_of_args([constraint_func])),
+                frozenset(get_union_of_args(constraint_func)),
                 allowed_combo_inputs
                 | allowed_params
                 | (

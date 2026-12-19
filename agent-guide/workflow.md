@@ -14,7 +14,7 @@ handoff. Fill its baseline, invariant, real fixtures, consumers, resource constr
 ordered gates and completion criteria from verified source. A simple documentation edit
 can record these directly in the checkpoint. The template does not create new approvals.
 
-One implementation owner is the default. Test batteries remain delegated. A worker gets
+One implementation owner is the default. A worker gets
 its complete scope, baseline, actual fixture conventions, commands and return format at
 launch, including `zsh -ic "cap pixi run ..."` on Linux. It does not commit. Preserve
 existing ACA and cluster ownership, and never restart a solve to refresh a checkpoint.
@@ -50,12 +50,3 @@ a defect or turn a service outage into an implementation retry loop.
 Use [stage prompts](templates/stage-prompts.md) one at a time. They do not supersede the
 current audit protocol or its full reading requirements. High-risk designs still need
 an independent oracle or reviewer; an author's own approval is not independent review.
-
-## Evaluating this refactor
-
-For the next two or three comparable accepted tasks, record parent and child usage,
-model/effort, correction loops, escaped defects and unchanged acceptance gates. Compare
-usage per accepted change. Entry-point character counts are only a size measurement,
-not demonstrated billing or context savings. This refactor does not change model settings.
-The supplied analyzer remains in the original efficiency kit; if used, inspect it first
-and run it through `pixi run python`, including child exports where available.

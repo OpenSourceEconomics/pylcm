@@ -6,7 +6,6 @@ precision, and (for the distributed row) CPU topology first.
 """
 
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NotRequired, TypedDict
 
 from benchmarks.asv import _gpu_mem
@@ -54,7 +53,7 @@ class ScenarioSpec:
     aca_consumption_n_points: int | None = None
 
 
-SCENARIOS = MappingProxyType(
+SCENARIOS = frozendict(
     {
         "singleton-hard-max": ScenarioSpec(
             name="singleton-hard-max",
@@ -211,7 +210,12 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         categorical,
         fixed_transition,
     )
-    from lcm.typing import ScalarInt
+    from lcm.typing import (
+        ContinuousAction,
+        ContinuousState,
+        DiscreteState,
+        ScalarInt,
+    )
 
     @categorical(ordered=False)
     class RegimeId:
@@ -225,16 +229,21 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         high: ScalarInt
         highest: ScalarInt
 
-    def working_utility(*, wealth, consumption, permanent_type):
+    def working_utility(
+        *,
+        wealth: ContinuousState,
+        consumption: ContinuousAction,
+        permanent_type: DiscreteState,
+    ):
         return jnp.log(consumption) + 0.001 * wealth + 0.1 * permanent_type
 
-    def retired_utility(*, wealth, permanent_type):
+    def retired_utility(*, wealth: ContinuousState, permanent_type: DiscreteState):
         return 0.5 * wealth + 0.1 * permanent_type
 
-    def next_wealth(*, wealth, consumption):
+    def next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction):
         return wealth - consumption
 
-    def affordable(*, wealth, consumption):
+    def affordable(*, wealth: ContinuousState, consumption: ContinuousAction):
         return consumption <= wealth
 
     def next_regime(*, age):
@@ -274,7 +283,7 @@ def _build_distributed_co_map() -> tuple[Model, UserParams]:
         regime_id_class=RegimeId,
         states={"permanent_type": permanent_type},
         state_transitions={"permanent_type": fixed_transition("permanent_type")},
-        initial_nodes=((0, "working"),),
+        initial_nodes={0: "working"},
         edges={
             "working": Transition(
                 targets={

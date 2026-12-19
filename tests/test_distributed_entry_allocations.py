@@ -4,16 +4,17 @@ Run alone in a fresh four-CPU-device process.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from functools import partialmethod
 from pathlib import Path
-from types import MappingProxyType, MethodType
-from typing import Never, NotRequired, TypedDict, Unpack
+from types import MethodType
+from typing import Never, NotRequired, Self, TypedDict, Unpack
 
 import jax
 import numpy as np
 import pytest
 
-from _lcm.dtypes import safe_to_int_dtype
+from _lcm.dtypes import safe_to_int_dtype_with_writer
 from _lcm.engine import Regime as EngineRegime
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.simulation import process_grids
@@ -30,13 +31,13 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.time import TimeAxis
 from _lcm.typing import (
     ArrayTree,
     FlatParams,
     PytreeValue,
     RegimeNamesToIds,
-    SimulationPolicy,
 )
 from _lcm.utils.logging import LogLevel
 from lcm import NormalIIDProcess
@@ -51,19 +52,38 @@ from lcm.typing import (
     RegimeName,
     ValueND,
 )
+from tests.simulation._process_grid_owner import ProcessGridOwner
+
+
+@dataclass(frozen=True, kw_only=True)
+class _FunctionWriter:
+    """An owner that places each leaf with `write`, copies plainly, holds nothing."""
+
+    write: Callable[..., jax.Array]
+
+    def with_written(
+        self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
+    ) -> tuple[jax.Array, Self]:
+        return self.write(value=value, dtype=dtype, name=name), self
+
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        del label
+        return jax.device_put(leaf, may_alias=False), self
 
 
 class PrepareChunkArguments(TypedDict):
-    regimes: MappingProxyType[RegimeName, EngineRegime]
+    regimes: frozendict[RegimeName, EngineRegime]
     flat_params: FlatParams
-    values: Mapping[int, Mapping[RegimeName, jax.Array]]
+    values: StoredValues
     ages: TimeAxis
-    initial_conditions: Mapping[str, jax.Array]
+    initial_conditions: frozendict[str, jax.Array]
     regime_names_to_ids: RegimeNamesToIds
     original_population: int
     independent_taste: bool
     log_level: LogLevel
-    policies: NotRequired[Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None]
+    policies: NotRequired[StoredPolicies | None]
     process_grid_resolver: NotRequired[ProcessGridResolver | None]
     max_compilation_workers: NotRequired[int | None]
     group_sizes: NotRequired[tuple[int, ...] | None]
@@ -71,14 +91,14 @@ class PrepareChunkArguments(TypedDict):
 
 class RequiredBytesArguments(TypedDict):
     profile: SimulationChunkProfile
-    resident: Mapping[jax.Device, int]
+    resident: frozendict[jax.Device, int]
     devices: tuple[jax.Device, ...]
 
 
 class HeadroomArguments(TypedDict):
     live: DeviceBufferFootprint
-    destination_bytes: Mapping[jax.Device, int]
-    scratch_bytes: Mapping[jax.Device, int]
+    destination_bytes: frozendict[jax.Device, int]
+    scratch_bytes: frozendict[jax.Device, int]
     budget_bytes: int
     devices: tuple[jax.Device, ...]
     budget_note: NotRequired[str]
@@ -86,24 +106,25 @@ class HeadroomArguments(TypedDict):
 
 class DispatchArguments(TypedDict):
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: frozendict[ReferenceName, PytreeValue]
     agent_arg_names: tuple[ReferenceName, ...]
     devices: tuple[jax.Device, ...]
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
     budget_bytes: int
-    static_arguments: NotRequired[Mapping[str, StaticArgument]]
+    static_arguments: NotRequired[frozendict[str, StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
 class ActionGridArguments(TypedDict):
     action_names: tuple[ActionName, ...]
-    grids: MappingProxyType[ActionName, FloatND | IntND]
+    grids: frozendict[ActionName, FloatND | IntND]
     retained_arrays: ArrayTree
+    memory: SimulationMemory | None
 
 
 class ProcessStageArguments(TypedDict):
-    parameters: Mapping[ParameterName, process_grids.ProcessValue]
+    parameters: frozendict[ParameterName, process_grids.ProcessValue]
     n_points: int
     required: jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -111,6 +132,8 @@ class ProcessStageArguments(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 try:
@@ -139,20 +162,20 @@ def test_numeric_entry_stages_and_pads_on_the_first_actual_device(
         devices=devices,
         budget_bytes=2**20,
     )
-    initial = canonicalize_initial_conditions(
+    initial, owner = canonicalize_initial_conditions(
         initial_conditions={"regime_id": source},
-        regimes=MappingProxyType({}),
+        regimes=frozendict({}),
         array_writer=owner,
     )
-    owner.publish(stage="initial", tree=initial)
+    owner = owner.with_published(stage="initial", tree=initial)
     assert initial["regime_id"].devices() == {devices[0]}
-    padded, count = owner.pad(initial_conditions=initial, multiple=3)
+    padded, count, owner = owner.with_padded(initial_conditions=initial, multiple=3)
     assert count == 7
     assert padded["regime_id"].devices() == {devices[0]}
     np.testing.assert_array_equal(padded["regime_id"], [0, 1, 2, 3, 4, 5, 6, 6, 6])
-    owner.publish(stage="initial", tree=padded)
+    owner = owner.with_published(stage="initial", tree=padded)
     placed = place_simulation_arguments(
-        arguments=padded,
+        arguments=frozendict(padded),
         agent_arg_names=("regime_id",),
         value_reads=(),
         devices=devices,
@@ -181,7 +204,7 @@ def test_retained_source_on_an_excluded_device_still_consumes_its_budget() -> No
         budget_bytes=63,
     )
     with pytest.raises(ExecutionPlanningError, match="budget"):
-        safe_to_int_dtype(
+        safe_to_int_dtype_with_writer(
             value=np.array([1], dtype=np.int64), name="small", array_writer=owner
         )
     np.testing.assert_array_equal(source, np.arange(16, dtype=np.int32))
@@ -205,19 +228,18 @@ def test_foreign_value_copies_preserve_ordered_source_mesh(
         devices=tuple(jax.devices()[1:3]),
         budget_bytes=2**20,
     )
-    first = owner.copy_solution_leaf(leaf=source, label="first")
-    second = owner.copy_solution_leaf(leaf=source, label="second")
+    first, owner = owner.with_copied_leaf(leaf=source, label="first")
+    second, owner = owner.with_copied_leaf(leaf=source, label="second")
     assert len(owner.operations.cache) == 1
     for array in (first, second):
         assert array.sharding == sharding
         assert isinstance(array.sharding, jax.NamedSharding)
         assert tuple(array.sharding.mesh.devices.flat) == devices
         np.testing.assert_array_equal(array, levels)
-    owner.release_foreign_copies()
+    owner = owner.without_foreign_copies()
     first.delete()
     np.testing.assert_array_equal(source, levels)
     np.testing.assert_array_equal(second, levels)
-    owner.close()
 
 
 def test_foreign_copy_peak_is_charged_on_excluded_source_device(
@@ -232,12 +254,12 @@ def test_foreign_copy_peak_is_charged_on_excluded_source_device(
         devices=tuple(jax.devices()[1:]),
         budget_bytes=2**20,
     )
-    copied = owner.copy_solution_leaf(leaf=source, label="profile")
+    copied, owner = owner.with_copied_leaf(leaf=source, label="profile")
     assert copied.devices() == {jax.devices()[0]}
     compiled = next(iter(owner.operations.cache.values()))
-    owner.release_foreign_copies()
+    owner = owner.without_foreign_copies()
     copied.delete()
-    owner.budget_bytes = compiled.peak_bytes - 1
+    owner = replace(owner, budget_bytes=compiled.peak_bytes - 1)
     assert owner.budget_bytes >= source.nbytes
 
     def forbidden[T](*args: T, **kwargs: T) -> Never:
@@ -246,7 +268,7 @@ def test_foreign_copy_peak_is_charged_on_excluded_source_device(
 
     monkeypatch.setattr(jax.stages.Compiled, "__call__", forbidden)
     with pytest.raises(ExecutionPlanningError, match="budget"):
-        owner.copy_solution_leaf(leaf=source, label="rejected")
+        owner.with_copied_leaf(leaf=source, label="rejected")
     np.testing.assert_array_equal(source, np.arange(257, dtype=np.float32))
 
 
@@ -265,11 +287,10 @@ def test_foreign_copy_cache_distinguishes_source_device_order() -> None:
             jax.make_mesh((3,), ("source",), devices=devices), jax.P("source")
         )
         source = jax.device_put(np.arange(12, dtype=np.float32), layout)
-        copy = owner.copy_solution_leaf(leaf=source, label="ordered")
+        copy, owner = owner.with_copied_leaf(leaf=source, label="ordered")
         assert copy.sharding == layout
         np.testing.assert_array_equal(copy, np.arange(12, dtype=np.float32))
     assert len(owner.operations.cache) == 2
-    owner.close()
 
 
 @pytest.mark.parametrize("order", [(3, 1, 2), (2, 3, 1)])
@@ -317,7 +338,10 @@ def test_native_archive_upload_and_copy_keep_actual_device_ownership(
 
         for entry in entries:
             entry._materialize(
-                template=None, template_snapshot=None, array_writer=preload
+                template=None,
+                template_snapshot=None,
+                array_copier=_FunctionWriter(write=preload),
+                host_uploads=True,
             )
     actual = model.simulate(
         params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -345,7 +369,7 @@ def test_native_archive_upload_and_copy_keep_actual_device_ownership(
         assert all(value.devices() == {first_selected} for value in cache_arrays)
     # Resolved private leaves preserve cache layout even when its source mesh
     # includes a same-platform device excluded from the simulation execution mesh.
-    resolved = next(iter(loaded._consumed_views.values()))[0]
+    resolved = next(iter(loaded._consumed_views.entries.values()))[0]
     for period, by_regime in resolved.items():
         for regime, value in by_regime.items():
             cached = _native_cache(_native_entries(loaded)[(period, regime)]).leaves[0]
@@ -404,7 +428,12 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         return jax.device_put(value, jax.NamedSharding(source_mesh, spec))
 
     for entry in entries:
-        entry._materialize(template=None, template_snapshot=None, array_writer=preload)
+        entry._materialize(
+            template=None,
+            template_snapshot=None,
+            array_copier=_FunctionWriter(write=preload),
+            host_uploads=True,
+        )
     original_prepare = model_module.prepare_simulation_chunks
     original_required = chunk_admission._required_bytes
     banks: list[jax.Array] = []
@@ -417,7 +446,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
     ) -> PreparedSimulationChunks:
         existing = resident_bytes_by_device(
             live=retained_footprint,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=(source_device,),
         )[source_device]
         assert 0 < existing < budget
@@ -433,7 +462,7 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         assert (
             resident_bytes_by_device(
                 live=live,
-                arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+                arguments=DeviceBufferFootprint(spans=frozendict({})),
                 devices=(source_device,),
             )[source_device]
             == budget
@@ -452,7 +481,9 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
 
     monkeypatch.setattr(model_module, "prepare_simulation_chunks", prepare)
     monkeypatch.setattr(chunk_admission, "_required_bytes", required)
-    monkeypatch.setattr(model_module, "simulate", _forbid_source_overflow_dispatch)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forbid_source_overflow_dispatch
+    )
     with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
         model.simulate(
             params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -543,7 +574,7 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
                 ),
             )
             assert not any(missing.values())
-            nothing = DeviceBufferFootprint(spans=MappingProxyType({}))
+            nothing = DeviceBufferFootprint(spans=frozendict({}))
             complete = union_buffer_footprints(
                 footprints=(active_owners, active_sources)
             )
@@ -600,10 +631,14 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
 
     def resolve(
         self: PreflightActionGrids, **kwargs: Unpack[ActionGridArguments]
-    ) -> Mapping[ActionName, jax.Array]:
-        product = original_resolve(self, **kwargs)
+    ) -> tuple[
+        frozendict[ActionName, FloatND | IntND],
+        PreflightActionGrids,
+        SimulationMemory | None,
+    ]:
+        product, grids, memory = original_resolve(self, **kwargs)
         products.append(product)
-        return product
+        return product, grids, memory
 
     monkeypatch.setattr(operand_placement, "require_transfer_headroom", headroom)
     monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", dispatch)
@@ -615,8 +650,10 @@ def test_preflight_action_products_use_the_selected_entry_device(  # noqa: PLR09
     assert source_accounting_checks == [True]
     assert len(products) == 1
     assert all(array.devices() == {entry_device} for array in products[0].values())
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    # Every action combination once; which action varies fastest is not pinned.
+    assert sorted(
+        zip(products[0]["choice"].tolist(), products[0]["saving"].tolist(), strict=True)
+    ) == [(choice, saving) for choice in (0, 1) for saving in (0, 1, 2)]
     np.testing.assert_array_equal(
         result.to_dataframe(use_categorical_codes=True)
         .iloc[0][["choice", "saving", "value"]]
@@ -633,21 +670,27 @@ def _observe_selected_stages(
     produced: list[ValueND],
     **kwargs: Unpack[ProcessStageArguments],
 ) -> ValueND:
-    assert self.temporary_roots
-    placed_parameters = self.temporary_roots[0]
+    assert kwargs["temporary"]
+    placed_parameters = kwargs["temporary"][0]
     assert isinstance(placed_parameters, Mapping)
     for parameter in placed_parameters.values():
         assert parameter.devices() == set(self.devices)
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=parameter),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
     for previous in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=previous),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
@@ -668,12 +711,14 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
         jax.make_mesh((len(devices),), ("support",), devices=devices), jax.P()
     )
     dtype = np.float64 if jax.config.x64_enabled else np.float32
-    parameters = {
-        name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
-        for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
-    }
-    owner = process_grids.SimulationProcessGrids(
-        live_footprint=lambda: measure_buffer_footprint(tree=parameters),
+    parameters = frozendict(
+        {
+            name: jax.device_put(np.asarray(value, dtype=dtype), jax.devices()[0])
+            for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0))
+        }
+    )
+    owner = ProcessGridOwner(
+        live=parameters,
         devices=devices,
         budget_bytes=2**20,
         operations=ProfiledSimulationOperations(),
@@ -703,4 +748,3 @@ def test_normal_stages_preserve_selected_mesh_and_cumulative_ownership(
     for name, value in (("mu", 2.0), ("sigma", 1.0), ("n_std", 2.0)):
         assert parameters[name].devices() == {jax.devices()[0]}
         np.testing.assert_array_equal(parameters[name], value)
-    assert not owner.temporary_roots

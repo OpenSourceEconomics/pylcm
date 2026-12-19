@@ -140,14 +140,14 @@ def test_flattening_a_target_keeps_the_scale_its_coefficients_need() -> None:
     got = _aggregate_joint_lottery(
         certainty_equivalent=_InheritedLinearExpectation(),
         # The engine aggregates each member's slice of the nodes on its own.
-        lottery_values=[values[:, 0], jnp.asarray([0.0], dtype=dtype)],
-        lottery_weights=[weighted, jnp.asarray([0.5], dtype=dtype)],
-        lottery_shifts=[
+        lottery_values=(values[:, 0], jnp.asarray([0.0], dtype=dtype)),
+        lottery_weights=(weighted, jnp.asarray([0.5], dtype=dtype)),
+        lottery_shifts=(
             product_shifts + node_shifts,
             jnp.asarray([0], dtype=jnp.int32),
-        ],
-        ce_flat_param_names={},
-        states_actions_params={},
+        ),
+        ce_flat_param_names=frozendict({}),
+        states_actions_params=frozendict(),
     )
 
     np.testing.assert_array_almost_equal(got, 0.5, decimal=DECIMAL_PRECISION)

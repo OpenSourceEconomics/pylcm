@@ -24,7 +24,14 @@ from lcm.exceptions import ModelInitializationError
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import AgeCaseLaw, AgeSelector
-from lcm.typing import FloatND, RegimeName, ScalarInt, UserAge, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserAge,
+    UserFunction,
+)
 
 AGES = AgeGrid(start=25, inclusive_stop=75, step="10Y")
 
@@ -36,14 +43,22 @@ class RegimeId:
     dead: ScalarInt
 
 
-def _utility(*, wealth: FloatND) -> FloatND:
+def _utility(*, wealth: ContinuousState) -> FloatND:
     return wealth
+
+
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _zero_utility() -> float:
+    return 0.0
 
 
 def _regime() -> Regime:
     return Regime(
         states={"wealth": LinSpacedGrid(start=0, stop=100, n_points=3)},
-        state_transitions={"wealth": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
         functions={"utility": _utility},
     )
 
@@ -76,12 +91,18 @@ def _regimes() -> dict[RegimeName, Regime]:
     return {
         "working": _regime(),
         "retirement": _regime(),
-        "dead": Regime(functions={"utility": lambda: 0.0}),
+        "dead": Regime(functions={"utility": _zero_utility}),
     }
 
 
 type InitialNodesFixture = (
-    UserInitialNodes | str | tuple[str, ...] | Mapping[str, RegimeName] | None
+    UserInitialNodes
+    | str
+    | tuple[str, ...]
+    | Mapping[str, RegimeName]
+    | tuple[tuple[int, RegimeName], ...]
+    | frozenset[tuple[int, RegimeName]]
+    | None
 )
 
 
@@ -114,8 +135,8 @@ def test_model_initial_nodes_has_no_default() -> None:
 @pytest.mark.parametrize(
     ("initial_nodes", "match"),
     [
-        ({}, r"^`initial_nodes` must be a nonempty mapping .*; got \{\}\.$"),
-        ({25: ()}, r"a nonempty sequence of names; got \(\)\.$"),
+        ({}, r"^`InitialNodes.by_age` must be nonempty\.$"),
+        ({25: ()}, r"requires nonempty regime names; got \(\)\.$"),
         ({25: "unknown"}, r"names unknown regime\(s\) \['unknown'\]"),
     ],
     ids=["empty", "empty-rule", "unknown"],
@@ -169,6 +190,45 @@ def test_initial_nodes_are_the_cartesian_union_of_rules(
 ) -> None:
     """Each rule contributes ages times names; rules are unioned."""
     assert _model(initial_nodes=initial_nodes).graph.initial_nodes == expected
+
+
+@pytest.mark.parametrize(
+    "initial_nodes",
+    [((25, "working"),), frozenset({(25, "working")}), ("working",)],
+    ids=["tuple-of-pairs", "set-of-pairs", "tuple-of-names"],
+)
+def test_model_refuses_initial_nodes_that_are_not_a_mapping(
+    initial_nodes: InitialNodesFixture,
+) -> None:
+    """Starts are an `InitialNodes` or its short form, a mapping from ages."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"^`initial_nodes` takes `InitialNodes\(by_age=\.\.\.\)` or "
+        r"`InitialNodes\(by_period=\.\.\.\)`, or a mapping from age selectors",
+    ):
+        _model(initial_nodes=initial_nodes)
+
+
+def test_bare_mapping_accepts_a_set_of_regime_names() -> None:
+    """A set of names is as good in the short form as in `InitialNodes`."""
+    model = _model(initial_nodes={25: frozenset({"working", "dead"})})
+    assert model.initial_nodes.by_age == {25: ("dead", "working")}
+
+
+def test_bare_mapping_is_initial_nodes_by_age() -> None:
+    """The short form publishes what `InitialNodes(by_age=...)` publishes."""
+    by_age: dict[AgeSelector, RegimeName | list[RegimeName]] = {
+        (25, 35): ["working", "dead", "working"],
+        65: "retirement",
+    }
+    short = _model(initial_nodes=by_age)
+    explicit = _model(initial_nodes=lcm.InitialNodes(by_age=by_age))
+    assert short.initial_nodes == explicit.initial_nodes
+    assert short.initial_nodes.by_age == {
+        25: ("dead", "working"),
+        35: ("dead", "working"),
+        65: ("retirement",),
+    }
 
 
 def test_initial_nodes_are_immutable() -> None:
@@ -235,13 +295,13 @@ def test_explicit_initial_nodes_checks_model_coordinates(
 
 def test_explicit_initial_nodes_round_trip_preserves_fingerprint() -> None:
     """Equivalent declarations and reconstruction keep the model identity."""
-    legacy = _model(initial_nodes=((25, "working"), (35, "working")))
+    short = _model(initial_nodes={25: "working", 35: "working"})
     explicit = _model(
         initial_nodes=lcm.InitialNodes(by_age={range(25, 36, 10): "working"})
     )
     rebuilt = _model(initial_nodes=explicit.initial_nodes)
     assert (
-        legacy._model_structure_fingerprint
+        short._model_structure_fingerprint
         == explicit._model_structure_fingerprint
         == rebuilt._model_structure_fingerprint
     )
@@ -259,16 +319,6 @@ def test_explicit_initial_nodes_field_is_frozen() -> None:
     nodes = lcm.InitialNodes(by_age={25: "working"})
     with pytest.raises(AttributeError):
         nodes.by_age = {35: ("working",)}  # ty: ignore[invalid-assignment]
-
-
-def test_explicit_initial_nodes_normalizes_legacy_pickle_state() -> None:
-    """Restoring a model with stored pairs publishes the explicit declaration."""
-    model = _model(initial_nodes={25: "working"})
-    state = model.__getstate__()
-    state["initial_nodes"] = model.graph.initial_nodes  # ty: ignore[invalid-typed-dict-key]
-    restored = object.__new__(Model)
-    restored.__setstate__(state)
-    assert restored.initial_nodes == lcm.InitialNodes(by_age={25: "working"})
 
 
 @pytest.mark.parametrize(
@@ -294,9 +344,10 @@ def test_declarations_reject_positional_arguments(
     kwargs: dict[str, int | str | UserFunction | Mapping[AgeSelector, RegimeName]],
 ) -> None:
     """Declaration constructors take keyword arguments only."""
-    first, *rest = kwargs.values()
-    with pytest.raises(TypeError, match="positional"):
-        call(first, **dict(zip(list(kwargs)[1:], rest, strict=True)))
+    for key, positional in kwargs.items():
+        remaining = {name: item for name, item in kwargs.items() if name != key}
+        with pytest.raises(TypeError, match="positional"):
+            call(positional, **remaining)
 
 
 def _until_periods(

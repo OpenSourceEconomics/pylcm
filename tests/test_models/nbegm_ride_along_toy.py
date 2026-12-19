@@ -12,6 +12,7 @@ budget and continuation. The brute variant (`GridSearch`) productmaps over
 """
 
 from dataclasses import replace
+from typing import Literal
 
 import jax.numpy as jnp
 
@@ -96,6 +97,11 @@ def resources(
     return liquid + base_income[kind] - tax
 
 
+def reversed_kind(kind: DiscreteState) -> DiscreteState:
+    """Swap the two kinds, so a next-period read crosses `kind` codes."""
+    return 1 - kind
+
+
 def build_model(
     *,
     variant: str = "brute",
@@ -109,6 +115,7 @@ def build_model(
     savings_max: float = 28.0,
     nbegm_overrides: NBEGMKwargs | None = None,
     distributed_kind: bool = False,
+    kind_law: Literal["fixed", "reversed"] = "fixed",
     execution_config: lcm.ExecutionConfig = lcm.ExecutionConfig(),  # noqa: B008
 ) -> Model:
     """Create the (alive, dead) tax toy with a deterministic ride-along `kind`.
@@ -177,7 +184,13 @@ def build_model(
             if distributed_kind
             else {"kind": DiscreteGrid(category_class=ConsumerKind)}
         ),
-        extra_state_transitions={"kind": {"alive": lcm.fixed_transition("kind")}},
+        extra_state_transitions={
+            "kind": {
+                "alive": lcm.fixed_transition("kind")
+                if kind_law == "fixed"
+                else reversed_kind
+            }
+        },
         model_states=(
             {"kind": DiscreteGrid(category_class=ConsumerKind)}
             if distributed_kind

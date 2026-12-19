@@ -104,7 +104,7 @@ def test_right_identical_ordinary_tie_goes_to_the_lowest_outer_index() -> None:
     np.testing.assert_array_equal([row.left.savings for row in raw], [0.25, 0.625])
     # Raw left owner0 is ineligible at actual b3/8, but the value argmax only
     # compares the tied ordinary values, so O0 keeps the read.
-    pool = {**pool, "stock": jnp.asarray(1.5)}
+    pool = frozendict({**pool, "stock": jnp.asarray(1.5)})
     floor, _, status = query.evaluate_floor(pool=pool)
     np.testing.assert_array_equal(floor, 0.375)
     assert not bool(status.nonfinite_floor | status.invalid_shifted_grid)

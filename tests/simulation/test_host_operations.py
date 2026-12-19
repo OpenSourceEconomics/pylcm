@@ -8,7 +8,6 @@ import gc
 import weakref
 from collections.abc import Callable, Mapping
 from functools import partialmethod
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax
@@ -20,17 +19,20 @@ from _lcm.execution.workspace_planning import compiler_peak_bytes
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     _abstract_operation,
+    store_entry,
 )
 from _lcm.simulation.membership import initialize_agent_membership
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.residency import DeviceBufferFootprint, measure_buffer_footprint
+from _lcm.simulation.runtime import _build_context, _operand_signature
 from _lcm.simulation.simulate import _lookup_values_from_indices
 from _lcm.simulation.transitions import (
     _advance_states_for_agents,
     _draw_random_regime_ids,
 )
 from _lcm.typing import FootprintTree, PytreeValue, ShapeDtypePytree
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 from tests.conftest import assert_agrees_to_ulp
@@ -49,7 +51,7 @@ pytestmark = pytest.mark.skipif(
 
 class _DispatchArguments(TypedDict):
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, PytreeValue]
+    arguments: frozendict[ReferenceName, PytreeValue]
     agent_arg_names: tuple[ReferenceName, ...]
     devices: tuple[jax.Device, ...]
     live_footprint: Callable[[], DeviceBufferFootprint]
@@ -66,7 +68,7 @@ class _OwnedInputs:
 
     def __call__(self) -> DeviceBufferFootprint:
         jax.block_until_ready(self.arrays)
-        return measure_buffer_footprint(tree=self.arrays)
+        return measure_buffer_footprint(tree=tuple(self.arrays))
 
 
 def _shift(*, state: jax.Array, offset: float = 1.0) -> jax.Array:
@@ -90,11 +92,11 @@ def _operation_case(
         return (
             _advance_states_for_agents,
             {
-                "states_per_regime": MappingProxyType(
-                    {"target": MappingProxyType({"wealth": jnp.arange(6.0)})}
+                "states_per_regime": frozendict(
+                    {"target": frozendict({"wealth": jnp.arange(6.0)})}
                 ),
-                "next_states_per_regime": MappingProxyType(
-                    {"target": MappingProxyType({"wealth": jnp.arange(6.0) + 2})}
+                "next_states_per_regime": frozendict(
+                    {"target": frozendict({"wealth": jnp.arange(6.0) + 2})}
                 ),
                 "agent_indices": jnp.asarray([True, False, True, False, True, False]),
             },
@@ -114,9 +116,7 @@ def _operation_case(
         _lookup_values_from_indices,
         {
             "flat_indices": jnp.asarray([0, 3, 7, 12, 1, 14], dtype=jnp.int32),
-            "grids": MappingProxyType(
-                {"saving": jnp.arange(3.0), "labour": jnp.arange(5.0)}
-            ),
+            "grids": (jnp.arange(3.0), jnp.arange(5.0)),
         },
         ("flat_indices",),
     )
@@ -129,10 +129,10 @@ def test_profiled_operations_preserve_original_arithmetic(*, operation: str) -> 
     dispatcher = ProfiledSimulationOperations()
     actual = dispatcher.dispatch(
         function=function,
-        arguments=arguments,
+        arguments=frozendict(arguments),
         agent_arg_names=agent_names,
         devices=(jax.devices()[0],),
-        live_footprint=_OwnedInputs(arrays=[arguments]),
+        live_footprint=_OwnedInputs(arrays=[frozendict(arguments)]),
         budget_devices=(jax.devices()[0],),
         budget_bytes=1_000_000,
     )
@@ -157,7 +157,7 @@ def test_retained_growth_rechecks_the_same_cached_executable() -> None:
     dispatcher = ProfiledSimulationOperations()
     kwargs: _DispatchArguments = {
         "function": _shift,
-        "arguments": {"state": state},
+        "arguments": frozendict({"state": state}),
         "agent_arg_names": ("state",),
         "devices": (jax.devices()[0],),
         "live_footprint": provider,
@@ -189,7 +189,7 @@ def test_impossible_inventory_refuses_before_compilation() -> None:
     with pytest.raises(ExecutionPlanningError, match="budget"):
         dispatcher.dispatch(
             function=_shift,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -211,7 +211,7 @@ def test_dispatch_rejects_a_closure_before_caching_it() -> None:
     with pytest.raises(ExecutionPlanningError, match="module-level"):
         dispatcher.dispatch(
             function=shift_by_offset,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -226,15 +226,19 @@ def test_static_bindings_include_types() -> None:
     state = jnp.arange(4.0)
     kwargs: _BudgetedDispatchArguments = {
         "function": _typed_static_shift,
-        "arguments": {"state": state},
+        "arguments": frozendict({"state": state}),
         "agent_arg_names": ("state",),
         "devices": (jax.devices()[0],),
         "live_footprint": _OwnedInputs(arrays=[state]),
         "budget_devices": (jax.devices()[0],),
         "budget_bytes": 1_000_000,
     }
-    boolean = dispatcher.dispatch(**kwargs, static_arguments={"selector": True})
-    integer = dispatcher.dispatch(**kwargs, static_arguments={"selector": 1})
+    boolean = dispatcher.dispatch(
+        **kwargs, static_arguments=frozendict({"selector": True})
+    )
+    integer = dispatcher.dispatch(
+        **kwargs, static_arguments=frozendict({"selector": 1})
+    )
     np.testing.assert_array_equal(boolean, np.arange(4.0) + 1)
     np.testing.assert_array_equal(integer, np.arange(4.0) + 2)
     assert len(dispatcher.cache) == 2
@@ -253,7 +257,7 @@ def test_ordered_agent_meshes_have_distinct_compiled_placement() -> None:
         state = jax.device_put(jnp.arange(6.0), jax.NamedSharding(mesh, jax.P("X")))
         result = dispatcher.dispatch(
             function=_shift,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=ordered,
             live_footprint=_OwnedInputs(arrays=[state]),
@@ -273,13 +277,13 @@ def test_static_float_bindings_preserve_signed_zero() -> None:
     for selector in (0.0, -0.0):
         result = dispatcher.dispatch(
             function=_static_zero_sign,
-            arguments={"state": state},
+            arguments=frozendict({"state": state}),
             agent_arg_names=("state",),
             devices=(jax.devices()[0],),
             live_footprint=_OwnedInputs(arrays=[state]),
             budget_devices=(jax.devices()[0],),
             budget_bytes=1_000_000,
-            static_arguments={"selector": selector},
+            static_arguments=frozendict({"selector": selector}),
         )
         np.testing.assert_array_equal(result, np.full(4, np.signbit(selector)))
     assert len(dispatcher.cache) == 2
@@ -299,18 +303,18 @@ def test_constant_membership_outputs_keep_the_actual_ordered_agent_layout() -> N
         sharding = jax.NamedSharding(mesh, jax.P("X"))
         regimes = jax.device_put(np.arange(6, dtype=np.int32), sharding)
         roles = jax.device_put(np.arange(10, 16, dtype=np.int32), sharding)
-        expected = initialize_agent_membership(
+        expected, _ = initialize_agent_membership(
             initial_regime_ids=regimes,
             initial_own_member=roles,
         )
-        memory = SimulationMemory(
+        memory = SimulationMemory.open(
             budget_bytes=2**24,
             devices=tuple(devices),
             agent_devices=ordered,
             operations=operations,
             inputs=measure_buffer_footprint(tree=(regimes, roles, expected)),
         )
-        actual = initialize_agent_membership(
+        actual, _ = initialize_agent_membership(
             initial_regime_ids=regimes,
             initial_own_member=roles,
             memory=memory,
@@ -325,7 +329,6 @@ def test_constant_membership_outputs_keep_the_actual_ordered_agent_layout() -> N
         np.testing.assert_array_equal(actual[1], np.full(6, -1, dtype=np.int32))
         np.testing.assert_array_equal(regimes, np.arange(6, dtype=np.int32))
         np.testing.assert_array_equal(roles, np.arange(10, 16, dtype=np.int32))
-        memory.close_unit()
     assert len(operations.cache) == 2
 
 
@@ -368,8 +371,8 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
     for agent_outputs in (False, True, False):
         result = operations.dispatch(
             function=_static_zero_sign,
-            arguments={"state": state},
-            static_arguments={"selector": -0.0},
+            arguments=frozendict({"state": state}),
+            static_arguments=frozendict({"selector": -0.0}),
             agent_arg_names=("state",),
             agent_outputs=agent_outputs,
             devices=ordered,
@@ -384,7 +387,9 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
             item for item in operations.cache.values() if item.executable is executable
         )
         profiles.append(profile)
-        assert profile.peak_bytes == compiler_peak_bytes(compiled=executable, widths={})
+        assert profile.peak_bytes == compiler_peak_bytes(
+            compiled=executable, widths=frozendict({})
+        )
         assert isinstance(result, jax.Array)
         assert isinstance(result.sharding, jax.NamedSharding)
         assert tuple(result.sharding.mesh.devices.flat) == ordered
@@ -402,6 +407,67 @@ def test_agent_output_contract_selects_its_own_profile_and_executable(
     np.testing.assert_array_equal(state, np.arange(6, dtype=np.int32))
 
 
+def _difference(
+    *, left: jax.Array, right: jax.Array, scale: int, offset: int
+) -> jax.Array:
+    return scale * (left - right) + offset
+
+
+def test_preparation_reuses_frozen_argument_tables() -> None:
+    """Hand the original immutable bindings to the builder and static adapter."""
+    devices = (jax.devices()[0],)
+    shape = jax.ShapeDtypeStruct(
+        (2,), jnp.int32, sharding=agent_operand_sharding(devices=devices)
+    )
+    arguments = frozendict({"right": shape, "left": shape})
+    static = frozendict({"scale": 3, "offset": 1})
+    context = _build_context(arguments=arguments, period=0)
+    _, _, validated, _ = _abstract_operation(
+        function=_difference,
+        arguments=arguments,
+        static_arguments=static,
+        agent_arg_names=("left", "right"),
+        devices=devices,
+        agent_outputs=False,
+    )
+    assert context.call_arguments is arguments
+    assert validated is static
+
+
+def test_dispatch_binds_reordered_operands_by_name() -> None:
+    """An abstract profile survives independently reordered static and array inputs."""
+    devices = (jax.devices()[0],)
+    sharding = agent_operand_sharding(devices=devices)
+    shape = jax.ShapeDtypeStruct((2,), jnp.int32, sharding=sharding)
+    operations = ProfiledSimulationOperations()
+    profile = operations.prepare_abstract(
+        function=_difference,
+        arguments=frozendict({"right": shape, "left": shape}),
+        static_arguments=frozendict({"scale": 3, "offset": 1}),
+        agent_arg_names=("left", "right"),
+        devices=devices,
+    )
+    left = jax.device_put(np.array([5, 9], dtype=np.int32), sharding)
+    right = jax.device_put(np.array([3, 5], dtype=np.int32), sharding)
+    arguments = frozendict({"left": left, "right": right})
+    assert _operand_signature(arguments=arguments) == _operand_signature(
+        arguments=frozendict({"right": right, "left": left})
+    )
+    actual = operations.dispatch(
+        function=_difference,
+        arguments=arguments,
+        static_arguments=frozendict({"offset": 1, "scale": 3}),
+        agent_arg_names=("left", "right"),
+        devices=devices,
+        live_footprint=_OwnedInputs(arrays=[left, right]),
+        budget_devices=devices,
+        budget_bytes=1_000_000,
+    )
+    np.testing.assert_array_equal(actual, [7, 13])
+    assert len(operations.cache) == 1
+    assert next(iter(operations.cache.values())) is profile
+
+
 def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
     device = jax.devices()[0]
     state = jax.ShapeDtypeStruct(
@@ -409,10 +475,10 @@ def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
     )
     _key, abstract, _static, _output_sharding = _abstract_operation(
         function=_shift,
-        arguments={"state": state},
+        arguments=frozendict({"state": state}),
         agent_arg_names=("state",),
         devices=(device,),
-        static_arguments=MappingProxyType({}),
+        static_arguments=frozendict({}),
         agent_outputs=False,
     )
     return abstract
@@ -420,7 +486,7 @@ def _abstract_shift_operands() -> Mapping[ReferenceName, ShapeDtypePytree]:
 
 def test_abstract_operation_returns_read_only_operands() -> None:
     """The abstract operands an operation is keyed and lowered on are read-only."""
-    assert type(_abstract_shift_operands()) is MappingProxyType
+    assert type(_abstract_shift_operands()) is frozendict
 
 
 def test_abstract_operands_round_trip_through_jax_tree_utilities() -> None:
@@ -430,4 +496,14 @@ def test_abstract_operands_round_trip_through_jax_tree_utilities() -> None:
 
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
-    assert (type(rebuilt), dict(rebuilt)) == (MappingProxyType, dict(abstract))
+    assert (type(rebuilt), dict(rebuilt)) == (frozendict, dict(abstract))
+
+
+@pytest.mark.parametrize("max_entries", [None, 2])
+def test_store_entry_replaces_the_entry_under_its_key(max_entries: int | None) -> None:
+    """A stored value replaces whatever another call stored under the key."""
+    cache: SharedCache[str, jax.Array] = SharedCache(max_entries=max_entries)
+    first, second = jnp.zeros(1), jnp.zeros(1)
+    store_entry(cache=cache, key="key", value=first)
+    store_entry(cache=cache, key="key", value=second)
+    assert cache.get("key") is second

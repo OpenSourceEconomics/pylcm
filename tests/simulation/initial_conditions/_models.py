@@ -28,6 +28,22 @@ from lcm.typing import (
 from tests.test_models.basic_discrete import Health
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _keep_health(health: DiscreteState) -> DiscreteState:
+    return health
+
+
+def _zero_utility() -> float:
+    return 0.0
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
 def make_minimal_model() -> Model:
     """Minimal model with two states (wealth, health) for initial states tests."""
 
@@ -54,17 +70,17 @@ def make_minimal_model() -> Model:
             "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
-            "health": lambda health: health,
+            "wealth": _keep_wealth,
+            "health": _keep_health,
         },
     )
 
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
 
     return Model(
-        regimes={"active": alive, "terminal": dead},
+        regimes={"terminal": dead, "active": alive},
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "active"},
@@ -110,7 +126,7 @@ def make_constraint_model(
         functions={"utility": utility},
     )
     dead_regime = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
         regimes={"working_life": working_regime, "dead": dead_regime},
@@ -172,14 +188,14 @@ def make_constrained_asymmetric_model() -> Model:
     )
 
     dead = UserRegime(
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
     )
 
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},
@@ -225,20 +241,20 @@ def make_asymmetric_state_model() -> Model:
             "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
-            "health": lambda health: health,
+            "wealth": _keep_wealth,
+            "health": _keep_health,
         },
     )
 
     dead = UserRegime(
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
     )
 
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive", 1: "alive", 2: "dead"},
@@ -301,7 +317,7 @@ def make_state_only_constraint_model(
         constraints={"solvent": solvent},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=RegimeId,
         execution_config=ExecutionConfig(device_memory_bytes=device_memory_bytes),
@@ -358,10 +374,10 @@ def make_period_constraint_model() -> Model:
         constraints={"affordable": affordable},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
         regime_id_class=RegimeId,
         fixed_params={"alive": {"affordable": {"floor": 0.5}}},
@@ -414,10 +430,10 @@ def make_joint_constraint_model() -> Model:
         constraints={"at_least": at_least, "borrowing": borrowing},
     )
     dead = UserRegime(
-        functions={"utility": lambda: 0.0},
+        functions={"utility": _zero_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive", 1: "alive"},
@@ -444,11 +460,13 @@ class HetRegimeId:
     dead: ScalarInt
 
 
-def _het_utility(*, wealth: float, health: int, bonus: float) -> float:
+def _het_utility(
+    *, wealth: ContinuousState, health: DiscreteState, bonus: float
+) -> FloatND:
     return wealth + health + bonus
 
 
-def _het_next_wealth(wealth: float) -> float:
+def _het_next_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 
@@ -464,23 +482,23 @@ def make_heterogeneous_health_model() -> Model:
     """
     pre65 = UserRegime(
         states={
-            "health": DiscreteGrid(category_class=HealthWithDisability),
             "wealth": LinSpacedGrid(start=0, stop=100, n_points=5),
+            "health": DiscreteGrid(category_class=HealthWithDisability),
         },
         state_transitions={
-            "health": fixed_transition("health"),
             "wealth": _het_next_wealth,
+            "health": fixed_transition("health"),
         },
         functions={"utility": _het_utility},
     )
     post65 = UserRegime(
         states={
-            "health": DiscreteGrid(category_class=Health),
             "wealth": LinSpacedGrid(start=0, stop=100, n_points=5),
+            "health": DiscreteGrid(category_class=Health),
         },
         state_transitions={
-            "health": fixed_transition("health"),
             "wealth": _het_next_wealth,
+            "health": fixed_transition("health"),
         },
         functions={"utility": _het_utility},
     )

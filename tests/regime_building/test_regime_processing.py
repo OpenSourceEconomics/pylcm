@@ -1,12 +1,13 @@
 import functools
+import inspect
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace as dataclasses_replace
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
 import jax.numpy as jnp
 import pytest
+from dags import get_annotations, get_free_arguments
 from numpy.testing import assert_array_equal
 
 from _lcm.continuation import EGMContinuationSpec
@@ -17,9 +18,11 @@ from _lcm.regime_building.canonicalize import _canonicalize_phase_transitions
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.phases import normalize_regime_phases
 from _lcm.regime_building.processing import (
+    _process_one_function,
     _rename_params_to_qnames,
     process_regimes,
 )
+from _lcm.regime_building.schedules import resolve_regime_schedules
 from _lcm.regime_building.transition_support import (
     _SupportedDeterministicTransition,
 )
@@ -33,6 +36,7 @@ from lcm import (
     LinearAggregator,
     LinearExpectation,
     Phased,
+    StochasticTransition,
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import RegimeInitializationError
@@ -150,24 +154,44 @@ def test_get_grids_reorder(binary_category_class: type[DataclassInstance]) -> No
             "a": DiscreteGrid(category_class=binary_category_class),
         },
         states={
-            "b": DiscreteGrid(category_class=binary_category_class),
-            "c": DiscreteGrid(category_class=binary_category_class),
-            "d": LinSpacedGrid(start=0, stop=1, n_points=5),
-            "e": LinSpacedGrid(start=0, stop=1, n_points=5),
             "f": LinSpacedGrid(start=0, stop=1, n_points=5),
+            "e": LinSpacedGrid(start=0, stop=1, n_points=5),
+            "d": LinSpacedGrid(start=0, stop=1, n_points=5),
+            "c": DiscreteGrid(category_class=binary_category_class),
+            "b": DiscreteGrid(category_class=binary_category_class),
         },
         state_transitions={
-            "b": next_state,
-            "c": next_state,
-            "d": next_state,
-            "e": next_state,
             "f": next_state,
+            "e": next_state,
+            "d": next_state,
+            "c": next_state,
+            "b": next_state,
         },
         functions={"utility": lambda _c: None},
     )
 
     got = get_grids(user_regime=mock_regime, sharded_state_names=frozenset({"c"}))
-    assert list(got.keys()) == ["c", "b", "d", "e", "f", "a"]
+    # Sharded first, then discrete before continuous states, each group in
+    # declaration order; actions last.
+    variables = from_regime(
+        user_regime=mock_regime, sharded_state_names=frozenset({"c"})
+    )
+    assert variables.order == ("c", "b", "f", "e", "d", "a")
+    assert set(got) == set(variables.order)
+
+
+def test_schedule_support_uses_ids_even_when_probability_cells_are_reversed() -> None:
+    probability = StochasticTransition(func=lambda: jnp.asarray(0.5))
+    laws = bind_laws(
+        {"source": {"a": probability, "z": probability}, "z": None, "a": None}
+    )
+    schedules = resolve_regime_schedules(
+        laws=laws,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_order=("source", "z", "a"),
+    )
+    for phase in ("solution", "simulation"):
+        assert schedules.support_by_phase[phase]["source"][0] == ("z", "a")
 
 
 def test_process_regimes() -> None:
@@ -179,13 +203,13 @@ def test_process_regimes() -> None:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
+    regime_names_to_ids = frozendict(
+        {name: jnp.int32(idx) for idx, name in enumerate(("working_life", "dead"))}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -195,7 +219,14 @@ def test_process_regimes() -> None:
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
     working_regime = regimes["working_life"]
@@ -262,7 +293,7 @@ def test_variables_excludes_constraint_names() -> None:
 
 
 @pytest.fixture(name="two_non_terminal_regimes")
-def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
+def _two_non_terminal_regimes() -> frozendict[str, Regime]:
     """Two non-terminal regimes that share underlying user functions."""
 
     def next_x(x: ContinuousState) -> ContinuousState:
@@ -305,21 +336,24 @@ def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
     )
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     finalized_user_regimes = finalize_regimes(
-        user_regimes={"early": early, "late": late, "done": done},
+        user_regimes=frozendict({"early": early, "late": late, "done": done}),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
     return process_regimes(
         user_regimes=finalized_user_regimes,
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {"early": jnp.int32(0), "late": jnp.int32(1), "done": jnp.int32(2)}
         ),
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=("early", "late", "done"),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
 
@@ -330,13 +364,44 @@ def _two_non_terminal_regimes() -> MappingProxyType[str, Regime]:
 )
 def test_simulate_functions_use_per_regime_callables(
     *,
-    two_non_terminal_regimes: MappingProxyType[str, Regime],
+    two_non_terminal_regimes: frozendict[str, Regime],
     attr: str,
 ) -> None:
     """Two regimes built from shared user functions get distinct simulate callables."""
     early_func = getattr(two_non_terminal_regimes["early"].simulation, attr)
     late_func = getattr(two_non_terminal_regimes["late"].simulation, attr)
     assert id(early_func) != id(late_func)
+
+
+def test_model_callback_rejects_a_nested_mutable_mapping() -> None:
+    """A tuple or a frozen outer mapping cannot hide a mutable result."""
+
+    def benefits() -> tuple[frozendict[str, dict[str, int]], ...]:
+        return (frozendict({"plan": {"benefit": 1}}),)
+
+    processed = _process_one_function(
+        func=cast("UserFunction", benefits),
+        regime_params_template=frozendict({"benefits": frozendict({})}),
+        param_key="benefits",
+    )
+    with pytest.raises(TypeError, match=r"benefits.*frozendict"):
+        processed()
+
+
+def test_model_callback_keeps_bound_keywords_out_of_the_dag() -> None:
+    def benefits(*, wealth: float, shift: float) -> frozendict[str, float]:
+        return frozendict({"after": wealth + shift})
+
+    func = functools.partial(benefits, shift=1.5)
+    processed = _process_one_function(
+        func=func,
+        regime_params_template=frozendict({"benefits": frozendict({})}),
+        param_key="benefits",
+    )
+    assert inspect.signature(processed) == inspect.signature(func)
+    assert get_free_arguments(processed) == ["wealth"]
+    assert get_annotations(processed) == get_annotations(func)
+    assert processed(wealth=1.0) == frozendict({"after": 2.5})
 
 
 def test_rename_params_to_qnames_with_partial() -> None:
@@ -346,8 +411,8 @@ def test_rename_params_to_qnames_with_partial() -> None:
         return consumption ** (1 - risk_aversion)
 
     func = functools.partial(utility, risk_aversion=2.0)
-    regime_params_template = MappingProxyType(
-        {"utility": MappingProxyType({"risk_aversion": "float"})}
+    regime_params_template = frozendict(
+        {"utility": frozendict({"risk_aversion": "float"})}
     )
 
     result = _rename_params_to_qnames(
@@ -397,7 +462,7 @@ def _pair_handover_regime() -> tuple[UserRegime, RegimeLaw]:
         },
         actions={},
         functions={"utility": utility},
-    ), bind_regime_law(next_regime)
+    ), bind_regime_law(transition=next_regime)
 
 
 def test_carried_law_registered_for_carried_only_target() -> None:
@@ -409,13 +474,15 @@ def test_carried_law_registered_for_carried_only_target() -> None:
     simulation silently freezes the carried value on the crossing.
     """
     working, law = _pair_handover_regime()
-    simulate_states_per_regime = {
-        "working": frozenset({"wealth", "pension_wealth"}),
-        "retired": frozenset({"pension_wealth"}),
-        "dead": frozenset(),
-    }
+    simulate_states_per_regime = frozendict(
+        {
+            "working": frozenset({"wealth", "pension_wealth"}),
+            "retired": frozenset({"pension_wealth"}),
+            "dead": frozenset(),
+        }
+    )
     canonical, _ = _canonicalize_phase_transitions(
-        phase_slice=normalize_regime_phases(working, law=law).simulation,
+        phase_slice=normalize_regime_phases(user_regime=working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
     )
     assert "retired" in canonical["pension_wealth"]
@@ -441,7 +508,7 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
     def next_wealth(wealth: float) -> float:
         return wealth
 
-    def next_health_working(health: float) -> float:
+    def next_health_working(health: ContinuousState) -> ContinuousState:
         return health
 
     def next_regime(_age: float) -> ScalarInt:
@@ -467,17 +534,19 @@ def test_carried_state_counts_as_covered_for_reachability() -> None:
         actions={},
         functions={"utility": utility},
     )
-    law = bind_regime_law(next_regime)
+    law = bind_regime_law(transition=next_regime)
     # `retired` is not named in any per-target dict; its ordinary state need
     # (wealth) is covered by a bare law and the carried law covers the
     # carried state, so it must be reachable and receive both laws.
-    simulate_states_per_regime = {
-        "working": frozenset({"wealth", "health", "pension_wealth"}),
-        "retired": frozenset({"wealth", "pension_wealth"}),
-        "dead": frozenset(),
-    }
+    simulate_states_per_regime = frozendict(
+        {
+            "working": frozenset({"wealth", "health", "pension_wealth"}),
+            "retired": frozenset({"wealth", "pension_wealth"}),
+            "dead": frozenset(),
+        }
+    )
     canonical, _ = _canonicalize_phase_transitions(
-        phase_slice=normalize_regime_phases(working, law=law).simulation,
+        phase_slice=normalize_regime_phases(user_regime=working, law=law).simulation,
         states_per_regime=simulate_states_per_regime,
     )
     assert "retired" in canonical["wealth"]
@@ -522,11 +591,11 @@ def test_mock_regime_get_all_functions_matches_real_regime() -> None:
         },
         "functions": {"utility": utility},
     }
-    law = bind_regime_law(next_regime)
+    law = bind_regime_law(transition=next_regime)
     real = finalize_regimes(
-        user_regimes={"regime": UserRegime(**kwargs)},
-        laws={"regime": law},
-        derived_categoricals={},
+        user_regimes=frozendict({"regime": UserRegime(**kwargs)}),
+        laws=frozendict({"regime": law}),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]

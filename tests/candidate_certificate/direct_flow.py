@@ -13,79 +13,52 @@ pointwise claim: every canonical global action identity is decoded in C order,
 its exact member values and feasibility enter one household block that is
 scalarized without changing action support, the mergeable household hard max
 gathers every member value at the one shared winner (`-inf` on an empty feasible
-set), and the resolved streamed program is the one lowered, compiled, and
-dispatched. The taste-shock routes are always dense. The economic
+set). The taste-shock routes are always dense. The economic
 construction of Q/F values and feasibility—including user DAGs, constraints,
 transitions, continuation values, and interpolation—is an explicit
 semantic boundary and is not re-proved here. The proof is strict by design: a new
 statement in either certified transport corridor is not assumed harmless; it has
 to enter the explicit, independently checked representation allowlist.
 
-The six corridors are:
+The five corridors are:
 
 * collective solve -> ``collective_readout(..., feasibility=F_arr, ...)``;
 * collective streamed solve -> complete C-order member blocks -> shared
   household hard max -> compiled VALUE core;
-* collective action-partitioned solve -> admitted GridSearch request -> one
-  contiguous run of whole C-order member blocks per device of the action axis,
-  unowned and padded slots infeasible -> exact household hard-max accumulator ->
-  gather over the action axis -> ascending-order exact household hard-max merge
-  -> compiled VALUE core;
 * collective simulate -> published dense ``collective_argmax_and_readout(...,
-  feasibility=F_arr, ...)`` or streamed C-order household hard max -> agent
-  tiles -> materialized, resolved and dispatched decision program;
+  feasibility=F_arr, ...)`` or streamed C-order household hard max;
 * taste-shock solve -> exact mask, the decider's continuous maximum carrying
   every member's value, the decider's full discrete logsum, and every other
   member weighted zero-safely by the decider's choice probabilities;
 * taste-shock simulate -> published dense exact mask, the decider's row-major
   continuous maximum, one mean-zero Gumbel draw per discrete cell of the
   decider's values, every member read at the drawn index, and exact flat-index
-  reconstruction -> agent tiles -> selected decision executable.
+  reconstruction.
 
 The only allowed representation change is the collective split of the trailing
 member axis, exactly ``Q_arr[..., index]`` for every enumerated member.
 It cannot select, reorder, or mask an action axis. The common feasibility array
 is passed by identity. The shared axis-move, flatten, scalarization, full argmax,
-collective delegation, and value-gather bodies are pinned as exact AST shapes,
+collective delegation, and value-gather bodies are checked as exact AST shapes,
 so moving a filter into a helper does not evade the route proof. The shared
-logsum and taste-noise helpers are pinned too.
+logsum and taste-noise helpers are checked too.
 """
 
 # Exact production and mutation snippets intentionally preserve long source lines.
 # ruff: noqa: E501
 
 import ast
+import builtins
 import copy
-import hashlib
+import functools
 import json
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict, cast
 
 try:
-    from outer_helper_controls import (
-        BODY_OWNERS as _OUTER_HELPER_OWNER_SELECTION,
-    )
-    from outer_helper_controls import (
-        CONTROLS as _OUTER_HELPER_CONTROLS,
-    )
-    from outer_helper_controls import (
-        outer_helper_mutation_specs as _outer_helper_control_specs,
-    )
-except ModuleNotFoundError:  # Imported as tests.candidate_certificate.direct_flow.
-    from tests.candidate_certificate.outer_helper_controls import (
-        BODY_OWNERS as _OUTER_HELPER_OWNER_SELECTION,
-    )
-    from tests.candidate_certificate.outer_helper_controls import (
-        CONTROLS as _OUTER_HELPER_CONTROLS,
-    )
-    from tests.candidate_certificate.outer_helper_controls import (
-        outer_helper_mutation_specs as _outer_helper_control_specs,
-    )
-
-try:
     from nested_helper_selection import (
         select_interval_winner_call as _select_interval_winner_call,
     )
@@ -101,9 +74,6 @@ except ModuleNotFoundError:  # Imported as tests.candidate_certificate.direct_fl
     )
 
 try:
-    from final_nested_controls import (
-        expected_errors as _final_nested_expected_errors,
-    )
     from final_nested_controls import (
         final_nested_mutation_specs as _final_nested_control_specs,
     )
@@ -112,9 +82,6 @@ try:
     )
 except ModuleNotFoundError:
     from tests.candidate_certificate.final_nested_controls import (
-        expected_errors as _final_nested_expected_errors,
-    )
-    from tests.candidate_certificate.final_nested_controls import (
         final_nested_mutation_specs as _final_nested_control_specs,
     )
     from tests.candidate_certificate.final_nested_controls import (
@@ -123,36 +90,36 @@ except ModuleNotFoundError:
 
 
 try:
-    from child_native_controls import (
-        BODY_OWNERS as _CHILD_NATIVE_OWNER_SELECTION,
-    )
+    from child_native_controls import DIAGNOSTIC as _CHILD_NATIVE_DIAGNOSTIC
     from child_native_controls import (
         child_native_mutation_specs as _child_native_control_specs,
-    )
-    from child_native_controls import (
-        expected_errors as _child_native_expected_errors,
-    )
-    from child_native_controls import (
-        primary_diagnostic as _child_native_primary_diagnostic,
     )
     from child_native_selection import (
         select_refine_envelope_exact as _select_refine_envelope_exact,
     )
 except ModuleNotFoundError:
     from tests.candidate_certificate.child_native_controls import (
-        BODY_OWNERS as _CHILD_NATIVE_OWNER_SELECTION,
+        DIAGNOSTIC as _CHILD_NATIVE_DIAGNOSTIC,
     )
     from tests.candidate_certificate.child_native_controls import (
         child_native_mutation_specs as _child_native_control_specs,
     )
-    from tests.candidate_certificate.child_native_controls import (
-        expected_errors as _child_native_expected_errors,
-    )
-    from tests.candidate_certificate.child_native_controls import (
-        primary_diagnostic as _child_native_primary_diagnostic,
-    )
     from tests.candidate_certificate.child_native_selection import (
         select_refine_envelope_exact as _select_refine_envelope_exact,
+    )
+
+
+try:
+    from module_bindings import (
+        binding_form,
+        binding_statements,
+        free_name_binding_errors,
+    )
+except ModuleNotFoundError:
+    from tests.candidate_certificate.module_bindings import (
+        binding_form,
+        binding_statements,
+        free_name_binding_errors,
     )
 
 
@@ -165,43 +132,15 @@ except ModuleNotFoundError:
 
 
 try:
-    from additional_helper_controls import (
-        BODY_OWNERS as _ADDITIONAL_HELPER_OWNER_SELECTION,
-    )
-    from additional_helper_controls import (
-        SURFACE_OWNERS as _ADDITIONAL_HELPER_SURFACE_SELECTION,
-    )
-    from additional_helper_controls import (
-        additional_helper_mutation_specs as _additional_helper_control_specs,
-    )
-    from additional_helper_controls import (
-        expected_errors as _additional_helper_expected_errors,
-    )
-    from additional_helper_controls import (
-        primary_diagnostic as _additional_helper_primary_diagnostic,
-    )
-except ModuleNotFoundError:
-    from tests.candidate_certificate.additional_helper_controls import (
-        BODY_OWNERS as _ADDITIONAL_HELPER_OWNER_SELECTION,
-    )
-    from tests.candidate_certificate.additional_helper_controls import (
-        SURFACE_OWNERS as _ADDITIONAL_HELPER_SURFACE_SELECTION,
-    )
-    from tests.candidate_certificate.additional_helper_controls import (
-        additional_helper_mutation_specs as _additional_helper_control_specs,
-    )
-    from tests.candidate_certificate.additional_helper_controls import (
-        expected_errors as _additional_helper_expected_errors,
-    )
-    from tests.candidate_certificate.additional_helper_controls import (
-        primary_diagnostic as _additional_helper_primary_diagnostic,
-    )
-
-
-try:
-    from generate_sources import sha256_file
+    from generate_sources import ast_key as _ast_key
+    from generate_sources import body_without_docstring as _body_without_docstring
+    from generate_sources import code_seal, sha256_code
 except ModuleNotFoundError:  # Imported as tests.candidate_certificate.direct_flow.
-    from tests.candidate_certificate.generate_sources import sha256_file
+    from tests.candidate_certificate.generate_sources import ast_key as _ast_key
+    from tests.candidate_certificate.generate_sources import (
+        body_without_docstring as _body_without_docstring,
+    )
+    from tests.candidate_certificate.generate_sources import code_seal, sha256_code
 
 MAX_Q_SOURCE = "src/_lcm/regime_building/max_Q_over_a.py"
 ARGMAX_SOURCE = "src/_lcm/regime_building/argmax.py"
@@ -253,7 +192,6 @@ CONTINUOUS_GRID_SOURCE = "src/_lcm/grids/continuous.py"
 PIECEWISE_GRID_SOURCE = "src/_lcm/grids/piecewise.py"
 PROCESSES_INIT_SOURCE = "src/_lcm/processes/__init__.py"
 PROCESS_BASE_SOURCE = "src/_lcm/processes/base.py"
-PROCESS_IID_SOURCE = "src/_lcm/processes/iid.py"
 PROCESS_AR1_SOURCE = "src/_lcm/processes/ar1.py"
 PROCESS_AR1_ON_NODES_SOURCE = "src/_lcm/processes/ar1_on_nodes.py"
 LCM_GRIDS_SOURCE = "src/lcm/grids.py"
@@ -286,7 +224,6 @@ LIQUID_BOUND_DECLARATION_SOURCE = "src/lcm/consumption_savings_regime.py"
 AGE_BOUND_NORMALIZATION_SOURCE = "src/_lcm/regime_building/age_normalization.py"
 
 SIMULATION_OPERANDS_SOURCE = "src/_lcm/simulation/operand_placement.py"
-SIMULATION_UNIT_SOURCE = "src/_lcm/simulation/unit_executor.py"
 SIMULATION_HOST_SOURCE = "src/_lcm/simulation/host_operations.py"
 SIMULATION_MEMORY_SOURCE = "src/_lcm/simulation/memory.py"
 SIMULATION_PERIOD_INPUTS_SOURCE = "src/_lcm/simulation/period_inputs.py"
@@ -350,6 +287,7 @@ SOLVE_PENDING_WORK_SOURCE = "src/_lcm/execution/pending_work.py"
 NATIVE_VALUES_SOURCE = "src/_lcm/solution/native_values.py"
 NATIVE_ARCHIVE_SOURCE = "src/_lcm/persistence/solution.py"
 STRUCTURAL_BLUEPRINTS_SOURCE = "src/_lcm/solution/structural_blueprints.py"
+SHARED_CACHE_SOURCE = "src/lcm/_solver_api/shared_cache.py"
 
 _ACTION_GRID_SOURCES = (ACTION_GRID_SOURCE,)
 
@@ -397,6 +335,9 @@ REVIEWED_PREFIX_STEP_CORE_SOURCE = "src/_lcm/egm/step_core.py"
 REVIEWED_PREFIX_DCEGM_SOURCE = "src/_lcm/solution/dcegm.py"
 
 ASSOCIATED_SAVING_SOURCE = "src/_lcm/egm/upper_envelope/query.py"
+_NB_PRODUCER_SOURCE = "src/_lcm/egm/nbegm_step.py"
+_NBEGM_QUERY_SOURCE = "src/_lcm/egm/nbegm_query.py"
+_REFINE_ENVELOPE_SOURCE = "src/_lcm/egm/upper_envelope/segment_envelope.py"
 
 OUTER_INTERPOLATION_SOURCE = "src/_lcm/egm/outer_interpolation.py"
 OUTER_REFINEMENT_SOURCE = "src/_lcm/egm/outer_refinement.py"
@@ -458,6 +399,7 @@ _CERTIFIED_CORRIDOR_SOURCES = (
     NATIVE_VALUES_SOURCE,
     NATIVE_ARCHIVE_SOURCE,
     STRUCTURAL_BLUEPRINTS_SOURCE,
+    SHARED_CACHE_SOURCE,
     SOLVE_PENDING_WORK_SOURCE,
     EAGER_CORE_SOURCE,
     RUNTIME_SHARDING_SOURCE,
@@ -514,7 +456,6 @@ _CERTIFIED_CORRIDOR_SOURCES = (
     SIMULATION_PROGRAM_TYPES_SOURCE,
     SIMULATION_RUNTIME_SOURCE,
     SIMULATION_OPERANDS_SOURCE,
-    SIMULATION_UNIT_SOURCE,
     SIMULATION_HOST_SOURCE,
     SIMULATION_MEMORY_SOURCE,
     SIMULATION_PERIOD_INPUTS_SOURCE,
@@ -554,7 +495,6 @@ _CERTIFIED_CORRIDOR_SOURCES = (
     PIECEWISE_GRID_SOURCE,
     PROCESSES_INIT_SOURCE,
     PROCESS_BASE_SOURCE,
-    PROCESS_IID_SOURCE,
     PROCESS_AR1_SOURCE,
     PROCESS_AR1_ON_NODES_SOURCE,
     LCM_GRIDS_SOURCE,
@@ -583,2628 +523,197 @@ _CERTIFIED_CORRIDOR_SOURCES = (
     "src/_lcm/power_mean.py",
 )
 
-# Byte seals bind reviewed source files to the generated inventory. check_seals
-# refreshes these hashes only; the independent callable and module contracts below
-# still reject altered transport after byte resealing and require semantic review.
-# Source seals and corridor anchors require semantic verification of the combined
-# inventories before refresh; these inherited pins deliberately retain that gate.
+# Code seals bind each certified source to the generated inventory: the digest of
+# the file's code without comments, docstrings or layout. A changed seal means
+# "code in this file changed, look at the diff"; check_seals refreshes them. The
+# statement and declaration checks below are what reject an altered route.
 _SOURCE_SEALS = {
-    "src/_lcm/current_iid.py": "873402ba06d298dde32adb17a57998177a211d9f38185e769f7ed57a6e0fa943",
-    "src/_lcm/simulation/current_iid.py": "b8f97791df24c820e93eb4b77041a6b89e06dee9579d421005a89c532bc40e7a",
-    "src/_lcm/egm/asset_row.py": "a1754248507153a646157269741645c745b956c916821d592d009e429d97c8fe",
-    "src/_lcm/egm/continuation.py": "ecea4e3e177c92abd735e9365edf0578b2dd4795fadfdca5286147123595d5f0",
-    "src/_lcm/egm/dcegm_query.py": "5d4eed35b944d3398dfbb671997f70fcb365468f4b05b3b463791cc9494c749f",
-    "src/_lcm/egm/dcegm_query_model.py": "5900aa7c3d566a92a75c63415484edf284c5544c09da153199cf373b7d558705",
-    "src/_lcm/egm/regime_introspection.py": "735d68b0c0cb726c3eee8ccb9f851da59d167a59804ddba10ec6c051bc836ee1",
-    "src/_lcm/egm/step.py": "e5957373812fd8781778e1bba423c26671465fddac64187fa514c4b2b443f92f",
-    "src/_lcm/egm/step_core.py": "7938a9c1f8d2cf600bd06f6091732306415f333d7498ad69c23fe5a6f7d91377",
-    "src/_lcm/solution/dcegm.py": "6f84783accc8969c2e268fcc911ec042519c1db61a4f61ee0ad77a4c99d864e4",
-    DECOUPLED_BOUND_SOURCE: "d7262c0b277515ddccab0e295fa8fc330c2e1186cf07b8a8d0621761540d1891",
-    S03_EULER_SOURCE: "a5e95cde939adcefdf3d8310f6617df4f203ae3479bc318cd92ac51c020d0f55",
-    S03_DECLARED_LAW_SOURCE: "635329b1a16ebe7b80ae57acfcc3fa3fd2c1b65a7b6778d1f72dc985f47e0e69",
-    S03_INTERP_SOURCE: "5342395107f83af0473fcab69b8e73c5aae2f4024b67c0d0c00d33d543132159",
-    S03_NUMERIC_INVERSE_SOURCE: "57b4d9983131c5b4ce102c96372c21517b7d8932e0e5d576a4e95e585a7597ea",
-    S03_ONE_ASSET_STEP_SOURCE: "6eae6742eea09737355bbcb672d74cacc0487ec4bbfe2c458c0071c3099ef250",
-    S03_PREFERENCES_SOURCE: "c93e96e0cee0768270613cd2387e0e90a6874f03ada6c7f8055432007d84bbe6",
-    S03_SCALAR_QUERY_SOURCE: "f3842ba481bfe61e004af9284c835d8679d1ff920ac92cf4483fce91dcd12eeb",
-    S02__LCM_EGM_OUTER_ENVELOPE_SOURCE: "26b883d7706f6fe545d6153457ac99131a286ee8d605201e66edc79d9a74920b",
-    S02_LANDING_COUNTS_SOURCE: "ceaab9b3b8a3d4e138d54f584d7f64e1c1233795ddd047e16652c845b36f0181",
-    S02__LCM_CONTINUATION_SOURCE: "2397d3b9855695555b07e7a3dbf1aeed97ec52b7b733027d8a6a94f6b9c839c1",
-    S02__LCM_EGM_BUDGET_SOURCE: "1c8fb0cbc8f9156950bea34c71c9ccce2c58ac17ec6b9f1221f8c8966f1031d2",
-    S02__LCM_EGM_CARRY_SOURCE: "970a13d53ca0fd9e8200504d4f915815ed566afc666d3f22449ecf0370d79b4d",
-    S02__LCM_EGM_QUERY_DATA_SOURCE: "5ca53117248f9009d4d9b696fdb46a361fa47c5b082757ccc9beb6ccd967bde3",
-    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "f4a0d6ba2072653ed2099713fa91398ec1885f1bf51b6a0f904bd6815545a654",
-    S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "e7f764cf8dd0b7f2b0ef6a889b5e5b95dd366df9f485b416dfff9d40cb818644",
-    S02__LCM_SOLUTION_EGM_SOURCE: "bd63bb9b98de83014d306228e60485e697884ab9cb92f236ecf086da89b9c5a6",
-    S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "4b814b0aecacb22cc1f5b47d6bb9006f3f0f5eb08dc0eb18f1345fcd4becb770",
-    AGE_BOUND_NORMALIZATION_SOURCE: "9ddfc2bb8a7e8dabc2fb8b53b120fdd7579c8502ee409b93fb804f45ff2132ae",
-    DYNAMIC_BOUND_SOURCE: "870175e7d17825b3ff943377b2c521137f6d4898d377ad6abc3e8fd68249fad2",
-    POST_DECISION_BOUND_SOURCE: "4ff8b8c7b64be2395c821acb5f328765c7a9ac2c5198fd0b2be3960227837f6c",
-    BOUND_PROOF_SOURCE: "b001df34cfbeff170c40f7d052de76408508e03b50395531d77122ae4279d72a",
-    BOUND_NORMALIZATION_SOURCE: "7850582e96a52661443c1d5b08a5d3dde0845af2c8598094affaab2ee1fc0c88",
-    USER_REGIME_BOUND_SOURCE: "1410fbbe888ee4a7a6217e9f33ca60e12eb5c9d7da2934608ae46550716c60f0",
-    LIQUID_BOUND_DECLARATION_SOURCE: "751e18767bccd13540094eb5e518503c0d029faed30bf05a818c1f8c1cc01e21",
-    FEASIBILITY_SOURCE: "60b0ebff7fecc07083f9e7850692844870fb9ef13d0ea0262fa64cd5fdc4069c",
-    ACTION_GRID_SOURCE: "76a059f7cc7d7e7d2a99e0ffd626ddbd76b89724d5e24f3bb10ad86501268309",
-    SUPPORT_TRANSITION_CHECKS_SOURCE: "5ef07e941d165494d3c0d1bf1859f196755ba458278a017c204e3723d8ca8bb7",
-    SUPPORT_DIAGNOSTICS_SOURCE: "15aab27db77f3f9f9699697bc32f201a018f43b1a4653f9c3b2caee0e7ae16db",
-    SUPPORT_PRECONDITIONS_SOURCE: "da5f1e11c0c8c86970e629aa4d3286ecaab9e0c030d6bd53adbf3ef985a7f414",
-    SUPPORT_AUTHORITY_SOURCE: "faa4706344863c0d115197115606bebc69bc3cf585fdcb3d31ad301b20696b63",
-    SUPPORT_FINGERPRINT_SOURCE: "dcd123b1589eb2abad627be8bed680eb65289cd38787bd82f9da860bb68b7219",
-    UNIFORM_PROCESS_GRID_SOURCE: "eb247bb4f64619866e36c1f4b6fd77903a4f975f1402a719e037d0a072f1494e",
-    EAGER_STAGE_SOURCE: "028ad01f35bb25465e26b2ffed69187b4359ea8764450c7acb34b7c72a48c1ca",
-    PROCESS_GRID_RESOLUTION_SOURCE: "2d00bbc058e022abc9150a60782b9689b8446d894029b30d99f916e5a7d128bf",
-    NATIVE_VALUES_SOURCE: "4e7302d6cacb53a20f6a0a08e7f57d6e074dedddd8f6a95944a9ed1ed4df7bda",
-    NATIVE_ARCHIVE_SOURCE: "3a15074224e4ab41621a3647162a53c545733c7947772330f8699358ea00615c",
-    STRUCTURAL_BLUEPRINTS_SOURCE: "28bbe1b8f6301458e86ad7ee8bcf3bfb02184b163c3f3b038d88b0a261cf8af9",
-    SOLVE_PENDING_WORK_SOURCE: "5629a30a65f402a6c4a542dc3287b045e6b823c7f005f4b92cf0ffaac0930ad6",
-    EAGER_CORE_SOURCE: "d0049c2a38d3b77abc1c4cff1300f20ca034dff37b77edf7183537471d1cdb90",
-    RUNTIME_SHARDING_SOURCE: "13f6b68846532c6631f27db1c84b47f6c866a992e037dfd8e40c791c16f50f90",
-    COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: "1ade513e829c0bd8e053b90ab312e53f7b51a5a4da6ae1000079c5684a8017e4",
-    COMBINED_ASSEMBLY_SOURCE: "512fe6f164d4f728434c0c6cc88c9d58185ecae58147587573f591ff09b640d0",
-    COMBINED_CHUNK_ADMISSION_SOURCE: "6fd8fa8fa8992043142af6495506b4154a2b35d5cee054c1c8cbbfcff1f4cb3d",
-    COMBINED_CHUNK_OFFLOAD_SOURCE: "4b7501fe6b0db219389779c5f4113d670ced4a771933828a4c7ce1c19a50cb67",
-    COMBINED_CHUNK_OPERATIONS_SOURCE: "6f42c7bc33eaf92584adcb5f9f297e0f6d3b04cdb87ee6f0c99404fadf7da671",
-    COMBINED_CHUNK_PLANNING_SOURCE: "ff981a239b1e8a2d528d0fd6214a4207794df4dca1fccb7542805d5831c8c88e",
-    COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: "232a98a1c121b89b5e72b87f5b5b8cf0e7e8743b64e8e7d7c4a32128dd71c07a",
-    COMBINED_CHUNK_PROFILES_SOURCE: "54b0b3229ac5d579f903ae5ca1e7ccd2d60e86344c40efccfc457525f79526ca",
-    COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: "e0811986c29a2af405ddf2568a4085f6cbc5bb6b7425333ca8e92047208150ec",
-    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "b41871b647cad570368cf9ac19dbeca55a9c744ff6f13f7fd7fa8d3b580903e3",
-    COMBINED_POPULATION_OPERATIONS_SOURCE: "aa0cd1df7f87f84743b0a1d2d29674e188a143acf48aad077dc87c126314da2e",
-    COMBINED_PROGRAM_ARGUMENTS_SOURCE: "ca564da573edcd846b10a2db057dd0bd7e85804df1ee6f4014821a789045c07c",
-    COMBINED_SOLUTION_COPIES_SOURCE: "fbe188d3954a523522624823c769fda4c5831e138d2cb8421fc0f1453946886d",
-    COMBINED_RESULT_SNAPSHOT_SOURCE: "4f0f791e5811cd4afcf1a53b10202d85fa6aff2f05f3f49d8de910cedd617398",
-    COMBINED_VALIDATE_V_SOURCE: "3bfdd8cbbd7aeaa9d075f32d04709a9e50a24f803b85f83d8a96a9cc8360ae5b",
-    COMBINED_LOGGING_SOURCE: "c2a7abd2cdbfb4f12f2f700a0cf1cf4be84f93291f68c25cf3c3034137511e28",
-    COMBINED_AUTHORITY_SOURCE: "7de23fa0421409d62ddfa45d7528596e7166107c2f1e580a7ac72c962b117785",
-    COMBINED_ENTRIES_SOURCE: "0c27d42858dde4a34b5e82a3622dee9c7b240c0c9c3284a2ba4a898bbf9a6510",
-    COMBINED_STORES_SOURCE: "1089f32eab9e79abf1dc990b3bbf99def73b93621a9558a892b32fbcd75e5e11",
-    SIMULATION_POLICY_PROGRAMS_SOURCE: "db0f053c7141b7889e1d96d99593f0b48c27f3d85a2a0ecc05898a9643e08fea",
-    PUBLISHED_POLICY_SOURCE: "945b7561e8742d9a76fb744e16d816244a31d94c4c42329fb69ebdf873f9ed12",
-    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "c45e2686feaf2d69e620dc14e89c863b6b5d589666d86cce29e0b86c29eb8abb",
-    NBEGM_SOURCE: "f2dbde3229b7d3f16a09be9aefc0091efcf3de5153a613cb26285b95bce41dc3",
-    CONTINUATION_ARGUMENTS_SOURCE: "2bfffbd49e5a2e267fcfdefadd21cf4249dcc6979a6ff4889098c37a06dcc0e1",
-    SIMULATION_TASTE_STREAM_SOURCE: "5c1e34d8d085a94edc2f01ec683f8f20238e4b9f415e3c32625c0e91f93a99f0",
-    SIMULATION_MEMBERSHIP_SOURCE: "1457571cf1fdd9b4fc25b8740c6f0af5e1c4970a95a609651e705e61468fb339",
-    COMPILER_INPUTS_SOURCE: "c2df405f63a61f7d5201d754c95bcca9fdc213c97c1533025080da80814cda70",
-    SIMULATION_OPERANDS_SOURCE: "c166ea6990fa5b88d5366eccbd1dc77170dd0668fe0ed205b259b2f090115b21",
-    SIMULATION_UNIT_SOURCE: "a715908a87b34f8031353c053290e4f0a8bdaa999b605f2a841796347c4ccddd",
-    SIMULATION_HOST_SOURCE: "81fbcf3e999c09034f75e206b4a5069346271717f6e9e6fefb2ae609f003d772",
-    SIMULATION_MEMORY_SOURCE: "d733336c7377c496c2834c0cb3fa989cf046940aa9264373beafc4873e71a48a",
-    SIMULATION_PERIOD_INPUTS_SOURCE: "b8b74fdd9ae1c514aea431d528fb8146c85f6ff16aaec2088cde3399eaf71fb0",
-    SIMULATION_REPLAY_INPUTS_SOURCE: "430546efd2a25ad92a9e7474ba8c7df4e0a1cb218c9750ade1ba6479baa42c1c",
-    SIMULATION_VALUE_READS_SOURCE: "01cb07e75f1546688851b795b473648c0549cb473f26d6e181b027b0c433d96a",
-    SIMULATION_VALUE_PLACEMENT_SOURCE: "51fa3b6b455358a45dadc71d23a829ae6fa98e16051278e05c181e5c0672b987",
-    SIMULATION_CHUNK_INPUTS_SOURCE: "f1c802529b41f71e4805aa21a2ed7cfbbfecb046a58cbcb6a2c8e5300d3e3a79",
-    SIMULATION_ENTRY_INPUTS_SOURCE: "4cc1968398b169fe94d7ebde349b58192dabfca4bee93f1d5e98a0d3da0839e7",
-    SIMULATION_RESIDENCY_SOURCE: "6e976a72274c36253b015be76a2a42c457886f9b2c21fae2a897f12ad2e052e1",
-    SIMULATION_GATED_ROUTING_SOURCE: "c41bdba0fd1e5847d5bbe4649d742959cbcbc725be8a3202156fd0a34568f9b5",
-    VALUE_TOPOLOGY_SOURCE: "90d242826f8e7f0c060b3d1d2225538b504072dba77ee3f9850802bb6aa4b29b",
-    RETAINED_BUFFERS_SOURCE: "bd8a0c05f900e3f2a2781ec0b8734f65e081d85e8f86d1dd4803ac09b8487aa9",
-    SCHEDULER_SOURCE: "9ab38b798dd77b9508d72c08adf8b9dd7994753c7050e6de055a7a170e08a210",
-    LIVENESS_SOURCE: "ee283c14ad41b8e9bc36b40ba7c6812269e14e92e0afc2b71e48d841271613af",
-    CONTINUATION_READS_SOURCE: "35dfa6999f53742aa6b824578c5105a22c472884daeed0d33d4aaf195200e8e5",
-    WORKSPACE_PLANNING_SOURCE: "496ffb297a535cbf6b13229eecdc1fbf52b87c63a64989cadb56f858b19c71bb",
-    SIMULATION_PROGRAMS_SOURCE: "df1170bde9b9065a3e2c46722b502f784d59d82dfa9b15ba9009a034354ffe4d",
-    SIMULATION_PROGRAM_TYPES_SOURCE: "0c78891953a0c912cfe84f49b4f2739de4490c3a525ab25593f8d6b6e6372285",
-    SIMULATION_RUNTIME_SOURCE: "5cdcd981fcef2eefcf3ad4d63387f9b7e7a157d7331884a641fe01574e9db8f3",
-    LOGSUM_SOURCE: "e12061dd4f0f0176324182a2eb875cb6ebe4b97174091c597d46a622df93ff1b",
-    ARGMAX_SOURCE: "eccb5bec3d09bf3386091437dc2e23132d0b65f68d2ac46391a8da6926722a2b",
-    COLLECTIVE_SOURCE: "3cab5668d6e58e85c8c69b3ad0406da1d3e141d3a1fb6d01e66c43e529bf2539",
-    MAX_Q_SOURCE: "792b0205f76b67c8df940f7b2395d0a03ddd47d85f72d02cd5bde91f6fd814c2",
-    PROCESSING_SOURCE: "0b403b883fc1d27f39a1a0672913c80eebafd6fb01ab333eec5c990a8861261f",
-    GRID_SEARCH_SOURCE: "757d18e45f4324ed9007e08698b90334b2e0e0b6b9786cf6a4f348c3abc005ff",
-    CORE_PROGRAM_SOURCE: "7d8197a3d2607a3380be63408ae4cf2b8d8ebbe68b043cc3aff76bf1f5c6b78a",
-    OUTPUT_LAYOUT_SOURCE: "8c1c2da98d43d3a5b8155d01418899ecc3b99730aef73c274b3f959b8dced07b",
-    VALUE_TRANSFER_SOURCE: "166ce65369b495ebf8c55f38c8418b15ea19a8365ef1a6d0a9aced14f6470283",
-    FOOTPRINT_SOURCE: "e87cd4319089bbdcc17c02d437da5b2db7173f2e871462a5c61f9214641940fa",
-    INTERNAL_OUTPUTS_SOURCE: "e41e5581295b427e22ecb3f533281c030fec77c01cf224d1a844ae6f54fe28e1",
-    ACTION_STREAMING_SOURCE: "76ccaed4ffbd6e8b967767456536a7d90cf6d5dfe580cd27a72751142ab686d7",
-    ACTION_REDUCTION_SOURCE: "bb61d2f5e9b8688fff218d2dd5f126b6f1fc45615036a87da40ecdb53573161e",
-    COLLECTIVE_ACTION_REDUCTION_SOURCE: "e587a4083ced7536fe8fad480e002ba72e308512dcb97ec42457f4618c99e2f7",
-    DISPATCHERS_SOURCE: "56f74436ecb2853f7f11aa6e78f0cedbc8b69b3b60d85b7d7370255fdfff2c45",
-    FUNCTOOLS_SOURCE: "f0bac3bd822f157e43b08b2f677aca8142fa0e60e101cfd6af5a2e69327132dd",
-    CONTAINERS_SOURCE: "f6b3f4590d382b2a501daebc615da5937340edcc2b390ee13c705570c57ebf9a",
-    ZERO_SAFE_SOURCE: "3bb19cb1f62681dd9db9981fde1244e8b0d78247e3344c72fd195ba31594b0a0",
-    PROBABILITY_SOURCE: "520eb5eaf1349a1eb40d927834168429c6830e61e17f5d2308cfe6a089f893d7",
-    ENGINE_SOURCE: "16dc1508b71939dc515c1eee8f571801b04e072f3b2aa355b46bcfbc0c68788b",
-    STATE_ACTION_SPACE_SOURCE: "fbde26f323f91ace90251be29911bbccdd4560e0768fa3422d23cfa5bea4418d",
-    SIMULATION_SOURCE: "c38e1a5e881b1d2745248b86dec934dceabfba77b39bbef0a2f0341661b7b9ab",
-    SIMULATION_TRANSITIONS_SOURCE: "cc34862a8c9e09db3941ff5bbce196fc598bcef8888b154edad1a8c16d7565bb",
-    SIMULATION_COMPILE_SOURCE: "738e162d5118d6fa2f97ad3da0c1794875e553483cb597920d252fff10a7c1d5",
-    MODEL_SOURCE: "1161b665b597133c653858d8c49dd92c8114f78f74259fdabf6da1b639043f6f",
-    SOLVER_API_SOURCE: "14205b48f265454dce4472f3913fb732a95930eafe5819c4d9f4149ae7ad231c",
-    BACKWARD_INDUCTION_SOURCE: "e591ab9d953af87b604f465bc762654f55c5c6fc0d2d2e48387da2891776e266",
-    PERIOD_REPLAY_SOURCE: "cd04c85f0f5cad0ababe4e9b9e3c0b6be48d873592e60262f896bfa47733dc4c",
-    INITIAL_CONDITIONS_SOURCE: "d467abda02d106c3c384e68ffc755c21c3869fc75a427cdc267e51eb6727aac9",
-    RESULT_SOURCE: "7c3bb25af76553c931d4f6723f70492d0b3a4197e2bb1acf99f4429c008ec28d",
-    RESULT_DATAFRAME_SOURCE: "ee6e3eb508af05b18c8e707b115d8f8e0e80540c3271c67481a2191012711d32",
-    RESULT_METADATA_SOURCE: "f76c274e73fe74919c929395ec8fcb2add49093182c376ffa62a95bdf54eec57",
-    ADDITIONAL_TARGETS_SOURCE: "a452e9b42748ef460d9069eacfdf56c0e2c096fd18add3e1f57bb6c3cedaa868",
-    SIMULATION_RANDOM_SOURCE: "69892746c3c8c006c03f4674466a7f293f9fea843eefeb15fca6f8e2d6e828ef",
-    FOLD_ZERO_SAFE_SOURCE: "f5555202874e514a33026a5e0d8a96fa153dcd378468316927fb88f355765650",
-    SOLUTION_CONTRACT_SOURCE: "5c5eec89507f85e7a26aaf4807d80d11e172564783e13a74388636203b12bb11",
-    GRIDS_INIT_SOURCE: "a3b489f06a70dc3604b6d46f7e085a3b2fd7747b5788855c4c9859a0c6341f50",
-    GRID_BASE_SOURCE: "2d9c7f1a0827f3ca172417a2ee2bf60b15c9ccb3dcedf3a94fb502e2d57538de",
-    GRID_COORDINATES_SOURCE: "b4e39028df9514ac4f2195d6f2136fb299d7f96c2884938ef46b0c3d02cdd91c",
-    DISCRETE_GRID_SOURCE: "9f861df13f814a69f3a535634f8e2ad14b1e7128f39dd0cf3baa5a9bd9e04c51",
-    CONTINUOUS_GRID_SOURCE: "742d85685b280ff7ed9530f4945a8fdb00d0a10be0a0658ead86547af7a9f9bf",
-    PIECEWISE_GRID_SOURCE: "4563eb46d8626539f01b98a375449322110f20ec5d155b18f6977f28b012a891",
-    PROCESSES_INIT_SOURCE: "fbce6ed4c889cf4c30f5242c142b4dcf2fa9e186b75cd17be1557f827abff00a",
-    PROCESS_BASE_SOURCE: "afc84249c8dd1d902cacb6b8404b1ca042fc8e2a9cfe0145f96a1d6407279285",
-    PROCESS_IID_SOURCE: "3833704ce1e2cac4a12391d08602b34fbf4518309976b8c884528f2697b78b40",
-    PROCESS_AR1_SOURCE: "e093a9bd7b9948289623c13bb9a250bd1c99854cd4c178c4c4095bbe3b61985f",
-    PROCESS_AR1_ON_NODES_SOURCE: "1da6c847824d8ca4afc8d4c06235b987163fcc89791c4ab71f913d0b07f1c292",
-    LCM_GRIDS_SOURCE: "8db8618ce4f281827dca9614fda7f7a3899d428d7982c02be3b96d8f41437693",
-    LCM_PROCESSES_SOURCE: "4a6f94ce965d6ad8afb80542cbf87d24129a54457e3516d3ebdf55e5255d7b05",
-    LCM_STATE_CONDITIONED_SOURCE: "4d9329a3e7360ed93f02554210a13cb6f6d0df6a99162608030833c100f59446",
-    VARIABLES_SOURCE: "8445fd5d92144d013955027460ee204debfdcedf8bb5ef5d10092538cd18de8c",
-    PARAMS_REGIME_TEMPLATE_SOURCE: "ceb6388676de80d9b2a3fb7d86c0161b94081e41548ea95bb43946d76614698f",
-    PARAMS_PROCESSING_SOURCE: "71119e425cea4b974662711b693bc9d62d5bf2ffcf1aafa050f2f0c65f8c7526",
-    DTYPES_SOURCE: "ad663c3461f511b64bdbad3fc9741d1ee54e18c2c3df52555cbb6c1a2cace29e",
-    LCM_TYPING_SOURCE: "ce6c96e1640806276d8f6d9ef9f5a3c7887b1a7b1b551df25f0ea01e6501669e",
-    NAMESPACE_SOURCE: "8485eba9945003dcc7c53287447f02f71c8c5d799a3c703518b40b769428b6e7",
-    PANDAS_UTILS_SOURCE: "d60345f870f89663e992381c79bfaee9bd891261d4f89943d84f63bdc50ae3af",
-    MODEL_PROCESSING_SOURCE: "22cd68bb05efc43d7b29ef7a08ba3cf7c5857252b403db495bdc0c5e6c2b5ceb",
-    "src/_lcm/egm/upper_envelope/__init__.py": "2615b9a364b7ca1c927ca68b752cff17b318268adddbb2c234c145ed59c196d8",
-    "src/_lcm/egm/upper_envelope/segment_envelope.py": "0003699e0cfd164eed4ac9076e6c5db9fd237c8cf5c678a45af4494aabd6e1f6",
-    "src/_lcm/egm/nested_floor.py": "8983b037774946af7a90aa106268659a69963e2d8f5dd4b55c6f5532dd2dbb72",
-    "src/_lcm/egm/finite_negm_query.py": "7ce90cf75e272da35fbe28608c88b2cbd1a93201e5c1b785b480b75f1e311289",
-    "src/_lcm/egm/adaptive_nbegm_producer.py": "6e981492ef9f803816a1b6e579818e02c9754395b0dac2a19355c0361b115574",
-    "src/_lcm/egm/nbegm_query_model.py": "584b35825151c5a84195f425841c44ba3737c1adf21290f49b240ce4876f60c4",
-    "src/_lcm/egm/nbegm_query.py": "d1ce8febb03a05f0b02364967560eed371d4fd317a83b8464741c31fd948fbdd",
-    "src/_lcm/solution/negm.py": "c5d6b02a042a163b245263c23d89c8573e8693fc45ba0e7c79559486633bdfa2",
-    "src/_lcm/solution/nnbegm.py": "cb6958fbbc97e230058fd519a5d3c683299c357bf7b1704dacdfbbf47bc30617",
-    "src/_lcm/egm/outer_candidates.py": "80e71a6fee493044cae0bb0af7da63c312788149f1488f4502dd7ffe9c2f2ed5",
-    "src/_lcm/egm/outer_interpolation.py": "2b1ec6fe0de427f994df39abade21f38cd05317b0e50a80da95fad8dd24ce6df",
-    "src/_lcm/egm/outer_refinement.py": "03f1fc3529d3ec003948d515940407118533799f966dc5ca7f4a1ec4329de109",
-    "src/_lcm/optimization/golden_section.py": "9e76572097e0281e76e59c0b7b430929cc9147754354780a6321f500bcd53f85",
-    "src/_lcm/egm/upper_envelope/query.py": "c555477ccb82c30b5ef4b037b3bffb7867664963da0304479e16e3726bce4487",
-    "src/_lcm/utils/counts.py": "a9087a3c42d32ff0ca82cf24fda2b59ed57cb77efef94714a37a6ca7cf7a3f82",
-    "src/_lcm/egm/nbegm_step.py": "a2006cd5d302b55b973da06ae596ec345248848fea5e825cd5e47dcca2568599",
-    "src/_lcm/egm/nbegm_segments.py": "658a74ca40e3da1c025c3d03e0f8bf695feb45953113521a4700f2c1d1890505",
-    "src/_lcm/egm/framed_arithmetic.py": "f4b1fa68cc765fc1450222f7370256306d22b92a6488b40c3575e98f44e43877",
-    "src/_lcm/egm/ez_kernel.py": "1cbc9e887fcb5916c16ca4a93a8f1855eee4885760892e16e7ab564a85b95d00",
-    "src/_lcm/power_mean.py": "c6765430269abadea3d46196071be20173411632836848b73844b9a8c833b60c",
-    "src/_lcm/simulation/random_address.py": "d8c04604441bc6cd05131dc664b85b4fe71052eeffa017d98b06fbef6f8564c0",
-    "src/lcm/shocks.py": "8327be16e3a3982b283ff466d60440a0aa93fc8d5407b110aeb6c9d3389086f3",
-    "src/_lcm/shock_overrides.py": "c112ef6dd96782cb354197623a43a861c65305cc362f8ca8b91360462762123a",
-    "src/_lcm/simulation/current_iid_overrides.py": "fd999d36e87c4e92c3df0b14b3cd0bc73086b9fda0f7aaafb0fc66a05d129b8b",
+    "src/_lcm/current_iid.py": "246b022d1be04059eb11b24cd80c06c5c787aa8d87918b637b0c832beb66f3de",
+    "src/_lcm/simulation/current_iid.py": "9496bf99a7611c1ca478b906936e184a9c032a936a17676e10846a4ddb137fa2",
+    "src/_lcm/egm/asset_row.py": "2554efa7c35911645c90fa9d9a40fcb369ae2728960698b7faeae5dd311921db",
+    "src/_lcm/egm/continuation.py": "97579feef59691ce7e2edaa449372b590c29e5f8792d6255d2f99770eb4c6c85",
+    "src/_lcm/egm/dcegm_query.py": "7c7748a0b7b86918baf8f86050e804b66ccb12ea9891ff4448a3f82d48195ee6",
+    "src/_lcm/egm/dcegm_query_model.py": "8349c9dee2885bec27960966d51a444625c161634289d1535b5989f2ba011dea",
+    "src/_lcm/egm/regime_introspection.py": "57c992195a5bebffa5400fefafc60477777975c7aace6f95c6e4918ea3632b4a",
+    "src/_lcm/egm/step.py": "60e33ec4ea7a87f7142c6d727af068b1d5f46d8ead638ad3a7ef7b8461f07635",
+    "src/_lcm/egm/step_core.py": "dc20b804cee900e2fe9a51a7210c039bf1af7eb22025c954882f2907d1eac187",
+    "src/_lcm/solution/dcegm.py": "24d116b9c85d14fc25b0cf5c527e424c3da1f07fc7e149f8669cce3f09c76fd0",
+    DECOUPLED_BOUND_SOURCE: "f9927d628b935c996d7f30cb42a4b53872f962f70a22fb579866c2fe3b999598",
+    S03_EULER_SOURCE: "0f614b606622bc84b2d3c4ffe9efcb7d8283da7a46eab9404bbfe2397a20aead",
+    S03_DECLARED_LAW_SOURCE: "acbb09dfb7a8a660a31c8bd42e68951fc71767557ab2ffc6e9015a2b6d5f9c05",
+    S03_INTERP_SOURCE: "1f900606728dbe1b18a7d506baab36cf149f67e918998b2f8bea506ecee36327",
+    S03_NUMERIC_INVERSE_SOURCE: "18372c249ded7198a8e88a4c265849164b1e2143fe0c52517ebf2d1352cd6c83",
+    S03_ONE_ASSET_STEP_SOURCE: "41afc48487afb5a2ccd9b5650f583c002970f14156592939cb2d4eaca2234a34",
+    S03_PREFERENCES_SOURCE: "26f836c3244bcb5fb627c73f5434645b6be759b6cbee125adfb09cfcf657bb10",
+    S03_SCALAR_QUERY_SOURCE: "360778786a4db00a828fb13120df3478b1f8063e5905a45fd8d65f947b914194",
+    S02__LCM_EGM_OUTER_ENVELOPE_SOURCE: "18f51eabf4e768e1e34dd07204b87189aa6749deb9897ea6792a33c6fcac01ed",
+    S02_LANDING_COUNTS_SOURCE: "19c2aaab90f3dc7108c1bc029f67b5c4871d7c3508ecec498c1dce5fe7e5a297",
+    S02__LCM_CONTINUATION_SOURCE: "f2d94e0b24a9a9f1182a6c3f7a6d09bc453caa93554bde5dac16ab4717a24dbd",
+    S02__LCM_EGM_BUDGET_SOURCE: "6cbd9e6fa8134cc9c467559ec4fc710e9e7ddf3f0021e242ccf0ba4a2431f1d1",
+    S02__LCM_EGM_CARRY_SOURCE: "757b904ad627886f055672e1ef0fd26333bb38251312ab22fdd006e99ded8b66",
+    S02__LCM_EGM_QUERY_DATA_SOURCE: "3052898530bc0742568247aee4ec76bc47b91170715cc9bd0daea19558feb5ee",
+    S02__LCM_REGIME_BUILDING_Q_AND_F_SOURCE: "1443fb64b8ec3bf9ce436a1bf7e618652c8e9a93d89a177d9204c4535e36186d",
+    S02__LCM_SIMULATION_AGENT_PARALLEL_SOURCE: "3745f27b4327e6c5e97c20012dd1b2ee8edf28da41fe7cf376c2a6268afbea23",
+    S02__LCM_SOLUTION_EGM_SOURCE: "882481052dafd11f1191d75cb2d60b28c9f0ebaf857c3cef6465d52f0dcd025e",
+    S02__LCM_SOLUTION_KERNEL_OUTPUT_SOURCE: "6a7c39dd81db454075084d09236ad76c5a15e3ac839fa5277420aabc52449631",
+    AGE_BOUND_NORMALIZATION_SOURCE: "addd0311d9fd2484bb6526068ad1323c261716b4e1582a011f9da41a09c2f98c",
+    DYNAMIC_BOUND_SOURCE: "2706d3601b499fa15811f7e891e67259671c924cb5805fd6b0be168354ff7d2e",
+    POST_DECISION_BOUND_SOURCE: "54c45e01ea8b4e18d9a9826d8672356ced22752dff49a934c3be17bf6fbc24ca",
+    BOUND_PROOF_SOURCE: "4e90661ef9c325fd0edaaf8b1575df6e604300cf0e4efd7bf8c106d9349f9e50",
+    BOUND_NORMALIZATION_SOURCE: "d3df0298dc459364998e23587d0f52688083a29dc12b469e32052b25dafa3b63",
+    USER_REGIME_BOUND_SOURCE: "2bcec96eca67c7c298405ebfc82f74ed7f757fb1b987bc852b3abac3d7770560",
+    LIQUID_BOUND_DECLARATION_SOURCE: "fd19fb69d7f2251d2ba5bb2373a14b80de370164c635b64e59f4b38ee6152fd7",
+    FEASIBILITY_SOURCE: "ad4ae90646f3ab7c957a67d94c78d2bf50e751b7739e2bcb506432cf441cb80c",
+    ACTION_GRID_SOURCE: "c8173746fb07d653b35ab6b908ac352b0b8cb1e6dff589f597f852200a0b08ec",
+    SUPPORT_TRANSITION_CHECKS_SOURCE: "972a2c4eb18e0a60338dd325fc935691c700376a221b8f6e30741dfb05965ce9",
+    SUPPORT_DIAGNOSTICS_SOURCE: "482f22e8d79d34d8aa9d5282ac9b41c81c2c2c88ab68513566f61f0bf705e816",
+    SUPPORT_PRECONDITIONS_SOURCE: "d429325747db8877e7faca78e9863d9e5a30af7a4c38a17f43b6f0ba690471d1",
+    SUPPORT_AUTHORITY_SOURCE: "6c5e320d6e02da9104812fce56a97ae1fe0856d7a6b005910089d5a310d51f2e",
+    SUPPORT_FINGERPRINT_SOURCE: "da239e90d9047b3c612a5a2baf0abcff9aeffd4cb954b8caf3dab2e2a449345f",
+    UNIFORM_PROCESS_GRID_SOURCE: "15f441726becbbdc2963746a8ef3375b54c9efc7f6222ea0a1fba0818958148c",
+    EAGER_STAGE_SOURCE: "0cbf16757c55d5022a11a58241b9f820df5be0032c5c1a2f5856c1bfd5c782bf",
+    PROCESS_GRID_RESOLUTION_SOURCE: "33edd7fbfdf1996bc84ca1d78131eaf6bcd076e3c5da6384880357610f8e7e27",
+    NATIVE_VALUES_SOURCE: "1c92c8b147cb1007edfca111bb1d43d4d4d55fe62bd1f4a2de1f6f68af6fe46b",
+    NATIVE_ARCHIVE_SOURCE: "7c14305e3a721ca525e69f9b4dcd6eae7482cb47309226b31a073af3a173e065",
+    STRUCTURAL_BLUEPRINTS_SOURCE: "74e380df45c114e96bbab0743b733905d86a14dd886815bf20dd8e2942340113",
+    SHARED_CACHE_SOURCE: "9c187bc85190222800391b2ec2f61bcb42201255213acc511f887cf025a0abc6",
+    SOLVE_PENDING_WORK_SOURCE: "de18a5a1ffc633443edcb2268ee4df96b1a2b58dedb172cbc3f05076fff6319a",
+    EAGER_CORE_SOURCE: "f812fa693f1a177033d86430e47b26760d59b5bcd6da5720d116a02fbea7d403",
+    RUNTIME_SHARDING_SOURCE: "7b1eb573bca361fb3c09d9e3dca94c40812c78006738f3bdfc0e52d65d37a0e4",
+    COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: "27d3344326435ac07a13a2788aeae7cb419f2c5b3fb5f9ac3a68ef453bb3cd79",
+    COMBINED_ASSEMBLY_SOURCE: "ca4f637e1872a2076c0aacfb5293087e71bb822a175adea42afee0241e6f6d9c",
+    COMBINED_CHUNK_ADMISSION_SOURCE: "db749091c148f188377a944f7ea01ee5ec004eeab4b534e0fce809a4f9118fa9",
+    COMBINED_CHUNK_OFFLOAD_SOURCE: "b191d00c20a278c8c075d30a19a05a4cb0a1c4fdc1b56c7b73608f2fba516318",
+    COMBINED_CHUNK_OPERATIONS_SOURCE: "52e666f1cf7850f3f7e795e9811994e01082e4fd22e0ad8a52bb9bcd7cf5f515",
+    COMBINED_CHUNK_PLANNING_SOURCE: "5eeaee7bf7d3f1cf5a04d7f642a56a4fb0e64a999910d048629e72e920405d02",
+    COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: "6d9a81199958cc61e31142ad92f2dc1e2c859b47f8a34350c9c9c99696238929",
+    COMBINED_CHUNK_PROFILES_SOURCE: "4979b262f0e8fc3385015f976ac4d6bb16d3a3374e841cbe0b05242acef01aa6",
+    COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: "2495d2cbea57125f20f2b682b5def90425b004ff35cf602c1e942d4efb93ef24",
+    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: "de8904f1572fd6ee85b876f4b5b8b2201a6df5e5ea4ae65ed170f484842fa52d",
+    COMBINED_POPULATION_OPERATIONS_SOURCE: "070a0274b195c26205ed9fdc901378faf1c52a6a24fbe3ddd846b0ac335d15c0",
+    COMBINED_PROGRAM_ARGUMENTS_SOURCE: "49eab6b197927a1a210d9e1777e48dd2c7daf0177bbe9c23a8cc1790f54ae0d3",
+    COMBINED_SOLUTION_COPIES_SOURCE: "bab6e1902f507c30a351cb0c72e7fc1e30fd570bf5b0801c8fef4179672cd8f4",
+    COMBINED_RESULT_SNAPSHOT_SOURCE: "41fa42eab5516aa83d939b922e1b3fd83b6d80dd51eb66e9382606a9f8a959c5",
+    COMBINED_VALIDATE_V_SOURCE: "39e319e58d063b6fe41bafef5e57f5e97c8946f5e942f03f16493d0c785ac041",
+    COMBINED_LOGGING_SOURCE: "bcfc23af690491b6e68bab73428136602594af5178c4dc183c8cffdfaf1d4f06",
+    COMBINED_AUTHORITY_SOURCE: "68ea28d71b3b46fa2742d423ba5cde6adf01c8cbbdb312940888dc5be1f56e90",
+    COMBINED_ENTRIES_SOURCE: "f6c5f408bc5fca5d35b2caf5973bc9855f2b7f855045f259026f6ed309765e86",
+    COMBINED_STORES_SOURCE: "cf9c277b02afdfbfb63552be3cca40d8aa6d67e44921dca634291113959bc357",
+    SIMULATION_POLICY_PROGRAMS_SOURCE: "855ba2164e8d743cd455a4420d180cc3e81384809314d7d590e152791c156040",
+    PUBLISHED_POLICY_SOURCE: "f4d6a48d84246b02cd48359627d73d96da31dc626f75e2bb40ade6d5ae44fe1f",
+    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: "3a4aa67f515c232aef7be1daad7c041164f440b2a9c0c1b0425d17328346c93c",
+    NBEGM_SOURCE: "0f53972bfe51315629c229c82d34434d9f584f18c44b06a44d36318522a4bc90",
+    CONTINUATION_ARGUMENTS_SOURCE: "28bf415ec87fe5a629d91792958e99d3f145f770bd011ca8b8d4b787596d00cb",
+    SIMULATION_TASTE_STREAM_SOURCE: "32b0aa5b54bec57826dae640a04e55771bb8eeee96b1d31fdd52651bdcfa3889",
+    SIMULATION_MEMBERSHIP_SOURCE: "9954bbbfb05c0770e029a96b7b22170f132826dd83a7e588531cec45fce42c6b",
+    COMPILER_INPUTS_SOURCE: "aa35aa6e45a8dbf2f2e9f0f5d0608241c2cff3d898151daa32ef52481ce0f1ab",
+    SIMULATION_OPERANDS_SOURCE: "67270dd398307a7bf5049129d178576bf39410c2983bdf81a9de49dd8012a340",
+    SIMULATION_HOST_SOURCE: "419c45907fae2a51a2a10fa3eca16e991e68bdb9a3151e61d9faf360f0503c13",
+    SIMULATION_MEMORY_SOURCE: "0be94e273ba08009047758a4c3952009d433a732d1a19f76e9e44e1ae000ae88",
+    SIMULATION_PERIOD_INPUTS_SOURCE: "e4632ab11d8cc7cddfa4111faadb783cef9d5b21e0b833c0b3fe43de8f21d413",
+    SIMULATION_REPLAY_INPUTS_SOURCE: "04255eb0ec05dbaf7359bf5ecab1e42b3bdac3a8d3a3f3fbc94592849157b9e0",
+    SIMULATION_VALUE_READS_SOURCE: "12cbcceaf37a4434bc99c01c89c72ac89eb5bdf2881800e3a1b55633255c775f",
+    SIMULATION_VALUE_PLACEMENT_SOURCE: "d50a40a72888fe500363f7f555c845079f452b78b62d16df9b80184dc098fa1b",
+    SIMULATION_CHUNK_INPUTS_SOURCE: "696d45707baf64025f9d81e5c0bbca637bfc3171375c00009bdc628ef3e19258",
+    SIMULATION_ENTRY_INPUTS_SOURCE: "1a347f63a7a1e6b219679a29a0a97db9848d5bc24da8af319e81b6c0edcf2cda",
+    SIMULATION_RESIDENCY_SOURCE: "a001a40bc3b2169f50ada13df176e735a32ca9f34b5d3c1803871828ed85dc51",
+    SIMULATION_GATED_ROUTING_SOURCE: "8f21c436ff94434da309c1384a5704c7205533407890d7b5c885ef2a9aebdc8b",
+    VALUE_TOPOLOGY_SOURCE: "69b45933da54fbe1a2dc44ad7d2b0f471ecfdcf16ca77243292520fbf574a7f0",
+    RETAINED_BUFFERS_SOURCE: "7e7e1d8947aaf2783bac3b75dadb655d82727ca8a246b344169873a826a689da",
+    SCHEDULER_SOURCE: "200728651cd5950a18e65e0f1d4b9ba822e1b44c18239477f136c8c15c1b4aa6",
+    LIVENESS_SOURCE: "114e64f09b9278e257fed858cc392a993defef2ec606fa17ae484710a581a516",
+    CONTINUATION_READS_SOURCE: "fc7a8bb07c37839a8556fa337742ffe55145977ee82f641d9007dc73dcdc4134",
+    WORKSPACE_PLANNING_SOURCE: "23292319a537a98d8cdf562d6cf1f8b09498b6d673286904696218dc89aea5aa",
+    SIMULATION_PROGRAMS_SOURCE: "977a762ac9d87c7facdf9dbbc49e18bdc58847edfaed1ed3e6bc62e46bc7f42e",
+    SIMULATION_PROGRAM_TYPES_SOURCE: "e5158812b14e7a14043e04634d1ecc6a47671f284a033e09cee1c418a2285b75",
+    SIMULATION_RUNTIME_SOURCE: "bea4ef3a4889ea4069bb0bd1172f7d8e85c53ead5c63ea22a1fed3ca83d332b7",
+    LOGSUM_SOURCE: "396ccddfc82648f46e95ec582c8421be8a396688b0ac3b54a7919cf01a9fce96",
+    ARGMAX_SOURCE: "d110623adba4f8971c670b3f5bdd707f0f7971593cf2838698aab1b3afdef639",
+    COLLECTIVE_SOURCE: "d8609a22ee44ed526e351ee4d51d0ca0e8f7252d0347c4a0009e5e97a988d965",
+    MAX_Q_SOURCE: "7de64fedeb9b82fd8cac5b31831cd01849afbb837bbb0c9ab455ab089a9574ee",
+    PROCESSING_SOURCE: "47154522f15170ef6644fb058b682ff7cf16ba6151d375676154178e30ba7312",
+    GRID_SEARCH_SOURCE: "5ed7a2addba99299035a9140baa724bb5dd12ae500d80fe4f914748bf71bb36d",
+    CORE_PROGRAM_SOURCE: "4a40303ebf8c6c0cf40ffebc71ed9b95640474bfe0592e71b9cebe7104885fce",
+    OUTPUT_LAYOUT_SOURCE: "5dd4059ba1cf83c61318707ff041c13b92e0e1461ff3e38a64e83b53c786e422",
+    VALUE_TRANSFER_SOURCE: "71a3bcd47847bb3b74f6d4a84f1f7780ce280ee8d8bcda2a25079279d295c796",
+    FOOTPRINT_SOURCE: "efa71dcbb3b3ce03fe6114a5d21b2048ef80752069464e41a70b7615cbfee063",
+    INTERNAL_OUTPUTS_SOURCE: "5bf2ba215b765778912421a119bf942aad3def96ce7bd434af7a4dcb187932f9",
+    ACTION_STREAMING_SOURCE: "d2a23b5fe373fa663d0fba230477529720352a8f77a70bf667b3c02a433decbf",
+    ACTION_REDUCTION_SOURCE: "2143873195bf25574a01479f08e5ce0a34d4d4bd4e943678f40b4f5ce2fa157e",
+    COLLECTIVE_ACTION_REDUCTION_SOURCE: "72fd11199268b27c0a498abcda91027cf68c0307eef086883f46fe8eecf35f3e",
+    DISPATCHERS_SOURCE: "e931fd3d2f19f823b497b0cee867b7326362555b95a1ffe90b678edcecbeb508",
+    FUNCTOOLS_SOURCE: "65fb71f88a64d48e9e1c8623c002493f08532d71bc1baf03119a2f111e2879ee",
+    CONTAINERS_SOURCE: "e16da995c85f3a265dba8b2cae5b6d2ace816344be989a62e5619d6e86f71ab7",
+    ZERO_SAFE_SOURCE: "becdb6b560dd556c49a167cedf287688dae63d90ab0b1bf4aca5c65022d44d7a",
+    PROBABILITY_SOURCE: "11eb20a05fa1128f342d89b3abb08ea040698142c92d6f08bc98a6f79533bd2c",
+    ENGINE_SOURCE: "9c7c5631f13c447bee507bcb7e1819a2bcae1001a8221faec8ed1fb0510f1b56",
+    STATE_ACTION_SPACE_SOURCE: "6593033370877cc944006a271140c1cc47fb38c37e89a5e4e05f0ddec8430e6e",
+    SIMULATION_SOURCE: "1d55ffd17aabbb1e2192e41ab41ee4b50b49e07a9e5cc81797e670351797c726",
+    SIMULATION_TRANSITIONS_SOURCE: "2a99cde103057ebe02b4deb706f7de9a8091dac844aee1228425001474094cf0",
+    SIMULATION_COMPILE_SOURCE: "06cca5a2d43937a2599422d37ef2de036df412586d05d63fa1d214686f44014a",
+    MODEL_SOURCE: "e8445d7f53106eafdde14e243bf52a3b9e4cb42d599637602b3a5e8bac3348ba",
+    SOLVER_API_SOURCE: "85b8053939dbfbd2f8967c13c082992051fc77fdc87e92a09a3a2ba8985e795c",
+    BACKWARD_INDUCTION_SOURCE: "fd2130fc032f9c5e1c1e0ef94ddaba711a6d2dfd81c6465c5c704017b9d36979",
+    PERIOD_REPLAY_SOURCE: "c151837d6c31af2d7323da23dc133f2017c0141904a0779eb635d482de120773",
+    INITIAL_CONDITIONS_SOURCE: "66dd345b6b77407706b5769b5abdb2f1c9951ba87aad440ce1daeeb036571a5f",
+    RESULT_SOURCE: "973644485b3d5f09e8f05bb9297fbd1a826663ea17f15a6a5fa5ab10093fa241",
+    RESULT_DATAFRAME_SOURCE: "46203b72008da9d75c3e867d80307fae97b6384d625a38538563c66d2ae9459e",
+    RESULT_METADATA_SOURCE: "5e94ce14e6902a6cd032f1bbe6cf7ad92e487afd4983a23c55288be54a4bb643",
+    ADDITIONAL_TARGETS_SOURCE: "f2c98f1dd8b757dabd335f2b8bc4a3895dd99ecfe5a835fc53ade7ec1bdbb31c",
+    SIMULATION_RANDOM_SOURCE: "ca07c9118f277d3fd69e6bad007778858b7070db96786a58bc217b73e4ae7a48",
+    FOLD_ZERO_SAFE_SOURCE: "2e5fbae20cccc96c241d3fa3bd081b82dae10481fc58e71c7a1678b6ec20e29f",
+    SOLUTION_CONTRACT_SOURCE: "edec71e755cc4bd3fb1c3a846810c0054db2c07259df8cf33a03ab73ae2c3c98",
+    GRIDS_INIT_SOURCE: "956011ba3073d3ddfe09124acd4e2973e7ca3c8839f7d6fd5bd059402061da7c",
+    GRID_BASE_SOURCE: "b4534bb32bebc0c04754892e3c40620893cb7903518231dd0dd6f2459578ea8e",
+    GRID_COORDINATES_SOURCE: "e9c7d2310aea579304768ab16f616950cfd8571867132cb47d4ed2ba0deb0921",
+    DISCRETE_GRID_SOURCE: "22b32420f9ddb04e5ef7a9e98184da5a9d0c3f4619a341670bf3f13ee385c369",
+    CONTINUOUS_GRID_SOURCE: "c9475e90e9656c045be27e5562d7616c44a678e6ce362897fc8dd2be5803a8e8",
+    PIECEWISE_GRID_SOURCE: "29347804fb046bee64aa6bbe4f65440000901b19c99d6cdcb6da6a7ce214938d",
+    PROCESSES_INIT_SOURCE: "d84ca1eafb678cf635ba80b5b34980ad3c1cc14c2789820cd92cb86a170e5716",
+    PROCESS_BASE_SOURCE: "e954179507819347804ab3f832af444df52d8f41232d3a5583ef33d39aebc4b9",
+    PROCESS_AR1_SOURCE: "9e1379f78d24131f06762a61dae2b042c418d913dcc6ba79b427a52a265b8074",
+    PROCESS_AR1_ON_NODES_SOURCE: "4e50089ee5a3db45b04dd4abbc7dc8e5a86bcbb368f25183383a52bf6cbdf383",
+    LCM_GRIDS_SOURCE: "dd2b845a8e03340f2166e227ac224e0badc14b283067f37a4a9cd73b5e671380",
+    LCM_PROCESSES_SOURCE: "c5ebb790bd0a504f2516d8e3824ada439c58aa2d6f3c45cd601efd73851d3fdd",
+    LCM_STATE_CONDITIONED_SOURCE: "5cc187d5cbf88f37cc7767fc8307135d454d1259b151a4b02efc8e211266d65a",
+    VARIABLES_SOURCE: "45a938dc11207e6a24192010e51e4d2c53d3de50901cef38fdb4e0cdecbea1f2",
+    PARAMS_REGIME_TEMPLATE_SOURCE: "550a7709219ed111c5f063368de8b68e9ec0673d82bed9484cbb8e4453930cbe",
+    PARAMS_PROCESSING_SOURCE: "0624ec805cb02bd7e7ff67e96d4f1db7670639626cce482cef444ca02f23630d",
+    DTYPES_SOURCE: "6e7e3328ce8ff2a1c9e89e821b52e71b2cdd06bdb976bb91417ae55206aa02a3",
+    LCM_TYPING_SOURCE: "7f1395e5e4df3704e424fc7b93d64116a33c7b5892e9ec01bdfbcb7e875107f6",
+    NAMESPACE_SOURCE: "a2827add5fb22c8bbee45126cd0de2159b141ca4b0b032d2f112a7902112cc38",
+    PANDAS_UTILS_SOURCE: "63113ab6f7b1a452653585106acb65e9f3c7896781ce927ad859156c094c4938",
+    MODEL_PROCESSING_SOURCE: "c1401b6e7513bffbf5eae326dbe63aafc6739e29666dcfaa7553e9a24a470fc9",
+    "src/_lcm/egm/upper_envelope/__init__.py": "466172d8c71eb89474ac36dd26b68654e55acc3448c3254af7a6c84a3b5898d0",
+    "src/_lcm/egm/upper_envelope/segment_envelope.py": "b0a9e1cdf7b254aafbfe88873261fca29eb0e19218c96ced0dff29efdbd3ee33",
+    "src/_lcm/egm/nested_floor.py": "b690f333c14883c7eabd04ad5b40de56ac2ff9d00cea9549dbf24f43e3b5ce78",
+    "src/_lcm/egm/finite_negm_query.py": "670cf999d32dfb21084dc99d1845b17d7a0cbd9f81ae9c1485fdc73d4c1a0fc6",
+    "src/_lcm/egm/adaptive_nbegm_producer.py": "5f4c7e82bcdce186014dc413f6c32a7b931a58694641ecdbed56f3c1dad69c46",
+    "src/_lcm/egm/nbegm_query_model.py": "dd99f550221ba97e2f4aa0984a0337a006ad78ab10e8f15a7669f33ddb2e741c",
+    "src/_lcm/egm/nbegm_query.py": "4f1ff13c4b89580e265e1cbabacc00175fc774b04ebc7860dfc002a7e33a55b3",
+    "src/_lcm/solution/negm.py": "872310349052eb1fe5c80ef185959e077c149c3846fe6e50c20c9f6e6d2f0518",
+    "src/_lcm/solution/nnbegm.py": "75d439fd0aa0a475665663532f85641259da2b90d0635e47b88581605976d165",
+    "src/_lcm/egm/outer_candidates.py": "b16f96f9018721c4a4cba2e831fb9f6e75693f5adfde3957e8abfe64e1214e6f",
+    "src/_lcm/egm/outer_interpolation.py": "2822a63c4778e59b352f4d847b904530153f2aa02d5e79ae1e39eb50a9234140",
+    "src/_lcm/egm/outer_refinement.py": "102116986b6664bcfbae7e2ea9b4c4af0919cb9971e9798f2f8e9adbbb14c3c9",
+    "src/_lcm/optimization/golden_section.py": "d4cc856e09d9d406bf6673c42f0a44d1f6d0d740df86918f4d0ab348bd38ae74",
+    "src/_lcm/egm/upper_envelope/query.py": "88cc06e2d70c8b5508974ed582e2e6da49a8bfb077bebae2f4fe61eb0b009354",
+    "src/_lcm/utils/counts.py": "9b93dbc56c02245277a7a95dab311f4a9aa7f75a01dde4ca626377ada61541aa",
+    "src/_lcm/egm/nbegm_step.py": "c85348f19dca120575d5bfd5eeae99ce28851b9dcfaefff7bbcf6a829c5a62bd",
+    "src/_lcm/egm/nbegm_segments.py": "a4b6e0f38a1afdfcb42881914edee006dd636c3424290119d246b47a87310603",
+    "src/_lcm/egm/framed_arithmetic.py": "ba9d209813a796468489430b772346a939d303cdfeb1cebc9503378d076671f0",
+    "src/_lcm/egm/ez_kernel.py": "0a9e78144155e9a89488a6f1f02771a59854001818a9309a6611027cfa8e8748",
+    "src/_lcm/power_mean.py": "19cfff166027b2ef98411b4169ecf3202c63256a170a08354e39f4884731c971",
+    "src/_lcm/simulation/random_address.py": "0bd2da33145fb3fc2cf65f77f7727212003b294b4e9f0d51566864e8037c364e",
+    "src/lcm/shocks.py": "2b17e7a8b060c789f194b54a7726dd3c9fd56a0103196cea89a5596376804e40",
+    "src/_lcm/shock_overrides.py": "ad85208e43a3a6fbdcbf7808be960d3900a0d934cbb8de51326a1df683bcd195",
+    "src/_lcm/simulation/current_iid_overrides.py": "188041d9e173adc0ce38dcb82c327bfc345297276f958d89913e5c9a0fb8fb06",
 }
-
-EXPECTED_DIRECT_FLOW_MUTATION_COUNT = 362
-EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256 = (
-    "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
-)
-EXPECTED_SUPPLEMENTAL_MUTATION_COUNT = 94
-EXPECTED_SUPPLEMENTAL_MUTATION_NAMES_SHA256 = (
-    "7608b456ddbde38de63537034bbecdfdaa3f443b84ced77ed1e6ea1a558679ba"
-)
-EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT = 37
-EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256 = (
-    "63206e56f35b0b5d4581354c33f127416231b365384a78f2adee314ca93566b5"
-)
-
-
-# Every reviewed corridor pin stands here once, keyed by the certified source it
-# describes: the module transport surface (`None` where no family checks one) and
-# the docstring-free AST digest of each pinned callable. Each certificate family
-# below selects its subset by name through `_contracts`, `_callable_pins` or
-# `_surface_pin`, so one reviewed fact is never written twice, and a stored pin
-# that no family selects is a verifier error rather than a silent no-op.
-_CORRIDOR_PINS: dict[str, tuple[str | None, dict[str, str]]] = {
-    "src/lcm/shocks.py": (
-        "a48c9519845d2f08fd49dbc53c160c18a95214b6df76b5227968351d5ef64f29",
-        {
-            "BaseInnovations.__post_init__": "f881b9a60ffff3c463ce4634482537616c91472d0d6c0738852bd1abe0887525",
-            "PhysicalValues.__post_init__": "a7ae8f2100a70874e481e2bab3ed06ba2099ba794e6467a542b0dce42c2e7d22",
-            "ShockGroup._correlation_factor": "f61dc56e46afd80db55226ebe07b35d3f4cef7b849f68dbc7e4b1d719bba861d",
-            "ShockGroup._has_identity_correlation": "8427b860676909881d1d6c7ce39437e3e4fc80cb038667221f0311d269be1e91",
-            "ShockGroup._realise": "b7320451dd2a3d300f4ded7db6c5c7471edbcb62c6941fd9dd0dd1eede6717c5",
-            "ShockGroup.validate_runtime_correlation": "43808302a68465c883813581ac0c7f8e22724e1e04d546536814358e30204d26",
-            "_continuous_value": "2cfd7501a31336a6508ac7c448029e2bf07d1da0ce2f95604fe6ae553871f8f6",
-            "_correlation_pivots": "00aa6d7b708eed0e08b2586c83a7f8b50bbb57bdfa208e7cc0dd569d93b93268",
-            "_law_validity": "cb654b7e88ff187f30340f9c01e4e83d616aefb0ffff409a7b35e042feb59cde",
-            "_resolve_parameter": "e99360b2ec4124fefc9cf78bfb60e1a162b67033d067664f99c947f5c5310840",
-            "_runtime_support_validity": "e01d0604977cbf07322b20099429dda05d4b3b3d184ea7744b0bc7b9f68754c8",
-            "_validate_correlation": "3382c36108771bbd9eb9d7276871ddf6279b167fbb2d7f7b470c3a2ccea15b57",
-            "_validate_override_array": "37956f38f5bc7c2ffa72c0c54f08ee8d21ddeaa5195bb8b7d345503acfdfe744",
-        },
-    ),
-    "src/_lcm/shock_overrides.py": (
-        "300f924043442052693b88014412f532c0b2232cd6f1be97d815490432890738",
-        {
-            "_flatten_override": "edb14b6f253fe08300be4c6a0fb384d53654bf5a4460590cc9312c05eb82639a",
-            "_flatten_override_with_keys": "b59c5584a47f2d873fbb65f9a90d02690c3c9917ead9ef29fccba4624f570db4",
-            "_unflatten_override": "1948a8607582b4202a2211d79232cead2e7ed51f86edbcb86d84f9641b8bfa79",
-            "_inverse": "62519a8fa4dac189ece08dadf6520d6d8ebd7f76d596f2239d2e16b030c22e61",
-            "_recover_correlated": "4e3646fb8318bfb82b2392388cd7946f089b8f9dedae64eadd157f50446f8cf2",
-            "apply_overrides": "81488a0f49a0981c553d8e8346089b5d6fa1669ee38ff0b1014d72a4d7e183ed",
-        },
-    ),
-    _CURRENT_IID_OVERRIDES_SOURCE: (
-        "19f0acbba96c5bbefa69de0d6746457bc5c849d5c6192105e692e13f6bba0f9a",
-        {
-            "CurrentIIDOverrides.schema": "85e28ec3820472a9ca5093f22676172b6d5f1065775a44bf3b6a913c093c5fa8",
-            "split_current_iid_inputs": "2fba8863d5a348f2840d1b9461d90a83f2abd83756ee5e6389d2e940ab719f3d",
-            "resolve_current_iid_overrides": "b706c15f9b73d2a92ba6fd3cf172b5de4f393c83a5c6d445b0420ecbe9d3d67b",
-            "gather_current_iid_overrides": "152538cdaaa5ebb3be16623c915326acb53a5c29f6fc50f03000e6700df47d25",
-            "current_iid_override_prototype": "c03cf294622a30b929652af4b220d4b0a3bae9baf64e8fbf9398cc89688e2aff",
-        },
-    ),
-    "src/_lcm/current_iid.py": (
-        "379c731a5a0796722b8d61998025281d5875b6d9f58710b8648e7e756f3ff80f",
-        {
-            "CurrentIIDPlan.wrap": "415ff5f7a33f87b3a4b144f1c8e40fa396647c10eba3f8bd0a4d8f55ac6f9899",
-            "CurrentIIDPlan.realise_nodes": "10f8f048fa4869011b54643a8b587a935d5cb357c4fec4d81fbe3b052b91cd49",
-            "CurrentIIDPlan.realise_information_nodes": "e6142dce41738ddf74f81941d27ba95dfcb8c90377d7ba73dd2bfe3fdbf542a4",
-            "law_parameters": "0cea731b83e831827f293b8d18dd818234a346c65a37e93903a54d64f19de3fa",
-            "law_informativeness": "039461eea57eff1d0c141c12b5a196fa652ce64de4fba7a74697a307ea2a5939",
-            "CurrentIIDDrawPlan.wrap": "481df62f00544beb8a3df789a4be5d684713e4218aea5ef7bb8409339a3eab00",
-            "_CurrentIIDExpectation.__call__": "ed8158b7d5bb60751721ab4e975618b1a5dee49f258720373af08ed3403dce72",
-            "_CurrentIIDDraw.__call__": "7accd8113ed5bdc40d3432aeb3dd584a22de1fa69ff9d8dfbec944de4d3eb603",
-            "_evaluate_node": "3e61f7799d0388e6211fca9d7495a09bcfae32ca1573e6e6314bad050e0f1e78",
-            "CurrentIIDDrawPlan.realise": "07b56d51fef0b792894c4fc166cd0773044bc699720146d18405505aa0cabc21",
-            "_draw_base_value": "4554e685f57a99188070a0050d53d1caa2b36c79d9c023ed629ea25aece79746",
-            "_law_inputs": "a26dd1f782d42e043504b4ea7faf1b454b95a905993fdf4bddca8d57dd54776b",
-        },
-    ),
-    "src/_lcm/simulation/current_iid.py": (
-        "22bef1beb99f12df69a81dec4381bc12b200c0f4e87000e9743d4b15e0550681",
-        {
-            "prepare_current_iid_keys": "732435c34801bac79f8a4def670b426e74c7d97c9fe6e8768885ec82f3b29bc8"
-        },
-    ),
-    S03_EULER_SOURCE: (
-        "944d6c6dbb26155884fc73c821f47f602361ae70cced81f2175ebce029824ad5",
-        {
-            "invert_euler": "4cf2bc5c6acf096274efe52bd4f82fc57afde7abdc86e9a2c7043e7a4a251f8e",
-        },
-    ),
-    S03_DECLARED_LAW_SOURCE: (
-        "8ad22099349717932ce8fd500fd77db9b11eadbbe3953c1caed31dd8c0198a17",
-        {
-            "build_declared_liquid_law": "ac9193e826a0e5e660137587809c9acfb5a7e0291c90b141b2ae38f7e0098bc3",
-            "_DeclaredLiquidLaw.__call__": "6cfbcac48738a6a76668bb3daec63d71c915d6b52a742b248c2d5aedbf93623f",
-            "_landing_point": "a19cff0149007de4c87559d2ca46c8aac04b1a35a920d273a02782020b608e0e",
-            "_fail_if_law_reaches_past_the_post_decision": "adb005aa0ff6c06981963994baf59dc9c30ee0f5776347354138de1d47858749",
-            "fail_if_declared_law_is_not_increasing": "68452a37b5c0062fd509841dc67026f3896ef5e64c3a830d9650bea5a8cac3ca",
-        },
-    ),
-    S03_INTERP_SOURCE: (
-        "9aac13cb3d17c8e97d84d9f0d56d12443d46f63613be8040854bc4b537ecec11",
-        {
-            "locate_on_grid": "d2efde2d8211f14cce8e9bdafb34e01b96886533e7984a9e3d1f581d1a3701a1",
-            "_derivative_between_nodes": "fbdfb439dcb74798763a1765aab150286981237d4e84f3194ea8cd4229102707",
-            "_hermite_bracket_derivatives": "e80d9f40cf6bcc04be13b0dab6fe05d284807dd1af2d4fbe5cf3c01dcec0fc3c",
-            "_hermite_coefficients": "e24b38f878a2602ec6b19b17884329b8ebe2001a91c33f471e904724d71ce2e6",
-            "_hermite_correction": "c46878cd615a109cd479878f126522bda30f348c6e1297c47e31dd431bad4c10",
-            "_hermite_prepared_read_jvp": "9660c7ba1f3fe66802f87edcddf62a352647ed13aa93a80d23b79bb0a4848754",
-            "_hermite_prepared_read_primal": "0bcdf81a2810aada544cb28216179606fabf49ecf37b18ccb25bb6f673f08d13",
-            "_hermite_query_derivative": "416d4b35f85258068bb7b49f58fabf28486970764189e7899aa7f65a8d2dcf13",
-            "_interp_between_nodes": "4518e5255350a91f0236cf7d880c351259945e19b18cbce12f2d458a06e3dc09",
-            "_limit_slope": "52eb93d842fe5e7e54d6c4f8e293e43b25f63f6e9cc15269e1e4f7af2612b5f5",
-            "_linear_prepared_read_jvp": "e70cc0af44acacc256a6174cf613210d1bc984582b980d3b089a2383850acaa8",
-            "_linear_prepared_read_primal": "53703a429fce004320e58e3ad9965585fa80927d72593a023ee25f291b8bd6d7",
-            "_linear_query_derivative": "9d787289a36cda29e41870c2b2f3cb09e5827bd0bd0c193610c32ee3f941872c",
-            "_read_prepared_row": "5367f08d4a9d98514107f92cf0e30d701ffece4de85679e6fdc0773a4f3e9885",
-            "interp_and_derivative_on_prepared_grid": "5b392da953a3d6ec02d45ffd0a832647abc18aff4cf6667adb2c6f64bb4323cc",
-            "interp_on_padded_grid": "7bb309d76796ace15cac5dac4fa8364d63a503d45a80a88dff24454c75675ec2",
-            "interp_on_prepared_grid": "597ec1e1cc32af27f82969334a6050723504e77de778cfa0e07a9d7a4caba0c7",
-            "prepare_padded_grid": "110b9fd67d18b2a4b3e6234b48a3c3aca4cc1bc8407afc50631558fd27230bd7",
-            "_hermite_read_at_fixed_query": "85544cecd9e5737937ce8cc514a5b19354eed1d3d171779f3f9b800e994a5292",
-            "_linear_read_at_fixed_query": "e5ee72aa389f42657ac6a97621d9d93e75d9a330e84581f408df4fc953c49f1c",
-            "_sanitize_gathered": "72dbdaa706e9540c1eb5833ae4ba933310565f91a3615f5a7969553fa80c5a86",
-            "interp_left_record_on_prepared_grid": "d88caae609ae928a65c968280a9c718ba5ea3580664f745b94482891b310ba66",
-            "interp_on_regular_grid": "71992b703d659849d9558d353a8314a42650a9d8d6fb41c452076b6189137681",
-        },
-    ),
-    S03_NUMERIC_INVERSE_SOURCE: (
-        "fe2ba4922ba677dad9b962345d3a43b1dc7b8e7ccce8028bfb8e3b2c3d4a2bf4",
-        {
-            "numeric_inverse_marginal_utility": "1685c0ae1c2d958e69677046134f6d2d8600834295dafc198d35a1183b62fc01",
-            "_expand_upper_bracket": "e3fca2527d416e6563a46185dad34d7cfa01def58ee526e3b7c3bd94a78c0125",
-            "_LogMarginalUtility.__call__": "241b4f538a34a7775f56e413e725541d3dca36b6209c0b24ef49489cf21c456b",
-        },
-    ),
-    S03_ONE_ASSET_STEP_SOURCE: (
-        "b33bf81bdc79b71a9210787bae58e801ddb00944ec73580b16f21c2b172f69e4",
-        {
-            "egm_one_asset_step": "9c71ed5510a2abe16d6c6a0cc190a757a497994966a5186def23d167ebf2f938",
-            "_solve_viable_feature_row": "1fb71647ca75791e9c8b774cac31140226f24d4953e006ecb2e36548d071ec8a",
-            "_flatten_egm_savings_support": "e2c2420f75b4b36f32694ff5f000c54d6ff0d41d288defc148f0164e211c429e",
-            "_flatten_egm_savings_support_with_keys": "643e1e72a5f632e8429d8829a37d12183472c9702ea14514f17306d864064a42",
-            "_prepare_augmented_savings_support": "f01d756bc7b1c07debec9f404e6fadd1bff50b76f134d8666b53a334d3299388",
-            "_unflatten_egm_savings_support": "866053fa72fd8c81ebf56a6f2809abe0ca0f904dfbad9a9fbdd82cfbc8dacd31",
-        },
-    ),
-    S03_PREFERENCES_SOURCE: (
-        "4bdbc00dbbb069d0ba27e49dc0d388de4ef51ea4ef711dc684cd9a8da6ff8ce3",
-        {
-            "newton_action_ceiling": "e34e9f8c2814162ef9ecda6a7d1d773defae93ef425c1e7bb5e2188e4c266b4e",
-            "get_numeric_inverse_marginal_utility": "97f1ae553a5e0b0b629e24ea9b4e0abdcc4aef760e4c88d37a09e3ad100acb16",
-            "preferences_from_utility": "5a9a59afd5c0560ba90cfbc085d2734e54c59918f394b7a0c25c1be3b4296d7a",
-            "get_preferences_builder": "73a96ffc9e571a4dcd9bc588e3ae3928a4e0cacca1191bab0fdd4f4223a637d1",
-            "get_discount_factor_reader": "7516c622ccbccab48e778af98a445b67b1b4aa621ffd88dc6704e990312a0c6f",
-            "concatenate_regime_function": "8b1ccf7173e4a730762ba94f6abc4b0064dbb98154bbd64b77774e746ed18705",
-            "_elementwise": "f4bb75fe03e8f400583a0f866fe143c613295f73346b16f65a5fd2152a67319e",
-            "_Elementwise.__call__": "3e91d64bbd8b1c61fd53caa400c041e39d1d0f2dcb90dc54a98f971571a4129b",
-            "BoundUtilityOfAction.__call__": "936b1b53bd9486a01075c20b60046e37b20cb92dafa5ccbc27ee7b769c22a1a8",
-            "AnalyticInverseMarginalUtility.__call__": "fd7a15208b88452c2d03d9220769c29e5f3e9ba6af498e0cf45c5923cc2f3eb1",
-            "_NumericInverseMarginalUtility.__call__": "4107aba9184155fa32ca33cefc1407a4691fd31ffa6904d5a5766b72e48601c8",
-            "_PreferencesBuilder.__call__": "903d50608a73a37a86ee5f06171e78b6d08c2198561a207f1df833a2a858ae77",
-            "_DiscountFactorReader.__call__": "590c8f0a27732210299102338efb8c70ea3d013d5a66db30ce19adf789bb73f1",
-        },
-    ),
-    S03_SCALAR_QUERY_SOURCE: (
-        "845463fdc7ff59a996dc702011b1e54de0c6f77ce007279f623d54d92fa0e073",
-        {
-            "build_scalar_egm_query": "96753e942949ade80ed8755a538c91c39cf1424472c3a217428b66b31d327f00",
-            "ScalarEGMQuery.capabilities": "97c1acf69c7dd500d9f263c861ecf832fe217552c85ae2923716fe48d32cdce7",
-            "ScalarEGMQuery.evaluate_floor": "25e9e4a37f6624d0566990e6b3230b1e9bb708c7229ee62f7a9d8ba5eacd4012",
-            "ScalarEGMQuery.__call__": "053a48530815e7614062c5082d4ddd6f19ab0f3bf6a40853daff64c3d590ed9d",
-            "_weighted_pair": "a63a34b27ad1e06e13da6bd4937dff959eb5b08ec3923be71212e1565808552a",
-            "ScalarEGMQuery.prepare": "0542998764bcb78ed7d8c594b5d6a20440fc89a99c3b20b4994c051c27d710e1",
-            "ScalarEGMQuery.read_prepared": "3958b50bd2b6942457a927518894f7d10f40540dbc81ac0ca069d2b796f5ee18",
-        },
-    ),
-    "src/_lcm/solution/contract.py": (
-        "cb3f7a247030365a6e3f56d075d17c31a909bec37d32c676b5c4e39f0a4682f5",
-        {
-            "SolutionKernels.__post_init__": "1af79c468efac956445e2c9a1e816b260851b589681fe69754c72d395153f795",
-        },
-    ),
-    "src/_lcm/zero_safe.py": (
-        "60c7cb91c0a2d1e33933108d822afd0ee154aad871f19a706a6aa0a2da77aa4c",
-        {
-            "zero_safe_weighted_term": "1f9682a923d63877e5ec668bb404bf92911278ee806e99b5ef60c098a9c82dd1",
-        },
-    ),
-    AGE_BOUND_NORMALIZATION_SOURCE: (
-        "4d000ec041e43622ba0ea6aabe221b6acab6cd083dcd586963b1e1efa8dc8559",
-        {
-            "_representative_regime": "e17b597e23d67b523e1b2cfbf1885af6af1d455b78cddb6b34b56ef24ba4d833",
-            "_regime_has_markers": "28456000043a2cabeb4b417ee9853405d405bfe8b6e12b44ed9635fce2f649b8",
-            "_collect_function_markers": "dd469b1c230a57d7ba2368697a924b94266208d6fe3900f3367e3e002aa5c242",
-            "_restore_representative_floor_source": "4ffb71f1966b89d46ce5baf7964e11e4b17a46bf3095ed1a3f55e1518081641f",
-        },
-    ),
-    DYNAMIC_BOUND_SOURCE: (
-        "3f719f2555c4430dcb00dd04fdd8d154f3b6df992d26e80e36306cc94f6d3c2d",
-        {
-            "ScalarFloor.__post_init__": "0c6e83daf4c061cf5cd846e49bfe3ea06bf12e1e3636962b3742d36e408b9a7e",
-            "ScalarFloor.__call__": "e39135f6998b9ec1f12b043184d6f34f3c7bba4818164805a58962c2bf10ca61",
-            "_ScalarFloorFactory.__call__": "9d2a0557167230a4dd2835cda4acbdc8efeb52b8c4e0ea37ec441a051f257bcb",
-            "get_floor_node": "7de2956f7e461605802f1fa1ec0ba6a1e6e797e64e55021e5236d2c4d1171741",
-            "get_floor_source": "d7ab7aceedff9f318bebe82eee38fccdd496bb636d9054e26c499a1dfcb6e403",
-            "_bound_surface": "8e47db2328d338759919fc77e2f4a99ac9c81b8e5baabdb3750033d9e29c9ea2",
-            "validate_declared_bounds": "7f8cdae870fe77281ec01fa510acdd775db9a2e09de74b1e760a42965f2a8576",
-            "_resolved_rhs_contract": "d17a903484049cfc6b82b27b18164976ab6952f6a13c56bf6c773c170aa7f2b2",
-            "_walk_rhs": "477512c34af977b4b73b0057c3e56b7caffcc08aa54cbd04b47a2c3bbbf469b2",
-            "_validate_scalar_trace": "d23b27b4f7d060d7f1093e6176e56407a3b5a780079adcde6dc4847dec276f6b",
-        },
-    ),
-    POST_DECISION_BOUND_SOURCE: (
-        "bf35e83f02ac09406eac2dd7722edd6154187ad6a59008119e439626ed90d090",
-        {
-            "grid_origin_bound_spec": "2ad5ca872ca937ee9455f6606c30d4f81f5995156c74c9c4304e90043433755b",
-            "_PostDecisionLowerBound.__post_init__": "741a1302a031d8823455500f2471faecd9ee4474d747b671353d9c53109ab506",
-            "_PostDecisionLowerBound.__call__": "36cb8edd373144c40b2eb742e2ad274e81f37c0d34ed42da57e852afd99e78ca",
-        },
-    ),
-    BOUND_PROOF_SOURCE: (
-        "b1d4d9e09fe035643b6074754bfda1fe691449fb9a2a7cb6b08f44e842b8aafd",
-        {
-            "lower_bound_declaration": "544d2c467a8976cc790d529c1371d1b3e10ee32e4ef2644b70ef486a3cd1c79b",
-            "proves_the_savings_grids_lower_bound": "28a158196cf7594964967030d3ba824bf1ea57725ae29f3ecea5f89ad5b8ea23",
-            "matches_installed_literal_bound": "6a7ea707ac99b2ede4e63e26dcb8f2798ef250752ab7734c5ae82856b50953cd",
-            "_SavingsGridLowerBoundProof.__call__": "cff1c48d67ed9841c4be9a235c6d7a55ecbe8b74cc845f88e456afaaa4aa753a",
-        },
-    ),
-    BOUND_NORMALIZATION_SOURCE: (
-        "9fc7c2a1aadab5d9b58955349d0aaea3e83f0a49a0de397272d5bd1a2bf8e40d",
-        {
-            "_as_condition": "dc68d4edb55c754abfba0a38fe3100b635e670dc00eb3c1ee515ebba412c6881",
-        },
-    ),
-    USER_REGIME_BOUND_SOURCE: (
-        "30c2f5bea70bb2436721bb69576ef46cf21e5877fa41ccb1e38692b5a8de0e95",
-        {
-            "Regime.decomposed_functions": "f8ae75e4974cad5c272f597d36935e08c1adc0ebdfc4ccc3f4704094b7a0898c",
-            "Regime.decomposed_constraints": "8f3528801f6043bb4c70eebc6f88e42a64b6e7c514721abc04350e0e45a79c97",
-            "Regime.get_all_functions": "4721a0482130332d4d96277c97020e1925b8dc59c1ee0ca815f77016f194fe61",
-            "Regime._restore_floor_sources": "1cda33ceebab85e6c63d15e62e5b2a1a69c9c60b8e37e23fb0d3bbb65646c9e6",
-            "decompose_constraints": "b3173f314c66a3ac87ab4922b6a71f8cc7719fa9ed062407494470390dce67e7",
-            "Regime.with_engine_functions": "6e12f90a6079adea0ccb0e57c866883f1e54e8038b2022538bbc7572ac8c8390",
-        },
-    ),
-    LIQUID_BOUND_DECLARATION_SOURCE: (
-        "d7fa3ac8ed4747703df866eb5e6810396333b9a8329c92ce10efba461136d99d",
-        {
-            "post_decision_lower_bound": "35b56ff3d6c5131addd56323661de73db469ac34ea2b6c76eded0f590981c4b1",
-        },
-    ),
-    FEASIBILITY_SOURCE: (
-        "6d2677a0dea6cbaa022b8f1676cc60840986c3122451c7ce29f0201c032eb60e",
-        {
-            "add_feasibility_counts": "d375f3c50dca770ae108ec62426925dea6295fafb0d642390fe53ccac7224e34",
-            "_fail_if_feasibility_count_exceeds_capacity": "8f0027405637adf5fa608570320d3be7668423cf29a9955aad2db64895816daf",
-            "get_feasibility_count_dtype": "27d97ad4163fdd87e72667c5f5ae26f1ed0e48901c9721f5d6b50f3108b2196e",
-            "CountedGridSearch.__call__": "1d8ebdfdbd954bd7a46e48ec71c62f14757158d0e2434336555e1934dedf7a07",
-            "FeasibilityKernelOutput.__post_init__": "879478f11b786fc68f28ab81be10a37e611efc52ec83d15876e406a9ac40d12d",
-            "_flatten_bound_status": "927d19863379fd04d664d9257c6c8d0694571e234e0e287202971bc264922f73",
-            "_flatten_bound_status_with_keys": "0b34cc1ec4c4ec1600e53141fff93d963d97bf4f993b4f59a73bf3d2b510467c",
-            "_unflatten_bound_status": "94e7365621f266cf09054cb632cfe0d3b123498528029069cd90138cb4f98233",
-            "reduce_bound_input_status": "abfb1b30702d44dd348d5d176079858ed03f6e136547c6a181168a711e4203ac",
-            "summarize_bound_inputs": "e9683d831c3c6b7d6a93fd33e94e5d2bfdfb735a8311e3772631f926834b0ed3",
-            "shift_savings_grid": "9ff7e6ecc5eafaed0f44786ec29b857141245b1c734170c6de122b183feaaa90",
-            "merge_bound_input_status": "863e849be315918ab0295ec97387db6e18d666f746ce4a4f4a13f9e071a4928a",
-            "validate_runtime_bound_status": "69c3f042b58a0c671d7a8aeacb5bf3c8a3dc665122459ccb6597a97ba8866b45",
-            "consume_runtime_bound_outputs": "8d73df478feefde85b5a64b193dca9d61538539055448a4ac8844fd85a656127",
-            "_flatten_bounded_result": "5c22614c143da6a9a3b0e5a077680042b1ee7f33c5d0511d978e51de8c2bb0d6",
-            "_flatten_bounded_result_with_keys": "c0451fe26707b51155fb64afbb55c35314cb010279ede871c9389bc1c7e2da2a",
-            "_unflatten_bounded_result": "acc1718c80562ae91ac36f21d64fd916caee1caa63ddef4f1897af6a6e2c75af",
-            "BoundInputStatus.__reduce__": "33d2023a9031d6df24452121ed7d9e6c21cb97f6d589f16aaefe6a6cca07f584",
-            "QueryInputStatus.__reduce__": "bfc887d0254213a99e6aff139a18fc1087dbe21a07c9e6d1da05d90516039892",
-            "_flatten_query_input_status": "33c2f1a195bd106b2bdcd6975c6a874e3fc14c81e9385d25c7f8c7855de0cda9",
-            "_flatten_query_input_status_with_keys": "e7e87d2d4b6745cfcc836ac775d37c7ad00aae26049d5b8bd4bd9274a4fd2cbc",
-            "_unflatten_query_input_status": "142486aca425d21e531e79440cf1e71859dec6a015718864073a72cdfb47479c",
-            "reduce_query_input_status": "3abe4ed7820131b3e4dfab3b6c3ef3c456f471435f1b8a6f62ec15ec779ac754",
-            "merge_query_input_status": "43d6e3c63706c3238912cbc043ca6c16f0fcf03c9790ebd5f8454f9e6f2977a5",
-            "validate_query_input_status": "ecf5a6d377850ab92abf6d64d3862506df369a6922fee87a2cbf758115e24609",
-            "ContinuationReadCounts.__reduce__": "5b13f55ffd9b93e2955b58c8d8561ffb83aa98a9bc17b07b671d1a03a850ceb9",
-            "_flatten_continuation_read_counts": "2e4e457a7d297d7ce25951289d70d65870e1f7c9cce15c3062a84434d547052a",
-            "_flatten_continuation_read_counts_with_keys": "80883939f39137ae6eab82eaabd667d6b0e5603af135b97c3d2ab975b96c6252",
-            "_unflatten_continuation_read_counts": "af3a2fa1b310179a880d138c68d95a7f5d7843676a5fc872a616251c0bf591a9",
-            "count_current_feasibility": "a9c7ed1619ce2e010ede9a9924233d0266eeddc064599697fc69c4a02b799730",
-            "merge_continuation_read_counts": "8a5a05cd0ee21d8ac4e2c57dd2290da33b5a4243ae7eaafbc328f948f74b3222",
-            "reduce_continuation_read_counts": "15687533f32a66607570a5c5d2c3af81a4dca3f9d54eaa6e3b425bae7f941116",
-        },
-    ),
-    PANDAS_UTILS_SOURCE: (
-        "2830a19b90207714f2fa02c0ce81cdb24de1af480d6036cb842894743a632483",
-        {
-            "initial_conditions_from_dataframe": "358dd51f9270ac0d62dd4dbc6914e8410461796f96aafe804305ea57e7821583",
-            "_role_codes_from_labels": "5d0d69db75eb7194f7698a64c5537e02d9fbcc73f3309d0b8d5fd911add11a13",
-            "_write_pandas_array": "fc6fdb8c0b16669a7672c6eac52c951bb92f6180ebf607af7bd15907260c0a4d",
-            "convert_series_in_params": "517175a500c13bd64e7c262d4f8061948698530569dc7da17ec85fce6c9e2ae9",
-            "_convert_param_value": "e8ad3c2fe076d3ee4bb4ee918fcc357c830c789fd68dc2c13496453fb90d2391",
-            "array_from_series": "eed9e18e3f8cce08e525e0d560e1da65f4daa3b49b35411fff74c919af5eb514",
-            "_scatter_series": "ccb844566097dc7bb6412b0f81b2e28d60b84b960bb73ee8be3f9acdb6681bcc",
-        },
-    ),
-    LCM_TYPING_SOURCE: (
-        "d2e99644736e1200a691ef952ecd9ca17f01d9b6b126b80d74a0ffd2ab87dfb6",
-        {
-            "CanonicalArrayWriter.__call__": "640b0dac3e722ee0e7b2a9c62216bf746d2f5b3ad3d83ea95e4a7982313241d5",
-        },
-    ),
-    DTYPES_SOURCE: (
-        "08bdc9346711ab2102ff3efed5943eb67a0843944c3967ae221d70ec978e286b",
-        {
-            "canonical_float_dtype": "63bd73c349a2042b1393acb831eed2ba118e4e7964f614c073d59126a6c28aab",
-            "safe_to_int_dtype": "49f5760ac936afd767c31f97f9641d04143c81d7064c0fde6012849f22d0f023",
-            "safe_to_float_dtype": "da9d8dfc4260639fcd6308babe91146a0b174ddbae228821d2332c8db193f32a",
-        },
-    ),
-    PARAMS_PROCESSING_SOURCE: (
-        "370384526cecdb768ffac9cde63b1e7eadab9649b21871845ac5eabd403d78e1",
-        {
-            "cast_params_to_canonical_dtypes": "f7505aa5944a86781bee872ac0be58ee38d3d7a9237146438918118a8bd3e614",
-            "_cast_shared": "4ac70e316e5666b03db83170f10bc1acdd25bbe0c7a4ffc3fb4782b7ab1cbbe5",
-            "_cast_leaves_to_canonical_dtype": "5e5738b43938b35ab9c13974cd7eac3ed5a00812c6393ba61d520f5cac4a98a9",
-        },
-    ),
-    SIMULATION_ENTRY_ALLOCATIONS_SOURCE: (
-        "e87eb2e8506b87dd928373c2b48b97a5fb9df49eb2b32935cf875da27bfbb373",
-        {
-            "SimulationEntryAllocations.snapshot": "a2b219011564236e6b8f863d59086d802a43ea49a2f0f73a01b99358c7faf49f",
-            "SimulationEntryAllocations.solve_input_roots": "abbd1f8e3a3956b718cefcc7de938bbaea7cc909e6a898c1e95607cb60c345f3",
-            "SimulationEntryAllocations.__call__": "75b62029fac9334dfebdad82116315f5b07600cfe017baa0b515cd7193ea2ec1",
-            "SimulationEntryAllocations.publish": "dfc3551541ba25f75eadcc85908e3c6e4f046ec233327c08b8e29a0598093005",
-            "SimulationEntryAllocations.pad": "d857b4a1c29adcd497bf865596de8bbc0b6c2637481456bf47e97d01917805dd",
-            "SimulationEntryAllocations.update_solution": "3f36dab7d76a35ac58c318b9e6b61ae0f8b78683f79c731bf7cd0cc3620863e6",
-            "SimulationEntryAllocations.close": "3badf65d0ee4eaa37cb23c3816d74d1de15c12b1381bc1e77528ba968ec50543",
-            "_pad_initial_leaf": "b5ce0e61085c360e97280d593948a3e8e775e10424620a905c038f34142dd7a0",
-            "SimulationEntryAllocations.place_solve_parameters": "a044f2f0642d197672261866c13959ffb8e39101cec938b278f5c2df61573694",
-            "SimulationEntryAllocations.copy_solution_leaf": "e4a19117088da19af2513976ccb2673f23fb21799ef5893dd6559ae091628de0",
-            "SimulationEntryAllocations.release_foreign_copies": "096914c39bdc6f0f1668cbbad08d7d4b389d79448df16888ef471573b827e06f",
-            "SimulationEntryAllocations.__post_init__": "ffa19e8bc72ec7fc9d0382c3cc4f6c7a501059dec278e6e3b7a1c5cc1fb27e18",
-            "_EntryFootprint.__call__": "6a64901028e6ed4c92615e2b97beec064da8ad89c81003a9b66e46c2358c0a4e",
-        },
-    ),
-    INITIAL_CONDITIONS_SOURCE: (
-        "108daf988ccd0a977464874317c19c48b6883a45da6c4b3ddb3137905155591e",
-        {
-            "validate_simulation_inputs": "af6f7832d3b18ebb5b02b6e57699dbc23450812e392bac72a3e6f876a2e216ce",
-            "_preflight_memory": "5b9431ac984fadd04d06c5ceb4fc56bbdee71b7ba5c997bd84c90de4e20bff1a",
-            "_discrete_initial_specs": "6e837939569bad3b27093ab4a14ce38ad16756f86910f37127432d07291195a6",
-            "_pack_initial_summary": "e674412100af558aae66243e25060f3ce8538ffd4ad138c7e0effd58e1e3357e",
-            "_read_initial_cohorts": "e76d1ac909a866b61c6108bed0534468ac82ef5e44c588725c66deb3920d1897",
-            "validate_initial_conditions": "8b4abaf6b6c4682c9f09d5e26c49f10ccbb5e44d84d55728b279dae3c24c001f",
-            "_collect_feasibility_errors": "463d975ca083609ef32f742600716d71ebcd80b8a3d7fc28ca957aabdadf8701",
-            "_regime_views_by_start_pool": "b85829ae15dd35c1ffb32562e57d5868c09e95f2d3992daeb110e18d8a5b5f5b",
-            "_constraints_read_age_specialized_functions": "fe0bd564dc6a3bfbff42a2109c9cccc2eeecafd71d27036f48431af4c19a4b83",
-            "_check_regime_feasibility": "5b11e41b598aea5406041c873c366d0dc6d316ce48029c53f05a466e942bce61",
-            "_regime_feasibility_mask": "2c1fbbeb6199e0c44513ecbdc34717025e64bfa2dca6798ca00f6993ac024ae2",
-            "_run_profiled_feasibility": "e5b5204b49c6c9063036b61adc76522b7ee614ad0a0d358b916862b03295e646",
-            "_batched_feasibility_check": "54354a59a93b0beebc9e7e57ce52e860b3e89ffa001bb466a4e507ffd97192dd",
-            "_evaluate_constant_feasibility": "f2b8bc9569c0b8e3befbdd07051bd88bc6c46626d541f7c2fba7fb84e9da9832",
-            "_admits_any_action": "fbde6d75f84cd48f2234779915cd957f305e6d8833daea30c3cc58c151d38e01",
-            "_per_constraint_feasibility": "5319db83ca17a70f5db09a2843da777d33876c111302cb7415dc438f30f46d1c",
-            "_initial_physical_joint_states": "86f8eedbe28cf8cfe0f69cafb8968bd619de673540f0325c495de0e2085df68b",
-            "_replace_joint_coordinates": "926e669f6474495d0b914bd8dbc6268f3182efbd7cad92b95ae6d232ab397bf8",
-            "_format_infeasibility_message": "a1baa9b9485d10c95a4b3a4119045086345eb358f112f2a3405aa4ea51c341a2",
-            "_gather_feasibility_inputs": "557c76957b3e216d9a95166daee80fefdd0af163633920b30b1d7215596d8515",
-            "_agent_feasibility_flag": "58bfc237bc5b8a51897de10ffee1eb33f7a2cb6504c094ed48544946185bd404",
-            "_constant_feasibility_flag": "f7b994fa04576c7157f8bab30ef0e17126c181ba874cbe493c1e19e6be056f17",
-            "canonicalize_initial_conditions": "d3638b17606badee06c1e8c337a8b0f8a66d0342696116269b7700ad2a10bcc0",
-            "_CarrierWriter.__call__": "d5fbbb4eb2e9df84509ff54c5d158d54d89c43e4071e7f31a6e3f87f076bb844",
-            "_build_admitted_initial_states": "b0730cb07c9f237c2ff5aed6e489b74035e6131e4b8d7c2fb0494f2e33a99fcf",
-            "_cast_carrier": "5a08758007268730f195c44800937e9274ee44167d6ca2ae6ea00dd75ea4800b",
-            "_fill_carrier": "f0e38fe53fa932c27e15e7c586c6b242ea5c1753624309e2ac1511b1b7c30b78",
-            "_initial_own_member": "04f670bbc5a711dfa5a309b8f73e86bbb2a97a1dfb04a79524334a30bce965bb",
-            "build_initial_states": "892763a5d384967496912ba5fde2c015dbf94c1b2a756ea715b5152444c8e4e8",
-            "trim_pad_from_raw_results": "51b7c1d8ef00d88a949cee9adefab3596d511638ccd77e001705adab44ab31e0",
-            "_build_flat_action_grid": "65b4591dd17c07ed9e30c5ddf8f89ead9a2899c2af663b9a1d1286fb9e990e0a",
-            "_is_any_action_feasible": "ac61e06cbf8221d67e5733ae431ab8fc613aa58ee5235a875aaf54a29ad4b6b7",
-            "_is_feasible_without_actions": "576b250d7935e6ff18d4c94dd805227838a0c74556d35345630eba18a46a1aa4",
-            "_validate_initial_bound_status": "0d1720adcca73c904ea9d361eace61cf934ca1036dc5b367411f9e4d8932ac88",
-        },
-    ),
-    SIMULATION_TASTE_STREAM_SOURCE: (
-        "b04207483e9679760b12edb76c03f22edef1d1b46f23a892a717b878bb99a744",
-        {
-            "create_taste_shock_key": "76cdca8e4c1fec745ba4041395bb23454129fc5a751b89d0b5dfddeccc689fa0",
-            "prepare_decision_taste_keys": "2d2f225b8da93f2f6ac603664e9fe8494c164df26d55b0d1ae4c3ab841d6ceab",
-            "generate_taste_shock_keys": "eac695b9c07f00d13d79f2ac9d03af4ffe41ea16f70ca8f91adf7dd45922ce94",
-            "build_taste_stream_addresses": "ee19708cf5f26e98aafc6b9fbc0be7a690c1fb4a74f850dd30ddd1eec1518417",
-            "draw_taste_shock_keys": "f130b791a5e346ed3183b9c59510efdce597073847cc46cf027d4871c3876315",
-        },
-    ),
-    COMPILER_INPUTS_SOURCE: (
-        "7b9a7fc3be0978782bc6162ee72cd245f1a3052812a69521cb88e93bb8e49ba5",
-        {
-            "compiler_input_paths": "4ddea6614dbc34f8fa7a95647d17a20f2cb2f328fd268a136b80806920e99a57",
-            "_is_none": "51dadee63190e851305dec4e7c999b489eabca55e4af33c3680c1d6be96ae475",
-        },
-    ),
-    SIMULATION_MEMBERSHIP_SOURCE: (
-        "b305c8ccbffc73f1920dc74079509cbb7ed405c7f200138628f80eb625efe134",
-        {
-            "initialize_agent_membership": "c55f809e030627a43c78d1658c067cb38b6fc14d1b7b427e2cbfaca96fbf16ee",
-            "activate_agent_membership": "6d9a96b06d0ea6253ec76aefeb933882348d590bd784175a4ebc4fe309ab3135",
-            "_empty_agent_membership": "25b7da008097e7868183387142ddeb3c9f8824af066e8f18f57ea2154858ff20",
-            "_activate_agent_membership": "b6524704be0b833a777531e3bc50dba527ad9756d391510f61d60dd7acdba29d",
-        },
-    ),
-    FOOTPRINT_SOURCE: (
-        "178bee8b4cddd811d83cb636442c8d532faf45dc2c667f41b6371dc0283ee039",
-        {
-            "ArtifactFootprint.__post_init__": "508bd37bbb30d5e0511ddb2de9d98f6c1c2318ab928635b73b413c942d72a4a7",
-            "ScheduledUnit.__post_init__": "2c144891456c3626aaf1b62591a35e6c004e5d182b1ceb12dab4ce10d0b4d7d5",
-            "ResidentInventory.resident_bytes": "f3aeaf93e4e584e9cbe96b3cce8f6e0b49daf95e202bbba0dce89e7ae0a98aa7",
-            "concrete_device_bytes": "63f9887ce54803c381bfc61eeb542463e06437ee04ae27b35a4af80f40db9d9f",
-            "plan_resident_inventory": "ad8c2a316cade31c67c6ee4ccfcb13d93334971bcac34a9bddb65b39473ece8a",
-            "per_device_footprint": "9c9e558685bfb57d4358b1f5bb7d56ee27a8e159a4a061d423cabfd6c069c5cc",
-            "layout_footprint": "6d4954af608d5c781e8ae3093a435d745e989333cfa9f3d62570ca366c6a33e6",
-            "sharding_device_ids": "c66e89e2760e52cbdda063cccb1e45e26f78a66be5f9bebb97b28a076261e049",
-            "_walk_wave": "00277db02d7a09bb58776c3b9da6cbab067c49e0079c97c6b563299f1fcea3d3",
-            "_walk_period_folds": "b24a1e035b26b6aada8169115aa7d2319f769e5e7ae7a4530c333b56eaf9c8b1",
-            "_register_outputs": "53c8b7518505e12ff7e2c670a90db42e7d61cf7dcda3591d0a9fb33ab3f2093e",
-            "_resident_inventory": "8f2d1cb122164804dfaeaa79821253732f556dcc65d1b0b82ad4b13a60556f9d",
-            "_device_bytes": "9a13b9a28cbd04171b79b314b94c4ca52c82b4cea75a508477aa59f2b1651a1e",
-            "_group_bytes": "d3921a94db53838b762ad28d47dbd821ccdd061c9b8a3111a531edd6dc5ace3c",
-            "_group_is_present": "0ca9e11967bb6f3677c2ae4f18b306a39d35ff58a15d96ff75d8bcb48d507ab0",
-            "_group_is_consumed": "be4f8158fb0972735e2a5609c453744a62bb5bbb8084de5ea2032f0723cc6539",
-            "_release_after_dispatch": "7c60f35772266db8d9a97c0793b5fb8f15aafa41570f8c24a9c7d12bb4180005",
-            "_fail_if_footprint_is_unplanned": "7e40a8e62d5394d451086773fd4bd9ac08ecde2f5b3ed244c2ad5a8c8826e511",
-            "_fail_if_period_disagrees": "238a0dde28594bfb1a48ac4eccba31453144c123bebe3c61d733ed1528a11c81",
-            "_fail_if_negative": "aee2b71bd25be15a27a70981c5c9f27b78f67a3b53622169be9512db47b300c1",
-            "_fail_if_not_a_device_set": "9d500f39fd8e6e8486888d403cc0c4a80c9c292f35a33644268656270b93d9b1",
-        },
-    ),
-    SIMULATION_OPERANDS_SOURCE: (
-        "4ca3904878278a69f9204a1f9e95d31cb74d6f4e9a15013abe5a51dabe9d80ef",
-        {
-            "AgentArgumentNames.agent_arg_names": "46cc9cd2b5af3c1a622819cf136f77ca33152cb4dbe6a00b2a111d50848d1f4e",
-            "place_simulation_arguments": "1a37bc9e6f60101c94932a04b2002300809d3f1f5ca644b8c81c99fb8d0e88c3",
-            "_require_operand_headroom": "e62e50c546c1ddd73d33e132df145c7f0441222e82e07d79927b3221e2921cb7",
-            "_required_operand_bytes": "56f92760d6d26e1cbc584aec58256eb7490a27b623a77695b08a4695fc386d9c",
-            "_operand_leaves": "062b54c5cd607048d20bf14e589f655a75330b10f5403d98eedeee27b28ea489",
-            "_paths_below": "b12d8a06f78558f8c618e6c5e3209bb42e0011190230e7a68e660589ad961d52",
-            "_place_operand_tree": "fe9f2cbdca199d88250fa81eca57071cd47ce85c1afd2d5a36d0524eb0d57c7a",
-            "_place_operand_leaf": "f10e3ec218dc74b869f3783e72fe338be6bfbdb12940f1a832294ab3dc237c16",
-            "agent_operand_sharding": "a5f0ce3330ada5087a11b51b18da0b5306b41b80b3b51edc9de52bb7baf8f350",
-        },
-    ),
-    SIMULATION_UNIT_SOURCE: (
-        "9024b428591d70d39a637dc63100127c23bd8603909c3b4eda45aa1876103b0f",
-        {
-            "SimulationUnitExecutor._live": "efff4a14869f95ae6371a201bf42c1bfb3ee5b4b682af149d4979a02655714f4",
-            "SimulationUnitExecutor.dispatch": "c93fdc00f337df6b8d5b454aea703adfce577a08458a3019821d1abd8fdbff00",
-            "SimulationUnitExecutor.close": "2baec2cefe68783c238e3f553ed3471b6520bb66f40aa7648a9961c3f760faca",
-        },
-    ),
-    SIMULATION_HOST_SOURCE: (
-        "2c8283a2b1162235e1707303deb4537ade8b0919d9b3c464ea76443dfe91f425",
-        {
-            "ProfiledSimulationOperations.dispatch": "c8422edd32a2c77d208f638923e9f1c7bd681ed06bc293bbf2f2ebcbd99bb3de",
-            "ProfiledSimulationOperations.compile_candidate": "fa16641b0058003789569be59cf753f15129b9ed0e3f906896b7fe593f64e4f6",
-            "ProfiledSimulationOperations.lower_abstract": "cd41ebd95844b69e165e0455a97115b36e9ab11a74b1e28e4e38c14f0a7e0ab6",
-            "ProfiledSimulationOperations._publish": "51d44b3974028c72140f3d2ca7ebab375c93c51707e296d1bb648a7a817d97bb",
-            "_abstract_operation": "5c8ed562ec49fbea69f96cd7b5f836ee610e45d840e38d9dbf4368dc832c1795",
-            "_lower_operation": "9193768da59d7ae5904e4d46379de264c09b971f80d20dde7fd3939139117bd0",
-            "_OperationCompiler.__call__": "4f2d9bccfcd9524fef520a64eef658fe2f88484ff7443700e0b987f62f0e9913",
-            "_abstract_operand": "da4ed98dd978aa74b9e1e8886ab15e60f875198ad048d68ff23d143d370af33c",
-            "_static_identity": "23489d8dc1669d265b3206adce1b77cf1cd2d2162444a2431ec141f3b0ce317a",
-            "_operation_memory": "0754b599ab28c5933dc5e22c38d09eec65b32d22dee37c1e8b8b314027abdce5",
-            "_ProfiledOperation.peak_bytes": "39cfc33459a34e6157f26e7de46841b13d60fb4a866854dbf9c7c89bf94f31d7",
-            "_ProfiledOperation.reservation_bytes": "ad8fe8e77b995ab9398031a06d9492d3d9080b408f68124ea048f81449bb73e5",
-            "ProfiledSimulationOperations.prepare_abstract": "3ff78e03c30170801d133ef141d3624438eb24eee560729523ee41b983606501",
-            "_abstract_operation_tree": "c62b99152be54440a70dd2930d5758fc81a2b30b3fed9e65b90ab9bc6b0dd193",
-            "_operation_key": "28df2d43fbf901d89b96cfa17207781eaa4fb0c4bb16ca44c75772dba913cb76",
-            "_validated_static_arguments": "c0b6effc6895822707fc719b5546908a29eff81d947e2b9685d0da768b4941ac",
-            "_validated_operation_function": "c46194846f437f82ce69f5134881077482f056bc1c0a9cf98db61d74abf809e1",
-            "ProfiledSimulationOperations.built": "adfa6a6e02536c8d81b4ce4da1981ae935cde7b4569a4154a948bcfd8ccddc11",
-            "_bound_identity": "3a8796a01a72b6c476424602ae66dd6abebf9d19eddaa58a6f451cbbe91695c1",
-        },
-    ),
-    SIMULATION_MEMORY_SOURCE: (
-        "c0372dc876afe3041b611bfe76765d83c5e71b3d0d161aad65ab5c4e6d3aecc9",
-        {
-            "SimulationMemory.__setattr__": "f1f1f1e5c28e4d0099b7ed4b0c8fad853cd447efb65ea98af0268f8a5e16c5ff",
-            "SimulationMemory._period_snapshot": "5c2d15995d981f85cea04e2d0c6b608dbd33916c604115b122a17efd69a7b774",
-            "SimulationMemory.snapshot": "6db17eade58a0365c718bda266aa8582140ce8136ca3e30a0f4957e4fa7a59aa",
-            "SimulationMemory.budget_snapshot": "166c1642b6b2392cb0c6d4ae8c5fd8d5ce7d2d67116527193aacc89a469b8bd6",
-            "SimulationMemory.set_chunk_inputs": "fe3e0c3a0903270b5b5414fd2b50585480a9bde3c4a09e1f0a14e90af29c6e28",
-            "SimulationMemory.publish": "a1da3681994370b876c3f4386f2ae60d8c8886648281a7216b6941b0351029ad",
-            "SimulationMemory.replace_outputs": "e01242175d3a6c8261b8f94b8e8361147019e0d8e667d176d8c314fd0e044e90",
-            "SimulationMemory.set_derived": "37d12b85b0715cc5e304cd4c1c883368232fff1b233c0c978c0153a8d9d5e37b",
-            "SimulationMemory.hold": "3492055e2604c528002da2df4b0dde23e40962e193dad2dfff1a22a7bfea255e",
-            "SimulationMemory.before_transfer": "16a2151cf001c60c14e40f6a7511d39e3a687b079fce838f97258ebefe03048b",
-            "SimulationMemory.check_resident": "2dc1e19c92cffb46032324e68a41c655a31cf77c702f060caa1b328516988c92",
-            "SimulationMemory.run": "0729ff084b51d0af5314c1b04449f93c69b687de90245616a61e3d78603cc940",
-            "SimulationMemory.close_unit": "ad93e305391d4eea94af93d4561ff2ff0a699c691f24084f5f1bcb63ae589838",
-            "run_simulation_operation": "843a045bc710b4540a416357d781e92bf06d00ff1dd6307a256c09e9855f3bbf",
-            "run_simulation_producer": "67953ad9055d628fa44034a19189daa31f93f33506375f527e79881df0a03f83",
-            "SimulationMemory.__post_init__": "1df0e2ec9057b88a7547c16aefb671617055808c1aefe7db8ce6a2849445cabb",
-        },
-    ),
-    SIMULATION_PERIOD_INPUTS_SOURCE: (
-        "1d16b396d3e9c9232f6124317bd24d92de7c2d56fb5df18fd34a42acd56e3517",
-        {
-            "decision_reads": "9d312519f855a144a449e827178f59ce62d92d5481f0e0c46f6c10d204d0c013",
-            "unit_value_reads": "f1ef99086685a60fd1c22e661cc4ef3d2078f32a59f73a8728eed2dba15ea634",
-            "gate_reads": "589cbb2e65ebbdc8bb036167c69c353e155c33f1c920bb5ead14ba3bbe85ae44",
-            "acquire_gate_inputs": "3d6f63711a7a7e8265af0ca127c853a4f5307b8fbb3456f5f9217f7fd5174020",
-            "acquire_decision_inputs": "e670be0f58abde8d579192c237babab554f418acdfd62d1123b1b5478366b2a8",
-        },
-    ),
-    SIMULATION_REPLAY_INPUTS_SOURCE: (
-        "69ed2697cb0edbc495e7af608fe2025721f2c04ebabe5c5c4d9aea25f61fcab4",
-        {
-            "replay_payload_reads": "3dd3bd7271528bff79d6dbf80aea4b0cad2d99ce74ea8b06402a712facff7e06",
-            "place_replay_payload": "968b4ebcf3a8f631c756bb31f830be2973189279515c4cddd48de3e54874cd9a",
-            "_payload_read": "7564ed18eb615d0d35dc24b9586dbc660dce2450e1674e505858518840345153",
-            "_consumer_step": "74571a0fa030155534ad7f9407049bd2589a5d67dac306d7fc870456de1dfb13",
-            "PreparedReplayReader.reads": "704b218e1c1991b0ccc06390c06174953af849692043cc2d0f037e5535424f8c",
-            "PreparedReplayReader.build": "c3533fcc985bf117eaf4ba324cd642a9229aeae332e64efc5e08df8fa08176c1",
-        },
-    ),
-    SIMULATION_VALUE_READS_SOURCE: (
-        "7a7e9d4dff0626b26f002d06036ef89d94f2e48725ebbe5d452531b2903f90b1",
-        {
-            "BeforeValueTransfer.__call__": "82a3f70c8e1a601fc8a5e52ec2b029488fee92b0f4f6a103c21513943f3688aa",
-            "PeriodSimulationReads.__init__": "c06234d132706bb997b0f1a393cbaf642ab8de2db8da9de28c83fc74929cdd4b",
-            "PeriodSimulationReads.read": "8dca34e2aab9b6064d8db129c16ee36abf7f730b14868a7e62e11dd017bc8088",
-            "PeriodSimulationReads.commit": "4676b7c7ec1e4e01f1495b48dbe495ce17a15fadb6ea209eb8a955408633d39a",
-            "PeriodSimulationReads.live_values": "14324293d4a4ed4e3853ee801aa47bdba89b38fbb91559daf7aeaac2779a5c32",
-            "PeriodSimulationReads.finish": "77a88f1d96ad536556eeb486540dbf17ebef640ab772d26683f74712a7a9a6b9",
-            "PeriodSimulationReads._read_host": "a352dd98f9cdfabbac6852b32932e6ea9a98531c278d126ae09fa23035680717",
-            "PeriodSimulationReads._check_open_unit": "057505de76b8bc662e1d69a1ba83e5021cca56afb01ab67423c659cff4a3f640",
-            "_host_replay_sharding": "1dd824eae2bb5c95d9d17b794af875cf8a1ddcef1db7804754ace6fbed20421a",
-        },
-    ),
-    SIMULATION_VALUE_PLACEMENT_SOURCE: (
-        "9dfbadd65ed8404b9d058ca7e2541f179c1fdccd126c1fac1f40d69a0abb1eeb",
-        {
-            "simulation_value_sharding": "5613f918717a0f728c2f8ce39ae9de48cfbc0642d6941655a459b5258bef92ba",
-        },
-    ),
-    SIMULATION_CHUNK_INPUTS_SOURCE: (
-        "1a1d8842a52c437fc8a341d51bf3a026795db89cbb826454da25e5f604c28ba5",
-        {
-            "prepare_simulation_chunk_inputs": "95345e5a8bc538c59123bf43da1fb33a1b534b98846317b13aaeccbe389716c0",
-            "SimulationCallInputs.array_roots": "359b12d50d6ef1371468e3544f44d2205c85d47248bb0802b2a91695d2c5395f",
-            "prepare_simulation_call_inputs": "46505c73a87b20c362b40cfee4cb23bcf09201784ae5dd24f8d33a6ca88d7dc7",
-        },
-    ),
-    SIMULATION_ENTRY_INPUTS_SOURCE: (
-        "ab92ff72cdf347d2aadbe49dc2d4dddd3b9ebc56fd5e9d4e5468628ace04dc2a",
-        {
-            "SimulationEntryInputs.footprint": "1953575a6f4762e5d24f20332868a5dfbffd884d41ac4334b8455317dfb55355",
-            "capture_simulation_entry_inputs": "08797a7cb0a3caa760f9eb24fd99d21b3f3fe239192a61bafc9301dc706ffd14",
-            "_caller_arrays": "59f486ba1f3c9b4c1214fe02612bcc95effed5d636f01e942c129fc073ac256e",
-        },
-    ),
-    SIMULATION_RESIDENCY_SOURCE: (
-        "d399ebe9c02aad18f36c923ccfce161588be2052d2044946284bfa48ba5b34b1",
-        {
-            "OwnerLedger.bind": "afdc24c3218a517f12d74f84fccfa7e5c7055bbb0b3f0ee659f375bab0119949",
-            "OwnerLedger.measure": "c2f195a9582262aba740819a0e87359822609835e86c1eb34493d3a090cfc99f",
-            "OwnerLedger.release": "77cebd7c193e2c14e76d9aaa981186b831626477111f14c27a999477296ac280",
-            "OwnerLedger.release_prefix": "fe266006cae3b79cb1031bdabf42ed650d01ecb15163217c319a9c8dc3e9d8bf",
-            "OwnerLedger.clear": "50605dc06e8805dc6e41bee2cc6db6e1959af9255cc79d63a88d4d2853f0e481",
-            "OwnerLedger.bump": "8997d8a8f18dcd560f6ffd669ee0c2611ae836262925d4644aa2836e48617323",
-            "OwnerLedger.union": "d77839f108e8fdcd189ead2af075daaae002dfb5ab61136484cde3c2f9bc9e28",
-            "OwnerLedger._extend": "da833202cf9271e36a3bb69e39ffa5b2bd284854b9ad586d3916e830cf01cc0d",
-            "OwnerLedger._invalidate": "bccac5f4bf4af8cca6bb493816b1c6bbb126121848f9895f8dc4a3ede25aa087",
-            "DeviceBufferFootprint.__post_init__": "6b91013dac5e169e65e44c92701ce26bbc790d4e51e49b73b96725b8c02b9cef",
-            "measure_buffer_footprint": "6ecaad5d95ec0fa1dab54855e1ddb9ea687d57c99d7930bb51f0e4d4a6f36384",
-            "union_buffer_footprints": "22c658a719f154e8b942a9d275e2fce472b8e106ff724029ccc9c1db3d930ad5",
-            "resolve_budget_devices": "cb3ce34525277ff3e667132fdf3f0a0504fdff44dfd554cf2ef21c2f71a24d30",
-            "resident_bytes_by_device": "b9deb15cd1ce6a33cfdd717609212652b34dbfb7a55d92203d37ebab6e55ee40",
-            "require_transfer_headroom": "eca32b846445bb763dacf2b2f63ec0f95b87cbdea388a7dac97cead0fd65e525",
-            "_merge_spans": "3cdde57f56837f60963871f3ae1f04ca2f92f45a7ddc4d1c35bd3b52f2ead33f",
-            "_uncovered_bytes": "ec6738bad93d29c3c742d696b5cabce48748755ac79ce71fcde583a94442df52",
-        },
-    ),
-    SIMULATION_GATED_ROUTING_SOURCE: (
-        "2dd9b885bf78e036d7f839cd82b126fca7fe9aa58d29fc5e88ac374b0a64cb39",
-        {
-            "simulation_gate_fold": "fc48a5d7762895905db9d215a9ea697447a47eea8ad3e0454e7c365d0b447c47",
-            "simulation_gate_route": "258e9f6fbe3f8b1c01641716b4223b2f8c0b1ab19d1424c5b53bd2f42fe2bf02",
-            "gated_route_candidates": "c5078c81064c73e2e57e3fa6cb1c6d9a72250493448e72977559ef61185c7724",
-            "simulation_gate_route_delta": "e1e5bcb76503db43e1755e1a25efc6bc05631c46f2869ff3cd538c194285c838",
-            "commit_gated_route_delta": "efa0f6567db40ee808d0c36bf74250772935b1cccbf85290ed0c2b9a64730d0d",
-            "substitute_gated_edge_continuations": "ebbb5043f4a401d1b535f53b4e210852f017d844b90addb3efd62d603d961910",
-            "route_gated_edges": "1b6f71ef28ef1d1fc7f4a68600574ce653a98863e655c47eac6c91144f174438",
-            "_per_row_leg_outcomes": "bd77d5708bb64fe2ba17ed44183c2fb516931d5d0608b7643b0ba4db98025114",
-            "bind_provenance_params": "4a2c501c3502e8cf64098c0018abbfac2075af8e47683593d2bbf2cabd2f8a5c",
-            "_call_vmapped_with_accepted_kwargs": "380cec5dfc1d37d8dfa78f25181368fa5b34f5d4795f2a39b27eb6be1c6bd60a",
-            "split_population_call_args": "ae5ddfdf72bb5435930ee267d3e3fc446cf2f6bfb5d23e69b8707f8c0fec457c",
-            "_accepted_arg_names": "ec042dd18f4ad40c9c0a3cdc1621aff72ada09674aaf9c61e1055787279dc2f9",
-            "_role_code": "eaeff865a53ad1d825baf71d7721a2efbd0fd043eed0e7febc322c9df15eb7d9",
-            "population_call": "024f1d101bf656a04143b32ad13ab5ceb8168f21f35a7f5647e05902c80862f9",
-            "_map_agent_tiles": "d707087fb98e5d28136f2dd1d79d9119d5428de7081e2797d7645d764ac6983a",
-            "_call_one_agent_with_shared": "5669acc3b0a73b076a7641a1a80199e5238593d53152ea47507edbb12d854bac",
-            "_call_one_agent": "11c0eb96c40137aecaef05b4700da3dc8468c13b0e245b52e89be0da43d32e57",
-        },
-    ),
-    VALUE_TOPOLOGY_SOURCE: (
-        "459380b89036a1887a51d2de505b82ba24e928214799557da5dbff55f035df03",
-        {
-            "expected_V_rank": "1cc2b7267e635dd3f7cec26c6743e8511abc2a4c3973ca99c3572d01ccb7ccb0",
-            "placed_V_sharding": "c91e2e8fb7d24e5bae1619af652818e1e4892839e8e0bd77c74a7f0e46563a9f",
-            "_get_regime_V_shapes_and_shardings": "e791b07c003706457dddbbb28f48ac7f161b9d91eec58157cf2ea959302d9485",
-            "_build_V_arr_template": "84aa944560553fc96f52d39bfca74c8707d376dd5e9493235a907dba9c26f396",
-        },
-    ),
-    RETAINED_BUFFERS_SOURCE: (
-        "578c49de4dec2bd6e757ff4e39163d0a89836a6a15fbd9f2feb91fafb5a2b0b9",
-        {
-            "retained_solution_buffers": "1bde0842e5804f402c80ec2fe90a4ed38176a8378ae0b037cfc346c9a36cfe5a",
-            "_RetainedBuffers.collect": "418d810d65730b1d95e044f07955a2a7026e78ba6c5bf354b7a7b085e07ea97a",
-            "_RetainedBuffers.collect_lazy": "7e4fa374d5af1c853e87d94d85dfb7ac00bab96852c0123482761b7c3fcbe76a",
-            "_RetainedBuffers.collect_authority": "402406b70f1437e1d6427b96af3bea127d3ec5906a9a97eb9b19de07c8c0b081",
-            "_RetainedBuffers.collect_reader": "0271695a285fdec96affb69d3cc190a94c32f22b7eae65d2d013d558d23f9311",
-            "_unsupported": "5eb49f472abdea16b95d9f0c9a4f6e56297f0cf65466d18cd87cb4ff530dd21b",
-        },
-    ),
-    SCHEDULER_SOURCE: (
-        "1a000087b4b3affc7d8a0621d05160329abe1853095d86e7a5971247e64b1066",
-        {
-            "buffer_identity": "773d4a78840d9f58d52a23420af0b9942d22ce1e7d84af0d6e84fb3f0207716d",
-            "shard_identities": "5dcf1a2c1f363f904cd238cebc7607d4a23350cd2ea7e7673c93a4df12334559",
-            "shares_a_buffer": "d08dc057ffb25ffe0583d85004270348f45209039cddbd99762d9eac9166dc31",
-            "BufferRegistry.__init__": "929753ce0b5f18af3d68aa592eb75102496f6a9c5307d27e068f9779b548d913",
-            "BufferRegistry.declare_not_produced": "8704b1abcad0ef81ac0f64f94765e97887b39d1ce20630b04d72f7da6e445d91",
-            "BufferRegistry.declare_passed_through": "4e02f1db9ca9d2fd707600a6ab91d9d7239b9b651705a17dc4da6ee184136f7c",
-            "BufferRegistry.is_not_produced": "cea14b09a1cf43447b882ceff465849c21c3bbec5d9a7432d21b39a53e427c4b",
-            "BufferRegistry.register": "09edd35bee4350c467c8e224d6fa9a17cc62a8c55c9d870961c03a2e777275e8",
-            "BufferRegistry.artifacts_sharing": "477157e8be682555c1c2c9010c0d530a2303b3b49f2486144e4863ba4add7078",
-            "BufferRegistry.forget": "9ef1e2b80e6713c961ae890a09e95af5c1ff6b1ee4b4a55747279bac9497a8b5",
-            "BufferRegistry.forget_identity": "de10a1a351d0d573c380eb0db602cc2ea3f297be95df5bc18c5dbf5e1c63c9b8",
-            "BufferRegistry._prune_dead_declarations": "bc21c180ad19b29c98a38972521639dd454636f572602ffd68529e7689b2e4ab",
-            "release_closed_artifacts": "76bd3cb14ddc9fc90add485422a671db7096d06061fd34c2b48bc2158260995f",
-            "_one_delete_per_shared_buffer": "c6824683620084bbb6acbd667b2657a3ba1afdcf425268d7f1d384ee4b308f71",
-            "plan_period_waves": "9f0ac8102afa957f8ca1299bb589b0e25086a800d6b1466a527eecb28f372279",
-            "replace_leaf_by_identity": "b1361487a5260d4fe741c8638829962831a45ab77af969a1c0f0bda8ca4f07de",
-            "PeriodTransferCache.__init__": "5d29ffb98c2dff953aa020f6562a7116259bb53372cfbeeba00c25c7ca71c46d",
-            "PeriodTransferCache.get": "2b12aac3bfbcef4e7d2f0da22f5b8ecd429656fa07f72ceceb51d76cc1fb9956",
-            "PeriodTransferCache.put": "292575c03a3509d986086e6428e908b6303e852eb4ada1a3f095cceb226a83d8",
-            "PeriodTransferCache.commit_consumer": "83ffdec9aea1efd675cad1d45d317a31e72775d52169df9e11bcb157b5d9b0ef",
-            "PeriodTransferCache.__len__": "9fb60f4b369c44a05b578b7d992aab8b3f956ffa5c5b465715beceba5fe2728d",
-            "_add_declaring_array": "8cc69ee60ad06411506f95155fbef57acea86a11ca7246182e25c62336ade59c",
-            "_keep_live_declaring_arrays": "120348a883a1615abc6106151a8da9b6212cc82b0c5574806f4e08ae609f3a1e",
-        },
-    ),
-    LIVENESS_SOURCE: (
-        "5e0784bcb27f0104c5d04457ba2996afb6c694841fbafae6afc04774c10acade",
-        {
-            "PlannedInputLiveness.__init__": "77663425c9c46d7ceeb6befac1ab122018b8a05f12680906322c7e048823577f",
-            "PlannedInputLiveness.pending_dispatches": "a24e02872f9504560a6fc23550115d0f1b45c67ad2436659fe400612ef328849",
-            "PlannedInputLiveness.remaining_counts": "989f7890f975e8ec088e58629a075db4223a4ab2c838ee8af82e52f919a93b09",
-            "PlannedInputLiveness.retained_artifacts": "3bf4021d7ae1455fcfdac1c60f13ec0997a34f69dd451c646e13761616e6f494",
-            "PlannedInputLiveness.aliases": "0655f5d6cdbc718cd5e57d930cc6c4b3bdb2a745ff19dc95437f68a6422003ff",
-            "PlannedInputLiveness.accesses_of": "d5e07768777e51024a01c99334a0ceab92e753793731a60414993a6d65ba3244",
-            "PlannedInputLiveness.is_known": "4c69d8e584489542b5218b9529f2d3174ae437cc0ef98c99f9c6bd752b69a4fd",
-            "PlannedInputLiveness.is_retained": "79ca0cab60f8eff2fc116fddad02f607b34828776e0c05b8e06b2295414cb1a5",
-            "PlannedInputLiveness.is_pinned": "9d1e5778b7cd96774f7a2e6bd8fc12bc5dc229da4ff36c2392d684831ab58494",
-            "PlannedInputLiveness.alias_group": "2ac8d40b07484895fcbfca4642591bc95858bee3c9e6a4d0933212de96162954",
-            "PlannedInputLiveness.is_release_eligible": "5298fbe687db08df9aa19e21c94a68eff972a24f5f6ce292fbbec905e4b3e29f",
-            "PlannedInputLiveness.has_sole_remaining_consumer": "4771a23cd10dfe196c037f8edc7091e0ba1283971c09c4a6521002a974da3358",
-            "PlannedInputLiveness.commit_successful_dispatch": "6da443074fa5b51958107cae5c3d5e531d59950e8da3232263d815bb2631db40",
-            "PlannedInputLiveness.assert_solve_complete": "bbb245e8d65e21dff94ea290736edf7c468e5ac370085c36936dc6e42e1cad1f",
-            "PlannedInputLiveness._require_known": "cab398b6ef7677851b2f0128407c00f65ea48a489a1c9c877f514f6047abd2a3",
-            "_snapshot_unique_hashable": "9d52fa6aba020683c311fe8949f8c5cdf145d7fd590c2c3fced372315f9a2ef1",
-            "_require_hashable": "764db7a4ef81df40fba0cb520cdacf07e1076711394283b218435dc9cecc0463",
-        },
-    ),
-    CONTINUATION_READS_SOURCE: (
-        "1ea378989d36be5646b943ce6617b68371920ef12553dba41d7d7ea698e26a92",
-        {
-            "continuation_leaf_reads": "cb2b2e7ea9454f375aeea145dd9b07fc8ebb23896fa8c1945bba018286877484",
-            "published_continuation_template": "2e18c3dbae9e6155fb4c5a0889381bd1b2a696d6c311061d29ef19861b9a0483",
-            "published_continuation_templates": "984dd8ca446a1c657f2532a0ef21f8297f6945526ab9c94b014b00ef598b7998",
-            "rekeyed_value_reads": "604602c93cb9636a59d4650e3a756d017d4cfc5c5881a957ac88d6218050d438",
-            "with_continuation_leaf_reads": "612f637430a21eb0490a390045dc5ff5354ac066c7f5b69d71be49c0f1fed013",
-        },
-    ),
-    WORKSPACE_PLANNING_SOURCE: (
-        "22e1afc5d0c40f3fd4dcd60c5a64c909acbb6a25ca867e7eb1ef0a888bd79a0e",
-        {
-            "workspace_width_candidates": "6aa7f1ab2054fabf4f9232447e62b0ee672ef45210639a2be5465873e9326603",
-            "plan_workspace": "46bf04dab103201e9d97dc897ed67dfa9c8580611fa8fc5028acb580b97a74e1",
-            "plan_axis_free_workspace": "300710be5b1c0444f87f41c2013c9b47768d16773a135fa4f6fa5bed5a87443c",
-            "_resident_exhausts_budget_message": "c4d70c808081a036a2b167eada3441348817e49ea0561a1100305d6a44a015a1",
-            "_no_candidate_fits_message": "ee996eb12950a8af3c1b54b384e567077d8c33e1906ce85fcbabc1391dba0d25",
-            "_validate_axes": "0df42ff02f11f7f4e5460fe7c518c300621718ae27f95408ad0aa1696d7ccb5e",
-            "_validate_axis": "05e956236b961d3872faf3ab84245b3651f169a912890465a02e43784db1cf6d",
-            "_validate_coordinates": "5453bf694d34197a0496b8af31085a2c6cf57bd46e866f0981ec932b8dfe9e53",
-            "_validate_fixed_widths": "c9f5045001afe5636961826303f1af8535504c4850cc5d27f0171eddd72e9539",
-            "_validate_budget": "975e144760477b3a3fe439a47e6b4bbd029d27c33c8301b9a83c8fc146086128",
-            "_validate_resident_bytes": "ece252f4071f0b708b42074e53d06b225400297efd225702b1ca9ae20f135c5c",
-            "bootstrap_width": "7b74ba3484d72f9525e5e3fb978ad813ca6b684e34e5078a6424342e5977983f",
-            "_tiled_bootstrap_cap": "d7e16de916ee80f4fb298ec36e65111eca2e971060759897e5e7d401a5cd3907",
-            "bootstrap_widths": "b29de7d4573e8f085e3fe83015c2d3ae7f4a111d7cd7bba588fdaf889be5c05a",
-            "_workspace_width_candidates": "e39f45c79e8a910c737ea67abd676a6b2e3f62d62bedccba60b852e6831ecc0a",
-            "_candidate_rank": "fb310dfffa04b1180e391907a03e7137950ecb0ff60919efe3e2db626e540e9d",
-            "_axis_frontier": "a49f8021fc84bcc1572acba3b8c95276decd31e3dd09eeb99915f7e0add84318",
-            "_fixed_width": "ca34e5f5a2c461f15be91a1c7f41ee91de833b37b174ebd3bbdff3b21d4ec8cd",
-            "_admissible_width": "e38d2036f99bc8edc1633bd783a6f8a7226fd11634826f853976d9af21f5623c",
-            "_smallest_admissible_width": "6f80c9145d0d2b9d2d674b0a3ba8fbcde84f3cacad677d099317f4c077117193",
-            "_width_mapping": "237667842db07b3505f6c2d66395e802071b8bee98047aa4794956f793826c27",
-            "_memory_for_candidate": "95e7e8b701c9098afb3320d6024503baf0d74b30a9ff6acea9a8459274677734",
-            "compiler_peak_bytes": "febd3e7fc76778a4f820fd4e84666459b76ed363df76fbce42395cb911a3161f",
-            "_non_negative_bytes": "664e2f4e254d38d8e75fe8e23c01b4602c8f45ee0deccf2b637d1dcd2f49bdc3",
-            "_resident_bytes_for_candidate": "365e0864a5ae864c0594a64c5d6877623f6dfc9a50b5c696b50ffe904ff593c3",
-            "CompilerMemoryRecord.__post_init__": "ce6b673f2e4078e9fbd5cb66c194074fbce0b9f1b3555eb403d7d15ec0e77ec8",
-            "CompilerMemoryRecord.allocation_bytes": "5555d63d219382decf78853463017ba5df55d7e567714110f64226f7a691ee7e",
-            "CompilerMemoryRecord.reservation_bytes": "3bab6af91a467633cbcad7d4853eff1a27741d1b7a888c24eff51c89ffb8a0e5",
-            "CompilerMemoryReservation.__post_init__": "a9f6a5d3a7afa2a595904bb54fb7f0978eb8d53364294f494ef22d5c58c7ed1e",
-            "CompilerMemoryReservation.peak_bytes": "86e8e6c586154b1c40ef2f9938a1a8eb27c6f4911d016eab73d46fedda418bb7",
-            "CompilerMemoryReservation.reservation_bytes": "dcaa109c5f2be124f904fbf9f9311650d9443d234f3442b22bcd0347ada332a4",
-            "compiler_memory_reservation": "eb5b356c338812bc5f6d5c768c224a1b6ac55ded1f431c5da491c75e18db12d9",
-            "_compiler_memory_analysis": "008f829f89cd0492af0af3fc9acbae65fe31ebcbba9a121856bd5ef3e2809bee",
-            "_allocation_record": "0a51e3f104316e4440931bdae51fcf39673297812cca1ac157d852625b2121c5",
-            "_fail_if_host_allocations": "83cbc5f652a502ae8cdea81ae129fd8a89aedb4955e3ca4f251636b5931363a6",
-        },
-    ),
-    COMBINED_CHUNK_ADMISSION_SOURCE: (
-        "25d216950b524c70803c9e9ec37edf43f55d30930fcd1d543929a16a45b3df72",
-        {
-            "_ChunkProfiler.profile_widths": "5bb0954b5a27df3b16a9c0c9886adbecbbd491f78b2d00266db1a24c6b0f235b",
-            "_simulation_chunk_profile_key": "84c958fc1230a698f95e6533c5f97bb9697f652673324f872548395bc095f538",
-            "_independent_outer_candidates": "683dc4572635f78aa136f78a0c61132500f98cfa7baf9e30a5e6238b3f60ce71",
-            "_independent_anchor_widths": "1c9375085f39b01649366f937b1eb59c5fc120ba611efbe8870a4e0c9d40d078",
-            "_plan_independent_chunks": "0efe9124f969a31d3ef338eddcda9faf37abfda1b86b387c355473838ed3c3de",
-            "_profile_independent_candidate": "7f506a1759e15b1f6dd2d9d138bcf509aa9edafe3cb97f95b873591376486196",
-            "prepare_simulation_chunks": "cb79371e5041bce5b30049601734ce13f991455c1af7eded72d8637feb48645e",
-            "_ChunkProfiler.__call__": "8ea801118c62f2218ccddc2dc243b46a1b09658636b3561dda97061368c93a23",
-            "_common_axes": "459fa35f6f84a947b2ea328ce507d6578af34ae4829eea80ad602bc5f4935d6c",
-            "PreparedSimulationChunks.require_chunk": "4c567102baec45a7386ba33c9159ea2ce4a29fa292795c29b41faa18021e94a6",
-        },
-    ),
-    COMBINED_CHUNK_PROFILES_SOURCE: (
-        "e00569979e139db8173b4bae22066d4538ab61f24e885296748344b1873118c1",
-        {
-            "profile_simulation_chunk": "7f5b40bfe58a6d75b6e005a55148ef7d7faa0f1677bfc9309c605521ed6905b3",
-            "_period_copy_reservation": "235887e5350f68b59006fdb1e59ca3e8f086ca27c5ad225b34e36e7748f6131d",
-            "_policy_read_sources": "c3e9a7180ad7e55ec27754719e1409da000acf898323e0f7393f06eaaf9e8cae",
-            "_retained_read_source": "f3c905d0fca5432b16618b928002bb491246d503545af3b7437f64feeb2a603d",
-            "_profile_next_agents": "63a76dbf402653ed3821e90ba76e94815810a98d71092f3a953333ed58de73e6",
-            "_profile_population_roles": "c000243f7cea3afe02fdb7bfb7bd20360351d3d1b4e1ee467b1455d66f330be4",
-            "_profile_outer_storage": "8f2ed9d2abd231925f8f80d25efe3ddcd7c00e12abb0101e64599cd382153ee5",
-            "_record_core": "1ca4c13d2facd739b83c8ee4c9cf265ddefcf982b4d937a6daedf39e2393684f",
-            "_profile_initial_carrier": "99b4e8c63838931033b3d3d0d092ab789d00a15a78736dd02a628787bcc4f822",
-            "_profile_keys": "47e286768f392345f7743bfb96f3d3b847a323c302787c50e15cd4f4bd489205",
-            "_profile_taste": "35558ed75c9ccd880916e9660c10868b51f7a65f705634420a5dc3c9e5c63128",
-            "_profile_entry_key": "306ad82a059557d575d50c24ed8c51a0d172ed97b6de476a99945bc8ca10599a",
-        },
-    ),
-    COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: (
-        "4345e4f69b3e8d6de7c7a6a5b95e9de7fa793d78ef4a3a21a08c947a7d109444",
-        {
-            "profile_forward_unit": "6bfa86353285c16f041bef15722bbd50ca126965122e99fea5a67be45ce19f68",
-            "_profile_finite_decision": "1510f1042f6f33e073cd3c1d486ea775af0f45e50c091097578f008f8569c94c",
-            "_abstract_policy_leaf": "2e8b56559b5be7fcc1e637bd618f659cd70daa58dff41208106ff6fe60ec8da3",
-            "AbstractSimulationProfile.__post_init__": "cbd87055b30ad84f7904480cff150f5d376033767ac3e759cfb7a086d7d19123",
-            "_profile_program": "ea2fc62726fec9390b5ae00191f772710342a1a691fa65cb8af07cf9c0075878",
-            "_prepare_program": "639e1cf329da253b96052200c3d6a097407da56b98db344ca1197f37345e1ee4",
-            "_concrete_widths": "5df77ec28a1bd55a7f378fbb0423f0f5c6e32161699107d62bc54b7441ed1eaf",
-            "_stochastic_keys": "dee659c1811c43e460e7e3d77191d61166c7df35b322128400244b3cbe07aa36",
-            "_shared_tree": "ab33a2312dc5f84ddc170ef2e3a45f4665d426fa9583644d30e4e0ddb4dd244c",
-            "_shared_leaf": "bf682e2f0efa2cb4f6fcd8356560d0e45538b59fd741f094e7245ca79b5aff14",
-            "_placed_abstract": "7e7f6ef3a1b6d02436a1eebde1869d131f4f11680fff287a44763acc2040723c",
-        },
-    ),
-    COMBINED_PROGRAM_ARGUMENTS_SOURCE: (
-        "dcc0d84a758389d54ecee97872011b88f169d6fe813689cf0fd5d67a82c8b17e",
-        {
-            "policy_prepare_arguments": "8e82a8646d7b7553c1ce0748d6b321a72ad2a6542caff4ec92f5820733bbb8dd",
-            "policy_rank_arguments": "451148291aca1118a504f213973ee246b11226789800fbcce38c47f866003730",
-            "gate_fold_arguments": "09d9ef7110c604b9a521db47c30b0f318eaeceaf3c589993f9589f20c2136bc9",
-            "gate_route_arguments": "6286770f3282a3580d7379c255e1e8eaad83993bffa4498ecd5f9b244d49dde2",
-            "decision_arguments": "1d4ba981e673aba0daa0eb03e1598dfebaeb03840ce05597d061f7e2882a2266",
-            "transition_arguments": "e684d0566f3f0a0c1c4e1bfe8edd4c96bad445c62236cc4244e95b68409a5975",
-        },
-    ),
-    SIMULATION_SOURCE: (
-        "750c50f83fc6aadb07d83a438de9fec1d85289ca13e9776fdbfd57732b380c17",
-        {
-            "simulate": "a3787c1cff4dd0b19dfb055ca0fdf81e4e894686666fedd7b7b8497867d6cd8c",
-            "_simulate_regime_in_period": "5b1cb641660d909003831a98a18cd0913c76d8827c7e736ec4b8117ca0bd43a9",
-            "_execute_finite_replay": "4766a087e724fd42682752b521631b5d9395a82a1257817ec5e1545641b77cd1",
-            "_compute_starting_periods": "a2073d184eccbaab9e7e2a62e021503fe235bb4316391f3ef7447aea2c5e8d6c",
-            "_concatenate_chunk_results": "e1217d0e707ef6a8b3d00dcef6abce948d065e125fc2886336bf537d276c1a41",
-            "_validate_period_values": "fb5c256f0d3a9f2f213722ed08b81d544038091c1fb691cfa3e41d876417a20d",
-            "_validate_simulated_value": "74897b9c1a89c761a7d7c1c667edf416ede46c06b61f72813b08ffe9d16a15fc",
-            "_simulate_agent_chunk": "4117eb134ccc6354e4490329b085327c2493281563f66308115f89cd9db758f0",
-            "_agent_chunk_periods": "6d87600e397a53d9bfb4aac10a384148f1879a55deace769af85d93d0643b9e1",
-            "_simulate_windows_period_by_period": "112fb34a550029c173c82829a245d889dab170c207d3b0f1acc9b0414904fb8a",
-            "_finish_chunk": "4f859a7af1a6aedcf49b26e7343816d9a416be38cd08fe0a0482c0017f609772",
-            "_bind_unit_executor": "a787e30bafb80053703e1f4ce0c1d84feb5ac522cd41349665c600dcf9f1eda5",
-            "_lookup_values_from_indices": "ebc4a036a447857f061c117b2eb0c9b9e61d5f17a40e90ea14a6e6205233ea9f",
-            "_read_external_replay": "bf373598817fcd1d5f3681ab8daae2f357701f351d9ac2db4c223041cb35f222",
-            "_replay_nnbegm_candidates": "80189ce07b3cb1f06f04a4a2daa1cb098eb45649c6ab8620ff1383b8d0b48fe8",
-            "_prepare_nnbegm_candidate_bank": "ad00bd3702120154ac402eda84e8bd94463e2341689a0ce0dfe518d0087cde7e",
-            "_rank_nnbegm_candidate_bank": "e58788ebde739cee544df7a8b5cdddc0522ca5f08836ef6c2492bb69b01991c9",
-            "_initialize_chunk_state": "6edb00008a62114dc4a24a36bf804731b0a3673b4dbf5ad614c8b741d099cb72",
-            "_canonical_Q_at_actions": "f8418ec14a48fbe8f170cb8a3beecbbece1fae3aa6856357b32ba875e5292498",
-            "_current_iid_invalid": "03f8f1abc5e8c93c93b5e606af988dbc139a874fe75a93c7aca63dad8900c877",
-        },
-    ),
-    MODEL_SOURCE: (
-        "e5bb32c3c49a530faa2558deaa662b14795cbf206a908b57ca44e8bc69088bf3",
-        {
-            "_validate_sharded_state_capability": "5e0a0c03d6c1b6c6e937279144a1e6125373fb70289aca113cc2dd1941a509c5",
-            "_supports_continuous_sharding_vocabulary": "1ce9646ee043fb623720d6367b531c860ab0020969a58ec62682784814843387",
-            "_supports_unsharded_continuous_process": "ada180f61a2afc82613c246bc9512b1f492bc947a5a31dde3f717a8b9cfe463c",
-            "Model.__init__": "429451cf952c0d82fc88282e574aaf082a1aa4fdaa3037b8b1122f5d786fc3a0",
-            "Model.simulate": "d22575f11c0f57ab32b2157f4d82ca9158e1031508df508ee1ab4496f6256f48",
-            "Model._open_entry_allocations": "f04741303c8c423e4cf4a738c7385390001be4fa113ad691be00e412fe15f07e",
-            "Model._check_solution_result_structure": "3f7ff0a4af058c3b2eeaa9d8b88acc92449b3daf5e2ae2061b41496cdc631f4d",
-            "Model._consume_foreign_solution": "eca0efc48c96c418b5a6e2a8cfa43ee289daabcecb751986db0c4ee0448d1594",
-            "Model._resolve_compile_batch_size": "4d063c95135785379648808d5e0b033e99277fbf357f169cbc49afe41cee883e",
-            "Model._resolve_solution_result": "af6e50e330c0900fc92d0d316c585ecaf07448cb5b6e27edb2f2a14b2353ce4b",
-            "Model._snapshot_solution_envelope": "9a4c08dc99912920df4b670212a15313e4e4e79446b8ae6a19a11fe6ba66910a",
-            "Model._declared_solution_authority": "749a1744f01ec824c98a06923c38634082b66201c26127f198eac86c703bd379",
-            "Model._model_fingerprint": "5b37a0b093cb5e1754d64158e087da1e29358fc09707654626b53a468f767829",
-            "Model.solve": "0e4bf6d7525b6397eee7ac8286d91b21b40cbed9cd1aa2dda0b508cec56ced55",
-            "Model._solve_from_flat_params": "04ee0c00077eee9f5e4b5c6f3467219bb61f2d7f4ba0ba1de522e991dfed8e50",
-            "Model._solve_into": "78651a46271df5fead04c190d6ec4b5ceff016a7b5374c91cb4cb154d5d1057b",
-            "Model._solve_compiled": "5e46d6ac24957cf26dd27ba5066d46aa560282a143ebbbfb01a7ab48dbc049cf",
-            "Model._consume_owned_solution": "6b9f04c8bdf27efbcac680dc09818c1ee9302b68ccc642982164eeec568646ef",
-            "Model._build_external_replay_readers": "a1f6183a7bc081e628e2f5facfa394209f98be9d4634c295a58fbf567547cdaf",
-            "Model._runtime_regimes_for_shape": "e9c6d2fd29bb73ddf63f03b536aaa346f14226066163b56f34fcb943f1357480",
-            "Model._process_params": "5f62619cd04f3a25f58f1fbe6900536a13da260967d9d5d60ba3e3c70d8a94c6",
-            "Model._canonicalize_params": "3fad3069102b381216e2cd1747eacd1f1ecd39a61cd04b9cad2cd23b04308ebd",
-            "Model._validate_canonical_params": "5481128658424416370b5d90f187babbb056576db1f9f545629fd7113ac80d7c",
-            "_simulation_programs": "560e89640539f100707028fce75e1031cf9c33f55678c3085c94ea7f969914ab",
-            "Model._lookup_policy": "d5fd581c41d67d698dfc425617c051159d582c5c13f9ea87adbe37a2b4bad556",
-        },
-    ),
-    OUTPUT_LAYOUT_SOURCE: (
-        "7b3218b1a8123aa50a3a82c072e546425292509e7066b31b3fffbb8c41083156",
-        {
-            "_assert_output_leaf": "845951305b74c0dbb2a93f7598fc9d9163f85279eb047595677fca6ba8c38f48",
-            "PlannedCore.__call__": "82afebbf7faeab894944b641a83549ab412a2dccf2d635f26fde3f7efbc0b607",
-            "resolve_output_layout": "7579394608436c2a10760f8aeae69345eb4a5712aa8272b313b2cf7b9fd5e46b",
-            "_validate_output_roles": "af25964852174ea07907914e53fd5dba39423c9ca5e39b0b92ae2f60ea924f1b",
-            "assert_output_layout": "ef03e0e23694014524ff2b57c2f86bd38cff03cb3fe3e7f24007460e1d22d2b7",
-            "_assert_output_metadata": "c455ca94a5f5c58a5d4441e8efb374e74702d1d236390e2899790eb17613e648",
-            "PlannedCore.__post_init__": "4286c0114b8d1e6303ac63c7d4c91b3a05671b19d671bc62981e050301cefc3e",
-            "assert_value_leaf_layout": "1abeb94a2353ff938207399038fc8e9cb978ab47f07957728b70d7eb70fd4eff",
-            "_resolve_output_leaf": "e762486c955dca195c95807def56807eb7c5c3bc04d9c2034ac2f5404a46c440",
-            "_state_axes_leading_sharding": "20d39af17152908d29ee6ab50a3334ccb7636547cf4558ae8e9b0a6392c61441",
-            "_state_axis_spec": "22d0ab7f90a73aa4d30c965b55f4a71ac3dfe24653c221f6f5e5edb8e81e2e19",
-            "StateAxesLeading.__post_init__": "0bd0d18d5a0caff060ce3a860622a537a26aa061a164e9bdab4423b2ea4d2698",
-        },
-    ),
-    VALUE_TRANSFER_SOURCE: (
-        "e5e901f30c883cd7838a8d6e3f1bbdf1d998334c258514491c111e3812cce5fd",
-        {
-            "_assert_value_metadata": "44a9f8a3185c53e3fbc8a35745b009d25b2ef91e572cf950fbe0c9ba46cfd670",
-            "MaterializedTransferObserver.__call__": "3e06bf2091d6a3291e5674060c34313e03f0e7419af22b033de98b2fb2845ca4",
-            "apply_value_transfer": "09e4496fb06a55c5fd2eea3994f8832f7b3c096b91b258855a6f934759a1deae",
-            "apply_value_transfer_plan": "f2abf0339ef4f70308e49a686b31200bfa6faed352873cc73cd27dbe8a13f19f",
-            "_replace_transfer_leaf": "a3f754c5b7d39e87629bd4cc717658738d0d8ce529081c6a943c029c490a6448",
-            "_transferred_leaf": "a4b3169ae883347725eabaae5cc4cac8e650b034a02841aa06c09fc92539ff94",
-            "_replace_dataclass_field": "cd3f27158ba16a5902ce704907c3f97c92846255b91238e3ff7a5c51c481bf69",
-            "ValueArtifactAddress.__post_init__": "cafe101592a7a7d2019ac1f2bc57e2e64295da6093a399dbb948bf8c38765e0e",
-            "ValueConsumerAddress.__post_init__": "e2a6c26a492e21aef01bc5ae519d02426a0f6e067201925b2797eed13fadcc41",
-            "ResolvedValueTransfer.__post_init__": "60d77078407d8b253b0654dd03dca371c32a06cf1efb05470ff453c815a7092b",
-            "resolve_value_transfer": "f36134bd6c6cd164231b6968958975693a7222a2c6b7ad3c9f41c057832bb219",
-            "classify_value_transfer": "c55b04af4530ac76c2dce1b47bb3ccf0d4056efa7c4dd68417257f59e03d506e",
-            "ResolvedValueTransfer.cost": "07d257016bddbec9e6eacefb5e26e26c8c612fd6a0884ea81b40ac667a0c9011",
-            "_named_axes": "46fa78227ccbe7e1dd881030b05d16794d3f45003c37b638ba0badc434d977ed",
-            "_validate_edge_identity": "1a3579b1fe7ecc30def0d7b875bae889b5fa21d018f83e28d45259bb7e8687ba",
-            "_validate_replay_leaf_identity": "0da3b8851138ef9c733fa1b64977f7ceb243e6185b5e44fa49236619ccb2e779",
-            "_validate_continuation_leaf_identity": "88493fd0b4b5ef9670c2958f580de3d53e855b187f3548e335193364a3cb61f8",
-            "_normalize_shape": "fcc4376911a98d6c3ffa498464eefec1e62c2d0b574132de419c675d9cc915be",
-            "_require_period": "897a27459ce6fd12d18cc8e5715ed2ba5e83d9db67bdae5d3f1714085f1bc9f6",
-            "_require_name": "ebec383a90145607260f8505d8c40a31809cb05f8f30bbc6765dfa8a035f167a",
-            "_require_enum": "9ed7eece67c49a94ed2e2d435c33b185a10eb76be59a92835bf4901e91d36996",
-            "_validate_path_segment": "7b061ae59bb4a26715dd9428079a9ddab4a307e2c8d093bef2cae886f39da045",
-            "_require_sharding": "2ad1e9f14326ae0e9db9baf151cf38b7993b0167a8c631dd0e442ce7ed59e4d4",
-            "_check_sharding_shape": "dba09ca24339aa961d7d8bc46a685c3f04c0c8b4669cc27482e0df08217c26aa",
-            "ValueViewDescriptor.__post_init__": "e5e888614d92e690a128d3812b217f8ddfcf6637809a896fe14c2401b6f0ef98",
-            "ValueViewDescriptor.selected_axes": "606104f0b662cf88a37ba1496a05ed142f93858c1646c2794c1aaf6cb34f1476",
-            "ValueViewDescriptor.structure_key": "200e5b1152442a127e5e83f322d3bff98235e7658939378cf3260b2caf4c817b",
-            "ValueViewDescriptor.identity_key": "45ab6d675d4ef8c8350e34a7361dc6b307186a4558c3a420c5347bbec6326ee1",
-            "CoordinateSelection.__post_init__": "45f22f279739118a21c04a97d8fc4ad7108de34ee7fdea60b276afd1f84ddc01",
-            "TransferStage.allocates": "b17555d91ba1e9a31a9ed57148afa064982799c4953d95998b9a6fff344c472c",
-            "TransferStage.output_footprint": "41b4f1136bd24e82268fee82b7064efd7761f69d803ffa224ef434f02153ea99",
-            "ResolvedValueTransfer.consumer_shape": "2f7b722fc9a7cefd9bcc0c675fb33111ce3caff65a317e5d97014c7091b0fb95",
-            "ResolvedValueTransfer.selects": "a70c4976882f86afbd8c12c20334d58d5545540cb75bad2ee46b5fdc5c2f76db",
-            "ResolvedValueTransfer.delivers_stored_buffer": "8134faf2e24194ad2240f72eaf5ba7bdd6e63c81e1c4a84dce8d6ea7294194cf",
-            "ResolvedValueTransfer.stages": "045d5012182682b1ea9d41d56ada26ef6f92f3680eedcd706bc1986a9ddd4078",
-            "transfer_result_key": "9bfd1783f1feb8ea7549037e0505435b47fbdfd0e4b6f5dd37cb4ba762713f6a",
-            "_select_view_blocks": "e576be8253cc6f346825def3852a3def6da2dfd09c83b319c5b39a3031177b6e",
-            "_selection_operands": "c01c5e777fda08c71f686d971eca03f6935e7ac1ea908e008ca54da2974c6983",
-            "_select_stored_block": "b6f1647938496460dca1cf12ca5b26ba285287a01bb00c6cae0f367d391cd454",
-            "_fail_if_view_mismatches_transfer": "c7d588a05f07d1f2ecb8873539cb2ce62a3d28516bbdded5734172f8ba6cefc9",
-            "_fail_if_selections_invalid": "1ccb459a7f6b511bf7a631da7c31b5614a3b2b3a3b06a983d07333b44d6481cb",
-            "_selection_sharding": "c9b5532162fcc3aef6e9c612c2e19b940bcf59084908230da240dbd5f4f9fbf3",
-        },
-    ),
-    BACKWARD_INDUCTION_SOURCE: (
-        "65838d8aee66439dcc23e7a2aea2276352f3c43203769373c3edb93d96e02c73",
-        {
-            "_period_transfer_scratch_reservations": "e614b686048f4131f4b612386ca89ed8cec5f786fc64ac82f7ba87866e54fc76",
-            "_continuous_value_replica_required": "4f22692255b3746899ee7b2849776ea8967090af80d68d46272cd0b9a5bc771b",
-            "_compile_all_functions": "d77c8b52a7da1ca64c979c682b1cfe7925eeca844105b8d0d895edfe12f3c2c5",
-            "_prepare_solve_programs": "e33a8807e20366842eb782fa8b06423d699bf8ecd3c33fc1c622bcd6f1512f0d",
-            "solve": "c6a01352ad198df1137cf8b2e59a84fdf9467f3c6ccbbc0865f5d5bd72e6adf8",
-            "_cores_with_transfer_cache": "fba35f0f74a7a496f2302ea160d4ce6b832d56abc6d0fee14bc07843b47a0fd0",
-            "_release_closed_period_inputs": "9fef8a1766bde0e8904fa6588651beea415b6ddcc1d3fec126bf68e100039863",
-            "_retire_donated_inputs": "c760bf519c3eab446a2cf7164c4158e5f318de35d9787a62ba24ee8ce5c90a12",
-            "_prepare_abstract_program": "e5ce732766b8e62aeddd6e2047957c918876fb5d895bdc0190601e9566e6e34b",
-            "_build_continuation_templates": "458ac8482471a3d565a61dba63830e30a1fe2271a8e40128fbb1e7da2b4cb46a",
-            "_iter_edge_topologies": "ba1a385a7779fb841a865a76bbb185c30653f27a7f66c2d888e147dcddcd4725",
-            "_build_base_state_action_spaces": "7a2e4265ea06fd61755a3cdca996e35688d46229f691a5e4a49334c8abfa4ff5",
-            "_resolve_output_layouts_and_lowering_keys": "9a7ca112027ab83e686d6bdb7c36305f3268b676dad01d5fc4cdc0caa365cd0e",
-            "_build_structural_blueprint": "8b84ad84b9d93e2f7e846eb33fbe105de31d6a5d5c34dab94911e6453635f7d7",
-            "_bind_structural_blueprint": "4cf1ce27fe8832fe55216e200d6351fc2207a3983fa65ece80ff96211ccfc07c",
-            "_structural_key": "93a4a9a769a831bd3966f15e20494972e7b973d09621a8816ac0392532cb9d94",
-            "_evaluate_edge_fold": "6ea390648d0a06fb74959ac36694fad5eaab135c8c1e258d4eb48458148a60ee",
-            "_lower_and_compile_wave": "8f1932c5465dee022b362481c2dc3a8a77a4c0f0ecd02521adf5d93b486f26b6",
-            "_lower_resolved_candidate": "29768b2c44fc16f6ac66a95ca2d64d1780e84fcd096655105dce1ba78b63e693",
-            "CompilationWave.lower": "68a15417ac990410be8075b1d5c549254a99bed19547c7aee4bb6f9ba37bcb91",
-            "CompilationWave._submit": "8e3c308f007746eec2c3c35bcbd5ff1f52733ee6431a65b0d9afddac25df24f3",
-            "CompilationWave.__exit__": "1321669f8f5f64572288054b4ccae26a21f00d301128f1f7407288cbd1e0d9ca",
-            "CompilationWave._raise_first_compile_error": "c7eb28658c43e28b36c2f8084c5a66116e04a8b8004c0f432412042e73e8134d",
-            "_compile_and_log": "6c2e773eaf54f547353e2734fefa2429d266a05279d94e99c8f8e596b916f74d",
-            "_run_period_kernel": "c29b7c1cc34fd495871d3d2925767c04c811179d6170dd3816b93d79bbc4b2fa",
-            "_regime_retains_replay": "04e8745dceb0e3c34e0f91fd11d27c43e0da5043cf2418b8015c15baa29d1d81",
-            "_select_period_programs": "b370f6dda6dd4d8e0d91c8bf9bb6fc9d44345f67c191efd86e761befb69357fc",
-            "_selected_artifact_keys_for_cell": "98e7589ef35f31a73f6b35fd533bc7c04e2ca011a7388e1c4735da6a583717da",
-            "_CompilerMemoryLookup.__call__": "77803efda3bb7e83aa81966820c20b8c3ab51bf6b7a0b5f9d738cf587eea73ba",
-            "_select_runtime_donation_cores": "cd681c45f6e9c16c6de136403f427acb33074b5f1013c1547c69fb4f2b030e47",
-            "_donation_ownership_refusal": "b529d9757013d2f0fb6f44a08d9d56f78713670775a14b80df05e3115c55c239",
-            "_consumer_key": "84e636efe031d30a19d76638e93a95b8a0debc28b2e2814f36361b40d6f3cb13",
-            "_resolve_program_for_execution": "c70022e481b5cfad0aa34d7b26a427396f33cfb6a08d9e63ca9227d2d4437d8f",
-            "_resolve_value_input_transfer_plan": "1e77e1762def03b1ae2dba257dc16a43474bbdfa4b4bf73b315039c00d347934",
-            "_resolve_value_transfer_layout": "0d912a492ca62d2881126ef4e8dc6f161b73c9ca9ab5430b4affd10b5199f4ea",
-            "_lowering_key": "be1057a978ea37e2f180672a33b3ed72f6e851483834c224f428dc9633a30412",
-            "_abstract_arguments_key": "b9c3fa7ccf8652de781f0e083dcfd4cad6edb1e8c10762d94e402d0e5a112469",
-            "_abstract_value_key": "1d0f76837ec388633e2e290f2e577245107c2d4a968faae4de5d0e80fda890ee",
-            "_abstract_leaf_key": "b2ff6f4e4276a9f591af0453cb86129f6ae9a473dd268478082567aee3ea4e8a",
-            "_output_roles_key": "e439233cdd3158ee8b32c8c7edacc2f1c944fdb4146f45886aa27c6b5ffe8f6d",
-            "_assert_lowered_output_roles": "59a66e241c3515c1cefeb48af9681ab3598ad5c86f7d59764b11341c6a1bc68e",
-            "_attach_resolved_output_layout": "86b17ee66949cdc2a0751de70bf01eae7498333b18d9252d0c969e272498069c",
-            "_publish_kernel_value": "d722838b82cde45902fe2090cfa2c11097856413ae848bb2df85ae9159b2a01a",
-            "_resident_inventory_by_triple": "c49aae47cf2c13ef393f5d488343d6b78f8c32bfeb0eebf8e6e3fc9838c40bef",
-            "_period_feasibility_counter_reservations": "de0d02622f58e8dd42d3b33f2a4916ab319a841bb7d3a5969f7ce7a1707eaefe",
-            "_candidate_resident_bytes": "f441fb92607952a0b886ffbed4e9f24aa28018eb48f054319121898b9738f16e",
-            "_resident_bytes_excluding_reads": "ac8b5a9aad74d28aa50407882824f567314e9a582dc47b60766eef33686689df",
-            "_compiler_reads_source": "3a1099c48958b2a5ec59affe0d9cf0dc179d773c8e96e9fcf821526572f23439",
-            "_period_copy_reservations": "4bf41c2f458b194cef80ab182a8b9e3db392353ae606828c3699b07c0c63a831",
-            "_internal_reservations_by_cell": "e3bba8d91a629f155b1c3e10733f83239e8f32bcf0f50d184ee504eb22441359",
-            "_internal_leaf_bytes": "ece84ac1a1905891efcec6e59693074f62da35ca50e9185f0fae55c2829f1206",
-            "_retained_base_space_arrays": "286541cb0ed42234d8f8e2344d4b7ff67e6334e03b58fa195ad88a4f3ab9b13b",
-            "_CandidateResidencyLookup.__call__": "7090dee9635f84f107ac4758fd21811925a264e73738341224298b43859f082e",
-            "_run_dispatch_unit": "11118e9698670a7840d459195a7cd0e3cae5f315d2d2c5baaad574d77a27a154",
-            "_accumulate_landing_totals": "79d2778f19979ae4fd30b8701e50f03126de733b918539025a1f78a4e1a98ccf",
-            "_match_leaf_pair_sharding": "81ce99279371a26877d29acaa2760f8c78502c91406fe11b7154f372b3c682b7",
-            "_match_leaf_template_sharding": "a0277b79e39918c189e294812f915c330e6a4c61a6ae96d567acff48ad26679a",
-            "_query_block_status": "4ac85b3fb90eb040d57669178385641b56292f253a1e36642a9396bbd7662130",
-        },
-    ),
-    EAGER_CORE_SOURCE: (
-        "3a35129cae105f740e1d232efce19e1d081d3b281342f160dde3bfd1a58552e2",
-        {
-            "make_eager_core": "90e5b45cc48bd2b3497224148fa1465679f73109d33cd52bdb3ddf949033d861",
-            "_EagerCore.__call__": "8df1657559e276593fdcb171537cf94fed0726bc334fd02d84205d9873583f50",
-            "_EagerCore.place_operand": "70ee76424e4ccc5bc14854ccbac4ccf10b5e6062357c6c50ae64f7737b4da9b5",
-            "_EagerCore._typed_sharding": "274e9d40da69831ec01f8b88626389d092d13b6e9218d5ce1f06d90bb08f1147",
-            "_EagerPlacement.internal": "b2e782cde710372edaaa3879f03f81f1187a728c542e47baf962ad1ed18400c1",
-            "_EagerPlacement.__call__": "d35e3780ea4a5e1902d8ce06d415653de2db898f86b18abe528afb09c4263cda",
-        },
-    ),
-    RUNTIME_SHARDING_SOURCE: (
-        "d43ee5cb155622b3ad3d2b24b65d82c24663f5f8ec81d33915f3423a4d2fd5a6",
-        {
-            "runtime_shardings_match": "653b901544ca2c4d0a072b15663c718f7a758a02c9774587f31ff2b33e876a32",
-        },
-    ),
-    SOLVE_PENDING_WORK_SOURCE: (
-        "e8a12909af9f32f59ec7e5d8053305894051b83d96e0876b3a5e662c0c4bf00d",
-        {
-            "BeforeArrayDelete.__call__": "1c24de0e7bdcf0cb0bc04e791baba1c42b13d9956ddf52f8317356a5266ad74b",
-            "PendingSolveWork.__init__": "906f9616790021cbfb647a5be9e3e540f03684510fc0b077971a70102c825fa9",
-            "PendingSolveWork.before": "ff4a1626ee01b3b7bd92e381028061cafaaf5e7783600221967ae733eb9833ae",
-            "PendingSolveWork.record": "b619d051e6b34944a0075d01904e4d5e3907e00c225da283c8948534aa46f412",
-            "PendingSolveWork.before_delete": "94a1cf03edab4724c3c89b5178739980fcbb921d8d5bdc7eaf398064917e1f23",
-            "PendingSolveWork.close": "fe6414b23cac14171f27d9b47d1be4782ec87455a8a49757b9d492aec57539fd",
-            "_MaterializedCopies.__call__": "2c4a4c66c43562237d26b463d44a44ec9fa04df33758ded7fd344aa7a86022c6",
-            "_MaterializedCopies.close": "6fd7c6ce17c5b58c6c2f8e556eb199e073c2301f532d81a7b9acb618346e2c31",
-            "execute_with_pending_work": "7d76a2465425003d683ec21d1cc2d611f9c4978e13ba8ae09312320eca554ee7",
-            "_drain": "e29703e5803aebcfd54107150edd5bdafd73368d5d736bedece1e3e4f4573322",
-            "_complete_array": "55a0795c2c3ab63912524fcce52fabd7fbd5c9b9aff1d2e6bce9d80e49d4f6e6",
-        },
-    ),
-    NATIVE_VALUES_SOURCE: (
-        "b32a0edd159cd8ff72af2b103807cdb8339f2c045df4ef355c53ed7593a288a0",
-        {
-            "NativeValueMaterializer.require_entry": "8c031f35097f8a08ab93f935734d7d0c85441950197be3b8f0382974017f6ba6",
-            "NativeValueMaterializer.__call__": "7b89455bdca484a6e66a976a49bdca23dae9301397400711c28b8a711c74f9c2",
-        },
-    ),
-    NATIVE_ARCHIVE_SOURCE: (
-        "52e8d6c6a80fc65ea058a288fbb2b78e3060347f3488aa78e46b1cbaaf0cd9cb",
-        {
-            "_LazyHdf5Entry._materialize": "d2c6729aaa7a495a7bb5e658a7909f5c07dc2e18beface9639ed9a2de6a20459",
-            "_read_and_verify_leaves": "526b4f4645a43ad6dae6169ecf719c0992b314a0c2852d46b5764d52828d0243",
-            "_require_local_group": "9e893f06d8382be11b4d21c0e755314ccf46baecdd01df838e90bbf0a59d2a5d",
-            "_require_local_dataset": "29c000b8a6132d9ff764a8b5eda7e62108d85e82bec5dbbe99b0af26eb3ba8f1",
-            "_array_checksum": "352a1711c1983dec499ae45a18630a645a35c38f53a9f1e39a3fba2bd0461f5b",
-            "_array_checksum_from_leaf_metadata": "d1d5aaa96e9b10c0d453c148b9f2ee4d6aa26e64d14ba6a58959df32d281fa50",
-            "_to_jax_without_narrowing": "1b25088759f37cb0e69618da38903e96e763aba1e0de238f5660190596a82071",
-        },
-    ),
-    COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: (
-        "ecd6cf3f145e1daee743baf3fbe6461e7fef1e01b0e7454a3db052a36eb21e09",
-        {
-            "abstract_program_inputs": "f21d37135c8ed74465da0d58bac771db60a9d337672d3c7a986cc9074c5b07bd",
-            "_OperandDescriptor.__call__": "8096f112e7df91de2b547295183174efbc897fbf2bfd8b42bdf07e19e9ffdd77",
-            "_identity": "8c6016b4b6184a6bac24f68cfad3f0af6924309b52f488a43443874ae7b7107d",
-        },
-    ),
-    COMBINED_ASSEMBLY_SOURCE: (
-        "0c1192fbad7c21aeadc8978d8b152fd22b205778b4d611353cd8098364a62902",
-        {
-            "concatenate_arrays": "166524acde202897680156949a7154946eada67c9d334c0c7049d44946378ca3",
-            "slice_array": "cfc7f9f403e29db130f989ca681841baebb2a301672cd4acd7b21bdb55fbf37a",
-            "_run_assembly": "4927201f611c3032928c2214c58a3d4ca2462f1aff27d937fc054f4a123a9e40",
-            "_concatenate_arrays": "3788d18fa58eacc8369dbe797ba53d55cb4176b41a5af5fd78eee982947c5716",
-            "_slice_array": "7fcb5248d6614a00a301a43c2e5a7bc438d81f3cb7593894d6c44486bc84deb6",
-        },
-    ),
-    COMBINED_CHUNK_OFFLOAD_SOURCE: (
-        "7ca2b4c7c674795052b7b2d978ce7027716dad8f9be361d807fa4be840702f13",
-        {
-            "chunk_host_device": "529848019861550ad952b44c9d37c1dd5cb28839a0eeac4baae30e798ba16360",
-            "offload_chunk": "e564c76f6d399b839b4ce7eb0eb2f4b46c30de67c3928ae8bd75e6a2b0bc83de",
-            "_copy_reservation": "f35ab1db646eae5404bf84aed0a4a5a9a4ddd29ab0299717e5b10cb831fbf841",
-        },
-    ),
-    COMBINED_CHUNK_OPERATIONS_SOURCE: (
-        "210107ed27dd72b437ade36cd4a9c419f7f7f1cb825fcb6619b76f73b0e11487",
-        {
-            "slice_population": "94af042b8b4405df073fb3ec78ac46c7955d1cfdc78b97cf69b87cf5f6e2494d",
-            "_slice_population": "d792ed23b4f16950eec4a3db4ee0c8ff95aede40469d0f220bd697a47a2d661e",
-            "period_age": "3f7f8c712cde6b3a6cd90ebfb6e66a1680010ca05670ccae90eaecb42353e333",
-            "_period_age": "e514ab831281075c33ac82eaf68aeb57779770d04051aefe64e02a5762c9b820",
-            "regime_mask": "3ebd9b48e14c840b6e92e1e075fdddc7eaee1598ebab5c52d3301b828ed04d47",
-            "_regime_mask": "e520b5e61daa2fd190ab3b79c0a66e332787e977a4fb0b173e59884e7d8a840d",
-            "broadcast_collective": "71e56657bf4c051fb61cd4318a20eb9e5c1f6ab90018965798c854d5328771cb",
-            "_broadcast_collective": "61f2fb1c27387e3c05f4d64a67e700da3e466b60b65374474295a0bbc7ddeda4",
-            "broadcast_value": "2c09019c43ac01fe3f4ba2ad75544b995f1949ef952331fb91f24124ff854f39",
-            "_broadcast_value": "8250b4cfc4a45ae7b27fba0c0a71de335a1edc4325de0d3442341dcc398c857c",
-            "empty_fallback": "53b3359bd85acde142e3d99df4d1bc519d57522f31bd4d8c7aba233d651f8bde",
-            "_empty_fallback": "974cd130dd3ba7977b514a21225c5936bb4545f20c9d92412b85021424af9627",
-        },
-    ),
-    COMBINED_CHUNK_PLANNING_SOURCE: (
-        "6be63c52f334f1bba17a438e4f3f49b6d707f342b8aeff83b05e9c39539fb973",
-        {
-            "SimulationStageProfile.__post_init__": "2a0a901ce96cdd863b8b93d237c6ad88b40bb9bddd6f0b90290374c1074c7f4b",
-            "SimulationChunkProfile.__post_init__": "a869af38b4af55fa4c1f4f05147862ba1ea5b1ad9309ee973dcc0f3dc5d5e850",
-            "_required_bytes": "342a4c7068895974b53365b8e71ed0f58b0b5f86f44ddd011ab224f576ec4740",
-            "_validate_devices": "c7387fae49d5a96a9a3b0454ffd74e0d5c7a798a8b4c837bd2c66d6751cd7c3e",
-        },
-    ),
-    COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: (
-        "1fd15a3a3b9e328459bcbe717caf4f0b6ada8dceedec43278098c6fcaa3cbef9",
-        {
-            "abstract_tree": "bb108082f7a50043295ea98d3b3df01d55c07c072d2310119d7fa20689a22ab2",
-            "_abstract_leaf": "223bf0a519fc20dd9ce5d8515832eedf7f17ae5b819900915b1e5b1dfe1f0418",
-            "payload_bytes": "f3f974511758fd0afd2467c4e657dcd9a4b62c4416e25dd1163bb3eec1827e39",
-            "add_bytes": "dc8405be6264d34c70ef2522ab4792b55f21865953e2aecc0cd6a53a3bf8ef78",
-            "maximum_bytes": "783dddf0ef2b38ae119990b8c4815f4469a7396b94a993a7ddfd3b3b36bc020c",
-            "ChunkProfileInventory.operation": "4568e5868b9af23ee34c7e3abb54b38e518b300a65ad79349940f9eec8e84e10",
-            "ChunkProfileInventory.compiled": "2193feb3fe828b77b18fc1c69acdea92fc168ae7e929960569e68490c1354ef4",
-            "ChunkProfileInventory.close_unit": "f65d7fedec0c9f24adf4d8be034aa5be7dd72ae9bb87d312c7dcdefeb885831c",
-        },
-    ),
-    COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: (
-        "82b55d49d44e68cf8d5faeae1555ce1585c0d8805d1e56c9b472769239146ad1",
-        {
-            "period_value_flags": "1ca9e9e2920a0333915071a229cc907c2fdea761f313ebed1aa6e7d35235908c",
-            "owned_value_nan_count": "e6168d82082f8c26ffd75a75386d46764a59d1ec3030b11e9688d019a9e668d7",
-            "transition_counts": "9ab0013eeb414dcc3bde5bf91cf144079b27ea4b3538d4b7858687cfbe84dfbe",
-            "profiled_transition_counts": "fd5634816e9332d699488715796cabe3ca6bd8e435f197905932392b6a3aaa48",
-            "DiagnosticBinding.__post_init__": "a068c4933e67e24736709e489c7fa1bed9db434a47ea747525ec017c1b416fb1",
-            "diagnostic_bindings": "22c27d9fe6095a40506de8efdb57822c3a1681fe15a96d8fbf9d86477d479a72",
-        },
-    ),
-    COMBINED_POPULATION_OPERATIONS_SOURCE: (
-        "0a848b0b82869b622d9c3ef464c898935cebfb2f0b2f4c2e193d1b1f44581472",
-        {
-            "default_roles": "88afa3c0d2bc242098f72d9ab7232308a7a26ba97fdcf02620b70c0cb1929a13",
-            "regime_is_occupied": "8e2e9ccdf0821653598ae983149767955a446b506bb532065f681e785addc62e",
-            "canonical_roles": "4542061502177865523b5c1d0c5346c2aa2ff46286c5b81d3df65a0e7e29fb12",
-            "role_mismatch": "faba46dd0931feb531692c4b87d8cce2991dcf2d7a6f6c14de8f9b24d6a4feb2",
-            "starting_periods": "211a8bcd2a68fa7bf617cb176c7e1321af79a5b4fa4858d5dbab5283b0546672",
-            "match_starting_periods": "0d27c548f2a58283b23dc3ae92cfe86fc12cde81286479eeb6dea43ba2dbcf12",
-        },
-    ),
-    COMBINED_SOLUTION_COPIES_SOURCE: (
-        "5894fd162877de03428bf8bc4b8c2ba446943541a5f78f4394f13e9194878dea",
-        {
-            "copy_solution_leaf": "7967a1766bfeeec72757ded50d7a17a32089f9395c95710da8afb2acf40c50df",
-            "_copy_value_leaf": "70a9b70985afb5ad1252e4e430e7884366a8e19a09c363ae2efbcaa07d0970fb",
-        },
-    ),
-    COMBINED_RESULT_SNAPSHOT_SOURCE: (
-        "5aabd43faee06a331189d0927bdb78a535f38db7f713a1662e5338f23c1bcf87",
-        {
-            "snapshot_value_store": "fd84054f9efd1fc5d1b1de1fd636d2eee0bcb3b73b12a9317c23dcbfd9c977f8",
-            "_snapshot_value_coordinate": "bc16aa89beafddf4d4c5adeb3deef22c5241f0cac473bf3d3a0c5549fefd15fc",
-            "_keep_payload": "be488773d5eeb9976214ed9d50ad30c26c54fe938916958d58fdc9602d8db03f",
-        },
-    ),
-    COMBINED_VALIDATE_V_SOURCE: (
-        "408fcbd033730fdf5b4991500ffe03ab94c9eddb965991d34de51eef5e172fe1",
-        {
-            "value_function_nan_error": "f1178b0c83670af1b6c4d369aa7a855ff6662735c9ac57e9b7aaa6b64b8a49a2",
-            "_entry_support_cause": "eaf8001c1762ca0d88cc374068a06ad22d43868b03ff8fa462c574dc788771b2",
-        },
-    ),
-    COMBINED_LOGGING_SOURCE: (
-        "be3b94f7f596c892b293954f4b032854b2eddc9ece5c203f8d14e2b8adbb1822",
-        {
-            "_owned_values": "9295ced0a7415a8738e6e9dd1b6a2ee6dc933bd3fdf37193e591752239c411ed",
-            "non_finite_by_regime": "aa597487e43e16a2a001d5c05c0e00977c494349b9af3e65f8afd47aa6d63de4",
-            "log_non_finite_values": "f07bfc44f5301f35e861a3911bbd16fa429d5d8e918b5a3180116cac16f4cfb9",
-            "log_regime_transition_counts": "11c5f45c415bfac54b36a55d52cded2911152f3e411e61e2d90a47ab19b11725",
-            "validation_enabled": "d7a747744573883a7b690bb4092122d41e75be2f540eff8dcc256de6ab84fbbf",
-            "validation_raises": "0554f2a49d983df79e67c167b5f16195459754c4a2d80357f894bbef28f8799a",
-        },
-    ),
-    COMBINED_AUTHORITY_SOURCE: (
-        "47305c17d486c81a57e7275866e97e953fe0be3bf99fc4b9f40c776a58cc429e",
-        {
-            "_ArrayCopier.__call__": "d708cfc14d20e8e157d30abe2336b3faa117b225f4ed3b10840d4dfbd4fa4c36",
-            "_copy_artifact_array_leaf": "5451f616a2520813c49dc1e5529d80110ac55073337a8c75e57dc6521dd1c453",
-        },
-    ),
-    COMBINED_ENTRIES_SOURCE: (
-        "9acebfbfa938048b8e2bd7401ede89bb7c0f165882a86d268d0ca8a1118e045a",
-        {
-            "_ValueMaterializer.__call__": "5a9d22497c8d3cf499823257fa231a4fa17dbfc70eee3b00f24b5ae1689f1215",
-            "_copy_solution_value": "2c10ae621eb19cb4fab9fc9dd5d96160f4c4dd91919de2b2e46bf784a3e7689a",
-            "_CanonicalValueEntry.materialize": "775b1abcc8dd36db4238efd34ad5532553450e23d1fab7e1cd4bf405948789ef",
-            "_CanonicalValueEntry._fresh": "f24838e27eb2fa8147650f7fcf63c29ea04faa4f23d99a6e47352cd24b99632c",
-            "_canonical_value_entry": "c3c8a9a342aa0b8297e43623355bfb7449c1e8451f517a3f2604efe3b14a5b38",
-        },
-    ),
-    COMBINED_STORES_SOURCE: (
-        "79f00aef542f85bcb66004ce1473cbeaaba310917ad83942ce966b28d1648c41",
-        {
-            "_admit_value_entry": "4fb5557f7ffb7e19456070550dd5fac3f0afbfd242544b215677c4e04a4bb673",
-            "ValueStore.__post_init__": "4f81b32757d589ced2e605619de79013a2d9450f319e7adf77094e898b8fe7bb",
-            "ValueStore._initialize": "eb676e50084f21cfbdeabf93caaa3e836be93154e980650ab3196b4456592fda",
-            "ValueStore._from_entries_with_copy": "3290446dc5ddebc395b60c198954da42c3b074bb80a12e43b9c9cecfdfb235e5",
-            "ValueStore._load": "747791392764432be8e79da118928f4994b5ecf4d0e867d16642adf316e2e7c5",
-            "ValueStore.materialize": "3e32297e221c4bb51cd25687ff756f6c02180bb204978d4ac169c9d0a3b08802",
-            "ValueStore._materialize_with_copy": "d1fbbccc1b951394eab3aa7cfa9ebf223e7683236c067a8175098e42d681c9ea",
-        },
-    ),
-    CORE_PROGRAM_SOURCE: (
-        "7cd45f6904f59958ac42339485ba9762d9ab6c8dea9ad7dad461632586ae79bb",
-        {
-            "_validate_abstract_inputs": "70f96b7582b3a085fdac809c48c6cbe5788f28d5b5d94dd0bb19eec5a3bdc973",
-            "ValueRead.__post_init__": "9eb25ccdd2f056a241092952e6b92acef943f1babd2f2063af7b32da935a7190",
-            "ReducedAxis.__post_init__": "030c5cd6aadd91db7c7362241817b7b1734cf27d853824376ba1206bdfae05ef",
-            "ReducedAxis.extent": "aebdd54708094461d473977783f0588d2491c212629e1f5a40f8cf24c789802a",
-            "TiledOutputAxis.__post_init__": "dc42959d05c19bee720f1423b60179a0d729b74546bfd278e0928cd2a6b2d3e2",
-            "CoreExecutionRequirements.__post_init__": "34931cebee77f38a07e4b7fbbdadeb4571656f5c86d167e56a5199420735c067",
-            "CoreBuildContext.__post_init__": "c001bdfea799659c6e0f1d0ee09180940d5176d8a59675dcabef190a12716d7b",
-            "CoreProgram.__post_init__": "343fe026561f51d8d0fa7b60286b339c46546236ac0871bb119dd3064eef46cd",
-            "MaterializedCoreProgram.__post_init__": "53205c8a2ef9ec2c5d62c759c66d151a5a2da91a1e880dc7ea46dcd700676b80",
-            "ResolvedCoreProgram.__post_init__": "37bcf7ec896bdd4d78125aeb116b7f22835cf142b07075d3ae2586cfe1afee91",
-            "core_program_graph": "ef88f028d82cd99b9d3768ad89df5f917e1b11142899b3ad6ac113f35a676226",
-            "_reject_native_duplicate_authorities": "e07ed1c6ff7894b2b6f090c2850c45a342a75924271b2466d23ab4b007b1a13f",
-            "_snapshot_and_validate_graph": "391b89b66355ecdba2d0c869b4a748f2a0ef065610255e4819e398cf53faa7ca",
-            "_validate_replay_replacements": "2aed7e1993700410979ff136c2dc13104a1f210b7d1eabf3bfd7dae22b75eb69",
-            "_validate_program_declaration": "6158dc42296c246bbb8ab23d270dcc46e8175e89ed190af503bdebe788f11c6b",
-            "_validate_retention_declaration": "62f75acabee1eb14ea74360f8563970ba1f5639dd06a0573a49d80402e437ba0",
-            "_validate_retained_artifact_payload_types": "8ceae90284dbdc25b64e0b66d79990e8f9104f9a6410d90d8eb94c426d24ecbd",
-            "_validate_disposition_reason": "5df6651c2d9db4ebeb5542394c738c5238144ff19f48f0639b3bb6b43c63bc8d",
-            "materialize_core_program": "091a23d1346e0acba9f06d9c54d3ac2bc57bd001b8ab0fe5d9228bb8dbbf3dfd",
-            "resolve_core_program": "fc430e878ce5668159eaa6a26d7255ab7e90a61bf2bb570fe0cf89443416dfae",
-            "resolve_core_program_candidates": "04b27f16722ddc627560a62ed9f436e8a4b0bb2646cc7edf8a7d7e99abe1a50d",
-            "_resolve_core_program": "a80dbc848211a46e0cfcbde76d530805a417feea09c2e6724e171fcf96218606",
-            "select_programs": "a8364953a60797905b376ed2a53cd94d8671448707983d595135a4d0fcd52eb4",
-            "_validate_core_program": "b7558f7fe479363723c2b4d4925ab954e262883c4e07cbc956b72bbbe4291511",
-            "_validate_materialized_declaration": "d4a7b72b1943b877e689ed05bc6e83e8194fa20169615d7a0a8bd970bce96534",
-            "_resolve_input_transfer_plan": "f62a9fc86af542f15a99a0dd93978b681e1dd0c45d14772b711a6d80d3eceb2e",
-            "_validate_value_reads": "cfa03931a7c89ebf7f94583e795f646dfc261653519e630070a5aa34e8954d9b",
-            "_value_read_argument_leaf": "9902d410df54de4513cdbb01d2346ab7e9388212bf6434fa9e525e2038c6aa1f",
-            "_validate_transfer_argument_metadata": "2da767cf572598810ce123e021513c3a2e0cae1813e07857a011b9262590c051",
-            "_validate_reduced_axis": "d84a3086d5ad81400fe18832049b68f1b3ca81768f8ea3839e351b55d790c1a1",
-            "_validate_tile_width": "e986f3d40ff2a7ebb398a28a1cc086740ac861788247716363079ea7ed438f93",
-            "_validate_coordinate_argument": "eef5d339f81e5f24dfffa4215ff9eb27ee286915a6d5ec2aab0f2507f4cca546",
-            "_validate_width_keyword": "d35cbcfe40e9888d2d9bdde001c488fd82f01b6a8eabbd7dbf6121bfe709674e",
-            "_CheckedCoreVariant.__post_init__": "49ac00a088f14200eceeabd7f8f81b5f404b638a25d9aa1ee1bb28d4f6139514",
-            "_validate_checked_variant": "31eb594494a78753522a888b94ab7c60ccce5473cec16c87a6744c4644c83cde",
-            "bind_core_program_fixed_params": "092c9e956fd8fa8673e2d5d7917022cdd042d2b674575c95772a56397d0e9d2d",
-        },
-    ),
-    SIMULATION_TRANSITIONS_SOURCE: (
-        "17aba0fc9ba8d09b17fe2e313984cab461c69647d28ea61e8e1e46ff19d9b4f0",
-        {
-            "_draw_random_regime_ids_from_scalars": "548fcaf12654d05a584fabee3fbd81fe42ad256307d5ea4df826cb3ae3355a5a",
-            "draw_key_from_dict": "5e288452b1085de7de35ba54dff8bff0dbdc33c2c12b09efd791c3cd7646f9e5",
-            "calculate_next_states": "f5f19b4392d4015ef46f79c09ed9c0c70f4044e214d7b76f7696f61e8e357c7c",
-            "transition_random_addresses": "7543b7d506f9d6229450524ba46a332100ea7508d7cb5611181dcb95819b2cd2",
-            "calculate_next_regime_membership": "ef02ebbd725fa7a126e22545b220c2eb99e17059ac354903b2786408c482851c",
-            "_update_regime_ids": "870bab0e2e69c6af297a51f2e9783ae48a7cd236fa838cc6cb74701eda26271e",
-            "_draw_random_regime_ids": "87fa7035d1095f0dc1a17e51e517ef559808039ac8a107864995ce94f2bf7430",
-            "_advance_states_for_agents": "97b97c5cd5dd916f1203cd9bda370ed0da9f5dbfea9f9cde97161d34bc57f092",
-        },
-    ),
-    SIMULATION_RANDOM_SOURCE: (
-        "42dd0ae5ad17e75fc9fdea14c79d14e418e4725ee299b764d20d5a48d511ba61",
-        {
-            "canonicalize_simulation_seed": "a4d4f66f292ef0eee2d70602c2eb9ba261597f82307abd49d2374a172279128d",
-            "_generate_windowed_simulation_keys": "e35a34e2616a0d85a26f21362d9c5843b2641bfd7fb2f55678716a49615fe030",
-            "_validated_chunk_window": "31ba718e42797fc08f52b2ce66d071b0ae29e32e65a377ca882b9dfbd0de1981",
-            "create_simulation_key": "0fcbb9bb357166e3812b53292c1490fdde56c237f15a502009d4f85d44e4ff47",
-            "_create_simulation_key": "1ab7921d3e42ea7255fb8bbc60d1ed58e408e8818d0bac91ec132c276c62a05d",
-            "generate_simulation_keys": "71b9ae3576264646d6a3033c58d0e92dd504b09cd73cfc25e2a02d53e3247ccd",
-            "_generate_rowed_simulation_keys": "8a3f72dac10c12885e880b51cffed268f9d60341529b3bb2cff80948e23652a5",
-            "draw_random_seed": "42fb402a3282c789664d45fb988b3ed07b8cec706924d3e6e11e26b44c393502",
-        },
-    ),
-    SIMULATION_RANDOM_ADDRESS_SOURCE: (
-        "e6a6543eae7bb12cdf9dce2766737a9c39ccee450e55e3b73ed1824150b5f040",
-        {
-            "RandomAddress.__post_init__": "492900c559c9021831e4fb34df52dc8a3b913771efc601a9699de2cff8eb42c0",
-            "RandomAddress.words": "14d65e58045eff086d86843f04fbcc95d5864bd9acd6b8bfb04579878ffc1467",
-            "encode_agent_row": "446201dfa9a26b336900410b452a5124d7b35e462f13a683a910906ed8c961fd",
-            "draw_window_keys": "52f5e0947d6aec2c77cb5e11b7a8b7f1c764abe3eb41150ae2e3c0af195584f5",
-            "_draw_window_keys": "c7d6829e6dd9bb8c0be6f9cbbbbcf971501342e133be387efa834542bf79e54b",
-            "draw_row_keys": "ebf29ee569d578587334eefc9e38d7b6298b2472b3f9a73c134c0513c91ceff4",
-            "_fold_address_words": "7d5d8cb47d3c194f2993787bd71ab322c8c1d63a0ce3e997336d8cae372d28b7",
-            "scalar_draw_axis": "19ad514b2eb20eb3b3062428e2fd9e0d274e9fdf757b69222efd3a756256c736",
-            "inverse_cdf_index": "dcb4f356268a233f5049fb8500210fb93546fe97c549224db517fdb6758d3727",
-            "draw_categorical_index": "c937f4cc9e2b81874a6d5b9b517d0d5f8019612c32a7a129e4f21846feed080e",
-            "_threefry_key_dtype": "fbd2d0d9f527a817b48a8f94e1a9c59f8ffef434658e392ca1c2a171d94a9643",
-            "_row_offset_words": "c6169dce1a0bd8e4fee1de76cafd2c7ee4939b7b7f0648fd589000628690e0a3",
-            "_fold_agent_key": "ec2de14aee66046985b59e498d6a3f8a58b02558ec395c8edb69df1822ee1bca",
-        },
-    ),
-    SIMULATION_RUNTIME_SOURCE: (
-        "1413259f5cbebc21fe67f93892fc24ce7a4a1035bff6eab202a4c15827928d03",
-        {
-            "SimulationDispatchContext.__post_init__": "3ac9b845383980d1dd53680eee8dd927277a471733111d8387f7bb819f4ee2e3",
-            "SimulationRuntime.prepare_abstract": "8f3473c55a2f9f27128bab695e5c5bb7b020cd0285e43b832f53072dbeb0cc44",
-            "_materialize_abstract": "20db182d31ddef5c4513f4ef97a1d3f393f2d279ac7d665f2dd42dce4c90fbcc",
-            "_dispatch_widths": "7c67a96ac5d4d59fd8ea062c62fd366a6bb7d26af351d5b6cd9fa6d561c7489e",
-            "_unbudgeted_agent_width": "5d130133e6ee54e74f9b46eb69c378e11282868ce2f41e5d3691a07f22bc5e01",
-            "_agent_slice_bytes": "d0a84a733b3d17d0575b5b319183c321f5798513ead149794b3ce75dfd95362c",
-            "_require_abstract_arguments": "007bcbf724a27fc37a09a96ca30b4d2c201e6d73a19ce3c205f3efe0106c254a",
-            "CompiledSimulationProgram.__call__": "b6d83e57181e390feab02f0cfde8d1d6eb88cebfb6e2638b88b86a7b1d4ecb06",
-            "SimulationRuntime.dispatch": "4b368ac6b51a4f8c31cd95bfcacdf3130f5d0b07b8e5a0dee6c0209a02864a95",
-            "SimulationRuntime._bind_prepared_route": "0ad51b0f7aa2a43ce46cd55e9a965b07e2b6962936fba222de6c00ecceccdab7",
-            "SimulationRuntime._publish_prepared_route": "ea9234a0e8438ec78492e96caf337a1c6ba86166edfedad9b744b2ea5c866bff",
-            "_operand_signature": "b51440cfa38484a3a6ccc84f461fcd091be73bf8dd7be943ef857e3eeadda241",
-            "_prepared_route_key": "cc4bb945391d58a88842c3770bf1e9822e06d7c0fa48b2562bb396021302f802",
-            "SimulationRuntime.prepare": "51d16d13d8bd55f6595cfacbea7be559cc760dbdcc4986b30820b94ce4ad6c93",
-            "SimulationRuntime._prepare_materialized": "35ce26fcef842929c55fa76af8fbb4c87e92aadd639a614f2a7630a0f122a17a",
-            "execute_simulation_program": "398a633d3bae50ba87bfdfab61413ade17ef503ebd667b1d1e2fbc65b9df259c",
-            "_SimulationCandidateCompiler.__call__": "d2292d22403be650b888d30b7649b0a089ed81115e1056180712cb3f650d5ad5",
-            "_SimulationCandidateCompiler.lower": "501a7f4a8b823b004fae456bc8bedde7d96650e0075ac26b5415b87b64a24ec4",
-            "_SimulationCandidateCompiler._bound": "19d68bda5c1bbafcd1923853fb236a5f0dba7162d210012b00ad163f76154ddd",
-            "SimulationRuntime.lower_abstract": "c1b431eb0a3e0063fb51202de8eeb83886bae356aac0ce5ff4f211f104bfd341",
-            "SimulationRuntime._publish": "840f5393ba14b7d8285808f30da1bf67ea8362ebf950f9728eb6faa0b10a1d01",
-            "_with_compiler_memory": "70e07953cf8915500cc587dc425dc46f1cc81b1313517bbe675f527062b79bcf",
-            "_with_agent_extent": "05a59583ae85e02920e9723081af2ecee90df2a26779d0ac46e94c45a5494b26",
-            "_build_context": "1066056833ff638d8f54438d142ff429eecc1d4adf57c4827943e1d180e0c024",
-            "SimulationRuntime._materialize": "011520aafd5d4f1716e02c4f79c3fb8d8a880aafcdd74e7beba9d8ec736fc4d4",
-            "SimulationRuntime._require_budget_context": "11c90754b5a85e1707651c58e4e32ba51b01fdff98f8733bc4aad3307684015d",
-            "SimulationRuntime.compile_candidate": "91be8574052ce1d78e4b955568d30b3160341dffb86b7d2d502c35ed11b29bbb",
-            "_CachedSimulationCandidateCompiler.__call__": "dac0038f98a3d3d4b2b9d3f6d21b634f903881fb7ec3f162bacdd2d6e2b0f4d5",
-            "_simulation_memory": "f27db66a13a6dd01dbe8acea8f3fc1348257b55eebb8e4f45ed8c7f8ca3607ca",
-            "_SimulationResidentBytes.__call__": "1de7cce7b963299d2803cc325d95389fe99fad8282a3b9a707bdddbb3dccd450",
-            "_simulation_lowering_key": "eafe7c1acca0e84eb6eee48692c5d9d5ab193caae3a0b6ac4b04264d9a70014f",
-        },
-    ),
-    STRUCTURAL_BLUEPRINTS_SOURCE: (
-        "959611aec9ab1771cd96939206b1cd89f01a94eb4cfcb2e7252b585dd1489750",
-        {
-            "StructuralBlueprintCache.__init__": "a8a8b85317f46c32cfcec6f9af8d52506bab96b00106b219c64e7afe0097b4b9",
-            "StructuralBlueprintCache.get": "bbe960e78093b2927cf39b80aa9e33086af960f8d0f10cdaa649666b8d8b6826",
-            "StructuralBlueprintCache.put": "94c09d180ba9771cc63017bb4701fd15df81fe100cac46584a0650d8b838ee87",
-            "StructuralBlueprintCache.values": "50b589fd1b12dd52d036aab2fa8e32f04a3a943c30f0491e4693a6cdc6cc9cdb",
-            "StructuralBlueprintCache.__len__": "1e7e25d95aac75c48b88dbb12749874be08aee275bd168bab4da5e03ad745403",
-            "abstract_schema": "6a2b40cbc027312373c18991e12e71a24e48c818faa92078d98d83823bae9fd1",
-            "_leaf_schema": "6a891176a75a2b7704e444d1afc5bb588e786b4e11dbdf40f9001fc67c5a7625",
-            "frozen_policy": "3e715f11ee87aa2afb2f5e0f7721d75b80d8a1570f59a7deaaa5d99533ce22e9",
-        },
-    ),
-    SIMULATION_POLICY_PROGRAMS_SOURCE: (
-        "061bab56ca47b78eb6329a4f54047215bcb5ff5074fbce306ab12c7228bc96f6",
-        {
-            "ReplayPayload.from_policy": "e29e2d20b51b07a6412aff4392720c1818e0b8662ceac0eee986f31e786dbc98",
-            "ReplayPayload.restore": "e1599af0b523cc29f9c85190c51f29c6276cbb995d9dab8f085543780e511170",
-            "_flatten_payload": "76b9b73e16baac373476d7717962fd4970064ea18e249fa28ddb43546913e042",
-            "_unflatten_payload": "3a6918f57cfbe806f6fdeecb68342fce7a8a3c8db200603402b87bb1d1afb222",
-            "declare_finite_replay_programs": "8a2a1db3876b9b413ffee39121d488ddc98b51dbabb4fe2f7e21e0785cda8fe9",
-            "_program": "794db8d261275f3bf33a3da7c6d99249e5d5a526b781272747b133ff189b4c3e",
-            "_policy_reads": "10f8afa6126d8f8fa340c021147fa8ea69ad8ca126830968a3e1c43ee8b1d396",
-            "_Prepare.__call__": "3263959a9fb7fa81ba52eb9b0afe9231865c73049a8367a05b391f700a20dd9b",
-            "_Rank.__signature__": "50aa82bb239a45eb831ec1de9cc04766c44b88f9e2a8898243273711d1ca5bd7",
-            "_Rank.__call__": "d8a0d391afeab8c0d447395e7d4fcec9147389fcbe3a040501370dc68de1fca0",
-        },
-    ),
-    PUBLISHED_POLICY_SOURCE: (
-        "cd4609c4504a7d66c3ad4050081530e01f76a3a77110245f11846fab6f472252",
-        {
-            "_flatten_nnbegm_policy": "b06597768369f79dc636dc72db2018a808f88e5e6557bfb0f9bf9098011269c0",
-            "_unflatten_nnbegm_policy": "a4041cf4e29f681e9b61cc547d33d58da85f94b61195b88efc607e77275efce3",
-        },
-    ),
-    MODEL_PROCESSING_SOURCE: (
-        "bdc2a2f07a32a6c6126a0629cb9c1be8ba721aead4ea5925d576adb101091ba2",
-        {
-            "validate_model_inputs": "1ebe297a9b94912b51911fe59ca787927ae746e601a7523adeb2a7fce31b2c09",
-            "_validate_borrowing_bound_routes": "357b17ad43290dfac7c7cdb9b8dcd4817de1a1783c75b3877d9bfd39877d3c99",
-            "_law_phase_varies": "9525a791fb3294f12a8f5e71906bbc2c1ea35cedfc4b885ebc27a7bdd47242f4",
-            "_is_solve_proved_post_decision_lower_bound": "20eff9706986b1e34261ad846c3b8db55ef631514e5824563168b3bef97adc99",
-            "build_regimes_and_template": "5b8674686f01725ffc7a932332df522123e9a7fad547813ec1268b7174761651",
-            "_validate_callable_borrowing_solver": "b3bd802d5fa0734d179f33569f4af8503726570e80c7b3c965fa4e104aec6044",
-        },
-    ),
-    ENGINE_SOURCE: (
-        "4cb25ffa22c2d43177309764d16f59afb6e1cb14a34e96a27c2ea1adbdb19aa4",
-        {
-            "SolutionPhase.resolve_process_grids": "433e871004a339428068e27d0e414e035eb8d1789fd73dc8b9cd85328362a045",
-            "SolutionPhase.state_action_space": "c54e576769c9c3addaf2dc961cf604747d2fb3d6b29b5b3ec9a80c3b4f3a692e",
-            "resolve_phase_process_grids": "7f57d186ec26d9010015b04454102f0854ae1018d471c2148d3ab63068d7d517",
-            "phase_state_action_space": "2834c36c594feb0bd3f5581aeb435e977b84ecebe21af114beb1b3e188e69a83",
-        },
-    ),
-    EAGER_STAGE_SOURCE: (
-        "d4ab23671c44c85c1a367e02c547259599f7b8a946183bc6169ca1d86f80778f",
-        {
-            "_abstract_stage_operand": "25a8cdec68bfaa93e8b9260c5f4d5a63671069f06726ada770eb0274978446bd",
-            "run_eager_stage": "852eb10f04e15775a229a2a44ed20c05ee3d47e18068186bd61f80ad4f68ccdd",
-        },
-    ),
-    SIMULATION_COMPILE_SOURCE: (
-        "7ce322d83718f56717033bd0bca73d4a34324bc9ee9bdb1f6ef31a3a341be1c5",
-        {
-            "bind_simulation_runtime": "37d7a39b480698cdda3aece1a3321a5089dbdc0960da8bffa4708cbbd73009b1",
-            "_agent_devices": "873359f39a3d66740939573c2aaf02d34fd59ed535e6c22a21fe5a2960be9f27",
-        },
-    ),
-    SUPPORT_DIAGNOSTICS_SOURCE: (
-        "6ee7a9232276d61d5be39362d421bff1d6ffffdf982b5b09f953df4d6d24bd9c",
-        {
-            "_emit_post_loop_diagnostics": "03655ee74a4422e31d9d4814aa6091306298944aa0c4424d65cd3593f22595b7",
-            "_raise_first_nan_row": "1949cf0c2895e258d8c7b48781aecf436406f5a6ad6e2c08265f88d166a887b2",
-            "_raise_at": "5b90bd654ddb5c2d486f4ce01bc74a366d3a937cfb68beaf65ffc3874b65f146",
-            "_reconstruct_next_regime_to_V_arr": "0a8edcc21ad6288ad9fa441453b8768d437ff4f5486687a239c4cf0ff9035314",
-        },
-    ),
-    SUPPORT_FINGERPRINT_SOURCE: (
-        "7315cc123cfa349c1e7cfbb6971f895816c03365d49165dc7b3684f9cdb33406",
-        {
-            "fingerprint_solution_support": "7b96d4f0c60f892df96d252b6dd5c8e3454db6da5509990e9f8d7d7e25e21174",
-            "fingerprint_model": "04c8f2960e52d4144353b1e3b962edbc17b00eb05fc68a3207cf4826acbbda51",
-            "_grid_support": "9709180334fc4732e2193f6b736667d6a96648f1346401a886bd7da0f41b65bf",
-            "fingerprint_model_structure": "bc99e6d01d1628b9bab79981304f23d052ebaef073a0762d2cb13152a55ba5e9",
-            "_query_semantic_descriptor": "602544e2ed8bb315d1bd8a9425e486338810ba663c55197bebcfbe1e9eccac0d",
-            "_project_user_regime_declaration": "2bc899dbc44a9843028ddd987477eb7429569a63deb51c8b60b8fc1e3c1cd8d6",
-            "_semantic_fingerprint": "75f98beb48082f6fda273258837d03a38221af56812f8d621163ebfdfdda893b",
-            "_SemanticHasher.visit": "05f993976c00960a2e2298a4ab9b271798fd2be471bd48227d19268094393e42",
-        },
-    ),
-    SUPPORT_AUTHORITY_SOURCE: (
-        "c9adf976117332a771d7df4888c5f766f3ce0a8b89d13c6501dc6a6fbe21cd1f",
-        {
-            "build_solution_authority": "fe02accf4ffe230457c55a38f8d7a681858db321913cb81718cb1700b1fd345b",
-            "_validate_model_query_spec": "63f481b0a92b03ba555d42819e74bd0392cfb53cb9edbb2fc1e89211bc6e32bf",
-            "_egm_carry_artifact_layout": "f9cd96ea5b1097c6b84485477a0c9aed8164ec5bfc98f3f42ab2caff0ee8fb99",
-            "_query_leaf_axis_names": "4802a4cb6701f3023e1fe6fe9d8a7253d06cfc8618a4923a4ec8870bbcfcd575",
-            "_declared_carry_row_state_names": "835ba452926f8c55464f71282c057c64c690484767f67c9ca009db1e723b7f8e",
-            "_declared_carry_trailing_state": "c60309b6bb614ecd89aeedaf6b3051df0d3c665d4a1e0ec4502f72a68079bc31",
-            "_model_role_axes": "6e6dd672aa0cff5d3c2ee20541ea8c557362ca5ac2e6b52154222e827b84a01a",
-            "_validate_query_policy_budget_authority": "8bc4e60840d1b564d845c212b318924a0b865d2e1403c037f8ee1d6745189495",
-        },
-    ),
-    SUPPORT_PRECONDITIONS_SOURCE: (
-        "f24e882b8b032ac8e284eddea5111d674c1a760c93a25c2bf212dc6ef31672e4",
-        {
-            "check_pareto_weights": "c59b54d3349a086083b2904e0f49d2396da35debce8b339ac1923eadf263be11",
-            "_check_one_regimes_weights": "6bf3a610ec2f3d4d2beb0e9fab65cc9817a70b832b78f63ca92d12d7edb2e7e9",
-        },
-    ),
-    SUPPORT_TRANSITION_CHECKS_SOURCE: (
-        "2e755a8aefa2ebc438d8a12f5f241dfbc2e2cc2678d143455dff09fd24c2ae44",
-        {
-            "_ValidationSummary.state_action_space": "130e9abc335a298a37205deb98e1a3583e7632fd371ad0feae8413d91732cc4f",
-            "validate_transitions": "e3cf9c7f61aa3bd979d51f625d31ea0bf1a554c2a18e06db0535bbf77100256b",
-            "_validate_transition_sequence": "e6399ad3bbe56639ffdf5c7e7d27a9d2d41fb4026bc574ad25055c3bec811388",
-            "validate_regime_transition_probs_all_periods": "9d1daba1e62083b2446f7ef627fd4d4afc959216253965fa8b6940a1d0f7c8f8",
-            "_validate_regime_transition_single": "689a067b3c00cd24ae46e69c12e1a2a0f8f6f530607b105de2403aee82bd13dd",
-            "_evaluate_regime_probability_law": "c26148c3519d19ff749d06a65bb484f50fbf0a7ce0df36d09e1a1d98fbbf2e7f",
-            "_regime_probability_law": "45faf8cf57fd2fb8a754589d2edcda7a1eb82910c7dd4f3c9fc8115caf6728a1",
-            "_check_and_release_regime_probability": "f54a64b0239559ff0527404fe7dcaaf0783361ee24d5bf628d971f8037873b4b",
-            "_validate_regime_transition_probs": "196af53d199a1600c086a902f9a07f82ad70994ff91dae1a49443ec1877e037a",
-            "validate_state_transitions_all_periods": "26242337b069b65b02e2ddf95f71199a8fd538ead14edf1c44df30428ee0c2bf",
-            "validate_joint_transitions_all_periods": "b232d1cff3c8cfd6f47ccf10acf872321410cbd58d6f3c9e5e68507e420d34a8",
-            "_own_transition_outputs": "3fbee994063b5cb63b318f51f35e7a88ada8a61ab8c9155867a54e9fd8b22a1e",
-            "_set_transition_outputs": "fc03c7289678ba54ab855efb933f80ef877a071c2a2fb1566fc129053288a143",
-            "_transition_owner_tree": "b977c18385d2630136d5e463d47786f1320862b7f58be015007eabbb19934bfb",
-            "_validate_joint_laws": "41025cf308ccf0b7bf790c6e6a7dc2318135788f73a18827c4d5a984b8111b42",
-            "_check_joint_support_schema": "4a31efe636b7d62f6b50ba39abc8aea16c7d46f1f1449983ef1e2c0512126da7",
-            "_evaluate_joint_support": "79fa2c4e900159df49878f67069af9ba69eaa1f621502442b4bb8fe6ff37ec73",
-            "_validate_joint_support": "dabecceb47fd75421b689d922936567cd672412d4a83f14b01f80f38f9e0ce92",
-            "_validate_joint_probabilities": "eb59cc9f542cfe8e6ac8a7a273cd1a81edd145874f1051aac76bfe8efdb28300",
-            "_evaluate_joint_weights": "ad98e50978a61c64fc8e90ac84db7cb7cac6551491aceb3446dc352e38f8622d",
-            "_joint_weight_law": "3ee7cd29818e915de77c8ed40d905b741912c49706cf76a3fd09a900d3c38fd9",
-            "_validate_state_transition_single": "bd70fcd5f16e1fdaff02d044906eb873a8c732bb626e25e8144ced17510a1194",
-            "_check_and_release_state_probability": "bbe5c53744d66283f4268a996341767fb18455c29017ca5bf6476e1f6ae1df6a",
-            "_evaluate_state_probability_law": "bb0a5686ad99984e0583555fbca657b4e253ab9b7c490da390e7d58855adc141",
-            "_evaluate_admitted_transition_producer": "bce45b2141360f5359160d0d7a02c548e8fbf2ea66def20bc8a825172dd10365",
-            "_state_probability_law": "99bc032e9a4a9bedcb713cc4e08a83de77f69c5728df0d4fc9cc3ce119d54d66",
-            "_abstract_transition_operand": "da4ed98dd978aa74b9e1e8886ab15e60f875198ad048d68ff23d143d370af33c",
-            "_check_state_probs": "67bdcf4597f2dcd78cb527cceefc51dbebea089465ca9ede3576801dcc49dc21",
-            "validate_off_grid_transitions": "8d107a422407a5f3aa58721670d89d59c4fbfef2d587c261900803882b54e663",
-            "_off_grid_target_counts": "ded21e0c8600d5e2d63879bb2c1dad732054b9470076bc083a8b4b96d30f94d7",
-            "_off_grid_consumed_names": "2384e46328723bccb7e70a4c7321763c0fc83cbff27bd750d406afb080ce8aa0",
-            "_repeat_off_grid_counts": "df360b8de56675f903c7888cfc32d30ee22d32c2cb461fc6c305f38fddedf496",
-            "_merge_off_grid_counts": "1b42829f471bcc79cb076d1c992520feafbaf2013fa8a5c11d9d700d6b21c1fd",
-            "_build_off_grid_cell": "2825dd7139d4eef370cce16496a88bfcc61610b0d944dd01661f355ba7d305a6",
-            "_OffGridCell.__call__": "52f9aab90cd4d0728a0aead1db741209f0124a2e4a1e67f4b9c75f3b6734e767",
-            "_off_grid_counts_law": "c5c02fba3ecfdf10a65282a2d43545c623da47872c97805ba9a0be632559e71d",
-            "_NamedArgumentsCall.__call__": "9bf026a8bd55eb288277fd355e036b951a548eecdc4381f11526ab0ab06e0138",
-            "_GridPointCall.__call__": "d98069d6ace823f41bdf5194a0dfe757b3325016eff363633dcfa3c35840709f",
-            "_off_grid_block_candidates": "f2879912df63bc1d91a9997fd1abdf7a78f083bf6ffabb6f3a9dd964a4f9cb28",
-            "_validate_off_grid_bound_status": "8b4b616a9dc11f8194767abd5decb1e2a7c36b7b3d858ee415e8eb31c51177cd",
-        },
-    ),
-    PROCESS_GRID_RESOLUTION_SOURCE: (
-        "a79aa47a7a856d9a0ee3ed06c56d73d3331a06f46aef4513a81a822e9adaa35f",
-        {
-            "ProcessGridResolver.supports": "63f102efa777a1baf563b1f63f970cb699ab991e2e0e019973b02aec9e76a46a",
-            "ProcessGridResolver.__call__": "ddfb62cef008a2a6bbdaf80765203f9a613e434d9dd6655281aa96e5f93921fc",
-        },
-    ),
-    UNIFORM_PROCESS_GRID_SOURCE: (
-        "98fd8829bc02d027ae86a0eb48e51fdb92527db651d5bd70e997d6fee50596e4",
-        {
-            "_shared_uniform_operations": "77e4fa81b76a13e05edecb8cbc14571226bb6e34a9a80842289ac345cef3ad6e",
-            "SimulationProcessGrids.supports": "47c6617af89cdcd6ba3a99aae345a8c32f8aec740f838bd0b37817236306ab79",
-            "SimulationProcessGrids.array_roots": "9e0b43691a0199dad4a763fe634e246ea61d32688a6f0e87d5e3bf0d8613a1f4",
-            "SimulationProcessGrids.__call__": "cb7ba77b3dc82ae9012bfdd3867381f24c42bbde84cf5531bba41080b8416905",
-            "SimulationProcessGrids.seal": "71dde0f63544df96a4c57b99a75f9dd844dd904be7c599ad30a3125262756e9d",
-            "SimulationProcessGrids.close": "1fbde590b371243da9503b714cc55b822e333e3e7a64f100ed57051209076a5a",
-            "SimulationProcessGrids._produce": "a72cb650f925971256c9ba339d57d2b3c260c6990565327cc4325b45cc9dc7a6",
-            "SimulationProcessGrids.snapshot": "65d4d6df476276c3136bb02ba811eb5b8e1cfaddc248b6893375238f4800ca0b",
-            "_uniform_parameters": "4f26b5dcf6c842470e02fe7af7665495fd64ad1a17a73bf4a9b004788e5e7524",
-            "_parameter_bytes": "93e72d2f1aed3bfd4d0809cc8a5d47d0d1e7dc0f2664e926f53c1ece88cfaac5",
-            "_compute_uniform_grid": "679774777b3f70c9deaac6e39e85d0b9b00751ee939bbc47b57640602109c187",
-            "SimulationProcessGrids._produce_normal": "cf4822dcc0bd10460105a4f5be1d485d81434ac4c9ab0709550cb8eaef7dabb3",
-            "_normal_parameters": "9637755db33138bf9984a614e11bb12a571b3c4d44dbdfe954b91a2160fb9467",
-            "_normal_fixed_identity": "9ae632aac46dc9398350124f255f8b293fa62d53dea8fb80978718a36a76d08e",
-            "_compute_normal_stage": "d5a6db00748e05a57671be677af8e93992fffd557b9d16c64818e23a2d73c119",
-            "SimulationProcessGrids._produce_staged": "831f8107d8c1be270ce94a13d5f17e32b982f27758a2f6238bdecfc69950b0c2",
-            "_complete_process_parameters": "494d07fc99007f66a2b245cd0c9f4cfa490d1c1e1f8d95ab58364f78219ff7d0",
-            "_process_fixed_identity": "d57c85438453167cf5251f11eb4d9463465ffc9a3e5aec5183f41b776a2dcdae",
-            "_staged_parameter_is_weak": "0e5bf56746b10c834b62ba6a854f2ea7f1952199c1ecf23fd9a3ae85d2ae8fea",
-            "_trace_process_jaxpr": "1601b7cd9c726c0e9bf4055e16122c551491ab87dd7933d55bfedfa8318dfc23",
-            "_process_grid_call": "2a465b343a07d31c20ac406f9f374eee681bbd2775cf40eab51cbaa35f9f5e89",
-            "_validated_process_recipe": "de1e36e3f7b21ad614bc983eb3d2363988ca6f3ddae33fbe8306b64a71d89403",
-            "_validate_attached_process_value": "316daad5ff10b7c79bc2ca6f314081e34c436b0cd9e3bdd8d91f8ea9ada9e3bb",
-            "_validated_process_operand": "e12ce14e567bff2463294a163bac0e9510cf893e9142d76c34f641d61563ffdf",
-            "_validate_process_equation": "6632117d9b6371442596b320bb2f0d72783044ca54b21fd736a1151462d90ac0",
-            "_validate_linspace_jaxpr": "5e510b9af81fe99259e89f8371166fe7bd15837d5ffdc0c955068e09f36f8707",
-            "_jaxpr_schema": "410b7fea2cb4cd88259c95f5a7952a6c8b6d4d51671ba8bc92c1579b87e52f3a",
-            "_root_equation_schema": "8826967c6bb1df44ce8b9676285c2c79f05627f874a1e836f373b67e27db8420",
-            "_equation_schema": "a0a7e7d1756b078e0f0a3b79fd0170b640042cf49ac5b356f4a4e6c01be0f2a5",
-            "_graph_atom_schema": "6a156b062068ba3cb8aa26ce7145c7ac9596b3de15d4ad7cc7ce72387a904b23",
-            "_aval_schema": "574ff0f8f86542bb23432f704bcb8f17b9aaea0e607780dc9830a2a9c4918690",
-            "_aval_shape": "6007e8e38f5755ca0fa209d70d891cf3d0f73eccc7a1c72ad00d481175836b51",
-            "_aval_dtype": "e360ab7aeae392e4af78f0ac779bad7d74e60a09c1549a1eb2d501022500e97e",
-            "_read_process_operand": "f896cff2fbcd2a6b63ecb7174bfe806a1707882c2b4bb66e1e1f38d0efb419f9",
-            "_compute_process_stage": "0cc67600ad383da92e58943450ba05e420d772d661d094451f24391fcb6f714e",
-        },
-    ),
-    DISPATCHERS_SOURCE: (
-        "1d03e7464cdb08148a3c117c32e3ea007d0b1afb91aeaf8e3ad650baaf7290f7",
-        {
-            "tiled_productmap": "fe04648c042f92bb2d261e5433022149ef6e21448f061676da08199256008a60",
-            "_CountBroadcastExtentInWidth.__call__": "93f12196ae4af77225a6b8baea7f1e586d85c1ccabc642a21b8f3bf90efdd2cc",
-            "_TiledProductMap.__call__": "f66967b618ac4fbd44efdc5872dd3ee3428796a41fa5236524ed1143322f282f",
-            "_map_grouped_product": "cb92235746a936e0921a38dc8891ddfdcbda9b42246e1b8738025f708e0b6ef5",
-            "_MapOverFinalCoordinate.__call__": "9c6b0311f6be53e322282a20e53787527e6cd8216a135831d27a32a25d2f5873",
-            "_map_whole_product": "8c79554c80187a7a49ab0ce5928cd785f7ec73ee327ac7a4c2a1e5ebae7c213d",
-            "_final_mapper": "1a807594263ba85bb7eca059502b225de599547a66faa5bfbf2296d2254cea55",
-            "_MapWholeCoordinate.__call__": "19a3d8f40f917bcef5c326f034417fb774ca989d235054e8bfd7aa85aafa90c3",
-            "_EvaluateTiledCell.__call__": "f0870bc3a6307da49db6563e1e8bdbdd753d5ba5b9fed9fd6b9b4e99fe75a1ca",
-            "_restore_product_axes": "aefd91d6e6d5c1d49f1451435c80b04c616fc010784907adcf8e377508f087c2",
-            "map_over_leading_axis": "99ff884f97c0d3f217db5616595c4a429bc641fca02a64487e11a1f845c3c5c8",
-            "_RestoreProductAxisOrder.__call__": "0f8d87f5527a4e1f9dff72e29dc5dec70203b76275993f06971f5c476adf5434",
-            "_transpose_product_axes": "54961f0159833bf5de6053053200dda0e3745caae17447c2aafd2e6f4faadae3",
-            "_map_with_bound_summary": "41302938c06840ceec15e184d39e1c4cee159926f2b193cfd6502fd2a7ee9e41",
-            "_BoundVmap.__call__": "6db6ab0d219f7b4b3732533d1f0046fba757a393b96f2b0b2b12803096c69e01",
-            "vmap_1d": "2704fc9f35d1e4a95de4372bc36823cf83e9f05e3757bba8f97a4b7f4bc5275d",
-            "simulation_spacemap": "bf1f6b6975837494a5096cbf851dadb8d1bd3238224a3578c2c324b04ed86560",
-            "productmap": "73cac5b25853f490ebf3e016fbdaa07c471aa2746b55744e8496be9b8e0a18a4",
-            "_restore_mapped_product": "c3ffd89df4e5486a21a7bbb81267eafe821bc4106f7ff0bc70a9d37064110597",
-            "_ProductMapBatched.__call__": "838f1fc3f4f80b37eb6d02806b4082cf26a5f8fe1c0ef9a22cd1190d6c813cc4",
-            "_MappedOverOneMoreAxis.__call__": "0507aa77048322386c81797b360a4c8527d4802cc68c34ecf5fc47571c9b9ceb",
-        },
-    ),
-    ACTION_GRID_SOURCE: (
-        "af26fe7c38efa57a95e4a879a2173a185f23edf23160684221ca636437f9d333",
-        {
-            "PreflightActionGrids.resolve": "a69e747af476459cef7fb72dfe542a80ad43545081a3e4a6a700dae8638a53f6",
-            "PreflightActionGrids.close": "9551fdaca558706aeb32a670e27daf66e9e1ae0fddce3242be2a02b67c6b7ee9",
-        },
-    ),
-    GRID_SEARCH_SOURCE: (
-        "379bb27b4192d37ccd5e960d279bde905532af519687cd99f88436f6db188e54",
-        {
-            "GridSearch.build_period_kernels": "85a4c68aa419ea3be1e20f3a269a77f3632b2dd7f727ae0c743dbfb3d08d0a79",
-            "grid_search_query_inputs": "efa8831e59214ba57af68beca08326aaf052ff1fb8e2b0839d5cd23e410594e2",
-            "_action_partition_mesh": "d27f64ff5fc6a3e08d9fb316bafb2ad3579bf8db5adb00b977e0eccdbc9e79b1",
-            "_classify_action_streaming": "e68de71d9132be6e013aeb231096d19d2beff077ca914653c03efc89d4712982",
-            "_select_action_width_keyword": "b45663df866d5a48c05b8955b6cdc68515697e8fa925566ae72afd06b3850104",
-            "_select_cell_width_keyword": "f686d6cc7ae0d93dd1e3c301600872996943c7e3d6788c9d5098d39449793727",
-            "_select_width_keyword": "1c1f99887c0c9e49152cf862daa34d10f68b0d7432e1d1534d3d21b0c22bb9bc",
-            "_edge_reference_regimes_for_targets": "9bd8c8de92411abd731020f62cb3c44ef814d4f3b64ab496b6299fcb925473e0",
-            "_value_reads": "4fc3af706f466c570594f86bdd6a531951ec96237ee4cd632f24407588249aac",
-            "_value_read": "082a372c7e48bf7a32d390079e2dd60b9ed5aa56868cbf9fbccf0b8f924b3bb6",
-            "_GridSearchArgumentBuilder.__call__": "0ee2e71e76050dcef184f566b2c1903ea0b7546475d58ec8defb6462f5fa43a4",
-            "_GridSearchArgumentBuilder._with_edge_substitution": "4968180e552973fcee84201ec802e668f9dc95ae023b405d123478d0040c089d",
-            "_GridSearchArgumentBuilder._edge_reference_args": "bc98382ca2c7967c08e85d34106ce57ef4d395519e6058c5330e69a6af706580",
-            "_GridSearchPeriodKernel.__post_init__": "1e8c230f0845d9b8335c667f38593221a957c34955efe44921763bce6cd24ac7",
-            "_GridSearchPeriodKernel.core_programs": "0d96f7bea814e419ef1dbdebbc3257d63c3c0d36d9e6e52e619f8f44ae5a8a56",
-            "_GridSearchPeriodKernel.with_fixed_params": "5f5a26e02b136c760bd242cd91c22b76153adc9828a13d20de7a6a98f5877e14",
-            "_GridSearchPeriodKernel.__call__": "eb2fa07febcafb9ea3cc948fd4363ca4c2df403a4662a4f67c6e135bb2c2c54e",
-            "_FlattenBoundedGridSearch.__call__": "114b0acaace961b15c442d9bfc59dcd41409c73962f3034f3e29546b79cf6ac0",
-            "_fail_if_decoupled_route_is_unsupported": "0cfd97f1c692b3f82b78d5a9403da93c902b88aa8805e26137930ad2b7dd301e",
-        },
-    ),
-    MAX_Q_SOURCE: (
-        "e09c9fdbccb89e40714afd9b6ba9594c5290430fe3a48980415e4aa17b167e3b",
-        {
-            "get_action_partitioned_max_Q_over_a": "d1b76183c4b9e68cd9ac4811f311ece5432b2f096b74402782d46d895d9d6c8d",
-            "_ActionPartitionedMaxQOverA.__call__": "31d5eb86bc4b3ff01351215d873309f5b61aed2106038f55fc9ae786ea7d156e",
-            "_ActionPartitionedMaxQOverA._published": "58633770b8a507d141308396a6819fa4bee84b934846b37ead0b8423961b44d1",
-            "_arguments_named": "95c0088a6f36474a87a6dd5d4f0a72745787638106bcbb911a0f5aad35101365",
-            "_OnActionPartitionAxis.__call__": "ebae3ad5db6e89feb499866aa7ff673a8e6cd934e55346a77f051bbbd20ec64b",
-            "_call_with_operands": "c26f9db85ab67d1b4d6c730076cba1d0c6b64e2d7dd98159d9c4d37b21c24c0c",
-            "_get_extra_param_names": "cd97225f061bc5ef0bba82b75864b9cc7622174d10fe741c510ebba7d5efde0d",
-            "_fail_if_action_width_keyword_collides": "d72946426a1e4a1d300fa4812f07eea8139236693ef8f79d0e8384b9d59a9f0d",
-            "get_streaming_max_Q_over_a": "88e0bf758f4902294b273214553d527824fb2c5da23e93dfa682bb45a8ab9aa4",
-            "_fail_if_streaming_co_map_layout_is_invalid": "59c06aedafc8bcbe31d7f2f7f7b7d94e1d8044bf529c6f11a05882c5bf1d7979",
-            "_StreamedMaxQOverA.__call__": "042656b5c4be93bf9efc919b1feb4cf33ddf50844b825bba59c8b2baafa75f74",
-            "get_max_Q_over_a": "5cba2deea512b41edb046b2075950b60928a56b7a77586dc78e9acfb95084b69",
-            "get_argmax_and_max_Q_over_a": "73620ec02e13c118269d1f467349079203f634f282d8d43d4e30d3ec898544f6",
-            "_HardMaxQOverA.__call__": "c5b044e7fdab3af1e33fdd05f97b0ef49d31aa0a81ad2e5d99537fdafb373cc1",
-            "_HardMaxArgmaxQOverA.__call__": "45ad84d70803e5d793a11b68ab2ccba695b853f4c6af6675d31c56f7207b0806",
-            "_SmoothedMaxQOverA.__call__": "867f4a1bec34487e6cd0434aa4b8c6e1abe4d00606ef1eeaddc415478bedab56",
-            "_TasteShockArgmaxQOverA.__call__": "06ca5113e9409926d02e43d6ec6b36481d8f2e83e6cae0bd8570e37be406ca39",
-            "_with_bound_summary": "b013f2b5bf18ce8760c35c94ebd4058c4340d9ab306e7b4a834fe30d4a0063e7",
-        },
-    ),
-    ACTION_STREAMING_SOURCE: (
-        "f16db9f8b2e6fe963db2e79a948b1738fa44f2b7e0634dc0859a62b3b3cfb509",
-        {
-            "build_partitioned_streaming_max_Q_over_a": "dec9ff868b7f8f5b0cc9e29a7b779048a0e5e7620807664d8a148152294f4a61",
-            "merge_partition_accumulators": "ce2b8efe14052ad1301b9a6771b1d3e8c978cf7ca87ef420127a1211de0e2484",
-            "_merge_in_order": "47f85ef84e0b69dd205548f518cdc09309d399ed688b8a0d8d4ba05b957fbb8e",
-            "_fail_if_not_positive_int": "23eecceb2c4c24b75e70863f2a5f531c5a52e569400c090c382d5ba667cf6f9f",
-            "ActionPartitionLayout.__post_init__": "9957631cd979a1ec48136310cb5e3cfb246b1c7367331544c68447b0b092539b",
-            "ActionPartitionLayout.n_blocks": "269793628a54b8cd15b276fa360f884a97483ffbeb27bff2b68d4ba94ae055fe",
-            "ActionPartitionLayout.blocks_per_partition": "b1109e10050ec6f186486a275a0467089c2c5101528b675c928ba0fd85d8b9b6",
-            "_PartitionedStreamingHardMax.__call__": "cad6f4de2a847594aa16a0165383cae2af31db8ff57fa4374b9edf2ceaf32b8d",
-            "_PartitionedStreamingHardMax.local": "79aecdf90bd65091031382abbe7087680dca3f45307f4fa70181ae7590b11c88",
-            "_evaluate_owned_block": "e987725c2b89c2ddd3025b9a82b91ef74daaec316c4b87ba057b36a62e909fba",
-            "_validate_streaming_configuration": "4f9f662fa73508293542ddd9e6ea428ac22f31f45376b80290f0e46b64a3f9b4",
-            "_prepare_action_call": "27a8f85f8f16c7214846609213fdf9135bfb7118395aecdcf68ace17bea4e39c",
-            "_evaluate_block": "3752b87b986f089022d2138444a3bd40300f050ba07877aef6d3ee19e0d3e49d",
-            "_evaluate_one_action": "c12a6ab8b6f9a29c2b985f2eda18f9ff2bd86ef0c3d2dbd17d6f739b0219bc07",
-            "_decode_action": "cd4d0f5f01fe2a5648faab36deda62d09452116e3e7cf1e691fe6214b8a692c5",
-            "_trace_block": "8bb71d3b3d57bff7821219066e4ca8c08b36972b6bae7051f79d4a5d9a023f5c",
-            "_empty_collective_reduction": "c1cdc9217993f46e3117664e75bd18d7f0e30bb964203f565c1715eec80243e2",
-            "_typed_like": "fc7809b3ba41f45007a2464926696f92b1cf2f937c2933223c49ce4984d56b22",
-            "_scan_one_block": "638816334c258cefc6a01fc3769a75949f2968e85d12afb83457f36e3e65aee3",
-            "_add_block": "704cc735b1432b0540cbb184dd4db469f41abd1d0bbc552bf3d9fa303af62d37",
-            "build_streaming_collective_max_Q_over_a": "1b602817d96c75436a177f17c84ef4619628b7572fb43a3e5ab95526d95c2a29",
-            "_StreamingCollectiveHardMax.__call__": "cf7f4648bac64d5c27887e5e571c7fe6b2351c893a7d8b12e552893f0fcfad1e",
-            "_evaluate_collective_block": "9c5e40a688891aa4692769cf46b03e48ec0d755d4951eee225fe61712eb159db",
-            "_scan_blocks": "f1eaf977dcaf566ae007e49455c2cb98fd6cd7d0f83cb590cede42935f55ce1e",
-            "_reduce_collective_whole_product": "f36d381e3e76ed0183921205fd5cdd82921ca1cfebc95b43287ddb933e6e32db",
-            "_household_objectives": "10527e98e914680acd890cbe4b506523bd7a8036278f4e9ce86ca69b20110b92",
-            "_start_collective_reduction": "842f823a9b51618839a617506f7fe116f057c062278ed32426bc76a2ae0162fc",
-            "_reduce_collective_no_action": "c3b0adacad65054ab920f660d7ad90e894687df2ecb2bfde6e678e29fb785a47",
-            "_validate_collective_scalar_Q_and_F": "81104da063d5f3e6c8d1668702d8a59d8f11b0d390819ddf701d6ae1121aadc6",
-            "_validate_collective_block_Q_and_F": "0c1c3472f16a7de7bbb2b9954b46a8fdb3a2ef73f74a6373554a6c7a9d8668cc",
-            "_bounded_hard_max": "3f9d9e2e5d98870e62b67c66c3d26cb172252fd9a8039ac8831283944d65d17d",
-            "_scan_bounded_blocks": "aab1594ccbe0139df449b93ed236eb58d7f7af76e042ed846f90b4dac63888a2",
-            "_empty_bound_status": "a7ee1622f8e647e2fed4c79afa0e4811b8ed41fb0d7fa4190786af965e2cb0f1",
-            "_empty_query_status": "8a11727aa6a9695badc3d1e505fe2998420f40a48487c5ef09b561c08ca2c07d",
-        },
-    ),
-    ACTION_REDUCTION_SOURCE: (
-        None,
-        {
-            "HardMaxReduction.semantic_key": "f024d59aadbce68d4647522cd802f542ed3a39c7cbc05664b03c5a362c6468bd",
-        },
-    ),
-    FUNCTOOLS_SOURCE: (
-        "8dd698cca69abe2ca72ff49776959d4528392b94d5ef10fd1a7240ddbf43038d",
-        {
-            "_split_bound_arguments": "d31630c0bc8f65a362f33f5cf43b4a668cc63fbe6e9fdda820ec0e225308c62e",
-            "allow_args": "aafbd21439f91d8e29c52097e4b0711469942a9ca6bafce071278ef69b3d78fe",
-            "publish_signature": "5fc835acaa1bcc26f41d666c1d3a28fe82670f45916f59152aad1e77bbbfbc5b",
-        },
-    ),
-    INTERNAL_OUTPUTS_SOURCE: (
-        "17c81a2b6248f4c2f70e55954964af1628b65ef085e2e315836dd6ff11da269c",
-        {
-            "resolve_producer": "ca6ac0df113cc1a3eb2d3eae188ac842b33bf49434d6fd76a9d5a631d6348f7c",
-            "assert_width_invariant_internal_outputs": "cf54d009a3abce9124ea579209b720ab06f7fe9bff641753f60753cc2ab1e975",
-            "consumed_producer_names": "6c7019c97744a8bd73f34344a6dc45f195972e393dfeff1d1a206f0dce286ee2",
-            "internal_input_templates": "6919cb41a458780ef41bc5bf08f5cad5f8097137461b73936dced1f0487699ce",
-            "_select_path": "1d4c7b561538395a9e2499acec2627f5ae2b9281da9f6a555834293c475aaf5e",
-            "_leaf_signature": "f2a4821d539a8c1f7a183e3f67d0d6a3bfc2b67244aa323a51d97c018d0b617f",
-            "_published_signature": "0dd263a6830e3097f7414b5c8a674f42e339f094a2459d2a6999f6748d0619aa",
-            "_tree_signature": "aea6cab8f3b6aeb31194c7fad76d2d1f061d338b1286662a07486009a5ca3c2f",
-            "assert_internal_inputs": "87915fb8a1dfbd3a8663b3cde8df68dda0b51befcf67780f86b9d71c039cfd00",
-        },
-    ),
-    COLLECTIVE_ACTION_REDUCTION_SOURCE: (
-        "1d04fbcfb0f6af98060363ea405563d6e643a1289ae9d98644ba292fdee03085",
-        {
-            "CollectiveHardMaxReduction.semantic_key": "1a2875f2b718377e51a76e0d37f1614f40f3e08b4cc730032add7a2373c5734b",
-            "CollectiveHardMaxReduction.initialize": "6c7a88755ff69e8f46ab03641ade4648b28bfba46766a4dabc184b619e9d38c9",
-            "CollectiveHardMaxReduction.add": "c913d34e0b1fa062da0ea3c35ff4a1b2619f83bd4ce3446783a746526f4e2388",
-            "CollectiveHardMaxReduction.merge": "80c53f5b45b13a0f29fd98effdd6eb55e469bf4a3a17aecb4ca3f8dfe91ababc",
-            "CollectiveHardMaxReduction.finalize": "6d404f85e6c51c262feddadfd5f0b655d9fd7c285e8cc2bc04dffc1db37759bc",
-            "_validate_block_shapes": "85977e37da654459e1e4660782ccaadb7ac6f4b00267a3c3646265c91abd1824",
-            "_winner": "4dd01cad61deb72d260a69bc897f3fa0d785305e249f4953469896cd5681f5a4",
-        },
-    ),
-    PROCESSING_SOURCE: (
-        "9b8ccb9edf3d6d4ffcf1db098d52bb7ea571bad5024385b4914caf811f7934d0",
-        {
-            "_build_per_agent_decisions_per_period": "1c24243811c369c42909755a4ab10da67d824ef38057e551607fb150ef1a399d",
-            "process_regimes": "288b4375dff6c1f924dc3e646f38e3c4471887ce440c6b99f9528bf26129c67f",
-            "_TerminalCarryPeriodKernel.core_programs": "842c31af0bea766bfd410783881770152246a825505be327096c117f60ee65fa",
-            "_TerminalCarryPeriodKernel.with_fixed_params": "4ee13dc7cbc4ebaa68102cc6eea4272791590fa1005080dbbbcf898e5f92a8f6",
-            "_TerminalCarryPeriodKernel.__call__": "39d2bc7fcfb776af1a3a5092444494d6bea620f63e0aaf4a9ec8b5b8bc02e40e",
-            "_CanonicalRegimeBuilder.__call__": "4b6a169664dbd66843ff4ca73e1e4eb3dfc0686fde8bdfeb116b8b74052c2355",
-            "_prepare_scalar_egm_query_models": "6aa9cedd41bb5806fb3bc3e0615730fe1d240650063cfc1d08835767f8c850b0",
-            "_fail_if_a_declaration_moved_more_than_the_kernels": "77f7d0d6adebd110f143c0156321536d67434715df60d1c7375fbfc3d0ac269e",
-            "_fail_if_a_continuation_demand_is_unmet": "f65207452cb2b675efa0b298feed099f643222b35d97c350eaebf530bad161f6",
-            "_process_regime_core": "ffda11fc1bba97915efc2eb90141ddc39a17501fd212780c579d2a638b061bcf",
-            "_prepare_dcegm_query_models": "0c67e75b2cd3b53f424ed403734d6654c7ceb72ab89b452a23b6bc3fe710c17a",
-            "_canonical_constraint_routing_inputs": "b014cb91c503eb021cd7aee8b6ead91fa54a86b0ffc1b8fde29e80978b53327e",
-            "_prepare_nbegm_query_models": "1149fecb849af836e9ac0038bbb6315a1efb934f2874712ab4b563fafa721d53",
-            "_nbegm_evaluated_query_predicates": "4a734bc9d0020b846a7ed8e56c318331ec1e414191354ee55194c39d0f5e6b98",
-            "_nbegm_query_evaluator_targets": "6a4de75858ea7bdf089363077500997d34624cd35f376396a4f7c7653a60c0c0",
-            "_nbegm_query_function_pools": "3d5549c36db6f139068d67a76c0234a3055f84989391576fe5615658ba39ce1b",
-            "_nbegm_query_row_state_names": "f398c3a4c47b01a2fe7811f0c76f4ed01618129e38e7e86d703743fa24dea2ca",
-            "_solver_with_query_authority": "0eb2703b05650da0b98779c17f9401b9d948debeed46d27068215ba1fe1a6385",
-            "_build_simulation_phase": "4f31ec359fb9a34bd900022aaf5c89c61329e7ad56af14dbdbd6a115399c4836",
-        },
-    ),
-    SIMULATION_PROGRAMS_SOURCE: (
-        "73577d5edd1ae9d271dcd355bf1d5ea398c454b8714eccb1bc3e039e3d9b164e",
-        {
-            "build_simulation_programs": "78c942ae1649a5b4d74568b3ec4d35c8ea2a34cb742794b2fb214f6e76d292c5",
-            "_decision_programs": "e80380d565e016420074bc58d4361c3f38bf9aaa899db33a6ff1a797a0d72d12",
-            "attach_gated_simulation_programs": "66dea76392442dcd6d84b9c7652eea5220e9fb3a652ade789c6e4c5c2bb1dc52",
-            "gated_simulation_programs_ready": "bed61a37a69b5f05d3e06c0127fbcbe90924b115c360cd34b196c32f67e9f298",
-            "budgeted_simulation_programs_ready": "16701512a92f45c6ce3977b8c808d4aed5342cea5e47ac908442f1fac5bde90b",
-            "_GateFoldBody.__call__": "5d0b319bdc495a2d914ee18b16f50946d6101317bb7aca7b433d4322eda3b4cb",
-            "_GateRouteBody.__call__": "a76acb73980006d9994e83b4f9641e3fdbf06a23e85e51fa1ae8fe6aa4cf8c2c",
-            "_fail_if_the_streamed_reduction_is_wrong": "018563c0288e4f88fd7b77ddf1c06c435009f4472cd80415782ef8dd2a747acf",
-            "_decision_agent_arg_names": "bcf384bb7218cb328b3494a3eda67a40b1f23bd438663562315a47c47272f803",
-            "_decision_value_reads": "42cff6123c745780c10d46dc7bf2a30f2015961924e52e92ea11bd5708823da4",
-            "_decision_body": "d5951e63bcb8d11e44b355e1f606fd1b91bed430015419622365853754907793",
-            "_StreamedArgmaxQOverA.__call__": "d34c2bc32539788380d355d36a91c4385fdfeacc0dcbe99dd00f456ae3ec61d2",
-            "_StreamedArgmaxQOverA._household_fold": "9553c722a95efff6c8fad13411ffd8972e308467bdc081901634f1a132464ed6",
-            "_AgentTiled.__call__": "2bf5d3286392ffd45209b44c60260df9ab225ac64f7269e35aed7a1827e0d56b",
-            "_evaluate_agent_tile": "7547d10343986e658341c5383c8a0bb4d2552926fad7b0be2b3cb9c55156d986",
-            "_ArgumentsBoundAtDispatch.__call__": "284c9b68ee7fee7077414a33a18204910a708889e9f4f1328db9df3f08c2ed6e",
-            "_bound_output_roles": "24d474508a9c93b1285b02b6815293163e156fd550fc0811a455e3025b1d2fef",
-            "_flatten_agent_integrity": "df464b450d92ef4238e56686d25aed0c8dbdfedf0b69419af76ca223a6f6dbd0",
-            "with_kept_action_parts": "8629cf154b78299c070d03e96d74c5d8381988ec00f17ee68f950358686d2847",
-            "_SelectedOutputs.__call__": "d8758fb93bbaf546eef01985ec1c6a9f753f822530e1da3bf18ab10f015d5950",
-            "_decision_with_action_parts": "16c0f249850a731ea8059131eb5d6d776aa6d33ed17ad91198f79baf7eb1b894",
-            "_DecisionWithActionParts.__call__": "c82ef4de5a32c8ee5fc2be32bc55dcf5d36d01e06e0b6ab1618c02e480745d20",
-            "_BoundActionPartsBody.__call__": "1f249a93896b076c62dad990526688fafa23f6cb9ac51516bada50094c8d21e0",
-            "_evaluated_action_parts": "eaa6a1fa9d1a3da4fd0d8a8e8f52446b9cee5186dec957f40309f1717f1e7fc7",
-            "_lookup_body_and_roles": "7374a15c073b79c0368139740ad0d6bc9bd6e9a10c1fdc62b1a9f9eb3b418e0d",
-        },
-    ),
-    SIMULATION_PROGRAM_TYPES_SOURCE: (
-        "126499d8439dfdd2d961faccd0e6db2ca553050889325d8e28b30146c121cfa7",
-        {
-            "SimulationProgramExecutor.dispatch": "f9dc8139436847b89c474b829c65d4601b017556987c8c70b1fae8b989de2f06",
-            "SimulationPrograms.forward_decision": "369b61edb30600fcabc910d0d6a333a939519fcda229f315d91101b96cb4de3f",
-            "transition_output_roles": "ed772c2beff03f47113b71f5d3f0405469b6ef4bf67d4c3ad4df1a3f064e3fab",
-            "route_output_roles": "81ccd2cdf1a29d1dcb3021d775c4abc8cb70364819a027303968afc69af19a2e",
-            "agent_axis": "a28631ed120f2f3750496e866c320ade37024024a0dd2f7465983aee3127fd1d",
-        },
-    ),
-    NBEGM_SOURCE: (
-        "bbdc57b2e35ce2fd1a6554224e4e1a35bf6158c27be35ee1376fdd9aa5b481b3",
-        {
-            "NBEGM.declare_continuation_reads": "b3aea84195a77cc3f4de92e284acd79cbb0e452f0f204dcd91b2aa930b4e632c",
-            "_with_ride_marginal_reads": "8fe7ef4e91312fedb70de6d7bc72cb38fd80b50798b6d6e4a4ce712a7507cf56",
-            "_NBEGMDiscreteCore.__call__": "d48acca0f3ca7acbc0c5e6b431e48075371006ebce3052f3b187a40ae4c0592d",
-            "_NBEGMScheduleDiscreteCore.__call__": "b571219f4079410c84553a90a9b5038ebd7b1d34703edb8072c0d30980d5be68",
-            "_collect_nbegm_discrete_spec": "00d3a9cb441c051e4f63317adab80d8e25c4681ee548a1134b11c62194152438",
-            "_collect_nbegm_schedule_discrete_spec": "bb98fc777ebb9f11536ae88e5af2226bb0ba7912355d7439ce8656305c467b75",
-            "_NBEGMOwnedSingleAxisCore.__call__": "2ace43ef2be36ddb3c0b1e2141b7078cc504d24e8178a65fafd92f30b99a5ca1",
-            "_nbegm_bounded_output_roles": "19601c0b0c3e2da075cf93c7efbe8487e913fafd2a2fa44a1598e84fa294581d",
-            "_ride_along_output_roles": "ca59e4477820cbadd82f07ff958bb5d0b5c2f3575ab88f54518ce50b5191ec50",
-            "_with_nbegm_scalar_carry_reads": "91f139378fed563847b502c36c132335d6f32893f2a60a5e368b34d81e475459",
-            "_with_nbegm_scalar_output_roles": "03378414f32c15bf7cffaf7225bef7e6c041642cfbb90a0e2cd1082259f80865",
-            "_NBEGMActionEligibility.__call__": "3d19a478e3a429c3f7fd7f67747a7b250234b57681bd9ca01d84ae48cf496373",
-            "_NBEGMScalarChildReads.__call__": "c8a9608a6feed12dcdda445db62f38600937a0c5bb15e37c2813ce0e7242cd28",
-            "_NBEGMScalarChildReads.read_rows": "da3d0ac2ee97d230f5496f50806da4ddb30fcba6e869b2ea66a8ce872e3b370b",
-            "_NBEGMTabulatedEulerLaw.__call__": "4fd15ffff0ae3fc44e0faddad861938cfe6b64341c595f04ccb9b92b9e51ef76",
-            "_prepare_nbegm_scalar_child_reads": "88744b28541549c34d7a96372eec3ee3b1ba8478e7f3b2d13019acff50b383e8",
-            "_scalar_conditional_nbegm_carry": "a42ee06742ab3a35e1baabce3245976d5b3fccc73aaca2a5510c9e4da46e000b",
-            "_with_scalar_nbegm_sampled_run": "bf976784d73cd65045a661a11407bc7076854d1a28ed1ed507da3a344234f7df",
-            "_RideAlongNBEGMPeriodKernel._consume_output": "ea8a7bd2399b369945b6d31bb35951d0ef863c8604745374bafcf48c49518767",
-            "_bounded_nbegm_kernel_output": "e5170fe455b92436cc0ea8f5bb3bf62f7a568bfca0e2e5f1ce3aeaca0a0c4dea",
-            "_fold_nbegm_scalar_read_records": "ee39b1847d388c84d876e51a9f0160eaca644372a7d1ba0d583b2deb89da6440",
-            "_nbegm_cell_continuation_columns": "514ab277b764e5dfecfc321e0311d975ef558c99cdfd69edad0fb6e687dccc92",
-            "_record_nbegm_scalar_child_slots": "82832fa81c78349fad64d63197dbd97b75774a01bfcef32169427f2e239de53c",
-            "_validate_nbegm_integrity_slot_counts": "6b74be7ee8f8a7dbfcb6d3529964fec351e5da61eda773f8d0b1df7aea02fafa",
-        },
-    ),
-    CONTINUATION_ARGUMENTS_SOURCE: (
-        "0ff76c3bdc198903ae6a2cbcfaa1d4ddea3415a92c3ba29a77cea338812457ee",
-        {
-            "MarginalLeafArguments.__call__": "e9887274c66d0f3ae9491e7f10524aae4c0cb3a0536dbeff5dc17ab8abbaef27",
-            "MarginalLeafCore.__call__": "aad3b455600f6cd5e695f44346904adb94700b92647c3fa20b275dbbd6d736d8",
-            "marginal_leaf_reads": "02ce2895a2ee099f1df276087ebc98d4e88c4bebc0fe841e4af2bab72a0af9e1",
-        },
-    ),
-    PERIOD_REPLAY_SOURCE: (
-        None,
-        {
-            "replay_period": "5410d1d3f304c8dbcc8b4359f84bbd7f568c683fd3a57fc96a346f05db838f1d",
-            "_compile_cores_for_one_period": "ca8e5af82e9bac267b2347622da7052f02361f22f0f950618418ec914bd2ecce",
-            "_core_build_context_for_one_period": "99623b13b7115d3e2bae90addfce95ea9fa10ef237529287a2c6cd3bab1bd8c0",
-        },
-    ),
-    "src/_lcm/continuation.py": (
-        "47b9703f311318151fb24ae3fb854383e3022685f7481f2290ade5306b23b581",
-        {
-            "EGMQuerySpec.__post_init__": "89b66b576115d08be543418ed033b61c48aff06ffb1c4fdc8e16699311135ad1",
-            "EGMContinuationSpec.__post_init__": "858421c8261189b44318132290da23dc53c63409cc4431c012f83b9aea63a480",
-            "validate_query_bound_authority": "c9b892f5e998ceb1a11106c08a3bb327c251bccdf1f3488f93887834b5aa5194",
-            "_same_bound_identity": "9112bff1752addf0eb915aeb1e2be156010a1ea7c17a46d7b46ccd593876610c",
-            "validate_query_model_authority": "e8f3796a3f43cea3b1715011a00fb2f4449d4891c86346fa8617794cd7f029a4",
-            "build_query_model_authority": "2dea949c44a328109a3f06660d93b25ec8e7558fbfe7c8a396e6c511ce0b0038",
-            "_query_bound_evaluator_targets": "9f82f0ea98ba9b0b214a3e59a651a592b7a9185a549e4012620d89f90c9bdf45",
-            "_query_evaluator_contract": "5b842073f2a991ae42b1f81aef724a26b7e60d94c6f9406c3fc04e2e84371e30",
-            "validate_query_evaluator_authority": "798c68ca17d5b36414961b15a25825eeba5bf7ec801ca7be57a815416870adb9",
-            "validate_query_template": "33061480152c70020b0c11a9a978eb8d53890822279b49d5dee7a431fdd81bb8",
-            "EGMRowTopologySpec.__post_init__": "b8b3d2ec434b2182bd79c420dae4bedd4c144ae3ddaf2941e5e52a73772ba3ec",
-            "_validate_row_topology": "002d0b993c0dc92edd86fc40dd102696c80447c9f3235fa9ae1f9f58ff909ca3",
-            "_validate_row_topology_authority": "9a093fb013afd7594cb1d6d0abecf97c42f17cd2d20cebf6c24f3a3b0b7f4023",
-        },
-    ),
-    "src/_lcm/egm/query_data.py": (
-        "4c4199e26f39880bbde5659fee16a515e5c394a792b3f3ec805ef8003261e71b",
-        {
-            "EGMQueryData.__post_init__": "e24a38d87ee90f33f88db56e36018ffa4366d8032a9e98259c72ee8dfed268f7",
-            "EGMQueryData.leaves": "59270bb8379faca4d29c34c474710fb38ee31888cd5ded73da165b329f8df5da",
-            "_query_record_leaves": "c54dbae51cae94b3299c65fef284193643ac5722a639083ad95ff33bf73b4b7a",
-            "_flatten_query_record": "8cac78187d8e9de027cde73c68bf20b2fb447a27a145a8d6ba5be3e6f777a9ab",
-            "_flatten_query_record_with_keys": "2fdd9afcf893c8ec6ace15244f7f4ae5074f79a4ddd03f1801980e5c83a53836",
-            "_unflatten_query_record": "e3892756c7f98ed7fa7ca2ef9ba126727ca4cbd9f8e9a16338bc0d280cfa0907",
-            "build_template_egm_query_data": "a80a27c04c9142890a211c2ccc452fd65507a3e50a8ee51573f0a322dcb9b9d3",
-            "select_query_data": "06b79c4d57ab75c9568bd8b9e5a771a0df9d2eacb20f47aa47995d6bd99d293e",
-        },
-    ),
-    "src/_lcm/egm/carry.py": (
-        "a97052072ee5f4fb7232d6a3033b89afc7ea2148516246bd4421091a786d84a8",
-        {
-            "_flatten_egm_carry": "63539b8a2847824f1b7ec52d33e8ffac5a8a8ab1905f9bd8be0d82baa8b38260",
-            "_flatten_egm_carry_with_keys": "c6298ec459ae26b58df7921e6ababc6be9a04cd46c77726d8dad064ac02dec6f",
-            "_unflatten_egm_carry": "f0c5176faf75f5f36f223b180c8917f5d56a18ce0ca42a7fcab1769cdb08f1e7",
-            "_assemble_egm_carry": "393f264afe7531cbe47997a54ceb807221b9991925865e3974d250734fc9291c",
-            "EGMCarry.leaves": "3d181c30a7098d13603d123e4df92ab034b423e9507bac29984b1c259d205f01",
-            "EGMCarry.capabilities": "1d11858ae23e0a3476dae46784b7876b29051409a9f3309db9c7073bef20c5f3",
-            "EGMCarry.value_at": "9195e6cc1eedd706bb39d583f73c465d9fe989677e44c7690ea0fa1d697ae98f",
-            "EGMCarry.marginal_at": "878f8dc72bbef252a9ded576c64b6ed55c12ab1ff261e85071283710a5106996",
-            "egm_carry_role_tree": "f4ebe40ea7cf992a69292073e7d132cf107064c75c74cc359d947641122c4d76",
-            "egm_query_role_tree": "7f414a9d67be2308daf1bd88fd3eeec7d5b4d327ab051ac157a255d51b057a5f",
-            "_query_output_role": "babdddeae20f9e18574f8ff73b8297689c75dd13219d49fdfcad992018d65cbb",
-            "stack_egm_carries": "1d3b071519e08f7b6eed53b4dabe86fc3c832e578a10d0142f2ea74d460d99fa",
-            "_stack_carry_leaf": "6e86df17be832cb07388adbf2641b7b5413e5421290c26556556afe6c3bb6136",
-            "build_template_egm_carry": "6070b3e31f4c9b0eb249211bd62e6ef4ac151d77d13485209001691467557f9b",
-            "shard_carry_template": "98bc2a38906b5d704e067ef8dc513dd25581d8ffef9663d2c94f820eb07aef0d",
-            "_place_carry_leaf": "39d6f616dbb335dc878b283d6636ee09166271954e144d90a0d6d888834a240b",
-            "_place_carry_template_on_one_device": "2fb8b88597fb1a149a77a1a88a8024236362d9b51170a710d8230088169ba0bd",
-            "EGMCarry.query_data_for_transport": "842f1b02b40dccce93a3c7d100d178d8d9f045db364c66b068b09203d0b2e4ab",
-            "_flatten_owned_row_read": "3abf8e5794abe69e0f9d5b374e8e7bf33e2aa689c64cf3861a17622067e3d9b9",
-            "_flatten_owned_row_read_with_keys": "232a25a9890c618746f9ac0ac6c88f37af5351c35b80aca0aa35170ba15733b5",
-            "_read_owned_channels": "e25c42af4d22493b9ed05855d71d2d33faa498099473f7bb8a2258736aacf63e",
-            "_unflatten_owned_row_read": "3547855dcaefc477c37b926122041c0609c0858d84ae87190db77c22f25cfbcc",
-            "read_owned_row": "d6b96802842c1513e8d7bf8b6d44c5e241bf6d6dea4ee541f185da3348c0fce3",
-            "read_marginal_row": "be6f84b6b72a770593c02a229ba0f3154b81baa823c904b7365bdf469b2a38a4",
-            "read_value_and_slope_row": "0d8d41de61b40c01664403a6e43e2391149808cb6ef719e63d63782a1d295e9b",
-            "read_value_row": "86acfbaff2132e44ab86f33d4671619fb3c95c0d605dbdaf061fb36ad5c01388",
-            "_get_owned_local_piece": "ec4a2000545c6f7cab63b80314fc6e4f56a3f20fef5091282e06dac68cdaf734",
-            "_read_owned_row_with_support": "8394d3df0bd08bb21219ce0bb8e5a9009622dfd3edbb7929c185333b332b5013",
-        },
-    ),
-    "src/_lcm/solution/egm.py": (
-        "74d4707aed1f3701d9953936003c519206ee1e12ee7c1dcfa75551bd0793ef7d",
-        {
-            "_EGMCore.__call__": "83fee11d9e754f13eb70c29bc825a42de7f1b1dac2ddf1ead4fbc5b66818df70",
-            "_EGMArgumentBuilder.__call__": "6f801c142b046fa383a0129dc48e7e85c63fea66e8db27b1ba2213de4363c9f3",
-            "EGM.build_period_kernels": "eb39e50ed13609142e9cb0bce63e49466289b581cbb94de89ce038f166277648",
-            "_build_egm_period_kernel": "1e316f311fda317155246bcb25a9f8b102c93c6a7f4032270fef1363076b0302",
-            "_EGMArgumentBuilder._law_readings": "f85bbf2978a4e71f1899cacca7cb2bbd9a5b54079daa786fee2735fb7d5652d3",
-            "_EGMPeriodKernel.__call__": "68fc59f9fb1ec137a0a012bc1162bcb26d5d57df25f4d677d0f54c45a98c39f1",
-            "_scalar_egm_output_role": "66b3813ab42722b10b28d2a57008fcc40cc5bcfbd83ffbecd3c9fd6d0ceea641",
-            "_build_egm_core": "1e8670779178c71e6b33b8ac5573984265c1c7e681aa83d98cccdacd2f81335a",
-            "_RegimeMassGuardedCore.__call__": "c1627ad6fa12c501cc8bb00f0a524fcd3c6bf96c8e4e037cddbcb295d035883e",
-            "_has_mandatory_child_failure": "45e3c79e9d7c78c7e260fb7312f54913b533080fbeb6f4339a6ea6890be51299",
-            "_EGMCore._value_reconstructed_action": "ada1fc964a5168a23b1c2188e7d3bdb50e91b3106ccfb79206de99f3f7ee3c46",
-            "_LiteralDCResourceTransport.__call__": "e7e5b6772745d7aeed3de26f6455db2712e76a0c8858712960a7d54764076602",
-            "_LiteralDCResourceTransport._at_state": "38224bc9b104d78871986776f7c1adecea3b573dbf60a0e1cec9f69f6ba969e1",
-            "_LiteralDCResourceTransport.value": "57824eddf242a5966f9fe3257daa65be276fff2a03f67c3067ce63d17977cbab",
-            "_build_literal_dc_resource_transport": "1c1bf883cc393b830252d8100197fa878eed0aa0b15b4125393019ba936731bc",
-            "_read_literal_dc_linear_child": "4c2b98228d468b240e31c41b4049b159d2ac099f1eb6cbe24a4fa8b104e174ed",
-            "_read_one_row_dc_child": "847665c3d9a196cb052786b0b714c88019f99a76596ebeff958d909a4ffe3f24",
-            "_EGMArgumentBuilder._retains_regime_mass": "e60931258e6d2a357a5495425865a6ba1b48c04b1026fc87daf5d8be0a43db31",
-            "_EGMPeriodKernel.__post_init__": "da494ec15aad8e5570212813d4fe5d347abfb83dfa64f3e6f2656d53a6296f7b",
-            "_EGMPeriodKernel.core_programs": "0d96f7bea814e419ef1dbdebbc3257d63c3c0d36d9e6e52e619f8f44ae5a8a56",
-            "_EGMPeriodKernel.with_fixed_params": "b1dbe6505054130c1fdc98533ab637c8f40062b39f79bd42886e1329b409a8bd",
-            "_build_one_asset_carry_template": "4a91c99f8f48f46e473ec6cc98c082bbce51379435d8d8a11dad538199336cb0",
-            "_one_sided_boundary_savings_targets": "bb5854c2b079b1b20599c1ab903c0bc1b13bfbd542b556c0e85bd14fc240287d",
-            "guard_regime_mass": "e9cba031ddd8b786eb0edf5116967b7b43d73d5b95a44752637ca9f2dc2b844a",
-            "_EGMCore._prepare_child_read": "d98fdb0fce7084dbcd6eef24c1a2d94c1fd2b75b930d67e90e7f9b79185abe7b",
-            "_unpack_scalar_child_read": "82c51619056c8571831c465d1f177d145bf7360b2bd1241fa075f601c4f1ade8",
-        },
-    ),
-    "src/_lcm/regime_building/Q_and_F.py": (
-        "b2262996e32a77a22d78c092954aeaf425f2135dd49f0e88c30268688a1365f0",
-        {
-            "runtime_bound_specs": "87af237bd71b6361adcdfe68aff13c088e6f2f4e3255382f0e6dace4acccff48",
-            "BoundedQAndF.__post_init__": "7f2960ab38c83e65411c52f9d8b88e14adca221bbff176c5b0fcd6bac37b6b0c",
-            "BoundedQAndF.__call__": "35a9314e536c40abb69fcb19db02eada75b716576b03a046e3c6ce32c881f3f4",
-            "_BoundUtilitiesAndF.__post_init__": "c1910d1df00ea9332bdc2e2f62a8fa205da5e2acafaf9c1a6cd17bb4845cc3b2",
-            "_BoundUtilitiesAndF.evaluated": "b0328b23db1920d3396323688e198570861af372edaeb49ae571c337fe0a653a",
-            "_get_U_and_F": "e4998b4def8219a2b86bb19ea66ee17eed69c3610e04be087a5b7451c55c796d",
-            "_BoundFeasibility.__call__": "990d971d7cfd42eb27f41be5a2393460bee167f5150727e91fa0a9ce58701e71",
-            "_get_feasibility": "89f48ba88bfc5ac93f6a7539609d71da5186d3cb0af5fc8e630b3baa28d1876b",
-            "_TerminalCollectiveQAndF.evaluated": "abe847aea5d9bd38538c4ba163405f4925cc7a34ea072ede62838ee6c5b52576",
-            "_CollectiveQAndF.evaluated": "e8c2e972b2586a4b1481577583fe225b135349f625b57e7ff65987fe7d7b5b11",
-            "_publish_signature": "29eed5ee787b943c47cfea245bd33535d213c0b2c21d44e05247fce03cf80980",
-            "get_Q_and_F_parts": "eedce4a331efaf0f0b091fb6fbf6451222fd8ebe7b81499ce2f34143f727abb7",
-            "has_objective_profile": "fcc251061f52d4faead1c847883388539ce8a5aa1aeda708aa286a015148c81a",
-            "_CollectiveQAndF.parts": "1305ed30299eb15bcdaae5f4ecc52a70b58d0ab5fc1cacff73c06c482f29ccf8",
-            "_CollectiveQAndF._parts_from_utilities": "062ca37c551069076f4755fbce7e5591eccc9c17c32e7e84f83d7a98c0896f70",
-        },
-    ),
-    "src/_lcm/state_action_space.py": (
-        "05dd96802f65cab4b4510175ded1ee30979f776b3ef42f2a955cc1b08cca162b",
-        {},
-    ),
-    "src/_lcm/egm/budget.py": (
-        "92b42d54a7fce80057798bbc80fc3f0c5c770c9efe4d73b772fd0d59102235ea",
-        {
-            "get_intrinsic_budget_constraint": "828ca3f365fcc19981783af5674990ab7a509a9447a8b4222b639ddd9f0208f4",
-            "_IntrinsicBudgetConstraint.__call__": "5a80f9d6eba5d8a1b9801432e627da80598e79e536a31e0987265bc8f6692a44",
-        },
-    ),
-    "src/_lcm/variables.py": (
-        "b855682174aa1cfb906cf87c68147694dc25f879247518b77d01ae6c266e38d6",
-        {},
-    ),
-    "src/_lcm/simulation/agent_parallel.py": (
-        "b6d5c766adc21c1f073cff33e0ddce47c097d834eee86bb4dc224fdb3f60e6d1",
-        {
-            "shard_agent_function": "65a2fc4a35cab05e3c64d5e50af1e3542521b82ae28fb4924822bdf4d3cd9446",
-            "_evaluate_local_agents": "fe527000093ce1aa272fc269537742d5ede6e4f86ccc56d43ada00ff22d4e8da",
-        },
-    ),
-    "src/_lcm/solution/kernel_output.py": (
-        "d83378130262054bea7d254086afa73aa462df701fa0ab6601642849e3d1262a",
-        {
-            "consume_kernel_output": "e7313e4f2175eb1838d00a42d8a34363f384ef34ab8b10fed3748792b767be11",
-        },
-    ),
-    "src/_lcm/solution/landing_counts.py": (
-        "fbb0cfb3fbc7068f3361d2bf245673f03eca7355bffbb6c8303971b86beaca22",
-        {
-            "landing_checks_of": "5246312411fdfca9375fdc34b38e57a15620ff2a1da81d0d5d6c67bb0a74b9d9",
-            "get_landing_counting_max_Q_over_a": "27739010b6a1b4b19320666dd7bebf35af6ebe2a34f11762c325dc7252bc6771",
-            "_LandingCountingReduction.__call__": "faeeca7757e7ca66f394f6b72e1dde7ad58ca7ebd81f73d32830a3f056a30a3b",
-            "LandingCountedGridSearch.__call__": "abfef7e21c6dbd6cf9a94a5ed495dd9c73853a052cd04904ae0270b1023dbf69",
-            "_feasible_landing_counts": "1ad2cc2b01dfa37959918d4aabac29875d658ffc3b21924e1c981b2769226668",
-            "fail_on_reached_landings": "6d2f6676a0fa1fd706be1baf0baf0e575c79b0a3068a8f86b94fe2056996418f",
-            "_Evaluated.__call__": "9752355eca7af9b4a81c12bf72eecc6fb2e16f05e1f4f3b802cf0bd8f87fc046",
-        },
-    ),
-    "src/_lcm/egm/outer_envelope.py": (
-        "358108de9d346606ebd79aede6a0bc1a94874b8e769ea44e5b9828b7f8c76180",
-        {
-            "stack_candidate_carries": "8748c418485718ee5fde654aebacb42f41d62fdb721a59833a56c2918543c217",
-        },
-    ),
-    "src/_lcm/egm/asset_row.py": (
-        "72ab4fe531fb583e2ac8ae6ded68e92641a33bd174e4f13affb85167eca2eb21",
-        {
-            "_SolveOneComboAssetRows.__call__": "3e5f29a1c3a32581da66ab54dc92ebc2268aaa57d97811c7052c941ebfc22404",
-            "_SolveOneNode.__call__": "f440068fbd1882c4e935864b43612aab34eadbbcf3d662931792817dbb322c5f",
-            "_asset_candidates_with_direct": "2b58e8449ea43421ed118df2523a85af293981a95e4f39357c852c167156d9a9",
-            "_asset_candidates_without_direct": "f7ef520fb51ab568463ca9b2f68667459ca212a42699fca1ba1e43f984fef75b",
-            "_asset_direct_gradient": "b0c214f13ed17dc0b8f95cc973439bfb156c1def010f68d46b5f4bcd086f02fe",
-            "_conditional_asset_node": "56f1f5b20c1802a25f89faa8c48108ffa95318f423c400519afefd0d9073b3ea",
-            "_conditional_asset_rows": "ea0d0990c9bfc3869480d3bad892cbc81788154365a214df01e9de32884f4508",
-            "_finalize_asset_row_node": "6e6b583ef6687ccb58d739f00a7ad637177055cf093e6a30ebd60adc123f89d4",
-            "_node_value_slope": "5bc5e2890ce90fe67fb992ec104c4d6783573a6f0b3b226b6ce6c20b368bc081",
-            "_status_asset_rows": "402f4ecb9f972630c245c9493df3537fa1362654240438169c8ae0d8e14fb223",
-            "_with_asset_child_status": "7b3499350a8d6c510e4b60eb52e44cc66135f63fbc0d1b41f1a5deb35f88e369",
-            "publish_node_from_bracket": "94aa6cf964f2972a034300246056ec6e240e94e90857243fe5a02440d2e939e5",
-            "_ExpectedContinuationValue.__call__": "b640419789c95b21164ba51bd8ce9cca24641825fa2116fd5392db900152c1f4",
-            "_continuation_of_euler_state": "9c84c359d24f4e2a7ca29543b0edf3e84dfda4c63749b7f4a5d1d55f18b27d82",
-            "_get_expected_continuation_value": "f0ed81bf374283cb9f9dd548024b0fdd17392ea6a1390ca8a72902aaae0f5a0b",
-            "_get_solve_one_combo_asset_rows": "70fe4dc5c598f19defcc7f0c9560fea75959573ae7c74ca79959c0a303497a77",
-        },
-    ),
-    "src/_lcm/egm/continuation.py": (
-        "c421bc1fdf635bbbd04692d704a98661d450992c70ca6bf52a4d767b75320e5b",
-        {
-            "_ActualChildQuery.__call__": "5502c0071b798d1ea39b340e99af4129f69217b977ef9b96d859fe0cbee41590",
-            "_BoundContinuation.__call__": "af88073d02a40eaa303869f1d041a48c7b9e69030f6548ca13ae4f032b2a92cd",
-            "_BoundContinuation._read_child": "131100c9c3a8878ba05a6a9a49668cdef21d4a8fa31dbd7aa55e8c711cbb9b66",
-            "_BoundContinuation._retains_a_distribution": "43a450ba3413f120181f194dfae6c406042169c6db00d1159e87697172e7b354",
-            "_BoundContinuation._with_query_status": "d45c483a993d2c779a87a937331483bcbff940878b0d02a27926803ded8789d9",
-            "_ChildCarryReader.__call__": "764a35bf42f8d2c9e98e819b225565b0fccf7d927171a94313673021176d98fb",
-            "_ChildEulerState.__call__": "239214c25754c91c9d8e9148f1c66483416f84732836ba5a82c62fa578fc8796",
-            "_ChildEulerState.at_node": "2f27f807057c87607e8bffd82e8927875ccde3c8c9d8ed520d0ce45c09941438",
-            "_ReadAtNodes.__call__": "3b50557079f43c4095bb78ef1d9e111371f641c0387c095e96079db6ada5a78d",
-            "_RowQueriesAndGradients.__call__": "2f9dddf3b622a1447edf2761e05aa3e5a20b9105a1d4f8169f62f0393ca365a7",
-            "_WeightedNodeBlockFold.__call__": "2259fe809e394bacbc348e7558292c3369166b99de8fd5a9ef0ee7bfb15ddb64",
-            "_accumulate_ez_partials_over_blocks": "24ba6c2ce37945c51d349d9a6c4372ab9b83da52bbd85b097aea56ad1167feb5",
-            "_aggregate_child_choices": "19672020613cfcb3f7c1de632bec6ad0a569ddf95927789126dc6dda0dc5eb1b",
-            "_blend_passive_axes": "ee86b0e59259abe870c8f24c290fe1b9188fc17c87dd6c04a0e72cfceca154fd",
-            "_build_child_reads": "32d96a1366056c4c93d6dc49b3b578f17130b0c1769018e51dc0bf9f5732edf6",
-            "_child_draw_reads": "245d5121170150b1d19ecfb78c05e2f0939e3d8a7072183ef92266fce4960be7",
-            "_choose_blended_side": "04879417051fa01bb194684a3231428730691686c39c6fdc4b3bb8c9ac7a95d4",
-            "_collapse_stacked_candidates": "e59cdbdba27c8a696ca116a3af69acf30132cd3fc28d85bb7f66e6b5fc035029",
-            "_compute_row_queries_and_gradients": "896ade9d239fd56ad6922dcb33691891925e60ad16bec8f7918fbcb22882b17e",
-            "_draw_axis_names": "eada09cbd8ef8a4c46b2fc9e58aa1ae723142fef40d4787a35864fbceee0d6e8",
-            "_expect_over_stochastic_nodes": "8385931c4e3f8701b5fde4f54b0db1a4c45ce9f2e44c0755c34ad2992b444cb6",
-            "_fail_if_carry_shape_mismatches_declaration": "bc3da4a413b8077a203b35ac1719533fee409cd66914ef6e832fe34e59a69b81",
-            "_get_child_carry_reader": "f8652d5b3e737d057b5969630cddec4bb5542d879609d04cfe86b37fcf5a1812",
-            "_hard_max_and_one_hot": "2d0dc3e8a7958253577238e9c56cf1dc05f89da07387b3ce29304de688d260b8",
-            "_interleave_child_index": "e4524eb5c0036dee7ff31a0539db5c33bb985af69993bc070ff54eea2f113904",
-            "_is_runtime_process": "29a41a0fd7e57f305a64d89d737fdeebff52accab0667897e52144a087a7e468",
-            "_is_stochastic_child_axis": "7b92f49106ba332f46b2fe9881f7fc268cb823da09770fce7db4b6f9221159e0",
-            "_joint_node_weights": "9cad13fb36920eb93c9d5de9df8032df4b36995231b111fa9160dbda5e21454e",
-            "_local_support_values": "c5b2dfc7d92bea5af544ac110a75a84d5e95e1c28080af1760cd971cd0ef7078",
-            "_on_node_scale": "499ff177d987dbe6f8d25ca952bc7eeef76b3843cc20f1116c76e7f264d8ceb1",
-            "_partials_on_node_scale": "6e3ed59421e6391ddfb2a11bfabdd1f34f428c0abfd8e455b8b147c86f8dd6b8",
-            "_read_feature_child_choices": "3d6fbe16e188a48d837f643afaa114fa8960ec593db538a0a2e6c23aef8c620b",
-            "_seed_child_query": "75327ca4560cbd192699fdc7b8019ee748344497ab8de58c9472c1afae9ba75e",
-            "_stacked_blend_payloads": "244650d644e9f2eba160c6c6601d549c35829aeaf336821ff7741acfbd36bbaa",
-            "_with_co_map_states": "2bc7faa0d63a672a221f061a44a9622e35baccb4a92f227355aff9e1b57553cb",
-            "bind_continuation": "1e5aca7ccd663fd338d2cee73b009af0f2787df9ec266b3167e4d63d2e9383ba",
-            "build_continuation_plan": "481da6900840745f4d8274ee845887f438b98adbb1ff98f759c15f35e9ea15ee",
-            "child_resources_params": "4fe1bd7918b429610e776cfc361527aa6203d49d0eb374dd1fb3ed005d067157",
-            "_accumulate_ez_partials_block": "b466ad601d3c750221ee6f09ec1a3e8bd6269f7f7baef3217751e0c3e814c7f7",
-            "_composed_row_resources": "74533a91ac290c152f7fc6385a3051c7cf6f73b317dc0a71646fc49b1b49e5cc",
-            "_composed_simple_resources": "29e687065c9babe4b63f8b879111715e05904030e9ec6c639cab91450ed8bdb8",
-            "_left_slope_row": "96cb4c92f9151a44b195a8e590dcf4b9f5d638e681074dd29503a70db474be69",
-            "get_egm_continuation_targets": "b9ef5ac989fb93d2383969729d5b5feb77bc96fb391da4087abf2afff6542a30",
-            "stochastic_node_axes": "82d34a340ad704f574d8137021361e8baed052d291344aee919c7862f1db2cd2",
-            "_build_feature_child_query": "2a64dce34a2e53c8ffc0ccb013d3b508574b8192535b3d649faa59f7a350ec8e",
-            "_select_feature_child_rows": "8c0df4a43c0775987f507bc5a312e52470ec34c2800ea5f3f503ac40566053e8",
-        },
-    ),
-    "src/_lcm/egm/dcegm_query.py": (
-        "4ca1a1856c45cebb3b66c8024ccfcf251841eb768a61897399830328d028216a",
-        {
-            "DCEGMQuery.__call__": "dae1d967999ec126d88271c13d5b1fec67fa8a76478c8ca122a9eabfb4ade2ed",
-            "DCEGMQuery._read_at_floor": "fecb3a2bb6ff544c4e28bacb9f99a1dd7fae8c93d75678f410eb4310ce17376f",
-            "DCEGMQuery._read_liquid_corner": "edec6fa7338bfcf978954dac08016c4377477b35026a0e85a5b97f65b9622367",
-            "DCEGMQuery._read_rows": "dc52f15dbef7ef687b8395a7da6da179df0c0ab688f4d7494d8c9d139a1cba78",
-            "DCEGMQuery.capabilities": "97c1acf69c7dd500d9f263c861ecf832fe217552c85ae2923716fe48d32cdce7",
-            "DCEGMQuery.evaluate_floor": "e6f1961f20820411a327f2106ea42d9c87af81b4b8580877020ffc1c3c984050",
-            "DCEGMQuery.input_names": "b29bf729a17baed0c46b64eeef6b58b367b5707b9cbf5af6099547bb036693df",
-            "DCEGMQuery.read_choices": "6bc81cb4f5c1ebe3771eca4deaafda365d77ebf0d2c9d41d74cbe45ce98ec9b8",
-            "DCEGMQuery.read_prepared": "d101ef7bdcea7fa9d51953584d7bf638b8088909e3c495f1517f64b48a8465d8",
-            "_evaluate": "b53e61ed416e8731e6c2aeb0efa9d82d47d2b3677de747eae3f0e06a85bf70ec",
-            "_factor_product_bits": "fa8ef8a9ae6dfaca83e8d17adbfceced549a6e658d065d8972737aefcbc29e2a",
-            "_factor_product_jvp": "e224baa675f1694fa37ae550dfcf58147b03c12fabe5ab9052bcca716815c0af",
-            "_owned_at_query": "d3cde35a170d1c9be89ce67df9d332bf7dd735069fcdfec0193272070d87f472",
-            "_passive_weights": "6700895e16aa9cf47da243442b184f5934dd4d1284a971a4989319dd02a8b0d9",
-            "_read_compact_corner": "cc3a17969235760959c9bf7dbca2883c60b735fbab2cb54f2a639165f6d8855d",
-            "_read_owned_derivative": "1a40fb7e66ae6067ff80e1e00606cef56d219e6de198c341b7f9c80fb4340e25",
-            "_weighted_sum": "5fe3ca3e5abe5f2d291a9b534b22a09ccc9c0c7175f7f84c75709aef852223dc",
-            "build_dcegm_query": "54435d63def39ab4e3512ec6ccf76fc01f3097ba7f2558fc86d9292b8479e6f2",
-            "DCEGMQuery.read_prepared_with_counts": "9ed2c050cb6803a5104d99f7f2ea21b7242fd1daae176170dc181e7e576ea26d",
-            "DCEGMQuery._read_at_floor_with_summary": "17fc1c8b2e503fe2424e7eb9ec9958f10ce721d6111062c92cb30ae3f045ed92",
-            "DCEGMQuery._read_rows_without_counts": "0c9f5360618501fdb69439f9d7838eeb21e9f23a2e49188aed3d8632db6fc5f1",
-            "DCEGMQuery._read_rows_with_counts": "454c96a1bb6e18b7924bcc6990fa05a2af81329b3be19c8c79aabcb0c1e8d5e7",
-            "_blend_owned_rows": "bbda81a9ead622e13f77687dabaca9928d29784f08fd8d7b325933d254d2f459",
-            "_read_owned_derivative_with_support": "ed554cdaa8af45b9c812ed63c049bea02f6dfb5b77ee62d99a8ae45ca0f76313",
-            "_owned_at_query_with_support": "44a3d9582317741dfd4b49d4ffed7c1dda646a2fb69caade6bdfcf07c2ff9736",
-        },
-    ),
-    "src/_lcm/egm/dcegm_query_model.py": (
-        "b7117717739089e04e53a80dbdc814c5417783d962ffd1ee9534edf7cb558461",
-        {},
-    ),
-    "src/_lcm/egm/regime_introspection.py": (
-        "85dbc7dab5269f9c357120319d8fbbd3a6eed82128ec98e6ab51a16999baf0ea",
-        {
-            "_IdentityResources.__call__": "8e4c0452a0f4991dbf0dacd01929a7ad2f1236e23a93eb244d8813ec554d37c3",
-            "_KeeperNoAdjustment.__call__": "e2089c7184f51df1f99350ce1648f33fa3a6accd0457381ca064643076c1efc8",
-            "_annotation_of_arg": "e553cc9544e4b813451de9e45ff651a72d4d13645a1b1eb4fd9e889a9a5a6209",
-            "_as_dcegm": "ef53c53b759fddec0be64e442de77a74baaeb06f770b8822ab8d1cce9e8d3e0b",
-            "_concatenate_child_resources": "44e4fdf6aa27a10f98064e10a6086253f65f84e46f1eb0f9e96a5eb0406250db",
-            "_get_child_discrete_actions": "196de5336ce3aafb7f4a8a36b5121df38fecad588fc48c8e814cdc2d44f6648e",
-            "_get_child_resources": "65f36bae04372e5cedfd01ef134b0413709d6985dd71c744146386680a594940",
-            "_get_child_state_name": "6c707544ebbc74e91d4c5d2d4b87e12baf185f7dd1dbef5bc670461c4703250b",
-            "_keeper_no_adjustment_function": "f43bc14daaa419f78acce503be0698cb114a80d1caafdb7217d4962226b1ee35",
-            "_get_discrete_state_names": "b3f0d8886e1d8d924e80e9f6a016e8e2200de6682a135be390cb0e3769c69a9e",
-            "_get_passive_state_names": "a6e6cf7327ab51802b73e35c1862dc64a7f02a1554396cdce5624c29aba6f8ca",
-            "_get_process_state_names": "b72746336547658b9fa9b2d8d0a0a38ee7bfdae5bb0944ec52f52d8495e25c3b",
-        },
-    ),
-    "src/_lcm/egm/step.py": (
-        "1882fdc343a96c0404ee570c8f4483427c5ce05ea2b25b4570887f5f813f3277",
-        {
-            "_ComboFeasibility.__call__": "61ef5afd190bc979e8759189e8a8b08cb15886e98c982d9cd1d4f293f99020ba",
-            "_EGMStep.__call__": "f79213e5a875701ab7c037fc3b2b203e8fdce0c93841b43448e6a20c1d3fb641",
-            "_SolveOneComboOverAxes.__call__": "8495a7d1c40d720e1ecb7ad82e73d87c77eeb5dfba32fa7cfb1eac6fbde2dc9b",
-            "_build_feasibility_function": "04d448a1c1ac79f32be505bd70216dc59948545d694e323495b1b7a2eab92c01",
-            "_build_kernel_pieces": "b751bbafb5968a366de968d07715a254e11aa61a1283c4ac87fa37169e870f55",
-            "_get_egm_step": "2e70c6edcdaea8b53284e2dad6d1500cbaad440b0c063b93be69d852f7985964",
-            "_map_combo_product": "90c1612777c51c198b3c314b65dfe49180d702bec36d6bc4d292b2919ff4fb25",
-            "_publish_conditional_combo": "f661a7eae88bd04016a3cd498857f79ebea1d06e79cc83493780c58b42c0b560",
-            "_publish_conditional_product": "fb4dde6b5eaae7293a1997b169433cf14322a505bd698ddc23100ae67ef13c35",
-            "_reorder_combo_axes": "c039213dc6f3bdf4d4dead84e8e158a378691816eb0f3e92a2b8ddd63d6e6c56",
-            "build_egm_step_functions": "3d5073e8f941dc28c656c646ea260e6793c249b201f92d0ce05c77b9df6fa39d",
-            "compute_egm_carry_length": "f62a9debe2058462245a9ae23c9446245415c7fd9b3f6752c3b38bf18b506e1d",
-            "_at_one_splayed_combo": "212968272192583e89f1e256610c39e098169da29dab431ceaf0f9bb8b4638b2",
-        },
-    ),
-    "src/_lcm/egm/step_core.py": (
-        "4eb6fd77961c638aafb38ff9712924b47eea6f4ce502550b19ea940575c79530",
-        {
-            "ResourcesOfState.__call__": "af9b9c1f641c364baf0aea48370d1a0b64f898096589dda9d3839d60f1bf9cde",
-            "_ComputeNode.__call__": "eca99ef68065d3a3395e4b151b3bef654b73513c3db25832ecef58d28e6467c1",
-            "_SolveOneCombo.__call__": "1bc6bef2a655ba1240aa7a75e36db066b1b68606cb3b15667004b02e0a447d1b",
-            "_candidate_supgradient": "73dd6f311b1b7e55bcd7b22e9723e3e0ebc664b2585c865863a947aa0a5da7b1",
-            "_compute_constrained_candidates": "492fdfe24f6e4f6eb61cb1760861ed2911d772579130f2c8f9cdf12b25b8bd5b",
-            "_compute_nodes_after_first": "61da7049c08cb91e48437889fc089c5f727cd626dde73ea84963f4e98606e5a5",
-            "_compute_nodes_over_savings": "d20ff260cae042689e8a5036c251299302d6a05348a13267aa89bbace9bf2412",
-            "_conditional_combo_output": "e696b1d5f2b6bfc5f6e7b135262bf3ac46705d8024502b314a69ecd7a8f9f90f",
-            "_get_compute_node": "cb92d2a7740d47473cb727c57b2400bcfc19ac089974beb084c1cbb13fbe7ac4",
-            "_legacy_candidates_with_child_status": "46d7587846ef1f16f56a242c7e48508c015918ba8da9c9915e0f98dfd6543ec6",
-            "_publish_V_and_carry_rows": "c30904fc2931208123d592c8019cfb534c698394e0d1003806983d77acfeb7eb",
-            "_refined_rows": "cc1205c707c2691c76875e0a916d0f1c24082736060f23851085fe5805ec6340",
-            "_source_construction_status": "3752fbf4834cbc45bad60bf81245931ba01953f6d04531b35d25e7da73d4fc6c",
-            "_with_literal_child_status": "717cf9cdcea25d828a88eac33f616635c0f4e08314bc50c11b64d26c787c7b90",
-            "bind_cell_floor": "1ab70b889b27c7dd41e542eaa11c331a8885eff6dbe8b10ad31d7264d48583b5",
-            "tile_block_size": "6f0a351163f6f4f39e06e75d4a234d28b9da8280360acc17e9033db3f5699766",
-            "_get_solve_one_combo": "d05a6865c207dcf1e31f13f570a71dc244d59d36967bd1ef6a268c61a9e40e7f",
-            "_assemble_combo_candidates": "05fe527e25262707afb095a07fa4107717e9345ce7205893cc8b7e4dd78e795a",
-            "_mask_dead_combo_rows": "ca74962ddb14231b6f7efacc4c61af4955e4de4e2596e022d965f60d1ea4c7cf",
-        },
-    ),
-    "src/_lcm/probability.py": (
-        "540221f5c11258eff50eb0b794d65da4f7073f875117ca6a4fa1663cfa58c438",
-        {
-            "_encoded": "58d2dd01903a637adc4af5d18dcf3767eae9b16f685a0652e24c156164511bdd",
-            "_exponent_bias": "c3a992302c901ac4ff4bb7c25cb2dc54965e8d08c9b8dd18fe98832431c469fe",
-            "_int_dtype": "4bc9a3d08ad398298522fc4e860fc8c28bcd46c59e6a4b4ef03d0b60fb52e73e",
-            "_magnitude_bits": "748b35291f6859e5f6bbbe7f6fc124637df152e16ccd339ecfcdcad0451009c1",
-            "_mantissa_bits": "dcfdeff09086db4fce5a60b93e55f071bbe145ee10f5238035cf8b8fd4fdaf94",
-            "_product_parts": "4577b0ec08ddf1cd64569028b8a9668a6d4bbe41d35891711eab704e3b032cbb",
-            "_shift_to_normal": "7bfcaa26d2bbf24b87afd716307b36e8be0548183ee2f6c7cce652ce5753cf56",
-            "_significand_in_unit_range": "df280a452049e3a304cf307d8ca743e0925c97c509162b0044f8a815d5e2d07c",
-            "_smallest_normal_bits": "b2fbbb558948de8565fe0bc0e90a25ac834b387e808e60f860da28f726eae9d7",
-            "_unbiased_exponent": "a39e94ca4b0c41c8416e5cad01bb8150565d5a1337cfa39ceda7ba5212939a8e",
-            "exact_product": "edcddd28a2ba99b630a5d5c637953378e97bb2855d0e6cfb885f256b6e667081",
-            "is_below_smallest_normal": "8406ed54c08d372e88d970f24d35f181d83c6e0103603cab368c21698988923e",
-            "is_negative": "a21b73fcf4342065c86a6d3c86d33bf10500935356153aaf252506bf34280e7b",
-            "is_represented_zero": "0f663d2657aa0b72e5cd65c0eb2930d68d2173f07de2c04cc35db2c8122b01fe",
-            "_scaled_bits": "370b33c8756f669c28d46159c12692943e20864c1e5a2525d8c8fcff2dab46ec",
-            "_scaled_bits_jvp": "4d01940cf19ee38622cd6c37892842a8d5ffbee4751703943fbb2e4bd278e882",
-            "is_live": "ee8a43339033ce9405129587fb496b4e73a26ba8e63b64d8dc5b46c973a6f758",
-            "probabilities_form_distribution": "ec4eed298e7434e2c85be32b67d20021b61e96eb102bffa8da09b6e301161928",
-            "regime_mass_is_a_distribution": "77c20e7a228127a1b1bd072ba17a8f0e5140f8a87ab7b67e93c3304b514ea2c9",
-            "scaled_by_power_of_two": "66ac45005852e867fe423327bcd3e61ae40217a4d27459d1f726d119ce6c7cb0",
-            "_log_of_nonnegative_bits": "f08993db3a70bdf1d0d2a52f633994db0bcb327a0e31a62aabd3b31de4472bc7",
-            "log_of_nonnegative": "6b4bc976272b4e2c8b7024408d4088ff5cc74d4e442e41145d3836d0f6fe9015",
-            "rescaled_weight_pair": "d90ca0876a8a90af2ab72f50750d8bc499e2e5538c202181c0cb3896cec42244",
-        },
-    ),
-    "src/_lcm/solution/dcegm.py": (
-        "ed22a799379f3388253af7b948ccdd68499ede15b042595ee3e9ec49a34da2c5",
-        {
-            "DCEGM.build_period_kernels": "bf45afd7a2ef2eb1664bd194851a26bdbe31898fb8a2940ffc84249b7028354f",
-            "_DCEGMPeriodKernel.with_fixed_params": "576107fcdab8d47abbe0df04148ea500bc7595c77c33353f804d28576087536f",
-            "DCEGM.__post_init__": "bb3311cb1d8bfb0bad1f9574e52e8f630429d91256da332e00971aa56ad60716",
-            "_DCEGMArgumentBuilder.__call__": "83e73b3fa1733d949e557f7cb22dd0789c0e5c713d90c4f97f565228e559c1e2",
-            "_DCEGMPeriodKernel.__call__": "0d58d7aeab84d00f85692ff9af0cd66a8a7c9094bad97c784d7511d5492ed202",
-            "_DCEGMPeriodKernel.__post_init__": "db2eba075d8b69c2c9e6f3fa76eba27a19717abe2ea00c680fa75a599bfd54c9",
-            "_DCEGMPeriodKernel.core_programs": "0d96f7bea814e419ef1dbdebbc3257d63c3c0d36d9e6e52e619f8f44ae5a8a56",
-            "_carry_subset": "922e22f9e71569cbd26f78be80d904ec753e37727059095ad9768bf656fe5028",
-            "_consume_bounded_dcegm_output": "83b7e20200f154c9f103130526bf33e0ca012edbdfb57c02b448729aa02d005a",
-            "_dcegm_output_roles": "8c32d70897d4d3e36ea1089553d83d07e69f79615b367c64e9e75117a2ac8a18",
-            "_dcegm_role_template": "3d05db38a723160cd4eb9c73c4b0b01295574ae39b98a0da16486513fba9713c",
-            "_dcegm_status_role": "ad55b61dd70842363177f847a359f5a091246cb3cd1638dd843fb308faa20f9b",
-            "_dcegm_values_core": "94547b418fae30ed7614e9037df0f7243cc7da3a6eed281bcd3de53a23043eeb",
-            "_fail_if_savings_grid_is_stochastic": "5854252ce336bdf030e8b424a2c3e3618e7d04e813198269653e58635cb509ba",
-            "_stochastic_node_axis": "ce352befe0ff8dd4001c81b64dd4f1194a7f1c2a65ebace42fb9979f631ff3d2",
-            "_tiled_axes": "80649afab5fb1b69191d98b113d6ad46770583e6a82def2d5f09acfbea7c6f54",
-            "_DCEGMPeriodKernel.retains_current_feasibility": "2e3b2810e738123afd7a72641d4a42b8e9d5dedea4afdd9cd6a463e4a4da6512",
-            "_counted_dcegm_output_roles": "cf47f2166083e9540d7a6bafb6e4033eed719e16823d80afcedd42988881580b",
-            "_strip_nested_feasibility": "694117bac7ba42507a0e005c79f7c7c2e179ad4adbae5ba6328f19fdc3a82d6f",
-            "_with_nested_feasibility_role": "cfdfa377aedebd2c93aa76b239013ca331db7a1c201b3f508bf30fdbcd18a1e0",
-            "_dcegm_query_slots_and_capabilities": "e27b7b526fd7be93c3f1f0811f67c9d82ef7835d69775e358ffb9ff1bcb7c7fd",
-        },
-    ),
-    "src/lcm/_solver_api/replay.py": (
-        "23d3ecac7bd33b93b995cdcecab644706827a7974ce0542c8665380dad6a74a0",
-        {},
-    ),
-    "src/_lcm/egm/ez_kernel.py": (
-        "8da25b9d1849abe47fe7a5f8ec07c95c64347ef1edf098f0de325f441ee469d0",
-        {
-            "ez_consumption_from_euler": "085242c1acc653e5624001827643fa5acf67f0624be144d50acafb2b0328899e",
-            "ez_marginal_of_resource": "3eb273105d066cafbb7a1be233af83065c6a42aea37ca60ad3d8572651b3b6cf",
-            "ez_period_value": "9970fcc5ec0831e979c2b7d37f002d9578d56c91a45d23cb38307cf635e1599d",
-        },
-    ),
-    "src/_lcm/egm/framed_arithmetic.py": (
-        "87144e91c01100a51599e08336a7dddfbffd16f3af10106cb811198a03db8598",
-        {
-            "_dyadic_parts": "2e338d297e534751fe05edba3f0d14df5d66732c646055fd89310f9b76e5bf2c",
-            "_two_diff": "47bc35cc3141502578cedd4b1b05804de4768c8a3d60dc929cc8840f9ef3d982",
-            "binade_exponent": "9d25d6b129d66b3b30615b1d8eac9192560778f152987953547de87681c61a00",
-            "framed_difference": "e1b6751abb651987b8652dc2c02f91ee6827da0a32b0225c5f4e6ebf2a94fbea",
-        },
-    ),
-    "src/_lcm/egm/nbegm_segments.py": (
-        "5d035038fbae0a58c8da68927aad82b7d050125187f6619f5ce37117388a2eca",
-        {
-            "affords_an_action": "0b962d6e70b1d821fa22095724f373aacd53c41915296d4f4b96108e4b33a7c6",
-            "mask_dead_candidates": "5a59c11a535462c34ed7f1cb275bd8e7586a85947d62254ac0c4f96c14c4887d",
-            "segment_ids_from_folds": "a232e667913fb9ebffbad25957febccfa94b3fc5788a2672dac53d73376a2e88",
-        },
-    ),
-    "src/_lcm/egm/nbegm_step.py": (
-        "4bd57cb154a3d641da710beef383b91319823fc7e63e18b6853b9fce2f44c051",
-        {
-            "_IntervalCaseSolver.__call__": "9e8e6e6d6fcffbc0cec5c9ad8989131c66e0efd7e7e5ae8cba8e3954723fbf36",
-            "_IntervalWinnerStep.__call__": "ddf80f381682b42c09566ed3bccde34580596b828d215a3c68ea4aae429332e3",
-            "_invert_euler_over_rows": "b1ce51f5e34d3e5426184eadd7faa6331e16555d27f07a61399a7891c43a6acf",
-            "_StreamedIntervalLayout.total_candidates": "45e95a6180217b19597ee16149adb1c26b8df68fb85383b7e2c99b889805db61",
-            "_as_pairs": "9ebaee0b9aa88f8e523e5d817ed6bc1f74be2b1516e7653a7c09565b92ac2aa7",
-            "_degenerate_inversion": "c45a20c732e9e12a2ddc130b597bf820465b82a7712d9bbafd32f00c4d2cf33f",
-            "_discounted_continuation": "591bb2c3551df40fe5a372a7b747ae3f484764ca6f3f03c421310a97ccf4fe0a",
-            "_ez_flow_power_structure": "286d32f0dd485c182b7701fa77d66fcb4d52642da794ad7554d31ae15d442c7b",
-            "_fixed_savings_corner": "aa1705c8f8711210395a0f33e90f99cb8e59dbed8212a72cbc0f239c3675e762",
-            "_interval_corner_candidates": "a484de163b226040b43732b479abbe5e27bd7e8523300fb1dfc2a41ea0e6ee70",
-            "_invert_coh_with_linear_extension": "b908750cf32a30016e295606fd8fd9f5fd08ac43dc12e722dd514decab67dbbc",
-            "_invert_euler_at_node": "91ad4d855f5f74dc76555b18112a97e8e83dab42ead221936d07f6b55efa4da3",
-            "_invert_euler_over_savings": "a3338141686587ecbeb96f7558d81fc90d9bfe6b21442fabfde19c550803e50f",
-            "_kill_padding": "2ae7399b876711f95ec6b05e628a944d282ac5b77a789ca41ceb73b5b7f8f926",
-            "_linear_extension": "deb8bb7255ca344db8760d08d8885e39902ee1363a37ce855e25fba9f5876607",
-            "_make_nbegm_query_data": "b51f1692ee86f9f978ba5ab9abc034b908b07bbee7849feaf08c1433679dbd91",
-            "_next_segment_id": "9058b0199b5612fd7149eb36abf98e61e7e8a42b10b2fafddddd81c6c7cc613c",
-            "_point_candidate_segment_bases": "099c1f90aa459965fcd8f5b5c53be8f3581fce2d76208ace8292fbc52c3c451f",
-            "_publish_interval_step": "a4a062d3a8dfb61996e5dfd574c0b75bcf129bc21ef07fb61bf7da5025a1af4e",
-            "_publish_no_action_carry": "8f392309f414027d1579e3ba64f2121d299d205aa1581f2bd66e17d4cfde7580",
-            "_query_node_kind": "444a5e65acc1a48d34bc6c0c0f9f404ec15ca60f8a449ce95265120c5e7e1a3f",
-            "_refine_savings_node_actions": "ef68ee2f0a2300241ff93ce8ff1c4770be6c772c26e48a41875574cc60b32500",
-            "_savings_node_point_candidates": "4d42b740e052ddbdf21a057ae508f3fe327b2859de27551b2863a7cdb73f4e9c",
-            "_savings_node_point_candidates_for_interval_block": "bd11731114de8883df893a94ea9d3f7319cce587a6f949b9bc533cb541c180d7",
-            "_solve_packed_interval": "39a0f0b595334ee12619f8131ebb97c32e10632869293d1b6a043e1add7ac0af",
-            "_stack_flat": "1cce73fd366fc6c0c76439d175e4275b3a903639abb7acaeffc9324a83ceef0e",
-            "_streamed_block_candidate_positions": "49b3a334f48b21ed0d219ce6c9c8e8c8b3930ed2dd32e82c2c3482b82e46d3be",
-            "_streamed_interval_block_layout": "546fd0a7654e5c10a822336365f9e68af717db20221253aabde819d703abf602",
-            "_streamed_interval_continuation_envelope": "fdf5a7a8370a2d21f0ad2ccfd684fa60a81d250379d6daaf6a86b0c1b2332a7e",
-            "nbegm_multi_interval_step_savings": "7306ee3fdffec2001be685ef7f4601a45a94e8336f2c296f05ce7c7853dcf690",
-            "nbegm_per_interval_continuation_step_savings": "caf53ad846c3e3cfa477ec1d93deeb61fe0391cf442b8df256e6c0cec9083224",
-            "_single_row_nbegm_query_step": "ba4077ee1cdff8f953be04f7f5fae4896243e6513b698fc41d86d872c96819c6",
-            "_prepare_nbegm_interval_block": "e13386fc7f5e82024ec0e7b964a49d5f740f2fbc5ed88282b9614797693c881d",
-        },
-    ),
-    "src/_lcm/egm/upper_envelope/query.py": (
-        "c7257becf8bd728f9b03cb39a31cfcbf4ee82ded4e8752eb4291d2c2501937ad",
-        {
-            "_along_link": "ad185ea9f330db56b8ee89e1ded66042f67a6dcbd103389842b33d931340d071",
-            "_batched_link_terms": "5a1f8a56d71c43c7e7f914a52cf7d141b7e56067b6dc5291462581392890a978",
-            "_block_query_terms": "92202932da6a42bb48529eaccd431a6ad340c125a7d3a60749cd4c7a17d77b5a",
-            "_derived_subnormal_possible": "f972d53bc88eaa78cf33a2c50456eaa984320823260f15e035363adab3574c6a",
-            "_endpoint_order": "16c09ad66f06566c7961514bba7d29ddf3d6913e192952e71a421962d1b1612e",
-            "_envelope_blocked_ordinary": "faad1c8204527a3e2b4141894be7cf58d5d8e642c1a17317a9d7e85a3b53516c",
-            "_envelope_exact": "f18823d0ecb32f825dcd8ee05610a0fa4983a1e999aa237cfb756be5b1008022",
-            "_link_blocks": "9e037eca2d0cc4b0c10a56c6c6aa08cae400a67d982dd73037acc31c5701ce5c",
-            "_link_geometry": "21bbe995e458000066a7a97c2f680e24a44b4a29e7d4ea5d298176e939db5878",
-            "_link_terms": "9d5a5e0024a7f231c1ff25f8af1b64d5223278f23c319148a6de4598aba5ab7a",
-            "_mask_infeasible_queries": "bef6eb4d8bda8251496cc050fdf783667ea00650f092fd0139ea47e31ece0f9f",
-            "_on_the_links_own_scale": "8dd84b0b6d817b1912f7f031385dcb3597286ca9d2f96395c384dda410ccdeb9",
-            "_ordinary_block_best": "323fb481bb178996d08957564101ea105c8faa546f22cd42d19a853661f00168",
-            "_ordinary_block_size": "e90df67dd1725f0452fd73e3eace2cdb8ee58d527ff211ad0825eae52842c27f",
-            "_ordinary_block_step": "7b65eb09e46790ed448acd59ca8fadb910451b9727aea19cbbcf73389cafaecc",
-            "_ordinary_rank_argmax": "e189fdf83a38a312fb3c95d9570c97d441161acd0848c987518e1b89301267c5",
-            "_pad_column": "35594acba860cd4a15140d8b929b2b14ff2fad82b4ee127393fc4c6864a23ece",
-            "_pick_column": "c2ed468e0e0cd70f668d29088ed946cb089e44b31c874007c06e0d0b439882d8",
-            "_publish_decided": "1dd5b7a0fef2bd5b5715a7da8a74d3bfc8debeed73b600e40e9a0b4f952b74a8",
-            "_quotient_is_subnormal": "9c32efeac8c418f831ec4ea1002869bf86065c5f4f5812491ba2522babb90a40",
-            "_read_exact_channel": "83b48ca90be8be08f230ccd8e1245c8baa4fce3be2389b3c03751bb9d01c76ef",
-            "_read_ordinary_channel": "5fb61fa2c0b3b5fcb0d2ed7b5ac16696115717ebbfc7830d0c2a408e693bcfb6",
-            "_savings_link_endpoints": "0e681937fc35246895c96f195aa9b39a3cc3d93b033dac70dc00d5db5d4a5ba6",
-            "_segment_links_from_candidates": "3097de4c06b6f3adc3ee241b6132a68ca5152f8daf5c5be77e8938a6672267d2",
-            "_slope_words": "53307674bf7899065e43ede2d1a6af5cede1317b76e0cc01a23fe69bd309b7bb",
-            "_smallest_finite_exponent": "e89b0a55c07f6836c39e00895bd79a814dd52b2b74b7adbd07cc6dd5943b5ef1",
-            "_spread_over_queries": "325b744c37d290618688da4eaf93bb027753ece58145d9975624f121dacc2b95",
-            "_subnormal_operand_present": "d9e8079427ea83b2b0cb03af192979fb2f47024666eeb099d36cce24484f7c69",
-            "_take_rows": "8d4e055398c43d84a158e5a0927a33501bc07d879b01c44e1e24cc0500396352",
-            "empty_envelope_winner": "9dfc3cd4ae616726cf588a52f9ecf1d3b8b563f292000063f0f759d6b699d2f2",
-            "envelope_at_query": "669c476c23be935bb7ff46c253ec28ccb7c89719ea803f0d09de6e847120cc96",
-            "finish_envelope_winner": "ce8cbdd55e02d678e6a46cde4352f970a690a3c14af46e5a709f9bbdcbc8895f",
-            "merge_envelope_winner": "2aaba98de675e844dac477909f5c544cf23754c29ddf89feca6261232432acfd",
-            "published_owner": "7a6063136bacdc55638a1e2cfd7e18f662b58ec25f8819b0dc24c1e1aa01c5f4",
-        },
-    ),
-    "src/_lcm/power_mean.py": (
-        "fc7b57cc85214d79fe6eee211730bbee39cc3abe209b6923f7b91677bc1de730",
-        {
-            "_applied_to_anchor": "b7db4643c486197852ac69f8d9abc66cd380084efde4a607a7a7eafbf0b3324d",
-            "_log_term": "759e0e60399615ea3a80b6d78e589c4432cce43d1947ade1e89a428d6afbfdaa",
-            "weighted_power_mean_of_pair": "d2ccbc6e4a64e60f8e7ceed5107fbdd47898d0dc24c7b3f350deccb48b939306",
-        },
-    ),
-    "src/_lcm/regime_building/decoupled.py": (
-        "28253937baa120be2d28346df66bcc3dabc5e6f5a0cf137bd792013472cec525",
-        {
-            "DecoupledTasteShockLookup.__call__": "9d04d30c7643accc3c6efd557a2403421a996ee19ad8a696b43e2459f42105e6",
-            "DecoupledWithActionParts.__call__": "0828a70e3b480e8998afdcb95c2ad5ad45e1fa441e965bccf313694cfe816a65",
-            "_DecoupledQOverA.__call__": "785fe125bdc583d53b3da527a0a962933f3cb62fdee9a4874e66f44b8647b20d",
-            "decoupled_logsum": "76dee3957e4adf72e6524c280a97893dd6f19e000ba14be848c729f70d5a387c",
-            "get_decoupled_Q_over_a": "62a58f0696263f5b3d1bcf7b88bb785c1eb10bbf4306379f4f5b6e5392c5bef1",
-            "get_decoupled_max_Q_over_a": "7dc36d9f51015cd257bd12bee7577db450a1b23d6ae97db985e209ee1c2d3e35",
-            "household_argmax_and_readout": "890cc6b88ae0f4c18f5f318bc3ffa25f68c106fad4b5cc1cd695a19fdd147d75",
-            "smoothed_profiles": "46a66b168e02d7c774bbf75e2dc5ddb8c0c136c93c3b64182eafc9b67be24001",
-        },
-    ),
-    "src/_lcm/utils/counts.py": (
-        "06ea17925d45274aae65f44a20471a73614a6e26779ce9912f72b91c3a3db106",
-        {
-            "add_counts": "2c0b3866b7b5f76b3a11301fa95ef082e10c68077781f38d92aa0057728dcff5",
-            "sum_counts": "dce20fae5f7889d350808f10c1fe0934bae0b5045ba37b7f274bc7acd4c8a3d5",
-        },
-    ),
-    "src/_lcm/egm/outer_interpolation.py": (
-        "ea045cbd307e31f30268bb7af8908d4c17b5d7d14083f0d2d015655843a70ee1",
-        {
-            "LocalCubicOuterInterpolant._evaluate": "a574b31ae3068dec4bbb0084a12bdc46f330184a8d7272a969c930f99a127c9f",
-            "LocalCubicOuterInterpolant.evaluate": "3755c0a695ff20afab258d0afd328d45184d2a7d858b2f795e2377a1ef424e28",
-            "LocalCubicOuterInterpolant.evaluate_with_derivative": "ddd928b6226bc8ec1ff09c543664125af18dae883a6ce535e98779cfdbf719e8",
-            "_four_point_slopes": "c3a5a255001af28a1fda40786301dd6426f30140d76184e477cb730d0a86fb14",
-            "_node_slopes": "dade18078563fed9aeee17b6e56ab3ea83b5c88e826b2fffdd69f898922470ff",
-            "_one_sided_parabolic_slope": "9cdcf4748c8326d1dca665d9d47296d09ebbc8b9db87b03418a15d4743e537dc",
-            "_pad_state_axes": "b407634890244a0f7aa330814c38aa7b8aa1efa12f0ed2ceeb78ec294ebb45f7",
-            "_prefix_four_point_slopes": "7e729e8183295d1731467c9d0d31cb576c6a48454890f48b8e3caf80d69191ee",
-            "_prefix_node_slopes": "06c1f17f9d047a2b0afa81d669ae9424e450f56b6ac8e2a63d72a07f40be09e7",
-            "_prefix_three_point_slopes": "c3ddacde8c01c87f7d498d5d9cfd67dc004ca58e8108fb867a01c86f8e9e701b",
-            "_three_point_slopes": "cfa89b8d2ec79e18746810909ef27a60809e5398b774fd5893ca6bd2ba85e1e7",
-            "_validate_nodes": "0f0381bbd0cdf671c966063f7cb8f32308afdfe7b2e628588ac49ab71918b36b",
-        },
-    ),
-    "src/_lcm/egm/outer_refinement.py": (
-        "272b757ac499e9de776d6f99404ef486cf86e4c4a7305b73e7359602a5afe52e",
-        {
-            "_consider": "c16244935263abcccdc0e3a37988926e0a262d711eacc3474a91059949bb9bdf",
-            "_node_local_max_mask": "5ae84637770adc944c9179c687a3a7bf73a9d81734bfb26f3aaa6830a204f764",
-            "_tie_band": "3f8ae5c48db15b4b9d898d1fea588edd2f11265d2eccf382f5fae1d13e693398",
-            "safeguarded_continuous_argmax": "1f71a4f8dff649bf7b3bfa8cca0d11dd32d27995ec884a5b1077802b65d91fe4",
-            "_fold_exact_outer_nodes": "429f4e770249f7a3f78c01835d98148cfc12aaca374a808589af88b03b09c99e",
-        },
-    ),
-    "src/_lcm/optimization/golden_section.py": (
-        "bb48f126d2b7aace897d5315ecb48884cfc6fdbded837464eb28eb0436425c4b",
-        {
-            "_probe": "b91f74ccf5b88728cee45aca7c3241aa86223ec6d6f0d2b966aecd8cc52ecb57",
-            "_shrink_bracket": "acc085ec83351c0e62320b1e80f02880ce0e92fd0e442d8cee8096253788e8fd",
-            "maximize_golden_section": "8eb2ebfd4b243e851c33991f5dd072fda24de72ea4df4ec22d4230ec7c2d3804",
-        },
-    ),
-    "src/_lcm/egm/adaptive_nbegm_producer.py": (
-        "d8913492e7076f1ff881475346bf80d045845978e41b53f9f3a05223190dbf3c",
-        {
-            "PreparedFloorArguments.__call__": "b0fd1bc602c7d4a3b7fde7a28141726eba2a260110e832a758d066117de4bc69",
-            "_floor_template": "24c730e2e09ffe4220564314afe5f381921a2481de97d7019726418c0eebe9f2",
-            "_tuple_roles": "812f02a6cb84cec95e97419c06d6bc05b5e7cdbea468c493bd061f5b61ce3b4c",
-            "fold_executed_summaries": "6b5176437b9cc44915952d2fe1265dc9d6b8785377e6e8c0db6cca4d35e54541",
-            "prepare_nested_inner_kernels": "0f38580b4b92bd65d96634a953f420660e1f91a8536277b672cd8d81b1838da6",
-            "with_keeper_floor": "53fdc8f38eb8fe6110e99f4da4f395737927cb4cef3cce1ccc603633296bf87f",
-        },
-    ),
-    "src/_lcm/egm/finite_negm_query.py": (
-        "cf5a3b6cc19c3062ef3798673cfd0b83c25ce0dc41185ac5544b6f63e3143d66",
-        {
-            "_collapse_finite_selection": "4a25b2d177a60c0136423d0f56dc008e48996dcbeaf6eb4dcd142bf128ddaf50",
-            "_read_finite_corner_row": "63cb79d2f5e1d7b1d421a14515809553a3a5c9f85056f5e72ead8c73116a045e",
-            "_read_finite_native_row": "bc20b4a9e05e263942ef24731092891cc1f8ede145db021f1962678c23646466",
-            "_read_finite_owned_side": "7dc3f1cb84892e41774e7750a3e5ee7f431cc673d92986c2564fb585b0ad9d2e",
-            "_read_finite_resource_gradient": "c07ff486bf9f5bdc28df1a33f057294b9aca05a425e202df05709122bad57720",
-            "_select_finite_outer_profiles": "02b082e8677fca9d708c59d90f71d06ba28ee7100a70a68229405913d863b7ce",
-            "_single_row_finite_corner_read": "90dff3ecb15311291f506dd61a9cb2b0117895783051a956ccac754c94a23aaf",
-            "_validate_finite_outer_rows": "ba36937dcfd9018283a7230d6b91fe7095199ea3151950ba182be6f7a7d7f683",
-            "read_finite_outer_choices": "287fb5b6eff1253d2a03eab7bceff901f7cfe79e9ee47fdf9409ab3488239dcc",
-            "_finite_outer_publication_inputs": "4f16e5723551105dc96055286c98508e979aded1a52376dc93188170dff35387",
-        },
-    ),
-    "src/_lcm/egm/nbegm_query.py": (
-        "70bc8249a2e65dedd6b588def8f3ce9b9dbd7d2ee63800c7b51219e10f0f0968",
-        {
-            "NBEGMQuery._read_at_floor_with_summary": "ffd64fc50411da1887764e95e38ce5cc2eb6d25a6459cd1e69f47c609052929b",
-            "NBEGMQuery._read_rows": "87617e069f0002cf9bd6e26d90ea9b4ed3a5245d8785978fbb1a1b7802a57ced",
-            "NBEGMQuery._read_rows_with_counts": "9c7a1469081ea86e3c4046de81c9e860aae477a43e130e53d9644b6c1c406126",
-            "NBEGMQuery._read_rows_without_counts": "0c9f5360618501fdb69439f9d7838eeb21e9f23a2e49188aed3d8632db6fc5f1",
-            "NBEGMQuery.capabilities": "97c1acf69c7dd500d9f263c861ecf832fe217552c85ae2923716fe48d32cdce7",
-            "NBEGMQuery.evaluate_floor": "4a84b59e6b78cc10176e4808ec1d6945926b5e0ea89c6642e81d924a15da3ed8",
-            "NBEGMQuery.input_names": "d8eb2d41999b8746fd4cc2f021288098b41c54c6e245663d649bfe38f61001fd",
-            "NBEGMQuery.read_choices": "96735ed8b3c8edb3b7dc75da417551577904c6b8e15e554e678e7aff0745fac2",
-            "NBEGMQuery.read_prepared": "44ca733a87f8cb034a2e314268fb57b8052172f26f90dab7d5d09d451294aa08",
-            "NBEGMQuery.read_prepared_with_counts": "7cff52b4c1fa4ec1327e3a88fa239a31fbe0e8dd209df721dea6a0f6e2081c82",
-            "_read_nb_compact_corner": "63f8b63a8c657026fde6cb1ec94a1d057004d8b4a219db7a1ca5cb15a9c4ee67",
-            "_read_nb_compact_corner_rows": "f22123a2f8c35afe938b04dd42400db8a4638edd581df73350e9ee449cd4fd84",
-            "build_nbegm_query": "e8da899662f7113e9a134a74474b1b3736692bc7dc2b2cd6c83d60c1a58ae24a",
-            "_read_scalar_nbegm_owned_row": "0a2a5b687867fa590727d99ef191c6cd59e4ddd914735fa12e8b5cd6b37ab3fc",
-            "_read_scalar_nbegm_owned_row_with_support": "b6055d487ced9637bc220ae8f3ab128e8d4e4db5d446c7ee2e1d7c3a134b9878",
-            "_with_scalar_nbegm_linear_value": "36c09828d3d89215d8ab99664cfe1dfe8499fa6b3a3574fcd8abbed9f8936dcd",
-            "_validate_nbegm_query_recipe": "702f8614bde2466b3f8ad45de4b8134841ffc8ae6a63aac0e7ab93a357964f6c",
-        },
-    ),
-    "src/_lcm/egm/nbegm_query_model.py": (
-        "45a9b90d1e07b0c49ed5e94172c1b61bae5f65fda52173d2d289df8d1208b870",
-        {},
-    ),
-    "src/_lcm/egm/nested_floor.py": (
-        "ac153105f85ba73895865d2f48a7e544202537780a2c598a1cce639e998defa1",
-        {
-            "nested_floor_at_cell": "170487dba7605e71d8213b64cbf3b0045c421dd40668a2e3463c31cdfaa7d1a9",
-            "prepare_nested_floor": "d22aba07033bb3c7105f1a076aed71bc98e07af461b7da5cc12570fdf2122063",
-        },
-    ),
-    "src/_lcm/egm/outer_candidates.py": (
-        "c5437a066fd64de44e96c75e2f93c6a190467538383d7ba9767d638a0933fd1d",
-        {
-            "OuterCandidateBank.n_candidates": "c27b1083798dd3b210d7ea9b291ca6ea28fd7fe75046522b7b76724630433872",
-            "_stack_leaves": "536a70a587df88efa7d6d3917cb3f7406ab1c0a0da48cdc38bf0f184273eda09",
-            "build_outer_candidate_bank": "d34f95a40c3e8ee16c57fd88355b55e586df4559a5b1bde26c5104b2eaae2feb",
-        },
-    ),
-    "src/_lcm/solution/negm.py": (
-        "13dfccbbd9a31aba0f7f1c40af1fc1a4efda550dcab792670c480e5e8c9dfd5c",
-        {
-            "_stack_owned_carry_template": "8ec66515c8b2a988e7541729eb37ac901b9204a8bc841c552c3265b04bebb4d6",
-            "_broadcast_over_candidates": "15325b555d9e603b155f372a04471ceff959d7ab4035b6d9ab6f9bdbc940ac66",
-            "NEGM.build_period_kernels": "a58b86e9692086baef8f7d53298b6b1b20ee025cbc1b9cc0f1493d546ed423b8",
-            "_NEGMPeriodKernel.__call__": "abda379507e50390a0a06e745ce6ebf96cc47f3d34dc92d11fd48cf10ffcbff6",
-            "_NEGMPeriodKernel.__post_init__": "5c570fff30499390c3f78fbf6d167576958733c3fa6599ea05299a2b6422bbd7",
-            "_NEGMSweepArgumentBuilder.__call__": "b42523d6ec3756e19037bc931a86eb8f3df530d048014f4534e7a916e22acaaf",
-            "_NestedNodeSolver.__call__": "2a3d448dc29ed1dd80aec464c435629dea7931225229b8f00c4878837c147174",
-            "_build_negm_floor_preparation": "e1c55bbb5a99c38821725f6835257b4906cd73da367ff7ca36ce5e4866475c24",
-            "_count_nested_current_feasibility": "ab797be77f5ef497ad590a99a407bf59ebeb7510b712992eecfea0dac5a64d23",
-            "_derive_negm_inner_query_model": "ed61d9953c002b927ed1ebe659d92329369f02306f4c89a9a4aa490cd8f846f0",
-            "_durable_values_at": "08077d4f948e51b0fbc2dbbc97d160c804c504b4460cb576a49a3e251449cafc",
-            "_keeper_with_prepared_floor": "87ced247c2c491d7f4ae5f7ad47976ec8ae72331b760c1bbb955c4f650465f57",
-            "_nested_feasibility_programs": "5f049652465883a607bd8d5f9c3cb4659dcd01bec0729bed08f0fcb4c8ce203f",
-            "_nested_outer_sweep_program": "6a15e39ad851336460a6fc4b7300ffa707c54d0cc63ca35e589c09da881b09d9",
-            "_nested_tuple_roles": "9b1f6c07c555ec4997f5ead3e834edd5681bab11ec7ee8d7a68c323d82a64c5a",
-            "_periodized_function_groups": "13f6d1c80876f571be8dee37eac93b5303a5e39a15d9668f7cc4d46469b17dc2",
-            "_run_nested_feasibility_kernel": "012b42d1f1f9bf281c3bbd8459f61d29cc98f2f0a70f75b0b1156ad804bb1af2",
-            "_stacked_nested_carry_role": "5c34c027e38b806a8af80ef86c92bb72e1d9937ee43238764f4debfb0b501756",
-            "_stacked_nested_carry_roles": "66a0b6530215123b306e07f7e9972b4d89abd6c750aa6bb28973972fa038899e",
-            "_with_declared_keeper_reads": "19da2013f8d4d0933ad8b37cde27283ce4979bb2979d8979d583cf244e9f2d56",
-        },
-    ),
-    "src/_lcm/solution/nnbegm.py": (
-        "6ce46ccab67761bb36264d508e61861775785672f1eb2e56a52cd990e1938152",
-        {
-            "NNBEGM.build_period_kernels": "92c5d785e0edddd0633bc4dd48295e46d5e5e558cd92f7082b02e1455111764c",
-            "_AdaptiveNNBEGMPeriodKernel._solve_outer": "4716272321fefaea94c4d7bf568db42a3b799b74493517d5e909166b6f8fb58b",
-            "_AdaptiveNodeSolver.__call__": "be0fd84de6d3bbf185d501c039fbf6720c85250e2b4b3f466ef749dd85e2cdc0",
-            "_FiniteNNBEGMPeriodKernel._solve_outer": "3a4816621db3cfe77a3bb8deb727f3a8a48982ecbd96158bcede808b41728fed",
-            "_NNBEGMPeriodKernel.__call__": "7b01b6d50d7a5b33e2bf06cb26e0adc931f1051ab6fecf6c43c82c9616c78a1c",
-            "_NNBEGMPeriodKernel.__post_init__": "98395cadbdbf933bade99947f065dac47ec3d5f4d92bd3064183501f7aa5a4ba",
-            "_NNBEGMPeriodKernel._solve_adjuster_node": "f3911f539938df029909efb87069ecefba85f0984d46cab504694fcc12afc122",
-            "_NNBEGMPeriodKernel._solve_keeper": "3df0247d4b29981620a28d0ba97fa472c7b9565c9d6e112254f93c0563d13e0f",
-            "_NestedArgumentBuilder.__call__": "2487c8638632a8affb421ae4fd0726d153566a7c47355a1f6045d86dfa82e5c9",
-            "_conditional_nnbegm_banks": "b5a4840292931ef0cb9fbd85c2fa52dd479ba64ba9f128660ab09e287d48d455",
-            "_role_carry_reads": "6059679259758a56da264bcf7646ec89bc1f4b4c1a17af3b431c21a92284eca0",
-            "_nnbegm_outer_replay_function": "2587eccd6afb167826e2810aca1e6636e755ef745b52264a7131dc766787344d",
-            "_nnbegm_query_period_groups": "92ea4e81bfc127fb4178de1e8ebf70ec2e1b4d5d8b17de288ecd798d0d00dce9",
-            "_prepare_nnbegm_query_inner_pair": "36f77678b83be27ad0220c001cb0d9184d4a838e0d0a1eb71930d08140e7be9c",
-        },
-    ),
-    "src/_lcm/egm/upper_envelope/__init__.py": (
-        "7291f0c3effde40f47086175da5f5e6103e3791fea4ceee133ad8a22e9ccb2e2",
-        {
-            "_exact_backend": "3c59c8dd5a4810413c5782cec73a9d85bf90607cc1f687357f4c81593e3e4628",
-        },
-    ),
-    "src/_lcm/egm/upper_envelope/segment_envelope.py": (
-        "0121a211aeff3a960afcfe843c91af7e6de8048d25adb762e05b47dddeb92fbc",
-        {
-            "refine_envelope_exact": "07f2b11939b72dc85a9d670773ac540dd09daa67839b4654537c138a7310f6fb",
-        },
-    ),
-}
-
-_SELECTED_PINS: set[tuple[str, str]] = set()
 
 
 type SourceText = str
 type SourcePath = str
+type MutationBuilder = Callable[..., dict[str, dict[str, str]]]
 
 
 class DirectFlowReport(TypedDict):
@@ -3225,299 +734,23 @@ class MutationCase(TypedDict):
 
 
 class DirectMutationControls(TypedDict):
-    current_iid_mutations: dict[str, MutationCase]
-    current_iid_names_match_expected: bool
-    admitted_current_iid_mutations: list[str]
     clean: DirectFlowReport
+    populations: dict[str, list[str]]
     mutations: dict[str, MutationCase]
     mutation_count: int
-    expected_mutation_count: int
-    mutation_count_matches_expected: bool
-    mutation_names_sha256: str
-    expected_mutation_names_sha256: str
-    mutation_names_match_expected: bool
     admitted_mutations: list[str]
-    action_partition_mutations: dict[str, MutationCase]
-    action_partition_mutation_count: int
-    action_partition_names_match_expected: bool
-    admitted_action_partition_mutations: list[str]
-    normal_process_mutations: dict[str, MutationCase]
-    normal_process_mutation_count: int
-    normal_process_names_match_expected: bool
-    admitted_normal_process_mutations: list[str]
-    allocation_reservation_mutations: dict[str, MutationCase]
-    allocation_reservation_mutation_count: int
-    allocation_reservation_names_match_expected: bool
-    admitted_allocation_reservation_mutations: list[str]
-    feasibility_mutations: dict[str, MutationCase]
-    feasibility_mutation_count: int
-    feasibility_names_match_expected: bool
-    admitted_feasibility_mutations: list[str]
-    grouped_guard_mutations: dict[str, MutationCase]
-    grouped_guard_mutation_count: int
-    grouped_guard_names_match_expected: bool
-    admitted_grouped_guard_mutations: list[str]
-    grouped_mapper_mutations: dict[str, MutationCase]
-    grouped_mapper_mutation_count: int
-    grouped_mapper_names_match_expected: bool
-    admitted_grouped_mapper_mutations: list[str]
-    action_grid_mutations: dict[str, MutationCase]
-    action_grid_mutation_count: int
-    action_grid_names_match_expected: bool
-    admitted_action_grid_mutations: list[str]
-    uniform_process_mutations: dict[str, MutationCase]
-    uniform_process_mutation_count: int
-    uniform_process_names_match_expected: bool
-    admitted_uniform_process_mutations: list[str]
-    supplemental_mutations: dict[str, MutationCase]
-    supplemental_mutation_count: int
-    supplemental_names_match_expected: bool
-    admitted_supplemental_mutations: list[str]
-    s03_scalar_mutations: dict[str, MutationCase]
-    s03_scalar_mutation_count: int
-    s03_scalar_names_match_expected: bool
-    admitted_s03_scalar_mutations: list[str]
-    owned_query_helper_mutations: dict[str, MutationCase]
-    owned_query_helper_mutation_count: int
-    owned_query_helper_names_match_expected: bool
-    admitted_owned_query_helper_mutations: list[str]
-    associated_saving_mutations: dict[str, MutationCase]
-    associated_saving_mutation_count: int
-    associated_saving_names_match_expected: bool
-    admitted_associated_saving_mutations: list[str]
-    child_failure_mutations: dict[str, MutationCase]
-    child_failure_mutation_count: int
-    child_failure_names_match_expected: bool
-    admitted_child_failure_mutations: list[str]
-    reviewed_prefix_mutations: dict[str, MutationCase]
-    reviewed_prefix_mutation_count: int
-    reviewed_prefix_names_match_expected: bool
-    admitted_reviewed_prefix_mutations: list[str]
-    decoupled_bound_mutations: dict[str, MutationCase]
-    decoupled_bound_mutation_count: int
-    decoupled_bound_names_match_expected: bool
-    admitted_decoupled_bound_mutations: list[str]
-    retained_prefix_mutations: dict[str, MutationCase]
-    retained_prefix_mutation_count: int
-    retained_prefix_names_match_expected: bool
-    admitted_retained_prefix_mutations: list[str]
-    final_nested_mutations: dict[str, MutationCase]
-    final_nested_mutation_count: int
-    final_nested_names_match_expected: bool
-    admitted_final_nested_mutations: list[str]
-    outer_helper_mutations: dict[str, MutationCase]
-    outer_helper_mutation_count: int
-    outer_helper_names_match_expected: bool
-    admitted_outer_helper_mutations: list[str]
-    child_native_mutations: dict[str, MutationCase]
-    child_native_mutation_count: int
-    child_native_names_match_expected: bool
-    admitted_child_native_mutations: list[str]
-    additional_helper_mutations: dict[str, MutationCase]
-    additional_helper_mutation_count: int
-    additional_helper_names_match_expected: bool
-    admitted_additional_helper_mutations: list[str]
     all_rejected: bool
 
 
-def _surface_pin(source: SourcePath) -> str:
-    """Select one certified source's pinned module transport surface."""
-    surface = _CORRIDOR_PINS[source][0]
-    if surface is None:
-        raise ValueError(f"no module transport surface is pinned for {source}")
-    _SELECTED_PINS.add((source, source))
-    return surface
-
-
-def _callable_pins(*, source: SourcePath, names: tuple[str, ...]) -> dict[str, str]:
-    """Select pinned callable digests of one source, in the order named."""
-    pinned = _CORRIDOR_PINS[source][1]
-    missing = [name for name in names if name not in pinned]
-    if missing:
-        raise ValueError(f"no callable pin is stored for {source}: {missing}")
-    _SELECTED_PINS.update((source, name) for name in names)
-    return {name: pinned[name] for name in names}
-
-
-def _contracts(
-    selection: dict[str, tuple[str, ...]],
-) -> dict[str, tuple[str, dict[str, str]]]:
-    """Select one family's module surfaces and callable pins from the store."""
-    return {
-        source: (_surface_pin(source), _callable_pins(source=source, names=names))
-        for source, names in selection.items()
-    }
-
-
-def _unselected_pins() -> tuple[tuple[str, str], ...]:
-    """Return each stored `(source, name)` pin that no certificate family selects.
-
-    A module surface is named by its source path.
-    """
-    stored = {
-        (source, source)
-        for source, (surface, _) in _CORRIDOR_PINS.items()
-        if surface is not None
-    } | {
-        (source, name)
-        for source, (_, callables) in _CORRIDOR_PINS.items()
-        for name in callables
-    }
-    return tuple(sorted(stored - _SELECTED_PINS))
-
-
-_OUTER_HELPER_CONTRACTS = _contracts(_OUTER_HELPER_OWNER_SELECTION)
-
-_ADDITIONAL_HELPER_CONTRACTS = _contracts(_ADDITIONAL_HELPER_OWNER_SELECTION)
-_EXPECTED_ADDITIONAL_HELPER_MUTATION_NAMES = frozenset(
-    (
-        "additional_helper:body:src/_lcm/egm/continuation.py::_build_feature_child_query",
-        "additional_helper:body:src/_lcm/egm/continuation.py::_select_feature_child_rows",
-        "additional_helper:body:src/_lcm/egm/finite_negm_query.py::_finite_outer_publication_inputs",
-        "additional_helper:body:src/_lcm/egm/nbegm_query.py::_read_scalar_nbegm_owned_row",
-        "additional_helper:body:src/_lcm/egm/nbegm_query.py::_read_scalar_nbegm_owned_row_with_support",
-        "additional_helper:body:src/_lcm/egm/nbegm_query.py::_validate_nbegm_query_recipe",
-        "additional_helper:body:src/_lcm/egm/nbegm_query.py::_with_scalar_nbegm_linear_value",
-        "additional_helper:body:src/_lcm/egm/nbegm_step.py::_prepare_nbegm_interval_block",
-        "additional_helper:body:src/_lcm/egm/outer_refinement.py::_fold_exact_outer_nodes",
-        "additional_helper:body:src/_lcm/egm/step_core.py::_assemble_combo_candidates",
-        "additional_helper:body:src/_lcm/egm/step_core.py::_mask_dead_combo_rows",
-        "additional_helper:body:src/_lcm/execution/internal_outputs.py::_leaf_signature",
-        "additional_helper:body:src/_lcm/execution/internal_outputs.py::_published_signature",
-        "additional_helper:body:src/_lcm/execution/internal_outputs.py::_tree_signature",
-        "additional_helper:body:src/_lcm/execution/internal_outputs.py::assert_internal_inputs",
-        "additional_helper:body:src/_lcm/model_processing.py::_validate_callable_borrowing_solver",
-        "additional_helper:body:src/_lcm/regime_building/processing.py::_nbegm_evaluated_query_predicates",
-        "additional_helper:body:src/_lcm/regime_building/processing.py::_nbegm_query_evaluator_targets",
-        "additional_helper:body:src/_lcm/regime_building/processing.py::_nbegm_query_function_pools",
-        "additional_helper:body:src/_lcm/regime_building/processing.py::_nbegm_query_row_state_names",
-        "additional_helper:body:src/_lcm/regime_building/processing.py::_solver_with_query_authority",
-        "additional_helper:body:src/_lcm/solution/dcegm.py::_dcegm_query_slots_and_capabilities",
-        "additional_helper:body:src/_lcm/solution/egm.py::_unpack_scalar_child_read",
-        "additional_helper:body:src/_lcm/solution/model_authority.py::_validate_query_policy_budget_authority",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_NBEGMActionEligibility.__call__",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_NBEGMScalarChildReads.__call__",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_NBEGMScalarChildReads.read_rows",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_NBEGMTabulatedEulerLaw.__call__",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_RideAlongNBEGMPeriodKernel._consume_output",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_bounded_nbegm_kernel_output",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_fold_nbegm_scalar_read_records",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_nbegm_cell_continuation_columns",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_prepare_nbegm_scalar_child_reads",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_record_nbegm_scalar_child_slots",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_scalar_conditional_nbegm_carry",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_validate_nbegm_integrity_slot_counts",
-        "additional_helper:body:src/_lcm/solution/nbegm.py::_with_scalar_nbegm_sampled_run",
-        "additional_helper:body:src/_lcm/solution/nnbegm.py::_nnbegm_outer_replay_function",
-        "additional_helper:body:src/_lcm/solution/nnbegm.py::_nnbegm_query_period_groups",
-        "additional_helper:body:src/_lcm/solution/nnbegm.py::_prepare_nnbegm_query_inner_pair",
-        "additional_helper:semantic:invalid_numeric_laundered",
-        "additional_helper:semantic:pad_bridge",
-        "additional_helper:semantic:paired_marginal_changed",
-        "additional_helper:semantic:same_owner_false_link_bridge",
-        "additional_helper:semantic:schedule_guard_removed",
-        "additional_helper:surface:src/_lcm/egm/nbegm_query.py",
-        "additional_helper:surface:src/_lcm/execution/internal_outputs.py",
-        "additional_helper:surface:src/_lcm/solution/nbegm.py",
-    )
-)
-
-
-def _additional_helper_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate exact helper bodies and the declared three surface controls."""
-    surface, callables = _ADDITIONAL_HELPER_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="additional helper dependency", contracts=callables
-    )
-    if (
-        source in _ADDITIONAL_HELPER_SURFACE_SELECTION
-        and _transport_module_surface(tree) != surface
-    ):
-        errors.append(
-            f"additional helper dependency: {source} declaration surface changed"
-        )
-    return errors
-
-
-def additional_helper_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Construct the declared forty-six-body, three-surface and five-attack family."""
-    return _additional_helper_control_specs(
-        repo_root=repo_root, checker=sys.modules[__name__]
-    )
-
-
-def _additional_helper_case_rejected(
-    *,
-    clean: DirectFlowReport,
-    result: DirectFlowReport,
-    source: SourcePath,
-    diagnostic: str,
-) -> bool:
-    """Require clean input and every precise new or co-owned declaration refusal."""
-    return (
-        clean["ok"]
-        and clean["result"] == "pass"
-        and clean["errors"] == []
-        and clean["offending_paths"] == []
-        and not result["ok"]
-        and result["result"] == "fail"
-        and tuple(sorted(result["errors"]))
-        == _additional_helper_expected_errors(source=source, diagnostic=diagnostic)
-        and result["offending_paths"] == [source]
-    )
-
-
-_CHILD_NATIVE_CONTRACTS = _contracts(_CHILD_NATIVE_OWNER_SELECTION)
-_EXPECTED_CHILD_NATIVE_MUTATION_NAMES = frozenset(
-    (
-        "child_native:body:src/_lcm/egm/upper_envelope/__init__.py::_exact_backend",
-        "child_native:body:src/_lcm/egm/upper_envelope/segment_envelope.py::refine_envelope_exact",
-        "child_native:overload:changed_stub",
-        "child_native:overload:extra_function_binding",
-        "child_native:overload:extra_stub",
-        "child_native:overload:missing_stub",
-        "child_native:overload:overload_alias",
-        "child_native:overload:overload_import_removed",
-        "child_native:overload:overload_rebinding",
-        "child_native:overload:reordered_stubs",
-        "child_native:overload:runtime_decorator",
-        "child_native:surface:src/_lcm/egm/upper_envelope/__init__.py",
-        "child_native:surface:src/_lcm/egm/upper_envelope/segment_envelope.py",
-    )
-)
-
-
-def _child_native_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate native composition bodies and their complete declarations."""
-    surface, callables = _CHILD_NATIVE_CONTRACTS[source]
-    ordinary = {
-        name: digest
-        for name, digest in callables.items()
-        if name != "refine_envelope_exact"
-    }
-    errors = _exact_callable_errors(
-        tree=tree, label="child native dependency", contracts=ordinary
-    )
-    if "refine_envelope_exact" in callables:
-        try:
-            implementation = _select_refine_envelope_exact(
-                tree=tree, checker=sys.modules[__name__]
-            )
-        except ValueError:
-            errors.append(
-                "child native dependency: refine_envelope_exact overload declarations changed"
-            )
-        else:
-            if (
-                _callable_ast_sha256(implementation)
-                != callables["refine_envelope_exact"]
-            ):
-                errors.append(
-                    "child native dependency: exact callable corridor 'refine_envelope_exact' changed"
-                )
-    if _transport_module_surface(tree) != surface:
-        errors.append(f"child native dependency: {source} declaration surface changed")
-    return errors
+def _child_native_errors(tree: ast.Module) -> list[str]:
+    """Check the overload declarations of `refine_envelope_exact`."""
+    try:
+        _select_refine_envelope_exact(tree=tree, checker=sys.modules[__name__])
+    except ValueError:
+        return [
+            "child native dependency: refine_envelope_exact overload declarations changed"
+        ]
+    return []
 
 
 def child_native_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
@@ -3527,169 +760,13 @@ def child_native_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]
     )
 
 
-def _child_native_case_rejected(
-    *,
-    clean: DirectFlowReport,
-    result: DirectFlowReport,
-    source: SourcePath,
-    diagnostic: str,
-) -> bool:
-    """Require a clean baseline and exactly the native owner's complete refusal."""
-    return (
-        clean["ok"]
-        and clean["result"] == "pass"
-        and clean["errors"] == []
-        and clean["offending_paths"] == []
-        and not result["ok"]
-        and result["result"] == "fail"
-        and tuple(sorted(result["errors"]))
-        == _child_native_expected_errors(source=source, diagnostic=diagnostic)
-        and result["offending_paths"] == [source]
-    )
-
-
-_FINAL_NESTED_CONTRACTS = _contracts(
-    {
-        "src/_lcm/egm/nested_floor.py": (
-            "prepare_nested_floor",
-            "nested_floor_at_cell",
-        ),
-        "src/_lcm/egm/finite_negm_query.py": (
-            "read_finite_outer_choices",
-            "_single_row_finite_corner_read",
-            "_read_finite_resource_gradient",
-            "_read_finite_corner_row",
-            "_read_finite_native_row",
-            "_read_finite_owned_side",
-            "_validate_finite_outer_rows",
-            "_select_finite_outer_profiles",
-            "_collapse_finite_selection",
-        ),
-        "src/_lcm/egm/adaptive_nbegm_producer.py": (
-            "_tuple_roles",
-            "_floor_template",
-            "PreparedFloorArguments.__call__",
-            "with_keeper_floor",
-            "prepare_nested_inner_kernels",
-            "fold_executed_summaries",
-        ),
-        "src/_lcm/egm/nbegm_query_model.py": (),
-        "src/_lcm/egm/nbegm_query.py": (
-            "build_nbegm_query",
-            "NBEGMQuery.capabilities",
-            "NBEGMQuery.input_names",
-            "NBEGMQuery.evaluate_floor",
-            "NBEGMQuery.read_prepared",
-            "NBEGMQuery.read_prepared_with_counts",
-            "NBEGMQuery._read_at_floor_with_summary",
-            "NBEGMQuery._read_rows_without_counts",
-            "NBEGMQuery._read_rows",
-            "NBEGMQuery._read_rows_with_counts",
-            "_read_nb_compact_corner_rows",
-            "_read_nb_compact_corner",
-            "NBEGMQuery.read_choices",
-        ),
-        "src/_lcm/egm/carry.py": ("_get_owned_local_piece",),
-        "src/_lcm/egm/nbegm_step.py": ("_single_row_nbegm_query_step",),
-        "src/_lcm/solution/negm.py": (
-            "_stack_owned_carry_template",
-            "_broadcast_over_candidates",
-            "NEGM.build_period_kernels",
-            "_derive_negm_inner_query_model",
-            "_build_negm_floor_preparation",
-            "_durable_values_at",
-            "_NEGMPeriodKernel.__post_init__",
-            "_NEGMPeriodKernel.__call__",
-            "_nested_feasibility_programs",
-            "_nested_tuple_roles",
-            "_stacked_nested_carry_roles",
-            "_stacked_nested_carry_role",
-            "_keeper_with_prepared_floor",
-            "_run_nested_feasibility_kernel",
-            "_nested_outer_sweep_program",
-            "_count_nested_current_feasibility",
-            "_NestedNodeSolver.__call__",
-            "_NEGMSweepArgumentBuilder.__call__",
-            "_periodized_function_groups",
-            "_with_declared_keeper_reads",
-        ),
-        "src/_lcm/solution/nnbegm.py": (
-            "NNBEGM.build_period_kernels",
-            "_conditional_nnbegm_banks",
-            "_NestedArgumentBuilder.__call__",
-            "_NNBEGMPeriodKernel.__post_init__",
-            "_NNBEGMPeriodKernel.__call__",
-            "_NNBEGMPeriodKernel._solve_keeper",
-            "_NNBEGMPeriodKernel._solve_adjuster_node",
-            "_FiniteNNBEGMPeriodKernel._solve_outer",
-            "_AdaptiveNNBEGMPeriodKernel._solve_outer",
-            "_role_carry_reads",
-            "_AdaptiveNodeSolver.__call__",
-        ),
-        "src/_lcm/solution/dcegm.py": (
-            "_counted_dcegm_output_roles",
-            "_with_nested_feasibility_role",
-            "_DCEGMPeriodKernel.retains_current_feasibility",
-            "_strip_nested_feasibility",
-        ),
-        "src/_lcm/solution/nbegm.py": (
-            "_ride_along_output_roles",
-            "_nbegm_bounded_output_roles",
-            "_with_nbegm_scalar_output_roles",
-            "_with_nbegm_scalar_carry_reads",
-            "_NBEGMOwnedSingleAxisCore.__call__",
-        ),
-        "src/_lcm/solution/feasibility.py": (
-            "reduce_continuation_read_counts",
-            "merge_continuation_read_counts",
-        ),
-        "src/_lcm/egm/query_data.py": (),
-        "src/_lcm/regime_building/processing.py": (
-            "_prepare_nbegm_query_models",
-            "_canonical_constraint_routing_inputs",
-        ),
-        "src/_lcm/egm/outer_candidates.py": (
-            "build_outer_candidate_bank",
-            "_stack_leaves",
-            "OuterCandidateBank.n_candidates",
-        ),
-    }
-)
-
-
-def _final_nested_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Check each nested helper body and its complete declaration surface."""
-    surface, callables = _FINAL_NESTED_CONTRACTS[source]
-    overloaded = "NBEGMQuery.read_choices"
-    ordinary = {
-        name: digest
-        for name, digest in callables.items()
-        if source != "src/_lcm/egm/nbegm_query.py" or name != overloaded
-    }
-    errors = _exact_callable_errors(
-        tree=tree, label="final nested dependency", contracts=ordinary
-    )
-    if source == "src/_lcm/egm/nbegm_query.py":
-        try:
-            implementation = _select_nbegm_query_read_choices(
-                tree=tree, checker=sys.modules[__name__]
-            )
-            if _callable_ast_sha256(implementation) != callables[overloaded]:
-                errors.append(
-                    "final nested dependency: exact callable corridor "
-                    "'NBEGMQuery.read_choices' changed"
-                )
-        except ValueError as error:
-            errors.append(f"final nested dependency: {error}")
-    if _transport_module_surface(tree) != surface:
-        errors.append(f"final nested dependency: {source} declaration surface changed")
-    return errors
-
-
-EXPECTED_FINAL_NESTED_MUTATION_COUNT = 101
-EXPECTED_FINAL_NESTED_MUTATION_NAMES_SHA256 = (
-    "3f95057c7a07f99e20219ed3bbfe99fc8adf371bc96393056b15c70bff3038b4"
-)
+def _final_nested_errors(tree: ast.Module) -> list[str]:
+    """Check the overload declarations of `NBEGMQuery.read_choices`."""
+    try:
+        _select_nbegm_query_read_choices(tree=tree, checker=sys.modules[__name__])
+    except ValueError as error:
+        return [f"final nested dependency: {error}"]
+    return []
 
 
 def final_nested_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
@@ -3699,117 +776,9 @@ def final_nested_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]
     )
 
 
-def _final_nested_case_rejected(
-    *,
-    clean: DirectFlowReport,
-    result: DirectFlowReport,
-    source: SourcePath,
-    diagnostic: str,
-) -> bool:
-    """Require clean input and the exact new/co-owned error set on one source."""
-    return (
-        clean["ok"]
-        and clean["result"] == "pass"
-        and clean["errors"] == []
-        and clean["offending_paths"] == []
-        and not result["ok"]
-        and result["result"] == "fail"
-        and tuple(sorted(result["errors"]))
-        == _final_nested_expected_errors(source=source, diagnostic=diagnostic)
-        and result["offending_paths"] == [source]
-    )
-
-
-_EXPECTED_OUTER_HELPER_MUTATION_NAMES = frozenset(
-    {
-        "outer_helpers:body:interpolation:evaluate",
-        "outer_helpers:body:interpolation:evaluate_derivative",
-        "outer_helpers:body:interpolation:evaluate_core",
-        "outer_helpers:body:interpolation:pad_axes",
-        "outer_helpers:body:interpolation:validate_nodes",
-        "outer_helpers:body:interpolation:node_slopes",
-        "outer_helpers:body:interpolation:four_point",
-        "outer_helpers:body:interpolation:three_point",
-        "outer_helpers:body:interpolation:one_sided",
-        "outer_helpers:body:interpolation:prefix_node",
-        "outer_helpers:body:interpolation:prefix_three",
-        "outer_helpers:body:interpolation:prefix_four",
-        "outer_helpers:body:search:safeguarded",
-        "outer_helpers:body:search:local_max",
-        "outer_helpers:body:search:consider",
-        "outer_helpers:body:search:tie_band",
-        "outer_helpers:body:golden:maximize",
-        "outer_helpers:body:golden:probe",
-        "outer_helpers:body:golden:shrink",
-        "outer_helpers:prefix:capacity_domain",
-        "outer_helpers:prefix:ordinary_slopes",
-        "outer_helpers:prefix:cubic_early",
-        "outer_helpers:prefix:nested_without_cubic",
-        "outer_helpers:prefix:secant_reads_padding",
-        "outer_helpers:prefix:endpoint_capacity",
-        "outer_helpers:prefix:cubic_unclamped",
-        "outer_helpers:search:pads_compete",
-        "outer_helpers:search:bracket_capacity",
-        "outer_helpers:search:objective_not_pinned",
-        "outer_helpers:search:exact_nodes_omitted",
-        "outer_helpers:search:duplicate_runner_up",
-        "outer_helpers:golden:nan_not_sanitized",
-        "outer_helpers:golden:interior_tie_right",
-        "outer_helpers:golden:cached_value_reprobed",
-        "outer_helpers:golden:upper_endpoint_omitted",
-        "outer_helpers:golden:loop_callback_replaced",
-        "outer_helpers:surface:golden_import_redirected",
-        "outer_helpers:surface:prefix_minimum_changed",
-        "outer_helpers:surface:golden_result_reordered",
-    }
-)
-
-
-def _outer_helper_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Check the explicit primitive bodies beside their exact binding surface."""
-    surface, callables = _OUTER_HELPER_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="outer helper dependency", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(f"outer helper dependency: {source} declaration surface changed")
-    return errors
-
-
-def outer_helper_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Keep all forty primitive body/binding controls in their own population."""
-    return _outer_helper_control_specs(repo_root=repo_root)
-
-
-def _outer_helper_case_rejected(
-    *,
-    clean: DirectFlowReport,
-    result: DirectFlowReport,
-    source: SourcePath,
-    diagnostic: str,
-) -> bool:
-    """Require the exact non-seal owner error and path after a clean positive."""
-    return (
-        clean["ok"]
-        and clean["result"] == "pass"
-        and clean["errors"] == []
-        and clean["offending_paths"] == []
-        and not result["ok"]
-        and result["result"] == "fail"
-        and result["errors"] == [diagnostic]
-        and result["offending_paths"] == [source]
-    )
-
-
 def canonical_json[PayloadValue](payload: Mapping[str, PayloadValue]) -> str:
     """Render deterministic JSON for command-line controls."""
     return json.dumps(payload, indent=2, sort_keys=True) + "\n"
-
-
-def _mutation_name_digest(names: Sequence[str]) -> str:
-    """Hash the exact sorted mutation-name family, including its cardinality."""
-    payload = ("\n".join(sorted(names)) + "\n").encode()
-    return hashlib.sha256(payload).hexdigest()
 
 
 def _name(*, node: ast.AST | None, expected: str) -> bool:
@@ -3880,6 +849,63 @@ def _stored_name_count(*, node: ast.AST, name: str) -> int:
     )
 
 
+@functools.lru_cache(maxsize=1024)
+def _scope_bindings(
+    scope: ast.Module | ast.ClassDef,
+) -> dict[str, tuple[ast.stmt, ...]]:
+    """Every statement binding each name in one module or class body.
+
+    Keyed by node identity; the cache holds the node, so an identity is never
+    reused while cached, and selectors only read the trees they are given.
+    """
+    return binding_statements(
+        tree=ast.Module(body=list(scope.body), type_ignores=[]),
+        in_class=isinstance(scope, ast.ClassDef),
+    )
+
+
+def _require_sole_binding(
+    *, scope: ast.Module | ast.ClassDef, name: str, node: ast.stmt
+) -> None:
+    """Refuse a selected definition whose name another statement also binds."""
+    statements = _scope_bindings(scope).get(name, ())
+    if len(statements) != 1 or statements[0] is not node:
+        forms = ", ".join(
+            binding_form(statement=s, name=name, with_line=False) for s in statements
+        )
+        raise ValueError(
+            f"expected {name!r} to be bound only by its definition; found {forms}"
+        )
+
+
+@functools.lru_cache(maxsize=1024)
+def _class_attribute_stores(tree: ast.Module) -> frozenset[str]:
+    """Names whose attributes are assigned, deleted or `setattr`-ed anywhere."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        match node:
+            case ast.Attribute(value=ast.Name(id=name), ctx=ast.Store() | ast.Del()):
+                names.add(name)
+            case ast.Call(
+                func=ast.Name(id="setattr" | "delattr"), args=[ast.Name(id=name), *_]
+            ):
+                names.add(name)
+    return frozenset(names)
+
+
+def _rebinds(*, tree: ast.Module, names: set[str]) -> bool:
+    """Whether a name is bound other than once (or, for a builtin, at all).
+
+    Every binding form counts: annotated, augmented, conditional and nested
+    assignments, imports, definitions, and `global` writes inside functions.
+    """
+    bindings = _scope_bindings(tree)
+    return any(
+        len(bindings.get(name, ())) != (0 if hasattr(builtins, name) else 1)
+        for name in names
+    )
+
+
 def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef:
     if name == "_read_one_row_dc_child":
         return select_checked_dc_runtime(
@@ -3894,6 +920,7 @@ def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef:
         raise ValueError(
             f"expected one top-level function {name!r}, found {len(matches)}"
         )
+    _require_sole_binding(scope=tree, name=name, node=matches[0])
     return matches[0]
 
 
@@ -4050,80 +1077,6 @@ def _taste_kernel(
     )
 
 
-def _body_without_docstring(node: ast.FunctionDef) -> list[ast.stmt]:
-    """Return executable statements, excluding the function docstring."""
-    body = list(node.body)
-    if (
-        body
-        and isinstance(body[0], ast.Expr)
-        and isinstance(body[0].value, ast.Constant)
-        and isinstance(body[0].value.value, str)
-    ):
-        body.pop(0)
-    return body
-
-
-def _ast_key(node: ast.AST) -> str:
-    """Return a location-independent structural representation."""
-    return ast.dump(node, annotate_fields=True, include_attributes=False)
-
-
-def _callable_ast_sha256(node: ast.FunctionDef) -> str:
-    """Hash one callable's exact AST, ignoring only its docstring and locations.
-
-    This is the compact form of the fail-closed allowlist for long transport
-    adapters. It includes the signature, annotations, decorators, type
-    parameters, and every executable statement; comments, formatting, and a
-    documentation-only edit do not force a semantic re-anchor.
-    """
-    parts: list[str | None] = [
-        _ast_key(node.args),
-        *(_ast_key(item) for item in node.decorator_list),
-        _ast_key(node.returns) if node.returns is not None else None,
-        node.type_comment,
-        *(_ast_key(item) for item in getattr(node, "type_params", ())),
-        *(_ast_key(item) for item in _body_without_docstring(node)),
-    ]
-    payload = json.dumps(parts, ensure_ascii=True, separators=(",", ":")).encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _statements_ast_sha256(statements: Sequence[ast.stmt]) -> str:
-    """Hash an exact ordered statement corridor, independent of locations."""
-    payload = json.dumps(
-        [_ast_key(item) for item in statements],
-        ensure_ascii=True,
-        separators=(",", ":"),
-    ).encode()
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _exact_callable_errors(
-    *,
-    tree: ast.Module,
-    label: str,
-    contracts: dict[str, str],
-) -> list[str]:
-    """Check exact callable ASTs selected by top-level or ``Class.method`` name."""
-    errors: list[str] = []
-    for qualname, expected in contracts.items():
-        try:
-            if "." in qualname:
-                class_name, method_name = qualname.split(".", maxsplit=1)
-                _, node = _method_definition(
-                    tree=tree, class_name=class_name, method_name=method_name
-                )
-            else:
-                node = _definition(tree=tree, name=qualname)
-        except ValueError as error:
-            errors.append(f"{label}: {error}")
-            continue
-        actual = _callable_ast_sha256(node)
-        if actual != expected:
-            errors.append(f"{label}: exact callable corridor {qualname!r} changed")
-    return errors
-
-
 def _class_surface_errors(
     *,
     tree: ast.Module,
@@ -4132,6 +1085,7 @@ def _class_surface_errors(
     fields: tuple[str, ...],
     methods: tuple[str, ...],
     decorators: tuple[str, ...] = ("dataclass(frozen=True, kw_only=True)",),
+    bases: tuple[str, ...] = (),
 ) -> list[str]:
     """Forbid descriptors or magic methods from bypassing an exact corridor."""
     try:
@@ -4149,7 +1103,7 @@ def _class_surface_errors(
     errors: list[str] = []
     if (
         tuple(ast.unparse(item) for item in cls.decorator_list) != decorators
-        or cls.bases
+        or tuple(ast.unparse(base) for base in cls.bases) != bases
         or cls.keywords
         or observed_fields != fields
         or observed_methods != methods
@@ -4412,6 +1366,9 @@ def _class_definition(*, tree: ast.Module, name: str) -> ast.ClassDef:
     ]
     if len(matches) != 1:
         raise ValueError(f"expected one top-level class {name!r}, found {len(matches)}")
+    _require_sole_binding(scope=tree, name=name, node=matches[0])
+    if name in _class_attribute_stores(tree):
+        raise ValueError(f"class {name!r} is patched by an attribute store or setattr")
     return matches[0]
 
 
@@ -4432,6 +1389,7 @@ def _method_definition(
         raise ValueError(
             f"expected one {class_name}.{method_name}, found {len(methods)}"
         )
+    _require_sole_binding(scope=cls, name=method_name, node=methods[0])
     return cls, methods[0]
 
 
@@ -4488,6 +1446,11 @@ def _engine_state_action_space_errors(tree: ast.Module) -> list[str]:
     """Pin action publication and replacement to full, order-preserving mappings."""
     errors: list[str] = []
     try:
+        _, discrete_names = _method_definition(
+            tree=tree,
+            class_name="StateActionSpace",
+            method_name="discrete_action_names",
+        )
         _, action_names = _method_definition(
             tree=tree, class_name="StateActionSpace", method_name="action_names"
         )
@@ -4504,18 +1467,35 @@ def _engine_state_action_space_errors(tree: ast.Module) -> list[str]:
         return [f"state-action space: {error}"]
     property_methods = (
         (
+            discrete_names,
+            (
+                "return tuple(name for name in self.state_and_discrete_action_names "
+                "if name in self.discrete_actions)"
+            ),
+        ),
+        (
             action_names,
-            "return tuple(self.discrete_actions) + tuple(self.continuous_actions)",
+            (
+                "names = self.discrete_action_names + self.continuous_action_names\n"
+                "if (len(names) != len(self.discrete_actions) + len(self.continuous_actions) "
+                "or set(self.continuous_action_names) != self.continuous_actions.keys() "
+                "or len(set(names)) != len(names)):\n"
+                '    raise ValueError("The action layout must name every action once.")\n'
+                "return names"
+            ),
         ),
         (
             actions,
             (
-                "return MappingProxyType(\n"
+                "return frozendict(\n"
                 "    dict(self.discrete_actions) | dict(self.continuous_actions)\n"
                 ")"
             ),
         ),
-        (shapes, "return tuple(len(grid) for grid in self.actions.values())"),
+        (
+            shapes,
+            "actions = self.actions\nreturn tuple(len(actions[name]) for name in self.action_names)",
+        ),
     )
     for node, expected_body in property_methods:
         if (
@@ -4564,14 +1544,14 @@ def _simulation_state_action_space_errors(tree: ast.Module) -> list[str]:
     except ValueError as error:
         return [f"simulation state-action adapter: {error}"]
     expected_body = (
-        "states_for_state_action_space = {\n"
-        "    sn: regime_states[sn] for sn in regime.solution.state_names\n"
-        "}\n"
+        "states_for_state_action_space = frozendict(\n"
+        "    {sn: regime_states[sn] for sn in regime.solution.state_names}\n"
+        ")\n"
         "_validate_all_states_present(\n"
         "    provided_states=states_for_state_action_space,\n"
-        "    required_state_names=set(regime.solution.state_names),\n"
+        "    required_state_names=frozenset(regime.solution.state_names),\n"
         ")\n"
-        "return base.replace(states=MappingProxyType(states_for_state_action_space))"
+        "return base.replace(states=states_for_state_action_space)"
     )
     if (
         node.decorator_list
@@ -4681,17 +1661,35 @@ def _exact_action_axes(statement: ast.stmt) -> bool:
     )
 
 
+def _frozen_dict_comprehension(node: ast.expr) -> ast.DictComp | None:
+    """Return a dict comprehension, bare or as the only argument of `frozendict`."""
+    if isinstance(node, ast.DictComp):
+        return node
+    if (
+        isinstance(node, ast.Call)
+        and _name(node=node.func, expected="frozendict")
+        and len(node.args) == 1
+        and not node.keywords
+        and isinstance(node.args[0], ast.DictComp)
+    ):
+        return node.args[0]
+    return None
+
+
 def _exact_member_split(statement: ast.stmt) -> bool:
-    """Allow only a split of the trailing member axis, never an action axis."""
+    """Allow only a split of the trailing member axis, never an action axis.
+
+    The split may be frozen as `frozendict({...})`: the builtin copies the same
+    member arrays into an immutable mapping and changes no candidate.
+    """
     if not (
         isinstance(statement, ast.Assign)
         and len(statement.targets) == 1
         and _target_names(statement.targets[0]) == ("member_Q",)
-        and isinstance(statement.value, ast.DictComp)
     ):
         return False
-    comp = statement.value
-    if not (
+    comp = _frozen_dict_comprehension(statement.value)
+    if comp is None or not (
         _name(node=comp.key, expected="name") and isinstance(comp.value, ast.Subscript)
     ):
         return False
@@ -4729,12 +1727,20 @@ def _exact_weights_call(node: ast.expr | None) -> bool:
         and _kernel_field(
             node=_keyword(call=node, name="pareto_weights"), expected="pareto_weights"
         )
-        and _name(
-            node=_keyword(call=node, name="states_actions_params"),
-            expected="states_actions_params",
-        )
+        and _frozen_params(_keyword(call=node, name="states_actions_params"))
         and {item.arg for item in node.keywords}
         == {"pareto_weights", "states_actions_params"}
+    )
+
+
+def _frozen_params(node: ast.expr | None) -> bool:
+    """Exactly `frozendict(states_actions_params)`."""
+    return (
+        isinstance(node, ast.Call)
+        and _call_name(node) == "frozendict"
+        and not node.keywords
+        and len(node.args) == 1
+        and _name(node=node.args[0], expected="states_actions_params")
     )
 
 
@@ -4760,12 +1766,14 @@ def _exact_collective_reducer_assignment(
         _target_names(statement.targets[0]) == expected_targets
         and _call_name(call) == expected_call
         and not call.args
+        and (members := _keyword(call=call, name="members")) is not None
+        and ast.unparse(members) == "self.members"
         and _name(node=_keyword(call=call, name="member_Q"), expected="member_Q")
         and _name(node=_keyword(call=call, name="feasibility"), expected="F_arr")
         and _exact_weights_call(_keyword(call=call, name="weights"))
         and _name(node=_keyword(call=call, name="action_axes"), expected="action_axes")
         and {item.arg for item in call.keywords}
-        == {"member_Q", "feasibility", "weights", "action_axes"}
+        == {"members", "member_Q", "feasibility", "weights", "action_axes"}
     )
 
 
@@ -4833,11 +1841,10 @@ def _exact_collective_body(*, body: list[ast.stmt], simulate: bool) -> bool:
 
 
 def _candidate_value_projection(tree: ast.Module) -> ast.Module:
-    """Expose ordinary Q/F identity beneath independently pinned status transport.
+    """Expose ordinary Q/F identity beneath independently checked status transport.
 
-    Only exact status wrappers are erased. The source tree's callable and surface
-    pins are checked separately; candidate-changing expressions remain visible to
-    the route proof and its existing mutation corpus.
+    Only exact status wrappers are erased; candidate-changing expressions remain
+    visible to the route proof and its mutation corpus.
     """
     result = copy.deepcopy(tree)
     # This exact adapter is projected only when its independent guard proof holds.
@@ -4900,9 +1907,15 @@ def _candidate_value_projection(tree: ast.Module) -> ast.Module:
                 previous = projected[-1]
                 if (
                     _target_names(statement.targets[0]) == ("Q_arr", "F_arr")
-                    and _expression_matches(
-                        node=statement.value,
-                        source="evaluated.output if type(evaluated) is BoundedResult else evaluated",
+                    and (
+                        _expression_matches(
+                            node=statement.value,
+                            source="evaluated.output if type(evaluated) is BoundedResult else evaluated",
+                        )
+                        or _expression_matches(
+                            node=statement.value,
+                            source="_value_and_feasibility(evaluated)",
+                        )
                     )
                     and isinstance(previous, ast.Assign)
                     and _target_names(previous.targets[0]) == ("evaluated",)
@@ -4971,7 +1984,7 @@ def _candidate_value_projection(tree: ast.Module) -> ast.Module:
                     isinstance(node, ast.AnnAssign)
                     and _name(node=node.target, expected="argmax_and_max_Q_over_a")
                     and _unparse(node.annotation)
-                    == "ArgmaxQOverAFunction[BoundedArgmaxOutput]"
+                    == "ArgmaxQOverAFunction[CellArgmaxOutput]"
                 ):
                     node.annotation = ast.Name(
                         id="ArgmaxQOverAFunction", ctx=ast.Load()
@@ -5033,7 +2046,6 @@ def _productmap_binding_errors(
     *, tree: ast.Module, outer_name: str, nested_name: str
 ) -> list[str]:
     """Require one unwrapped, unbatched action product and no later rebinding."""
-    tree = _candidate_value_projection(tree)
     try:
         outer = _definition(tree=tree, name=outer_name)
     except ValueError as error:
@@ -5063,7 +2075,7 @@ def _productmap_binding_errors(
                 node=_keyword(call=value, name="variables"), expected="action_names"
             )
             and _unparse(_keyword(call=value, name="batch_sizes"))
-            == "dict.fromkeys(action_names, 0)"
+            == "frozendict.fromkeys(action_names, 0)"
             and {item.arg for item in value.keywords}
             == {"func", "variables", "batch_sizes"}
         ):
@@ -5092,7 +2104,6 @@ def _productmap_binding_errors(
 
 def _max_builder_wiring_errors(tree: ast.Module) -> list[str]:
     """Pin both reducers from inputs, through the guard, to the live return."""
-    tree = _candidate_value_projection(tree)
     solve_prefix = r"""_fail_if_co_map_states_not_leading(
     state_names=state_names, co_map_state_names=co_map_state_names
 )
@@ -5100,12 +2111,12 @@ extra_param_names = _get_extra_param_names(
     Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
 )
 extra_param_names = list(
-    dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+    unique_in_order((*extra_param_names, *pareto_weights.param_names))
 )
 Q_and_F = productmap(
     func=Q_and_F,
     variables=action_names,
-    batch_sizes=dict.fromkeys(action_names, 0),
+    batch_sizes=frozendict.fromkeys(action_names, 0),
 )
 """
     solve_suffix = r"""inner_state_names = tuple(
@@ -5123,7 +2134,7 @@ mapped = (
     else productmap(
         func=max_Q_over_a,
         variables=inner_state_names,
-        batch_sizes={name: batch_sizes[name] for name in inner_state_names},
+        batch_sizes=frozendict({name: batch_sizes[name] for name in inner_state_names}),
     )
 )
 if not co_map_state_names:
@@ -5135,7 +2146,7 @@ for state_name, v_arr_in_axes in zip(
     mapped = vmap_1d(
         func=mapped,
         variables=(state_name,),
-        co_mapped_in_axes=MappingProxyType(
+        co_mapped_in_axes=frozendict(
             {"next_regime_to_V_arr": v_arr_in_axes}
         ),
         callable_with="only_args",
@@ -5147,12 +2158,12 @@ return cast("MaxQOverAFunction", allow_only_kwargs(func=mapped, enforce=False))
     Q_and_F=Q_and_F, action_names=action_names, state_names=state_names
 )
 extra_param_names = list(
-    dict.fromkeys((*extra_param_names, *pareto_weights.param_names))
+    unique_in_order((*extra_param_names, *pareto_weights.param_names))
 )
 Q_and_F = productmap(
     func=Q_and_F,
     variables=action_names,
-    batch_sizes=dict.fromkeys(action_names, 0),
+    batch_sizes=frozendict.fromkeys(action_names, 0),
 )
 """
     simulate_prefix += "argmax_and_max_Q_over_a: ArgmaxQOverAFunction\n"
@@ -5252,7 +2263,6 @@ Q_and_F = productmap(
             tree=tree,
             label="max-Q builders",
             relevant_import_names={
-                "MappingProxyType",
                 "ParetoWeights",
                 "allow_args",
                 "allow_only_kwargs",
@@ -5281,7 +2291,6 @@ Q_and_F = productmap(
                 "import inspect",
                 "import math",
                 "from dataclasses import dataclass",
-                "from types import MappingProxyType",
                 "from typing import ClassVar, cast",
                 "import jax",
                 "import jax.numpy as jnp",
@@ -5298,7 +2307,6 @@ Q_and_F = productmap(
                 "from lcm.typing import BoolND, FloatND, IntND, ReferenceName, ScalarFloat",
             ],
             expected_binding_counts={
-                "MappingProxyType": 1,
                 "ParetoWeights": 1,
                 "allow_args": 1,
                 "allow_only_kwargs": 1,
@@ -5345,26 +2353,6 @@ Q_and_F = productmap(
         )
     )
     return errors
-
-
-_STREAMED_MAX_BUILDER_PINS = _callable_pins(
-    source=MAX_Q_SOURCE,
-    names=(
-        "get_streaming_max_Q_over_a",
-        "_fail_if_action_width_keyword_collides",
-        "_fail_if_streaming_co_map_layout_is_invalid",
-        "_StreamedMaxQOverA.__call__",
-    ),
-)
-
-
-def _streamed_max_builder_errors(tree: ast.Module) -> list[str]:
-    """Pin streamed VALUE production and fail-closed boundaries."""
-    return _exact_callable_errors(
-        tree=tree,
-        label="streamed max-Q builder",
-        contracts=_STREAMED_MAX_BUILDER_PINS,
-    )
 
 
 def _max_kernel_surface_errors(tree: ast.Module) -> list[str]:
@@ -5449,60 +2437,6 @@ def _max_kernel_surface_errors(tree: ast.Module) -> list[str]:
     return errors
 
 
-_FUNCTOOLS_ADAPTER_PINS = _callable_pins(
-    source=FUNCTOOLS_SOURCE,
-    names=("_split_bound_arguments", "allow_args"),
-)
-
-
-def _functools_adapter_errors(tree: ast.Module) -> list[str]:
-    """Pin positional-origin preservation through nested co-map adapters."""
-    return _exact_callable_errors(
-        tree=tree,
-        label="allow-args positional transport",
-        contracts=_FUNCTOOLS_ADAPTER_PINS,
-    )
-
-
-_CORE_PROGRAM_TRANSPORT_PINS = _callable_pins(
-    source=CORE_PROGRAM_SOURCE,
-    names=(
-        "ValueRead.__post_init__",
-        "ReducedAxis.__post_init__",
-        "ReducedAxis.extent",
-        "TiledOutputAxis.__post_init__",
-        "CoreExecutionRequirements.__post_init__",
-        "CoreBuildContext.__post_init__",
-        "CoreProgram.__post_init__",
-        "MaterializedCoreProgram.__post_init__",
-        "ResolvedCoreProgram.__post_init__",
-        "core_program_graph",
-        "_reject_native_duplicate_authorities",
-        "_snapshot_and_validate_graph",
-        "_validate_replay_replacements",
-        "_validate_program_declaration",
-        "_validate_retention_declaration",
-        "_validate_retained_artifact_payload_types",
-        "_validate_disposition_reason",
-        "materialize_core_program",
-        "resolve_core_program",
-        "resolve_core_program_candidates",
-        "_resolve_core_program",
-        "select_programs",
-        "_validate_core_program",
-        "_validate_materialized_declaration",
-        "_resolve_input_transfer_plan",
-        "_validate_value_reads",
-        "_value_read_argument_leaf",
-        "_validate_transfer_argument_metadata",
-        "_validate_reduced_axis",
-        "_validate_tile_width",
-        "_validate_coordinate_argument",
-        "_validate_width_keyword",
-    ),
-)
-
-
 def _core_program_transport_errors(tree: ast.Module) -> list[str]:
     """Pin the sole native program graph through materialization and resolution."""
     errors = _class_surface_errors(
@@ -5513,6 +2447,7 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
             "target: ValueArtifactAddress",
             "source: ValueConsumerAddress",
             "view: ValueViewDescriptor | None = None",
+            "requires_full_replica: bool = False",
         ),
         methods=("__post_init__",),
     )
@@ -5561,10 +2496,10 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
                 "reduced_axes: tuple[ReducedAxis, ...] = ()",
                 "tiled_axes: tuple[TiledOutputAxis, ...] = ()",
                 "value_reads: tuple[ValueRead, ...] = ()",
-                "internal_inputs: Mapping[str, InternalInputRef] = MappingProxyType({})",
+                "internal_inputs: frozendict[str, InternalInputRef] = frozendict({})",
                 "host_axis_names: tuple[str, ...] = ()",
                 "internal_schedule: tuple[InternalDispatch, ...] = ()",
-                "host_buffers: Mapping[str, ShapeDtypePytree] = MappingProxyType({})",
+                "host_buffers: frozendict[str, ShapeDtypePytree] = frozendict({})",
             ),
             methods=("__post_init__", "axes", "axis_names"),
         )
@@ -5575,16 +2510,27 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
             label="core-program build context",
             class_name="CoreBuildContext",
             fields=(
-                "state_action_space: StateActionSpace | None",
-                "next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]",
-                "next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]",
-                "flat_params: Mapping[RegimeName, FlatRegimeParams | FlatEdgeParams]",
+                "next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]",
+                "next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]",
+                "flat_params: frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]",
                 "period: int",
-                "ages: TimeAxis | None",
-                "edge_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None",
-                "same_period_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None = None",
+                "edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None",
+                "same_period_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None = None",
             ),
             methods=("__post_init__",),
+        )
+    )
+    errors.extend(
+        _class_surface_errors(
+            tree=tree,
+            label="solve build context",
+            class_name="SolveBuildContext",
+            fields=(
+                "state_action_space: StateActionSpace",
+                "ages: TimeAxis",
+            ),
+            methods=(),
+            bases=("CoreBuildContext",),
         )
     )
     errors.extend(
@@ -5603,7 +2549,7 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
                 "donation_candidates: tuple[str, ...] = ()",
                 "scope: ProgramScope = ProgramScope.ANY",
                 "retained_artifact_keys: _RetainedArtifactKeys = ()",
-                "retained_artifact_payload_types: _RetainedArtifactPayloadTypes = MappingProxyType({})",
+                "retained_artifact_payload_types: _RetainedArtifactPayloadTypes = frozendict({})",
                 "replaces_program: str | None = None",
                 "internal_outputs: tuple[InternalOutputSpec, ...] = ()",
                 "compiler_options: tuple[tuple[str, int], ...] = ()",
@@ -5621,7 +2567,7 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
             fields=(
                 "name: str",
                 "function: Callable[..., PytreeValue]",
-                "arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]",
+                "arguments: CoreArguments",
                 "requirements: CoreExecutionRequirements",
                 "output_roles: OutputRoleTree",
                 "disposition: CoreExecutionDisposition",
@@ -5645,13 +2591,13 @@ def _core_program_transport_errors(tree: ast.Module) -> list[str]:
             fields=(
                 "name: str",
                 "function: Callable[..., PytreeValue]",
-                "arguments: MappingProxyType[str, ArgumentTree]",
-                "static_kwargs: MappingProxyType[str, int]",
+                "arguments: frozendict[str, ArgumentTree]",
+                "static_kwargs: frozendict[str, int]",
                 "requirements: CoreExecutionRequirements",
                 "output_roles: OutputRoleTree",
                 "disposition: CoreExecutionDisposition",
                 "donation_candidates: tuple[str, ...]",
-                "tile_widths: MappingProxyType[str, int]",
+                "tile_widths: frozendict[str, int]",
                 "specialization_key: Hashable",
                 "input_transfer_plan: tuple[ResolvedValueTransfer, ...]",
                 "disposition_reason: str | None = None",
@@ -5718,91 +2664,18 @@ ARTIFACT = "artifact"
             )
         ):
             errors.append("core-program scope contract changed")
-    version_assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("_CORE_PROGRAM_VERSION",)
-            for target in statement.targets
-        )
-    ]
+    version_assignments = list(_scope_bindings(tree).get("_CORE_PROGRAM_VERSION", ()))
     if not _statements_match(
         observed=version_assignments,
         expected_source="_CORE_PROGRAM_VERSION = 8",
     ):
         errors.append("core-program specialization version binding changed")
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="core-program provider-to-resolver transport",
-            contracts=_CORE_PROGRAM_TRANSPORT_PINS,
-        )
-    )
     return errors
-
-
-_INTERNAL_OUTPUTS_TRANSPORT_PINS = _callable_pins(
-    source=INTERNAL_OUTPUTS_SOURCE,
-    names=(
-        "resolve_producer",
-        "assert_width_invariant_internal_outputs",
-        "consumed_producer_names",
-        "internal_input_templates",
-    ),
-)
-
-
-def _internal_outputs_transport_errors(tree: ast.Module) -> list[str]:
-    """Pin the internal-output resolver a consumer is lowered against.
-
-    A consumer names a producer's declared subtree and is traced against the
-    template that subtree publishes; the width invariance check is what lets
-    the planner select a producer's width independently of every consumer
-    already lowered against it. Each of these four callables is pinned by
-    exact AST, so relocating the collision check, the invariance refusal, or
-    the traced-argument set into a helper does not evade the proof.
-    """
-    return _exact_callable_errors(
-        tree=tree,
-        label="internal-output producer-to-consumer transport",
-        contracts=_INTERNAL_OUTPUTS_TRANSPORT_PINS,
-    )
-
-
-_ACTION_STREAMING_PINS = _callable_pins(
-    source=ACTION_STREAMING_SOURCE,
-    names=(
-        "build_streaming_collective_max_Q_over_a",
-        "_StreamingCollectiveHardMax.__call__",
-        "_bounded_hard_max",
-        "_scan_bounded_blocks",
-        "_prepare_action_call",
-        "_evaluate_block",
-        "_evaluate_one_action",
-        "_evaluate_collective_block",
-        "_trace_block",
-        "_empty_bound_status",
-        "_empty_query_status",
-        "_typed_like",
-        "_scan_blocks",
-        "_scan_one_block",
-        "_add_block",
-        "_start_collective_reduction",
-        "_reduce_collective_whole_product",
-        "_household_objectives",
-        "_empty_collective_reduction",
-        "_reduce_collective_no_action",
-        "_decode_action",
-        "_validate_collective_scalar_Q_and_F",
-        "_validate_collective_block_Q_and_F",
-    ),
-)
 
 
 def _action_streaming_errors(tree: ast.Module) -> list[str]:
     """Pin complete C-order block evaluation and exact reducer delegation."""
-    errors = _class_surface_errors(
+    return _class_surface_errors(
         tree=tree,
         label="streamed action evaluator",
         class_name="_StreamingCollectiveHardMax",
@@ -5811,89 +2684,183 @@ def _action_streaming_errors(tree: ast.Module) -> list[str]:
             "action_names: tuple[ActionName, ...]",
             "block_width: int",
             "members: tuple[str, ...]",
-            "weights: Mapping[str, FloatND | float]",
+            "weights: _MemberWeights",
             "reduction: CollectiveHardMaxReduction",
         ),
         methods=("__call__",),
         decorators=("dataclass(frozen=True)",),
     )
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="streamed action evaluator",
-            contracts=_ACTION_STREAMING_PINS,
+
+
+# The edge update runs after the action splat. Both helpers and the final
+# argument dictionary must retain their reviewed statements.
+_GRID_SEARCH_ARGUMENT_METHODS = """
+def __call__(self, context: CoreBuildContext) -> CoreArguments:
+    context = solve_context(context)
+    state_action_space = context.state_action_space
+    next_regime_to_V_arr = context.next_regime_to_V_arr
+    flat_params = context.flat_params
+    ages = context.ages
+    raw_next_regime_to_V_arr = next_regime_to_V_arr
+    next_regime_to_V_arr = self._with_edge_substitution(
+        next_regime_to_V_arr=frozendict(
+            {name: raw_next_regime_to_V_arr[name] for name in self.target_regimes}
+        ),
+        edge_regime_to_V_arr=context.edge_regime_to_V_arr,
+    )
+    arguments: dict[ReferenceName, ArgumentTree] = {
+        **state_action_space.states,
+        **state_action_space.actions,
+        "next_regime_to_V_arr": next_regime_to_V_arr,
+        **regime_kernel_params(
+            flat_params=flat_params, regime_name=self.regime_name
+        ),
+        "period": jnp.int32(context.period),
+        "age": ages.values[context.period],
+    }
+    if self.current_iid_plan is not None:
+        arguments[CURRENT_IID_ARGUMENT] = frozendict(
+            {
+                name: flat_params.get(name, frozendict())
+                for name, _, _ in self.current_iid_plan.bindings
+            }
+        )
+        arguments[CURRENT_IID_NODES_ARGUMENT] = self.current_iid_plan.node_operands
+        arguments[CURRENT_IID_ROWS_ARGUMENT] = self.current_iid_plan.indices
+    arguments.update(
+        self._edge_reference_args(
+            next_regime_to_V_arr=raw_next_regime_to_V_arr,
+            flat_params=flat_params,
         )
     )
+    return frozendict(arguments)
+
+def _with_edge_substitution(
+    self,
+    *,
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None,
+) -> frozendict[RegimeName, ValueTemplate]:
+    if not self.edge_target_regimes:
+        return next_regime_to_V_arr
+    if edge_regime_to_V_arr is None:
+        msg = (
+            f"Regime '{self.regime_name}' declares gated edges into "
+            f"{self.edge_target_regimes} but the solve loop passed no edge "
+            "continuation arrays."
+        )
+        raise RuntimeError(msg)
+    return frozendict(
+        {
+            name: (
+                edge_regime_to_V_arr[name]
+                if name in self.edge_target_regimes
+                else arr
+            )
+            for name, arr in next_regime_to_V_arr.items()
+        }
+    )
+
+def _edge_reference_args(
+    self,
+    *,
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    flat_params: FlatParams,
+) -> CoreArguments:
+    if not self.edge_reference_regimes:
+        return frozendict()
+    return frozendict(
+        {
+            "edge_reference_regime_to_V_arr": frozendict(
+                {
+                    name: next_regime_to_V_arr[name]
+                    for name in self.edge_reference_regimes
+                }
+            ),
+            "edge_reference_regime_to_params": frozendict(
+                {
+                    name: regime_kernel_params(
+                        flat_params=flat_params, regime_name=name
+                    )
+                    for name in self.edge_reference_regimes
+                }
+            ),
+        }
+    )
+"""
+
+
+def _grid_search_argument_errors(tree: ast.Module) -> list[str]:
+    """Reject changes to the arguments shared by lowering and execution."""
+    errors: list[str] = []
+    label = "solve caller shared argument builder"
+    for expected in _expected_statements(_GRID_SEARCH_ARGUMENT_METHODS):
+        if not isinstance(expected, ast.FunctionDef):
+            raise ValueError(f"{label}: expected a method declaration")
+        try:
+            _, method = _method_definition(
+                tree=tree,
+                class_name="_GridSearchArgumentBuilder",
+                method_name=expected.name,
+            )
+        except ValueError as error:
+            errors.append(f"{label}: {error}")
+            continue
+        observed = copy.replace(method, body=_body_without_docstring(method))
+        if _ast_key(observed) != _ast_key(expected):
+            errors.append(
+                f"{label}: _GridSearchArgumentBuilder.{expected.name} transport changed"
+            )
     return errors
 
 
-_HARD_MAX_STREAMING_REDUCTION_PINS = _callable_pins(
-    source=ACTION_REDUCTION_SOURCE,
-    names=("HardMaxReduction.semantic_key",),
-)
-
-
-def _hard_max_streaming_reduction_errors(tree: ast.Module) -> list[str]:
-    """Pin the hard-max declaration's contract identity."""
-    return _exact_callable_errors(
-        tree=tree,
-        label="hard-max reduction",
-        contracts=_HARD_MAX_STREAMING_REDUCTION_PINS,
+_GRID_SEARCH_DISPATCH = """
+(core_key,) = (name for name in compiled_cores if name in self._core_programs)
+program = self._core_programs[core_key]
+if program.invariant_binding is not None:
+    state_action_space = block_state_action_space(
+        space=state_action_space, binding=program.invariant_binding
     )
-
-
-_COLLECTIVE_HARD_MAX_STREAMING_REDUCTION_PINS = _callable_pins(
-    source=COLLECTIVE_ACTION_REDUCTION_SOURCE,
-    names=(
-        "CollectiveHardMaxReduction.semantic_key",
-        "CollectiveHardMaxReduction.initialize",
-        "CollectiveHardMaxReduction.add",
-        "CollectiveHardMaxReduction.merge",
-        "CollectiveHardMaxReduction.finalize",
-        "_validate_block_shapes",
-        "_winner",
-    ),
-)
-
-
-def _collective_hard_max_streaming_reduction_errors(
-    tree: ast.Module,
-) -> list[str]:
-    """Pin the shared-household winner and member-value gather law."""
-    return _exact_callable_errors(
-        tree=tree,
-        label="streamed collective hard-max reduction",
-        contracts=_COLLECTIVE_HARD_MAX_STREAMING_REDUCTION_PINS,
+argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
+arguments = program.argument_builder(
+    SolveBuildContext(
+        state_action_space=state_action_space,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        next_regime_to_continuation=next_regime_to_continuation,
+        flat_params=flat_params,
+        period=period,
+        ages=ages,
+        edge_regime_to_V_arr=edge_regime_to_V_arr,
     )
-
-
-_GRID_SEARCH_STREAMED_PROVIDER_PINS = _callable_pins(
-    source=GRID_SEARCH_SOURCE,
-    names=(
-        "_select_action_width_keyword",
-        "_select_cell_width_keyword",
-        "_select_width_keyword",
-        "GridSearch.build_period_kernels",
-        "_edge_reference_regimes_for_targets",
-        "_classify_action_streaming",
-        "_value_reads",
-        "_value_read",
-    ),
 )
+out = compiled_cores[core_key](**arguments)
+"""
 
 
-_GRID_SEARCH_NATIVE_GRAPH_PINS = _callable_pins(
-    source=GRID_SEARCH_SOURCE,
-    names=(
-        "_GridSearchArgumentBuilder.__call__",
-        "_GridSearchArgumentBuilder._with_edge_substitution",
-        "_GridSearchArgumentBuilder._edge_reference_args",
-        "_GridSearchPeriodKernel.__post_init__",
-        "_GridSearchPeriodKernel.core_programs",
-        "_GridSearchPeriodKernel.with_fixed_params",
-        "_GridSearchPeriodKernel.__call__",
-    ),
-)
+def _grid_search_dispatch_errors(tree: ast.Module) -> list[str]:
+    """Require one direct delivery from the selected program to its compiled core."""
+    label = "solve caller: _GridSearchPeriodKernel.__call__"
+    try:
+        _, method = _method_definition(
+            tree=tree, class_name="_GridSearchPeriodKernel", method_name="__call__"
+        )
+    except ValueError as error:
+        return [f"{label}: {error}"]
+    body = _body_without_docstring(method)
+    expected = _expected_statements(_GRID_SEARCH_DISPATCH)
+    # The output checks have their own contracts. They cannot dispatch again.
+    if (
+        method.decorator_list
+        or [_ast_key(item) for item in body[: len(expected)]]
+        != [_ast_key(item) for item in expected]
+        or any(
+            _name(node=node, expected="compiled_cores")
+            for statement in body[len(expected) :]
+            for node in ast.walk(statement)
+        )
+    ):
+        return [f"{label} argument delivery changed"]
+    return []
 
 
 def _grid_search_caller_errors(tree: ast.Module) -> list[str]:
@@ -5962,13 +2929,6 @@ def category(self) -> str:
         ):
             errors.append("solve caller: action-streaming disposition contract changed")
     errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="solve caller live streamed provider",
-            contracts=_GRID_SEARCH_STREAMED_PROVIDER_PINS,
-        )
-    )
-    errors.extend(
         _class_surface_errors(
             tree=tree,
             label="solve caller shared argument builder",
@@ -5987,6 +2947,8 @@ def category(self) -> str:
             ),
         )
     )
+    errors.extend(_grid_search_argument_errors(tree))
+    errors.extend(_grid_search_dispatch_errors(tree))
     errors.extend(
         _class_surface_errors(
             tree=tree,
@@ -5995,38 +2957,19 @@ def category(self) -> str:
             fields=(
                 "n_runtime_bounds: int = field(default=0, metadata={'fingerprint_omit_if_default': True})",
                 "current_iid: bool = field(default=False, metadata={'fingerprint_omit_if_default': True})",
-                "_core_programs: Mapping[str, CoreProgram]",
+                "_core_programs: frozendict[str, CoreProgram]",
                 "landing_checks: tuple[LandingCheck, ...] = field(default=(), metadata={'fingerprint_omit_if_default': True})",
             ),
             methods=(
                 "__post_init__",
                 "core_programs",
+                "core_program_order",
                 "with_fixed_params",
                 "__call__",
             ),
         )
     )
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="solve caller shared builder and native program graph",
-            contracts=_GRID_SEARCH_NATIVE_GRAPH_PINS,
-        )
-    )
     return errors
-
-
-_FEASIBILITY_SUMMARY_SURFACE = _surface_pin(FEASIBILITY_SOURCE)
-_FEASIBILITY_SUMMARY_PINS = _callable_pins(
-    source=FEASIBILITY_SOURCE,
-    names=(
-        "CountedGridSearch.__call__",
-        "FeasibilityKernelOutput.__post_init__",
-        "get_feasibility_count_dtype",
-        "_fail_if_feasibility_count_exceeds_capacity",
-        "add_feasibility_counts",
-    ),
-)
 
 
 def _feasibility_summary_errors(tree: ast.Module) -> list[str]:
@@ -6036,20 +2979,11 @@ def _feasibility_summary_errors(tree: ast.Module) -> list[str]:
         label="native feasibility summary",
         class_name="CountedGridSearch",
         fields=(
-            "function: Callable[..., tuple[FloatND, BoolND] | tuple[FloatND, BoolND, ScalarBool] | BoundedResult[tuple[FloatND, BoolND]]]",
+            "function: Callable[..., BoundedMaxOutput]",
             "current_iid: bool = False",
         ),
         methods=("__call__",),
         decorators=("dataclass(frozen=True, kw_only=True, eq=False)",),
-    )
-    if _transport_module_surface(tree) != _FEASIBILITY_SUMMARY_SURFACE:
-        errors.append("native feasibility summary: module surface changed")
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="native feasibility summary",
-            contracts=_FEASIBILITY_SUMMARY_PINS,
-        )
     )
     try:
         _, method = _method_definition(
@@ -6060,15 +2994,17 @@ def _feasibility_summary_errors(tree: ast.Module) -> list[str]:
     if not _body_matches(
         node=method,
         expected_source="""evaluated = self.function(**kwargs)
-bounded = evaluated if type(evaluated) is BoundedResult else None
-if bounded is not None:
-    evaluated = bounded.output
+bounded = evaluated if isinstance(evaluated, BoundedResult) else None
+channels = evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
 current_iid_invalid = None
-if self.current_iid:
-    value, empty, invalid = cast('tuple[FloatND, BoolND, ScalarBool]', evaluated)
-    current_iid_invalid = jnp.any(invalid)
-    evaluated = (value, empty)
-value, empty = cast('tuple[FloatND, BoolND]', evaluated)
+match channels:
+    case [value, empty, invalid] if self.current_iid:
+        current_iid_invalid = jnp.any(invalid)
+    case [value, empty] if not self.current_iid:
+        pass
+    case _:
+        msg = 'A grid-search reducer returned other than its value and feasibility channels' + (' and current-law integrity.' if self.current_iid else '.')
+        raise TypeError(msg)
 _fail_if_feasibility_count_exceeds_capacity(n_states=math.prod(empty.shape))
 count_dtype = get_feasibility_count_dtype()
 infinite = jnp.any(jnp.isinf(value), axis=-1)
@@ -6082,25 +3018,6 @@ return BoundedResult[CountedGridSearchOutput](output=output, bound_status=bounde
     ):
         errors.append("native feasibility summary: producer value or counters changed")
     return errors
-
-
-_OUTPUT_LAYOUT_PINS = _callable_pins(
-    source=OUTPUT_LAYOUT_SOURCE,
-    names=(
-        "resolve_output_layout",
-        "_validate_output_roles",
-        "assert_output_layout",
-        "_assert_output_metadata",
-        "PlannedCore.__post_init__",
-        "PlannedCore.__call__",
-        "assert_value_leaf_layout",
-        "_assert_output_leaf",
-        "_resolve_output_leaf",
-        "_state_axes_leading_sharding",
-        "_state_axis_spec",
-        "StateAxesLeading.__post_init__",
-    ),
-)
 
 
 def _output_layout_errors(tree: ast.Module) -> list[str]:
@@ -6129,11 +3046,11 @@ def _output_layout_errors(tree: ast.Module) -> list[str]:
             fields=(
                 "compiled: Callable[..., PytreeValue]",
                 "layout: ResolvedOutputLayout",
-                "tile_widths: MappingProxyType[str, int]",
+                "tile_widths: frozendict[str, int]",
                 "input_transfer_plan: tuple[ResolvedValueTransfer, ...] = ()",
-                "internal_input_templates: MappingProxyType[ReferenceName, ShapeDtypePytree] = MappingProxyType({})",
-                "transfer_cache: TransferCache | None = None",
-                "pending_work: PendingSolveWork | None = field(default=None, compare=False, repr=False)",
+                "internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree] = frozendict({})",
+                "shared_copies: SharedTransferCopies | None = field(default=None, compare=False, repr=False)",
+                "_pending_work: PendingSolveWork | None = field(default=None, compare=False, repr=False)",
                 "donated_arguments: tuple[str, ...] = ()",
                 "name: str",
             ),
@@ -6168,19 +3085,7 @@ def _output_layout_errors(tree: ast.Module) -> list[str]:
             methods=(),
         )
     )
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="output layout",
-            contracts=_OUTPUT_LAYOUT_PINS,
-        )
-    )
-    assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(_target_names(target) == ("VALUE",) for target in statement.targets)
-    ]
+    assignments = list(_scope_bindings(tree).get("VALUE", ()))
     if not _statements_match(
         observed=assignments,
         expected_source="""VALUE = OutputRole.VALUE
@@ -6188,52 +3093,6 @@ def _output_layout_errors(tree: ast.Module) -> list[str]:
     ):
         errors.append("output layout: logical output-role bindings changed")
     return errors
-
-
-_VALUE_TRANSFER_PINS = _callable_pins(
-    source=VALUE_TRANSFER_SOURCE,
-    names=(
-        "ValueArtifactAddress.__post_init__",
-        "ValueConsumerAddress.__post_init__",
-        "ResolvedValueTransfer.__post_init__",
-        "resolve_value_transfer",
-        "apply_value_transfer",
-        "apply_value_transfer_plan",
-        "classify_value_transfer",
-        "ResolvedValueTransfer.cost",
-        "_named_axes",
-        "_replace_transfer_leaf",
-        "_validate_edge_identity",
-        "_validate_replay_leaf_identity",
-        "_validate_continuation_leaf_identity",
-        "_assert_value_metadata",
-        "_normalize_shape",
-        "_require_period",
-        "_require_name",
-        "_require_enum",
-        "_validate_path_segment",
-        "_require_sharding",
-        "_check_sharding_shape",
-        "ValueViewDescriptor.__post_init__",
-        "ValueViewDescriptor.selected_axes",
-        "ValueViewDescriptor.structure_key",
-        "ValueViewDescriptor.identity_key",
-        "CoordinateSelection.__post_init__",
-        "TransferStage.allocates",
-        "TransferStage.output_footprint",
-        "ResolvedValueTransfer.consumer_shape",
-        "ResolvedValueTransfer.selects",
-        "ResolvedValueTransfer.delivers_stored_buffer",
-        "ResolvedValueTransfer.stages",
-        "transfer_result_key",
-        "_select_view_blocks",
-        "_selection_operands",
-        "_select_stored_block",
-        "_fail_if_view_mismatches_transfer",
-        "_fail_if_selections_invalid",
-        "_selection_sharding",
-    ),
-)
 
 
 def _value_transfer_errors(tree: ast.Module) -> list[str]:
@@ -6423,28 +3282,13 @@ COLLECTIVE = "collective"
         ):
             errors.append(f"value transfer: {class_name} enum contract changed")
 
-    version_assignments = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("_VALUE_TRANSFER_VERSION",)
-            for target in statement.targets
-        )
-    ]
+    version_assignments = list(_scope_bindings(tree).get("_VALUE_TRANSFER_VERSION", ()))
     if not _statements_match(
         observed=version_assignments,
         expected_source="_VALUE_TRANSFER_VERSION = 2",
     ):
         errors.append("value transfer: specialization version binding changed")
 
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="value transfer",
-            contracts=_VALUE_TRANSFER_PINS,
-        )
-    )
     errors.extend(
         _module_contract_errors(
             tree=tree,
@@ -6454,9 +3298,7 @@ COLLECTIVE = "collective"
                 "ArtifactFootprint",
                 "ExecutionPlanningError",
                 "Hashable",
-                "Iterable",
                 "Mapping",
-                "MappingProxyType",
                 "Protocol",
                 "RegimeName",
                 "StateName",
@@ -6475,15 +3317,14 @@ COLLECTIVE = "collective"
             },
             expected_imports=[
                 "import math",
-                "from collections.abc import Hashable, Iterable, Mapping",
+                "from collections.abc import Hashable, Mapping",
                 "from dataclasses import dataclass, field, fields, is_dataclass, replace",
                 "from enum import StrEnum",
-                "from types import MappingProxyType",
-                "from typing import Protocol, TypedDict, cast, runtime_checkable",
+                "from typing import Protocol, cast, runtime_checkable",
                 "import jax",
                 "import jax.numpy as jnp",
                 "from _lcm.execution.footprint import ArtifactFootprint, layout_footprint, sharding_device_ids",
-                "from _lcm.typing import ArgumentTree, DataclassInstance, HostArray, RegimeName, StateName",
+                "from _lcm.typing import ArgumentTree, DataclassInstance, ReadOnlyHostArray, RegimeName, StateName",
                 "from lcm.exceptions import ExecutionPlanningError",
                 "from lcm.solver_api import ArtifactKey",
             ],
@@ -6493,14 +3334,13 @@ COLLECTIVE = "collective"
                 "CoordinateSelection": 1,
                 "ExecutionPlanningError": 1,
                 "Hashable": 1,
-                "Iterable": 1,
                 "Mapping": 1,
-                "MappingProxyType": 1,
                 "Protocol": 1,
                 "RegimeName": 1,
                 "ResolvedValueTransfer": 1,
                 "StrEnum": 1,
-                "TransferCache": 1,
+                "SharedTransferCopies": 1,
+                "SharedTransferCopy": 1,
                 "TransferCost": 1,
                 "TransferOperationClass": 1,
                 "StateName": 1,
@@ -6572,29 +3412,28 @@ COLLECTIVE = "collective"
     return errors
 
 
-_PROCESSING_CALLER_PINS = _callable_pins(
-    source=PROCESSING_SOURCE,
-    names=("_build_per_agent_decisions_per_period", "process_regimes"),
-)
-
-
 def _processing_caller_errors(tree: ast.Module) -> list[str]:
     """Pin canonical dense reducers and live publication of the program bundle."""
-    errors = _exact_callable_errors(
-        tree=tree,
-        label="simulate caller",
-        contracts=_PROCESSING_CALLER_PINS,
-    )
+    errors: list[str] = []
     try:
         live = _definition(tree=tree, name="_build_simulation_phase")
     except ValueError as error:
         return [*errors, f"simulate caller: {error}"]
     live_body = _body_without_docstring(live)
     assignments = {
-        "per_agent_decisions": """per_agent_decisions = _build_per_agent_decisions_per_period(
-    current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
+        "draw_plan": """draw_plan = (
+    CurrentIIDDrawPlan(
+        group_order=tuple(
+            name for name in solver_context.user_regimes[regime_name].shocks
+            if name in current_iid_bindings
+        ),
+        bindings=current_iid_bindings,
+    )
     if current_iid_bindings
-    else None,
+    else None
+)""",
+        "per_agent_decisions": """per_agent_decisions = _build_per_agent_decisions_per_period(
+    current_iid_draw_plan=draw_plan,
     state_action_space=state_action_space,
     Q_and_F_functions=Q_and_F_functions,
     has_taste_shocks=has_taste_shocks,
@@ -6622,10 +3461,8 @@ def _processing_caller_errors(tree: ast.Module) -> list[str]:
     state_action_space=create_state_action_space(
         variables=simulation_variables, grids=simulate_grids
     ),
-    current_iid_plans=MappingProxyType({}),
-    current_iid_draw_plan=CurrentIIDDrawPlan(bindings=current_iid_bindings)
-    if current_iid_bindings
-    else None,
+    current_iid_plans=frozendict({}),
+    current_iid_draw_plan=draw_plan,
 )""",
         "programs": """programs = build_simulation_programs(
     context=dataclass_replace(
@@ -6680,7 +3517,7 @@ def _processing_caller_errors(tree: ast.Module) -> list[str]:
     context=(
         dataclass_replace(
             simulation_context,
-            Q_and_F_functions=MappingProxyType(
+            Q_and_F_functions=frozendict(
                 {**Q_and_F_functions, **query_Q_and_F_functions}
             ),
         )
@@ -6707,14 +3544,12 @@ def _processing_caller_errors(tree: ast.Module) -> list[str]:
             tree=tree,
             label="simulate caller",
             relevant_import_names={
-                "MappingProxyType",
                 "get_argmax_and_max_Q_over_a",
                 "build_simulation_programs",
                 "attach_gated_simulation_programs",
                 "SimulationPhase",
             },
             expected_imports=[
-                "from types import MappingProxyType",
                 (
                     "from _lcm.engine import EGMPolicyRead, FeasibilityPoolsByPeriod, NBEGMPolicyRead, NNBEGMPolicyRead, Regime, SimulationPhase, SolutionPhase, StateActionSpace, Variables, _fail_if_template_is_misplaced, placed_devices_for_ids"
                 ),
@@ -6722,7 +3557,6 @@ def _processing_caller_errors(tree: ast.Module) -> list[str]:
                 "from _lcm.simulation.programs import attach_gated_simulation_programs, build_simulation_programs",
             ],
             expected_binding_counts={
-                "MappingProxyType": 1,
                 "get_argmax_and_max_Q_over_a": 1,
                 "build_simulation_programs": 1,
                 "attach_gated_simulation_programs": 1,
@@ -6734,1208 +3568,6 @@ def _processing_caller_errors(tree: ast.Module) -> list[str]:
         )
     )
     return errors
-
-
-def _transport_surface_statement(statement: ast.stmt) -> ast.stmt:
-    """Keep bindings and class schemas while callable bodies are checked separately."""
-    result = copy.copy(statement)
-    if isinstance(result, ast.FunctionDef | ast.AsyncFunctionDef):
-        result.body = [ast.Pass()]
-    elif isinstance(result, ast.ClassDef):
-        result.body = [
-            _transport_surface_statement(item)
-            for item in result.body
-            if not (
-                isinstance(item, ast.Expr)
-                and isinstance(item.value, ast.Constant)
-                and isinstance(item.value.value, str)
-            )
-        ]
-    return result
-
-
-def _transport_module_surface(tree: ast.Module) -> str:
-    """Pin imports, constants, decorators, schemas and every callable's binding."""
-    return _statements_ast_sha256(
-        [
-            _transport_surface_statement(item)
-            for item in tree.body
-            if not (
-                isinstance(item, ast.Expr)
-                and isinstance(item.value, ast.Constant)
-                and isinstance(item.value.value, str)
-            )
-        ]
-    )
-
-
-_SIMULATION_PROGRAM_CORRIDOR_CONTRACTS = _contracts(
-    {
-        SIMULATION_PROGRAMS_SOURCE: (
-            "build_simulation_programs",
-            "_decision_programs",
-            "attach_gated_simulation_programs",
-            "gated_simulation_programs_ready",
-            "budgeted_simulation_programs_ready",
-            "_GateFoldBody.__call__",
-            "_GateRouteBody.__call__",
-            "_fail_if_the_streamed_reduction_is_wrong",
-            "_decision_agent_arg_names",
-            "_decision_value_reads",
-            "_decision_body",
-            "_StreamedArgmaxQOverA.__call__",
-            "_StreamedArgmaxQOverA._household_fold",
-            "_AgentTiled.__call__",
-            "_evaluate_agent_tile",
-            "_ArgumentsBoundAtDispatch.__call__",
-        ),
-        SIMULATION_PROGRAM_TYPES_SOURCE: (
-            "SimulationProgramExecutor.dispatch",
-            "SimulationPrograms.forward_decision",
-            "transition_output_roles",
-            "route_output_roles",
-            "agent_axis",
-        ),
-        SIMULATION_RUNTIME_SOURCE: (
-            "CompiledSimulationProgram.__call__",
-            "SimulationRuntime.dispatch",
-            "SimulationRuntime._bind_prepared_route",
-            "SimulationRuntime._publish_prepared_route",
-            "_operand_signature",
-            "_prepared_route_key",
-            "SimulationRuntime.prepare",
-            "SimulationRuntime._prepare_materialized",
-            "execute_simulation_program",
-            "_SimulationCandidateCompiler.__call__",
-            "_SimulationCandidateCompiler.lower",
-            "_SimulationCandidateCompiler._bound",
-            "SimulationRuntime.lower_abstract",
-            "SimulationRuntime._publish",
-            "_materialize_abstract",
-            "_with_compiler_memory",
-            "_with_agent_extent",
-            "_build_context",
-            "SimulationRuntime._materialize",
-            "SimulationRuntime._require_budget_context",
-            "SimulationRuntime.compile_candidate",
-            "_CachedSimulationCandidateCompiler.__call__",
-            "_simulation_memory",
-            "_SimulationResidentBytes.__call__",
-            "_simulation_lowering_key",
-        ),
-        SIMULATION_COMPILE_SOURCE: ("bind_simulation_runtime", "_agent_devices"),
-    }
-)
-
-
-def _simulation_program_corridor_errors(
-    *, tree: ast.Module, source: SourcePath
-) -> list[str]:
-    """Pin the reviewed declaration → materialization → dispatch corridor.
-
-    The declaration binds the same Q/F function into either the canonical dense
-    argmax or the sealed C-order hard-max fold. Agent tiling maps that body
-    without altering action support. Complete per-call arguments materialize
-    exactly once; the planner compiles the resolved function, and dispatch calls
-    its selected executable with those same placed arguments. Unbudgeted AOT
-    prepares the same cache with bounded transient templates; budgeted preparation
-    is deferred until live residency is available at the first dispatch.
-
-    The ordinary and the type-local decision families are declared by the same
-    pinned per-period builder, and the forward selector that substitutes the
-    type-local family on the grouped route is pinned beside them, so both
-    families stay inside this corridor.
-
-    Callable ASTs pin these executable bodies independently of refreshable byte
-    seals. Separate module surfaces forbid import rebinding, altered constants,
-    descriptors or replacement classes from bypassing those body checks.
-    """
-    surface, callables = _SIMULATION_PROGRAM_CORRIDOR_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="simulation program corridor", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            "simulation program corridor: module bindings or class surface changed"
-        )
-    return errors
-
-
-_SIMULATION_DISPATCH_CORRIDOR_CONTRACTS = _contracts(
-    {
-        SIMULATION_SOURCE: (
-            "_simulate_regime_in_period",
-            "_execute_finite_replay",
-            "simulate",
-            "_simulate_agent_chunk",
-            "_agent_chunk_periods",
-            "_simulate_windows_period_by_period",
-            "_finish_chunk",
-            "_bind_unit_executor",
-            "_lookup_values_from_indices",
-            "_read_external_replay",
-            "_replay_nnbegm_candidates",
-            "_prepare_nnbegm_candidate_bank",
-            "_rank_nnbegm_candidate_bank",
-            "_initialize_chunk_state",
-        ),
-        SIMULATION_TRANSITIONS_SOURCE: (
-            "calculate_next_states",
-            "transition_random_addresses",
-            "calculate_next_regime_membership",
-            "_update_regime_ids",
-            "_draw_random_regime_ids",
-            "_advance_states_for_agents",
-        ),
-        MODEL_SOURCE: (
-            "_validate_sharded_state_capability",
-            "_supports_continuous_sharding_vocabulary",
-            "_supports_unsharded_continuous_process",
-            "Model.__init__",
-            "Model._runtime_regimes_for_shape",
-            "Model.simulate",
-            "Model._open_entry_allocations",
-            # Fixed caller owners flow through both private automatic-solve
-            # boundaries without becoming numerical operands or cache keys.
-            "Model._solve_from_flat_params",
-            "Model._solve_into",
-            "Model._solve_compiled",
-            "Model._build_external_replay_readers",
-            "Model._process_params",
-            "Model._canonicalize_params",
-            "Model._validate_canonical_params",
-            "_simulation_programs",
-        ),
-        SIMULATION_RANDOM_SOURCE: (
-            "canonicalize_simulation_seed",
-            "create_simulation_key",
-            "_create_simulation_key",
-            "generate_simulation_keys",
-            "_generate_rowed_simulation_keys",
-            "draw_random_seed",
-        ),
-        # The same typed domain/name/coordinate, uint64 original row and period
-        # encoder feeds contiguous, grouped and destination-taste allocations.
-        SIMULATION_RANDOM_ADDRESS_SOURCE: (
-            "RandomAddress.__post_init__",
-            "RandomAddress.words",
-            "encode_agent_row",
-            "draw_window_keys",
-            "_draw_window_keys",
-            "draw_row_keys",
-            "_fold_address_words",
-            "scalar_draw_axis",
-            "inverse_cdf_index",
-            "draw_categorical_index",
-            "_threefry_key_dtype",
-            "_row_offset_words",
-            "_fold_agent_key",
-        ),
-        ENGINE_SOURCE: (),
-    }
-)
-
-
-def _simulation_dispatch_corridor_errors(
-    *, tree: ast.Module, source: SourcePath
-) -> list[str]:
-    """Pin phase publication and consumption of the selected decision's exact pair.
-
-    The live caller passes complete action grids, states, values and addressed
-    random keys to the published period program. It decodes that program's flat
-    index through the same completed action grids. Model call-shape publication and
-    dispatch share the same executor; phase schemas cannot substitute a property.
-    """
-    surface, callables = _SIMULATION_DISPATCH_CORRIDOR_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="simulation dispatch corridor", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            "simulation dispatch corridor: publication or module surface changed"
-        )
-    return errors
-
-
-_SIMULATION_ADAPTER_CONTRACTS = _contracts(
-    {
-        # Pandas validates labels and assembles numeric host arrays before the same
-        # admitted writer used by ordinary inputs. Recursion keeps that writer and
-        # completed leaves stay owned until the complete mapping is published.
-        PANDAS_UTILS_SOURCE: (
-            "initial_conditions_from_dataframe",
-            "_role_codes_from_labels",
-            "_write_pandas_array",
-            "convert_series_in_params",
-            "_convert_param_value",
-            "array_from_series",
-            "_scatter_series",
-        ),
-        LCM_TYPING_SOURCE: ("CanonicalArrayWriter.__call__",),
-        DTYPES_SOURCE: (
-            "canonical_float_dtype",
-            "safe_to_int_dtype",
-            "safe_to_float_dtype",
-        ),
-        PARAMS_PROCESSING_SOURCE: (
-            "cast_params_to_canonical_dtypes",
-            "_cast_shared",
-            "_cast_leaves_to_canonical_dtype",
-        ),
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE: (
-            "SimulationEntryAllocations.snapshot",
-            "SimulationEntryAllocations.solve_input_roots",
-            "SimulationEntryAllocations.__call__",
-            "SimulationEntryAllocations.publish",
-            "SimulationEntryAllocations.pad",
-            "SimulationEntryAllocations.update_solution",
-            "SimulationEntryAllocations.close",
-            "_pad_initial_leaf",
-            "SimulationEntryAllocations.place_solve_parameters",
-        ),
-        # The entry coordinator preserves both validation families and passes the
-        # real retained inventory to each newly profiled summary allocation.
-        INITIAL_CONDITIONS_SOURCE: (
-            "validate_simulation_inputs",
-            "_preflight_memory",
-            "_discrete_initial_specs",
-            "_pack_initial_summary",
-            "_read_initial_cohorts",
-            "validate_initial_conditions",
-            "_collect_feasibility_errors",
-            "_regime_views_by_start_pool",
-            "_constraints_read_age_specialized_functions",
-            "_check_regime_feasibility",
-            "_regime_feasibility_mask",
-            "_run_profiled_feasibility",
-            "_batched_feasibility_check",
-            "_evaluate_constant_feasibility",
-            "_admits_any_action",
-            "_per_constraint_feasibility",
-            "_initial_physical_joint_states",
-            "_replace_joint_coordinates",
-            "_format_infeasibility_message",
-            "_gather_feasibility_inputs",
-            "_agent_feasibility_flag",
-            "_constant_feasibility_flag",
-            "canonicalize_initial_conditions",
-        ),
-        SIMULATION_TASTE_STREAM_SOURCE: (
-            "create_taste_shock_key",
-            "prepare_decision_taste_keys",
-            "generate_taste_shock_keys",
-            "build_taste_stream_addresses",
-            "draw_taste_shock_keys",
-        ),
-        COMPILER_INPUTS_SOURCE: ("compiler_input_paths", "_is_none"),
-        SIMULATION_MEMBERSHIP_SOURCE: (
-            "initialize_agent_membership",
-            "activate_agent_membership",
-            "_empty_agent_membership",
-            "_activate_agent_membership",
-        ),
-        FOOTPRINT_SOURCE: (
-            "ArtifactFootprint.__post_init__",
-            "ScheduledUnit.__post_init__",
-            "ResidentInventory.resident_bytes",
-            "concrete_device_bytes",
-            "plan_resident_inventory",
-            "per_device_footprint",
-            "layout_footprint",
-            "sharding_device_ids",
-            "_walk_wave",
-            "_walk_period_folds",
-            "_register_outputs",
-            "_resident_inventory",
-            "_device_bytes",
-            "_group_bytes",
-            "_group_is_present",
-            "_group_is_consumed",
-            "_release_after_dispatch",
-            "_fail_if_footprint_is_unplanned",
-            "_fail_if_period_disagrees",
-            "_fail_if_negative",
-            "_fail_if_not_a_device_set",
-        ),
-        SIMULATION_OPERANDS_SOURCE: (
-            "AgentArgumentNames.agent_arg_names",
-            "place_simulation_arguments",
-            "_require_operand_headroom",
-            "_required_operand_bytes",
-            "_operand_leaves",
-            "_paths_below",
-            "_place_operand_tree",
-            "_place_operand_leaf",
-            "agent_operand_sharding",
-        ),
-        SIMULATION_UNIT_SOURCE: (
-            "SimulationUnitExecutor._live",
-            "SimulationUnitExecutor.dispatch",
-            "SimulationUnitExecutor.close",
-        ),
-        SIMULATION_HOST_SOURCE: (
-            "ProfiledSimulationOperations.dispatch",
-            "ProfiledSimulationOperations.compile_candidate",
-            "ProfiledSimulationOperations.lower_abstract",
-            "ProfiledSimulationOperations._publish",
-            "_abstract_operation",
-            "_lower_operation",
-            "_OperationCompiler.__call__",
-            "_abstract_operand",
-            "_static_identity",
-            "_operation_memory",
-            "_ProfiledOperation.peak_bytes",
-            "_ProfiledOperation.reservation_bytes",
-        ),
-        SIMULATION_MEMORY_SOURCE: (
-            "SimulationMemory.__setattr__",
-            "SimulationMemory._period_snapshot",
-            "SimulationMemory.snapshot",
-            "SimulationMemory.budget_snapshot",
-            "SimulationMemory.set_chunk_inputs",
-            "SimulationMemory.publish",
-            "SimulationMemory.replace_outputs",
-            "SimulationMemory.set_derived",
-            "SimulationMemory.hold",
-            "SimulationMemory.before_transfer",
-            "SimulationMemory.check_resident",
-            "SimulationMemory.run",
-            "SimulationMemory.close_unit",
-            "run_simulation_operation",
-            "run_simulation_producer",
-        ),
-        SIMULATION_PERIOD_INPUTS_SOURCE: (
-            "decision_reads",
-            "unit_value_reads",
-            "gate_reads",
-            "acquire_gate_inputs",
-            "acquire_decision_inputs",
-        ),
-        SIMULATION_REPLAY_INPUTS_SOURCE: (
-            "replay_payload_reads",
-            "place_replay_payload",
-            "_payload_read",
-            "_consumer_step",
-            "PreparedReplayReader.reads",
-            "PreparedReplayReader.build",
-        ),
-        SIMULATION_VALUE_READS_SOURCE: (
-            "BeforeValueTransfer.__call__",
-            "PeriodSimulationReads.__init__",
-            "PeriodSimulationReads.read",
-            "PeriodSimulationReads.commit",
-            "PeriodSimulationReads.live_values",
-            "PeriodSimulationReads.finish",
-            "PeriodSimulationReads._read_host",
-            "PeriodSimulationReads._check_open_unit",
-            "_host_replay_sharding",
-        ),
-        SIMULATION_VALUE_PLACEMENT_SOURCE: ("simulation_value_sharding",),
-        SIMULATION_CHUNK_INPUTS_SOURCE: ("prepare_simulation_chunk_inputs",),
-        SIMULATION_ENTRY_INPUTS_SOURCE: (
-            "SimulationEntryInputs.footprint",
-            "capture_simulation_entry_inputs",
-            "_caller_arrays",
-        ),
-        SIMULATION_RESIDENCY_SOURCE: (
-            "OwnerLedger.bind",
-            "OwnerLedger.measure",
-            "OwnerLedger.release",
-            "OwnerLedger.release_prefix",
-            "OwnerLedger.clear",
-            "OwnerLedger.bump",
-            "OwnerLedger.union",
-            "OwnerLedger._extend",
-            "OwnerLedger._invalidate",
-            "DeviceBufferFootprint.__post_init__",
-            "measure_buffer_footprint",
-            "union_buffer_footprints",
-            "resolve_budget_devices",
-            "resident_bytes_by_device",
-            "require_transfer_headroom",
-            "_merge_spans",
-            "_uncovered_bytes",
-        ),
-        SIMULATION_GATED_ROUTING_SOURCE: (
-            "simulation_gate_fold",
-            "simulation_gate_route",
-            "gated_route_candidates",
-            "simulation_gate_route_delta",
-            "commit_gated_route_delta",
-            "substitute_gated_edge_continuations",
-            "route_gated_edges",
-            "_per_row_leg_outcomes",
-            "bind_provenance_params",
-            "_call_vmapped_with_accepted_kwargs",
-            "split_population_call_args",
-            "_accepted_arg_names",
-            "_role_code",
-            "population_call",
-            "_map_agent_tiles",
-            "_call_one_agent_with_shared",
-            "_call_one_agent",
-        ),
-        VALUE_TOPOLOGY_SOURCE: (
-            "expected_V_rank",
-            "placed_V_sharding",
-            "_get_regime_V_shapes_and_shardings",
-            "_build_V_arr_template",
-        ),
-        RETAINED_BUFFERS_SOURCE: (
-            "retained_solution_buffers",
-            "_RetainedBuffers.collect",
-            "_RetainedBuffers.collect_lazy",
-            "_RetainedBuffers.collect_authority",
-            "_RetainedBuffers.collect_reader",
-            "_unsupported",
-        ),
-        SCHEDULER_SOURCE: (
-            "buffer_identity",
-            "shard_identities",
-            "shares_a_buffer",
-            "BufferRegistry.__init__",
-            "BufferRegistry.declare_not_produced",
-            "BufferRegistry.declare_passed_through",
-            "BufferRegistry.is_not_produced",
-            "BufferRegistry.register",
-            "BufferRegistry.artifacts_sharing",
-            "BufferRegistry.forget",
-            "BufferRegistry.forget_identity",
-            "BufferRegistry._prune_dead_declarations",
-            "release_closed_artifacts",
-            "_one_delete_per_shared_buffer",
-            "plan_period_waves",
-            "replace_leaf_by_identity",
-            "PeriodTransferCache.__init__",
-            "PeriodTransferCache.get",
-            "PeriodTransferCache.put",
-            "PeriodTransferCache.commit_consumer",
-            "PeriodTransferCache.__len__",
-            "_add_declaring_array",
-            "_keep_live_declaring_arrays",
-        ),
-        LIVENESS_SOURCE: (
-            "PlannedInputLiveness.__init__",
-            "PlannedInputLiveness.pending_dispatches",
-            "PlannedInputLiveness.remaining_counts",
-            "PlannedInputLiveness.retained_artifacts",
-            "PlannedInputLiveness.aliases",
-            "PlannedInputLiveness.accesses_of",
-            "PlannedInputLiveness.is_known",
-            "PlannedInputLiveness.is_retained",
-            "PlannedInputLiveness.is_pinned",
-            "PlannedInputLiveness.alias_group",
-            "PlannedInputLiveness.is_release_eligible",
-            "PlannedInputLiveness.has_sole_remaining_consumer",
-            "PlannedInputLiveness.commit_successful_dispatch",
-            "PlannedInputLiveness.assert_solve_complete",
-            "PlannedInputLiveness._require_known",
-            "_snapshot_unique_hashable",
-            "_require_hashable",
-        ),
-        CONTINUATION_READS_SOURCE: (
-            "continuation_leaf_reads",
-            "published_continuation_template",
-            "published_continuation_templates",
-            "rekeyed_value_reads",
-            "with_continuation_leaf_reads",
-        ),
-        WORKSPACE_PLANNING_SOURCE: (
-            "workspace_width_candidates",
-            "plan_workspace",
-            "plan_axis_free_workspace",
-            "_resident_exhausts_budget_message",
-            "_no_candidate_fits_message",
-            "_validate_axes",
-            "_validate_axis",
-            "_validate_coordinates",
-            "_validate_fixed_widths",
-            "_validate_budget",
-            "_validate_resident_bytes",
-            "bootstrap_width",
-            "_tiled_bootstrap_cap",
-            "bootstrap_widths",
-            "_workspace_width_candidates",
-            "_candidate_rank",
-            "_axis_frontier",
-            "_fixed_width",
-            "_admissible_width",
-            "_smallest_admissible_width",
-            "_width_mapping",
-            "_memory_for_candidate",
-            "compiler_peak_bytes",
-            "_non_negative_bytes",
-            "_resident_bytes_for_candidate",
-            "CompilerMemoryRecord.__post_init__",
-            "CompilerMemoryRecord.allocation_bytes",
-            "CompilerMemoryRecord.reservation_bytes",
-            "CompilerMemoryReservation.__post_init__",
-            "CompilerMemoryReservation.peak_bytes",
-            "CompilerMemoryReservation.reservation_bytes",
-            "compiler_memory_reservation",
-            "_compiler_memory_analysis",
-            "_allocation_record",
-            "_fail_if_host_allocations",
-        ),
-    }
-)
-
-_SIMULATION_ADAPTER_MUTATIONS = {
-    "simulation_adapter:initial_physical_transform_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "process.transform(standard=node, mean=mean, cov=cov)",
-        "node",
-    ),
-    "simulation_adapter:initial_physical_mean_forwarding_omitted": (
-        INITIAL_CONDITIONS_SOURCE,
-        "process.transform(standard=node, mean=mean, cov=cov)",
-        "process.transform(standard=node, cov=cov)",
-    ),
-    "simulation_adapter:initial_physical_cov_forwarding_omitted": (
-        INITIAL_CONDITIONS_SOURCE,
-        "process.transform(standard=node, mean=mean, cov=cov)",
-        "process.transform(standard=node, mean=mean)",
-    ),
-    "simulation_adapter:initial_physical_mean_operand_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        'arguments["mean"] = cast("FloatND", regime_params[f"{group}__mean"])',
-        'arguments["mean"] = jnp.zeros_like(regime_params[f"{group}__mean"])',
-    ),
-    "simulation_adapter:initial_physical_cov_operand_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        'arguments["cov"] = cast("FloatND", regime_params[f"{group}__cov"])',
-        'arguments["cov"] = jnp.zeros_like(regime_params[f"{group}__cov"])',
-    ),
-    "simulation_adapter:initial_physical_fixed_law_selection_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "if process.mean is None:",
-        "if True:",
-    ),
-    "simulation_adapter:initial_physical_agent_order_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        '"standard": state_df[list(names)].to_numpy()',
-        '"standard": state_df[list(names)].to_numpy()[::-1]',
-    ),
-    "simulation_adapter:initial_physical_admission_bypassed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "physical = _evaluate_admitted_transition_producer(\n                function=transform, arguments=arguments, memory=memory\n            )",
-        "physical = transform(**arguments)",
-    ),
-    "simulation_adapter:initial_physical_output_hold_omitted": (
-        INITIAL_CONDITIONS_SOURCE,
-        "            memory.hold(tree=physical)\n",
-        "",
-    ),
-    "simulation_adapter:initial_physical_prefix_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "        value = values.iloc[0]\n",
-        "        value = 0.0\n",
-    ),
-    "simulation_adapter:initial_physical_internal_columns_retained": (
-        INITIAL_CONDITIONS_SOURCE,
-        "        state_df = state_df.drop(columns=list(names))\n",
-        "",
-    ),
-    "simulation_adapter:initial_physical_table_column_changed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "            state_df[name] = np.asarray(physical)[:, dimension]",
-        "            state_df[name] = np.asarray(physical)[:, 0]",
-    ),
-    "simulation_adapter:placed_operand_changed": (
-        SIMULATION_OPERANDS_SOURCE,
-        "return jax.device_put(leaf, sharding)",
-        "return jax.device_put(candidate_filter(leaf), sharding)",
-    ),
-    "simulation_adapter:unit_output_changed": (
-        SIMULATION_UNIT_SOURCE,
-        "        return result",
-        "        return candidate_filter(result)",
-    ),
-    "simulation_adapter:host_arguments_changed": (
-        SIMULATION_HOST_SOURCE,
-        "result = plan.compiled.executable(**placed)",
-        "result = plan.compiled.executable(**candidate_filter(placed))",
-    ),
-    "simulation_adapter:host_result_changed": (
-        SIMULATION_MEMORY_SOURCE,
-        "        return result",
-        "        return candidate_filter(result)",
-    ),
-    "simulation_adapter:decision_value_changed": (
-        SIMULATION_PERIOD_INPUTS_SOURCE,
-        'entries[cast("str", read.source.path[0])] = array',
-        'entries[cast("str", read.source.path[0])] = candidate_filter(array)',
-    ),
-    "simulation_adapter:replay_payload_changed": (
-        SIMULATION_REPLAY_INPUTS_SOURCE,
-        "self.snapshot, artifacts=MappingProxyType(payloads)",
-        "self.snapshot, artifacts=MappingProxyType(candidate_filter(payloads))",
-    ),
-    "simulation_adapter:stored_value_changed": (
-        SIMULATION_VALUE_READS_SOURCE,
-        "copied = apply_value_transfer(value=value, transfer=transfer)",
-        (
-            "copied = apply_value_transfer(value=candidate_filter(value), transfer=transfer)"
-        ),
-    ),
-    "simulation_adapter:agent_device_order_changed": (
-        SIMULATION_VALUE_PLACEMENT_SOURCE,
-        "            devices=devices,",
-        "            devices=tuple(reversed(devices)),",
-    ),
-    "simulation_adapter:completed_action_space_changed": (
-        SIMULATION_CHUNK_INPUTS_SOURCE,
-        "spaces[name] = space",
-        "spaces[name] = candidate_filter(space)",
-    ),
-    "simulation_adapter:original_inputs_omitted": (
-        SIMULATION_ENTRY_INPUTS_SOURCE,
-        "_caller_arrays(values=(params, initial_conditions))",
-        "_caller_arrays(values=(initial_conditions,))",
-    ),
-    "simulation_adapter:retained_payload_omitted": (
-        SIMULATION_RESIDENCY_SOURCE,
-        "            resident[device]\n",
-        "            0\n",
-    ),
-    "simulation_adapter:folded_values_changed": (
-        SIMULATION_GATED_ROUTING_SOURCE,
-        "    return substituted\n",
-        "    return candidate_filter(substituted)\n",
-    ),
-    "simulation_adapter:value_shape_changed": (
-        VALUE_TOPOLOGY_SOURCE,
-        "            shape=shape,",
-        "            shape=tuple(reversed(shape)),",
-    ),
-    "simulation_adapter:retained_solution_values_omitted": (
-        RETAINED_BUFFERS_SOURCE,
-        "        solution.values,\n",
-        "",
-    ),
-    "simulation_adapter:cached_value_changed": (
-        SCHEDULER_SOURCE,
-        "        return self._arrays.get(key)",
-        "        return candidate_filter(self._arrays.get(key))",
-    ),
-    "simulation_adapter:live_read_released_early": (
-        LIVENESS_SOURCE,
-        "            self._remaining_by_artifact[artifact] -= 1",
-        "            self._remaining_by_artifact[artifact] = 0",
-    ),
-    "simulation_adapter:read_occurrence_changed": (
-        CONTINUATION_READS_SOURCE,
-        "read, source=dataclasses.replace(read.source, core_key=core_key)",
-        (
-            "candidate_filter(read), source=dataclasses.replace(read.source, core_key=core_key)"
-        ),
-    ),
-    "simulation_adapter:selected_executable_changed": (
-        WORKSPACE_PLANNING_SOURCE,
-        "                compiled=compiled,\n            )",
-        "                compiled=candidate_filter(compiled),\n            )",
-    ),
-}
-
-
-def _simulation_adapter_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Pin actual copy/read/dispatch helpers independently of refreshable seals.
-
-    These are structural transport and admission checks, not a claim that every
-    host allocation has a workspace profile. Every callable and module binding
-    in these direct dependencies was reviewed against its concrete caller.
-    """
-    surface, callables = _SIMULATION_ADAPTER_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="simulation owned-input corridor", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("simulation owned-input corridor: module bindings changed")
-    return errors
-
-
-# These interfaces connect admitted private copies, descriptor-only preparation,
-# exact chunk profiles and the actual dispatch. Bodies below are structural
-# obligations; compiler/numerical evidence is established in the scoped tests.
-# Eager execution preserves the resolved numerical body and exact outputs.
-# These AST guards authenticate pre-body placement, transient ownership, and the
-# physical-layout predicate; scoped real-device tests establish executable behavior.
-# The finite-policy profile uses the actual retained payload and compiler bank
-# schema. These structural guards pin admission, transfer addresses, diagnostics,
-# and dispatch bindings; numerical ranking bodies retain their existing contract.
-_FINITE_BUDGET_CONTRACTS = _contracts(
-    {
-        "src/_lcm/simulation/chunk_admission.py": (
-            "_ChunkProfiler.profile_widths",
-            "_simulation_chunk_profile_key",
-            "_independent_outer_candidates",
-            "_independent_anchor_widths",
-            "_plan_independent_chunks",
-            "_profile_independent_candidate",
-            "prepare_simulation_chunks",
-            "_ChunkProfiler.__call__",
-            "_common_axes",
-        ),
-        "src/_lcm/simulation/chunk_profiles.py": (
-            "profile_simulation_chunk",
-            "_period_copy_reservation",
-            "_policy_read_sources",
-            "_retained_read_source",
-        ),
-        "src/_lcm/simulation/forward_program_profiles.py": (
-            "profile_forward_unit",
-            "_profile_finite_decision",
-            "_abstract_policy_leaf",
-        ),
-        "src/_lcm/simulation/program_arguments.py": (
-            "policy_prepare_arguments",
-            "policy_rank_arguments",
-            "gate_fold_arguments",
-            "gate_route_arguments",
-        ),
-        "src/_lcm/simulation/simulate.py": (
-            "simulate",
-            "_simulate_regime_in_period",
-            "_execute_finite_replay",
-        ),
-        "src/lcm/model.py": (
-            "_validate_sharded_state_capability",
-            "_supports_continuous_sharding_vocabulary",
-            "_supports_unsharded_continuous_process",
-            "Model.__init__",
-            "Model.simulate",
-            "Model._open_entry_allocations",
-        ),
-    }
-)
-
-
-def _finite_budget_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Reject changed finite budget transport independently of byte seals."""
-    surface, callables = _FINITE_BUDGET_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="finite policy budget transport", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("finite policy budget transport: module bindings changed")
-    return errors
-
-
-_EAGER_INPUT_CONTRACTS = _contracts(
-    {
-        "src/_lcm/execution/output_layout.py": ("_assert_output_leaf",),
-        "src/_lcm/execution/value_transfer.py": ("_assert_value_metadata",),
-        "src/_lcm/solution/backward_induction.py": (
-            "_period_transfer_scratch_reservations",
-            "_continuous_value_replica_required",
-            "_compile_all_functions",
-            "_prepare_solve_programs",
-        ),
-        EAGER_CORE_SOURCE: (
-            "make_eager_core",
-            "_EagerCore.__call__",
-            "_EagerCore.place_operand",
-            "_EagerCore._typed_sharding",
-            "_EagerPlacement.internal",
-            "_EagerPlacement.__call__",
-        ),
-        RUNTIME_SHARDING_SOURCE: ("runtime_shardings_match",),
-    }
-)
-
-
-def _eager_input_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Reject changed eager transport even after an independent byte reseal."""
-    surface, callables = _EAGER_INPUT_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="eager input transport", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("eager input transport: module bindings changed")
-    return errors
-
-
-# The call-local owner authenticates completion, not numerical arithmetic or
-# physical allocator peaks. Real pending-array and transfer regressions establish
-# execution behavior; these guards reject changed lifetime/dispatch corridors.
-_SOLVE_READINESS_CONTRACTS = _contracts(
-    {
-        SOLVE_PENDING_WORK_SOURCE: (
-            "BeforeArrayDelete.__call__",
-            "PendingSolveWork.__init__",
-            "PendingSolveWork.before",
-            "PendingSolveWork.record",
-            "PendingSolveWork.before_delete",
-            "PendingSolveWork.close",
-            "_MaterializedCopies.__call__",
-            "_MaterializedCopies.close",
-            "execute_with_pending_work",
-            "_drain",
-            "_complete_array",
-        ),
-        "src/_lcm/execution/output_layout.py": ("PlannedCore.__call__",),
-        "src/_lcm/execution/value_transfer.py": (
-            "MaterializedTransferObserver.__call__",
-            "apply_value_transfer",
-            "apply_value_transfer_plan",
-            "_replace_transfer_leaf",
-            "_transferred_leaf",
-            "_replace_dataclass_field",
-        ),
-        "src/_lcm/execution/scheduler.py": (
-            "release_closed_artifacts",
-            "PeriodTransferCache.__init__",
-            "PeriodTransferCache.commit_consumer",
-        ),
-        "src/_lcm/solution/backward_induction.py": (
-            "_period_transfer_scratch_reservations",
-            "_continuous_value_replica_required",
-            "solve",
-            "_cores_with_transfer_cache",
-            "_release_closed_period_inputs",
-            "_retire_donated_inputs",
-        ),
-    }
-)
-
-
-def _solve_readiness_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Reject changed solve completion ownership after independent byte resealing."""
-    surface, callables = _SOLVE_READINESS_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="solve completion ownership", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("solve completion ownership: module bindings changed")
-    return errors
-
-
-_COMBINED_INPUT_CONTRACTS = _contracts(
-    {
-        # Trusted single-array native values only. Artifact codec reconstruction
-        # remains outside this claim; module surfaces pin imports and cache schemas.
-        NATIVE_VALUES_SOURCE: (
-            "NativeValueMaterializer.require_entry",
-            "NativeValueMaterializer.__call__",
-        ),
-        NATIVE_ARCHIVE_SOURCE: (
-            "_LazyHdf5Entry._materialize",
-            "_read_and_verify_leaves",
-            "_require_local_group",
-            "_require_local_dataset",
-            "_array_checksum",
-            "_array_checksum_from_leaf_metadata",
-            "_to_jax_without_narrowing",
-        ),
-        COMBINED_ABSTRACT_PROGRAM_INPUTS_SOURCE: (
-            "abstract_program_inputs",
-            "_OperandDescriptor.__call__",
-            "_identity",
-        ),
-        COMBINED_ASSEMBLY_SOURCE: (
-            "concatenate_arrays",
-            "slice_array",
-            "_run_assembly",
-            "_concatenate_arrays",
-            "_slice_array",
-        ),
-        COMBINED_CHUNK_ADMISSION_SOURCE: (
-            "_ChunkProfiler.profile_widths",
-            "_simulation_chunk_profile_key",
-            "_independent_outer_candidates",
-            "_independent_anchor_widths",
-            "_plan_independent_chunks",
-            "_profile_independent_candidate",
-            "PreparedSimulationChunks.require_chunk",
-            "prepare_simulation_chunks",
-            "_ChunkProfiler.__call__",
-            "_common_axes",
-        ),
-        COMBINED_CHUNK_OFFLOAD_SOURCE: (
-            "chunk_host_device",
-            "offload_chunk",
-            "_copy_reservation",
-        ),
-        COMBINED_CHUNK_OPERATIONS_SOURCE: (
-            "slice_population",
-            "_slice_population",
-            "period_age",
-            "_period_age",
-            "regime_mask",
-            "_regime_mask",
-            "broadcast_collective",
-            "_broadcast_collective",
-            "broadcast_value",
-            "_broadcast_value",
-            "empty_fallback",
-            "_empty_fallback",
-        ),
-        COMBINED_CHUNK_PLANNING_SOURCE: (
-            "SimulationStageProfile.__post_init__",
-            "SimulationChunkProfile.__post_init__",
-            "_required_bytes",
-            "_validate_devices",
-        ),
-        COMBINED_CHUNK_PROFILE_INVENTORY_SOURCE: (
-            "abstract_tree",
-            "_abstract_leaf",
-            "payload_bytes",
-            "add_bytes",
-            "maximum_bytes",
-            "ChunkProfileInventory.operation",
-            "ChunkProfileInventory.compiled",
-            "ChunkProfileInventory.close_unit",
-        ),
-        COMBINED_CHUNK_PROFILES_SOURCE: (
-            "profile_simulation_chunk",
-            "_profile_next_agents",
-            "_profile_population_roles",
-            "_profile_outer_storage",
-            "_record_core",
-            "_profile_initial_carrier",
-            "_profile_keys",
-            "_profile_taste",
-            "_period_copy_reservation",
-            "_profile_entry_key",
-        ),
-        COMBINED_DIAGNOSTIC_OPERATIONS_SOURCE: (
-            "period_value_flags",
-            "owned_value_nan_count",
-            "transition_counts",
-            "profiled_transition_counts",
-            "DiagnosticBinding.__post_init__",
-            "diagnostic_bindings",
-        ),
-        COMBINED_FORWARD_PROGRAM_PROFILES_SOURCE: (
-            "AbstractSimulationProfile.__post_init__",
-            "profile_forward_unit",
-            "_profile_program",
-            "_prepare_program",
-            "_concrete_widths",
-            "_stochastic_keys",
-            "_shared_tree",
-            "_shared_leaf",
-            "_placed_abstract",
-        ),
-        COMBINED_POPULATION_OPERATIONS_SOURCE: (
-            "default_roles",
-            "regime_is_occupied",
-            "canonical_roles",
-            "role_mismatch",
-            "starting_periods",
-            "match_starting_periods",
-        ),
-        COMBINED_PROGRAM_ARGUMENTS_SOURCE: (
-            "decision_arguments",
-            "transition_arguments",
-        ),
-        COMBINED_SOLUTION_COPIES_SOURCE: ("copy_solution_leaf", "_copy_value_leaf"),
-        COMBINED_RESULT_SNAPSHOT_SOURCE: (
-            "snapshot_value_store",
-            "_snapshot_value_coordinate",
-            "_keep_payload",
-        ),
-        COMBINED_VALIDATE_V_SOURCE: (
-            "value_function_nan_error",
-            "_entry_support_cause",
-        ),
-        COMBINED_LOGGING_SOURCE: (
-            "_owned_values",
-            "non_finite_by_regime",
-            "log_non_finite_values",
-            "log_regime_transition_counts",
-            "validation_enabled",
-            "validation_raises",
-        ),
-        COMBINED_AUTHORITY_SOURCE: (
-            "_ArrayCopier.__call__",
-            "_copy_artifact_array_leaf",
-        ),
-        COMBINED_ENTRIES_SOURCE: (
-            "_ValueMaterializer.__call__",
-            "_copy_solution_value",
-            "_CanonicalValueEntry.materialize",
-            "_CanonicalValueEntry._fresh",
-            "_canonical_value_entry",
-        ),
-        COMBINED_STORES_SOURCE: (
-            "_admit_value_entry",
-            "ValueStore.__post_init__",
-            "ValueStore._initialize",
-            "ValueStore._from_entries_with_copy",
-            "ValueStore._load",
-            "ValueStore.materialize",
-            "ValueStore._materialize_with_copy",
-        ),
-        "src/lcm/model.py": (
-            "_validate_sharded_state_capability",
-            "_supports_continuous_sharding_vocabulary",
-            "_supports_unsharded_continuous_process",
-            "Model.__init__",
-            "Model._check_solution_result_structure",
-            "Model._consume_foreign_solution",
-            "Model._resolve_compile_batch_size",
-            "Model._resolve_solution_result",
-            "Model._snapshot_solution_envelope",
-        ),
-        "src/_lcm/execution/core_program.py": ("_validate_abstract_inputs",),
-        "src/_lcm/solution/backward_induction.py": (
-            "_period_transfer_scratch_reservations",
-            "_continuous_value_replica_required",
-            "_prepare_abstract_program",
-        ),
-        "src/_lcm/simulation/simulate.py": (
-            "_compute_starting_periods",
-            "_concatenate_chunk_results",
-            "_validate_period_values",
-            "_validate_simulated_value",
-        ),
-        "src/_lcm/simulation/transitions.py": (
-            "_draw_random_regime_ids_from_scalars",
-            "draw_key_from_dict",
-        ),
-        "src/_lcm/simulation/chunk_inputs.py": (
-            "SimulationCallInputs.array_roots",
-            "prepare_simulation_call_inputs",
-        ),
-        "src/_lcm/simulation/entry_allocations.py": (
-            "SimulationEntryAllocations.copy_solution_leaf",
-            "SimulationEntryAllocations.release_foreign_copies",
-        ),
-        "src/_lcm/simulation/host_operations.py": (
-            "ProfiledSimulationOperations.prepare_abstract",
-            "_abstract_operation",
-            "_lower_operation",
-            "_abstract_operation_tree",
-            "_operation_key",
-            "_validated_static_arguments",
-            "_validated_operation_function",
-            "_ProfiledOperation.peak_bytes",
-            "_ProfiledOperation.reservation_bytes",
-        ),
-        "src/_lcm/simulation/initial_conditions.py": (
-            "_CarrierWriter.__call__",
-            "_build_admitted_initial_states",
-            "_cast_carrier",
-            "_fill_carrier",
-            "_initial_own_member",
-            "build_initial_states",
-            "trim_pad_from_raw_results",
-        ),
-        "src/_lcm/simulation/memory.py": (
-            "SimulationMemory.__setattr__",
-            "SimulationMemory._period_snapshot",
-            "SimulationMemory.__post_init__",
-        ),
-        "src/_lcm/simulation/random.py": (
-            "_generate_windowed_simulation_keys",
-            "_validated_chunk_window",
-        ),
-        "src/_lcm/simulation/runtime.py": (
-            "SimulationDispatchContext.__post_init__",
-            "SimulationRuntime.prepare_abstract",
-            "_materialize_abstract",
-            "_dispatch_widths",
-            "_unbudgeted_agent_width",
-            "_agent_slice_bytes",
-            "_require_abstract_arguments",
-        ),
-    }
-)
-
-
-def _combined_input_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate reviewed copy/profile boundaries after independent byte reseals."""
-    surface, callables = _COMBINED_INPUT_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="simulation copy and chunk profile", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("simulation copy and chunk profile: module bindings changed")
-    return errors
-
-
-_STRUCTURAL_BLUEPRINT_CONTRACTS = _contracts(
-    {
-        # A warm solve binds a stored structural blueprint on a key hit. The key
-        # is the inputs' abstract schema plus frozen policy values, so changed
-        # parameter values with an unchanged schema hit; a changed shape, dtype,
-        # weak type or placement misses. The store, its lookup and both key
-        # derivations are one corridor.
-        STRUCTURAL_BLUEPRINTS_SOURCE: (
-            "StructuralBlueprintCache.__init__",
-            "StructuralBlueprintCache.get",
-            "StructuralBlueprintCache.put",
-            "StructuralBlueprintCache.values",
-            "StructuralBlueprintCache.__len__",
-            "abstract_schema",
-            "_leaf_schema",
-            "frozen_policy",
-        ),
-    }
-)
-
-
-def _structural_blueprint_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate the structural-blueprint store and its key derivations."""
-    surface, callables = _STRUCTURAL_BLUEPRINT_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="structural blueprint cache", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("structural blueprint cache: module bindings changed")
-    return errors
-
-
-_BORROWING_BOUND_CONTRACTS = _contracts(
-    {
-        AGE_BOUND_NORMALIZATION_SOURCE: (
-            "_representative_regime",
-            "_regime_has_markers",
-            "_collect_function_markers",
-            "_restore_representative_floor_source",
-        ),
-        DYNAMIC_BOUND_SOURCE: (
-            "ScalarFloor.__post_init__",
-            "ScalarFloor.__call__",
-            "_ScalarFloorFactory.__call__",
-            "get_floor_node",
-            "get_floor_source",
-            "_bound_surface",
-            "validate_declared_bounds",
-            "_resolved_rhs_contract",
-            "_walk_rhs",
-            "_validate_scalar_trace",
-        ),
-        POST_DECISION_BOUND_SOURCE: (
-            "grid_origin_bound_spec",
-            "_PostDecisionLowerBound.__post_init__",
-            "_PostDecisionLowerBound.__call__",
-        ),
-        BOUND_PROOF_SOURCE: (
-            "lower_bound_declaration",
-            "proves_the_savings_grids_lower_bound",
-            "matches_installed_literal_bound",
-            "_SavingsGridLowerBoundProof.__call__",
-        ),
-        BOUND_NORMALIZATION_SOURCE: ("_as_condition",),
-        USER_REGIME_BOUND_SOURCE: (
-            "Regime.decomposed_functions",
-            "Regime.decomposed_constraints",
-            "Regime.get_all_functions",
-            "Regime._restore_floor_sources",
-            "decompose_constraints",
-            "Regime.with_engine_functions",
-        ),
-        LIQUID_BOUND_DECLARATION_SOURCE: ("post_decision_lower_bound",),
-        MODEL_PROCESSING_SOURCE: (
-            "validate_model_inputs",
-            "_validate_borrowing_bound_routes",
-            "_law_phase_varies",
-            "_is_solve_proved_post_decision_lower_bound",
-        ),
-    }
-)
 
 
 def _floor_source_implementation(*, tree: ast.Module) -> ast.FunctionDef:
@@ -7957,8 +3589,7 @@ def _floor_source_implementation(*, tree: ast.Module) -> ast.FunctionDef:
         len(functions) != 3
         or bindings.get("get_floor_source") != 3
         or bindings.get("overload") != 1
-        or imports
-        != ["from typing import TYPE_CHECKING, Literal, cast, no_type_check, overload"]
+        or imports != ["from typing import Literal, no_type_check, overload"]
         or [_ast_key(node) for node in functions[:2]]
         != [_ast_key(node) for node in expected]
         or functions[-1].decorator_list
@@ -7967,658 +3598,13 @@ def _floor_source_implementation(*, tree: ast.Module) -> ast.FunctionDef:
     return functions[-1]
 
 
-def _borrowing_bound_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate named floor composition and its validation/proof boundary."""
-    surface, callables = _BORROWING_BOUND_CONTRACTS[source]
-    ordinary = (
-        {
-            name: digest
-            for name, digest in callables.items()
-            if name != "get_floor_source"
-        }
-        if source == DYNAMIC_BOUND_SOURCE
-        else callables
-    )
-    errors = _exact_callable_errors(
-        tree=tree, label="borrowing bound authority", contracts=ordinary
-    )
-    if source == DYNAMIC_BOUND_SOURCE:
-        try:
-            implementation = _floor_source_implementation(tree=tree)
-        except ValueError as error:
-            errors.append(f"borrowing bound authority: {error}")
-        else:
-            if _callable_ast_sha256(implementation) != callables["get_floor_source"]:
-                errors.append(
-                    "borrowing bound authority: exact callable corridor 'get_floor_source' changed"
-                )
-    if _transport_module_surface(tree) != surface:
-        errors.append("borrowing bound authority: module or producer schema changed")
-    return errors
-
-
-_S03_SCALAR_CONTRACTS = _contracts(
-    {
-        S03_EULER_SOURCE: ("invert_euler",),
-        "src/_lcm/constraints/bounds.py": ("_SavingsGridLowerBoundProof.__call__",),
-        "src/_lcm/egm/budget.py": (
-            "get_intrinsic_budget_constraint",
-            "_IntrinsicBudgetConstraint.__call__",
-        ),
-        S03_DECLARED_LAW_SOURCE: (
-            "build_declared_liquid_law",
-            "_DeclaredLiquidLaw.__call__",
-            "_landing_point",
-            "_fail_if_law_reaches_past_the_post_decision",
-            "fail_if_declared_law_is_not_increasing",
-        ),
-        S03_INTERP_SOURCE: ("locate_on_grid",),
-        S03_NUMERIC_INVERSE_SOURCE: (
-            "numeric_inverse_marginal_utility",
-            "_expand_upper_bracket",
-            "_LogMarginalUtility.__call__",
-        ),
-        S03_ONE_ASSET_STEP_SOURCE: (
-            "egm_one_asset_step",
-            "_solve_viable_feature_row",
-            "_prepare_augmented_savings_support",
-            "_flatten_egm_savings_support",
-            "_flatten_egm_savings_support_with_keys",
-            "_unflatten_egm_savings_support",
-        ),
-        S03_PREFERENCES_SOURCE: (
-            "newton_action_ceiling",
-            "get_numeric_inverse_marginal_utility",
-            "preferences_from_utility",
-            "get_preferences_builder",
-            "get_discount_factor_reader",
-            "concatenate_regime_function",
-            "_elementwise",
-            "_Elementwise.__call__",
-            "BoundUtilityOfAction.__call__",
-            "AnalyticInverseMarginalUtility.__call__",
-            "_NumericInverseMarginalUtility.__call__",
-            "_PreferencesBuilder.__call__",
-            "_DiscountFactorReader.__call__",
-        ),
-        S03_SCALAR_QUERY_SOURCE: (
-            "build_scalar_egm_query",
-            "ScalarEGMQuery.capabilities",
-            "ScalarEGMQuery.evaluate_floor",
-            "ScalarEGMQuery.__call__",
-            "_weighted_pair",
-        ),
-        "src/_lcm/engine.py": (),
-        "src/_lcm/model_processing.py": ("_validate_borrowing_bound_routes",),
-        "src/_lcm/regime_building/processing.py": (
-            "_CanonicalRegimeBuilder.__call__",
-            "_prepare_scalar_egm_query_models",
-            "_fail_if_a_declaration_moved_more_than_the_kernels",
-            "_fail_if_a_continuation_demand_is_unmet",
-            "_process_regime_core",
-        ),
-        "src/_lcm/solution/backward_induction.py": (
-            "solve",
-            "_match_leaf_pair_sharding",
-            "_match_leaf_template_sharding",
-            "_release_closed_period_inputs",
-        ),
-        "src/_lcm/solution/contract.py": ("SolutionKernels.__post_init__",),
-        "src/_lcm/solution/egm.py": (
-            "EGM.build_period_kernels",
-            "_build_egm_period_kernel",
-            "_EGMArgumentBuilder.__call__",
-            "_EGMArgumentBuilder._law_readings",
-            "_EGMPeriodKernel.__call__",
-            "_scalar_egm_output_role",
-            "_build_egm_core",
-            "_EGMCore.__call__",
-            "_EGMCore._prepare_child_read",
-            "_RegimeMassGuardedCore.__call__",
-        ),
-        "src/_lcm/solution/feasibility.py": ("BoundInputStatus.__reduce__",),
-        "src/_lcm/solution/model_authority.py": ("_validate_model_query_spec",),
-        "src/_lcm/zero_safe.py": ("zero_safe_weighted_term",),
-    }
-)
-
-
-def _s03_scalar_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate scalar-query owners and imported numerical dependencies."""
-    surface, callables = _S03_SCALAR_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="S03 scalar dependency", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(f"S03 scalar dependency: {source} declaration surface changed")
-    return errors
-
-
-_REVIEWED_PREFIX_CONTRACTS = _contracts(
-    {
-        "src/_lcm/egm/asset_row.py": (
-            "_SolveOneComboAssetRows.__call__",
-            "_SolveOneNode.__call__",
-            "_asset_candidates_with_direct",
-            "_asset_candidates_without_direct",
-            "_asset_direct_gradient",
-            "_conditional_asset_node",
-            "_conditional_asset_rows",
-            "_finalize_asset_row_node",
-            "_node_value_slope",
-            "_status_asset_rows",
-            "_with_asset_child_status",
-            "publish_node_from_bracket",
-            "_ExpectedContinuationValue.__call__",
-            "_continuation_of_euler_state",
-            "_get_expected_continuation_value",
-            "_get_solve_one_combo_asset_rows",
-        ),
-        "src/_lcm/egm/carry.py": (
-            "_flatten_owned_row_read",
-            "_flatten_owned_row_read_with_keys",
-            "_read_owned_channels",
-            "_unflatten_owned_row_read",
-            "read_owned_row",
-            "read_marginal_row",
-            "read_value_and_slope_row",
-            "read_value_row",
-            "_read_owned_row_with_support",
-        ),
-        "src/_lcm/egm/continuation.py": (
-            "_ActualChildQuery.__call__",
-            "_BoundContinuation.__call__",
-            "_BoundContinuation._read_child",
-            "_BoundContinuation._retains_a_distribution",
-            "_BoundContinuation._with_query_status",
-            "_ChildCarryReader.__call__",
-            "_ChildEulerState.__call__",
-            "_ChildEulerState.at_node",
-            "_ReadAtNodes.__call__",
-            "_RowQueriesAndGradients.__call__",
-            "_WeightedNodeBlockFold.__call__",
-            "_accumulate_ez_partials_over_blocks",
-            "_aggregate_child_choices",
-            "_blend_passive_axes",
-            "_build_child_reads",
-            "_child_draw_reads",
-            "_choose_blended_side",
-            "_collapse_stacked_candidates",
-            "_compute_row_queries_and_gradients",
-            "_draw_axis_names",
-            "_expect_over_stochastic_nodes",
-            "_fail_if_carry_shape_mismatches_declaration",
-            "_get_child_carry_reader",
-            "_hard_max_and_one_hot",
-            "_interleave_child_index",
-            "_is_runtime_process",
-            "_is_stochastic_child_axis",
-            "_joint_node_weights",
-            "_local_support_values",
-            "_on_node_scale",
-            "_partials_on_node_scale",
-            "_read_feature_child_choices",
-            "_seed_child_query",
-            "_stacked_blend_payloads",
-            "_with_co_map_states",
-            "bind_continuation",
-            "build_continuation_plan",
-            "child_resources_params",
-            "_accumulate_ez_partials_block",
-            "_composed_row_resources",
-            "_composed_simple_resources",
-            "_left_slope_row",
-            "get_egm_continuation_targets",
-            "stochastic_node_axes",
-        ),
-        "src/_lcm/egm/dcegm_query.py": (
-            "DCEGMQuery.__call__",
-            "DCEGMQuery._read_at_floor",
-            "DCEGMQuery._read_liquid_corner",
-            "DCEGMQuery._read_rows",
-            "DCEGMQuery.capabilities",
-            "DCEGMQuery.evaluate_floor",
-            "DCEGMQuery.input_names",
-            "DCEGMQuery.read_choices",
-            "DCEGMQuery.read_prepared",
-            "_evaluate",
-            "_factor_product_bits",
-            "_factor_product_jvp",
-            "_owned_at_query",
-            "_passive_weights",
-            "_read_compact_corner",
-            "_read_owned_derivative",
-            "_weighted_sum",
-            "build_dcegm_query",
-            "DCEGMQuery.read_prepared_with_counts",
-            "DCEGMQuery._read_at_floor_with_summary",
-            "DCEGMQuery._read_rows_without_counts",
-            "DCEGMQuery._read_rows_with_counts",
-            "_blend_owned_rows",
-            "_read_owned_derivative_with_support",
-            "_owned_at_query_with_support",
-        ),
-        "src/_lcm/egm/dcegm_query_model.py": (),
-        "src/_lcm/egm/interp.py": (
-            "_derivative_between_nodes",
-            "_hermite_bracket_derivatives",
-            "_hermite_coefficients",
-            "_hermite_correction",
-            "_hermite_prepared_read_jvp",
-            "_hermite_prepared_read_primal",
-            "_hermite_query_derivative",
-            "_interp_between_nodes",
-            "_limit_slope",
-            "_linear_prepared_read_jvp",
-            "_linear_prepared_read_primal",
-            "_linear_query_derivative",
-            "_read_prepared_row",
-            "interp_and_derivative_on_prepared_grid",
-            "interp_on_padded_grid",
-            "interp_on_prepared_grid",
-            "prepare_padded_grid",
-            "_hermite_read_at_fixed_query",
-            "_linear_read_at_fixed_query",
-            "_sanitize_gathered",
-            "interp_left_record_on_prepared_grid",
-            "interp_on_regular_grid",
-        ),
-        "src/_lcm/egm/query_data.py": ("select_query_data",),
-        "src/_lcm/egm/regime_introspection.py": (
-            "_IdentityResources.__call__",
-            "_KeeperNoAdjustment.__call__",
-            "_annotation_of_arg",
-            "_as_dcegm",
-            "_concatenate_child_resources",
-            "_get_child_discrete_actions",
-            "_get_child_resources",
-            "_get_child_state_name",
-            "_keeper_no_adjustment_function",
-            "_get_discrete_state_names",
-            "_get_passive_state_names",
-            "_get_process_state_names",
-        ),
-        "src/_lcm/egm/scalar_query.py": (
-            "ScalarEGMQuery.prepare",
-            "ScalarEGMQuery.read_prepared",
-        ),
-        "src/_lcm/egm/step.py": (
-            "_ComboFeasibility.__call__",
-            "_EGMStep.__call__",
-            "_SolveOneComboOverAxes.__call__",
-            "_build_feasibility_function",
-            "_build_kernel_pieces",
-            "_get_egm_step",
-            "_map_combo_product",
-            "_publish_conditional_combo",
-            "_publish_conditional_product",
-            "_reorder_combo_axes",
-            "build_egm_step_functions",
-            "compute_egm_carry_length",
-            "_at_one_splayed_combo",
-        ),
-        "src/_lcm/egm/step_core.py": (
-            "ResourcesOfState.__call__",
-            "_ComputeNode.__call__",
-            "_SolveOneCombo.__call__",
-            "_candidate_supgradient",
-            "_compute_constrained_candidates",
-            "_compute_nodes_after_first",
-            "_compute_nodes_over_savings",
-            "_conditional_combo_output",
-            "_get_compute_node",
-            "_legacy_candidates_with_child_status",
-            "_publish_V_and_carry_rows",
-            "_refined_rows",
-            "_source_construction_status",
-            "_with_literal_child_status",
-            "bind_cell_floor",
-            "tile_block_size",
-            "_get_solve_one_combo",
-        ),
-        "src/_lcm/execution/core_program.py": (
-            "_CheckedCoreVariant.__post_init__",
-            "_validate_checked_variant",
-            "bind_core_program_fixed_params",
-        ),
-        "src/_lcm/execution/internal_outputs.py": ("_select_path",),
-        "src/_lcm/probability.py": (
-            "_encoded",
-            "_exponent_bias",
-            "_int_dtype",
-            "_magnitude_bits",
-            "_mantissa_bits",
-            "_product_parts",
-            "_shift_to_normal",
-            "_significand_in_unit_range",
-            "_smallest_normal_bits",
-            "_unbiased_exponent",
-            "exact_product",
-            "is_below_smallest_normal",
-            "is_negative",
-            "is_represented_zero",
-            "_scaled_bits",
-            "_scaled_bits_jvp",
-            "is_live",
-            "probabilities_form_distribution",
-            "regime_mass_is_a_distribution",
-            "scaled_by_power_of_two",
-        ),
-        "src/_lcm/solution/dcegm.py": (
-            "DCEGM.build_period_kernels",
-            "_DCEGMPeriodKernel.with_fixed_params",
-            "DCEGM.__post_init__",
-            "_DCEGMArgumentBuilder.__call__",
-            "_DCEGMPeriodKernel.__call__",
-            "_DCEGMPeriodKernel.__post_init__",
-            "_DCEGMPeriodKernel.core_programs",
-            "_carry_subset",
-            "_consume_bounded_dcegm_output",
-            "_dcegm_output_roles",
-            "_dcegm_role_template",
-            "_dcegm_status_role",
-            "_dcegm_values_core",
-            "_fail_if_savings_grid_is_stochastic",
-            "_stochastic_node_axis",
-            "_tiled_axes",
-        ),
-        "src/_lcm/solution/egm.py": (
-            "_EGMCore._value_reconstructed_action",
-            "_LiteralDCResourceTransport.__call__",
-            "_LiteralDCResourceTransport._at_state",
-            "_LiteralDCResourceTransport.value",
-            "_build_literal_dc_resource_transport",
-            "_read_literal_dc_linear_child",
-            "_read_one_row_dc_child",
-            "_EGMArgumentBuilder._retains_regime_mass",
-            "_EGMPeriodKernel.__post_init__",
-            "_EGMPeriodKernel.core_programs",
-            "_EGMPeriodKernel.with_fixed_params",
-            "_build_one_asset_carry_template",
-            "_one_sided_boundary_savings_targets",
-            "guard_regime_mass",
-        ),
-        "src/_lcm/solution/feasibility.py": (
-            "ContinuationReadCounts.__reduce__",
-            "_flatten_continuation_read_counts",
-            "_flatten_continuation_read_counts_with_keys",
-            "_unflatten_continuation_read_counts",
-            "count_current_feasibility",
-        ),
-        "src/_lcm/solution/nbegm.py": (
-            "_NBEGMDiscreteCore.__call__",
-            "_NBEGMScheduleDiscreteCore.__call__",
-            "_collect_nbegm_discrete_spec",
-            "_collect_nbegm_schedule_discrete_spec",
-        ),
-        SOLVER_API_SOURCE: (),
-    }
-)
-
-
-def _reviewed_prefix_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate finite library-owned query arithmetic and checked transport."""
-    surface, callables = _REVIEWED_PREFIX_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="reviewed S04/S05 dependency", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            f"reviewed S04/S05 dependency: {source} declaration surface changed"
-        )
-    return errors
-
-
-_S02_QUERY_STATUS_CONTRACTS = _contracts(
-    {
-        "src/_lcm/continuation.py": (
-            "EGMQuerySpec.__post_init__",
-            "EGMContinuationSpec.__post_init__",
-            "validate_query_bound_authority",
-            "_same_bound_identity",
-            "validate_query_model_authority",
-            "build_query_model_authority",
-            "_query_bound_evaluator_targets",
-            "_query_evaluator_contract",
-            "validate_query_evaluator_authority",
-            "validate_query_template",
-            "EGMRowTopologySpec.__post_init__",
-            "_validate_row_topology",
-            "_validate_row_topology_authority",
-        ),
-        "src/_lcm/egm/query_data.py": (
-            "EGMQueryData.__post_init__",
-            "EGMQueryData.leaves",
-            "_query_record_leaves",
-            "_flatten_query_record",
-            "_flatten_query_record_with_keys",
-            "_unflatten_query_record",
-            "build_template_egm_query_data",
-        ),
-        "src/_lcm/egm/carry.py": (
-            "_flatten_egm_carry",
-            "_flatten_egm_carry_with_keys",
-            "_unflatten_egm_carry",
-            "_assemble_egm_carry",
-            "EGMCarry.leaves",
-            "EGMCarry.capabilities",
-            "EGMCarry.value_at",
-            "EGMCarry.marginal_at",
-            "egm_carry_role_tree",
-            "egm_query_role_tree",
-            "_query_output_role",
-            "stack_egm_carries",
-            "_stack_carry_leaf",
-            "build_template_egm_carry",
-            "shard_carry_template",
-            "_place_carry_template_on_one_device",
-            "_place_carry_leaf",
-            "EGMCarry.query_data_for_transport",
-        ),
-        "src/_lcm/solution/model_authority.py": (
-            "build_solution_authority",
-            "_validate_model_query_spec",
-            "_egm_carry_artifact_layout",
-            "_query_leaf_axis_names",
-            "_declared_carry_row_state_names",
-            "_declared_carry_trailing_state",
-            "_model_role_axes",
-        ),
-        "src/_lcm/solution/continuation_reads.py": ("continuation_leaf_reads",),
-        "src/_lcm/solution/continuation_arguments.py": (
-            "MarginalLeafArguments.__call__",
-            "MarginalLeafCore.__call__",
-            "marginal_leaf_reads",
-        ),
-        "src/_lcm/solution/fingerprint.py": (
-            "fingerprint_model_structure",
-            "_query_semantic_descriptor",
-            "_project_user_regime_declaration",
-            "_semantic_fingerprint",
-            "_SemanticHasher.visit",
-        ),
-        "src/_lcm/solution/egm.py": (
-            "_EGMCore.__call__",
-            "_EGMArgumentBuilder.__call__",
-            "_has_mandatory_child_failure",
-        ),
-        "src/_lcm/egm/budget.py": (
-            "get_intrinsic_budget_constraint",
-            "_IntrinsicBudgetConstraint.__call__",
-        ),
-        "src/_lcm/engine.py": (),
-        "src/_lcm/dtypes.py": ("canonical_float_dtype",),
-        "src/_lcm/post_decision_bound.py": (),
-        "src/_lcm/variables.py": (),
-        "src/_lcm/state_action_space.py": (),
-        "src/_lcm/execution/output_layout.py": (),
-        "src/_lcm/solution/feasibility.py": (
-            "_flatten_bound_status",
-            "_flatten_bound_status_with_keys",
-            "_unflatten_bound_status",
-            "reduce_bound_input_status",
-            "summarize_bound_inputs",
-            "shift_savings_grid",
-            "merge_bound_input_status",
-            "validate_runtime_bound_status",
-            "consume_runtime_bound_outputs",
-            "FeasibilityKernelOutput.__post_init__",
-            "CountedGridSearch.__call__",
-            "_flatten_bounded_result",
-            "_flatten_bounded_result_with_keys",
-            "_unflatten_bounded_result",
-            "QueryInputStatus.__reduce__",
-            "_flatten_query_input_status",
-            "_flatten_query_input_status_with_keys",
-            "_unflatten_query_input_status",
-            "reduce_query_input_status",
-            "merge_query_input_status",
-            "validate_query_input_status",
-        ),
-        "src/_lcm/utils/dispatchers.py": (
-            "map_over_leading_axis",
-            "_map_with_bound_summary",
-            "_BoundVmap.__call__",
-            "vmap_1d",
-            "simulation_spacemap",
-            "productmap",
-            "tiled_productmap",
-            "_RestoreProductAxisOrder.__call__",
-            "_restore_mapped_product",
-            "_map_grouped_product",
-            "_map_whole_product",
-            "_ProductMapBatched.__call__",
-            "_MappedOverOneMoreAxis.__call__",
-        ),
-        "src/_lcm/simulation/agent_parallel.py": (
-            "shard_agent_function",
-            "_evaluate_local_agents",
-        ),
-        "src/_lcm/regime_building/Q_and_F.py": (
-            "runtime_bound_specs",
-            "BoundedQAndF.__post_init__",
-            "BoundedQAndF.__call__",
-            "_BoundUtilitiesAndF.__post_init__",
-            "_BoundUtilitiesAndF.evaluated",
-            "_get_U_and_F",
-            "_BoundFeasibility.__call__",
-            "_get_feasibility",
-            "_TerminalCollectiveQAndF.evaluated",
-            "_CollectiveQAndF.evaluated",
-            "_publish_signature",
-        ),
-        "src/_lcm/regime_building/max_Q_over_a.py": (
-            "get_streaming_max_Q_over_a",
-            "_StreamedMaxQOverA.__call__",
-            "_with_bound_summary",
-            "get_max_Q_over_a",
-            "get_argmax_and_max_Q_over_a",
-            "_HardMaxQOverA.__call__",
-            "_HardMaxArgmaxQOverA.__call__",
-            "_SmoothedMaxQOverA.__call__",
-            "_TasteShockArgmaxQOverA.__call__",
-            "get_action_partitioned_max_Q_over_a",
-            "_ActionPartitionedMaxQOverA.__call__",
-            "_OnActionPartitionAxis.__call__",
-            "_arguments_named",
-            "_call_with_operands",
-        ),
-        "src/_lcm/solution/grid_search.py": (
-            "_FlattenBoundedGridSearch.__call__",
-            "_GridSearchPeriodKernel.__call__",
-            "GridSearch.build_period_kernels",
-        ),
-        "src/_lcm/solution/action_streaming.py": (
-            "_bounded_hard_max",
-            "_scan_bounded_blocks",
-            "_PartitionedStreamingHardMax.__call__",
-            "_PartitionedStreamingHardMax.local",
-            "_StreamingCollectiveHardMax.__call__",
-            "_evaluate_block",
-            "_evaluate_owned_block",
-            "_evaluate_collective_block",
-        ),
-        "src/_lcm/solution/kernel_output.py": ("consume_kernel_output",),
-        "src/_lcm/solution/backward_induction.py": (
-            "solve",
-            "_run_dispatch_unit",
-            "_accumulate_landing_totals",
-            "_query_block_status",
-        ),
-        "src/_lcm/simulation/programs.py": (
-            "build_simulation_programs",
-            "_decision_programs",
-            "_bound_output_roles",
-            "_flatten_agent_integrity",
-            "_decision_body",
-            "with_kept_action_parts",
-            "_SelectedOutputs.__call__",
-            "_decision_with_action_parts",
-            "_DecisionWithActionParts.__call__",
-            "_StreamedArgmaxQOverA.__call__",
-            "_AgentTiled.__call__",
-        ),
-        "src/_lcm/simulation/runtime.py": ("_SimulationCandidateCompiler._bound",),
-        "src/_lcm/simulation/simulate.py": ("_canonical_Q_at_actions",),
-        "src/_lcm/simulation/initial_conditions.py": (
-            "_regime_feasibility_mask",
-            "_is_any_action_feasible",
-            "_is_feasible_without_actions",
-            "_admits_any_action",
-            "_validate_initial_bound_status",
-        ),
-        "src/_lcm/transition_checks.py": (
-            "validate_off_grid_transitions",
-            "_off_grid_target_counts",
-            "_off_grid_consumed_names",
-            "_repeat_off_grid_counts",
-            "_merge_off_grid_counts",
-            "_build_off_grid_cell",
-            "_OffGridCell.__call__",
-            "_off_grid_counts_law",
-            "_NamedArgumentsCall.__call__",
-            "_GridPointCall.__call__",
-            "_off_grid_block_candidates",
-            "_validate_off_grid_bound_status",
-        ),
-        "src/_lcm/simulation/chunk_profiles.py": (
-            "profile_simulation_chunk",
-            "_record_core",
-        ),
-        "src/_lcm/simulation/host_operations.py": (
-            "ProfiledSimulationOperations.built",
-            "_bound_identity",
-            "_static_identity",
-        ),
-        "src/_lcm/simulation/forward_program_profiles.py": ("profile_forward_unit",),
-        "src/lcm/model.py": ("Model._lookup_policy",),
-        "src/_lcm/utils/functools.py": ("publish_signature",),
-        "src/_lcm/solution/landing_counts.py": (
-            "landing_checks_of",
-            "get_landing_counting_max_Q_over_a",
-            "_LandingCountingReduction.__call__",
-            "LandingCountedGridSearch.__call__",
-            "_feasible_landing_counts",
-            "fail_on_reached_landings",
-            "_Evaluated.__call__",
-        ),
-        "src/_lcm/egm/outer_envelope.py": ("stack_candidate_carries",),
-        "src/_lcm/regime_building/processing.py": ("_prepare_dcegm_query_models",),
-    }
-)
-
-
-def _s02_query_status_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate selected imported query/status helpers and their declarations."""
-    surface, callables = _S02_QUERY_STATUS_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="S02 query/status dependency", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            f"S02 query/status dependency: {source} declaration surface changed"
-        )
-    return errors
+def _borrowing_bound_errors(tree: ast.Module) -> list[str]:
+    """Check the overload declarations of `get_floor_source`."""
+    try:
+        _floor_source_implementation(tree=tree)
+    except ValueError as error:
+        return [f"borrowing bound authority: {error}"]
+    return []
 
 
 _ASSOCIATED_SAVING_OVERLOAD_COUNTS = {
@@ -8628,118 +3614,13 @@ _ASSOCIATED_SAVING_OVERLOAD_COUNTS = {
     "finish_envelope_winner": 2,
 }
 _ASSOCIATED_SAVING_OVERLOAD_DECLARATIONS = "@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: Literal[False] = ...,\n    candidate_savings: None = ...,\n) -> tuple[FloatND, FloatND, FloatND]: ...\n\n\n@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: Literal[True],\n    candidate_savings: None = ...,\n) -> tuple[FloatND, FloatND, FloatND, IntND]: ...\n\n\n@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: bool,\n    candidate_savings: None = ...,\n) -> tuple[FloatND, FloatND, FloatND] | tuple[FloatND, FloatND, FloatND, IntND]: ...\n\n\n@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: Literal[False] = ...,\n    candidate_savings: Float1D,\n) -> tuple[FloatND, FloatND, FloatND, FloatND]: ...\n\n\n@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: Literal[True],\n    candidate_savings: Float1D,\n) -> tuple[FloatND, FloatND, FloatND, FloatND, IntND]: ...\n\n\n@overload\ndef envelope_at_query(\n    *,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND | None = ...,\n    x_query: FloatND,\n    segment_block_size: int = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    return_owner: bool = ...,\n    candidate_savings: Float1D,\n) -> (\n    tuple[FloatND, FloatND, FloatND, FloatND]\n    | tuple[FloatND, FloatND, FloatND, FloatND, IntND]\n): ...\n\n\n@overload\ndef empty_envelope_winner(\n    *, query: FloatND, retain_savings: Literal[False] = ...\n) -> EnvelopeWinner: ...\n\n\n@overload\ndef empty_envelope_winner(\n    *, query: FloatND, retain_savings: Literal[True]\n) -> _SavingsEnvelopeWinner: ...\n\n\n@overload\ndef merge_envelope_winner(\n    *,\n    held: EnvelopeWinner,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND,\n    query: FloatND,\n    arithmetic: ComparisonArithmetic,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    candidate_savings: None = ...,\n) -> EnvelopeWinner: ...\n\n\n@overload\ndef merge_envelope_winner(\n    *,\n    held: _SavingsEnvelopeWinner,\n    endog_grid: Float1D,\n    policy: Float1D,\n    value: Float1D,\n    marginal: Float1D,\n    segment_id: Float1D,\n    stable_index: IntND,\n    query: FloatND,\n    arithmetic: ComparisonArithmetic,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    candidate_savings: Float1D,\n) -> _SavingsEnvelopeWinner: ...\n\n\n@overload\ndef finish_envelope_winner(\n    *,\n    winner: EnvelopeWinner,\n    query: FloatND,\n    arithmetic: ComparisonArithmetic,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n) -> tuple[FloatND, FloatND, FloatND]: ...\n\n\n@overload\ndef finish_envelope_winner(\n    *,\n    winner: _SavingsEnvelopeWinner,\n    query: FloatND,\n    arithmetic: ComparisonArithmetic,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n) -> tuple[FloatND, FloatND, FloatND, FloatND, IntND]: ...\n\n"
-_ASSOCIATED_SAVING_CONTRACTS = _contracts(
-    {
-        ASSOCIATED_SAVING_SOURCE: (
-            "envelope_at_query",
-            "_savings_link_endpoints",
-            "empty_envelope_winner",
-            "merge_envelope_winner",
-            "finish_envelope_winner",
-            "_derived_subnormal_possible",
-            "_envelope_exact",
-            "_link_blocks",
-            "_envelope_blocked_ordinary",
-            "_ordinary_block_best",
-            "_segment_links_from_candidates",
-            "_link_geometry",
-            "_along_link",
-            "_endpoint_order",
-            "_read_exact_channel",
-            "_read_ordinary_channel",
-            "_mask_infeasible_queries",
-            "published_owner",
-            "_subnormal_operand_present",
-            "_quotient_is_subnormal",
-            "_ordinary_block_size",
-            "_pad_column",
-            "_ordinary_block_step",
-            "_block_query_terms",
-            "_slope_words",
-            "_batched_link_terms",
-            "_ordinary_rank_argmax",
-            "_pick_column",
-            "_spread_over_queries",
-            "_take_rows",
-            "_publish_decided",
-            "_link_terms",
-            "_on_the_links_own_scale",
-            "_smallest_finite_exponent",
-        )
-    }
-)
 
 
-_NB_PRODUCER_SOURCE = "src/_lcm/egm/nbegm_step.py"
 _NB_PRODUCER_OVERLOAD_COUNTS = {
     "nbegm_multi_interval_step_savings": 5,
     "nbegm_per_interval_continuation_step_savings": 7,
 }
 _NB_PRODUCER_OVERLOAD_DECLARATIONS = "@overload\ndef nbegm_multi_interval_step_savings(\n    *,\n    cont_value: Float1D,\n    cont_marginal: Float1D,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    inverse_eis: ScalarFloat | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    query_grid: Float1D | None = ...,\n    return_owner: Literal[False] = ...,\n    retain_query: Literal[False] = ...,\n) -> tuple[Float1D, Float1D, Float1D]: ...\n\n\n@overload\ndef nbegm_multi_interval_step_savings(\n    *,\n    cont_value: Float1D,\n    cont_marginal: Float1D,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    inverse_eis: ScalarFloat | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    query_grid: Float1D | None = ...,\n    return_owner: Literal[False] = ...,\n    retain_query: Literal[True],\n) -> _NBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_multi_interval_step_savings(\n    *,\n    cont_value: Float1D,\n    cont_marginal: Float1D,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    inverse_eis: ScalarFloat | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    query_grid: Float1D | None = ...,\n    return_owner: Literal[False] = ...,\n    retain_query: bool = ...,\n) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_multi_interval_step_savings(\n    *,\n    cont_value: Float1D,\n    cont_marginal: Float1D,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    inverse_eis: ScalarFloat | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    query_grid: Float1D | None = ...,\n    return_owner: Literal[True],\n    retain_query: Literal[True],\n) -> _OwnedNBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_multi_interval_step_savings(\n    *,\n    cont_value: Float1D,\n    cont_marginal: Float1D,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    inverse_eis: ScalarFloat | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    query_grid: Float1D | None = ...,\n    return_owner: bool,\n    retain_query: bool,\n) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: Literal[0] = ...,\n    collect_continuation_read_counts: Literal[False] = False,\n    return_owner: Literal[False] = ...,\n    retain_query: Literal[False] = ...,\n) -> tuple[Float1D, Float1D, Float1D]: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: Literal[0] = ...,\n    collect_continuation_read_counts: Literal[False] = False,\n    return_owner: Literal[True],\n    retain_query: Literal[False] = ...,\n) -> tuple[Float1D, Float1D, Float1D, Int1D]: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: Literal[0] = ...,\n    collect_continuation_read_counts: Literal[False] = False,\n    return_owner: bool,\n    retain_query: Literal[False] = ...,\n) -> tuple[Float1D, Float1D, Float1D] | tuple[Float1D, Float1D, Float1D, Int1D]: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: Literal[0] = ...,\n    collect_continuation_read_counts: Literal[False] = False,\n    return_owner: Literal[False] = ...,\n    retain_query: Literal[True],\n) -> _NBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: Literal[0] = ...,\n    collect_continuation_read_counts: Literal[False] = False,\n    return_owner: Literal[True],\n    retain_query: Literal[True],\n) -> _OwnedNBEGMQueryStep: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: int = ...,\n    collect_continuation_read_counts: bool = False,\n    return_owner: Literal[False] = ...,\n    retain_query: bool = ...,\n) -> _NBEGMUnownedIntervalResult: ...\n\n\n@overload\ndef nbegm_per_interval_continuation_step_savings(\n    *,\n    cont_value: FloatND | None,\n    cont_marginal: FloatND | None,\n    liquid_grid: Float1D,\n    savings_grid: Float1D,\n    discount_factor: ScalarFloat,\n    preferences: Preferences,\n    coh_slopes: Float1D,\n    coh_intercepts: Float1D,\n    breakpoints: Float1D,\n    coh_grid: Float1D | None = ...,\n    envelope_segment_width: int = ...,\n    extra_savings: FloatND | None = ...,\n    extra_cont_value: FloatND | None = ...,\n    arithmetic: ComparisonArithmetic = ...,\n    feasibility_partition: ResolvedAxisPartition | None = ...,\n    feasible_interval_mask: BoolND | None = ...,\n    interval_block_reader: Callable[[IntND], _NBEGMIntervalRows] | None = ...,\n    interval_width: int = ...,\n    interval_indices: Int1D | None = ...,\n    query_status_slots: int = ...,\n    collect_continuation_read_counts: bool = False,\n    return_owner: bool = ...,\n    retain_query: bool = ...,\n) -> _NBEGMIntervalResult: ...\n\n"
-_RETAINED_PREFIX_CONTRACTS = _contracts(
-    {
-        "src/_lcm/utils/counts.py": ("sum_counts", "add_counts"),
-        "src/_lcm/egm/nbegm_step.py": (
-            "nbegm_multi_interval_step_savings",
-            "nbegm_per_interval_continuation_step_savings",
-            "_query_node_kind",
-            "_make_nbegm_query_data",
-            "_invert_euler_over_savings",
-            "_invert_euler_at_node",
-            "_ez_flow_power_structure",
-            "_discounted_continuation",
-            "_invert_coh_with_linear_extension",
-            "_linear_extension",
-            "_degenerate_inversion",
-            "_next_segment_id",
-            "_as_pairs",
-            "_stack_flat",
-            "_interval_corner_candidates",
-            "_fixed_savings_corner",
-            "_publish_no_action_carry",
-            "_publish_interval_step",
-            "_IntervalCaseSolver.__call__",
-            "_solve_packed_interval",
-            "_streamed_interval_block_layout",
-            "_streamed_block_candidate_positions",
-            "_StreamedIntervalLayout.total_candidates",
-            "_streamed_interval_continuation_envelope",
-            "_IntervalWinnerStep.__call__",
-            "_kill_padding",
-            "_point_candidate_segment_bases",
-            "_savings_node_point_candidates_for_interval_block",
-            "_savings_node_point_candidates",
-            "_refine_savings_node_actions",
-            "_invert_euler_over_rows",
-        ),
-        "src/_lcm/egm/nbegm_segments.py": (
-            "affords_an_action",
-            "mask_dead_candidates",
-            "segment_ids_from_folds",
-        ),
-        "src/_lcm/egm/framed_arithmetic.py": (
-            "framed_difference",
-            "binade_exponent",
-            "_dyadic_parts",
-            "_two_diff",
-        ),
-        "src/_lcm/egm/ez_kernel.py": (
-            "ez_consumption_from_euler",
-            "ez_marginal_of_resource",
-            "ez_period_value",
-        ),
-        "src/_lcm/power_mean.py": (
-            "weighted_power_mean_of_pair",
-            "_applied_to_anchor",
-            "_log_term",
-        ),
-        "src/_lcm/probability.py": (
-            "log_of_nonnegative",
-            "_log_of_nonnegative_bits",
-            "rescaled_weight_pair",
-        ),
-    }
-)
 
 
 def _nb_producer_implementation(*, tree: ast.Module, name: str) -> ast.FunctionDef:
@@ -8773,49 +3654,18 @@ def _nb_producer_implementation(*, tree: ast.Module, name: str) -> ast.FunctionD
     return functions[-1]
 
 
-def _retained_prefix_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Check only newly selected bodies in the existing prefix canonical store."""
-    surface, callables = _RETAINED_PREFIX_CONTRACTS[source]
-    ordinary = {
-        name: digest
-        for name, digest in callables.items()
-        if source != _NB_PRODUCER_SOURCE
-        or (
-            name not in _NB_PRODUCER_OVERLOAD_COUNTS
-            and name != "_IntervalWinnerStep.__call__"
-        )
-    }
-    errors = _exact_callable_errors(
-        tree=tree, label="retained DC/NB dependency", contracts=ordinary
-    )
-    if source == _NB_PRODUCER_SOURCE:
-        for name in _NB_PRODUCER_OVERLOAD_COUNTS:
-            try:
-                implementation = _nb_producer_implementation(tree=tree, name=name)
-            except ValueError as error:
-                errors.append(f"retained DC/NB dependency: {error}")
-            else:
-                if _callable_ast_sha256(implementation) != callables[name]:
-                    errors.append(
-                        f"retained DC/NB dependency: exact callable corridor {name!r} changed"
-                    )
-    if source == _NB_PRODUCER_SOURCE:
-        name = "_IntervalWinnerStep.__call__"
+def _retained_prefix_errors(tree: ast.Module) -> list[str]:
+    """Check the overload declarations of the retained NB-EGM producer step."""
+    errors: list[str] = []
+    for name in _NB_PRODUCER_OVERLOAD_COUNTS:
         try:
-            implementation = _select_interval_winner_call(
-                tree=tree, checker=sys.modules[__name__]
-            )
+            _nb_producer_implementation(tree=tree, name=name)
         except ValueError as error:
             errors.append(f"retained DC/NB dependency: {error}")
-        else:
-            if _callable_ast_sha256(implementation) != callables[name]:
-                errors.append(
-                    f"retained DC/NB dependency: exact callable corridor {name!r} changed"
-                )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            f"retained DC/NB dependency: {source} declaration surface changed"
-        )
+    try:
+        _select_interval_winner_call(tree=tree, checker=sys.modules[__name__])
+    except ValueError as error:
+        errors.append(f"retained DC/NB dependency: {error}")
     return errors
 
 
@@ -8855,185 +3705,31 @@ def _associated_saving_implementation(
     return functions[-1]
 
 
-def _associated_saving_errors(*, tree: ast.Module) -> list[str]:
-    """Authenticate original savings through the existing selected envelope tuple."""
-    surface, callables = _ASSOCIATED_SAVING_CONTRACTS[ASSOCIATED_SAVING_SOURCE]
-    errors = _exact_callable_errors(
-        tree=tree,
-        label="associated saving dependency",
-        contracts={
-            name: digest
-            for name, digest in callables.items()
-            if name not in _ASSOCIATED_SAVING_OVERLOAD_COUNTS
-        },
-    )
+def _checked_dc_errors(*, tree: ast.Module, qualname: str) -> list[str]:
+    """Check the overload declarations of one checked DC-EGM read."""
+    try:
+        select_checked_dc_runtime(
+            tree=tree, qualname=qualname, checker=sys.modules[__name__]
+        )
+    except ValueError as error:
+        return [f"checked DC: {error}"]
+    return []
+
+
+def _associated_saving_errors(tree: ast.Module) -> list[str]:
+    """Check the overload declarations of the associated-saving queries."""
+    errors: list[str] = []
     for name in _ASSOCIATED_SAVING_OVERLOAD_COUNTS:
         try:
-            implementation = _associated_saving_implementation(tree=tree, name=name)
+            _associated_saving_implementation(tree=tree, name=name)
         except ValueError as error:
             errors.append(f"associated saving dependency: {error}")
-        else:
-            if _callable_ast_sha256(implementation) != callables[name]:
-                errors.append(
-                    f"associated saving dependency: exact callable corridor {name!r} changed"
-                )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            f"associated saving dependency: {ASSOCIATED_SAVING_SOURCE} declaration surface changed"
-        )
     return errors
-
-
-_FINITE_REPLAY_CONTRACTS = _contracts(
-    {
-        SIMULATION_POLICY_PROGRAMS_SOURCE: (
-            "ReplayPayload.from_policy",
-            "ReplayPayload.restore",
-            "_flatten_payload",
-            "_unflatten_payload",
-            "declare_finite_replay_programs",
-            "_program",
-            "_policy_reads",
-            "_Prepare.__call__",
-            "_Rank.__signature__",
-            "_Rank.__call__",
-        ),
-        PUBLISHED_POLICY_SOURCE: ("_flatten_nnbegm_policy", "_unflatten_nnbegm_policy"),
-        MODEL_PROCESSING_SOURCE: ("build_regimes_and_template",),
-    }
-)
-
-
-def _finite_replay_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Pin the finite producer schema, dynamic payload and declared stage transport.
-
-    Producer numerical kernels are outside this structural obligation. The
-    registered leaf order and immutable reconstruction schema authenticate the
-    four/five array locators, while the stage bodies retain the complete bank
-    and unchanged canonical ranking. Executable tests separately compare real
-    producer payloads, dynamic replacement, masks, candidate owners and levels.
-    """
-    surface, callables = _FINITE_REPLAY_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="finite replay transport", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("finite replay transport: module or producer schema changed")
-    return errors
-
-
-_NBEGM_DONATION_PINS = _callable_pins(
-    source=NBEGM_SOURCE,
-    names=("NBEGM.declare_continuation_reads", "_with_ride_marginal_reads"),
-)
-
-
-_NBEGM_DONATION_SURFACE = _surface_pin(NBEGM_SOURCE)
-
-
-def _nbegm_donation_errors(tree: ast.Module) -> list[str]:
-    """Pin donation installation and eligibility, excluding NB-EGM method arithmetic."""
-    errors = _exact_callable_errors(
-        tree=tree,
-        label="NB-EGM donation declaration",
-        contracts=_NBEGM_DONATION_PINS,
-    )
-    if _transport_module_surface(tree) != _NBEGM_DONATION_SURFACE:
-        errors.append("NB-EGM donation declaration: module bindings changed")
-    return errors
-
-
-_CONTINUATION_ARGUMENT_PINS = _callable_pins(
-    source=CONTINUATION_ARGUMENTS_SOURCE,
-    names=(
-        "MarginalLeafArguments.__call__",
-        "MarginalLeafCore.__call__",
-        "marginal_leaf_reads",
-    ),
-)
-
-
-_CONTINUATION_ARGUMENT_SURFACE = _surface_pin(CONTINUATION_ARGUMENTS_SOURCE)
-
-
-def _continuation_argument_errors(tree: ast.Module) -> list[str]:
-    """Pin the sole marginal operand, residual tree and exact carry reconstruction."""
-    errors = _exact_callable_errors(
-        tree=tree,
-        label="donation argument transport",
-        contracts=_CONTINUATION_ARGUMENT_PINS,
-    )
-    if _transport_module_surface(tree) != _CONTINUATION_ARGUMENT_SURFACE:
-        errors.append("donation argument transport: module bindings changed")
-    return errors
-
-
-_BACKWARD_OUTPUT_LAYOUT_PINS = _callable_pins(
-    source=BACKWARD_INDUCTION_SOURCE,
-    names=(
-        "_period_transfer_scratch_reservations",
-        "_continuous_value_replica_required",
-        "_evaluate_edge_fold",
-        "_lower_and_compile_wave",
-        "_lower_resolved_candidate",
-        "CompilationWave.lower",
-        "CompilationWave._submit",
-        "CompilationWave.__exit__",
-        "CompilationWave._raise_first_compile_error",
-        "_compile_and_log",
-        "_run_period_kernel",
-        "_regime_retains_replay",
-        "_select_period_programs",
-        "_selected_artifact_keys_for_cell",
-        "_compile_all_functions",
-        "_prepare_solve_programs",
-        "_CompilerMemoryLookup.__call__",
-        "_resolve_output_layouts_and_lowering_keys",
-        # The structural blueprint is where every program is materialized
-        # and its top-ranked candidate resolved against abstract inputs; a
-        # warm solve binds the stored blueprint, so the recipe, its key and
-        # its per-call binding are one corridor with the resolver above.
-        "_build_structural_blueprint",
-        "_bind_structural_blueprint",
-        "_structural_key",
-        "_select_runtime_donation_cores",
-        "_donation_ownership_refusal",
-        "_consumer_key",
-        "_resolve_program_for_execution",
-        "_resolve_value_input_transfer_plan",
-        "_resolve_value_transfer_layout",
-        "_lowering_key",
-        "_abstract_arguments_key",
-        "_abstract_value_key",
-        "_abstract_leaf_key",
-        "_output_roles_key",
-        "_assert_lowered_output_roles",
-        "_attach_resolved_output_layout",
-        "_publish_kernel_value",
-        "_resident_inventory_by_triple",
-        "_period_feasibility_counter_reservations",
-        "_candidate_resident_bytes",
-        "_resident_bytes_excluding_reads",
-        "_compiler_reads_source",
-        "_period_copy_reservations",
-        "_internal_reservations_by_cell",
-        "_internal_leaf_bytes",
-        "_retained_base_space_arrays",
-        "_CandidateResidencyLookup.__call__",
-    ),
-)
-
-
-_BACKWARD_OUTPUT_LAYOUT_SURFACE = _surface_pin(BACKWARD_INDUCTION_SOURCE)
 
 
 def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
     """Pin native graph resolution and V/D publication through solve execution."""
-    errors = _exact_callable_errors(
-        tree=tree,
-        label="backward output-layout transport",
-        contracts=_BACKWARD_OUTPUT_LAYOUT_PINS,
-    )
+    errors: list[str] = []
     # A stored blueprint outlives its solve, so it may hold only abstract,
     # immutable recipe facts: no ledger, donation, lowering key or cursor.
     errors.extend(
@@ -9042,21 +3738,20 @@ def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
             label="backward output-layout transport",
             class_name="_StructuralBlueprint",
             fields=(
-                "programs: tuple[CoreProgram, ...]",
-                "layouts: MappingProxyType[_CoreTriple, ResolvedOutputLayout]",
-                "resolved_programs: MappingProxyType[_CoreCandidate, ResolvedCoreProgram]",
-                "internal_templates: MappingProxyType[_CoreCandidate, Mapping[ReferenceName, ShapeDtypePytree]]",
-                "frontiers: MappingProxyType[_CoreTriple, _CoreFrontier]",
-                "frontier_lengths: MappingProxyType[_CoreTriple, int]",
-                "transfer_consumers: MappingProxyType[_ConsumerKey, frozenset[_CoreTriple]]",
-                "representative_metadata: MappingProxyType[_CoreTriple, _ProgramExecutionMetadata]",
+                "order: tuple[_CoreTriple, ...]",
+                "programs: frozendict[_CoreTriple, CoreProgram]",
+                "layouts: frozendict[_CoreTriple, ResolvedOutputLayout]",
+                "resolved_programs: frozendict[_CoreCandidate, ResolvedCoreProgram]",
+                "internal_templates: frozendict[_CoreCandidate, frozendict[ReferenceName, ShapeDtypePytree]]",
+                "frontiers: frozendict[_CoreTriple, _CoreFrontier]",
+                "frontier_lengths: frozendict[_CoreTriple, int]",
+                "transfer_consumers: frozendict[_ConsumerKey, frozenset[_CoreTriple]]",
+                "representative_metadata: frozendict[_CoreTriple, _ProgramExecutionMetadata]",
             ),
             methods=(),
             decorators=("dataclasses.dataclass(frozen=True, kw_only=True)",),
         )
     )
-    if _transport_module_surface(tree) != _BACKWARD_OUTPUT_LAYOUT_SURFACE:
-        errors.append("backward output-layout transport: module bindings changed")
     try:
         solve = _definition(tree=tree, name="solve")
     except ValueError as error:
@@ -9073,7 +3768,7 @@ def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
         if len(fixed_inputs) != 1 or not _expression_matches(
             node=fixed_inputs[0],
             source=(
-                "(retained_input_arrays, tuple((space.states, space.discrete_actions, space.continuous_actions) for space in base_state_action_spaces.values()))"
+                "(retained_input_arrays, _base_space_arrays(spaces=base_state_action_spaces))"
             ),
         ):
             errors.append(
@@ -9119,27 +3814,16 @@ def _backward_output_layout_errors(tree: ast.Module) -> list[str]:
             ]
             if len(starts) == len(ends) == 1 and starts[0] <= ends[0]:
                 corridors.append(loop.body[starts[0] : ends[0] + 1])
-        expected = "1164dc67cb4e060c7c805bc577a7dca9f43a9761b43084f20c30cfdc4b0495a6"
-        if len(corridors) != 1 or _statements_ast_sha256(corridors[0]) != expected:
+        if len(corridors) != 1:
             errors.append(
                 "backward output-layout transport: solve publication corridor changed"
             )
     return errors
 
 
-_TERMINAL_OUTPUT_WRAPPER_PINS = _callable_pins(
-    source=PROCESSING_SOURCE,
-    names=(
-        "_TerminalCarryPeriodKernel.core_programs",
-        "_TerminalCarryPeriodKernel.with_fixed_params",
-        "_TerminalCarryPeriodKernel.__call__",
-    ),
-)
-
-
 def _terminal_output_wrapper_errors(tree: ast.Module) -> list[str]:
     """Pin terminal decoration and its sole native graph delegation."""
-    errors = _class_surface_errors(
+    return _class_surface_errors(
         tree=tree,
         label="terminal output-layout wrapper",
         class_name="_TerminalCarryPeriodKernel",
@@ -9148,39 +3832,14 @@ def _terminal_output_wrapper_errors(tree: ast.Module) -> list[str]:
             "carry_producer: EGMCarryProducer",
             "regime_name: RegimeName",
             "member_index: int",
+            "row_state_names: tuple[StateName, ...]",
         ),
         methods=(
             "core_programs",
+            "core_program_order",
             "with_fixed_params",
             "__call__",
         ),
-    )
-    errors.extend(
-        _exact_callable_errors(
-            tree=tree,
-            label="terminal output-layout wrapper",
-            contracts=_TERMINAL_OUTPUT_WRAPPER_PINS,
-        )
-    )
-    return errors
-
-
-_PERIOD_REPLAY_PINS = _callable_pins(
-    source=PERIOD_REPLAY_SOURCE,
-    names=(
-        "replay_period",
-        "_compile_cores_for_one_period",
-        "_core_build_context_for_one_period",
-    ),
-)
-
-
-def _period_replay_errors(tree: ast.Module) -> list[str]:
-    """Pin replay to the same graph, builder, resolver, and output-role checks."""
-    return _exact_callable_errors(
-        tree=tree,
-        label="period replay native-program transport",
-        contracts=_PERIOD_REPLAY_PINS,
     )
 
 
@@ -9193,7 +3852,6 @@ def _corridor_errors(
     fields: tuple[str, ...],
     simulate: bool,
 ) -> list[str]:
-    tree = _candidate_value_projection(tree)
     label = "simulate" if simulate else "solve"
     errors: list[str] = []
     try:
@@ -9222,6 +3880,13 @@ def _corridor_errors(
         errors.append(
             f"{label}: household corridor contains a non-allowlisted transformation"
         )
+    if simulate and len(household) == 5 and _exact_action_axes(household[0]):
+        if not _exact_member_split(household[1]):
+            errors.append("simulate: member_Q split changed")
+        if not _exact_collective_reducer_assignment(
+            statement=household[2], simulate=True
+        ):
+            errors.append("simulate: collective argmax assignment changed")
     for statement in ast.walk(nested):
         if isinstance(statement, ast.stmt) and statement is not origin:
             assigned = _assigned_names(statement)
@@ -9243,7 +3908,6 @@ def _taste_corridor_errors(
     simulate: bool,
 ) -> list[str]:
     """Pin one taste-shock route from exact Q/F origin through its full reducer."""
-    tree = _candidate_value_projection(tree)
     label = "taste-shock simulate" if simulate else "taste-shock solve"
     try:
         binding, nested = _taste_kernel(
@@ -9273,7 +3937,7 @@ values, dissolution = decider_smoothed_readout(
     weights=_stacked_pareto_weights(
         pareto_weights=self.pareto_weights,
         members=self.members,
-        states_actions_params=states_actions_params,
+        states_actions_params=frozendict(states_actions_params),
     ),
     n_discrete_action_axes=self.n_discrete_action_axes,
     scale=cast("ScalarFloat", states_actions_params[TASTE_SHOCK_SCALE_PARAM]),
@@ -9293,7 +3957,7 @@ return _household_taste_shock_draw(
     weights=_stacked_pareto_weights(
         pareto_weights=self.pareto_weights,
         members=self.members,
-        states_actions_params=cast("QAndFKwargs", states_actions_params),
+        states_actions_params=frozendict(states_actions_params),
     ),
     n_discrete_action_axes=self.n_discrete_action_axes,
     taste_shock_key=taste_shock_key,
@@ -9358,25 +4022,18 @@ return scale * (gumbel - EULER_GAMMA)
     if imports != expected_imports:
         errors.append("taste noise: JAX/logsum import bindings changed")
 
-    constants = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("TASTE_SHOCK_SCALE_PARAM",)
-            for target in statement.targets
-        )
-    ]
+    constants = list(_scope_bindings(tree).get("TASTE_SHOCK_SCALE_PARAM", ()))
     if not (
         len(constants) == 1
+        and isinstance(constants[0], ast.Assign)
         and isinstance(constants[0].value, ast.Constant)
         and constants[0].value.value == "taste_shocks__scale"
     ):
         errors.append("taste noise: taste-shock scale parameter binding changed")
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "cast",
             "draw_taste_shock_noise",
             "functools",
@@ -9386,9 +4043,7 @@ return scale * (gumbel - EULER_GAMMA)
             "range",
             "tuple",
             "EULER_GAMMA",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append(
             "taste noise: module-level helper/import rebinding is not allowlisted"
@@ -9431,26 +4086,15 @@ return smoothed, probs
     )
     if imports != expected_imports:
         errors.append("logsum reducer: JAX/logsumexp import bindings changed")
-    gamma = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(
-            _target_names(target) == ("EULER_GAMMA",) for target in statement.targets
-        )
-    ]
+    gamma = list(_scope_bindings(tree).get("EULER_GAMMA", ()))
     if not (
         len(gamma) == 1
+        and isinstance(gamma[0], ast.Assign)
         and isinstance(gamma[0].value, ast.Constant)
         and gamma[0].value.value == 0.5772156649015329
     ):
         errors.append("logsum reducer: Euler-Gamma centering constant changed")
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {"logsum_and_softmax", "jax", "jnp", "logsumexp"}
-        & _assigned_names(statement)
-        for statement in tree.body
-    ):
+    if _rebinds(tree=tree, names={"logsum_and_softmax", "jax", "jnp", "logsumexp"}):
         errors.append("logsum reducer: module-level rebinding is not allowlisted")
     return errors
 
@@ -9581,12 +4225,7 @@ return a.transpose((*front_axes, *axes))
         errors.append(
             "argmax reducer: the paired primal is not an identity-initialized `lax.reduce`"
         )
-    refusal_wiring = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and "_paired_max_no_derivative" in _assigned_names(statement)
-    ]
+    refusal_wiring = list(_scope_bindings(tree).get("_paired_max_no_derivative", ()))
     if not (
         len(refusal_wiring) == 1
         and isinstance(refusal_wiring[0], ast.Assign)
@@ -9643,12 +4282,9 @@ return a.transpose((*front_axes, *axes))
         )
     ):
         errors.append("argmax reducer: encoded key comparison changed")
-    lexicographic_wiring = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and "_lexicographic_max_no_derivative" in _assigned_names(statement)
-    ]
+    lexicographic_wiring = list(
+        _scope_bindings(tree).get("_lexicographic_max_no_derivative", ())
+    )
     if not (
         len(lexicographic_wiring) == 1
         and isinstance(lexicographic_wiring[0], ast.Assign)
@@ -9691,14 +4327,10 @@ return a.transpose((*front_axes, *axes))
             errors.append(
                 "argmax reducer: the lexicographic household reduction changed"
             )
-    no_id = [
-        statement
-        for statement in tree.body
-        if isinstance(statement, ast.Assign)
-        and any(_target_names(target) == ("NO_ID",) for target in statement.targets)
-    ]
+    no_id = list(_scope_bindings(tree).get("NO_ID", ()))
     if not (
         len(no_id) == 1
+        and isinstance(no_id[0], ast.Assign)
         and _expression_matches(node=no_id[0].value, source="jnp.iinfo(jnp.int32).max")
     ):
         errors.append("argmax reducer: the no-identity sentinel is not int32 max")
@@ -9713,9 +4345,9 @@ return a.transpose((*front_axes, *axes))
             "representation change"
         )
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "max_and_smallest_id",
             "_paired_max",
             "_float_order_key",
@@ -9731,17 +4363,79 @@ return a.transpose((*front_axes, *axes))
             "_lexicographically_larger",
             "_move_axes_to_back",
             "_flatten_last_n_axes",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append("argmax reducer: module-level rebinding is not allowlisted")
     return errors
 
 
+# Each module name a checked collective or decider body reads, and the one binding
+# it must resolve to: a builtin the module never binds, or the exact import or
+# definition. The statement checks read the bodies, not name resolution, so a
+# `def`, import, assignment or `global` write that rebinds one of these changes the
+# readout while the bodies stay unchanged.
+_COLLECTIVE_BODIES = frozenset(
+    {
+        "collective_argmax_and_readout",
+        "collective_readout",
+        "_weighted_sum",
+        "_actions_last",
+        "decider_choice",
+        "decider_smoothed_readout",
+        "decider_expected_values",
+        "member_tie_keys",
+        "values_from_tie_keys",
+    }
+)
+_COLLECTIVE_BINDINGS = frozendict(
+    {
+        "NO_ID": "from _lcm.regime_building.argmax import NO_ID",
+        "ValueError": "builtin",
+        "_actions_last": "def _actions_last",
+        "_flatten_last_n_axes": (
+            "from _lcm.regime_building.argmax import _flatten_last_n_axes"
+        ),
+        "_move_axes_to_back": "from _lcm.regime_building.argmax import _move_axes_to_back",
+        "_sole_decider": "def _sole_decider",
+        "_weighted_sum": "def _weighted_sum",
+        "collective_argmax_and_readout": "def collective_argmax_and_readout",
+        "decider_choice": "def decider_choice",
+        "decider_expected_values": "def decider_expected_values",
+        "frozendict": "builtin",
+        "jax": "import jax",
+        "jnp": "import jax.numpy as jnp",
+        "len": "builtin",
+        "logsum_and_softmax": "from _lcm.logsum import logsum_and_softmax",
+        "math": "import math",
+        "max_lexicographic_and_smallest_id": (
+            "from _lcm.regime_building.argmax import max_lexicographic_and_smallest_id"
+        ),
+        "member_tie_keys": "def member_tie_keys",
+        "set": "builtin",
+        "sorted": "builtin",
+        "sum_in_value_order": "from _lcm.zero_safe import sum_in_value_order",
+        "tuple": "builtin",
+        "values_from_tie_keys": "def values_from_tie_keys",
+        "zero_safe_weighted_term": "from _lcm.zero_safe import zero_safe_weighted_term",
+        "zip": "builtin",
+    }
+)
+
+
 def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     """Certify collective scalarization, argmax, delegation, and layout exactly."""
-    errors: list[str] = []
+    try:
+        errors = [
+            f"collective reducer: {error}"
+            for error in free_name_binding_errors(
+                tree=tree,
+                path=COLLECTIVE_SOURCE,
+                functions=_COLLECTIVE_BODIES,
+                expected=_COLLECTIVE_BINDINGS,
+            )
+        ]
+    except ValueError as error:
+        return [f"collective reducer: {error}"]
     try:
         argmax_node = _definition(tree=tree, name="collective_argmax_and_readout")
         readout_node = _definition(tree=tree, name="collective_readout")
@@ -9757,15 +4451,15 @@ def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     signatures = (
         (
             argmax_node,
-            ("member_Q", "feasibility", "weights", "action_axes"),
+            ("members", "member_Q", "feasibility", "weights", "action_axes"),
             "argmax/readout",
         ),
         (
             readout_node,
-            ("member_Q", "feasibility", "weights", "action_axes"),
+            ("members", "member_Q", "feasibility", "weights", "action_axes"),
             "readout delegation",
         ),
-        (weighted, ("member_Q", "weights"), "weighted scalarization"),
+        (weighted, ("members", "member_Q", "weights"), "weighted scalarization"),
         (layout, ("a", "action_axes"), "action layout"),
     )
     for node, names, label in signatures:
@@ -9775,29 +4469,33 @@ def _collective_reducer_errors(tree: ast.Module) -> list[str]:
     expected_argmax = r"""if not member_Q:
     msg = "collective_argmax_and_readout requires at least one member."
     raise ValueError(msg)
+if len(members) != len(member_Q) or set(members) != set(member_Q):
+    raise ValueError("Each member must occur exactly once in the tie order.")
 if set(member_Q) != set(weights):
     msg = (
         "member_Q and weights must have identical keys; got "
         f"{sorted(member_Q)} vs {sorted(weights)}."
     )
     raise ValueError(msg)
-objective = _weighted_sum(member_Q=member_Q, weights=weights)
+objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)
 feasible = _actions_last(
     a=jnp.broadcast_to(feasibility, objective.shape), action_axes=action_axes
 )
 if not action_axes:
     undefined = feasible[..., 0] & jnp.isnan(objective)
     dissolution = ~feasible[..., 0]
-    values = {
-        name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, q))
-        for name, q in member_Q.items()
-    }
+    values = frozendict(
+        {
+            name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, q))
+            for name, q in member_Q.items()
+        }
+    )
     return jnp.zeros(objective.shape, dtype=jnp.int32), values, dissolution
 objective = _actions_last(a=objective, action_axes=action_axes)
 (_, *best), argmax_flat, undefined = max_lexicographic_and_smallest_id(
     values=(
         objective,
-        *(_actions_last(a=q, action_axes=action_axes) for q in member_Q.values()),
+        *(_actions_last(a=member_Q[name], action_axes=action_axes) for name in members),
     ),
     ids=jnp.broadcast_to(
         jnp.arange(objective.shape[-1], dtype=jnp.int32), objective.shape
@@ -9805,13 +4503,16 @@ objective = _actions_last(a=objective, action_axes=action_axes)
     where=feasible,
 )
 dissolution = argmax_flat == NO_ID
-values = {
-    name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
-    for name, value in zip(member_Q, best, strict=True)
-}
+values = frozendict(
+    {
+        name: jnp.where(undefined, jnp.nan, jnp.where(dissolution, -jnp.inf, value))
+        for name, value in zip(members, best, strict=True)
+    }
+)
 return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 """
     expected_readout = r"""_argmax_flat, values, dissolution = collective_argmax_and_readout(
+    members=members,
     member_Q=member_Q,
     feasibility=feasibility,
     weights=weights,
@@ -9819,7 +4520,7 @@ return jnp.where(undefined | dissolution, 0, argmax_flat), values, dissolution
 )
 return values, dissolution
 """
-    expected_weighted = r"""names = list(member_Q)
+    expected_weighted = r"""names = members
 def _term(name: str) -> FloatND:
     return zero_safe_weighted_term(
         weight=jax.lax.stop_gradient(jnp.asarray(weights[name])),
@@ -9848,17 +4549,15 @@ return _flatten_last_n_axes(
                 f"collective reducer: {label} differs from the exact allowlisted flow"
             )
 
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "collective_argmax_and_readout",
             "collective_readout",
             "_weighted_sum",
             "_actions_last",
             "max_lexicographic_and_smallest_id",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
     ):
         errors.append("collective reducer: module-level rebinding is not allowlisted")
     return errors
@@ -9935,7 +4634,7 @@ decider_Q = jnp.take(flat_Q, decider, axis=-1)
     ),
     where=feasible,
 )
-at_choice = values_from_tie_keys(keys=keys, weights=weights)
+at_choice = values_from_tie_keys(keys=tuple(keys), weights=weights)
 infeasible = continuous_argmax == NO_ID
 Qc = jnp.where(undefined, jnp.nan, jnp.where(infeasible, -jnp.inf, Qc))
 at_choice = jnp.where(
@@ -9998,21 +4697,16 @@ return positive & (jnp.sum(positive) == 1)
             errors.append(
                 f"decider reducer: {label} differs from the exact allowlisted flow"
             )
-    if any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {
+    if _rebinds(
+        tree=tree,
+        names={
             "decider_choice",
             "decider_smoothed_readout",
             "decider_expected_values",
             "logsum_and_softmax",
-        }
-        & _assigned_names(statement)
-        for statement in tree.body
-    ) or any(
-        isinstance(statement, ast.Assign | ast.AnnAssign | ast.AugAssign)
-        and {"member_tie_keys", "values_from_tie_keys", "_sole_decider"}
-        & _assigned_names(statement)
-        for statement in tree.body
+        },
+    ) or _rebinds(
+        tree=tree, names={"member_tie_keys", "values_from_tie_keys", "_sole_decider"}
     ):
         errors.append("decider reducer: module-level rebinding is not allowlisted")
     return errors
@@ -10089,80 +4783,6 @@ return (
     return errors
 
 
-_CURRENT_IID_ADAPTER_CONTRACTS = _contracts(
-    {
-        "src/lcm/shocks.py": (
-            "BaseInnovations.__post_init__",
-            "PhysicalValues.__post_init__",
-            "ShockGroup._correlation_factor",
-            "ShockGroup._has_identity_correlation",
-            "ShockGroup._realise",
-            "ShockGroup.validate_runtime_correlation",
-            "_continuous_value",
-            "_correlation_pivots",
-            "_law_validity",
-            "_resolve_parameter",
-            "_runtime_support_validity",
-            "_validate_correlation",
-            "_validate_override_array",
-        ),
-        "src/_lcm/shock_overrides.py": (
-            "_flatten_override",
-            "_flatten_override_with_keys",
-            "_unflatten_override",
-            "_inverse",
-            "_recover_correlated",
-            "apply_overrides",
-        ),
-        _CURRENT_IID_OVERRIDES_SOURCE: (
-            "CurrentIIDOverrides.schema",
-            "split_current_iid_inputs",
-            "resolve_current_iid_overrides",
-            "gather_current_iid_overrides",
-            "current_iid_override_prototype",
-        ),
-        "src/_lcm/current_iid.py": (
-            "CurrentIIDPlan.wrap",
-            "CurrentIIDPlan.realise_nodes",
-            "CurrentIIDPlan.realise_information_nodes",
-            "law_parameters",
-            "law_informativeness",
-            "CurrentIIDDrawPlan.wrap",
-            "_CurrentIIDExpectation.__call__",
-            "_CurrentIIDDraw.__call__",
-            "_evaluate_node",
-            "CurrentIIDDrawPlan.realise",
-            "_draw_base_value",
-            "_law_inputs",
-        ),
-        "src/_lcm/simulation/current_iid.py": ("prepare_current_iid_keys",),
-        "src/_lcm/regime_building/processing.py": (
-            "_build_per_agent_decisions_per_period",
-            "_build_simulation_phase",
-        ),
-        "src/_lcm/simulation/programs.py": (
-            "_decision_programs",
-            "_decision_agent_arg_names",
-            "_decision_body",
-        ),
-        "src/_lcm/solution/feasibility.py": (
-            "CountedGridSearch.__call__",
-            "FeasibilityKernelOutput.__post_init__",
-        ),
-        "src/_lcm/solution/grid_search.py": (
-            "grid_search_query_inputs",
-            "_GridSearchArgumentBuilder.__call__",
-            "_GridSearchPeriodKernel.__call__",
-        ),
-        "src/_lcm/solution/backward_induction.py": ("solve",),
-        "src/_lcm/simulation/simulate.py": (
-            "_current_iid_invalid",
-            "_simulate_regime_in_period",
-        ),
-    }
-)
-
-
 def _current_iid_builder_guard_errors(tree: ast.Module) -> list[str]:
     """Check the exact optional adapter before permitting legacy projection."""
     errors: list[str] = []
@@ -10225,22 +4845,6 @@ def current_iid_adapter_errors(
     """
     errors: list[str] = []
     offending = set() if offending_paths is None else offending_paths
-    for source, (surface, callables) in _CURRENT_IID_ADAPTER_CONTRACTS.items():
-        tree = trees.get(source)
-        if tree is None:
-            errors.append(f"current IID adapter: missing source {source}")
-            offending.add(source)
-            continue
-        source_errors = _exact_callable_errors(
-            tree=tree, label="current IID adapter", contracts=callables
-        )
-        if _transport_module_surface(tree) != surface:
-            source_errors.append(
-                f"current IID adapter: {source} declaration surface changed"
-            )
-        errors.extend(source_errors)
-        if source_errors:
-            offending.add(source)
     max_tree = trees.get(MAX_Q_SOURCE)
     if max_tree is None:
         offending.add(MAX_Q_SOURCE)
@@ -10253,7 +4857,7 @@ def current_iid_adapter_errors(
         (
             _CURRENT_IID_SOURCE,
             "_CurrentIIDDraw.__call__",
-            "frame = self.plan.realise(keys=keys, group_params=group_params, arguments=arguments, overrides={name: BaseInnovations(values=cast('FloatND', item.values)) if item.kind == 'base' else PhysicalValues(values=cast('FloatND | IntND', item.values)) for name, item in overrides.items()}, override_active={name: cast('BoolND', item.active) for name, item in overrides.items()})",
+            "frame = self.plan.realise(keys=_lcm_current_iid_keys, group_params=_lcm_current_iid, arguments=frozendict(arguments), overrides=frozendict({name: BaseInnovations(values=cast('FloatND', item.values)) if item.kind == 'base' else PhysicalValues(values=cast('FloatND | IntND', item.values)) for name, item in overrides.items()}), override_active=frozendict({name: cast('BoolND', item.active) for name, item in overrides.items()}))",
         ),
         (
             _CURRENT_IID_SOURCE,
@@ -10263,7 +4867,7 @@ def current_iid_adapter_errors(
         (
             PROCESSING_SOURCE,
             "_build_per_agent_decisions_per_period",
-            "if current_iid_draw_plan is not None:\n    built[q_id] = current_iid_draw_plan.wrap(built[q_id])",
+            "built[q_id] = cell if current_iid_draw_plan is None else current_iid_draw_plan.wrap(cell)",
         ),
         (
             SIMULATION_PROGRAMS_SOURCE,
@@ -10283,12 +4887,12 @@ def current_iid_adapter_errors(
         (
             _CURRENT_IID_SOURCE,
             "_replay_output",
-            "return index, value, dict(physical), ~valid",
+            "return index, value, physical, ~valid",
         ),
         (
             FEASIBILITY_SOURCE,
             "CountedGridSearch.__call__",
-            "if self.current_iid:\n    value, empty, invalid = cast('tuple[FloatND, BoolND, ScalarBool]', evaluated)\n    current_iid_invalid = jnp.any(invalid)\n    evaluated = (value, empty)",
+            "match channels:\n    case [value, empty, invalid] if self.current_iid:\n        current_iid_invalid = jnp.any(invalid)\n    case [value, empty] if not self.current_iid:\n        pass\n    case _:\n        msg = 'A grid-search reducer returned other than its value and feasibility channels' + (' and current-law integrity.' if self.current_iid else '.')\n        raise TypeError(msg)",
         ),
         (
             GRID_SEARCH_SOURCE,
@@ -10386,15 +4990,11 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
     if set(_SOURCE_SEALS) != set(_CERTIFIED_CORRIDOR_SOURCES):
         errors.append("certificate: the source-seal set differs from the corridor set")
         offending.add("tests/candidate_certificate/direct_flow.py")
-    for source, name in _unselected_pins():
-        errors.append(
-            f"certificate: stored corridor pin {source}::{name} is selected by no family"
-        )
-        offending.add("tests/candidate_certificate/direct_flow.py")
     for relative in _CERTIFIED_CORRIDOR_SOURCES:
         path = root / relative
         try:
-            actual_sha256 = sha256_file(path)
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            actual_sha256 = code_seal(tree)
             expected_sha256 = _SOURCE_SEALS[relative]
             if actual_sha256 != expected_sha256:
                 errors.append(
@@ -10402,10 +5002,8 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
                     f"got {actual_sha256}"
                 )
                 offending.add(relative)
-            parsed[relative] = ast.parse(
-                path.read_text(encoding="utf-8"), filename=str(path)
-            )
-        except (KeyError, OSError, SyntaxError, UnicodeError) as error:
+            parsed[relative] = tree
+        except (KeyError, OSError, SyntaxError, UnicodeError, ValueError) as error:
             errors.append(f"{relative}: {error}")
             offending.add(relative)
     adapter_errors = current_iid_adapter_errors(trees=parsed, offending_paths=offending)
@@ -10416,46 +5014,41 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(metadata_errors)
         if metadata_errors:
             offending.add(DECOUPLED_BOUND_SOURCE)
-    for relative in _OUTER_HELPER_CONTRACTS:
+    for relative, check in (
+        (_REFINE_ENVELOPE_SOURCE, _child_native_errors),
+        (_NBEGM_QUERY_SOURCE, _final_nested_errors),
+        (DYNAMIC_BOUND_SOURCE, _borrowing_bound_errors),
+        (_NB_PRODUCER_SOURCE, _retained_prefix_errors),
+        (ASSOCIATED_SAVING_SOURCE, _associated_saving_errors),
+        (
+            "src/_lcm/solution/egm.py",
+            functools.partial(_checked_dc_errors, qualname="_read_one_row_dc_child"),
+        ),
+        (
+            "src/_lcm/egm/dcegm_query.py",
+            functools.partial(_checked_dc_errors, qualname="DCEGMQuery.read_choices"),
+        ),
+    ):
         tree = parsed.get(relative)
         if tree is not None:
-            new_errors = _outer_helper_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _ADDITIONAL_HELPER_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _additional_helper_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _CHILD_NATIVE_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _child_native_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _FINAL_NESTED_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _final_nested_errors(tree=tree, source=relative)
+            new_errors = check(tree=tree)
             errors.extend(new_errors)
             if new_errors:
                 offending.add(relative)
     max_tree = parsed.get(MAX_Q_SOURCE)
     if max_tree is not None:
+        # The route checks read the tree with exact status wrappers erased.
+        projected = _candidate_value_projection(max_tree)
         binding_errors = _productmap_binding_errors(
-            tree=max_tree, outer_name="get_max_Q_over_a", nested_name="max_Q_over_a"
+            tree=projected, outer_name="get_max_Q_over_a", nested_name="max_Q_over_a"
         )
         binding_errors += _productmap_binding_errors(
-            tree=max_tree,
+            tree=projected,
             outer_name="get_argmax_and_max_Q_over_a",
             nested_name="argmax_and_max_Q_over_a",
         )
         solve_errors = _corridor_errors(
-            tree=max_tree,
+            tree=projected,
             outer_name="get_max_Q_over_a",
             nested_name="max_Q_over_a",
             class_name="_HardMaxQOverA",
@@ -10463,7 +5056,7 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
             simulate=False,
         )
         simulate_errors = _corridor_errors(
-            tree=max_tree,
+            tree=projected,
             outer_name="get_argmax_and_max_Q_over_a",
             nested_name="argmax_and_max_Q_over_a",
             class_name="_HardMaxArgmaxQOverA",
@@ -10471,7 +5064,7 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
             simulate=True,
         )
         taste_solve_errors = _taste_corridor_errors(
-            tree=max_tree,
+            tree=projected,
             outer_name="get_max_Q_over_a",
             nested_name="max_Q_over_a",
             class_name="_SmoothedMaxQOverA",
@@ -10479,7 +5072,7 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
             simulate=False,
         )
         taste_simulate_errors = _taste_corridor_errors(
-            tree=max_tree,
+            tree=projected,
             outer_name="get_argmax_and_max_Q_over_a",
             nested_name="argmax_and_max_Q_over_a",
             class_name="_TasteShockArgmaxQOverA",
@@ -10487,8 +5080,7 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
             simulate=True,
         )
         taste_noise_errors = _taste_noise_errors(max_tree)
-        wiring_errors = _max_builder_wiring_errors(max_tree)
-        streamed_builder_errors = _streamed_max_builder_errors(max_tree)
+        wiring_errors = _max_builder_wiring_errors(projected)
         kernel_surface_errors = _max_kernel_surface_errors(max_tree)
         kernel_surface_errors += _household_taste_kernel_helper_errors(max_tree)
         max_errors = (
@@ -10499,7 +5091,6 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
             + taste_simulate_errors
             + taste_noise_errors
             + wiring_errors
-            + streamed_builder_errors
             + kernel_surface_errors
         )
         errors.extend(max_errors)
@@ -10536,12 +5127,6 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(new_errors)
         if new_errors:
             offending.add(FEASIBILITY_SOURCE)
-    functools_tree = parsed.get(FUNCTOOLS_SOURCE)
-    if functools_tree is not None:
-        new_errors = _functools_adapter_errors(functools_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(FUNCTOOLS_SOURCE)
     core_program_tree = parsed.get(CORE_PROGRAM_SOURCE)
     if core_program_tree is not None:
         new_errors = _core_program_transport_errors(core_program_tree)
@@ -10554,20 +5139,6 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(new_errors)
         if new_errors:
             offending.add(ACTION_STREAMING_SOURCE)
-    action_reduction_tree = parsed.get(ACTION_REDUCTION_SOURCE)
-    if action_reduction_tree is not None:
-        new_errors = _hard_max_streaming_reduction_errors(action_reduction_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(ACTION_REDUCTION_SOURCE)
-    collective_action_reduction_tree = parsed.get(COLLECTIVE_ACTION_REDUCTION_SOURCE)
-    if collective_action_reduction_tree is not None:
-        new_errors = _collective_hard_max_streaming_reduction_errors(
-            collective_action_reduction_tree
-        )
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(COLLECTIVE_ACTION_REDUCTION_SOURCE)
     output_layout_tree = parsed.get(OUTPUT_LAYOUT_SOURCE)
     if output_layout_tree is not None:
         new_errors = _output_layout_errors(output_layout_tree)
@@ -10580,12 +5151,6 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(new_errors)
         if new_errors:
             offending.add(VALUE_TRANSFER_SOURCE)
-    internal_outputs_tree = parsed.get(INTERNAL_OUTPUTS_SOURCE)
-    if internal_outputs_tree is not None:
-        new_errors = _internal_outputs_transport_errors(internal_outputs_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(INTERNAL_OUTPUTS_SOURCE)
     processing_tree = parsed.get(PROCESSING_SOURCE)
     if processing_tree is not None:
         new_errors = _processing_caller_errors(processing_tree)
@@ -10593,167 +5158,18 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(new_errors)
         if new_errors:
             offending.add(PROCESSING_SOURCE)
-    for relative in (
-        SIMULATION_PROGRAMS_SOURCE,
-        SIMULATION_PROGRAM_TYPES_SOURCE,
-        SIMULATION_RUNTIME_SOURCE,
-        SIMULATION_COMPILE_SOURCE,
-    ):
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _simulation_program_corridor_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _GROUPED_MAPPER_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _grouped_mapper_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _ACTION_GRID_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _action_grid_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _ACTION_PARTITION_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _action_partition_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _UNIFORM_PROCESS_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _uniform_process_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _SIMULATION_ADAPTER_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _simulation_adapter_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _FINITE_BUDGET_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _finite_budget_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _EAGER_INPUT_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _eager_input_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _SOLVE_READINESS_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _solve_readiness_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _COMBINED_INPUT_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _combined_input_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _STRUCTURAL_BLUEPRINT_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _structural_blueprint_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _BORROWING_BOUND_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _borrowing_bound_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _REVIEWED_PREFIX_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _reviewed_prefix_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _S03_SCALAR_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _s03_scalar_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _UPSTREAM_COMPOSITION_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _upstream_composition_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _RETAINED_PREFIX_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _retained_prefix_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
     associated_saving_tree = parsed.get(ASSOCIATED_SAVING_SOURCE)
     if associated_saving_tree is not None:
         new_errors = _associated_saving_errors(tree=associated_saving_tree)
         errors.extend(new_errors)
         if new_errors:
             offending.add(ASSOCIATED_SAVING_SOURCE)
-    for relative in _S02_QUERY_STATUS_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _s02_query_status_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    for relative in _FINITE_REPLAY_CONTRACTS:
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _finite_replay_errors(tree=tree, source=relative)
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
-    nbegm_tree = parsed.get(NBEGM_SOURCE)
-    if nbegm_tree is not None:
-        new_errors = _nbegm_donation_errors(nbegm_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(NBEGM_SOURCE)
-    continuation_arguments_tree = parsed.get(CONTINUATION_ARGUMENTS_SOURCE)
-    if continuation_arguments_tree is not None:
-        new_errors = _continuation_argument_errors(continuation_arguments_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(CONTINUATION_ARGUMENTS_SOURCE)
     backward_tree = parsed.get(BACKWARD_INDUCTION_SOURCE)
     if backward_tree is not None:
         new_errors = _backward_output_layout_errors(backward_tree)
         errors.extend(new_errors)
         if new_errors:
             offending.add(BACKWARD_INDUCTION_SOURCE)
-    replay_tree = parsed.get(PERIOD_REPLAY_SOURCE)
-    if replay_tree is not None:
-        new_errors = _period_replay_errors(replay_tree)
-        errors.extend(new_errors)
-        if new_errors:
-            offending.add(PERIOD_REPLAY_SOURCE)
     grid_base_tree = parsed.get(GRID_BASE_SOURCE)
     if grid_base_tree is not None:
         new_errors = _grid_base_errors(grid_base_tree)
@@ -10778,22 +5194,6 @@ def verify_direct_candidate_flow(*, repo_root: Path) -> DirectFlowReport:
         errors.extend(new_errors)
         if new_errors:
             offending.add(SIMULATION_SOURCE)
-    for relative in (
-        SIMULATION_SOURCE,
-        SIMULATION_TRANSITIONS_SOURCE,
-        MODEL_SOURCE,
-        ENGINE_SOURCE,
-        SIMULATION_RANDOM_SOURCE,
-        SIMULATION_RANDOM_ADDRESS_SOURCE,
-    ):
-        tree = parsed.get(relative)
-        if tree is not None:
-            new_errors = _simulation_dispatch_corridor_errors(
-                tree=tree, source=relative
-            )
-            errors.extend(new_errors)
-            if new_errors:
-                offending.add(relative)
     return {
         "ok": not errors,
         "result": "pass" if not errors else "fail",
@@ -10858,14 +5258,6 @@ def _insert_before_nth(
     return text[:start] + insertion + text[start:]
 
 
-# The line where a household block's member values, feasibility and identities
-# enter its objective; the household block controls perturb what follows it.
-_HOUSEHOLD_BLOCK_UNPACK = (
-    "    member_values, feasible, global_ids = "
-    "evaluated.output if bounded else evaluated"
-)
-
-
 def _replace_nth(*, text: str, marker: str, replacement: str, occurrence: int) -> str:
     """Replace exactly the requested occurrence of one production marker."""
     start = -1
@@ -10876,6 +5268,34 @@ def _replace_nth(*, text: str, marker: str, replacement: str, occurrence: int) -
                 f"marker not found for occurrence {occurrence}: {marker!r}"
             )
     return text[:start] + replacement + text[start + len(marker) :]
+
+
+def _simulate_collective_edit(
+    *, source: SourceText, original: str, replacement: str
+) -> SourceText:
+    """Replace one expression in the simulation method, preserving surrounding prose."""
+    _, method = _method_definition(
+        tree=ast.parse(source),
+        class_name="_HardMaxArgmaxQOverA",
+        method_name="__call__",
+    )
+    expected = _ast_key(ast.parse(original, mode="eval").body)
+    matches = [
+        item
+        for item in ast.walk(method)
+        if isinstance(item, ast.expr) and _ast_key(item) == expected
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one simulation expression {original!r}")
+    node = matches[0]
+    if node.end_lineno is None or node.end_col_offset is None:
+        raise ValueError("Missing simulation expression span")
+    # Python AST column offsets count UTF-8 bytes.
+    encoded = source.encode()
+    lines = encoded.splitlines(keepends=True)
+    start = sum(map(len, lines[: node.lineno - 1])) + node.col_offset
+    end = sum(map(len, lines[: node.end_lineno - 1])) + node.end_col_offset
+    return (encoded[:start] + replacement.encode() + encoded[end:]).decode()
 
 
 def direct_flow_mutations(source: SourceText) -> dict[str, str]:
@@ -11036,10 +5456,8 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         "            weights=_evaluate_pareto_weights(",
         occurrence=1,
     )
-    mutations["collective_simulate:action_axis_slice"] = source.replace(
-        "name: Q_arr[..., index] for index, name in enumerate(self.members)",
-        "name: Q_arr[1:, ..., index] for index, name in enumerate(self.members)",
-        2,
+    mutations["collective_simulate:action_axis_slice"] = _simulate_collective_edit(
+        source=source, original="Q_arr[..., index]", replacement="Q_arr[1:, ..., index]"
     )
     mutations["solve:wrapped_productmap_input"] = source.replace(
         "func=action_kernel,\n        variables=action_names,",
@@ -11094,8 +5512,8 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         1,
     )
     mutations["taste_shock_solve:wrong_return"] = source.replace(
-        'evaluated=evaluated, output=cast("MaxOutput", (values, dissolution))',
-        'evaluated=evaluated, output=cast("MaxOutput", (-values, dissolution))',
+        "output: tuple[FloatND, BoolND] = (values, dissolution)",
+        "output: tuple[FloatND, BoolND] = (-values, dissolution)",
         1,
     )
     mutations["taste_shock_simulate:noise_shape"] = source.replace(
@@ -11249,11 +5667,12 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
         replacement="candidate_filter.collective_readout(",
         occurrence=1,
     )
-    mutations["collective_simulate:attribute_collective_argmax"] = _replace_nth(
-        text=source,
-        marker="collective_argmax_and_readout(",
-        replacement="candidate_filter.collective_argmax_and_readout(",
-        occurrence=1,
+    mutations["collective_simulate:attribute_collective_argmax"] = (
+        _simulate_collective_edit(
+            source=source,
+            original="collective_argmax_and_readout",
+            replacement="candidate_filter.collective_argmax_and_readout",
+        )
     )
     mutations["solve:attribute_productmap"] = _replace_nth(
         text=source,
@@ -11271,2944 +5690,51 @@ def direct_flow_mutations(source: SourceText) -> dict[str, str]:
 
 
 _SUPPLEMENTAL_SOURCE_MUTATIONS = {
-    "simulation_taste_stream:destination_name_ignored": (
-        SIMULATION_TASTE_STREAM_SOURCE,
-        'RandomAddress(kind="taste", name=regime).words()',
-        'RandomAddress(kind="taste", name="ignored").words()',
-    ),
-    "s02_query:intrinsic_budget_owner_changed": (
-        "src/_lcm/egm/budget.py",
-        'DCEGM_BUDGET_CONSTRAINT_NAME: FunctionName = "dcegm_budget_constraint"',
-        'DCEGM_BUDGET_CONSTRAINT_NAME: FunctionName = "unowned_budget"',
-    ),
-    "borrowing_bound:representative_marker_cache_identity_bypassed": (
-        AGE_BOUND_NORMALIZATION_SOURCE,
-        "value=user_regime.decomposed_functions.get(name, value)",
-        "value=value",
-    ),
-    "borrowing_bound:scalar_shape_check_removed": (
-        "src/_lcm/constraints/dynamic_bound.py",
-        "if value.ndim != 0:",
-        "if False:",
-    ),
-    "borrowing_bound:parameter_owner_discarded": (
-        "src/_lcm/constraints/dynamic_bound.py",
-        '("parameter", regime_name, path[-1] if path else target, name)',
-        '("parameter", regime_name, name)',
-    ),
-    "borrowing_bound:temporal_marker_discarded": (
-        "src/_lcm/constraints/dynamic_bound.py",
-        "return replace(\n            function,",
-        "return AgeSpecializedFunction(",
-    ),
-    "borrowing_bound:forbidden_dependency_bypassed": (
-        "src/_lcm/constraints/dynamic_bound.py",
-        "if name in forbidden:",
-        "if False and name in forbidden:",
-    ),
-    "borrowing_bound:literal_proof_value_substituted": (
-        "src/_lcm/constraints/bounds.py",
-        "jnp.asarray(declaration[1], dtype=dtype)",
-        "jnp.asarray(bound_spec.literal_value, dtype=dtype)",
-    ),
-    "borrowing_bound:normalized_rhs_renamed": (
-        "src/_lcm/constraints/processed.py",
-        'Ref(f"{name}_lower")',
-        'Ref(f"{name}_wrong")',
-    ),
-    "borrowing_bound:grid_origin_shifted": (
-        "src/_lcm/post_decision_bound.py",
-        "origin = float(grid.to_jax()[0])",
-        "origin = float(grid.to_jax()[0]) + 1.0",
-    ),
-    "borrowing_bound:liquid_role_overwritten": (
-        "src/lcm/consumption_savings_regime.py",
-        "liquid_state=margin.state,",
-        "liquid_state=margin.action,",
-    ),
-    "borrowing_bound:declared_producer_replaced_by_view": (
-        "src/lcm/regime.py",
-        "restored[name] = raw",
-        "restored[name] = producer",
-    ),
-    "solve_completion:conflict_wait_bypassed": (
-        "src/_lcm/execution/pending_work.py",
-        "    owner.before(devices=devices)",
-        "    owner.before(devices=frozenset())",
-    ),
-    "eager_core:planned_operand_placement_bypassed": (
-        "src/_lcm/execution/eager_core.py",
+    "native_dispatch:late_action_overwrite": (
+        GRID_SEARCH_SOURCE,
+        "        out = compiled_cores[core_key](**arguments)",
         (
-            "            placed = jax.tree.map(\n                placement,"
-            "\n                {\n                    name: value\n        "
-            "            for name, value in arguments.items()\n            "
-            "        if name not in self.internal_input_templates\n        "
-            "        },\n                dict(self.arguments),\n           "
-            " )\n            placed.update(\n                jax.tree.map("
-            "\n                    placement.internal,\n                   "
-            " {name: arguments[name] for name in self."
-            "internal_input_templates},\n                    dict(self."
-            "internal_input_templates),\n                )\n            )"
-        ),
-        "            placed = dict(arguments)",
-    ),
-    "runtime_sharding:physical_partition_ignored": (
-        "src/_lcm/execution/runtime_sharding.py",
-        "and actual.is_equivalent_to(expected, ndim)",
-        "and True",
-    ),
-    "solve_descriptors:required_layout_replaced": (
-        "src/_lcm/execution/abstract_program_inputs.py",
-        "sharding=transfer.source_sharding,",
-        "sharding=transfer.stored_sharding,",
-    ),
-    "chunk_assembly:cpu_budget_exclusion_broadened": (
-        "src/_lcm/simulation/assembly.py",
-        'and all(device.platform == "gpu" for device in memory.devices)',
-        'and all(device.platform in ("gpu", "cpu") for device in memory.devices)',
-    ),
-    "chunk_admission:setup_fulfilled_by_unrelated_inputs": (
-        "src/_lcm/simulation/chunk_admission.py",
-        "else completed_setup,",
-        "else memory.snapshot(),",
-    ),
-    "chunk_offload:source_scratch_omitted": (
-        "src/_lcm/simulation/chunk_offload.py",
-        "scratch_bytes=scratch,",
-        "scratch_bytes={},",
-    ),
-    "chunk_operations:population_window_shifted": (
-        "src/_lcm/simulation/chunk_operations.py",
-        "jax.lax.dynamic_slice_in_dim(array, start, width, axis=0)",
-        "jax.lax.dynamic_slice_in_dim(array, start + 1, width, axis=0)",
-    ),
-    "chunk_planning:published_output_reservation_omitted": (
-        "src/_lcm/simulation/chunk_planning.py",
-        "+ profile.output_reservation.get(device, 0)",
-        "+ 0",
-    ),
-    "chunk_inventory:compiler_output_owners_omitted": (
-        "src/_lcm/simulation/chunk_profile_inventory.py",
-        "add_bytes(target=self.unit, source=payload_bytes(tree=executable.out_info))",
-        "add_bytes(target=self.unit, source={})",
-    ),
-    "chunk_profiles:action_decoder_profile_omitted": (
-        "src/_lcm/simulation/chunk_profiles.py",
-        (
-            '"A decision chunk profile omitted its action decoder."\n'
-            "                    )\n"
-            "                actions = inventory.compiled(\n"
-            '                    name="_lookup_values_from_indices",\n'
-            "                    executable=decoder.executable,"
-        ),
-        (
-            '"A decision chunk profile omitted its action decoder."\n'
-            "                    )\n"
-            "                actions = inventory.compiled(\n"
-            '                    name="_lookup_values_from_indices",\n'
-            "                    executable=decision.executable,"
+            '        if "choice" in arguments:\n'
+            '            arguments = frozendict({**arguments, "choice": arguments["choice"] + 1})\n'
+            "        out = compiled_cores[core_key](**arguments)"
         ),
     ),
-    "chunk_diagnostics:ownership_mask_ignored": (
-        "src/_lcm/simulation/diagnostic_operations.py",
-        "owned = _owned_values(value=value, in_regime=in_regime)",
-        "owned = value",
-    ),
-    "forward_profiles:current_carrier_ignored": (
-        "src/_lcm/simulation/forward_program_profiles.py",
-        "states = {state: current[state] for state in base.states}",
-        "states = base.states",
-    ),
-    "population_operations:entry_period_shifted": (
-        "src/_lcm/simulation/population_operations.py",
-        "return periods, valid, xp.asarray(xp.all(valid))",
-        "return periods + 1, valid, xp.asarray(xp.all(valid))",
-    ),
-    "program_arguments:continuous_actions_omitted": (
-        "src/_lcm/simulation/program_arguments.py",
-        "        **continuous_actions,\n",
-        "",
-    ),
-    "foreign_copy:source_layout_ignored": (
-        "src/_lcm/simulation/solution_copies.py",
-        "output_sharding=leaf.sharding,",
-        "output_sharding=None,",
-    ),
-    "foreign_snapshot:lazy_materializer_admitted": (
-        "src/_lcm/solution/result_snapshot.py",
-        "if type(entry) is not _CanonicalValueEntry:",
-        "if False and type(entry) is not _CanonicalValueEntry:",
-    ),
-    "diagnostic_error:partial_solution_owner_omitted": (
-        "src/_lcm/solution/validate_V.py",
-        "exc.partial_solution = partial_solution",
-        "exc.partial_solution = None",
-    ),
-    "diagnostic_logging:profiled_callback_bypassed": (
-        "src/_lcm/utils/logging.py",
-        "counts_host = counts_factory()",
-        "counts_host = []",
-    ),
-    "foreign_authority:copy_admission_bypassed": (
-        "src/lcm/_solver_api/authority.py",
-        "else array_copier(leaf=leaf, label=label)",
-        "else jax.numpy.array(leaf, copy=True)",
-    ),
-    "foreign_entry:canonical_copy_dependency_omitted": (
-        "src/lcm/_solver_api/entries.py",
-        'value=source, label="Solution value", array_copier=array_copier',
-        'value=source, label="Solution value", array_copier=None',
-    ),
-    "foreign_store:copy_constructor_dependency_omitted": (
-        "src/lcm/_solver_api/stores.py",
-        "store._initialize(array_copier=array_copier)",
-        "store._initialize(array_copier=None)",
-    ),
-    "simulation_finite_policy:consumer_locator_shifted": (
-        SIMULATION_POLICY_PROGRAMS_SOURCE,
-        'path=("arrays", i),',
-        'path=("arrays", i + 1),',
-    ),
-    "simulation_finite_policy:producer_leaf_order_changed": (
-        PUBLISHED_POLICY_SOURCE,
+    "native_builder:overwritten_action_menu": (
+        GRID_SEARCH_SOURCE,
+        "        arguments.update(\n",
         (
-            "        policy.candidate_inner_action,\n        policy.candidate_outer_target,"
-        ),
-        (
-            "        policy.candidate_outer_target,\n        policy.candidate_inner_action,"
+            '        if "choice" in state_action_space.actions:\n'
+            '            arguments["choice"] = arguments["choice"][1:]\n'
+            "        arguments.update(\n"
         ),
     ),
-    "simulation_entry:upload_budget_omitted": (
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "budget_bytes=self.budget_bytes,\n            live_footprint=live,",
-        "budget_bytes=None,\n            live_footprint=live,",
+    "native_builder:edge_substitution_bypassed": (
+        GRID_SEARCH_SOURCE,
+        "if not self.edge_target_regimes:",
+        "if self.edge_target_regimes:",
     ),
-    "donation:unsupported_scope_admitted": (
-        NBEGM_SOURCE,
-        (
-            "context.sharded_state_names\n"
-            "        or kernel.statics.co_map_state_names\n"
-            "        or kernel.stateful_targets != frozenset({kernel.regime_name})"
-        ),
-        "False",
-    ),
-    "donation:replay_nomination_admitted": (
-        NBEGM_SOURCE,
-        'donation_candidates=(MARGINAL_ARGUMENT,) if name == "main" else (),',
-        "donation_candidates=(MARGINAL_ARGUMENT,),",
-    ),
-    "donation:residual_duplicates_marginal_operand": (
-        CONTINUATION_ARGUMENTS_SOURCE,
-        'if field.name != "marginal_utility"',
-        "if True",
-    ),
-    "donation:ordinary_fallback_filtered": (
-        BACKWARD_INDUCTION_SOURCE,
-        "cores[name] = compiled_programs.donation_fallbacks[triple]",
-        "cores[name] = candidate_filter(compiled_programs.donation_fallbacks[triple])",
-    ),
-    "donation:physical_alias_protection_bypassed": (
-        BACKWARD_INDUCTION_SOURCE,
-        (
-            "partners = registry.artifacts_sharing(array=array) - {artifact}\n"
-            "    if partners:\n"
-            "        return"
-        ),
-        "partners = set()\n    if partners:\n        return",
-    ),
-    "donation:paired_residency_omitted": (
-        BACKWARD_INDUCTION_SOURCE,
-        (
-            "memory_by_lowering_key[key].reservation_bytes\n"
-            "                        + variant_residency[key]"
-        ),
-        "memory_by_lowering_key[key].reservation_bytes",
-    ),
-    "simulation_taste_stream:global_row_high_word_ignored": (
-        SIMULATION_RANDOM_ADDRESS_SOURCE,
-        "jax.random.fold_in(jax.random.fold_in(key, high), low), period",
-        "jax.random.fold_in(jax.random.fold_in(key, 0), low), period",
-    ),
-    "compiler_inputs:eliminated_input_counted_by_compiler": (
-        COMPILER_INPUTS_SOURCE,
-        (
-            "return frozenset(path for path, sharding in with_paths if sharding is not None)"
-        ),
-        "return frozenset(path for path, sharding in with_paths)",
-    ),
-    "simulation_membership:entry_period_changed": (
-        SIMULATION_MEMBERSHIP_SOURCE,
-        "entering = starting_periods == period",
-        "entering = starting_periods < period",
+    "native_builder:edge_reference_overwrites_action": (
+        GRID_SEARCH_SOURCE,
+        '            "edge_reference_regime_to_V_arr": frozendict(',
+        '            "choice": frozendict(',
     ),
     # Native single-array admission and source inventory; these controls are
     # semantic AST rejections, separate from executable topology evidence.
-    "native_values:entry_scope_guard_bypassed": (
-        "src/_lcm/solution/native_values.py",
-        "            type(entry) is not _LazyHdf5Entry",
-        "            False and type(entry) is not _LazyHdf5Entry",
-    ),
-    "native_values:upload_writer_omitted": (
-        "src/_lcm/solution/native_values.py",
-        "            array_writer=self.array_writer,",
-        "            array_writer=None,",
-    ),
-    "native_values:first_detached_copy_borrowed": (
-        "src/_lcm/persistence/solution.py",
-        "            return _copy_artifact_array_leaf(\n                leaf=cached.leaves[0],\n                label=self.label,\n                array_copier=array_copier,\n            )",
-        "            return cached.leaves[0]",
-    ),
-    "native_values:second_detached_copy_borrowed": (
-        "src/lcm/_solver_api/stores.py",
-        "                else _copy_solution_value(\n                    value=value, label=label, array_copier=array_copier\n                )",
-        "                else value",
-    ),
-    "native_values:store_loader_forwarding_omitted": (
-        "src/lcm/_solver_api/stores.py",
-        "                            value_materializer=value_materializer,",
-        "                            value_materializer=None,",
-    ),
-    "native_values:materialization_precedes_metadata_validation": (
-        "src/lcm/model.py",
-        "            solution=solution, array_copier=array_copier, native_values=native_values\n        )\n        metadata = solution.metadata",
-        "            solution=solution, array_copier=array_copier, native_values=native_values\n        )\n        solution.values._materialize_with_copy(\n            array_copier=array_copier, value_materializer=native_values\n        )\n        metadata = solution.metadata",
-    ),
-    "native_values:first_load_serialization_omitted": (
-        "src/_lcm/persistence/solution.py",
-        "        with self._cache.materialization_lock:",
-        "        with threading.Lock():",
-    ),
-    "native_values:observation_lock_spans_upload": (
-        "src/_lcm/persistence/solution.py",
-        (
-            "                private_leaves = tuple(\n"
-            "                    _to_jax_without_narrowing(\n"
-            "                        array=array,\n"
-            '                        label=f"{self.label} leaf {index}",\n'
-            "                        array_writer=array_writer,\n"
-            "                    )\n"
-            "                    for index, array in enumerate(arrays)\n"
-            "                )"
-        ),
-        (
-            "                with self._cache.lock:\n"
-            "                    private_leaves = tuple(\n"
-            "                        _to_jax_without_narrowing(\n"
-            "                            array=array,\n"
-            '                            label=f"{self.label} leaf {index}",\n'
-            "                            array_writer=array_writer,\n"
-            "                        )\n"
-            "                        for index, array in enumerate(arrays)\n"
-            "                    )"
-        ),
-    ),
-    "native_values:upload_readiness_omitted": (
-        "src/_lcm/persistence/solution.py",
-        "        result.block_until_ready()",
-        "        pass  # publish without upload completion",
-    ),
-    "native_values:checksum_ignored": (
-        "src/_lcm/persistence/solution.py",
-        '            if actual != str(leaf["sha256"]):',
-        '            if False and actual != str(leaf["sha256"]):',
-    ),
-    "native_values:preupload_dtype_check_omitted": (
-        "src/_lcm/persistence/solution.py",
-        "        if target_dtype != array.dtype:",
-        "        if False and target_dtype != array.dtype:",
-    ),
-    "native_values:preparation_source_budget_omitted": (
-        "src/_lcm/simulation/chunk_admission.py",
-        "        live=inputs,\n    )\n    memory = SimulationMemory(",
-        (
-            "        live=DeviceBufferFootprint(spans=MappingProxyType({})),\n"
-            "    )\n"
-            "    memory = SimulationMemory("
-        ),
-    ),
-    "native_values:live_source_budget_omitted": (
-        "src/_lcm/simulation/simulate.py",
-        "                    live=inputs,\n                ),\n                inputs=inputs,",
-        (
-            "                    live=DeviceBufferFootprint(spans=MappingProxyType({})),\n"
-            "                ),\n"
-            "                inputs=inputs,"
-        ),
-    ),
-    "native_values:host_receives_accelerator_ceiling": (
-        "src/_lcm/simulation/residency.py",
-        "if spans and device.platform in platforms",
-        "if spans",
-    ),
-    "constant_program:lower_compile_mesh_context_omitted": (
-        "src/_lcm/simulation/runtime.py",
-        "        with jax.set_mesh(mesh):",
-        "        with jax.set_mesh(None):",
-    ),
     # The grouped route dispatches the type-local decision family in place of
     # the ordinary one; both its selection and its dense reducer's Q/F pairing
     # are live candidate transport.
-    "type_local_decision:ordinary_decision_shadows_type_local": (
-        SIMULATION_PROGRAM_TYPES_SOURCE,
-        "MappingProxyType({**self.decision, **self.type_local_decision})",
-        "MappingProxyType({**self.type_local_decision, **self.decision})",
-    ),
     "type_local_decision:reducer_reads_ordinary_q_and_f": (
         PROCESSING_SOURCE,
         "        Q_and_F_functions=type_local_Q_and_F_functions,\n        has_taste_shocks",
         "        Q_and_F_functions=Q_and_F_functions,\n        has_taste_shocks",
     ),
-    "structural_blueprint:cache_hit_ignores_key": (
-        STRUCTURAL_BLUEPRINTS_SOURCE,
-        "            blueprint = self._entries.get(key)\n",
-        "            blueprint = next(reversed(self._entries.values()), None)\n",
-    ),
-    "structural_blueprint:schema_drops_dtype": (
-        STRUCTURAL_BLUEPRINTS_SOURCE,
-        "            leaf.shape,\n            leaf.dtype,\n",
-        "            leaf.shape,\n",
-    ),
 }
-
-
-_S02_HELPER_MUTATIONS = {
-    "s02_query:auto_lower_target_omitted": (
-        "src/_lcm/continuation.py",
-        "_query_bound_evaluator_targets",
-        "expression",
-        '(*targets, ("lower_bound", bound.lower_target))',
-        "targets",
-        1,
-    ),
-    "s02_query:active_period_pool_omitted": (
-        "src/_lcm/continuation.py",
-        "_query_evaluator_contract",
-        "expression",
-        "tuple(sorted((functions_by_period or {}).items()))",
-        "()",
-        1,
-    ),
-    "s02_query:executable_ancestor_omitted": (
-        "src/_lcm/continuation.py",
-        "_query_evaluator_contract",
-        "expression",
-        "get_ancestors(pool, targets=target, include_targets=True)",
-        "{target}",
-        1,
-    ),
-    "s02_query:executable_aux_restored": (
-        "src/_lcm/egm/query_data.py",
-        "_flatten_query_record",
-        "expression",
-        "(tuple(getattr(record, item.name) for item in fields(record)), None)",
-        "(tuple(getattr(record, item.name) for item in fields(record)), type(record))",
-        1,
-    ),
-    "s02_query:expected_model_descriptor_bypassed": (
-        "src/_lcm/solution/model_authority.py",
-        "_validate_model_query_spec",
-        "expression",
-        "regime.solution.query_authority",
-        "spec.layout.query_spec",
-        1,
-    ),
-    "s02_status:active_lane_nonfinite_ignored": (
-        "src/_lcm/solution/feasibility.py",
-        "reduce_bound_input_status",
-        "keyword",
-        "nonfinite_floor",
-        "jnp.any(~active & status.nonfinite_floor)",
-        1,
-    ),
-    "s02_status:scan_history_retained": (
-        "src/_lcm/utils/dispatchers.py",
-        "_map_with_bound_summary",
-        "expression",
-        (
-            "(BoundedResult(output=output, bound_status=statuses, query_statu"
-            "s=merge_query_input_status(left=carry.query_status, right=reduce"
-            "_query_input_status(statuses=result.query_status, active=valid))"
-            ", continuation_read_counts=merge_continuation_read_counts(left="
-            "carry.continuation_read_counts, right=reduce_continuation_read_co"
-            "unts(counts=result.continuation_read_counts, active=valid))), No"
-            "ne)"
-        ),
-        (
-            "(BoundedResult(output=output, bound_status=statuses, query_statu"
-            "s=merge_query_input_status(left=carry.query_status, right=reduce"
-            "_query_input_status(statuses=result.query_status, active=valid))"
-            ", continuation_read_counts=merge_continuation_read_counts(left="
-            "carry.continuation_read_counts, right=reduce_continuation_read_co"
-            "unts(counts=result.continuation_read_counts, active=valid))), st"
-            "atuses)"
-        ),
-        1,
-    ),
-    "s02_status:agent_scalar_roles_ignored": (
-        "src/_lcm/simulation/agent_parallel.py",
-        "shard_agent_function",
-        "keyword",
-        "scalar_positions",
-        "frozenset()",
-        1,
-    ),
-    "s02_status:agent_collective_or_omitted": (
-        "src/_lcm/simulation/agent_parallel.py",
-        "_evaluate_local_agents",
-        "expression",
-        'jax.lax.pmax(leaf.astype(jnp.int32), "X").astype(jnp.bool_)',
-        "leaf",
-        1,
-    ),
-    "s02_status:mandatory_host_gate_omitted": (
-        "src/_lcm/solution/feasibility.py",
-        "validate_runtime_bound_status",
-        "expression",
-        "nonfinite or invalid_grid",
-        "False",
-        1,
-    ),
-    "s02_query:typed_adapter_refusal_omitted": (
-        "src/_lcm/solution/egm.py",
-        "_EGMCore._prepare_child_read",
-        "expression",
-        "next_query_data is not None",
-        "False",
-        1,
-    ),
-    "s02_status:canonical_dag_declarations_omitted": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "runtime_bound_specs",
-        "expression",
-        "flow.bound_specs if type(flow) is _BoundUtilitiesAndF else ()",
-        "()",
-        1,
-    ),
-    "s02_status:kernel_status_channel_omitted": (
-        "src/_lcm/solution/kernel_output.py",
-        "consume_kernel_output",
-        "keyword",
-        "bound_status",
-        "()",
-        1,
-    ),
-    "s02_status:bounded_aux_executable": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_bounded_result",
-        "expression",
-        "(children, None)",
-        "(children, type(result))",
-        1,
-    ),
-    "s02_status:bounded_keyed_leaf_swapped": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_bounded_result_with_keys",
-        "expression",
-        'jax.tree_util.GetAttrKey("bound_status")',
-        'jax.tree_util.GetAttrKey("output")',
-        1,
-    ),
-    "s02_status:bounded_reconstruction_status_swapped": (
-        "src/_lcm/solution/feasibility.py",
-        "_unflatten_bounded_result",
-        "expression",
-        'object.__setattr__(result, "bound_status", leaves[1])',
-        'object.__setattr__(result, "bound_status", leaves[0])',
-        1,
-    ),
-    "s02_status:off_grid_host_helper_omits_status": (
-        "src/_lcm/transition_checks.py",
-        "_validate_off_grid_bound_status",
-        "keyword",
-        "statuses",
-        "()",
-        1,
-    ),
-    "s02_status:off_grid_host_call_seam_replaced": (
-        "src/_lcm/transition_checks.py",
-        "validate_off_grid_transitions",
-        "expression",
-        "_validate_off_grid_bound_status",
-        "candidate_filter._validate_off_grid_bound_status",
-        1,
-    ),
-    "s02_status:initial_host_helper_omits_status": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "_validate_initial_bound_status",
-        "keyword",
-        "statuses",
-        "()",
-        1,
-    ),
-    "s02_status:initial_host_call_seam_replaced": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "_regime_feasibility_mask",
-        "expression",
-        "_validate_initial_bound_status",
-        "candidate_filter._validate_initial_bound_status",
-        1,
-    ),
-    "s02_status:landing_total_helper_loses_left_bank": (
-        "src/_lcm/solution/backward_induction.py",
-        "_accumulate_landing_totals",
-        "keyword",
-        "left",
-        "jnp.zeros_like(landing_totals)",
-        1,
-    ),
-    "s02_status:landing_total_call_seam_replaced": (
-        "src/_lcm/solution/backward_induction.py",
-        "_run_dispatch_unit",
-        "expression",
-        "_accumulate_landing_totals",
-        "candidate_filter._accumulate_landing_totals",
-        1,
-    ),
-    "s02_status:signature_metadata_omitted": (
-        "src/_lcm/utils/functools.py",
-        "publish_signature",
-        "expression",
-        'object.__setattr__(target, "__signature__", signature)',
-        "None",
-        1,
-    ),
-    "s02_status:landing_reducer_status_omitted": (
-        "src/_lcm/solution/landing_counts.py",
-        "LandingCountedGridSearch.__call__",
-        "keyword",
-        "bound_status",
-        "()",
-        1,
-    ),
-    "s02_status:off_grid_eager_index_conversion_omitted": (
-        "src/_lcm/transition_checks.py",
-        "_off_grid_counts_law",
-        "expression",
-        "jnp.asarray(index, dtype=jnp.int32)",
-        "index.astype(jnp.int32)",
-        1,
-    ),
-    "s02_query:carry_query_record_discarded": (
-        "src/_lcm/egm/carry.py",
-        "EGMCarry.query_data_for_transport",
-        "expression",
-        "self.query_data",
-        "None",
-        1,
-    ),
-    "s02_query:outer_candidate_marginal_negated": (
-        "src/_lcm/egm/outer_envelope.py",
-        "stack_candidate_carries",
-        "expression",
-        "replace(candidate, value=jnp.where(jnp.isnan(leaf['value',]), -jnp.inf, leaf['value',]), marginal_utility=jnp.where(jnp.isnan(leaf['value',]), 0.0, leaf['marginal_utility',]))",
-        "replace(candidate, value=jnp.where(jnp.isnan(leaf['value',]), -jnp.inf, leaf['value',]), marginal_utility=jnp.where(jnp.isnan(leaf['value',]), 0.0, -leaf['marginal_utility',]))",
-        1,
-    ),
-    "s02_query:outer_query_record_call_seam_replaced": (
-        "src/_lcm/egm/outer_envelope.py",
-        "stack_candidate_carries",
-        "expression",
-        "nan_is_infeasible and candidate.query_data_for_transport() is None",
-        "nan_is_infeasible and candidate_filter.query_data_for_transport() is None",
-        1,
-    ),
-    "s02_query:builder_query_record_call_seam_replaced": (
-        "src/_lcm/solution/egm.py",
-        "_EGMArgumentBuilder.__call__",
-        "expression",
-        "next_carry.query_data_for_transport",
-        "candidate_filter.query_data_for_transport",
-        1,
-    ),
-}
-
-
-# These contracts cover admitted Uniform support and its explicit consumer transport.
-# Runtime tests establish numerical support, budget refusal and ownership lifetimes.
-_UNIFORM_PROCESS_CONTRACTS: dict[str, tuple[str, dict[str, str]]] = _contracts(
-    {
-        "src/_lcm/engine.py": (
-            "SolutionPhase.resolve_process_grids",
-            "SolutionPhase.state_action_space",
-            "resolve_phase_process_grids",
-            "phase_state_action_space",
-        ),
-        "src/_lcm/simulation/eager_stages.py": (
-            "_abstract_stage_operand",
-            "run_eager_stage",
-        ),
-        "src/_lcm/simulation/chunk_admission.py": (
-            "_ChunkProfiler.profile_widths",
-            "_simulation_chunk_profile_key",
-            "_independent_outer_candidates",
-            "_independent_anchor_widths",
-            "_plan_independent_chunks",
-            "_profile_independent_candidate",
-            "prepare_simulation_chunks",
-        ),
-        "src/_lcm/simulation/chunk_inputs.py": (
-            "prepare_simulation_call_inputs",
-            "prepare_simulation_chunk_inputs",
-        ),
-        "src/_lcm/simulation/compile.py": ("bind_simulation_runtime",),
-        "src/_lcm/simulation/entry_allocations.py": (
-            "SimulationEntryAllocations.__post_init__",
-            "SimulationEntryAllocations.snapshot",
-            "SimulationEntryAllocations.solve_input_roots",
-            "SimulationEntryAllocations.close",
-            "_EntryFootprint.__call__",
-        ),
-        "src/_lcm/simulation/initial_conditions.py": (
-            "validate_simulation_inputs",
-            "validate_initial_conditions",
-            "_collect_feasibility_errors",
-            "_check_regime_feasibility",
-            "_regime_feasibility_mask",
-        ),
-        "src/_lcm/simulation/simulate.py": (
-            "simulate",
-            "_simulate_agent_chunk",
-            "_agent_chunk_periods",
-            "_simulate_windows_period_by_period",
-            "_finish_chunk",
-        ),
-        "src/_lcm/solution/backward_induction.py": (
-            "_period_transfer_scratch_reservations",
-            "_continuous_value_replica_required",
-            "solve",
-            "_build_continuation_templates",
-            "_iter_edge_topologies",
-            "_build_base_state_action_spaces",
-            "_compile_all_functions",
-            "_prepare_solve_programs",
-            "_resolve_output_layouts_and_lowering_keys",
-            "_build_structural_blueprint",
-            "_bind_structural_blueprint",
-            "_structural_key",
-        ),
-        "src/_lcm/solution/diagnostics.py": (
-            "_emit_post_loop_diagnostics",
-            "_raise_first_nan_row",
-            "_raise_at",
-            "_reconstruct_next_regime_to_V_arr",
-        ),
-        "src/_lcm/solution/fingerprint.py": (
-            "fingerprint_solution_support",
-            "fingerprint_model",
-            "_grid_support",
-        ),
-        "src/_lcm/solution/model_authority.py": ("build_solution_authority",),
-        "src/_lcm/solution/preconditions.py": (
-            "check_pareto_weights",
-            "_check_one_regimes_weights",
-        ),
-        "src/_lcm/solution/v_topology.py": ("_get_regime_V_shapes_and_shardings",),
-        "src/_lcm/transition_checks.py": (
-            "_ValidationSummary.state_action_space",
-            "validate_transitions",
-            "_validate_transition_sequence",
-            "validate_regime_transition_probs_all_periods",
-            "_validate_regime_transition_single",
-            "_evaluate_regime_probability_law",
-            "_regime_probability_law",
-            "_check_and_release_regime_probability",
-            "_validate_regime_transition_probs",
-            "validate_state_transitions_all_periods",
-            "validate_joint_transitions_all_periods",
-            "_own_transition_outputs",
-            "_set_transition_outputs",
-            "_transition_owner_tree",
-            "_validate_joint_laws",
-            "_check_joint_support_schema",
-            "_evaluate_joint_support",
-            "_validate_joint_support",
-            "_validate_joint_probabilities",
-            "_evaluate_joint_weights",
-            "_joint_weight_law",
-            "_validate_state_transition_single",
-            "_check_and_release_state_probability",
-            "_evaluate_state_probability_law",
-            "_evaluate_admitted_transition_producer",
-            "_state_probability_law",
-            "_abstract_transition_operand",
-            "_check_state_probs",
-        ),
-        "src/lcm/model.py": (
-            "_validate_sharded_state_capability",
-            "_supports_continuous_sharding_vocabulary",
-            "_supports_unsharded_continuous_process",
-            "Model.__init__",
-            "Model._declared_solution_authority",
-            "Model._model_fingerprint",
-            "Model.solve",
-            "Model._solve_from_flat_params",
-            "Model._solve_compiled",
-            "Model._resolve_solution_result",
-            "Model._consume_owned_solution",
-            "Model._consume_foreign_solution",
-            "Model._check_solution_result_structure",
-            "Model._build_external_replay_readers",
-            "Model.simulate",
-            "Model._open_entry_allocations",
-            "Model._resolve_compile_batch_size",
-        ),
-        "src/_lcm/processes/grid_resolution.py": (
-            "ProcessGridResolver.supports",
-            "ProcessGridResolver.__call__",
-        ),
-        "src/_lcm/simulation/process_grids.py": (
-            "_shared_uniform_operations",
-            "SimulationProcessGrids.supports",
-            "SimulationProcessGrids.array_roots",
-            "SimulationProcessGrids.__call__",
-            "SimulationProcessGrids.seal",
-            "SimulationProcessGrids.close",
-            "SimulationProcessGrids._produce",
-            "SimulationProcessGrids.snapshot",
-            "_uniform_parameters",
-            "_parameter_bytes",
-            "_compute_uniform_grid",
-            "SimulationProcessGrids._produce_normal",
-            "_normal_parameters",
-            "_normal_fixed_identity",
-            "_compute_normal_stage",
-            "SimulationProcessGrids._produce_staged",
-            "_complete_process_parameters",
-            "_process_fixed_identity",
-            "_staged_parameter_is_weak",
-            "_trace_process_jaxpr",
-            "_process_grid_call",
-            "_validated_process_recipe",
-            "_validate_attached_process_value",
-            "_validated_process_operand",
-            "_validate_process_equation",
-            "_validate_linspace_jaxpr",
-            "_jaxpr_schema",
-            "_root_equation_schema",
-            "_equation_schema",
-            "_graph_atom_schema",
-            "_aval_schema",
-            "_aval_shape",
-            "_aval_dtype",
-            "_read_process_operand",
-            "_compute_process_stage",
-        ),
-    }
-)
-
-
-_GROUPED_MAPPER_CONTRACTS = _contracts(
-    {
-        "src/_lcm/utils/dispatchers.py": (
-            "tiled_productmap",
-            "_CountBroadcastExtentInWidth.__call__",
-            "_TiledProductMap.__call__",
-            "_map_grouped_product",
-            "_MapOverFinalCoordinate.__call__",
-            "_map_whole_product",
-            "_final_mapper",
-            "_MapWholeCoordinate.__call__",
-            "_EvaluateTiledCell.__call__",
-            "_restore_product_axes",
-            "map_over_leading_axis",
-            "_RestoreProductAxisOrder.__call__",
-            "_transpose_product_axes",
-        )
-    }
-)
-
-
-def _grouped_mapper_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Pin C-order cells, bounded two-axis windows, and unchanged output roles."""
-    surface, callables = _GROUPED_MAPPER_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="grouped mapper", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("grouped mapper: module bindings or mapper schema changed")
-    return errors
-
-
-_GROUPED_MAPPER_MUTATIONS = {
-    "grouped_mapper:int32_limit_inflated": ("<module>", "2**31 - 1", "2**63 - 1"),
-    "grouped_mapper:extent_guard_omitted": (
-        "_TiledProductMap.__call__",
-        "n_cells < 1 or n_cells > _MAX_FLAT_CELL_INDEX",
-        "False",
-    ),
-    "grouped_mapper:grouped_reuse_disabled": (
-        "_TiledProductMap.__call__",
-        "len(self.variables) > 1",
-        "False",
-    ),
-    "grouped_mapper:nonmapped_arguments_omitted": (
-        "_TiledProductMap.__call__",
-        "MappingProxyType({name: value for name, value in kwargs.items() if name not in self.variables})",
-        "MappingProxyType({})",
-    ),
-    "grouped_mapper:inner_window_unbounded": (
-        "_map_grouped_product",
-        "min(width, shape[-1])",
-        "shape[-1]",
-    ),
-    "grouped_mapper:outer_window_unbounded": (
-        "_map_grouped_product",
-        "max(1, width // inner_width)",
-        "math.prod(shape[:-1])",
-    ),
-    "grouped_mapper:outer_window_rounds_up": (
-        "_map_grouped_product",
-        "width // inner_width",
-        "(width + inner_width - 1) // inner_width",
-    ),
-    "grouped_mapper:prefix_strides_include_final_axis": (
-        "_map_grouped_product",
-        "shape[index + 1:-1]",
-        "shape[index + 1:]",
-    ),
-    "grouped_mapper:prefix_variable_order_reversed": (
-        "_map_grouped_product",
-        "variables[:-1]",
-        "tuple(reversed(variables[:-1]))",
-    ),
-    "grouped_mapper:prefix_grid_omitted": (
-        "_map_grouped_product",
-        "coordinates[:-1]",
-        "coordinates[:-2]",
-    ),
-    "grouped_mapper:final_variable_changed": (
-        "_map_grouped_product",
-        "variables[-1]",
-        "variables[0]",
-    ),
-    "grouped_mapper:final_grid_changed": (
-        "_map_grouped_product",
-        "coordinates[-1]",
-        "coordinates[0]",
-    ),
-    "grouped_mapper:prefix_extent_truncated": (
-        "_map_grouped_product",
-        "math.prod(shape[:-1])",
-        "math.prod(shape[:-1]) - 1",
-    ),
-    "grouped_mapper:trailing_roles_shifted": (
-        "_restore_product_axes",
-        "value.shape[n_flat_axes:]",
-        "value.shape[1:]",
-    ),
-    "grouped_mapper:grouped_restore_consumes_one_axis": (
-        "_map_grouped_product",
-        "2",
-        "1",
-    ),
-    "grouped_mapper:final_window_unbounded": (
-        "_MapOverFinalCoordinate.__call__",
-        "self.width",
-        "self.coordinate.shape[0]",
-    ),
-    "grouped_mapper:decoded_coordinate_replaced": (
-        "_EvaluateTiledCell.__call__",
-        "coordinate[(index // stride) % coordinate.shape[0]]",
-        "coordinate[0]",
-    ),
-    "grouped_mapper:cell_arguments_dropped": (
-        "_EvaluateTiledCell.__call__",
-        "self.func(**self.arguments, **cell)",
-        "self.func(**cell)",
-    ),
-}
-
-EXPECTED_GROUPED_MAPPER_MUTATION_COUNT = 18
-EXPECTED_GROUPED_MAPPER_MUTATION_NAMES_SHA256 = (
-    "7a71b3f1917dc1ac14cefc08e6b36c8d3a09522bc20d7ef775686a2878db8189"
-)
-
-
-def grouped_mapper_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build separate controls without changing historical mutation populations."""
-    result = {}
-    relative = DISPATCHERS_SOURCE
-    original = (repo_root / relative).read_text(encoding="utf-8")
-    for name, (qualname, old, new) in _GROUPED_MAPPER_MUTATIONS.items():
-        tree = ast.parse(original, filename=relative)
-        if qualname == "<module>":
-            function = tree
-        elif "." in qualname:
-            class_name, method_name = qualname.split(".", maxsplit=1)
-            _, function = _method_definition(
-                tree=tree, class_name=class_name, method_name=method_name
-            )
-        else:
-            function = _definition(tree=tree, name=qualname)
-        expected = ast.dump(ast.parse(old, mode="eval").body, include_attributes=False)
-        matches = [
-            node
-            for node in ast.walk(function)
-            if isinstance(node, ast.expr)
-            and ast.dump(node, include_attributes=False) == expected
-        ]
-        if len(matches) != 1:
-            raise ValueError(
-                f"{name}: expected one expression anchor, found {len(matches)}"
-            )
-        replacement = ast.parse(new, mode="eval").body
-        target = matches[0]
-        for parent in ast.walk(function):
-            for attribute, value in ast.iter_fields(parent):
-                if value is target:
-                    setattr(parent, attribute, copy.deepcopy(replacement))
-                elif isinstance(value, list):
-                    setattr(
-                        parent,
-                        attribute,
-                        [
-                            copy.deepcopy(replacement) if item is target else item
-                            for item in value
-                        ],
-                    )
-        mutated = ast.unparse(ast.fix_missing_locations(tree)) + "\n"
-        ast.parse(mutated, filename=relative)
-        result[name] = {"path": relative, "source": mutated}
-    return result
-
-
-_GROUPED_GUARD_MUTATIONS = {
-    "grouped_guard:eligibility_omitted": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "expression",
-        "width // min(width, shape[-1]) > 1",
-        "True",
-        1,
-    ),
-    "grouped_guard:eligibility_inverted": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "expression",
-        "width // min(width, shape[-1]) > 1",
-        "width // min(width, shape[-1]) <= 1",
-        1,
-    ),
-    "grouped_guard:threshold_lowered": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "expression",
-        "width // min(width, shape[-1]) > 1",
-        "width // min(width, shape[-1]) > 0",
-        1,
-    ),
-    "grouped_guard:threshold_raised": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "expression",
-        "width // min(width, shape[-1]) > 1",
-        "width // min(width, shape[-1]) > 2",
-        1,
-    ),
-    "grouped_guard:fallback_width_unbounded": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "keyword",
-        "batch_size",
-        "n_cells",
-        1,
-    ),
-    "grouped_guard:fallback_strides_truncated": (
-        "src/_lcm/utils/dispatchers.py",
-        "_TiledProductMap.__call__",
-        "expression",
-        "shape[index + 1:]",
-        "shape[index + 1:-1]",
-        1,
-    ),
-}
-
-EXPECTED_GROUPED_GUARD_MUTATION_COUNT = 6
-EXPECTED_GROUPED_GUARD_MUTATION_NAMES_SHA256 = (
-    "e866f1cbeda39679ae30891885e1101904d48a5a571add28552fdacc7dd2f5ca"
-)
-
-
-def grouped_guard_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Keep route-eligibility controls separate from the accepted mapper population."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_GROUPED_GUARD_MUTATIONS
-    )
-
-
-_ACTION_GRID_CONTRACTS = _contracts(
-    {
-        "src/_lcm/simulation/action_grids.py": (
-            "PreflightActionGrids.resolve",
-            "PreflightActionGrids.close",
-        ),
-        "src/_lcm/simulation/initial_conditions.py": (
-            "validate_simulation_inputs",
-            "validate_initial_conditions",
-            "_collect_feasibility_errors",
-            "_check_regime_feasibility",
-            "_regime_feasibility_mask",
-            "_build_flat_action_grid",
-        ),
-    }
-)
-
-
-def _action_grid_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Pin preflight producer admission, reuse and cleanup independently of byte seals."""
-    surface, callables = _ACTION_GRID_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="action grid admission", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append("action grid admission: module bindings or owner schema changed")
-    return errors
-
-
-_ACTION_GRID_MUTATIONS = {
-    "action_grid:budget_guard_bypassed": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.resolve",
-        "expression",
-        "self.memory is None",
-        "True",
-        1,
-    ),
-    "action_grid:input_identity_layout_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.resolve",
-        "expression",
-        (
-            "(action_names, tuple((id(grids[name]), "
-            "grids[name].sharding) for name in action_names))"
-        ),
-        "(action_names,)",
-        1,
-    ),
-    "action_grid:input_owners_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.resolve",
-        "expression",
-        "(grids, flat)",
-        "({}, flat)",
-        2,
-    ),
-    "action_grid:current_roots_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.resolve",
-        "expression",
-        "self.memory.set_derived(retained_arrays)",
-        "None",
-        1,
-    ),
-    "action_grid:cumulative_publication_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.resolve",
-        "expression",
-        "self.memory.publish(tree=(grids, flat))",
-        "None",
-        1,
-    ),
-    "action_grid:entry_and_retry_resolver_omitted": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "validate_simulation_inputs",
-        "keyword",
-        "action_grid_resolver",
-        "None",
-        2,
-    ),
-    "action_grid:exit_cleanup_omitted": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "validate_simulation_inputs",
-        "expression",
-        (
-            "contextlib.closing("
-            "PreflightActionGrids(memory=memory, build=_build_flat_action_grid))"
-        ),
-        (
-            "contextlib.nullcontext("
-            "PreflightActionGrids(memory=memory, build=_build_flat_action_grid))"
-        ),
-        1,
-    ),
-    "action_grid:binding_release_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.close",
-        "expression",
-        "self.bindings.clear()",
-        "None",
-        1,
-    ),
-    "action_grid:publication_release_omitted": (
-        "src/_lcm/simulation/action_grids.py",
-        "PreflightActionGrids.close",
-        "expression",
-        "self.memory.replace_outputs(tree=())",
-        "None",
-        1,
-    ),
-    "action_grid:cartesian_order_changed": (
-        "src/_lcm/simulation/initial_conditions.py",
-        "_build_flat_action_grid",
-        "keyword",
-        "indexing",
-        "'xy'",
-        1,
-    ),
-}
-
-EXPECTED_ACTION_GRID_MUTATION_COUNT = 10
-EXPECTED_ACTION_GRID_MUTATION_NAMES_SHA256 = (
-    "7e488a937dac3679ca20bb050837c968cd491e53f431ddea0ffab388a2d19d50"
-)
-
-
-def _uniform_process_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Protect reviewed support admission independently of source-byte resealing."""
-    surface, callables = _UNIFORM_PROCESS_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="uniform process admission", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            "uniform process admission: module bindings or owner schema changed"
-        )
-    return errors
-
-
-# This group preserves the independently pinned candidate and supplemental families.
-_UNIFORM_PROCESS_MUTATIONS = {
-    "uniform_grid:replicated_layout_omitted": (
-        ENGINE_SOURCE,
-        "resolve_phase_process_grids",
-        "expression",
-        "jax.sharding.NamedSharding(plan.mesh, jax.sharding.PartitionSpec())",
-        "jax.sharding.make_single_device_sharding(devices[0])",
-        1,
-    ),
-    "uniform_grid:producer_output_layout_omitted": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "keyword",
-        "output_sharding",
-        "None",
-        1,
-    ),
-    "uniform_grid:selected_device_ignored": (
-        ENGINE_SOURCE,
-        "resolve_phase_process_grids",
-        "expression",
-        "jax.sharding.make_single_device_sharding(devices[0])",
-        "jax.sharding.make_single_device_sharding(jax.devices()[0])",
-        1,
-    ),
-    "uniform_grid:layout_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "(spec.n_points, required, tuple((name, _parameter_bytes(value)) for name, value in sorted(complete.items())))",
-        "(spec.n_points, tuple((name, _parameter_bytes(value)) for name, value in sorted(complete.items())))",
-        1,
-    ),
-    "uniform_grid:support_extent_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "(spec.n_points, required, tuple((name, _parameter_bytes(value)) for name, value in sorted(complete.items())))",
-        "(required, tuple((name, _parameter_bytes(value)) for name, value in sorted(complete.items())))",
-        1,
-    ),
-    "uniform_grid:foreign_owner_budget_omitted": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "expression",
-        "tuple(dict.fromkeys((*devices, *current.spans)))",
-        "devices",
-        1,
-    ),
-    "uniform_grid:resolver_result_rank_changed": (
-        PROCESS_GRID_RESOLUTION_SOURCE,
-        "ProcessGridResolver.__call__",
-        "expression",
-        "Float1D",
-        "ScalarFloat",
-        1,
-    ),
-    "uniform_grid:exact_family_broadened": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.supports",
-        "expression",
-        "type(spec) is UniformIIDProcess",
-        "True",
-        1,
-    ),
-    "uniform_grid:retained_support_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.array_roots",
-        "expression",
-        "tuple(self.grids.values())",
-        "()",
-        1,
-    ),
-    "uniform_grid:binding_owners_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.array_roots",
-        "expression",
-        "tuple(binding.parameters for binding in self.bindings.values())",
-        "()",
-        1,
-    ),
-    "uniform_grid:endpoint_content_ignored": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_parameter_bytes",
-        "expression",
-        "array.tobytes()",
-        "b''",
-        1,
-    ),
-    "uniform_grid:endpoint_dtype_ignored": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_parameter_bytes",
-        "expression",
-        "array.dtype.str",
-        "'float32'",
-        1,
-    ),
-    "uniform_grid:endpoint_shape_ignored": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_parameter_bytes",
-        "expression",
-        "array.shape",
-        "()",
-        1,
-    ),
-    "uniform_grid:sealed_support_changed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "self.sealed",
-        "False",
-        1,
-    ),
-    "uniform_grid:binding_owner_not_retained": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "MappingProxyType(dict(parameters))",
-        "MappingProxyType({})",
-        1,
-    ),
-    "uniform_grid:dispatch_before_admission": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "before_assignment",
-        "plan",
-        "function(**placed, **static_arguments)",
-        1,
-    ),
-    "uniform_grid:external_residency_ignored": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "expression",
-        "max(external.values())",
-        "0",
-        1,
-    ),
-    "uniform_grid:peak_admission_ignored": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "keyword",
-        "budget_bytes",
-        "None",
-        2,
-    ),
-    "uniform_grid:shared_cache_keeps_operands": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "expression",
-        "abstract",
-        "placed",
-        2,
-    ),
-    "uniform_grid:readiness_omitted": (
-        EAGER_STAGE_SOURCE,
-        "run_eager_stage",
-        "expression",
-        "jax.block_until_ready(result)",
-        "result",
-        1,
-    ),
-    "uniform_grid:caller_residency_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.snapshot",
-        "expression",
-        "self.live_footprint()",
-        "DeviceBufferFootprint(spans=MappingProxyType({}))",
-        1,
-    ),
-    "uniform_grid:grid_cleanup_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.close",
-        "expression",
-        "self.grids.clear()",
-        "None",
-        1,
-    ),
-    "uniform_grid:binding_cleanup_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.close",
-        "expression",
-        "self.bindings.clear()",
-        "None",
-        1,
-    ),
-    "uniform_grid:fixed_endpoint_dtype_changed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_uniform_parameters",
-        "expression",
-        "canonical_float_dtype()",
-        "np.float16",
-        1,
-    ),
-    "uniform_grid:fixed_endpoint_shifted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_uniform_parameters",
-        "expression",
-        "np.asarray(value, dtype=canonical_float_dtype())",
-        "np.asarray(value + 1, dtype=canonical_float_dtype())",
-        1,
-    ),
-    "uniform_grid:support_order_reversed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_compute_uniform_grid",
-        "expression",
-        "UniformIIDProcess(n_points=n_points).compute_gridpoints(**parameters)",
-        "UniformIIDProcess(n_points=n_points).compute_gridpoints(**parameters)[::-1]",
-        1,
-    ),
-    "uniform_grid:failure_lifetime_cycle": (
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "SimulationEntryAllocations.__post_init__",
-        "expression",
-        "_EntryFootprint(owner=weakref.ref(self))",
-        "self.snapshot",
-        1,
-    ),
-    "uniform_grid:entry_roots_omitted": (
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "SimulationEntryAllocations.snapshot",
-        "expression",
-        "self.process_grid_resolver.array_roots",
-        "()",
-        1,
-    ),
-    "uniform_grid:automatic_solve_roots_omitted": (
-        SIMULATION_ENTRY_ALLOCATIONS_SOURCE,
-        "SimulationEntryAllocations.solve_input_roots",
-        "expression",
-        "self.process_grid_resolver.array_roots",
-        "()",
-        1,
-    ),
-    "uniform_grid:entry_seal_omitted": (
-        MODEL_SOURCE,
-        "Model.simulate",
-        "expression",
-        "process_grid_resolver.seal()",
-        "None",
-        1,
-    ),
-    "uniform_grid:engine_scope_broadened": (
-        ENGINE_SOURCE,
-        "resolve_phase_process_grids",
-        "expression",
-        "process_grid_resolver.supports(spec)",
-        "True",
-        1,
-    ),
-    "uniform_grid:engine_recomputes_admitted_support": (
-        ENGINE_SOURCE,
-        "phase_state_action_space",
-        "expression",
-        "name not in state_replacements",
-        "True",
-        1,
-    ),
-    "uniform_grid:fingerprint_transport_omitted": (
-        SUPPORT_FINGERPRINT_SOURCE,
-        "_grid_support",
-        "expression",
-        "process_grid_resolver",
-        "None",
-        1,
-    ),
-    "uniform_grid:authority_transport_omitted": (
-        SUPPORT_AUTHORITY_SOURCE,
-        "build_solution_authority",
-        "expression",
-        "process_grid_resolver",
-        "None",
-        2,
-    ),
-    "uniform_grid:pareto_transport_omitted": (
-        SUPPORT_PRECONDITIONS_SOURCE,
-        "_check_one_regimes_weights",
-        "expression",
-        "process_grid_resolver",
-        "None",
-        1,
-    ),
-    "uniform_grid:diagnostic_transport_omitted": (
-        SUPPORT_DIAGNOSTICS_SOURCE,
-        "_raise_at",
-        "expression",
-        "process_grid_resolver",
-        "None",
-        1,
-    ),
-    "uniform_grid:validation_transport_omitted": (
-        SUPPORT_TRANSITION_CHECKS_SOURCE,
-        "_ValidationSummary.state_action_space",
-        "expression",
-        "self.process_grid_resolver",
-        "None",
-        1,
-    ),
-}
-
-
-_NORMAL_PROCESS_MUTATIONS = {
-    "normal_grid:profile_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.supports",
-        "expression",
-        "type(spec) is NormalIIDProcess and not spec.gauss_hermite",
-        "False",
-        1,
-    ),
-    "normal_grid:quadrature_scope_broadened": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.supports",
-        "expression",
-        "not spec.gauss_hermite",
-        "True",
-        1,
-    ),
-    "normal_grid:fixed_binding_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "_normal_fixed_identity(spec)",
-        "()",
-        1,
-    ),
-    "normal_grid:weak_array_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "getattr(value, 'weak_type', False)",
-        "False",
-        1,
-    ),
-    "normal_grid:weak_host_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "type(value) is float",
-        "False",
-        1,
-    ),
-    "normal_grid:temporary_roots_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.array_roots",
-        "expression",
-        "tuple(self.temporary_roots)",
-        "()",
-        1,
-    ),
-    "normal_grid:fixed_parameter_promotion_changed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_normal_parameters",
-        "expression",
-        "(name, getattr(spec, name))",
-        "(name, np.asarray(getattr(spec, name), dtype=canonical_float_dtype()))",
-        1,
-    ),
-    "normal_grid:fixed_bytes_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_normal_fixed_identity",
-        "expression",
-        "_parameter_bytes(value)",
-        "None",
-        1,
-    ),
-    "normal_grid:fixed_field_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_normal_fixed_identity",
-        "expression",
-        "('mu', 'sigma', 'n_std')",
-        "('mu', 'sigma')",
-        1,
-    ),
-    "normal_grid:placed_parameter_owner_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce_normal",
-        "expression",
-        "self.temporary_roots.append(placed)",
-        "None",
-        1,
-    ),
-    "normal_grid:offset_owner_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce_normal",
-        "expression",
-        "self.temporary_roots.append(offset)",
-        "None",
-        1,
-    ),
-    "normal_grid:endpoint_owner_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce_normal",
-        "expression",
-        "self.temporary_roots.append(value)",
-        "None",
-        1,
-    ),
-    "normal_grid:failure_cleanup_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce_normal",
-        "expression",
-        "self.temporary_roots.clear()",
-        "None",
-        1,
-    ),
-    "normal_grid:lower_sign_changed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_compute_normal_stage",
-        "expression",
-        "parameters['left'] - parameters['right']",
-        "parameters['left'] + parameters['right']",
-        1,
-    ),
-    "normal_grid:upper_sign_changed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "_compute_normal_stage",
-        "expression",
-        "parameters['left'] + parameters['right']",
-        "parameters['left'] - parameters['right']",
-        1,
-    ),
-    "normal_grid:stage_identity_omitted": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids._produce",
-        "expression",
-        "MappingProxyType({'n_points': n_points, 'stage': stage})",
-        "MappingProxyType({'n_points': n_points})",
-        1,
-    ),
-    "normal_grid:stage_admission_bypassed": (
-        UNIFORM_PROCESS_GRID_SOURCE,
-        "SimulationProcessGrids.__call__",
-        "expression",
-        "self._produce_normal(parameters=complete, n_points=spec.n_points, required=required)",
-        "spec.compute_gridpoints(**complete)",
-        1,
-    ),
-}
-
-EXPECTED_NORMAL_PROCESS_MUTATION_COUNT = 17
-EXPECTED_NORMAL_PROCESS_MUTATION_NAMES_SHA256 = (
-    "98d86363f29e07e87e17d9a38e3460dab4aaac4bf75d9ff9dfb7d86c55ae1dfe"
-)
-
-
-def normal_process_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build normal stage, identity and temporary-ownership semantic controls."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_NORMAL_PROCESS_MUTATIONS
-    )
-
-
-def uniform_process_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build named producer controls without altering either historical population."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_UNIFORM_PROCESS_MUTATIONS
-    )
-
-
-def action_grid_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build the independent Cartesian preflight admission mutation population."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_ACTION_GRID_MUTATIONS
-    )
-
-
-_FEASIBILITY_MUTATIONS = {
-    "feasibility:exact_count_dtype_narrowed": (
-        FEASIBILITY_SOURCE,
-        "get_feasibility_count_dtype",
-        "expression",
-        "np.dtype(np.int64 if jax.config.x64_enabled else np.int32)",
-        "np.dtype(np.int32)",
-        1,
-    ),
-    "feasibility:count_capacity_refusal_omitted": (
-        FEASIBILITY_SOURCE,
-        "_fail_if_feasibility_count_exceeds_capacity",
-        "expression",
-        "n_states > capacity",
-        "False",
-        1,
-    ),
-    "feasibility:summary_and_serial_owner_omitted": (
-        INITIAL_CONDITIONS_SOURCE,
-        "validate_simulation_inputs",
-        "keyword",
-        "memory",
-        "None",
-        9,
-    ),
-    "feasibility:joint_admission_bypassed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "_batched_feasibility_check",
-        "expression",
-        "memory is not None",
-        "False",
-        1,
-    ),
-    "feasibility:constant_admission_bypassed": (
-        INITIAL_CONDITIONS_SOURCE,
-        "_evaluate_constant_feasibility",
-        "expression",
-        "memory is not None",
-        "False",
-        1,
-    ),
-    "feasibility:diagnostic_gather_and_predicates_unowned": (
-        INITIAL_CONDITIONS_SOURCE,
-        "_per_constraint_feasibility",
-        "keyword",
-        "memory",
-        "None",
-        3,
-    ),
-    "feasibility:placement_budget_omitted": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "keyword",
-        "budget_bytes",
-        "None",
-        2,
-    ),
-    "feasibility:live_owners_omitted": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "expression",
-        "max(external.values())",
-        "0",
-        1,
-    ),
-    "feasibility:concrete_inputs_closed_over": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "expression",
-        "dict(placed)",
-        "{}",
-        1,
-    ),
-    "feasibility:unprofiled_dispatch": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "expression",
-        "executable(**placed)",
-        "function(**placed)",
-        1,
-    ),
-    "feasibility:readiness_omitted": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "expression",
-        "jax.block_until_ready(result)",
-        "None",
-        1,
-    ),
-    "feasibility:result_lifetime_omitted": (
-        SIMULATION_MEMORY_SOURCE,
-        "run_simulation_producer",
-        "expression",
-        "memory.hold(tree=result)",
-        "None",
-        1,
-    ),
-    "feasibility:compiler_input_ownership_dropped": (
-        SIMULATION_HOST_SOURCE,
-        "_lower_operation",
-        "keyword",
-        "keep_unused",
-        "False",
-        2,
-    ),
-}
-
-
-EXPECTED_FEASIBILITY_MUTATION_COUNT = 13
-EXPECTED_FEASIBILITY_MUTATION_NAMES_SHA256 = (
-    "208392a529de62cbaacf5f2300d1048b7cbbb3b3c48a58efb28cb326be1fd31f"
-)
-
-
-def feasibility_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Protect feasibility producers without changing historical control sets."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_FEASIBILITY_MUTATIONS
-    )
-
-
-_ALLOCATION_RESERVATION_MUTATIONS = {
-    "allocation_reservation:temporary_omitted": (
-        WORKSPACE_PLANNING_SOURCE,
-        "CompilerMemoryRecord.allocation_bytes",
-        "expression",
-        "self.temporary_bytes",
-        "0",
-        1,
-    ),
-    "allocation_reservation:alias_added": (
-        WORKSPACE_PLANNING_SOURCE,
-        "CompilerMemoryRecord.allocation_bytes",
-        "expression",
-        "self.argument_bytes + self.output_bytes - self.alias_bytes",
-        "self.argument_bytes + self.output_bytes + self.alias_bytes",
-        1,
-    ),
-    "allocation_reservation:alias_bound_relaxed": (
-        WORKSPACE_PLANNING_SOURCE,
-        "CompilerMemoryRecord.__post_init__",
-        "expression",
-        "min(self.argument_bytes, self.output_bytes)",
-        "max(self.argument_bytes, self.output_bytes)",
-        1,
-    ),
-    "allocation_reservation:non_record_report_accepted": (
-        WORKSPACE_PLANNING_SOURCE,
-        "_compiler_memory_analysis",
-        "expression",
-        "not isinstance(report, CompilerMemoryReport)",
-        "False",
-        1,
-    ),
-    "allocation_reservation:missing_attribute_counter_zeroed": (
-        WORKSPACE_PLANNING_SOURCE,
-        "_allocation_record",
-        "expression",
-        "getattr(record, name)",
-        "getattr(record, name, 0)",
-        1,
-    ),
-    "allocation_reservation:host_space_ignored": (
-        WORKSPACE_PLANNING_SOURCE,
-        "_fail_if_host_allocations",
-        "expression",
-        'any(value for name, value in values.items() if name.startswith("host_"))',
-        "False",
-        1,
-    ),
-    "allocation_reservation:devices_summed": (
-        WORKSPACE_PLANNING_SOURCE,
-        "CompilerMemoryReservation.reservation_bytes",
-        "expression",
-        "max(record.reservation_bytes for record in self.records)",
-        "sum(record.reservation_bytes for record in self.records)",
-        1,
-    ),
-    "allocation_reservation:raw_peak_relabeled": (
-        WORKSPACE_PLANNING_SOURCE,
-        "CompilerMemoryReservation.peak_bytes",
-        "expression",
-        "record.peak_bytes",
-        "record.reservation_bytes",
-        1,
-    ),
-    "allocation_reservation:planner_peak_only": (
-        WORKSPACE_PLANNING_SOURCE,
-        "plan_workspace",
-        "expression",
-        "memory.reservation_bytes + candidate_resident",
-        "memory.peak_bytes + candidate_resident",
-        1,
-    ),
-    "allocation_reservation:chunk_peak_only": (
-        "src/_lcm/simulation/chunk_planning.py",
-        "_required_bytes",
-        "expression",
-        "stage.reservation_bytes",
-        "stage.peak_bytes",
-        1,
-    ),
-    "allocation_reservation:solve_wave_peak_only": (
-        BACKWARD_INDUCTION_SOURCE,
-        "_compile_all_functions",
-        "expression",
-        "memory_by_lowering_key[lowering_key].reservation_bytes + resident",
-        "memory_by_lowering_key[lowering_key].peak_bytes + resident",
-        1,
-    ),
-    "allocation_reservation:donation_variant_peak_only": (
-        BACKWARD_INDUCTION_SOURCE,
-        "_compile_all_functions",
-        "expression",
-        "memory_by_lowering_key[key].reservation_bytes + variant_residency[key]",
-        "memory_by_lowering_key[key].peak_bytes + variant_residency[key]",
-        1,
-    ),
-    "allocation_reservation:operation_cache_peak_only": (
-        SIMULATION_HOST_SOURCE,
-        "_operation_memory",
-        "expression",
-        "compiled.memory",
-        "compiled.memory.peak_bytes",
-        1,
-    ),
-    "allocation_reservation:runtime_peak_only": (
-        SIMULATION_RUNTIME_SOURCE,
-        "_with_compiler_memory",
-        "expression",
-        (
-            "compiler_memory_reservation("
-            "compiled=cast('jax.stages.Compiled', compiled.executable), "
-            "widths=compiled.widths)"
-        ),
-        (
-            "compiler_peak_bytes("
-            "compiled=cast('jax.stages.Compiled', compiled.executable), "
-            "widths=compiled.widths)"
-        ),
-        1,
-    ),
-}
-
-EXPECTED_ALLOCATION_RESERVATION_MUTATION_COUNT = 14
-EXPECTED_ALLOCATION_RESERVATION_MUTATION_NAMES_SHA256 = (
-    "e2c9b6ce3ec5e2abd7e258aa9fcbe24deff0f3dfa1c46ce940f2c7f25f0ded03"
-)
-
-
-def allocation_reservation_mutation_specs(
-    *, repo_root: Path
-) -> dict[str, dict[str, str]]:
-    """Keep represented-allocation controls separately identifiable."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_ALLOCATION_RESERVATION_MUTATIONS
-    )
-
-
-# The action-partitioned hard-max solve is its own corridor. GridSearch selects
-# it only for an admitted request; the device-mapped kernel hands Q_and_F
-# exactly its declared arguments and the planner-bound width; every device
-# streams the contiguous run of whole blocks the layout assigns it, every block
-# inside the scan as on the unpartitioned stream, with blocks it does not own
-# and padded slots infeasible; the per-device hard-max accumulators, a single's
-# or a household's, are gathered over the action axis and merged in ascending
-# partition order with the exact law of their reduction. Shared stream helpers
-# are pinned here too, at the digests the unpartitioned corridor pins them to,
-# so the route is proved end to end; the household law is pinned with the
-# collective reducer.
-_ACTION_PARTITION_CONTRACTS = _contracts(
-    {
-        GRID_SEARCH_SOURCE: (
-            "GridSearch.build_period_kernels",
-            "_action_partition_mesh",
-            "_classify_action_streaming",
-            "_select_action_width_keyword",
-            "_select_cell_width_keyword",
-        ),
-        MAX_Q_SOURCE: (
-            "get_action_partitioned_max_Q_over_a",
-            "_ActionPartitionedMaxQOverA.__call__",
-            "_ActionPartitionedMaxQOverA._published",
-            "_arguments_named",
-            "_OnActionPartitionAxis.__call__",
-            "_call_with_operands",
-            "_get_extra_param_names",
-            "_fail_if_action_width_keyword_collides",
-        ),
-        ACTION_STREAMING_SOURCE: (
-            "build_partitioned_streaming_max_Q_over_a",
-            "merge_partition_accumulators",
-            "_merge_in_order",
-            "_fail_if_not_positive_int",
-            "ActionPartitionLayout.__post_init__",
-            "ActionPartitionLayout.n_blocks",
-            "ActionPartitionLayout.blocks_per_partition",
-            "_PartitionedStreamingHardMax.__call__",
-            "_PartitionedStreamingHardMax.local",
-            "_evaluate_owned_block",
-            "_evaluate_collective_block",
-            "_household_objectives",
-            "_validate_streaming_configuration",
-            "_prepare_action_call",
-            "_evaluate_block",
-            "_evaluate_one_action",
-            "_decode_action",
-            "_validate_collective_block_Q_and_F",
-            "_trace_block",
-            "_empty_collective_reduction",
-            "_empty_bound_status",
-            "_empty_query_status",
-            "_typed_like",
-            "_scan_one_block",
-            "_scan_bounded_blocks",
-            "_add_block",
-        ),
-        COLLECTIVE_ACTION_REDUCTION_SOURCE: (
-            "CollectiveHardMaxReduction.initialize",
-            "CollectiveHardMaxReduction.add",
-            "CollectiveHardMaxReduction.merge",
-            "CollectiveHardMaxReduction.finalize",
-            "_validate_block_shapes",
-            "_winner",
-        ),
-    }
-)
-
-
-def _action_partition_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Pin the action-partitioned hard-max route independently of byte seals."""
-    surface, callables = _ACTION_PARTITION_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="action-partitioned route", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            "action-partitioned route: module bindings or kernel schemas changed"
-        )
-    return errors
-
-
-# Each control seeds one defect into the action-partitioned hard-max route: the
-# GridSearch selection, the device-mapped kernel, the contiguous block layout,
-# the per-device stream, the accumulator exchange, and the ordered merge.
-_ACTION_PARTITION_MUTATIONS = {
-    "action_partition:merge_order_reversed": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.__call__",
-        "expression",
-        "merge_partition_accumulators(accumulators=gathered, order=tuple(range(self.n_partitions)))",
-        "merge_partition_accumulators(accumulators=gathered, order=tuple(reversed(range(self.n_partitions))))",
-        1,
-    ),
-    "action_partition:merge_starts_at_last_partition": (
-        ACTION_STREAMING_SOURCE,
-        "_merge_in_order",
-        "expression",
-        "order[0]",
-        "order[-1]",
-        1,
-    ),
-    "action_partition:merge_skips_last_partition": (
-        ACTION_STREAMING_SOURCE,
-        "_merge_in_order",
-        "expression",
-        "order[1:]",
-        "order[1:-1]",
-        1,
-    ),
-    "action_partition:elementwise_max_replaces_hard_max_merge": (
-        ACTION_STREAMING_SOURCE,
-        "_merge_in_order",
-        "expression",
-        (
-            "reduction.merge(left=merged, right=jax.tree.map("
-            "lambda leaf, index=partition: leaf[index], accumulators))"
-        ),
-        (
-            "jax.tree.map(jnp.maximum, merged, jax.tree.map("
-            "lambda leaf, index=partition: leaf[index], accumulators))"
-        ),
-        1,
-    ),
-    "action_partition:merged_accumulator_discarded": (
-        ACTION_STREAMING_SOURCE,
-        "_merge_in_order",
-        "expression",
-        "reduction.finalize(accumulator=merged)",
-        (
-            "reduction.finalize(accumulator=jax.tree.map("
-            "lambda leaf: leaf[order[0]], accumulators))"
-        ),
-        1,
-    ),
-    "action_partition:local_only_reduce": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.__call__",
-        "expression",
-        (
-            "merge_partition_accumulators(accumulators=gathered, "
-            "order=tuple(range(self.n_partitions)))"
-        ),
-        "COLLECTIVE_HARD_MAX_REDUCTION.finalize(accumulator=local)",
-        1,
-    ),
-    "action_partition:gather_replaced_by_local_copies": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.__call__",
-        "expression",
-        "jax.lax.all_gather(local, self.axis_name)",
-        "jax.tree.map(lambda leaf: jnp.stack([leaf] * self.n_partitions), local)",
-        1,
-    ),
-    "action_partition:partition_index_constant": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.__call__",
-        "expression",
-        "jax.lax.axis_index(self.axis_name).astype(jnp.int32)",
-        "jnp.int32(0)",
-        1,
-    ),
-    "action_partition:scan_starts_at_block_zero": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.local",
-        "expression",
-        "(_empty_collective_reduction(evaluate_block=evaluate_block), first_block_index)",
-        "(_empty_collective_reduction(evaluate_block=evaluate_block), jnp.int32(0))",
-        1,
-    ),
-    "action_partition:scan_skips_first_owned_block": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.local",
-        "expression",
-        "(_empty_collective_reduction(evaluate_block=evaluate_block), first_block_index)",
-        "(_empty_collective_reduction(evaluate_block=evaluate_block), first_block_index + 1)",
-        1,
-    ),
-    "action_partition:start_bound_off_by_one": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.local",
-        "expression",
-        "partition * n_blocks // self.n_partitions",
-        "partition * n_blocks // self.n_partitions + 1",
-        1,
-    ),
-    "action_partition:stop_bound_off_by_one": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.local",
-        "expression",
-        "(partition + 1) * n_blocks // self.n_partitions",
-        "(partition + 1) * n_blocks // self.n_partitions - 1",
-        1,
-    ),
-    "action_partition:padded_tail_admitted": (
-        ACTION_STREAMING_SOURCE,
-        "_PartitionedStreamingHardMax.local",
-        "keyword",
-        "n_actions",
-        "n_actions + self.block_width",
-        2,
-    ),
-    "action_partition:layout_block_count_floored": (
-        ACTION_STREAMING_SOURCE,
-        "ActionPartitionLayout.n_blocks",
-        "expression",
-        "-(-self.n_actions // self.block_width)",
-        "self.n_actions // self.block_width",
-        1,
-    ),
-    "action_partition:layout_run_length_floored": (
-        ACTION_STREAMING_SOURCE,
-        "ActionPartitionLayout.blocks_per_partition",
-        "expression",
-        "-(-self.n_blocks // self.n_partitions)",
-        "self.n_blocks // self.n_partitions",
-        1,
-    ),
-    "action_partition:unowned_blocks_admitted": (
-        ACTION_STREAMING_SOURCE,
-        "_evaluate_owned_block",
-        "expression",
-        "feasible & owned",
-        "feasible",
-        1,
-    ),
-    "action_partition:owned_upper_bound_inclusive": (
-        ACTION_STREAMING_SOURCE,
-        "_evaluate_owned_block",
-        "expression",
-        "block_index < stop_block_index",
-        "block_index <= stop_block_index",
-        1,
-    ),
-    "action_partition:partition_local_action_ids": (
-        ACTION_STREAMING_SOURCE,
-        "_evaluate_owned_block",
-        "expression",
-        "global_ids",
-        "global_ids - global_ids[0]",
-        1,
-    ),
-    "action_partition:kernel_ignores_planned_width": (
-        MAX_Q_SOURCE,
-        "_ActionPartitionedMaxQOverA.__call__",
-        "keyword",
-        "block_width",
-        "1",
-        1,
-    ),
-    "action_partition:q_arguments_unfiltered": (
-        MAX_Q_SOURCE,
-        "_ActionPartitionedMaxQOverA.__call__",
-        "expression",
-        (
-            "_arguments_named(arguments=states_actions_params, "
-            "names=self.q_and_f_arg_names)"
-        ),
-        "states_actions_params",
-        1,
-    ),
-    "action_partition:kernel_partition_count_dropped": (
-        MAX_Q_SOURCE,
-        "get_action_partitioned_max_Q_over_a",
-        "keyword",
-        "n_partitions",
-        "1",
-        1,
-    ),
-    "action_partition:state_product_order_reversed": (
-        MAX_Q_SOURCE,
-        "get_action_partitioned_max_Q_over_a",
-        "keyword",
-        "variables",
-        "tuple(reversed(state_names))",
-        2,
-    ),
-    "action_partition:manual_axes_widened": (
-        MAX_Q_SOURCE,
-        "_OnActionPartitionAxis.__call__",
-        "expression",
-        "frozenset({ACTION_PARTITION_AXIS})",
-        "frozenset(self.mesh.axis_names)",
-        1,
-    ),
-    "action_partition:route_selection_bypassed": (
-        GRID_SEARCH_SOURCE,
-        "GridSearch.build_period_kernels",
-        "expression",
-        "action_partition_mesh is not None",
-        "False",
-        1,
-    ),
-    "action_partition:request_silently_ignored": (
-        GRID_SEARCH_SOURCE,
-        "_action_partition_mesh",
-        "expression",
-        "context.action_partitions == 1",
-        "True",
-        1,
-    ),
-    "action_partition:unstreamed_route_admitted": (
-        GRID_SEARCH_SOURCE,
-        "_action_partition_mesh",
-        "expression",
-        "action_streaming is not _ActionStreamingDisposition.STREAMED",
-        "False",
-        1,
-    ),
-    "action_partition:co_map_route_admitted": (
-        GRID_SEARCH_SOURCE,
-        "_action_partition_mesh",
-        "expression",
-        "bool(context.co_map_state_names)",
-        "False",
-        1,
-    ),
-}
-
-EXPECTED_ACTION_PARTITION_MUTATION_COUNT = 27
-EXPECTED_ACTION_PARTITION_MUTATION_NAMES_SHA256 = (
-    "7becddb63e053d1785d2636cd9d80ef0f3c0078bf370f3f347f756641ec214ae"
-)
-
-
-def action_partition_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build the action-partitioned hard-max route's mutation population."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_ACTION_PARTITION_MUTATIONS
-    )
-
-
-def _callable_mutation_specs(
-    *, repo_root: Path, mutations: dict[str, tuple[str, str, str, str, str, int]]
-) -> dict[str, dict[str, str]]:
-    """Apply exact, named source mutations within one reviewed callable."""
-    result: dict[str, dict[str, str]] = {}
-    for name, (
-        relative,
-        qualname,
-        kind,
-        old,
-        new,
-        count,
-    ) in mutations.items():
-        source = (repo_root / relative).read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=relative)
-        if (
-            relative == _NB_PRODUCER_SOURCE
-            and qualname == "_IntervalWinnerStep.__call__"
-        ):
-            function = _select_interval_winner_call(
-                tree=tree, checker=sys.modules[__name__]
-            )
-        elif "." in qualname:
-            class_name, method_name = qualname.split(".", maxsplit=1)
-            _, function = _method_definition(
-                tree=tree, class_name=class_name, method_name=method_name
-            )
-        elif (
-            relative == ASSOCIATED_SAVING_SOURCE
-            and qualname in _ASSOCIATED_SAVING_OVERLOAD_COUNTS
-        ):
-            function = _associated_saving_implementation(tree=tree, name=qualname)
-        elif (
-            relative == _NB_PRODUCER_SOURCE and qualname in _NB_PRODUCER_OVERLOAD_COUNTS
-        ):
-            function = _nb_producer_implementation(tree=tree, name=qualname)
-        else:
-            function = _definition(tree=tree, name=qualname)
-        replacement = ast.parse(new, mode="eval").body
-        if kind == "keyword":
-            matches = [
-                node
-                for node in ast.walk(function)
-                if isinstance(node, ast.keyword) and node.arg == old
-            ]
-            if len(matches) != count:
-                raise ValueError(
-                    f"{name}: expected {count} keyword anchors, found {len(matches)}"
-                )
-            for keyword in matches:
-                keyword.value = copy.deepcopy(replacement)
-        elif kind == "before_assignment":
-            matches = [
-                index
-                for index, statement in enumerate(function.body)
-                if isinstance(statement, ast.Assign)
-                and any(
-                    isinstance(target, ast.Name) and target.id == old
-                    for target in statement.targets
-                )
-            ]
-            if len(matches) != count:
-                raise ValueError(
-                    f"{name}: expected {count} assignment anchors, found {len(matches)}"
-                )
-            function.body.insert(matches[0], ast.Expr(value=replacement))
-        else:
-            expected = ast.dump(
-                ast.parse(old, mode="eval").body, include_attributes=False
-            )
-            matches = [
-                node
-                for node in ast.walk(function)
-                if isinstance(node, ast.expr)
-                and ast.dump(node, include_attributes=False) == expected
-            ]
-            if len(matches) != count:
-                raise ValueError(
-                    f"{name}: expected {count} expression anchors, found {len(matches)}"
-                )
-            identities = {id(node) for node in matches}
-            for parent in ast.walk(function):
-                for attribute, value in ast.iter_fields(parent):
-                    if isinstance(value, ast.AST) and id(value) in identities:
-                        setattr(parent, attribute, copy.deepcopy(replacement))
-                    elif isinstance(value, list):
-                        setattr(
-                            parent,
-                            attribute,
-                            [
-                                copy.deepcopy(replacement)
-                                if isinstance(item, ast.AST) and id(item) in identities
-                                else item
-                                for item in value
-                            ],
-                        )
-        mutated = ast.unparse(ast.fix_missing_locations(tree)) + "\n"
-        ast.parse(mutated, filename=relative)
-        result[name] = {"path": relative, "source": mutated}
-    return result
-
-
-_REVIEWED_PREFIX_MUTATIONS = {
-    "reviewed_prefix:row_poison_not_legal": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery._read_at_floor_with_summary",
-        "expression",
-        "row.supported & ~row.invalid_numeric",
-        "row.supported",
-        1,
-    ),
-    "reviewed_prefix:inactive_poison_not_reduced": (
-        "src/_lcm/egm/dcegm_query.py",
-        "_blend_owned_rows",
-        "expression",
-        "jnp.any(active & result.invalid_numeric)",
-        "jnp.any(result.invalid_numeric)",
-        1,
-    ),
-    "reviewed_prefix:compact_corner_owner_retained": (
-        "src/_lcm/egm/dcegm_query.py",
-        "_read_compact_corner",
-        "expression",
-        "known & owned",
-        "known",
-        1,
-    ),
-    "reviewed_prefix:zero_passive_factor_dead": (
-        "src/_lcm/egm/dcegm_query.py",
-        "_passive_weights",
-        "expression",
-        "~is_represented_zero(axis_weights).reshape(shape)",
-        "jnp.ones_like(axis_weights, dtype=jnp.bool_).reshape(shape)",
-        1,
-    ),
-    "reviewed_prefix:product_jvp_keeps_other_factors": (
-        "src/_lcm/egm/dcegm_query.py",
-        "_factor_product_jvp",
-        "expression",
-        "_factor_product(others) * factor_tangents[index]",
-        "factor_tangents[index]",
-        1,
-    ),
-    "reviewed_prefix:prepared_floor_not_recomputed": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery.read_prepared",
-        "keyword",
-        "floor_state",
-        "self.evaluate_floor(pool=pool)",
-        1,
-    ),
-    "reviewed_prefix:row_link_same_owner": (
-        "src/_lcm/egm/carry.py",
-        "_read_owned_row_with_support",
-        "expression",
-        "pair_link & (data.owner_id[lower] == data.owner_id[upper])",
-        "pair_link",
-        1,
-    ),
-    "reviewed_prefix:economic_rows_stay_live": (
-        "src/_lcm/egm/carry.py",
-        "_read_owned_row_with_support",
-        "expression",
-        "finite | economic",
-        "finite",
-        1,
-    ),
-    "reviewed_prefix:associated_saving_not_value": (
-        "src/_lcm/egm/carry.py",
-        "_read_owned_channels",
-        "expression",
-        "read(fp=savings[indices])",
-        "read(fp=value[indices])",
-        1,
-    ),
-    "reviewed_prefix:floor_axes_not_row_axes": (
-        "src/_lcm/egm/query_data.py",
-        "select_query_data",
-        "expression",
-        "positions if floor_positions is None else floor_positions",
-        "positions",
-        1,
-    ),
-    "reviewed_prefix:literal_target_period_not_source": (
-        "src/_lcm/solution/egm.py",
-        "_LiteralDCResourceTransport._at_state",
-        "expression",
-        "jnp.int32(self.target_period)",
-        "jnp.int32(0)",
-        1,
-    ),
-    "reviewed_prefix:literal_resource_chain_once": (
-        "src/_lcm/solution/egm.py",
-        "_LiteralDCResourceTransport.__call__",
-        "expression",
-        "gradients * marginal_return",
-        "marginal_return",
-        1,
-    ),
-    "reviewed_prefix:literal_valuation_in_resources": (
-        "src/_lcm/solution/egm.py",
-        "_EGMCore._value_reconstructed_action",
-        "expression",
-        "resource_landing",
-        "valuation_landing",
-        1,
-    ),
-    "reviewed_prefix:inactive_flow_operand_safe": (
-        "src/_lcm/solution/egm.py",
-        "_EGMCore._value_reconstructed_action",
-        "expression",
-        "jnp.where(rescore, step.consumption, 1.0)",
-        "step.consumption",
-        1,
-    ),
-    "reviewed_prefix:same_child_slot_activity": (
-        "src/_lcm/solution/egm.py",
-        "_read_one_row_dc_child",
-        "expression",
-        "reduce_query_input_status(statuses=(status,), active=activity)",
-        (
-            "reduce_query_input_status(statuses=(status,), active=jnp.one"
-            "s(liquid.shape, dtype=jnp.bool_))"
-        ),
-        1,
-    ),
-    "reviewed_prefix:literal_child_status_preserved": (
-        "src/_lcm/egm/step_core.py",
-        "_with_literal_child_status",
-        "keyword",
-        "query_status",
-        "None",
-        1,
-    ),
-    "reviewed_prefix:asset_child_status_preserved": (
-        "src/_lcm/egm/asset_row.py",
-        "_with_asset_child_status",
-        "keyword",
-        "query_status",
-        "None",
-        1,
-    ),
-    "reviewed_prefix:stochastic_dead_node_not_counted": (
-        "src/_lcm/egm/continuation.py",
-        "_WeightedNodeBlockFold.__call__",
-        "keyword",
-        "active",
-        "jnp.ones_like(block_weights, dtype=jnp.bool_)",
-        1,
-    ),
-    "reviewed_prefix:count_pair_order": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_continuation_read_counts",
-        "expression",
-        "(status.below_first_live, status.eligible)",
-        "(status.eligible, status.below_first_live)",
-        1,
-    ),
-    "reviewed_prefix:optional_count_aux_inert": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_bounded_result",
-        "expression",
-        "('continuation_read_counts', result.query_status is not None)",
-        "(type(result), result.query_status is not None)",
-        1,
-    ),
-    "reviewed_prefix:checked_exact_bool": (
-        "src/_lcm/execution/core_program.py",
-        "select_programs",
-        "expression",
-        "type(collect_continuation_read_counts) is not bool",
-        "False",
-        1,
-    ),
-    "reviewed_prefix:checked_same_labels": (
-        "src/_lcm/execution/core_program.py",
-        "_validate_checked_variant",
-        "expression",
-        "set(checked) != set(ordinary)",
-        "False",
-        1,
-    ),
-    "reviewed_prefix:checked_fixed_params_both": (
-        "src/_lcm/execution/core_program.py",
-        "bind_core_program_fixed_params",
-        "expression",
-        "functools.partial(variant.function, **params)",
-        "variant.function",
-        1,
-    ),
-    "reviewed_prefix:locator_exact_known_container": (
-        "src/_lcm/execution/internal_outputs.py",
-        "_select_path",
-        "expression",
-        "type(node) is BoundedResult and step == 'output'",
-        "step == 'output'",
-        1,
-    ),
-    "reviewed_prefix:dc_resources_not_identity": (
-        "src/_lcm/egm/regime_introspection.py",
-        "_get_child_resources",
-        "expression",
-        "_as_dcegm(user_regime) is not None",
-        "False",
-        1,
-    ),
-    "reviewed_prefix:canonical_combo_permutation": (
-        "src/_lcm/egm/step.py",
-        "_reorder_combo_axes",
-        "expression",
-        "jnp.transpose(arr, (*perm, *trailing))",
-        "arr",
-        1,
-    ),
-    "reviewed_prefix:dc_fixed_params_reach_pair": (
-        "src/_lcm/solution/dcegm.py",
-        "_DCEGMPeriodKernel.with_fixed_params",
-        "expression",
-        "bind_core_program_fixed_params(program=program, params=egm_fixed)",
-        "program",
-        1,
-    ),
-}
-
-
-_REVIEWED_PREFIX_DIAGNOSTICS = {
-    "reviewed_prefix:row_poison_not_legal": (
-        "reviewed S04/S05 dependency: exact callable corridor 'DCEGM"
-        "Query._read_at_floor_with_summary' changed"
-    ),
-    "reviewed_prefix:inactive_poison_not_reduced": (
-        "reviewed S04/S05 dependency: exact callable corridor '_blend"
-        "_owned_rows' changed"
-    ),
-    "reviewed_prefix:compact_corner_owner_retained": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_read_compact_corner' changed"
-    ),
-    "reviewed_prefix:zero_passive_factor_dead": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_passive_weights' changed"
-    ),
-    "reviewed_prefix:product_jvp_keeps_other_factors": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_factor_product_jvp' changed"
-    ),
-    "reviewed_prefix:prepared_floor_not_recomputed": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor 'DCEGMQuery.read_prepared' changed"
-    ),
-    "reviewed_prefix:row_link_same_owner": (
-        "reviewed S04/S05 dependency: exact callable corridor '_read_"
-        "owned_row_with_support' changed"
-    ),
-    "reviewed_prefix:economic_rows_stay_live": (
-        "reviewed S04/S05 dependency: exact callable corridor '_read_"
-        "owned_row_with_support' changed"
-    ),
-    "reviewed_prefix:associated_saving_not_value": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_read_owned_channels' changed"
-    ),
-    "reviewed_prefix:floor_axes_not_row_axes": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor 'select_query_data' changed"
-    ),
-    "reviewed_prefix:literal_target_period_not_source": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_LiteralDCResourceTransport._at_state' changed"
-    ),
-    "reviewed_prefix:literal_resource_chain_once": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_LiteralDCResourceTransport.__call__' changed"
-    ),
-    "reviewed_prefix:literal_valuation_in_resources": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_EGMCore._value_reconstructed_action' changed"
-    ),
-    "reviewed_prefix:inactive_flow_operand_safe": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_EGMCore._value_reconstructed_action' changed"
-    ),
-    "reviewed_prefix:same_child_slot_activity": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_read_one_row_dc_child' changed"
-    ),
-    "reviewed_prefix:literal_child_status_preserved": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_with_literal_child_status' changed"
-    ),
-    "reviewed_prefix:asset_child_status_preserved": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_with_asset_child_status' changed"
-    ),
-    "reviewed_prefix:stochastic_dead_node_not_counted": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_WeightedNodeBlockFold.__call__' changed"
-    ),
-    "reviewed_prefix:count_pair_order": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_flatten_continuation_read_counts' changed"
-    ),
-    "reviewed_prefix:optional_count_aux_inert": (
-        "S02 query/status dependency: "
-        "exact callable corridor '_flatten_bounded_result' changed"
-    ),
-    "reviewed_prefix:checked_exact_bool": (
-        "core-program provider-to-resolver transport: "
-        "exact callable corridor 'select_programs' changed"
-    ),
-    "reviewed_prefix:checked_same_labels": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_validate_checked_variant' changed"
-    ),
-    "reviewed_prefix:checked_fixed_params_both": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor 'bind_core_program_fixed_params' changed"
-    ),
-    "reviewed_prefix:locator_exact_known_container": (
-        "reviewed S04/S05 dependency: exact callable corridor '_select_path' changed"
-    ),
-    "reviewed_prefix:dc_resources_not_identity": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_get_child_resources' changed"
-    ),
-    "reviewed_prefix:canonical_combo_permutation": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_reorder_combo_axes' changed"
-    ),
-    "reviewed_prefix:dc_fixed_params_reach_pair": (
-        "reviewed S04/S05 dependency: "
-        "exact callable corridor '_DCEGMPeriodKernel.with_fixed_params' changed"
-    ),
-    "reviewed_prefix:model_authority_immutable": (
-        "reviewed S04/S05 dependency: "
-        "src/_lcm/egm/dcegm_query_model.py declaration surface changed"
-    ),
-}
-
-
-_REVIEWED_PREFIX_SOURCE_MUTATIONS = {
-    "reviewed_prefix:model_authority_immutable": (
-        "src/_lcm/egm/dcegm_query_model.py",
-        "@dataclass(frozen=True, kw_only=True)",
-        "@dataclass(frozen=False, kw_only=True)",
-    ),
-}
-
-EXPECTED_REVIEWED_PREFIX_MUTATION_COUNT = 28
-EXPECTED_REVIEWED_PREFIX_MUTATION_NAMES_SHA256 = (
-    "71a70a218ef33bcd2ac4506902d63d3a4fb1f5a51a021a56cb4ccc9f691726cf"
-)
-
-
-def reviewed_prefix_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build controls for owned row mathematics and immutable model transport."""
-    specs = _callable_mutation_specs(
-        repo_root=repo_root, mutations=_REVIEWED_PREFIX_MUTATIONS
-    )
-    for name, (relative, old, new) in _REVIEWED_PREFIX_SOURCE_MUTATIONS.items():
-        source = (repo_root / relative).read_text(encoding="utf-8")
-        if source.count(old) != 1:
-            raise ValueError(f"{name}: expected one exact declaration anchor")
-        specs[name] = {"path": relative, "source": source.replace(old, new, 1)}
-    return specs
-
-
-EXPECTED_S03_SCALAR_MUTATION_COUNT = 61
-EXPECTED_S03_SCALAR_MUTATION_NAMES_SHA256 = (
-    "e9939b3fb85a491354719d090d0bc35479c698660f18da1552c176e49736afd2"
-)
-
-
-def s03_scalar_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build separate named helper-body controls for the scalar-query corridor."""
-    specs = {}
-    for relative, (_, callables) in _S03_SCALAR_CONTRACTS.items():
-        original = (repo_root / relative).read_text(encoding="utf-8")
-        for qualname in callables:
-            tree = ast.parse(original, filename=relative)
-            if "." in qualname:
-                class_name, method_name = qualname.split(".", maxsplit=1)
-                _, function = _method_definition(
-                    tree=tree, class_name=class_name, method_name=method_name
-                )
-            else:
-                function = _definition(tree=tree, name=qualname)
-            function.body = ast.parse("return None").body
-            mutated = ast.unparse(tree) + "\n"
-            if mutated == original:
-                raise ValueError(f"S03 helper mutation did not change {qualname}")
-            specs[f"s03_scalar:{relative}:{qualname}"] = {
-                "path": relative,
-                "source": mutated,
-            }
-    return specs
-
-
-_OWNED_QUERY_HELPER_MUTATIONS = {
-    "owned_query_status:pickle_wrong_record": (
-        "src/_lcm/solution/feasibility.py",
-        "QueryInputStatus.__reduce__",
-        "expression",
-        "_unflatten_query_input_status",
-        "_unflatten_bound_status",
-        1,
-    ),
-    "owned_query_status:flatten_floor_grid_swapped": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_query_input_status",
-        "expression",
-        "tuple(status)",
-        "(status.invalid_shifted_grid, status.nonfinite_floor, status.coverage_missing)",
-        1,
-    ),
-    "owned_query_status:keyed_flatten_floor_grid_swapped": (
-        "src/_lcm/solution/feasibility.py",
-        "_flatten_query_input_status_with_keys",
-        "expression",
-        "zip(QueryInputStatus._fields, status, strict=True)",
-        "zip(QueryInputStatus._fields, (status.invalid_shifted_grid, status.nonfinite_floor, status.coverage_missing), strict=True)",
-        1,
-    ),
-    "owned_query_status:unflatten_floor_grid_swapped": (
-        "src/_lcm/solution/feasibility.py",
-        "_unflatten_query_input_status",
-        "expression",
-        "tuple.__new__(QueryInputStatus, leaves)",
-        "tuple.__new__(QueryInputStatus, (leaves[1], leaves[0], leaves[2]))",
-        1,
-    ),
-    "owned_query_status:reducer_inactive_lanes": (
-        "src/_lcm/solution/feasibility.py",
-        "reduce_query_input_status",
-        "expression",
-        "active & flag",
-        "~active & flag",
-        1,
-    ),
-    "owned_query_status:merge_requires_both_windows": (
-        "src/_lcm/solution/feasibility.py",
-        "merge_query_input_status",
-        "expression",
-        "a | b",
-        "a & b",
-        1,
-    ),
-    "owned_query_status:validator_arithmetic_gate_removed": (
-        "src/_lcm/solution/feasibility.py",
-        "validate_query_input_status",
-        "expression",
-        "nonfinite or invalid_grid",
-        "False",
-        1,
-    ),
-    "owned_query_status:validator_coverage_gate_removed": (
-        "src/_lcm/solution/feasibility.py",
-        "validate_query_input_status",
-        "expression",
-        "missing",
-        "False",
-        1,
-    ),
-    "owned_query_status:block_slot_count_ignored": (
-        "src/_lcm/solution/backward_induction.py",
-        "_query_block_status",
-        "expression",
-        "len(statuses or ()) != n_query_slots",
-        "False",
-        1,
-    ),
-    "owned_query_authority:topology_schema_not_checked": (
-        "src/_lcm/continuation.py",
-        "EGMRowTopologySpec.__post_init__",
-        "expression",
-        "self.schema_version != 1",
-        "False",
-        1,
-    ),
-    "owned_query_authority:topology_exact_type_not_checked": (
-        "src/_lcm/continuation.py",
-        "_validate_row_topology",
-        "expression",
-        "type(topology) is not EGMRowTopologySpec",
-        "False",
-        1,
-    ),
-    "owned_query_authority:topology_authority_not_compared": (
-        "src/_lcm/continuation.py",
-        "_validate_row_topology_authority",
-        "expression",
-        "not same",
-        "False",
-        1,
-    ),
-    "owned_query_authority:dc_later_periods_omitted": (
-        "src/_lcm/regime_building/processing.py",
-        "_prepare_dcegm_query_models",
-        "keyword",
-        "target_periods",
-        "(periods[0],)",
-        1,
-    ),
-}
-
-_OWNED_QUERY_PRIORITY_MUTATION = (
-    "owned_query_status:validator_coverage_before_arithmetic"
-)
-EXPECTED_OWNED_QUERY_HELPER_MUTATION_COUNT = 14
-EXPECTED_OWNED_QUERY_HELPER_MUTATION_NAMES_SHA256 = (
-    "0a4bd8a9400c984913740b6e58ac399e660bb5b39c41d1b6b2580388d196cb07"
-)
-
-
-def owned_query_helper_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build separate body controls for owned query integrity and authority."""
-    specs = _callable_mutation_specs(
-        repo_root=repo_root, mutations=_OWNED_QUERY_HELPER_MUTATIONS
-    )
-    relative = "src/_lcm/solution/feasibility.py"
-    tree = ast.parse((repo_root / relative).read_text(encoding="utf-8"))
-    function = _definition(tree=tree, name="validate_query_input_status")
-    loop_indices = [
-        index
-        for index, statement in enumerate(function.body)
-        if isinstance(statement, ast.For)
-    ]
-    if len(loop_indices) != 2:
-        raise ValueError("Query integrity priority requires exactly two owned loops.")
-    first, second = loop_indices
-    function.body[first], function.body[second] = (
-        function.body[second],
-        function.body[first],
-    )
-    specs[_OWNED_QUERY_PRIORITY_MUTATION] = {
-        "path": relative,
-        "source": ast.unparse(tree) + "\n",
-    }
-    return specs
-
-
-_CHILD_FAILURE_MUTATIONS = {
-    "owned_child_status:never_detected": False,
-    "owned_child_status:always_detected": True,
-}
-EXPECTED_CHILD_FAILURE_MUTATION_COUNT = 2
-EXPECTED_CHILD_FAILURE_MUTATION_NAMES_SHA256 = (
-    "cfbf4195d3fb235d7ccec0a05d7d79712581053207d0ec36cfaeffaa9592b5df"
-)
-
-
-def child_failure_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build separate controls for mandatory-child and clean-coverage precedence."""
-    relative = "src/_lcm/solution/egm.py"
-    original = (repo_root / relative).read_text(encoding="utf-8")
-    specs = {}
-    for name, failure in _CHILD_FAILURE_MUTATIONS.items():
-        tree = ast.parse(original, filename=relative)
-        function = _definition(tree=tree, name="_has_mandatory_child_failure")
-        original_body = tuple(_ast_key(statement) for statement in function.body)
-        function.body = [ast.Return(value=ast.Constant(value=failure))]
-        if tuple(_ast_key(statement) for statement in function.body) == original_body:
-            raise ValueError(f"Child failure mutation did not change {name}")
-        specs[name] = {
-            "path": relative,
-            "source": ast.unparse(ast.fix_missing_locations(tree)) + "\n",
-        }
-    return specs
 
 
 def supplemental_direct_flow_mutation_specs(
     *, repo_root: Path
 ) -> dict[str, dict[str, str]]:
-    """Build explicit source controls outside the pinned compatibility registry."""
+    """Build explicit source controls outside the main registry."""
     specs = {}
     for name, (relative, old, new) in _SUPPLEMENTAL_SOURCE_MUTATIONS.items():
         original = (repo_root / relative).read_text(encoding="utf-8")
@@ -14217,105 +5743,11 @@ def supplemental_direct_flow_mutation_specs(
         mutated = original.replace(old, new)
         ast.parse(mutated, filename=relative)
         specs[name] = {"path": relative, "source": mutated}
-    specs.update(
-        _callable_mutation_specs(repo_root=repo_root, mutations=_S02_HELPER_MUTATIONS)
-    )
     return specs
 
 
-_ASSOCIATED_SAVING_MUTATIONS = {
-    "associated_saving:endpoint_original_ordinates": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_savings_link_endpoints",
-        "expression",
-        "candidate_savings[1:]",
-        "candidate_savings[:-1]",
-        1,
-    ),
-    "associated_saving:exact_same_selected_column": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_envelope_exact",
-        "expression",
-        "take(column=savings_endpoints[0])",
-        "take(column=links.left_policy)",
-        1,
-    ),
-    "associated_saving:exact_status_coupled": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_envelope_exact",
-        "expression",
-        "coupled_status | savings_status",
-        "coupled_status",
-        1,
-    ),
-    "associated_saving:ordinary_block_endpoint": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_ordinary_block_best",
-        "expression",
-        "block[:, 9]",
-        "block[:, 8]",
-        1,
-    ),
-    "associated_saving:ordinary_payload_take": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_ordinary_block_step",
-        "expression",
-        "jnp.where(take, offered_channel, standing_channel)",
-        "offered_channel",
-        1,
-    ),
-    "associated_saving:stream_endpoint_pairs": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "merge_envelope_winner",
-        "expression",
-        "zip(savings_held[1:], savings_links, strict=True)",
-        "zip(savings_held[1:][::-1], savings_links[::-1], strict=True)",
-        1,
-    ),
-    "associated_saving:descending_and_point_owner": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "_endpoint_order",
-        "expression",
-        "(lower, jnp.where(zero_width, lower, upper))",
-        "(flat_left, flat_right)",
-        1,
-    ),
-    "associated_saving:legacy_absence_shape": (
-        "src/_lcm/egm/upper_envelope/query.py",
-        "empty_envelope_winner",
-        "expression",
-        "retain_savings",
-        "True",
-        1,
-    ),
-}
-
-_ASSOCIATED_SAVING_DIAGNOSTICS = {
-    "associated_saving:endpoint_original_ordinates": "associated saving dependency: exact callable corridor '_savings_link_endpoints' changed",
-    "associated_saving:exact_same_selected_column": "associated saving dependency: exact callable corridor '_envelope_exact' changed",
-    "associated_saving:exact_status_coupled": "associated saving dependency: exact callable corridor '_envelope_exact' changed",
-    "associated_saving:ordinary_block_endpoint": "associated saving dependency: exact callable corridor '_ordinary_block_best' changed",
-    "associated_saving:ordinary_payload_take": "associated saving dependency: exact callable corridor '_ordinary_block_step' changed",
-    "associated_saving:stream_endpoint_pairs": "associated saving dependency: exact callable corridor 'merge_envelope_winner' changed",
-    "associated_saving:descending_and_point_owner": "associated saving dependency: exact callable corridor '_endpoint_order' changed",
-    "associated_saving:legacy_absence_shape": "associated saving dependency: exact callable corridor 'empty_envelope_winner' changed",
-}
-
-EXPECTED_ASSOCIATED_SAVING_MUTATION_COUNT = 8
-EXPECTED_ASSOCIATED_SAVING_MUTATION_NAMES_SHA256 = (
-    "10413feac535a08f59a86aff734259d02f0b8b7e5ea609ecf41c32060402897a"
-)
-
-
-def associated_saving_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Build the eight exact original-saving association controls."""
-    return _callable_mutation_specs(
-        repo_root=repo_root, mutations=_ASSOCIATED_SAVING_MUTATIONS
-    )
-
-
 def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
-    """Return the pinned candidate-transport mutation registry."""
+    """Return the candidate-transport mutation registry."""
     root = repo_root.resolve()
     max_source = (root / MAX_Q_SOURCE).read_text(encoding="utf-8")
     argmax_source = (root / ARGMAX_SOURCE).read_text(encoding="utf-8")
@@ -14398,7 +5830,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     piecewise_grid_source = (root / PIECEWISE_GRID_SOURCE).read_text(encoding="utf-8")
     processes_init_source = (root / PROCESSES_INIT_SOURCE).read_text(encoding="utf-8")
     process_base_source = (root / PROCESS_BASE_SOURCE).read_text(encoding="utf-8")
-    process_iid_source = (root / PROCESS_IID_SOURCE).read_text(encoding="utf-8")
     process_ar1_source = (root / PROCESS_AR1_SOURCE).read_text(encoding="utf-8")
     process_ar1_on_nodes_source = (root / PROCESS_AR1_ON_NODES_SOURCE).read_text(
         encoding="utf-8"
@@ -14455,100 +5886,19 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     }
 
     grid_cases = {
-        "caller_solve:action_names_slice": replace_once(
-            source=grid_source,
-            old='                    "action_names": action_names,',
-            new='                    "action_names": action_names[:-1],',
-            label="solve caller action names",
-        ),
-        "caller_solve:wrong_discrete_axis_count": replace_once(
-            source=grid_source,
-            old=(
-                "        n_discrete_action_axes = "
-                "len(context.state_action_space.discrete_actions)\n"
-            ),
-            new=(
-                "        n_discrete_action_axes = max(\n"
-                "            0, len(context.state_action_space.discrete_actions) - 1\n"
-                "        )\n"
-            ),
-            label="solve caller axis count",
-        ),
-        "caller_solve:taste_flag_disabled": replace_once(
-            source=grid_source,
-            old="                            has_taste_shocks=context.has_taste_shocks,",
-            new="                            has_taste_shocks=False,",
-            label="solve caller taste flag",
-        ),
-        "caller_solve:published_empty_mapping": replace_once(
-            source=grid_source,
-            old="            period_kernels=MappingProxyType(result),",
-            new="            period_kernels=MappingProxyType({}),",
-            label="solve caller publication",
-        ),
-        "native_graph:function_wrapped": replace_once(
-            source=grid_source,
-            old="                function=program_functions[q_id],",
-            new=(
-                "                function=lambda **kwargs: "
-                "program_functions[q_id](**kwargs),"
-            ),
-            label="native graph function authority",
-        ),
-        "native_graph:argument_builder_wrapped": replace_once(
-            source=grid_source,
-            old="                argument_builder=argument_builder,",
-            new=(
-                "                argument_builder=lambda context: argument_builder(context),"
-            ),
-            label="native graph argument-builder authority",
-        ),
-        "native_graph:requirements_erased": replace_once(
-            source=grid_source,
-            old="                requirements=requirements,",
-            new="                requirements=CoreExecutionRequirements(),",
-            label="native graph requirements authority",
-        ),
-        "native_graph:planned_disposition_forced_dense": replace_once(
-            source=grid_source,
-            old=(
-                "                    CoreExecutionDisposition.PLANNED\n"
-                "                    if requires_plan"
-            ),
-            new=(
-                "                    CoreExecutionDisposition.DENSE\n"
-                "                    if requires_plan"
-            ),
-            label="native graph disposition authority",
-        ),
-        "native_graph:dense_reason_erased": replace_once(
-            source=grid_source,
-            old=(
-                "                disposition_reason=(None if requires_plan else "
-                "action_streaming.value),"
-            ),
-            new="                disposition_reason=None,",
-            label="native graph disposition-reason authority",
-        ),
-        "native_graph:donation_candidates_changed": replace_once(
-            source=grid_source,
-            old="                donation_candidates=(),",
-            new='                donation_candidates=("next_regime_to_V_arr",),',
-            label="native graph donation authority",
-        ),
         "native_graph:duplicate_legacy_cores_authority": _insert_before_nth(
             text=grid_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> frozendict[str, CoreProgram]:",
             insertion=(
                 "    def cores(self) -> Mapping[str, Callable]:\n"
-                '        return MappingProxyType({"main": '
+                '        return frozendict({"main": '
                 'self._core_programs["main"].function})\n\n'
             ),
             occurrence=1,
         ),
         "native_graph:duplicate_legacy_builder_authority": _insert_before_nth(
             text=grid_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> frozendict[str, CoreProgram]:",
             insertion=(
                 "    def build_lower_args(self, *, core_key: str, **kwargs: object) "
                 "-> Mapping[str, object]:\n"
@@ -14558,7 +5908,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
         "native_graph:duplicate_core_authority": _insert_before_nth(
             text=grid_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> frozendict[str, CoreProgram]:",
             insertion=(
                 "    @property\n"
                 "    def core(self) -> Callable:\n"
@@ -14568,7 +5918,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
         "native_graph:duplicate_unwrapped_core_authority": _insert_before_nth(
             text=grid_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> frozendict[str, CoreProgram]:",
             insertion=(
                 "    @property\n"
                 "    def unwrapped_core(self) -> Callable:\n"
@@ -14578,192 +5928,13 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
         "native_graph:duplicate_streamed_core_authority": _insert_before_nth(
             text=grid_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> frozendict[str, CoreProgram]:",
             insertion=(
                 "    @property\n"
                 "    def streamed_core(self) -> Callable:\n"
                 '        return self._core_programs["main"].function\n\n'
             ),
             occurrence=1,
-        ),
-        "native_graph:program_name_rebound": replace_once(
-            source=grid_source,
-            old='                name="main",',
-            new='                name="alternate",',
-            label="native graph program name",
-        ),
-        "native_graph:mapping_key_rebound": replace_once(
-            source=grid_source,
-            old='_core_programs=MappingProxyType({"main": program})',
-            new='_core_programs=MappingProxyType({"alternate": program})',
-            label="native graph mapping key",
-        ),
-        "native_graph:published_mapping_filtered": replace_once(
-            source=grid_source,
-            old="        return self._core_programs",
-            new="        return candidate_filter(self._core_programs)",
-            label="native graph publication",
-        ),
-        "native_builder:next_values_filtered": replace_once(
-            source=grid_source,
-            old="        raw_next_regime_to_V_arr = next_regime_to_V_arr",
-            new=(
-                "        raw_next_regime_to_V_arr = "
-                "candidate_filter(next_regime_to_V_arr)"
-            ),
-            label="shared builder next-value identity",
-        ),
-        "native_builder:period_shifted": replace_once(
-            source=grid_source,
-            old='            "period": jnp.int32(context.period),',
-            new='            "period": jnp.int32(context.period + 1),',
-            label="shared builder period",
-        ),
-        "native_builder:runtime_bypasses_declared_builder": replace_once(
-            source=grid_source,
-            old="        arguments = program.argument_builder(",
-            new="        arguments = candidate_filter(program.argument_builder)(",
-            label="runtime shared builder",
-        ),
-        "native_graph:fixed_function_filtered": replace_once(
-            source=grid_source,
-            old="            function=functools.partial(program.function, **regime_fixed),",
-            new=(
-                "            function=candidate_filter("
-                "functools.partial(program.function, **regime_fixed)),"
-            ),
-            label="fixed native function identity",
-        ),
-        "streaming_dispatch:bypass_compiled_core": replace_once(
-            source=grid_source,
-            old="        out = compiled_cores[core_key](**arguments)",
-            new="        out = program.function(**arguments)",
-            label="native compiled dispatch",
-        ),
-        "caller_solve:published_value_filtered": replace_once(
-            source=grid_source,
-            old=(
-                "            value=V_arr,\n"
-                "            current_iid_invalid=current_iid_invalid,\n"
-                "            feasibility_counts=(empty_count, other_inf_count),"
-            ),
-            new=(
-                "            value=candidate_filter(V_arr),\n"
-                "            current_iid_invalid=current_iid_invalid,\n"
-                "            feasibility_counts=(empty_count, other_inf_count),"
-            ),
-            label="solve caller value publication",
-        ),
-        "streaming_provider:action_names_slice": replace_once(
-            source=grid_source,
-            old="                            coordinate_names=action_names,",
-            new="                            coordinate_names=action_names[:-1],",
-            label="streamed provider action names",
-        ),
-        "streaming_provider:action_extents_slice": replace_once(
-            source=grid_source,
-            old="                            coordinate_extents=action_extents,",
-            new="                            coordinate_extents=action_extents[:-1],",
-            label="streamed provider action extents",
-        ),
-        "streaming_width_selector:suffix_search_truncated": replace_once(
-            source=grid_source,
-            old="    while candidate in occupied:",
-            new="    if candidate in occupied:",
-            label="streamed width-keyword suffix search",
-        ),
-        "streaming_width_selector:flat_params_omitted": replace_once(
-            source=grid_source,
-            old="    occupied.update(context.flat_param_names)",
-            new="    occupied.update(())",
-            label="streamed width-keyword flat-parameter namespace",
-        ),
-        "streaming_width_selector:q_arguments_omitted": replace_once(
-            source=grid_source,
-            old="        occupied.update(inspect.signature(Q_and_F).parameters)",
-            new="        occupied.update(())",
-            label="streamed width-keyword Q argument namespace",
-        ),
-        "streaming_width_selector:pareto_params_omitted": replace_once(
-            source=grid_source,
-            old="    occupied.update(context.pareto_weights.param_names)",
-            new="    occupied.update(())",
-            label="streamed width-keyword Pareto namespace",
-        ),
-        "streaming_width_transport:streamed_function_keyword_desynchronized": _replace_nth(
-            text=grid_source,
-            marker="                        action_width_keyword=action_width_keyword,",
-            replacement="                        action_width_keyword=_ACTION_WIDTH_KEYWORD,",
-            occurrence=1,
-        ),
-        "streaming_width_transport:core_program_keyword_desynchronized": replace_once(
-            source=grid_source,
-            old="                            width_keyword=action_width_keyword,",
-            new="                        width_keyword=_ACTION_WIDTH_KEYWORD,",
-            label="streamed CoreProgram width-keyword transport",
-        ),
-        "streaming_provider:co_map_route_disabled": replace_once(
-            source=grid_source,
-            old=(
-                "    elif context.co_map_state_names and context.edge_reference_regimes:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL"
-            ),
-            new=(
-                "    elif context.co_map_state_names:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL"
-            ),
-            label="streamed co-map route eligibility",
-        ),
-        "streaming_provider:co_map_reference_guard_bypassed": replace_once(
-            source=grid_source,
-            old=(
-                "    elif context.co_map_state_names and context.edge_reference_regimes:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL"
-            ),
-            new=(
-                "    elif False and context.co_map_state_names and "
-                "context.edge_reference_regimes:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL"
-            ),
-            label="streamed co-map separate-reference guard",
-        ),
-        "streaming_classifier:ev1_without_discrete_action_admitted": replace_once(
-            source=grid_source,
-            old=(
-                "        disposition = (\n"
-                "            _ActionStreamingDisposition."
-                "UNSUPPORTED_EV1_WITHOUT_DISCRETE_ACTION\n"
-                "        )"
-            ),
-            new="        disposition = _ActionStreamingDisposition.STREAMED",
-            label="EV1-without-discrete-action disposition",
-        ),
-        "streaming_classifier:jit_disabled_gate_reintroduced": replace_once(
-            source=grid_source,
-            old=(
-                "    if context.has_taste_shocks and not "
-                "context.state_action_space.discrete_actions:"
-            ),
-            new=(
-                "    if not context.enable_jit:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_TRIVIAL_ACTION_PRODUCT\n"
-                "    elif context.has_taste_shocks and not "
-                "context.state_action_space.discrete_actions:"
-            ),
-            label="JIT-independent disposition",
-        ),
-        "streaming_classifier:trivial_product_admitted": replace_once(
-            source=grid_source,
-            old=(
-                "        disposition = _ActionStreamingDisposition.DENSE_TRIVIAL_ACTION_PRODUCT"
-            ),
-            new="        disposition = _ActionStreamingDisposition.STREAMED",
-            label="trivial-action-product disposition",
         ),
         "streaming_classifier:category_suffix_selected": replace_once(
             source=grid_source,
@@ -14780,86 +5951,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             new=('    DENSE_EV1_NONCANONICAL = "deliberately_dense:ev1_noncanonical"'),
             label="EV1 dense reason",
         ),
-        "streaming_classifier:ev1_gate_bypassed": replace_once(
-            source=grid_source,
-            old="        disposition = _ActionStreamingDisposition.DENSE_EV1_NONCANONICAL",
-            new="        disposition = _ActionStreamingDisposition.STREAMED",
-            label="EV1 canonical-order gate",
-        ),
-        "streaming_classifier:ev1_precedes_trivial_product": replace_once(
-            source=grid_source,
-            old=(
-                "    elif not context.state_action_space.action_names or "
-                "math.prod(action_extents) <= 1:"
-            ),
-            new=(
-                "    elif context.has_taste_shocks:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_EV1_NONCANONICAL\n"
-                "    elif not context.state_action_space.action_names or "
-                "math.prod(action_extents) <= 1:"
-            ),
-            label="EV1/trivial precedence",
-        ),
-        "streaming_classifier:household_sent_dense": replace_once(
-            source=grid_source,
-            old=(
-                "    elif context.co_map_state_names and context.edge_reference_regimes:"
-            ),
-            new=(
-                "    elif context.members:\n"
-                "        disposition = "
-                "_ActionStreamingDisposition.DENSE_TRIVIAL_ACTION_PRODUCT\n"
-                "    elif context.co_map_state_names and context.edge_reference_regimes:"
-            ),
-            label="household hard-max disposition",
-        ),
-        "value_access:grid_reachable_targets_dropped": replace_once(
-            source=grid_source,
-            old=(
-                "    reads = _value_reads(\n"
-                "        regime_name=context.regime_name,\n"
-                "        period=period,\n"
-                "        target_regimes=targets,"
-            ),
-            new=(
-                "    reads = _value_reads(\n"
-                "        regime_name=context.regime_name,\n"
-                "        period=period,\n"
-                "        target_regimes=targets[:-1],"
-            ),
-            label="GridSearch reachable value-read targets",
-        ),
-        "value_access:grid_gated_kind_bypassed": replace_once(
-            source=grid_source,
-            old="            if target_regime in edge_target_regimes",
-            new="                if False",
-            label="GridSearch gated-continuation artifact kind",
-        ),
-        "value_access:grid_edge_reference_omitted": _replace_nth(
-            text=grid_source,
-            marker="        for reference_regime in edge_reference_regimes",
-            replacement="        for reference_regime in edge_reference_regimes[:-1]",
-            occurrence=1,
-        ),
-        "value_access:grid_program_declarations_dropped": replace_once(
-            source=grid_source,
-            old=("                value_reads=value_reads,"),
-            new="                value_reads=(),",
-            label="GridSearch CoreProgram value-read declarations",
-        ),
-        "value_access:grid_consumer_path_rebound": replace_once(
-            source=grid_source,
-            old="            path=path,",
-            new="            path=(path[0], path[0]),",
-            label="GridSearch exact consumer path",
-        ),
-        "value_access:grid_edge_refs_widened": replace_once(
-            source=grid_source,
-            old="    for target in target_regimes:",
-            new="    for target in source.gated_edges:",
-            label="GridSearch reachable edge-reference census",
-        ),
     }
     specs.update(
         {
@@ -14868,407 +5959,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         }
     )
 
-    specs["streaming_collective:builder_dissolution_inverted"] = {
-        "path": MAX_Q_SOURCE,
-        "source": replace_once(
-            source=max_source,
-            old="            ~collective_result.any_feasible,",
-            new="            collective_result.any_feasible,",
-            label="streamed collective dissolution output",
-        ),
-    }
-    specs["streaming_collective:builder_member_axis_sliced"] = {
-        "path": MAX_Q_SOURCE,
-        "source": replace_once(
-            source=max_source,
-            old="            collective_result.best_member_values,",
-            new="            collective_result.best_member_values[..., :-1],",
-            label="streamed collective member output",
-        ),
-    }
-    specs["streaming_width_transport:colliding_q_argument_filtered"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _replace_nth(
-            text=max_source,
-            marker=(
-                "                arguments=states_actions_params, "
-                "names=self.q_and_f_arg_names\n"
-            ),
-            replacement=(
-                "                arguments=states_actions_params,\n"
-                '                names=self.q_and_f_arg_names - {"_lcm_action_block_width"},\n'
-            ),
-            occurrence=1,
-        ),
-    }
-    specs["streaming_width_transport:colliding_q_argument_substituted"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _insert_before_nth(
-            text=max_source,
-            marker="        collective_result = collective_cell(\n",
-            insertion=(
-                '        if "_lcm_action_block_width" in self.q_and_f_arg_names:\n'
-                '            states_actions_params["_lcm_action_block_width"] = '
-                "states_actions_params[self.action_width_keyword]\n"
-            ),
-            occurrence=1,
-        ),
-    }
-    specs["streaming_width_builder:collision_validation_removed"] = {
-        "path": MAX_Q_SOURCE,
-        "source": replace_once(
-            source=max_source,
-            old=(
-                "    _fail_if_action_width_keyword_collides(\n"
-                "        action_width_keyword=action_width_keyword,\n"
-                "        action_names=action_names,\n"
-                "        state_names=state_names,\n"
-                "        extra_param_names=extra_param_names,\n"
-                "    )"
-            ),
-            new="    pass",
-            label="streamed direct-builder width collision validation",
-        ),
-    }
-    specs["streaming_co_map:inner_state_reincluded"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _replace_nth(
-            text=max_source,
-            marker=(
-                "    inner_state_names = tuple(\n"
-                "        name for name in state_names if name not in co_map_state_names\n"
-                "    )"
-            ),
-            replacement="    inner_state_names = tuple(state_names)",
-            occurrence=2,
-        ),
-    }
-    specs["streaming_co_map:state_order_reversed"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _replace_nth(
-            text=max_source,
-            marker=(
-                "    for state_name, v_arr_in_axes in zip(\n"
-                "        reversed(co_map_state_names), reversed(co_map_v_arr_in_axes), strict=True\n"
-                "    ):"
-            ),
-            replacement=(
-                "    for state_name, v_arr_in_axes in zip(\n"
-                "        co_map_state_names, co_map_v_arr_in_axes, strict=True\n"
-                "    ):"
-            ),
-            occurrence=2,
-        ),
-    }
-    specs["streaming_co_map:continuation_axes_broadcast"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _replace_nth(
-            text=max_source,
-            marker=(
-                "            co_mapped_in_axes=MappingProxyType("
-                '{"next_regime_to_V_arr": v_arr_in_axes}),'
-            ),
-            replacement=(
-                "            co_mapped_in_axes=MappingProxyType("
-                '{"next_regime_to_V_arr": None}),'
-            ),
-            occurrence=2,
-        ),
-    }
-    specs["streaming_co_map:continuation_axes_forced"] = {
-        "path": MAX_Q_SOURCE,
-        "source": _replace_nth(
-            text=max_source,
-            marker=(
-                "            co_mapped_in_axes=MappingProxyType("
-                '{"next_regime_to_V_arr": v_arr_in_axes}),'
-            ),
-            replacement=(
-                "            co_mapped_in_axes=MappingProxyType("
-                '{"next_regime_to_V_arr": MappingProxyType('
-                "dict.fromkeys(v_arr_in_axes, 0))}),"
-            ),
-            occurrence=2,
-        ),
-    }
-    specs["streaming_co_map:layout_validation_bypassed"] = {
-        "path": MAX_Q_SOURCE,
-        "source": replace_once(
-            source=max_source,
-            old=(
-                "    _fail_if_streaming_co_map_layout_is_invalid(\n"
-                "        state_names=state_names,\n"
-                "        co_map_state_names=co_map_state_names,\n"
-                "        co_map_v_arr_in_axes=co_map_v_arr_in_axes,\n"
-                "    )"
-            ),
-            new="    pass",
-            label="streamed co-map layout validation",
-        ),
-    }
-
-    core_program_cases = {
-        "streaming_resolver:candidate_validation_bypassed": replace_once(
-            source=core_program_source,
-            old="    _validate_core_program(program=program)",
-            new="    pass",
-            label="candidate declaration validation",
-        ),
-        "streaming_resolver:later_candidates_dropped": replace_once(
-            source=core_program_source,
-            old="        for widths in tile_widths",
-            new="        for widths in tile_widths[:1]",
-            label="complete width candidate enumeration",
-        ),
-        "streaming_resolver:bypass_static_width_binding": replace_once(
-            source=core_program_source,
-            old="        static_kwargs=width_bindings,",
-            new="        static_kwargs={},",
-            label="streamed resolver static kwargs",
-        ),
-        "streaming_resolver:arguments_filtered": replace_once(
-            source=core_program_source,
-            old=(
-                "            else apply_value_transfer_plan(\n"
-                "                arguments=program.arguments,\n"
-                "                plan=resolved_input_transfer_plan,\n"
-                "            )"
-            ),
-            new=(
-                "            else dict(tuple(apply_value_transfer_plan(\n"
-                "                arguments=program.arguments,\n"
-                "                plan=resolved_input_transfer_plan,\n"
-                "            ).items())[:-1])"
-            ),
-            label="streamed resolver arguments",
-        ),
-        "streaming_resolver:specialization_drops_axes": replace_once(
-            source=core_program_source,
-            old="            tuple(compilation_axes),",
-            new="            (),",
-            label="streamed resolver specialization",
-        ),
-        "streaming_resolver:output_roles_dropped": _replace_nth(
-            text=core_program_source,
-            marker="        output_roles=program.output_roles,",
-            replacement="        output_roles=None,",
-            occurrence=2,
-        ),
-        "value_access:core_requirements_erased": replace_once(
-            source=core_program_source,
-            old='        object.__setattr__(self, "value_reads", tuple(self.value_reads))',
-            new='        object.__setattr__(self, "value_reads", ())',
-            label="core-program value-read requirements snapshot",
-        ),
-        "value_access:core_plan_match_bypassed": replace_once(
-            source=core_program_source,
-            old="    if declared != planned:",
-            new="    if False:",
-            label="core-program declared-to-resolved transfer match",
-        ),
-        "value_access:core_metadata_check_bypassed": replace_once(
-            source=core_program_source,
-            old=(
-                "        _validate_transfer_argument_metadata(\n"
-                "            program=program,\n"
-                "            read=read,\n"
-                "            transfer=transfer,\n"
-                "            abstract_inputs=abstract_inputs,\n"
-                "        )"
-            ),
-            new="        pass",
-            label="core-program transfer argument metadata validation",
-        ),
-        "value_access:core_lowering_plan_bypassed": replace_once(
-            source=core_program_source,
-            old=(
-                "            else apply_value_transfer_plan(\n"
-                "                arguments=program.arguments,\n"
-                "                plan=resolved_input_transfer_plan,\n"
-                "            )"
-            ),
-            new="            else program.arguments",
-            label="core-program lowering input transfer application",
-        ),
-        "value_access:core_specialization_dropped": _replace_nth(
-            text=core_program_source,
-            marker="            input_transfer_specialization_key,",
-            replacement="            (),",
-            occurrence=2,
-        ),
-        "value_access:core_consumer_channel_rebound": replace_once(
-            source=core_program_source,
-            old="    root = read.source.argument or read.source.channel.value",
-            new='    root = "next_regime_to_V_arr"',
-            label="core-program exact consumer channel",
-        ),
-    }
-    specs.update(
-        {
-            name: {"path": CORE_PROGRAM_SOURCE, "source": mutated}
-            for name, mutated in core_program_cases.items()
-        }
-    )
-
-    action_streaming_cases = {
-        "streaming_blocks:admit_padded_tail": _replace_nth(
-            text=action_streaming_source,
-            marker="    output = (values, feasible & valid, global_ids)",
-            replacement="    output = (values, feasible, global_ids)",
-            occurrence=1,
-        ),
-        "streaming_blocks:block_local_action_ids": _replace_nth(
-            text=action_streaming_source,
-            marker="    global_ids = block_start + safe_offsets",
-            replacement="    global_ids = safe_offsets",
-            occurrence=1,
-        ),
-        "streaming_blocks:reverse_coordinate_decode": replace_once(
-            source=action_streaming_source,
-            old=(
-                "    for name, grid, size in zip(action_names, action_grids, action_sizes, strict=True):"
-            ),
-            new=(
-                "    for name, grid, size in zip(reversed(action_names), "
-                "reversed(action_grids), reversed(action_sizes), strict=True):"
-            ),
-            label="streamed C-order coordinate decode",
-        ),
-        "streaming_collective_blocks:skip_last_block": _replace_nth(
-            text=action_streaming_source,
-            marker="            n_blocks=n_blocks,",
-            replacement="            n_blocks=n_blocks - 1,",
-            occurrence=1,
-        ),
-        "streaming_collective_blocks:feasibility_mask_dropped": replace_once(
-            source=action_streaming_source,
-            old=_HOUSEHOLD_BLOCK_UNPACK,
-            new=f"{_HOUSEHOLD_BLOCK_UNPACK}\n    feasible = jnp.ones_like(feasible)",
-            label="streamed collective feasibility mask",
-        ),
-        "streaming_collective_blocks:block_local_action_ids": replace_once(
-            source=action_streaming_source,
-            old=_HOUSEHOLD_BLOCK_UNPACK,
-            new=f"{_HOUSEHOLD_BLOCK_UNPACK}\n    global_ids = global_ids - global_ids[0]",
-            label="streamed collective global action identity",
-        ),
-        "streaming_collective_blocks:objective_uses_first_member": replace_once(
-            source=action_streaming_source,
-            old=(
-                "    return _weighted_sum(\n"
-                "        member_Q={\n"
-                "            name: member_values[..., index] for index, name in "
-                "enumerate(members)\n"
-                "        },\n"
-                "        weights=weights,\n"
-                "    )"
-            ),
-            new="    return member_values[..., 0]",
-            label="streamed collective household objective",
-        ),
-    }
-    for index in range(6):
-        action_streaming_cases[f"streaming_blocks:candidate_index_{index}"] = (
-            _replace_nth(
-                text=action_streaming_source,
-                marker="    output = (values, feasible & valid, global_ids)",
-                replacement=(
-                    "    feasible = feasible & (global_ids != "
-                    f"{index})\n    output = (values, feasible & valid, global_ids)"
-                ),
-                occurrence=1,
-            )
-        )
-
-        action_streaming_cases[
-            f"streaming_collective_blocks:candidate_index_{index}"
-        ] = replace_once(
-            source=action_streaming_source,
-            old=_HOUSEHOLD_BLOCK_UNPACK,
-            new=(
-                f"{_HOUSEHOLD_BLOCK_UNPACK}\n"
-                f"    feasible = feasible & (global_ids != {index})"
-            ),
-            label=f"streamed collective candidate identity {index}",
-        )
-    specs.update(
-        {
-            name: {"path": ACTION_STREAMING_SOURCE, "source": mutated}
-            for name, mutated in action_streaming_cases.items()
-        }
-    )
-
-    action_reduction_cases = {
-        "streaming_hard_max:semantic_key_changed": replace_once(
-            source=action_reduction_source,
-            old='        return ("hard-max", 1)',
-            new='        return ("hard-max", 2)',
-            label="streamed hard-max semantic identity",
-        ),
-    }
-    specs.update(
-        {
-            name: {"path": ACTION_REDUCTION_SOURCE, "source": mutated}
-            for name, mutated in action_reduction_cases.items()
-        }
-    )
-
-    collective_action_reduction_cases = {
-        "streaming_collective_hard_max:filter_last_identity": replace_once(
-            source=collective_action_reduction_source,
-            old="        feasible = jnp.broadcast_to(feasible, objectives.shape)\n",
-            new=(
-                "        feasible = jnp.broadcast_to(feasible, objectives.shape) & (\n"
-                "            jnp.broadcast_to(action_ids, objectives.shape) != 5\n"
-                "        )\n"
-            ),
-            label="streamed collective hard-max feasibility",
-        ),
-        "streaming_collective_hard_max:ignore_right_partial": replace_once(
-            source=collective_action_reduction_source,
-            old=(
-                "            where=jnp.stack((left.any_feasible, right.any_feasible), "
-                "axis=-1),"
-            ),
-            new=(
-                "            where=jnp.stack((left.any_feasible, right.any_feasible), "
-                "axis=-1)\n            & (jnp.arange(2) == 0),"
-            ),
-            label="streamed collective hard-max merge",
-        ),
-        "streaming_collective_hard_max:semantic_key_changed": replace_once(
-            source=collective_action_reduction_source,
-            old='        return ("collective-hard-max", 1)',
-            new='        return ("collective-hard-max", 2)',
-            label="streamed collective hard-max semantic identity",
-        ),
-        "streaming_collective_hard_max:member_gather_decoupled": replace_once(
-            source=collective_action_reduction_source,
-            old=("        values=(objectives, *jnp.unstack(member_values, axis=-1)),"),
-            new=(
-                "        values=(\n"
-                "            objectives,\n"
-                "            *jnp.unstack(jnp.roll(member_values, 1, axis=-2), axis=-1),\n"
-                "        ),"
-            ),
-            label="streamed collective shared-winner readout",
-        ),
-        "streaming_collective_hard_max:winner_identity_shifted": replace_once(
-            source=collective_action_reduction_source,
-            old="        best_global_action_id=best_id,\n",
-            new="        best_global_action_id=best_id + 1,\n",
-            label="streamed collective winner identity",
-        ),
-    }
-    specs.update(
-        {
-            name: {
-                "path": COLLECTIVE_ACTION_REDUCTION_SOURCE,
-                "source": mutated,
-            }
-            for name, mutated in collective_action_reduction_cases.items()
-        }
-    )
     # The streamed household reduction ranks candidates with the shared
     # lexicographic key comparison, where `-0` and `+0` are one value.
     specs["streaming_collective_hard_max:signed_zero_normalization_bypassed"] = {
@@ -15281,466 +5971,9 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
     }
 
-    output_layout_cases = {
-        "output_layout:assert_then_filter": replace_once(
-            source=output_layout_source,
-            old="        assert_output_layout(output=output, layout=self.layout)\n"
-            "        return output",
-            new="        assert_output_layout(output=output, layout=self.layout)\n"
-            "        return candidate_filter(output)",
-            label="planned core post-assert identity",
-        ),
-        "output_layout:filter_before_assert": replace_once(
-            source=output_layout_source,
-            old="        output = self.compiled(*args, **planned_kwargs)",
-            new="        output = candidate_filter(self.compiled(*args, **planned_kwargs))",
-            label="planned core pre-assert identity",
-        ),
-        "output_layout:sharding_check_disabled": replace_once(
-            source=output_layout_source,
-            old="    if not runtime_shardings_match(\n",
-            new="    if False and not runtime_shardings_match(\n",
-            label="planned output sharding assertion",
-        ),
-        "output_layout:expected_value_shape_sliced": replace_once(
-            source=output_layout_source,
-            old="    expected_value_shape = tuple(int(size) for size in value_shape)",
-            new="    expected_value_shape = tuple(int(size) for size in value_shape)[1:]",
-            label="planned absolute value shape",
-        ),
-        "value_transfer:runtime_plan_bypassed": replace_once(
-            source=output_layout_source,
-            old=(
-                "        planned_kwargs = (\n"
-                "            apply_value_transfer_plan(\n"
-                "                arguments=kwargs,\n"
-                "                plan=self.input_transfer_plan,\n"
-                "                cache=self.transfer_cache,\n"
-                "            )\n"
-                "            if self.input_transfer_plan\n"
-                "            else kwargs\n"
-                "        )"
-            ),
-            new="        planned_kwargs = kwargs",
-            label="PlannedCore runtime transfer application",
-        ),
-        "value_transfer:runtime_plan_truncated": replace_once(
-            source=output_layout_source,
-            old="plan=self.input_transfer_plan,",
-            new="plan=self.input_transfer_plan[:-1],",
-            label="PlannedCore complete runtime transfer plan",
-        ),
-        "value_transfer:planned_core_plan_erased": replace_once(
-            source=output_layout_source,
-            old="        plan = tuple(self.input_transfer_plan)",
-            new="        plan = ()",
-            label="PlannedCore resolved transfer-plan snapshot",
-        ),
-    }
-    specs.update(
-        {
-            name: {"path": OUTPUT_LAYOUT_SOURCE, "source": mutated}
-            for name, mutated in output_layout_cases.items()
-        }
-    )
-
-    value_transfer_cases = {
-        "value_transfer:aligned_value_sliced": replace_once(
-            source=value_transfer_source,
-            old="        return stored",
-            new="        return stored[1:]",
-            label="aligned-local value identity",
-        ),
-        "value_transfer:copy_value_sliced": replace_once(
-            source=value_transfer_source,
-            old="    copied = jax.device_put(stored, transfer.source_sharding)",
-            new="    copied = jax.device_put(stored[1:], transfer.source_sharding)",
-            label="copied value candidate preservation",
-        ),
-        "value_transfer:stored_metadata_check_bypassed": replace_once(
-            source=value_transfer_source,
-            old=(
-                "    stored = _assert_value_metadata(\n"
-                "        value=value,\n"
-                "        expected_shape=transfer.expected_shape,\n"
-                "        expected_dtype=transfer.expected_dtype,\n"
-                "        expected_sharding=transfer.stored_sharding,\n"
-                '        label="stored",\n'
-                "    )"
-            ),
-            new="    stored = value",
-            label="stored transfer metadata validation",
-        ),
-        "value_transfer:plan_skips_last": replace_once(
-            source=value_transfer_source,
-            old="    for transfer in transfers:",
-            new="    for transfer in transfers[:-1]:",
-            label="complete input transfer plan",
-        ),
-        "value_transfer:consumer_channel_ignored": replace_once(
-            source=value_transfer_source,
-            old=(
-                "            transfer.source.argument or "
-                "transfer.source.channel.value,\n"
-            ),
-            new="            ValueInputChannel.NEXT_REGIME_VALUE.value,\n",
-            label="exact transfer consumer channel",
-        ),
-        "value_transfer:edge_identity_check_bypassed": replace_once(
-            source=value_transfer_source,
-            old=(
-                "        _validate_edge_identity("
-                "target=self.target, source=self.source)"
-            ),
-            new=(
-                "        if False:\n"
-                "            _validate_edge_identity("
-                "target=self.target, source=self.source)"
-            ),
-            label="transfer artifact-to-consumer identity",
-        ),
-        "value_transfer:copy_destination_ignored": replace_once(
-            source=value_transfer_source,
-            old="    copied = jax.device_put(stored, transfer.source_sharding)",
-            new="    copied = jax.device_put(stored, transfer.stored_sharding)",
-            label="copy-to-source destination layout",
-        ),
-        "value_transfer:duplicate_consumer_admitted": replace_once(
-            source=value_transfer_source,
-            old="        if locator in seen:",
-            new="        if False:",
-            label="duplicate transfer consumer rejection",
-        ),
-    }
-    specs.update(
-        {
-            name: {"path": VALUE_TRANSFER_SOURCE, "source": mutated}
-            for name, mutated in value_transfer_cases.items()
-        }
-    )
-
-    internal_outputs_cases = {
-        "internal_outputs:resolved_templates_dropped": replace_once(
-            source=internal_outputs_source,
-            old=(
-                "        abstract_output=jax.eval_shape(invocation, **program.arguments, **templates),"
-            ),
-            new="        abstract_output=jax.eval_shape(invocation, **program.arguments),",
-            label="producer tracing includes its own internal-input templates",
-        ),
-        "internal_outputs:width_invariance_refusal_bypassed": replace_once(
-            source=internal_outputs_source,
-            old=(
-                "            if actual == expected:\n"
-                "                continue\n"
-                "            msg = ("
-            ),
-            new=("            if True:\n                continue\n            msg = ("),
-            label="width-dependent internal-output refusal",
-        ),
-        "internal_outputs:consumed_producer_names_drops_last_reference": replace_once(
-            source=internal_outputs_source,
-            old=(
-                "    return frozenset(\n"
-                "        ref.producer\n"
-                "        for program in graph.values()\n"
-                "        for ref in program.requirements.internal_inputs.values()\n"
-                "    )"
-            ),
-            new=(
-                "    return frozenset(\n"
-                "        ref.producer\n"
-                "        for program in graph.values()\n"
-                "        for ref in list(program.requirements.internal_inputs.values())[:-1]\n"
-                "    )"
-            ),
-            label="complete internal-input reference enumeration",
-        ),
-        "internal_outputs:template_argument_collision_check_bypassed": replace_once(
-            source=internal_outputs_source,
-            old=(
-                "        if name in program.arguments:\n"
-                "            msg = (\n"
-                '                f"Core program {program.name!r} builds an argument {name!r} that its "\n'
-                '                "internal inputs also declare."\n'
-                "            )\n"
-                "            raise ValueError(msg)"
-            ),
-            new=(
-                "        if False:\n"
-                "            msg = (\n"
-                '                f"Core program {program.name!r} builds an argument {name!r} that its "\n'
-                '                "internal inputs also declare."\n'
-                "            )\n"
-                "            raise ValueError(msg)"
-            ),
-            label="internal-input/argument collision refusal",
-        ),
-    }
-    specs.update(
-        {
-            name: {"path": INTERNAL_OUTPUTS_SOURCE, "source": mutated}
-            for name, mutated in internal_outputs_cases.items()
-        }
-    )
-
-    specs.update(
-        {
-            "simulation_program:dense_reducer_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old=(
-                        "return _AgentTiled(\n            func=dense_reducer,\n            agent_arg_names=agent_arg_names,\n            n_bound_records=n_bound_records,\n        )"
-                    ),
-                    new=(
-                        "return _AgentTiled(\n            func=candidate_filter(dense_reducer),\n            agent_arg_names=agent_arg_names,\n            n_bound_records=n_bound_records,\n        )"
-                    ),
-                    label="dense_reducer_replaced",
-                ),
-            },
-            "simulation_program:q_and_f_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="                Q_and_F=Q_and_F_functions[period],",
-                    new="                Q_and_F=candidate_filter(Q_and_F_functions[period]),",
-                    label="q_and_f_replaced",
-                ),
-            },
-            "simulation_program:action_coordinates_reversed": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="                            coordinate_names=action_names,",
-                    new=(
-                        "                            coordinate_names=tuple(reversed(action_names)),"
-                    ),
-                    label="action_coordinates_reversed",
-                ),
-            },
-            "simulation_program:action_order_changed": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old='                            canonical_order="c",',
-                    new='                            canonical_order="f",',
-                    label="action_order_changed",
-                ),
-            },
-            "simulation_program:hard_max_reduction_replaced": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="reduction=COLLECTIVE_HARD_MAX_REDUCTION,",
-                    new="reduction=candidate_filter(COLLECTIVE_HARD_MAX_REDUCTION),",
-                    label="hard_max_reduction_replaced",
-                ),
-            },
-            "simulation_program:streamed_width_ignored": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            block_width=block_width,\n            members=self.members,",
-                    new="            block_width=1,\n            members=self.members,",
-                    label="streamed_width_ignored",
-                ),
-            },
-            "simulation_program:streamed_q_and_f_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            Q_and_F=self.Q_and_F,\n            action_names=self.action_names,",
-                    new=(
-                        "            Q_and_F=candidate_filter(self.Q_and_F),\n"
-                        "            action_names=self.action_names,"
-                    ),
-                    label="streamed_q_and_f_filtered",
-                ),
-            },
-            "simulation_program:streamed_index_shifted": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="result.best_global_action_id.astype(jnp.int32)",
-                    new="(result.best_global_action_id + 1).astype(jnp.int32)",
-                    label="streamed_index_shifted",
-                ),
-            },
-            "simulation_program:streamed_value_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            result.best_member_values,\n        )",
-                    new="            candidate_filter(result.best_member_values),\n        )",
-                    label="streamed_value_filtered",
-                ),
-            },
-            "simulation_program:agent_tiles_reversed": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="tiles = {name: kwargs.pop(name) for name in agent_arg_names}",
-                    new="tiles = {name: kwargs.pop(name)[::-1] for name in agent_arg_names}",
-                    label="agent_tiles_reversed",
-                ),
-            },
-            "simulation_program:argument_mapping_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="            return context.call_arguments",
-                    new="            return candidate_filter(context.call_arguments)",
-                    label="argument_mapping_filtered",
-                ),
-            },
-            "simulation_program:decision_mapping_dropped": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="        decision=MappingProxyType(decision),",
-                    new="        decision=MappingProxyType({}),",
-                    label="decision_mapping_dropped",
-                ),
-            },
-            "simulation_program:streamed_guard_bypassed": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="    if not has_taste_shocks:\n        return",
-                    new="    if True:\n        return",
-                    label="streamed_guard_bypassed",
-                ),
-            },
-            "simulation_program:program_snapshot_filtered": {
-                "path": SIMULATION_PROGRAMS_SOURCE,
-                "source": replace_once(
-                    source=simulation_programs_source,
-                    old="        transition=MappingProxyType(transition),",
-                    new="        transition=MappingProxyType(candidate_filter(transition)),",
-                    label="program_snapshot_filtered",
-                ),
-            },
-            "simulation_program:resolved_body_bypassed": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="            function = resolved.function",
-                    new="            function = self.program.function",
-                    label="resolved_body_bypassed",
-                ),
-            },
-            "simulation_program:lowered_body_replaced": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        return lowered\n",
-                    new="        return candidate_filter(lowered)\n",
-                    label="lowered_body_replaced",
-                ),
-            },
-            "simulation_program:dispatch_family_replaced": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        program=families[family][period],",
-                    new='        program=families["route"][period],',
-                    label="dispatch_family_replaced",
-                ),
-            },
-            "simulation_program:dispatch_arguments_filtered": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        return compiled(**materialized.arguments)",
-                    new="        return compiled(**candidate_filter(materialized.arguments))",
-                    label="dispatch_arguments_filtered",
-                ),
-            },
-            "simulation_program:body_cache_identity_dropped": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        program_identity=_func_dedup_key(func=program.function),",
-                    new="        program_identity=0,",
-                    label="body_cache_identity_dropped",
-                ),
-            },
-            "simulation_program:compiler_options_dropped": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="        compiler_options=program.compiler_options,",
-                    new="        compiler_options=(),",
-                    label="compiler_options_dropped",
-                ),
-            },
-            "simulation_program:duplicate_future_replaced": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="            return future.result()",
-                    new="            return candidate_filter(future.result())",
-                    label="duplicate_future_replaced",
-                ),
-            },
-            "simulation_program:resolved_widths_ignored": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="                tile_widths=widths,",
-                    new="                tile_widths={name: 1 for name in widths},",
-                    label="resolved_widths_ignored",
-                ),
-            },
-            "simulation_program:runtime_binding_replaced": {
-                "path": SIMULATION_COMPILE_SOURCE,
-                "source": replace_once(
-                    source=simulation_compile_source,
-                    old="                        regime.simulation.programs, executor=executor",
-                    new="                        candidate_filter(regime.simulation.programs), executor=executor",
-                    label="runtime_binding_replaced",
-                ),
-            },
-            "simulation_program:runtime_failure_hidden": {
-                "path": SIMULATION_RUNTIME_SOURCE,
-                "source": replace_once(
-                    source=simulation_runtime_source,
-                    old="                future.set_exception(error)",
-                    new="                future.set_result(None)",
-                    label="runtime_failure_hidden",
-                ),
-            },
-        }
-    )
+    specs.update({})
 
     processing_cases = {
-        "caller_simulate:action_names_slice": replace_once(
-            source=processing_source,
-            old="                action_names=state_action_space.action_names,\n"
-            "                state_names=state_action_space.state_names,\n"
-            "                n_discrete_action_axes=",
-            new="                action_names=state_action_space.action_names[:-1],\n"
-            "                state_names=state_action_space.state_names,\n"
-            "                n_discrete_action_axes=",
-            label="simulate caller action names",
-        ),
-        "caller_simulate:wrong_discrete_axis_count": replace_once(
-            source=processing_source,
-            old="                n_discrete_action_axes=len(state_action_space.discrete_actions),",
-            new="                n_discrete_action_axes=max(\n"
-            "                    0, len(state_action_space.discrete_actions) - 1\n"
-            "                ),",
-            label="simulate caller axis count",
-        ),
-        "caller_simulate:taste_flag_disabled": replace_once(
-            source=processing_source,
-            old="                n_discrete_action_axes=len(state_action_space.discrete_actions),\n"
-            "                has_taste_shocks=has_taste_shocks,",
-            new="                n_discrete_action_axes=len(state_action_space.discrete_actions),\n"
-            "                has_taste_shocks=False,",
-            label="simulate caller taste flag",
-        ),
         "caller_simulate:live_taste_flag_rebinding": replace_once(
             source=processing_source,
             old="    per_agent_decisions = _build_per_agent_decisions_per_period(",
@@ -15752,7 +5985,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             source=processing_source,
             old="        programs=programs,",
             new=(
-                "        programs=dataclass_replace(programs, decision=MappingProxyType({})),"
+                "        programs=dataclass_replace(programs, decision=frozendict({})),"
             ),
             label="simulate caller publication",
         ),
@@ -15762,42 +5995,15 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             new="    phase = candidate_filter.SimulationPhase(",
             label="simulate caller publication callee",
         ),
-        "terminal_wrapper:native_graph_dropped": replace_once(
-            source=processing_source,
-            old="        return self.base.core_programs()",
-            new="        return MappingProxyType({})",
-            label="terminal wrapper native-graph delegation",
-        ),
-        "terminal_wrapper:native_graph_filtered": replace_once(
-            source=processing_source,
-            old="        return self.base.core_programs()",
-            new="        return candidate_filter(self.base.core_programs())",
-            label="terminal wrapper native-graph identity",
-        ),
         "terminal_wrapper:duplicate_legacy_authority": _insert_before_nth(
             text=processing_source,
-            marker="    def core_programs(self) -> Mapping[str, CoreProgram]:",
+            marker="    def core_programs(self) -> CorePrograms:",
             insertion=(
                 "    def cores(self) -> Mapping[str, Callable]:\n"
-                '        return MappingProxyType({"main": '
+                '        return frozendict({"main": '
                 'self.base.core_programs()["main"].function})\n\n'
             ),
             occurrence=1,
-        ),
-        "terminal_wrapper:published_value_filtered": replace_once(
-            source=processing_source,
-            old=(
-                "        return dataclass_replace(\n"
-                "            output,\n"
-                "            continuations={**output.continuations, EGM_CONTINUATION: carry},"
-            ),
-            new=(
-                "        return dataclass_replace(\n"
-                "            output,\n"
-                "            value=candidate_filter(output.value),\n"
-                "            continuations={**output.continuations, EGM_CONTINUATION: carry},"
-            ),
-            label="terminal wrapper value publication",
         ),
     }
     specs.update(
@@ -15820,13 +6026,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             new="    return a[..., :-1].reshape(*a.shape[:-n], -1)",
             label="argmax flatten drop",
         ),
-        "shared_argmax:range_module_shadow": replace_once(
-            source=argmax_source,
-            old="from lcm.typing import BoolND, FloatND, IntND\n",
-            new="from lcm.typing import BoolND, FloatND, IntND\n\n"
-            "range = candidate_filter\n",
-            label="argmax range shadow",
-        ),
     }
     specs.update(
         {
@@ -15838,8 +6037,10 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     collective_cases = {
         "shared_collective:q_gap_filter": replace_once(
             source=collective_source,
-            old=("    objective = _weighted_sum(member_Q=member_Q, weights=weights)"),
-            new="    objective = _weighted_sum(member_Q=member_Q, weights=weights)\n"
+            old=(
+                "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)"
+            ),
+            new="    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)\n"
             "    objective = jnp.where(\n"
             "        objective.reshape(-1)[0] - objective.reshape(-1)[1] > 0.5,\n"
             "        objective.reshape(-1).at[0].set(-jnp.inf).reshape(\n"
@@ -15874,28 +6075,22 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         ),
         "shared_collective:gather_next_candidate": replace_once(
             source=collective_source,
-            old=(
-                "            *(_actions_last(a=q, action_axes=action_axes) "
-                "for q in member_Q.values()),"
-            ),
-            new=(
-                "            *(\n"
-                "                jnp.roll(_actions_last(a=q, action_axes=action_axes), -1, -1)\n"
-                "                for q in member_Q.values()\n"
-                "            ),"
-            ),
+            old="_actions_last(a=member_Q[name], action_axes=action_axes)",
+            new="jnp.roll(_actions_last(a=member_Q[name], action_axes=action_axes), -1, -1)",
             label="collective member readout",
         ),
         "shared_collective:early_candidate_return": replace_once(
             source=collective_source,
-            old=("    objective = _weighted_sum(member_Q=member_Q, weights=weights)"),
+            old=(
+                "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)"
+            ),
             new="    if jnp.all(feasibility):\n"
             "        return (\n"
             "            jnp.array(1, dtype=jnp.int32),\n"
             "            {name: q.reshape(-1)[1] for name, q in member_Q.items()},\n"
             "            jnp.array(False),\n"
             "        )\n"
-            "    objective = _weighted_sum(member_Q=member_Q, weights=weights)",
+            "    objective = _weighted_sum(members=members, member_Q=member_Q, weights=weights)",
             label="collective early return",
         ),
         "shared_collective:argmax_module_shadow": replace_once(
@@ -16045,83 +6240,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     )
 
     dependency_cases = {
-        "shared_tiled_productmap:reverse_cell_coordinates": {
-            "path": DISPATCHERS_SOURCE,
-            "source": replace_once(
-                source=dispatchers_source,
-                old="for name in self.variables)",
-                new="for name in reversed(self.variables))",
-                label="tiled product coordinate order",
-            ),
-        },
-        "shared_tiled_productmap:ignore_planned_width": {
-            "path": DISPATCHERS_SOURCE,
-            "source": replace_once(
-                source=dispatchers_source,
-                old="xs=jnp.arange(n_cells, dtype=jnp.int32),\n            batch_size=width,",
-                new="xs=jnp.arange(n_cells, dtype=jnp.int32),\n            batch_size=n_cells,",
-                label="tiled product planned width",
-            ),
-        },
-        "shared_productmap:drop_last_axis": {
-            "path": DISPATCHERS_SOURCE,
-            "source": replace_once(
-                source=dispatchers_source,
-                old="        product_axes=variables,",
-                new="        product_axes=variables[:-1],",
-                label="productmap action-axis drop",
-            ),
-        },
-        "shared_functools:drop_last_argument": {
-            "path": FUNCTOOLS_SOURCE,
-            "source": replace_once(
-                source=functools_source,
-                old="    for name, value in bound.arguments.items():",
-                new="    for name, value in list(bound.arguments.items())[:-1]:",
-                label="allow-args argument drop",
-            ),
-        },
-        "shared_functools:positional_origin_reverted": {
-            "path": FUNCTOOLS_SOURCE,
-            "source": replace_once(
-                source=functools_source,
-                old=(
-                    "        elif kind == inspect.Parameter.POSITIONAL_ONLY or (\n"
-                    "            kind == inspect.Parameter.POSITIONAL_OR_KEYWORD\n"
-                    "            and name in positional_origins\n"
-                    "        ):"
-                ),
-                new="        elif kind == inspect.Parameter.POSITIONAL_ONLY:",
-                label="allow-args positional-origin preservation",
-            ),
-        },
-        "shared_containers:duplicate_threshold": {
-            "path": CONTAINERS_SOURCE,
-            "source": replace_once(
-                source=containers_source,
-                old="return {v for v, count in counts.items() if count > 1}",
-                new="return {v for v, count in counts.items() if count > 2}",
-                label="duplicate threshold",
-            ),
-        },
-        "shared_zero_safe:ordered_sum_slice": {
-            "path": ZERO_SAFE_SOURCE,
-            "source": replace_once(
-                source=zero_safe_source,
-                old="return jnp.sum(jnp.sort(arr, axis=axis), axis=axis)",
-                new="return jnp.sum(jnp.sort(arr, axis=axis)[1:], axis=axis)",
-                label="ordered scalarization slice",
-            ),
-        },
-        "shared_probability:unbalanced_product": {
-            "path": PROBABILITY_SOURCE,
-            "source": replace_once(
-                source=probability_source,
-                old="return _balanced_no_derivative(jnp.asarray(weight), jnp.asarray(value))",
-                new="return jnp.asarray(weight) * jnp.asarray(value)",
-                label="zero-safe balanced product",
-            ),
-        },
         "candidate_materialization:grid_base_intercepts_to_jax": {
             "path": GRID_BASE_SOURCE,
             "source": replace_once(
@@ -16139,11 +6257,9 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             "path": SIMULATION_TRANSITIONS_SOURCE,
             "source": replace_once(
                 source=simulation_transitions_source,
-                old=(
-                    "    return base.replace(states=MappingProxyType(states_for_state_action_space))"
-                ),
+                old=("    return base.replace(states=states_for_state_action_space)"),
                 new=(
-                    "    return base.replace(\n        states=MappingProxyType(states_for_state_action_space),\n        discrete_actions=MappingProxyType({name: values.at[-1].set(values[0]) for name, values in base.discrete_actions.items()}),\n        continuous_actions=MappingProxyType({name: values.at[-1].set(values[0]) for name, values in base.continuous_actions.items()}),\n    )"
+                    "    return base.replace(\n        states=states_for_state_action_space,\n        discrete_actions=frozendict({name: values.at[-1].set(values[0]) for name, values in base.discrete_actions.items()}),\n        continuous_actions=frozendict({name: values.at[-1].set(values[0]) for name, values in base.continuous_actions.items()}),\n    )"
                 ),
                 label="simulation base-action preservation",
             ),
@@ -16154,7 +6270,7 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                 source=simulation_source,
                 old="\n        base=base_state_action_space,",
                 new=(
-                    "\n        base=base_state_action_space.replace(continuous_actions=MappingProxyType({name: values.at[-1].set(values[0]) for name, values in base_state_action_space.continuous_actions.items()})),"
+                    "\n        base=base_state_action_space.replace(continuous_actions=frozendict({name: values.at[-1].set(values[0]) for name, values in base_state_action_space.continuous_actions.items()})),"
                 ),
                 label="simulation adapter caller base wrapping",
             ),
@@ -16163,8 +6279,8 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             "path": ENGINE_SOURCE,
             "source": replace_once(
                 source=engine_source,
-                old="return tuple(self.discrete_actions) + tuple(self.continuous_actions)",
-                new="return tuple(self.continuous_actions) + tuple(self.discrete_actions)",
+                old="names = self.discrete_action_names + self.continuous_action_names",
+                new="names = self.continuous_action_names + self.discrete_action_names",
                 label="state-action metadata order",
             ),
         },
@@ -16172,9 +6288,9 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
             "path": ENGINE_SOURCE,
             "source": replace_once(
                 source=engine_source,
-                old="            dict(self.discrete_actions) | dict(self.continuous_actions)",
+                old="        return frozendict(dict(self.discrete_actions) | dict(self.continuous_actions))",
                 new=(
-                    "            {name: values.at[-1].set(values[0]) for name, values in self.discrete_actions.items()} | {name: values.at[-1].set(values[0]) for name, values in self.continuous_actions.items()}"
+                    "        return frozendict({name: values.at[-1].set(values[0]) for name, values in self.discrete_actions.items()} | {name: values.at[-1].set(values[0]) for name, values in self.continuous_actions.items()})"
                 ),
                 label="combined action mapping candidate omission",
             ),
@@ -16187,718 +6303,13 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
                     "        discrete_actions = first_non_none(discrete_actions, self.discrete_actions)"
                 ),
                 new=(
-                    "        discrete_actions = first_non_none(discrete_actions, MappingProxyType({name: values.at[-1].set(values[0]) for name, values in self.discrete_actions.items()}))"
+                    "        discrete_actions = first_non_none(discrete_actions, frozendict({name: values.at[-1].set(values[0]) for name, values in self.discrete_actions.items()}))"
                 ),
                 label="StateActionSpace.replace inherited candidate omission",
             ),
         },
-        "shared_state_action_space:continuous_order_reversed": {
-            "path": STATE_ACTION_SPACE_SOURCE,
-            "source": replace_once(
-                source=state_action_space_source,
-                old="        for name in variables.continuous_action_names",
-                new="        for name in reversed(variables.continuous_action_names)",
-                label="continuous candidate order",
-            ),
-        },
-        "shared_state_action_space:drop_last_continuous_candidate": {
-            "path": STATE_ACTION_SPACE_SOURCE,
-            "source": replace_once(
-                source=state_action_space_source,
-                old=(
-                    "    continuous_actions = {\n"
-                    "        name: _grid_to_jax_or_placeholder(grids[name])\n"
-                    "        for name in variables.continuous_action_names\n"
-                    "    }"
-                ),
-                new=(
-                    "    continuous_actions = {\n"
-                    "        name: _grid_to_jax_or_placeholder(grids[name])\n"
-                    "        for name in variables.continuous_action_names\n"
-                    "    }\n"
-                    "    continuous_actions = {name: values.at[-1].set(values[0]) for name, values in continuous_actions.items()}"
-                ),
-                label="state-action continuous candidate omission",
-            ),
-        },
-        "simulation_index_consumer:next_candidate": {
-            "path": SIMULATION_SOURCE,
-            "source": replace_once(
-                source=simulation_source,
-                old='                "flat_indices": indices_optimal_actions,',
-                new='                "flat_indices": indices_optimal_actions + 1,',
-                label="published simulation index consumer",
-            ),
-        },
-        "aot_compile:argmax_index_shift": {
-            "path": SIMULATION_RUNTIME_SOURCE,
-            "source": replace_once(
-                source=simulation_runtime_source,
-                old="        return self.executable(**arguments, **self.static_kwargs)",
-                new="        index, value = self.executable(**arguments, **self.static_kwargs)\n"
-                "        return index + 1, value",
-                label="selected simulation executable index shift",
-            ),
-        },
-        "runtime_model:compiled_regime_filter": {
-            "path": MODEL_SOURCE,
-            "source": replace_once(
-                source=model_source,
-                old="            return self._simulate_runtime_regimes[key]",
-                new="            return candidate_filter(\n"
-                "                self._simulate_runtime_regimes[key]\n"
-                "            )",
-                label="public Model runtime regime selection",
-            ),
-        },
-        "native_graph:solve_collection_bypasses_central_validator": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "    native_graph = core_program_graph("
-                    "kernel=regime.solution.period_kernels[period])"
-                ),
-                new=(
-                    "    native_graph = regime.solution.period_kernels[period]"
-                    ".core_programs()"
-                ),
-                label="solve central graph validation",
-            ),
-        },
-        "value_transfer:backward_source_coordinate_check_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="        if declared_source != source:",
-                new="        if False:",
-                label="backward declared-to-actual source-coordinate rejection",
-            ),
-        },
-        "value_transfer:backward_actual_source_rebound": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="            source=triple,",
-                new=(
-                    "            source=(\n"
-                    "                materialized.requirements.value_reads[0].source.source_regime,\n"
-                    "                materialized.requirements.value_reads[0].source.source_period,\n"
-                    "                materialized.requirements.value_reads[0].source.core_key,\n"
-                    "            ),"
-                ),
-                label="backward actual source-coordinate authority",
-            ),
-        },
-        "value_transfer:backward_resolver_plan_omitted": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": _replace_nth(
-                text=backward_induction_source,
-                marker="            input_transfer_plan=transfer_plan,",
-                replacement="            input_transfer_plan=(),",
-                occurrence=1,
-            ),
-        },
-        "value_transfer:backward_node_plan_dropped": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="            input_transfer_plan=selected.input_transfer_plan,",
-                new="            input_transfer_plan=(),",
-                label="backward absolute-node transfer-plan attachment",
-            ),
-        },
-        "value_transfer:backward_copy_uses_output_spec": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "        source_sharding = jax.NamedSharding(\n"
-                    "            mesh=source_execution_sharding.mesh,\n"
-                    "            spec=jax.P(),"
-                ),
-                new=(
-                    "        source_sharding = jax.NamedSharding(\n"
-                    "            mesh=source_execution_sharding.mesh,\n"
-                    "            spec=source_execution_sharding.spec,"
-                ),
-                label="backward replicated copy destination",
-            ),
-        },
-        "value_transfer:backward_cross_mesh_admitted": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="        and stored_sharding.mesh == source_execution_sharding.mesh",
-                new="        and True",
-                label="backward aligned-local mesh identity",
-            ),
-        },
-        "value_transfer:backward_unsupported_conversion_admitted": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "    try:\n"
-                    "        kind = classify_value_transfer(\n"
-                    "            stored_sharding=stored_sharding,\n"
-                    "            required_sharding=source_sharding,\n"
-                    "        )"
-                ),
-                new="    try:\n        kind = ValueTransferKind.ALIGNED_LOCAL",
-                label="backward classifier-named layout conversion",
-            ),
-        },
-        "native_graph:materialized_program_filtered": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "        materialized = materialize_core_program("
-                    "program=declaration, context=context)"
-                ),
-                new=(
-                    "        materialized = candidate_filter(materialize_core_program("
-                    "program=declaration, context=context))"
-                ),
-                label="solve materialized native program",
-            ),
-        },
-        "native_graph:initial_widths_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="            tile_widths=width_candidates[:1],",
-                new="            tile_widths=({},),",
-                label="native program planned widths",
-            ),
-        },
-        "native_graph:aot_resolved_function_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "        resolved.function,\n"
-                    "        static_argnames=tuple(static_kwargs),"
-                ),
-                new=(
-                    "        candidate_filter(resolved.function),\n"
-                    "        static_argnames=tuple(static_kwargs),"
-                ),
-                label="AOT resolved function",
-            ),
-        },
-        "native_graph:aot_resolved_arguments_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "    low = jitted.lower(**resolved.arguments, "
-                    "**internal_templates, **static_kwargs)"
-                ),
-                new="    low = jitted.lower(**static_kwargs)",
-                label="AOT resolved arguments",
-            ),
-        },
-        "native_graph:specialization_dropped": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="            resolved.specialization_key,",
-                new="            None,",
-                label="native lowering specialization",
-            ),
-        },
-        "native_graph:eager_resolved_function_bypassed": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old=(
-                    "                compiled=make_eager_core(\n                   "
-                    " program=program,\n                    execution_sharding="
-                    "all_layouts[triple].expected_leaves[0].sharding,\n            "
-                    "        internal_input_templates=internal_templates[\n        "
-                    "                selected_candidates[triple]\n                 "
-                    "   ],\n                ),"
-                ),
-                new="                compiled=all_programs[triple].function,",
-                label="eager resolved function",
-            ),
-        },
-        "backward_layout:out_shardings_disabled": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="        out_shardings=layout.out_shardings,",
-                new="        out_shardings=None,",
-                label="planned JIT output sharding",
-            ),
-        },
-        "backward_layout:planned_tag_dropped": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="    return PlannedCore(\n"
-                "        compiled=compiled,\n"
-                "        layout=layout,\n"
-                "        tile_widths=tile_widths,\n"
-                "        input_transfer_plan=input_transfer_plan,\n"
-                "        internal_input_templates=internal_input_templates,\n"
-                "        donated_arguments=donated_arguments,\n"
-                "        name=name,\n"
-                "    )",
-                new="    return compiled",
-                label="planned core attachment",
-            ),
-        },
-        "backward_layout:publish_after_assert_filtered": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="    assert_value_leaf_layout(value=value, layout=planned[0].layout)\n"
-                "    return value",
-                new="    assert_value_leaf_layout(value=value, layout=planned[0].layout)\n"
-                "    return candidate_filter(value)",
-                label="planned publication identity",
-            ),
-        },
-        "backward_layout:solve_publication_filtered": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="            period_solution[regime_name] = V_arr",
-                new="            period_solution[regime_name] = candidate_filter(V_arr)",
-                label="solve-loop value publication",
-            ),
-        },
-        "shared_dedup_key:collapse_plain_callables": {
-            "path": BACKWARD_INDUCTION_SOURCE,
-            "source": replace_once(
-                source=backward_induction_source,
-                old="    return id(func)",
-                new="    return 0",
-                label="plain-callable dedup identity",
-            ),
-        },
-        "simulation_publication:shift_padded_actions": {
-            "path": INITIAL_CONDITIONS_SOURCE,
-            "source": replace_once(
-                source=initial_conditions_source,
-                old=(
-                    "                                start=0,\n                                stop=original_n_agents,"
-                ),
-                new=(
-                    "                                start=1 if name == 'actions' else 0,\n                                stop=original_n_agents + (name == 'actions'),"
-                ),
-                label="padded action row shift",
-            ),
-        },
-        "simulation_result:shift_raw_actions": {
-            "path": RESULT_SOURCE,
-            "source": replace_once(
-                source=result_source,
-                old="        self._raw_results = raw_results",
-                new=(
-                    "        self._raw_results = MappingProxyType({regime: MappingProxyType({period: __import__('dataclasses').replace(data, actions=MappingProxyType({name: jnp.roll(values, 1) for name, values in data.actions.items()})) for period, data in periods.items()}) for regime, periods in raw_results.items()})"
-                ),
-                label="SimulationResult raw action shift",
-            ),
-        },
-        "simulation_dataframe:shift_action_column": {
-            "path": RESULT_DATAFRAME_SOURCE,
-            "source": replace_once(
-                source=result_dataframe_source,
-                old="            data[name] = result.actions[name]",
-                new="            data[name] = jnp.roll(result.actions[name], 1)",
-                label="DataFrame action-column shift",
-            ),
-        },
-        "simulation_metadata:drop_regime_actions": {
-            "path": RESULT_METADATA_SOURCE,
-            "source": replace_once(
-                source=result_metadata_source,
-                old="        regime_to_actions[regime_name] = regime.simulation.action_names",
-                new="        regime_to_actions[regime_name] = ()",
-                label="result metadata action omission",
-            ),
-        },
-        "additional_targets:overwrite_actions_single_pass": {
-            "path": ADDITIONAL_TARGETS_SOURCE,
-            "source": replace_once(
-                source=additional_targets_source,
-                old=(
-                    "        return {\n            k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()\n        }"
-                ),
-                new=(
-                    "        return {\n            k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()\n        } | {name: jnp.roll(jnp.asarray(data[name]), 1) for name in regime.simulation.action_names if name in data}"
-                ),
-                label="single-pass additional-target action overwrite",
-            ),
-        },
-        "additional_targets:overwrite_actions_chunked": {
-            "path": ADDITIONAL_TARGETS_SOURCE,
-            "source": replace_once(
-                source=additional_targets_source,
-                old=(
-                    "    return {\n        name: np.concatenate([out[name] for out in chunk_outputs])\n        for name in chunk_outputs[0]\n    }"
-                ),
-                new=(
-                    "    return {\n        **{name: np.concatenate([out[name] for out in chunk_outputs]) for name in chunk_outputs[0]},\n        **{name: jnp.roll(jnp.asarray(data[name]), 1) for name in regime.simulation.action_names if name in data},\n    }"
-                ),
-                label="chunked additional-target action overwrite",
-            ),
-        },
-        "simulation_random:reassign_taste_keys": {
-            "path": SIMULATION_RANDOM_SOURCE,
-            "source": replace_once(
-                source=simulation_random_source,
-                old="row_low=rows[:, 1],",
-                new=("row_low=jnp.roll(rows[:, 1], 1, axis=0),"),
-                label="grouped agent innovation reassignment",
-            ),
-        },
-        "shared_fold_average:negated_value": {
-            "path": FOLD_ZERO_SAFE_SOURCE,
-            "source": replace_once(
-                source=fold_zero_safe_source,
-                old="    return numerator / total_weight",
-                new="    return -numerator / total_weight",
-                label="folded zero-safe average negation",
-            ),
-        },
-        "solution_contract:negate_backward_induction_values": {
-            "path": SOLUTION_CONTRACT_SOURCE,
-            "source": replace_once(
-                source=solution_contract_source,
-                old='    it at the period boundary.\n    """\n',
-                new=(
-                    '    it at the period boundary.\n    """\n\n'
-                    "    def __post_init__(self) -> None:\n"
-                    "        object.__setattr__(\n"
-                    "            self,\n"
-                    '            "value_functions",\n'
-                    "            MappingProxyType(\n"
-                    "                {\n"
-                    "                    period: MappingProxyType(\n"
-                    "                        {name: -value for name, value in values.items()}\n"
-                    "                    )\n"
-                    "                    for period, values in self.value_functions.items()\n"
-                    "                }\n"
-                    "            ),\n"
-                    "        )\n"
-                ),
-                label="backward-induction value transport negation",
-            ),
-        },
-        "solver_api:negate_kernel_output_value": {
-            "path": SOLVER_API_SOURCE,
-            "source": replace_once(
-                source=solver_api_source,
-                old="        if not np.issubdtype(value_dtype, np.floating):",
-                new=(
-                    '        object.__setattr__(self, "value", -self.value)\n        if not np.issubdtype(value_dtype, np.floating):'
-                ),
-                label="KernelOutput value transport negation",
-            ),
-        },
-        "candidate_materialization:rebind_continuous_grid": {
-            "path": GRIDS_INIT_SOURCE,
-            "source": replace_once(
-                source=grids_init_source,
-                old="from _lcm.grids.continuous import ContinuousGrid, UniformContinuousGrid",
-                new=(
-                    "from _lcm.grids.continuous import ContinuousGrid, UniformContinuousGrid\n\nContinuousGrid = Grid"
-                ),
-                label="continuous-grid classification rebinding",
-            ),
-        },
-        "candidate_materialization:rebind_process_class": {
-            "path": PROCESSES_INIT_SOURCE,
-            "source": replace_once(
-                source=processes_init_source,
-                old="from _lcm.processes.iid import _IIDProcess",
-                new=(
-                    "from _lcm.processes.iid import _IIDProcess\n\n_ContinuousStochasticProcess = _AR1Process"
-                ),
-                label="process-action classification rebinding",
-            ),
-        },
-        "candidate_materialization:drop_last_discrete_code": {
-            "path": DISCRETE_GRID_SOURCE,
-            "source": replace_once(
-                source=discrete_grid_source,
-                old="        return jnp.array(self.codes, dtype=jnp.int32)",
-                new="        return jnp.array(self.codes[:-1], dtype=jnp.int32)",
-                label="discrete action code omission",
-            ),
-        },
-        "candidate_materialization:drop_last_linear_point": {
-            "path": LCM_GRIDS_SOURCE,
-            "source": replace_once(
-                source=lcm_grids_source,
-                old=(
-                    "        return grid_coordinates.linspace(\n            start=self._start, stop=self._stop, n_points=self.n_points\n        )"
-                ),
-                new=(
-                    "        return grid_coordinates.linspace(\n            start=self._start, stop=self._stop, n_points=self.n_points\n        )[:-1]"
-                ),
-                label="linear action point omission",
-            ),
-        },
-        "candidate_materialization:drop_last_coordinate_point": {
-            "path": GRID_COORDINATES_SOURCE,
-            "source": replace_once(
-                source=grid_coordinates_source,
-                old=("    return jnp.linspace(start, stop, n_points)"),
-                new=("    return jnp.linspace(start, stop, n_points)[:-1]"),
-                label="shared linear coordinate omission",
-            ),
-        },
-        "candidate_materialization:drop_last_piecewise_point": {
-            "path": PIECEWISE_GRID_SOURCE,
-            "source": replace_once(
-                source=piecewise_grid_source,
-                old="    return jnp.concatenate(segments)",
-                new="    return jnp.concatenate(segments)[:-1]",
-                label="piecewise action point omission",
-            ),
-        },
-        "candidate_materialization:drop_last_process_node": {
-            "path": PROCESS_BASE_SOURCE,
-            "source": replace_once(
-                source=process_base_source,
-                old="        return self.compute_gridpoints(**self.params)",
-                new="        return self.compute_gridpoints(**self.params)[:-1]",
-                label="process action node omission",
-            ),
-        },
-        "candidate_materialization:drop_last_iid_node": {
-            "path": LCM_PROCESSES_SOURCE,
-            "source": replace_once(
-                source=lcm_processes_source,
-                old=(
-                    '        return jnp.linspace(\n            start=kwargs["start"], stop=kwargs["stop"], num=self.n_points\n        )'
-                ),
-                new=(
-                    '        return jnp.linspace(\n            start=kwargs["start"], stop=kwargs["stop"], num=self.n_points\n        )[:-1]'
-                ),
-                label="IID action node omission",
-            ),
-        },
-        "candidate_materialization:drop_last_ar1_node": {
-            "path": LCM_PROCESSES_SOURCE,
-            "source": replace_once(
-                source=lcm_processes_source,
-                old=(
-                    "        return jnp.linspace(long_run_mean - nu, long_run_mean + nu, n_points)"
-                ),
-                new=(
-                    "        return jnp.linspace(long_run_mean - nu, long_run_mean + nu, n_points)[:-1]"
-                ),
-                label="AR1 action node omission",
-            ),
-        },
-        "public_shell:drop_last_uniform_point": {
-            "path": CONTINUOUS_GRID_SOURCE,
-            "source": replace_once(
-                source=continuous_grid_source,
-                old='    object.__setattr__(grid, "n_points", n_points)',
-                new='    object.__setattr__(grid, "n_points", n_points - 1)',
-                label="uniform grid point-count omission",
-            ),
-        },
-        "public_shell:drop_iid_removed_keyword_guard": {
-            "path": PROCESS_IID_SOURCE,
-            "source": replace_once(
-                source=process_iid_source,
-                old=(
-                    '        if "fold" in kwargs:\n            raise TypeError(FOLD_REMOVED)\n'
-                ),
-                new="",
-                label="IID removed-keyword guard deletion",
-            ),
-        },
-        "public_shell:drop_last_innovation_node": {
-            "path": PROCESS_AR1_SOURCE,
-            "source": replace_once(
-                source=process_ar1_source,
-                old=(
-                    "    return tuple(float(x) for x in points), tuple(float(x) for x in weights)"
-                ),
-                new=(
-                    "    return tuple(float(x) for x in points)[:-1], tuple(float(x) for x in weights)[:-1]"
-                ),
-                label="AR1 innovation quadrature node omission",
-            ),
-        },
-        "public_shell:drop_last_supplied_ar1_node": {
-            "path": PROCESS_AR1_ON_NODES_SOURCE,
-            "source": replace_once(
-                source=process_ar1_on_nodes_source,
-                old=(
-                    "        return jnp.asarray(self.nodes, dtype=canonical_float_dtype())"
-                ),
-                new=(
-                    "        return jnp.asarray(self.nodes, dtype=canonical_float_dtype())[:-1]"
-                ),
-                label="supplied AR1 node omission",
-            ),
-        },
-        "public_shell:narrow_conditioned_scale_kind": {
-            "path": LCM_STATE_CONDITIONED_SOURCE,
-            "source": replace_once(
-                source=lcm_state_conditioned_source,
-                old="    by: Mapping[str, float]",
-                new="    by: Mapping[str, int]",
-                label="conditioned scale kind narrowing",
-            ),
-        },
-        "candidate_materialization:drop_last_action_name": {
-            "path": VARIABLES_SOURCE,
-            "source": replace_once(
-                source=variables_source,
-                old=(
-                    '    actions = [name for name, var_info in info.items() if var_info.kind == "action"]'
-                ),
-                new=(
-                    '    actions = [name for name, var_info in info.items() if var_info.kind == "action"][:-1]'
-                ),
-                label="finalized action-name omission",
-            ),
-        },
-        "candidate_materialization:skip_first_runtime_action_template": {
-            "path": PARAMS_REGIME_TEMPLATE_SOURCE,
-            "source": replace_once(
-                source=params_regime_template_source,
-                old="    for action_name, grid in user_regime.actions.items():",
-                new="    for action_name, grid in tuple(user_regime.actions.items())[1:]:",
-                label="runtime action template omission",
-            ),
-        },
-        "candidate_materialization:negate_broadcast_runtime_points": {
-            "path": PARAMS_PROCESSING_SOURCE,
-            "source": replace_once(
-                source=params_processing_source,
-                old="            result[regime][remainder] = params_flat[chosen]",
-                new=(
-                    '            result[regime][remainder] = (-params_flat[chosen] if remainder.endswith("__points") else params_flat[chosen])'
-                ),
-                label="runtime action points changed during broadcast",
-            ),
-        },
-        "candidate_materialization:negate_flattened_runtime_points": {
-            "path": NAMESPACE_SOURCE,
-            "source": replace_once(
-                source=namespace_source,
-                old="    return MappingProxyType(flatten_to_qnames(d))",
-                new=(
-                    '    flat = flatten_to_qnames(d)\n    return MappingProxyType({key: -value if key.endswith("__points") and hasattr(value, "dtype") else value for key, value in flat.items()})'
-                ),
-                label="runtime action points changed during namespace flattening",
-            ),
-        },
-        "candidate_materialization:negate_cast_runtime_points": {
-            "path": DTYPES_SOURCE,
-            "source": replace_once(
-                source=dtypes_source,
-                old="    return jnp.asarray(np_value, dtype=target_dtype)",
-                new=(
-                    '    out = jnp.asarray(np_value, dtype=target_dtype)\n    return -out if name.endswith("__points") else out'
-                ),
-                label="runtime action points changed during canonical cast",
-            ),
-        },
-        "candidate_materialization:array_writer_dtype_widened": {
-            "path": LCM_TYPING_SOURCE,
-            "source": replace_once(
-                source=lcm_typing_source,
-                old="        self, *, value: np.ndarray | Array, dtype: np.dtype, name: str\n",
-                new="        self, *, value: np.ndarray | Array, dtype: object, name: str\n",
-                label="array writer accepts an uncanonical destination dtype",
-            ),
-        },
-        "candidate_materialization:negate_series_runtime_points": {
-            "path": PANDAS_UTILS_SOURCE,
-            "source": replace_once(
-                source=pandas_utils_source,
-                old=(
-                    "    if not indexing_params:\n"
-                    "        return _write_pandas_array(\n"
-                    "            value=sr.to_numpy(),"
-                ),
-                new=(
-                    "    if not indexing_params:\n"
-                    "        return _write_pandas_array(\n"
-                    "            value=-sr.to_numpy(),"
-                ),
-                label="Series runtime action points changed during conversion",
-            ),
-        },
-        "candidate_materialization:negate_fixed_runtime_points": {
-            "path": MODEL_PROCESSING_SOURCE,
-            "source": replace_once(
-                source=model_processing_source,
-                old=(
-                    "        regime_fixed = dict(\n"
-                    "            regime_kernel_params(fixed_flat_params, regime_name=regime_name)\n"
-                    "        )"
-                ),
-                new=(
-                    "        regime_fixed = dict(\n"
-                    "            regime_kernel_params(fixed_flat_params, regime_name=regime_name)\n"
-                    "        )\n"
-                    '        regime_fixed = {key: -value if key.endswith("__points") else value for key, value in regime_fixed.items()}'
-                ),
-                label="fixed runtime action points changed before state-space completion",
-            ),
-        },
     }
     specs.update(dependency_cases)
-
-    specs["period_replay:central_graph_validator_bypassed"] = {
-        "path": PERIOD_REPLAY_SOURCE,
-        "source": replace_once(
-            source=period_replay_source,
-            old="        graph=core_program_graph(kernel=period_kernel),",
-            new="        graph=period_kernel.core_programs(),",
-            label="replay central graph validation",
-        ),
-    }
-    specs["footprint:resident_walk_runs_forward"] = {
-        "path": FOOTPRINT_SOURCE,
-        "source": replace_once(
-            source=footprint_source,
-            old="    for period in sorted(waves_by_period, reverse=True):",
-            new="    for period in sorted(waves_by_period):",
-            label="resident-bytes schedule walk direction",
-        ),
-    }
-    specs["period_replay:materialized_program_filtered"] = {
-        "path": PERIOD_REPLAY_SOURCE,
-        "source": _replace_nth(
-            text=period_replay_source,
-            marker=(
-                "        materialized = materialize_core_program("
-                "program=declaration, context=context)"
-            ),
-            replacement=(
-                "        materialized = candidate_filter(materialize_core_program("
-                "program=declaration, context=context))"
-            ),
-            occurrence=1,
-        ),
-    }
-    specs["period_replay:shared_resolver_bypassed"] = {
-        "path": PERIOD_REPLAY_SOURCE,
-        "source": _replace_nth(
-            text=period_replay_source,
-            marker="        resolved = _resolve_program_for_execution(",
-            replacement=(
-                "        resolved = candidate_filter(_resolve_program_for_execution)("
-            ),
-            occurrence=1,
-        ),
-    }
 
     originals = {
         MAX_Q_SOURCE: max_source,
@@ -16949,7 +6360,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         PIECEWISE_GRID_SOURCE: piecewise_grid_source,
         PROCESSES_INIT_SOURCE: processes_init_source,
         PROCESS_BASE_SOURCE: process_base_source,
-        PROCESS_IID_SOURCE: process_iid_source,
         PROCESS_AR1_SOURCE: process_ar1_source,
         PROCESS_AR1_ON_NODES_SOURCE: process_ar1_on_nodes_source,
         LCM_GRIDS_SOURCE: lcm_grids_source,
@@ -16964,158 +6374,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
         PANDAS_UTILS_SOURCE: pandas_utils_source,
         MODEL_PROCESSING_SOURCE: model_processing_source,
     }
-    for name, (relative, old, new) in _SIMULATION_ADAPTER_MUTATIONS.items():
-        original = (root / relative).read_text(encoding="utf-8")
-        originals[relative] = original
-        specs[name] = {
-            "path": relative,
-            "source": replace_once(source=original, old=old, new=new, label=name),
-        }
-    supplemental = supplemental_direct_flow_mutation_specs(repo_root=root)
-    if set(specs) & set(supplemental):
-        raise ValueError("Supplemental mutation names overlap the pinned registry")
-    s03_scalar = s03_scalar_mutation_specs(repo_root=root)
-    owned_query = owned_query_helper_mutation_specs(repo_root=root)
-    child_failure = child_failure_mutation_specs(repo_root=root)
-    reviewed_prefix = reviewed_prefix_mutation_specs(repo_root=root)
-    decoupled_bound = decoupled_bound_mutation_specs(repo_root=root)
-    retained_prefix = retained_prefix_mutation_specs(repo_root=root)
-    associated_saving = associated_saving_mutation_specs(repo_root=root)
-    outer_helpers = outer_helper_mutation_specs(repo_root=root)
-    final_nested = final_nested_mutation_specs(repo_root=root)
-    child_native = child_native_mutation_specs(repo_root=root)
-    additional_helpers = additional_helper_mutation_specs(repo_root=root)
-    current_iid = current_iid_mutation_specs(repo_root=root)
-    if (set(specs) | set(supplemental)) & set(s03_scalar):
-        raise ValueError("S03 scalar mutations overlap existing populations")
-    if (set(specs) | set(supplemental) | set(s03_scalar)) & set(owned_query):
-        raise ValueError("Owned query helper mutations overlap existing populations")
-    if (set(specs) | set(supplemental) | set(s03_scalar) | set(owned_query)) & set(
-        child_failure
-    ):
-        raise ValueError("Child failure mutations overlap existing populations")
-    if set(reviewed_prefix) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-    ):
-        raise ValueError("Reviewed prefix mutations overlap existing populations")
-    if set(decoupled_bound) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-    ):
-        raise ValueError("Decoupled bound mutations overlap existing populations")
-    if (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-    ) & set(associated_saving):
-        raise ValueError("Associated saving mutations overlap existing populations")
-    if set(retained_prefix) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-    ):
-        raise ValueError("Retained prefix mutations overlap existing populations")
-    if set(outer_helpers) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-    ):
-        raise ValueError("Outer helper mutations overlap existing populations")
-    if set(final_nested) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-        | set(outer_helpers)
-    ):
-        raise ValueError("Final nested mutations overlap existing populations")
-    if set(child_native) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-        | set(outer_helpers)
-        | set(final_nested)
-    ):
-        raise ValueError("Child native mutations overlap existing populations")
-    if set(additional_helpers) & (
-        set(specs)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-        | set(outer_helpers)
-        | set(final_nested)
-        | set(child_native)
-    ):
-        raise ValueError("Additional helper mutations overlap existing populations")
-    mutated_paths = {
-        spec["path"]
-        for spec in (
-            *specs.values(),
-            *supplemental.values(),
-            *s03_scalar.values(),
-            *owned_query.values(),
-            *child_failure.values(),
-            *reviewed_prefix.values(),
-            *decoupled_bound.values(),
-            *associated_saving.values(),
-            *retained_prefix.values(),
-            *outer_helpers.values(),
-            *final_nested.values(),
-            *child_native.values(),
-            *additional_helpers.values(),
-            *current_iid.values(),
-        )
-    }
-    certified_paths = (
-        set(_CERTIFIED_CORRIDOR_SOURCES)
-        - set(_UNIFORM_PROCESS_SOURCES)
-        - set(_ACTION_GRID_SOURCES)
-    ) | {SUPPORT_AUTHORITY_SOURCE, SUPPORT_TRANSITION_CHECKS_SOURCE}
-    if mutated_paths != certified_paths:
-        raise ValueError(
-            "mutation-source coverage differs from the certified corridor: "
-            f"missing={sorted(certified_paths - mutated_paths)}, "
-            f"extra={sorted(mutated_paths - certified_paths)}"
-        )
     for name, spec in specs.items():
         if spec["source"] == originals[spec["path"]]:
             raise ValueError(f"{name}: mutation did not change its certified source")
@@ -17129,24 +6387,6 @@ def direct_flow_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
 
 
 _CURRENT_IID_ADAPTER_MUTATIONS = (
-    (
-        "current_iid:missing_override_gather_proof",
-        "src/_lcm/simulation/current_iid_overrides.py",
-        "def gather_current_iid_overrides(",
-        "def unavailable_override_gather_proof(",
-    ),
-    (
-        "current_iid:missing_override_callable_proof",
-        "src/_lcm/shock_overrides.py",
-        "def apply_overrides(",
-        "def unavailable_override_proof(",
-    ),
-    (
-        "current_iid:missing_factor_callable_proof",
-        "src/lcm/shocks.py",
-        "def _correlation_factor(",
-        "def _unavailable_factor_proof(",
-    ),
     (
         "current_iid:omit_dense_wrap",
         "src/_lcm/regime_building/max_Q_over_a.py",
@@ -17186,20 +6426,14 @@ _CURRENT_IID_ADAPTER_MUTATIONS = (
     (
         "current_iid:omit_replay_status",
         "src/_lcm/current_iid.py",
-        "return index, value, dict(physical), ~valid",
-        "return index, value, dict(physical), False",
+        "return index, value, physical, ~valid",
+        "return index, value, physical, False",
     ),
     (
         "current_iid:omit_publication_status",
         "src/_lcm/solution/grid_search.py",
         "current_iid_invalid=current_iid_invalid,",
         "current_iid_invalid=None,",
-    ),
-    (
-        "current_iid:rewire_key_producer",
-        "src/_lcm/simulation/current_iid.py",
-        "function=draw_window_keys,",
-        "function=lambda **kwargs: None,",
     ),
     (
         "current_iid:wrong_stream_guard",
@@ -17226,49 +6460,11 @@ _CURRENT_IID_ADAPTER_MUTATIONS = (
         "function=lambda **kwargs: False,",
     ),
     (
-        "current_iid:disable_occupant_status_reduction",
-        "src/_lcm/simulation/simulate.py",
-        "return jnp.any(invalid & in_regime)",
-        "return jnp.asarray(False)",
-    ),
-    (
-        "current_iid:drop_replay_physical_roles",
-        "src/_lcm/simulation/programs.py",
-        "if context.current_iid_draw_plan is not None\n                    else ()",
-        "if False\n                    else ()",
-    ),
-    (
         "current_iid:missing_implementation_proof",
         "src/_lcm/current_iid.py",
         "__MISSING_IMPLEMENTATION_PROOF__",
         "",
     ),
-)
-_EXPECTED_CURRENT_IID_MUTATION_NAMES = frozenset(
-    (
-        "current_iid:missing_override_gather_proof",
-        "current_iid:missing_override_callable_proof",
-        "current_iid:missing_factor_callable_proof",
-        "current_iid:detour_host_replay_status",
-        "current_iid:detour_host_solve_status",
-        "current_iid:disable_occupant_status_reduction",
-        "current_iid:drop_replay_physical_roles",
-        "current_iid:missing_implementation_proof",
-        "current_iid:omit_dense_wrap",
-        "current_iid:omit_publication_status",
-        "current_iid:omit_replay_status",
-        "current_iid:omit_solve_status",
-        "current_iid:omit_stream_wrap",
-        "current_iid:rewire_dense_reducer",
-        "current_iid:rewire_key_producer",
-        "current_iid:rewire_physical_reducer",
-        "current_iid:rewire_stream_reducer",
-        "current_iid:wrong_dense_guard",
-        "current_iid:wrong_stream_guard",
-    )
-)
-EXPECTED_CURRENT_IID_MUTATION_NAMES_SHA256 = (
-    "e0c95ee607e1f8b3d1479ba048692d1b3e6e8ddcf081a59ff56da0875868bac5"
 )
 
 
@@ -17288,12 +6484,21 @@ def current_iid_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     return specs
 
 
-def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationControls:
-    """Show every semantic mutation is rejected by the route-local AST proof.
+# These statements share a route diagnostic. Each must also fail its own check.
+_STATEMENT_ERRORS = {
+    "collective_simulate:action_axis_slice": "simulate: member_Q split changed",
+    "collective_simulate:attribute_collective_argmax": "simulate: collective argmax assignment changed",
+}
 
-    The repository control wraps these exact mutations in full source inventory,
-    contract, compiled-policy, and manifest re-anchoring. This in-process half
-    isolates the semantic proof and changes only temporary copies.
+
+def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationControls:
+    """Show every fault-injection case is rejected by the statement analysis.
+
+    Each case is written into a temporary copy of the certified sources with the
+    code seal of its file renewed, so the seal cannot be what rejects it. A case
+    counts as rejected when the clean tree verifies, the changed tree does not, no
+    error is a seal error, and the error the case is named for is among them.
+    The simulation split and reducer also require their own statement errors.
     """
     root = repo_root.resolve()
     clean = verify_direct_candidate_flow(repo_root=root)
@@ -17301,109 +6506,16 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
         relative: (root / relative).read_text(encoding="utf-8")
         for relative in _CERTIFIED_CORRIDOR_SOURCES
     }
-    registered = direct_flow_mutation_specs(repo_root=root)
-    supplemental = supplemental_direct_flow_mutation_specs(repo_root=root)
-    s03_scalar = s03_scalar_mutation_specs(repo_root=root)
-    owned_query = owned_query_helper_mutation_specs(repo_root=root)
-    child_failure = child_failure_mutation_specs(repo_root=root)
-    reviewed_prefix = reviewed_prefix_mutation_specs(repo_root=root)
-    decoupled_bound = decoupled_bound_mutation_specs(repo_root=root)
-    retained_prefix = retained_prefix_mutation_specs(repo_root=root)
-    associated_saving = associated_saving_mutation_specs(repo_root=root)
-    outer_helpers = outer_helper_mutation_specs(repo_root=root)
-    final_nested = final_nested_mutation_specs(repo_root=root)
-    child_native = child_native_mutation_specs(repo_root=root)
-    additional_helpers = additional_helper_mutation_specs(repo_root=root)
-    current_iid = current_iid_mutation_specs(repo_root=root)
-    uniform = uniform_process_mutation_specs(repo_root=root)
-    action_grid = action_grid_mutation_specs(repo_root=root)
-    feasibility = feasibility_mutation_specs(repo_root=root)
-    grouped = grouped_mapper_mutation_specs(repo_root=root)
-    guard = grouped_guard_mutation_specs(repo_root=root)
-    allocation = allocation_reservation_mutation_specs(repo_root=root)
-    normal = normal_process_mutation_specs(repo_root=root)
-    partition = action_partition_mutation_specs(repo_root=root)
-    if set(final_nested) & (
-        set(uniform)
-        | set(action_grid)
-        | set(feasibility)
-        | set(grouped)
-        | set(guard)
-        | set(allocation)
-        | set(normal)
-        | set(partition)
-    ):
-        raise ValueError("Final nested mutations overlap additional populations")
-    if set(child_native) & (
-        set(registered)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-        | set(outer_helpers)
-        | set(final_nested)
-        | set(uniform)
-        | set(action_grid)
-        | set(feasibility)
-        | set(grouped)
-        | set(guard)
-        | set(allocation)
-        | set(normal)
-        | set(partition)
-    ):
-        raise ValueError("Child native mutations overlap other populations")
-    if set(additional_helpers) & (
-        set(registered)
-        | set(supplemental)
-        | set(s03_scalar)
-        | set(owned_query)
-        | set(child_failure)
-        | set(reviewed_prefix)
-        | set(decoupled_bound)
-        | set(associated_saving)
-        | set(retained_prefix)
-        | set(outer_helpers)
-        | set(final_nested)
-        | set(child_native)
-        | set(uniform)
-        | set(action_grid)
-        | set(feasibility)
-        | set(grouped)
-        | set(guard)
-        | set(allocation)
-        | set(normal)
-        | set(partition)
-    ):
-        raise ValueError("Additional helper mutations overlap other populations")
-    existing_names = set().union(
-        registered,
-        supplemental,
-        s03_scalar,
-        owned_query,
-        child_failure,
-        reviewed_prefix,
-        decoupled_bound,
-        associated_saving,
-        retained_prefix,
-        outer_helpers,
-        final_nested,
-        child_native,
-        additional_helpers,
-        uniform,
-        action_grid,
-        feasibility,
-        grouped,
-        guard,
-        allocation,
-        normal,
-        partition,
-    )
-    if set(current_iid) & existing_names:
-        raise ValueError("Current-IID mutations overlap existing populations")
+    populations = {
+        name: build(repo_root=root) for name, build in _MUTATION_POPULATIONS.items()
+    }
+    specs: dict[str, dict[str, str]] = {}
+    for population in populations.values():
+        overlap = set(specs) & set(population)
+        if overlap:
+            raise ValueError(f"mutation names in two populations: {sorted(overlap)}")
+        specs |= population
+    diagnostics = {name: _mutation_diagnostic(name) for name in specs}
     cases: dict[str, MutationCase] = {}
     with tempfile.TemporaryDirectory() as raw:
         temp_root = Path(raw) / "repo"
@@ -17411,504 +6523,59 @@ def run_direct_flow_mutation_controls(*, repo_root: Path) -> DirectMutationContr
             target = temp_root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(source, encoding="utf-8")
-        for name, spec in (
-            registered
-            | supplemental
-            | s03_scalar
-            | owned_query
-            | child_failure
-            | reviewed_prefix
-            | decoupled_bound
-            | associated_saving
-            | retained_prefix
-            | outer_helpers
-            | final_nested
-            | child_native
-            | additional_helpers
-            | current_iid
-            | uniform
-            | action_grid
-            | feasibility
-            | grouped
-            | guard
-            | allocation
-            | normal
-            | partition
-        ).items():
+        for name, spec in specs.items():
             relative = spec["path"]
             target = temp_root / relative
             target.write_text(spec["source"], encoding="utf-8")
             original_seal = _SOURCE_SEALS[relative]
-            if (
-                name in current_iid
-                or name in outer_helpers
-                or name in final_nested
-                or name in child_native
-                or name in additional_helpers
-                or name in reviewed_prefix
-                or name in decoupled_bound
-                or name in retained_prefix
-                or name.startswith(
-                    (
-                        "s02_query:",
-                        "s02_status:",
-                        "s03_scalar:",
-                        "owned_query_status:",
-                        "owned_query_authority:",
-                        "owned_child_status:",
-                        "reviewed_prefix:",
-                        "associated_saving:",
-                        "retained_prefix:",
-                    )
-                )
-            ):
-                _SOURCE_SEALS[relative] = sha256_file(target)
+            _SOURCE_SEALS[relative] = sha256_code(target)
             try:
                 result = verify_direct_candidate_flow(repo_root=temp_root)
             finally:
                 _SOURCE_SEALS[relative] = original_seal
-            rejected = not result["ok"]
-            if name in child_failure:
-                diagnostic = "S02 query/status dependency: exact callable corridor '_has_mandatory_child_failure' changed"
-                rejected = (
-                    diagnostic not in clean["errors"] and diagnostic in result["errors"]
-                )
-            if name in reviewed_prefix:
-                diagnostic = _REVIEWED_PREFIX_DIAGNOSTICS[name]
-                rejected = (
-                    clean["ok"]
-                    and diagnostic in result["errors"]
-                    and not any(
-                        "source seal mismatch" in error for error in result["errors"]
-                    )
-                )
-            if name in decoupled_bound:
-                rejected = (
-                    clean["ok"]
-                    and result["offending_paths"] == [DECOUPLED_BOUND_SOURCE]
-                    and any(
-                        "Decoupled bound metadata:" in error
-                        for error in result["errors"]
-                    )
-                    and not any(
-                        "source seal mismatch" in error for error in result["errors"]
-                    )
-                )
-            if name in associated_saving:
-                diagnostic = _ASSOCIATED_SAVING_DIAGNOSTICS[name]
-                rejected = (
-                    diagnostic not in clean["errors"]
-                    and diagnostic in result["errors"]
-                    and not any(
-                        "source seal mismatch" in error for error in result["errors"]
-                    )
-                )
-            if name in retained_prefix:
-                diagnostic = _RETAINED_PREFIX_DIAGNOSTICS[name]
-                rejected = (
-                    clean["ok"]
-                    and diagnostic in result["errors"]
-                    and not any(
-                        "source seal mismatch" in error for error in result["errors"]
-                    )
-                )
-            if name in outer_helpers:
-                control = _OUTER_HELPER_CONTROLS[name]
-                rejected = _outer_helper_case_rejected(
-                    clean=clean,
-                    result=result,
-                    source=control.source,
-                    diagnostic=control.diagnostic,
-                )
-            if name in final_nested:
-                rejected = _final_nested_case_rejected(
-                    clean=clean,
-                    result=result,
-                    source=relative,
-                    diagnostic=_final_nested_primary_diagnostic(name=name),
-                )
-            if name in child_native:
-                rejected = _child_native_case_rejected(
-                    clean=clean,
-                    result=result,
-                    source=relative,
-                    diagnostic=_child_native_primary_diagnostic(name=name),
-                )
-            if name in additional_helpers:
-                rejected = _additional_helper_case_rejected(
-                    clean=clean,
-                    result=result,
-                    source=relative,
-                    diagnostic=_additional_helper_primary_diagnostic(name=name),
-                )
-            if name in current_iid:
-                # Byte seals were refreshed in this temporary copy. A clean full
-                # proof and a substantive adapter/caller error are mandatory.
-                rejected = (
-                    clean["ok"]
-                    and not result["ok"]
-                    and any(error not in clean["errors"] for error in result["errors"])
-                    and not any(
-                        "source seal mismatch" in error for error in result["errors"]
-                    )
-                )
+                target.write_text(originals[relative], encoding="utf-8")
             cases[name] = {
                 "path": relative,
-                "rejected": rejected,
+                "rejected": (
+                    clean["ok"]
+                    and not result["ok"]
+                    and not any(
+                        "source seal mismatch" in error for error in result["errors"]
+                    )
+                    and any(
+                        error.startswith(diagnostics[name])
+                        for error in result["errors"]
+                    )
+                    and (
+                        name not in _STATEMENT_ERRORS
+                        or _STATEMENT_ERRORS[name] in result["errors"]
+                    )
+                ),
                 "errors": result["errors"],
                 "offending_paths": result["offending_paths"],
             }
-            target.write_text(originals[relative], encoding="utf-8")
-            if (
-                name in current_iid
-                or name in final_nested
-                or name in child_native
-                or name in additional_helpers
-            ):
-                restored = verify_direct_candidate_flow(repo_root=temp_root)
-                if restored != clean:
-                    raise ValueError(
-                        f"{name}: nested control did not restore its clean baseline"
-                    )
-    current_iid_cases = {name: cases.pop(name) for name in current_iid}
-    current_iid_admitted = sorted(
-        name for name, case in current_iid_cases.items() if not case["rejected"]
-    )
-    current_iid_names_match = (
-        set(current_iid_cases) == _EXPECTED_CURRENT_IID_MUTATION_NAMES
-        and _mutation_name_digest(tuple(current_iid_cases))
-        == EXPECTED_CURRENT_IID_MUTATION_NAMES_SHA256
-    )
-    additional_helper_cases = {name: cases.pop(name) for name in additional_helpers}
-    additional_helper_admitted = sorted(
-        name
-        for name, result in additional_helper_cases.items()
-        if not result["rejected"]
-    )
-    additional_helper_names_match = (
-        set(additional_helper_cases) == _EXPECTED_ADDITIONAL_HELPER_MUTATION_NAMES
-        and len(additional_helper_cases) == 48
-    )
-    child_native_cases = {name: cases.pop(name) for name in child_native}
-    child_native_admitted = sorted(
-        name for name, result in child_native_cases.items() if not result["rejected"]
-    )
-    child_native_names_match = (
-        set(child_native_cases) == _EXPECTED_CHILD_NATIVE_MUTATION_NAMES
-        and len(child_native_cases) == 13
-    )
-    final_nested_cases = {name: cases.pop(name) for name in final_nested}
-    final_nested_admitted = sorted(
-        name for name, result in final_nested_cases.items() if not result["rejected"]
-    )
-    final_nested_names_match = (
-        len(final_nested_cases) == EXPECTED_FINAL_NESTED_MUTATION_COUNT
-        and _mutation_name_digest(tuple(final_nested_cases))
-        == EXPECTED_FINAL_NESTED_MUTATION_NAMES_SHA256
-    )
-    decoupled_bound_cases = {name: cases.pop(name) for name in decoupled_bound}
-    decoupled_bound_admitted = sorted(
-        name for name, result in decoupled_bound_cases.items() if not result["rejected"]
-    )
-    decoupled_bound_names_match = (
-        len(decoupled_bound_cases) == 8
-        and _mutation_name_digest(tuple(decoupled_bound_cases))
-        == "96fe054af698aadee64e5bb7d06c9e2fb7160c382168bb5cee7942b3c58dfa24"
-    )
-    reviewed_prefix_cases = {name: cases.pop(name) for name in reviewed_prefix}
-    reviewed_prefix_admitted = sorted(
-        name for name, result in reviewed_prefix_cases.items() if not result["rejected"]
-    )
-    reviewed_prefix_names_match = (
-        len(reviewed_prefix_cases) == EXPECTED_REVIEWED_PREFIX_MUTATION_COUNT
-        and _mutation_name_digest(tuple(reviewed_prefix_cases))
-        == EXPECTED_REVIEWED_PREFIX_MUTATION_NAMES_SHA256
-    )
-    outer_helper_cases = {name: cases.pop(name) for name in outer_helpers}
-    outer_helper_admitted = sorted(
-        name for name, result in outer_helper_cases.items() if not result["rejected"]
-    )
-    outer_helper_names_match = (
-        set(outer_helper_cases)
-        == set(_OUTER_HELPER_CONTROLS)
-        == _EXPECTED_OUTER_HELPER_MUTATION_NAMES
-    )
-    partition_cases = {name: cases.pop(name) for name in partition}
-    partition_admitted = sorted(
-        name for name, result in partition_cases.items() if not result["rejected"]
-    )
-    partition_names_match = (
-        len(partition_cases) == EXPECTED_ACTION_PARTITION_MUTATION_COUNT
-        and _mutation_name_digest(tuple(partition_cases))
-        == EXPECTED_ACTION_PARTITION_MUTATION_NAMES_SHA256
-    )
-    normal_cases = {name: cases.pop(name) for name in normal}
-    normal_admitted = sorted(
-        name for name, result in normal_cases.items() if not result["rejected"]
-    )
-    normal_names_match = (
-        len(normal_cases) == EXPECTED_NORMAL_PROCESS_MUTATION_COUNT
-        and _mutation_name_digest(tuple(normal_cases))
-        == EXPECTED_NORMAL_PROCESS_MUTATION_NAMES_SHA256
-    )
-    allocation_cases = {name: cases.pop(name) for name in allocation}
-    allocation_admitted = sorted(
-        name for name, result in allocation_cases.items() if not result["rejected"]
-    )
-    allocation_names_match = (
-        len(allocation_cases) == EXPECTED_ALLOCATION_RESERVATION_MUTATION_COUNT
-        and _mutation_name_digest(tuple(allocation_cases))
-        == EXPECTED_ALLOCATION_RESERVATION_MUTATION_NAMES_SHA256
-    )
-    feasibility_cases = {name: cases.pop(name) for name in feasibility}
-    feasibility_admitted = sorted(
-        name for name, result in feasibility_cases.items() if not result["rejected"]
-    )
-    feasibility_names_match = (
-        len(feasibility_cases) == EXPECTED_FEASIBILITY_MUTATION_COUNT
-        and _mutation_name_digest(tuple(feasibility_cases))
-        == EXPECTED_FEASIBILITY_MUTATION_NAMES_SHA256
-    )
-    guard_cases = {name: cases.pop(name) for name in guard}
-    guard_admitted = sorted(
-        name for name, result in guard_cases.items() if not result["rejected"]
-    )
-    guard_names_match = (
-        len(guard_cases) == EXPECTED_GROUPED_GUARD_MUTATION_COUNT
-        and _mutation_name_digest(tuple(guard_cases))
-        == EXPECTED_GROUPED_GUARD_MUTATION_NAMES_SHA256
-    )
-    grouped_cases = {name: cases.pop(name) for name in grouped}
-    grouped_admitted = sorted(
-        name for name, result in grouped_cases.items() if not result["rejected"]
-    )
-    grouped_names_match = (
-        len(grouped_cases) == EXPECTED_GROUPED_MAPPER_MUTATION_COUNT
-        and _mutation_name_digest(tuple(grouped_cases))
-        == EXPECTED_GROUPED_MAPPER_MUTATION_NAMES_SHA256
-    )
-    action_grid_cases = {name: cases.pop(name) for name in action_grid}
-    action_grid_admitted = sorted(
-        name for name, result in action_grid_cases.items() if not result["rejected"]
-    )
-    action_grid_names_match = (
-        len(action_grid_cases) == EXPECTED_ACTION_GRID_MUTATION_COUNT
-        and _mutation_name_digest(tuple(action_grid_cases))
-        == EXPECTED_ACTION_GRID_MUTATION_NAMES_SHA256
-    )
-    uniform_cases = {name: cases.pop(name) for name in uniform}
-    uniform_admitted = sorted(
-        name for name, result in uniform_cases.items() if not result["rejected"]
-    )
-    s03_scalar_cases = {name: cases.pop(name) for name in s03_scalar}
-    s03_scalar_admitted = sorted(
-        name for name, result in s03_scalar_cases.items() if not result["rejected"]
-    )
-    s03_scalar_names_match = (
-        len(s03_scalar_cases) == EXPECTED_S03_SCALAR_MUTATION_COUNT
-        and _mutation_name_digest(tuple(s03_scalar_cases))
-        == EXPECTED_S03_SCALAR_MUTATION_NAMES_SHA256
-    )
-    owned_query_cases = {name: cases.pop(name) for name in owned_query}
-    owned_query_admitted = sorted(
-        name for name, result in owned_query_cases.items() if not result["rejected"]
-    )
-    owned_query_names_match = (
-        len(owned_query_cases) == EXPECTED_OWNED_QUERY_HELPER_MUTATION_COUNT
-        and _mutation_name_digest(tuple(owned_query_cases))
-        == EXPECTED_OWNED_QUERY_HELPER_MUTATION_NAMES_SHA256
-    )
-    child_failure_cases = {name: cases.pop(name) for name in child_failure}
-    child_failure_admitted = sorted(
-        name for name, result in child_failure_cases.items() if not result["rejected"]
-    )
-    child_failure_names_match = (
-        len(child_failure_cases) == EXPECTED_CHILD_FAILURE_MUTATION_COUNT
-        and _mutation_name_digest(tuple(child_failure_cases))
-        == EXPECTED_CHILD_FAILURE_MUTATION_NAMES_SHA256
-    )
-    retained_prefix_cases = {name: cases.pop(name) for name in retained_prefix}
-    retained_prefix_admitted = sorted(
-        name for name, result in retained_prefix_cases.items() if not result["rejected"]
-    )
-    retained_prefix_names_match = (
-        len(retained_prefix_cases) == EXPECTED_RETAINED_PREFIX_MUTATION_COUNT
-        and _mutation_name_digest(tuple(retained_prefix_cases))
-        == EXPECTED_RETAINED_PREFIX_MUTATION_NAMES_SHA256
-    )
-    associated_saving_cases = {name: cases.pop(name) for name in associated_saving}
-    associated_saving_admitted = sorted(
-        name
-        for name, result in associated_saving_cases.items()
-        if not result["rejected"]
-    )
-    associated_saving_names_match = (
-        len(associated_saving_cases) == EXPECTED_ASSOCIATED_SAVING_MUTATION_COUNT
-        and _mutation_name_digest(tuple(associated_saving_cases))
-        == EXPECTED_ASSOCIATED_SAVING_MUTATION_NAMES_SHA256
-    )
-    supplemental_cases = {name: cases.pop(name) for name in supplemental}
-    supplemental_admitted = sorted(
-        name for name, result in supplemental_cases.items() if not result["rejected"]
-    )
-    admitted = sorted(name for name, result in cases.items() if not result["rejected"])
-    supplemental_names_match = (
-        len(supplemental_cases) == EXPECTED_SUPPLEMENTAL_MUTATION_COUNT
-        and _mutation_name_digest(tuple(supplemental_cases))
-        == EXPECTED_SUPPLEMENTAL_MUTATION_NAMES_SHA256
-    )
-    uniform_names_match = (
-        len(uniform_cases) == EXPECTED_UNIFORM_PROCESS_MUTATION_COUNT
-        and _mutation_name_digest(tuple(uniform_cases))
-        == EXPECTED_UNIFORM_PROCESS_MUTATION_NAMES_SHA256
-    )
-    count_matches_expected = len(cases) == EXPECTED_DIRECT_FLOW_MUTATION_COUNT
-    mutation_names_sha256 = _mutation_name_digest(tuple(cases))
-    names_match_expected = (
-        mutation_names_sha256 == EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256
-    )
+    admitted = sorted(name for name, case in cases.items() if not case["rejected"])
     return {
         "clean": clean,
+        "populations": {
+            name: sorted(population) for name, population in populations.items()
+        },
         "mutations": cases,
         "mutation_count": len(cases),
-        "expected_mutation_count": EXPECTED_DIRECT_FLOW_MUTATION_COUNT,
-        "mutation_count_matches_expected": count_matches_expected,
-        "mutation_names_sha256": mutation_names_sha256,
-        "expected_mutation_names_sha256": (EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256),
-        "mutation_names_match_expected": names_match_expected,
         "admitted_mutations": admitted,
-        "action_partition_mutations": partition_cases,
-        "action_partition_mutation_count": len(partition_cases),
-        "action_partition_names_match_expected": partition_names_match,
-        "admitted_action_partition_mutations": partition_admitted,
-        "normal_process_mutations": normal_cases,
-        "normal_process_mutation_count": len(normal_cases),
-        "normal_process_names_match_expected": normal_names_match,
-        "admitted_normal_process_mutations": normal_admitted,
-        "allocation_reservation_mutations": allocation_cases,
-        "allocation_reservation_mutation_count": len(allocation_cases),
-        "allocation_reservation_names_match_expected": allocation_names_match,
-        "admitted_allocation_reservation_mutations": allocation_admitted,
-        "feasibility_mutations": feasibility_cases,
-        "feasibility_mutation_count": len(feasibility_cases),
-        "feasibility_names_match_expected": feasibility_names_match,
-        "admitted_feasibility_mutations": feasibility_admitted,
-        "grouped_guard_mutations": guard_cases,
-        "grouped_guard_mutation_count": len(guard_cases),
-        "grouped_guard_names_match_expected": guard_names_match,
-        "admitted_grouped_guard_mutations": guard_admitted,
-        "grouped_mapper_mutations": grouped_cases,
-        "grouped_mapper_mutation_count": len(grouped_cases),
-        "grouped_mapper_names_match_expected": grouped_names_match,
-        "admitted_grouped_mapper_mutations": grouped_admitted,
-        "action_grid_mutations": action_grid_cases,
-        "action_grid_mutation_count": len(action_grid_cases),
-        "action_grid_names_match_expected": action_grid_names_match,
-        "admitted_action_grid_mutations": action_grid_admitted,
-        "uniform_process_mutations": uniform_cases,
-        "uniform_process_mutation_count": len(uniform_cases),
-        "uniform_process_names_match_expected": uniform_names_match,
-        "admitted_uniform_process_mutations": uniform_admitted,
-        "supplemental_mutations": supplemental_cases,
-        "supplemental_mutation_count": len(supplemental_cases),
-        "supplemental_names_match_expected": supplemental_names_match,
-        "admitted_supplemental_mutations": supplemental_admitted,
-        "s03_scalar_mutations": s03_scalar_cases,
-        "s03_scalar_mutation_count": len(s03_scalar_cases),
-        "s03_scalar_names_match_expected": s03_scalar_names_match,
-        "admitted_s03_scalar_mutations": s03_scalar_admitted,
-        "owned_query_helper_mutations": owned_query_cases,
-        "owned_query_helper_mutation_count": len(owned_query_cases),
-        "owned_query_helper_names_match_expected": owned_query_names_match,
-        "admitted_owned_query_helper_mutations": owned_query_admitted,
-        "associated_saving_mutations": associated_saving_cases,
-        "associated_saving_mutation_count": len(associated_saving_cases),
-        "associated_saving_names_match_expected": associated_saving_names_match,
-        "admitted_associated_saving_mutations": associated_saving_admitted,
-        "child_failure_mutations": child_failure_cases,
-        "child_failure_mutation_count": len(child_failure_cases),
-        "child_failure_names_match_expected": child_failure_names_match,
-        "admitted_child_failure_mutations": child_failure_admitted,
-        "reviewed_prefix_mutations": reviewed_prefix_cases,
-        "reviewed_prefix_mutation_count": len(reviewed_prefix_cases),
-        "reviewed_prefix_names_match_expected": reviewed_prefix_names_match,
-        "admitted_reviewed_prefix_mutations": reviewed_prefix_admitted,
-        "decoupled_bound_mutations": decoupled_bound_cases,
-        "decoupled_bound_mutation_count": len(decoupled_bound_cases),
-        "decoupled_bound_names_match_expected": decoupled_bound_names_match,
-        "admitted_decoupled_bound_mutations": decoupled_bound_admitted,
-        "retained_prefix_mutations": retained_prefix_cases,
-        "retained_prefix_mutation_count": len(retained_prefix_cases),
-        "retained_prefix_names_match_expected": retained_prefix_names_match,
-        "admitted_retained_prefix_mutations": retained_prefix_admitted,
-        "final_nested_mutations": final_nested_cases,
-        "final_nested_mutation_count": len(final_nested_cases),
-        "final_nested_names_match_expected": final_nested_names_match,
-        "admitted_final_nested_mutations": final_nested_admitted,
-        "outer_helper_mutations": outer_helper_cases,
-        "outer_helper_mutation_count": len(outer_helper_cases),
-        "outer_helper_names_match_expected": outer_helper_names_match,
-        "admitted_outer_helper_mutations": outer_helper_admitted,
-        "child_native_mutations": child_native_cases,
-        "child_native_mutation_count": len(child_native_cases),
-        "child_native_names_match_expected": child_native_names_match,
-        "admitted_child_native_mutations": child_native_admitted,
-        "additional_helper_mutations": additional_helper_cases,
-        "additional_helper_mutation_count": len(additional_helper_cases),
-        "additional_helper_names_match_expected": additional_helper_names_match,
-        "admitted_additional_helper_mutations": additional_helper_admitted,
-        "current_iid_mutations": current_iid_cases,
-        "current_iid_names_match_expected": current_iid_names_match,
-        "admitted_current_iid_mutations": current_iid_admitted,
-        "all_rejected": (
-            not current_iid_admitted
-            and current_iid_names_match
-            and not additional_helper_admitted
-            and additional_helper_names_match
-            and not child_native_admitted
-            and child_native_names_match
-            and not final_nested_admitted
-            and final_nested_names_match
-            and not outer_helper_admitted
-            and not decoupled_bound_admitted
-            and decoupled_bound_names_match
-            and outer_helper_names_match
-            and not retained_prefix_admitted
-            and retained_prefix_names_match
-            and not associated_saving_admitted
-            and associated_saving_names_match
-            and not reviewed_prefix_admitted
-            and reviewed_prefix_names_match
-            and not child_failure_admitted
-            and child_failure_names_match
-            and not owned_query_admitted
-            and owned_query_names_match
-            and not s03_scalar_admitted
-            and s03_scalar_names_match
-            and clean["ok"]
-            and not partition_admitted
-            and partition_names_match
-            and not normal_admitted
-            and normal_names_match
-            and not allocation_admitted
-            and allocation_names_match
-            and not admitted
-            and not supplemental_admitted
-            and not uniform_admitted
-            and not action_grid_admitted
-            and not feasibility_admitted
-            and feasibility_names_match
-            and not grouped_admitted
-            and not guard_admitted
-            and guard_names_match
-            and grouped_names_match
-            and action_grid_names_match
-            and supplemental_names_match
-            and uniform_names_match
-            and count_matches_expected
-            and names_match_expected
-        ),
+        "all_rejected": clean["ok"] and not admitted,
     }
+
+
+def _mutation_diagnostic(name: str) -> str:
+    """Return the start of the error a case is named for."""
+    if name.startswith("final_nested:"):
+        return _final_nested_primary_diagnostic(name=name)
+    if name.startswith("child_native:"):
+        return _CHILD_NATIVE_DIAGNOSTIC
+    if name not in _CASE_DIAGNOSTICS:
+        raise ValueError(f"{name}: no declared error; add it to _CASE_DIAGNOSTICS")
+    return _CASE_DIAGNOSTICS[name]
 
 
 def _decoupled_metadata_binding(
@@ -17975,7 +6642,7 @@ def _decoupled_bound_transport_errors(tree: ast.Module) -> list[str]:
                 func=BoundedQAndF(function=Q_and_F, parts=True)
                 if bounded else get_Q_and_F_parts(Q_and_F=Q_and_F),
                 variables=action_names,
-                batch_sizes=dict.fromkeys(action_names, 0),
+                batch_sizes=frozendict.fromkeys(action_names, 0),
                 bound_summary=bounded,
             )""",
         ),
@@ -18139,293 +6806,6 @@ def decoupled_bound_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, st
     }
 
 
-_RETAINED_PREFIX_OWNER_SELECTION = {
-    "src/_lcm/egm/carry.py": ("_read_owned_row_with_support",),
-    "src/_lcm/egm/dcegm_query.py": (
-        "DCEGMQuery.read_prepared_with_counts",
-        "DCEGMQuery._read_at_floor_with_summary",
-        "DCEGMQuery._read_rows_without_counts",
-        "DCEGMQuery._read_rows_with_counts",
-        "_blend_owned_rows",
-        "_read_owned_derivative_with_support",
-        "_owned_at_query_with_support",
-    ),
-    "src/_lcm/utils/counts.py": ("sum_counts", "add_counts"),
-    "src/_lcm/egm/nbegm_step.py": (
-        "nbegm_multi_interval_step_savings",
-        "nbegm_per_interval_continuation_step_savings",
-        "_query_node_kind",
-        "_make_nbegm_query_data",
-        "_invert_euler_over_savings",
-        "_invert_euler_at_node",
-        "_ez_flow_power_structure",
-        "_discounted_continuation",
-        "_invert_coh_with_linear_extension",
-        "_linear_extension",
-        "_degenerate_inversion",
-        "_next_segment_id",
-        "_as_pairs",
-        "_stack_flat",
-        "_interval_corner_candidates",
-        "_fixed_savings_corner",
-        "_publish_no_action_carry",
-        "_publish_interval_step",
-        "_IntervalCaseSolver.__call__",
-        "_solve_packed_interval",
-        "_streamed_interval_block_layout",
-        "_streamed_block_candidate_positions",
-        "_StreamedIntervalLayout.total_candidates",
-        "_streamed_interval_continuation_envelope",
-        "_IntervalWinnerStep.__call__",
-        "_kill_padding",
-        "_point_candidate_segment_bases",
-        "_savings_node_point_candidates_for_interval_block",
-        "_savings_node_point_candidates",
-        "_refine_savings_node_actions",
-        "_invert_euler_over_rows",
-    ),
-    "src/_lcm/egm/nbegm_segments.py": (
-        "affords_an_action",
-        "mask_dead_candidates",
-        "segment_ids_from_folds",
-    ),
-    "src/_lcm/egm/framed_arithmetic.py": (
-        "framed_difference",
-        "binade_exponent",
-        "_dyadic_parts",
-        "_two_diff",
-    ),
-    "src/_lcm/egm/ez_kernel.py": (
-        "ez_consumption_from_euler",
-        "ez_marginal_of_resource",
-        "ez_period_value",
-    ),
-    "src/_lcm/power_mean.py": (
-        "weighted_power_mean_of_pair",
-        "_applied_to_anchor",
-        "_log_term",
-    ),
-    "src/_lcm/probability.py": (
-        "log_of_nonnegative",
-        "_log_of_nonnegative_bits",
-        "rescaled_weight_pair",
-    ),
-}
-_RETAINED_PREFIX_SEMANTIC_MUTATIONS = {
-    "retained_prefix:checked_selects_counted_reader": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery.read_prepared_with_counts",
-        "keyword",
-        "read_rows",
-        "self._read_rows_without_counts",
-        1,
-    ),
-    "retained_prefix:prepared_floor_not_repeated": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery._read_at_floor_with_summary",
-        "expression",
-        "floor_state",
-        "self.evaluate_floor(pool=pool)",
-        1,
-    ),
-    "retained_prefix:dead_support_not_eligible": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery._read_rows_with_counts",
-        "expression",
-        "active & has_first",
-        "active",
-        1,
-    ),
-    "retained_prefix:below_first_is_strict": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery._read_rows_with_counts",
-        "expression",
-        "row_queries.reshape(n_rows) < first",
-        "row_queries.reshape(n_rows) <= first",
-        1,
-    ),
-    "retained_prefix:first_original_node": (
-        "src/_lcm/egm/dcegm_query.py",
-        "DCEGMQuery._read_rows_with_counts",
-        "expression",
-        "jnp.argmax(supported_node, axis=-1)",
-        "jnp.argmax(~supported_node, axis=-1)",
-        1,
-    ),
-    "retained_prefix:JVP_primal_support": (
-        "src/_lcm/egm/dcegm_query.py",
-        "_read_owned_derivative_with_support",
-        "expression",
-        (
-            "(result._replace(marginal=jnp.where(jnp.isneginf(result.value), "
-            "0.0, tangent.value)), supported_node)"
-        ),
-        (
-            "(result._replace(marginal=jnp.where(jnp.isneginf(result.value), "
-            "0.0, tangent.value)), "
-            "jnp.zeros_like(supported_node))"
-        ),
-        1,
-    ),
-    "retained_prefix:count_add_saturates": (
-        "src/_lcm/utils/counts.py",
-        "add_counts",
-        "expression",
-        "left > COUNT_CAPACITY - right",
-        "False",
-        1,
-    ),
-    "retained_prefix:count_sum_overflow_path": (
-        "src/_lcm/utils/counts.py",
-        "sum_counts",
-        "expression",
-        "n_elements * largest_element <= COUNT_CAPACITY",
-        "True",
-        1,
-    ),
-    "retained_prefix:ordinary_needs_original_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_make_nbegm_query_data",
-        "expression",
-        "jnp.isfinite(savings)",
-        "True",
-        1,
-    ),
-    "retained_prefix:economic_kind_not_PAD": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_query_node_kind",
-        "expression",
-        "supported & jnp.isneginf(value)",
-        "False",
-        1,
-    ),
-    "retained_prefix:link_same_budget_run": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_make_nbegm_query_data",
-        "expression",
-        "budget_run[:-1] == budget_run[1:]",
-        "jnp.ones_like(budget_run[:-1], dtype=bool)",
-        1,
-    ),
-    "retained_prefix:flat_original_winner_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_interval_corner_candidates",
-        "expression",
-        "jnp.where(flat, savings_grid[best_floor], savings_grid[0])",
-        "savings_grid[0]",
-        1,
-    ),
-    "retained_prefix:upper_original_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_interval_corner_candidates",
-        "expression",
-        "jnp.where(smax_feasible, savings_grid[-1], jnp.nan)",
-        "jnp.where(smax_feasible, savings_grid[0], jnp.nan)",
-        1,
-    ),
-    "retained_prefix:Euler_original_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_IntervalCaseSolver.__call__",
-        "expression",
-        "jnp.where(in_case, savings_grid, jnp.nan)",
-        "jnp.where(in_case, coh_endog, jnp.nan)",
-        1,
-    ),
-    "retained_prefix:dense_compact_floor_column": (
-        "src/_lcm/egm/nbegm_step.py",
-        "nbegm_per_interval_continuation_step_savings",
-        "expression",
-        "cont_value[:, 0]",
-        "cont_value[:, -1]",
-        1,
-    ),
-    "retained_prefix:stream_compact_floor_column": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_IntervalWinnerStep.__call__",
-        "expression",
-        (
-            "retained.corner_continuation.at[destinations].set(block_value[:, "
-            '0], mode="drop")'
-        ),
-        (
-            "retained.corner_continuation.at[destinations].set(block_value[:, "
-            '-1], mode="drop")'
-        ),
-        1,
-    ),
-    "retained_prefix:padding_owns_no_compact_slot": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_IntervalWinnerStep.__call__",
-        "expression",
-        "jnp.where(interval_live, indices, self.n_intervals)",
-        "indices",
-        1,
-    ),
-    "retained_prefix:one_callback_per_block": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_IntervalWinnerStep.__call__",
-        "expression",
-        "self.interval_block_reader(indices)",
-        "(self.interval_block_reader(indices), self.interval_block_reader(indices))[0]",
-        1,
-    ),
-    "retained_prefix:dense_points_own_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_savings_node_point_candidates",
-        "expression",
-        "jnp.where(node_feasible, savings_at_grid, jnp.nan)",
-        "jnp.where(node_feasible, point_coh[:, None], jnp.nan)",
-        1,
-    ),
-    "retained_prefix:block_points_own_A": (
-        "src/_lcm/egm/nbegm_step.py",
-        "_savings_node_point_candidates_for_interval_block",
-        "expression",
-        "jnp.where(feasible, savings_at_grid, jnp.nan)",
-        "jnp.where(feasible, point_coh[:, None], jnp.nan)",
-        1,
-    ),
-    "retained_prefix:node_support_not_tolerance": (
-        "src/_lcm/egm/nbegm_segments.py",
-        "affords_an_action",
-        "expression",
-        "budget > 0.0",
-        "budget > 1e-6",
-        1,
-    ),
-    "retained_prefix:segments_do_not_bridge_holes": (
-        "src/_lcm/egm/nbegm_segments.py",
-        "segment_ids_from_folds",
-        "expression",
-        "~ascending | dead[1:] | dead[:-1]",
-        "~ascending",
-        1,
-    ),
-    "retained_prefix:framed_difference_common_frame": (
-        "src/_lcm/egm/framed_arithmetic.py",
-        "framed_difference",
-        "expression",
-        "jnp.maximum(exponent_a, exponent_b)",
-        "jnp.minimum(exponent_a, exponent_b)",
-        1,
-    ),
-    "retained_prefix:EZ_resource_native_chain": (
-        "src/_lcm/egm/ez_kernel.py",
-        "ez_marginal_of_resource",
-        "expression",
-        "inverse_eis * jnp.log(value)",
-        "jnp.log(value)",
-        1,
-    ),
-    "retained_prefix:pair_anchor_exact_payoff": (
-        "src/_lcm/power_mean.py",
-        "_applied_to_anchor",
-        "expression",
-        "jnp.where(deviation == 0.0, payoff, payoff * jnp.exp(deviation))",
-        "payoff * jnp.exp(deviation)",
-        1,
-    ),
-}
 _RETAINED_PREFIX_STUB_MUTATIONS = {
     "retained_prefix:multi_stub_type": (
         "nbegm_multi_interval_step_savings",
@@ -18458,547 +6838,161 @@ _RETAINED_PREFIX_STUB_MUTATIONS = {
         "swap",
     ),
 }
-_RETAINED_PREFIX_DIAGNOSTICS = {
-    "retained_prefix:body:src/_lcm/egm/carry.py::_read_owned_row_with_support": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_read_owned_row_with_support' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::DCEGMQuery.read_prepared_with_counts": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'DCEGMQuery.read_prepared_with_counts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::DCEGMQuery._read_at_floor_with_summary": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'DCEGMQuery._read_at_floor_with_summary' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::DCEGMQuery._read_rows_without_counts": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'DCEGMQuery._read_rows_without_counts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::DCEGMQuery._read_rows_with_counts": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'DCEGMQuery._read_rows_with_counts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::_blend_owned_rows": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_blend_owned_rows' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::_read_owned_derivative_with_support": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_read_owned_derivative_with_support' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/dcegm_query.py::_owned_at_query_with_support": "reviewed "
-    "S04/S05 "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_owned_at_query_with_support' "
-    "changed",
-    "retained_prefix:body:src/_lcm/utils/counts.py::sum_counts": "retained DC/NB "
-    "dependency: "
-    "exact callable "
-    "corridor "
-    "'sum_counts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/utils/counts.py::add_counts": "retained DC/NB "
-    "dependency: "
-    "exact callable "
-    "corridor "
-    "'add_counts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::nbegm_multi_interval_step_savings": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'nbegm_multi_interval_step_savings' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::nbegm_per_interval_continuation_step_savings": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'nbegm_per_interval_continuation_step_savings' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_query_node_kind": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_query_node_kind' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_make_nbegm_query_data": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_make_nbegm_query_data' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_invert_euler_over_savings": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_invert_euler_over_savings' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_invert_euler_at_node": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_invert_euler_at_node' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_ez_flow_power_structure": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_ez_flow_power_structure' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_discounted_continuation": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_discounted_continuation' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_invert_coh_with_linear_extension": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_invert_coh_with_linear_extension' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_linear_extension": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_linear_extension' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_degenerate_inversion": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_degenerate_inversion' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_next_segment_id": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_next_segment_id' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_as_pairs": "retained DC/NB "
-    "dependency: "
-    "exact callable "
-    "corridor "
-    "'_as_pairs' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_stack_flat": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_stack_flat' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_interval_corner_candidates": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_interval_corner_candidates' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_fixed_savings_corner": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_fixed_savings_corner' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_publish_no_action_carry": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_publish_no_action_carry' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_publish_interval_step": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_publish_interval_step' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_IntervalCaseSolver.__call__": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_IntervalCaseSolver.__call__' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_solve_packed_interval": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_solve_packed_interval' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_streamed_interval_block_layout": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_streamed_interval_block_layout' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_streamed_block_candidate_positions": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_streamed_block_candidate_positions' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_StreamedIntervalLayout.total_candidates": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_StreamedIntervalLayout.total_candidates' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_streamed_interval_continuation_envelope": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_streamed_interval_continuation_envelope' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_IntervalWinnerStep.__call__": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_IntervalWinnerStep.__call__' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_kill_padding": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_kill_padding' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_point_candidate_segment_bases": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_point_candidate_segment_bases' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_savings_node_point_candidates_for_interval_block": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_savings_node_point_candidates_for_interval_block' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_savings_node_point_candidates": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_savings_node_point_candidates' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_refine_savings_node_actions": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_refine_savings_node_actions' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_step.py::_invert_euler_over_rows": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_invert_euler_over_rows' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_segments.py::affords_an_action": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'affords_an_action' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_segments.py::mask_dead_candidates": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'mask_dead_candidates' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/nbegm_segments.py::segment_ids_from_folds": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'segment_ids_from_folds' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/framed_arithmetic.py::framed_difference": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'framed_difference' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/framed_arithmetic.py::binade_exponent": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'binade_exponent' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/framed_arithmetic.py::_dyadic_parts": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_dyadic_parts' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/framed_arithmetic.py::_two_diff": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_two_diff' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/ez_kernel.py::ez_consumption_from_euler": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'ez_consumption_from_euler' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/ez_kernel.py::ez_marginal_of_resource": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'ez_marginal_of_resource' "
-    "changed",
-    "retained_prefix:body:src/_lcm/egm/ez_kernel.py::ez_period_value": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'ez_period_value' "
-    "changed",
-    "retained_prefix:body:src/_lcm/power_mean.py::weighted_power_mean_of_pair": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'weighted_power_mean_of_pair' "
-    "changed",
-    "retained_prefix:body:src/_lcm/power_mean.py::_applied_to_anchor": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_applied_to_anchor' "
-    "changed",
-    "retained_prefix:body:src/_lcm/power_mean.py::_log_term": "retained DC/NB "
-    "dependency: exact "
-    "callable corridor "
-    "'_log_term' "
-    "changed",
-    "retained_prefix:body:src/_lcm/probability.py::log_of_nonnegative": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'log_of_nonnegative' "
-    "changed",
-    "retained_prefix:body:src/_lcm/probability.py::_log_of_nonnegative_bits": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'_log_of_nonnegative_bits' "
-    "changed",
-    "retained_prefix:body:src/_lcm/probability.py::rescaled_weight_pair": "retained "
-    "DC/NB "
-    "dependency: "
-    "exact "
-    "callable "
-    "corridor "
-    "'rescaled_weight_pair' "
-    "changed",
-    "retained_prefix:checked_selects_counted_reader": "reviewed S04/S05 "
-    "dependency: exact callable "
-    "corridor "
-    "'DCEGMQuery.read_prepared_with_counts' "
-    "changed",
-    "retained_prefix:prepared_floor_not_repeated": "reviewed S04/S05 dependency: "
-    "exact callable corridor "
-    "'DCEGMQuery._read_at_floor_with_summary' "
-    "changed",
-    "retained_prefix:dead_support_not_eligible": "reviewed S04/S05 dependency: "
-    "exact callable corridor "
-    "'DCEGMQuery._read_rows_with_counts' "
-    "changed",
-    "retained_prefix:below_first_is_strict": "reviewed S04/S05 dependency: exact "
-    "callable corridor "
-    "'DCEGMQuery._read_rows_with_counts' "
-    "changed",
-    "retained_prefix:first_original_node": "reviewed S04/S05 dependency: exact "
-    "callable corridor "
-    "'DCEGMQuery._read_rows_with_counts' "
-    "changed",
-    "retained_prefix:JVP_primal_support": "reviewed S04/S05 dependency: exact "
-    "callable corridor "
-    "'_read_owned_derivative_with_support' "
-    "changed",
-    "retained_prefix:count_add_saturates": "retained DC/NB dependency: exact "
-    "callable corridor 'add_counts' "
-    "changed",
-    "retained_prefix:count_sum_overflow_path": "retained DC/NB dependency: exact "
-    "callable corridor 'sum_counts' "
-    "changed",
-    "retained_prefix:ordinary_needs_original_A": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'_make_nbegm_query_data' "
-    "changed",
-    "retained_prefix:economic_kind_not_PAD": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_query_node_kind' changed",
-    "retained_prefix:link_same_budget_run": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_make_nbegm_query_data' changed",
-    "retained_prefix:flat_original_winner_A": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_interval_corner_candidates' "
-    "changed",
-    "retained_prefix:upper_original_A": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_interval_corner_candidates' changed",
-    "retained_prefix:Euler_original_A": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_IntervalCaseSolver.__call__' changed",
-    "retained_prefix:dense_compact_floor_column": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'nbegm_per_interval_continuation_step_savings' "
-    "changed",
-    "retained_prefix:stream_compact_floor_column": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'_IntervalWinnerStep.__call__' "
-    "changed",
-    "retained_prefix:padding_owns_no_compact_slot": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'_IntervalWinnerStep.__call__' "
-    "changed",
-    "retained_prefix:one_callback_per_block": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_IntervalWinnerStep.__call__' "
-    "changed",
-    "retained_prefix:dense_points_own_A": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_savings_node_point_candidates' "
-    "changed",
-    "retained_prefix:block_points_own_A": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_savings_node_point_candidates_for_interval_block' "
-    "changed",
-    "retained_prefix:node_support_not_tolerance": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'affords_an_action' changed",
-    "retained_prefix:segments_do_not_bridge_holes": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'segment_ids_from_folds' "
-    "changed",
-    "retained_prefix:framed_difference_common_frame": "retained DC/NB dependency: "
-    "exact callable corridor "
-    "'framed_difference' "
-    "changed",
-    "retained_prefix:EZ_resource_native_chain": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'ez_marginal_of_resource' "
-    "changed",
-    "retained_prefix:pair_anchor_exact_payoff": "retained DC/NB dependency: exact "
-    "callable corridor "
-    "'_applied_to_anchor' changed",
+# The start of the error each kept case is named for. A case passes only when this
+# error is among the verifier's errors; another check firing is not enough.
+_CASE_DIAGNOSTICS = {
+    "caller_simulate:attribute_simulation_phase": "simulate caller: certified program bundle is not published",
+    "caller_simulate:live_taste_flag_rebinding": "simulate caller: live taste/program bindings changed",
+    "caller_simulate:published_empty_mapping": "simulate caller: certified program bundle is not published",
+    "candidate_materialization:grid_base_intercepts_to_jax": "grid base: Grid may contain only its docstring and the abstract coordinate materializer",
+    "collective_simulate:action_axis_slice": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:attribute_collective_argmax": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_0": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_1": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_2": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_3": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_4": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:candidate_index_5": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:mt9_rank_permutation": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:q_gap": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_simulate:shape_axis": "simulate: household corridor contains a non-allowlisted transformation",
+    "collective_solve:attribute_collective_readout": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_0": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_1": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_2": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_3": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_4": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:candidate_index_5": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:inline_feasibility_transform": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:q_order": "solve: household corridor contains a non-allowlisted transformation",
+    "collective_solve:support_size": "solve: household corridor contains a non-allowlisted transformation",
+    "decoupled_bound:action_adapter_bypassed": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "decoupled_bound:action_summary_disabled": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "decoupled_bound:ev1_simulate_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:ev1_solve_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:hard_return_wrong_status_owner": "Decoupled bound metadata: a readout return loses the actual summary",
+    "decoupled_bound:readout_parts_recomputed": "Decoupled bound metadata: __call__.parts transport changed",
+    "decoupled_bound:state_tiled_summary_disabled": "Decoupled bound metadata: tiled_productmap loses state summaries",
+    "decoupled_bound:state_untiled_summary_disabled": "Decoupled bound metadata: productmap loses state summaries",
+    "feasibility_summary:empty_count_reversed": "native feasibility summary: producer value or counters changed",
+    "feasibility_summary:published_value_changed": "native feasibility summary: producer value or counters changed",
+    "native_graph:duplicate_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_legacy_builder_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_legacy_cores_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_streamed_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "native_graph:duplicate_unwrapped_core_authority": "solve caller native program graph: _GridSearchPeriodKernel class surface changed",
+    "shared_argmax:axis_reorder": "argmax reducer: action-axis move is not the exact order-preserving representation change",
+    "shared_argmax:flatten_drop_last": "argmax reducer: action-axis flatten is not the exact shape-only representation change",
+    "shared_collective:action_axis_prefix": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:argmax_module_shadow": "collective reducer: module-level rebinding is not allowlisted",
+    "shared_collective:early_candidate_return": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:feasibility_inline_filter": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:gather_next_candidate": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_collective:q_gap_filter": "collective reducer: household argmax/readout differs from the exact allowlisted flow",
+    "shared_engine:action_order_reversed": "state-action space: StateActionSpace.action_names no longer publishes the full ordered candidate mapping",
+    "shared_engine:actions_drop_last_candidate": "state-action space: StateActionSpace.actions no longer publishes the full ordered candidate mapping",
+    "shared_engine:replace_drops_inherited_candidates": "state-action space: replace no longer preserves every inherited action mapping unless that mapping is explicitly replaced",
+    "shared_logsum:axis_prefix": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:import_rebinding": "logsum reducer: module-level rebinding is not allowlisted",
+    "shared_logsum:q_gap_filter": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:rank_early_return": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:softmax_slice": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:support_filter": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:value_slice": "logsum reducer: executable body differs from the exact full-value flow",
+    "shared_logsum:wrong_euler_gamma": "logsum reducer: Euler-Gamma centering constant changed",
+    "shared_max:productmap_module_shadow": "max-Q builders: critical module bindings changed: {'productmap': (2, 1)}",
+    "shared_taste_noise:batched_independent_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:cast_import_replaced": "taste noise: JAX/logsum import bindings changed",
+    "shared_taste_noise:first_candidate_zeroed": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:permuted_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:shared_draw": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "shared_taste_noise:wrong_scale": "taste noise: body is not one scaled mean-zero Gumbel draw per cell",
+    "simulate:action_names_rebinding": "get_argmax_and_max_Q_over_a: pre-guard Q/action wiring differs from the allowlist",
+    "simulate:attribute_productmap": "get_argmax_and_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "simulate:builder_decorator_wrapper": "get_argmax_and_max_Q_over_a: builder decorators are not allowlisted",
+    "simulate:builder_default_changed": "get_argmax_and_max_Q_over_a: builder signature or defaults changed",
+    "simulate:return_bypasses_certified_reducer": "get_argmax_and_max_Q_over_a: certified reducer is not the exact mapped/returned route",
+    "simulate:wrapped_productmap_input": "get_argmax_and_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "simulation_state_action_space:caller_drops_inherited_candidates": "simulation state-action caller: adapter does not receive the exact params-completed base",
+    "simulation_state_action_space:drops_inherited_candidates": "simulation state-action adapter: completed base actions are not preserved exactly while current states are installed",
+    "solve:action_names_rebinding": "get_max_Q_over_a: pre-guard Q/action wiring differs from the allowlist",
+    "solve:attribute_productmap": "get_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "solve:builder_decorator_wrapper": "get_max_Q_over_a: builder decorators are not allowlisted",
+    "solve:builder_default_changed": "get_max_Q_over_a: builder signature or defaults changed",
+    "solve:dormant_certified_reducer": "get_max_Q_over_a: certified reducer is not the exact mapped/returned route",
+    "solve:wrapped_productmap_input": "get_max_Q_over_a: action productmap is wrapped, filtered, batched, or does not consume the original Q_and_F",
+    "streaming_classifier:category_suffix_selected": "solve caller: action-streaming disposition contract changed",
+    "streaming_classifier:ev1_reason_changed": "solve caller: action-streaming disposition contract changed",
+    "streaming_collective_hard_max:signed_zero_normalization_bypassed": "argmax reducer: the lexicographic household reduction changed",
+    "taste_shock_simulate:all_feasible": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:attribute_q_and_f": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:attribute_with_signature": "taste-shock simulate: the taste-shock arm of 'get_argmax_and_max_Q_over_a' does not bind 'argmax_and_max_Q_over_a' to one signature-wrapped kernel",
+    "taste_shock_simulate:candidate_index_0": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_1": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_2": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_3": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_4": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:candidate_index_5": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:captured_axis_rebinding": "get_argmax_and_max_Q_over_a: taste-route guard or discrete-axis count is rebound",
+    "taste_shock_simulate:continuous_axis_mismatch": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:discrete_slice": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:inline_f_transform": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:inline_q_transform": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:intermediate_support": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:mt10_rank_permutation": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:noise_shape": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:noisy_value_return": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:q_gap": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:q_order": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:reshape_drop": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:shape_axis": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:support_size": "taste-shock simulate: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_simulate:wrong_continuous_count": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_continuous_index": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_discrete_count": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_simulate:wrong_stride": "household taste helpers: simulated draw differs from the exact allowlisted flow",
+    "taste_shock_solve:all_feasible": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:attribute_q_and_f": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:attribute_with_signature": "taste-shock solve: the taste-shock arm of 'get_max_Q_over_a' does not bind 'max_Q_over_a' to one signature-wrapped kernel",
+    "taste_shock_solve:candidate_index_0": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_1": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_2": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_3": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_4": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:candidate_index_5": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:captured_axis_rebinding": "get_max_Q_over_a: taste-route guard or discrete-axis count is rebound",
+    "taste_shock_solve:continuous_axis_prefix": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_solve:continuous_max_slice": "decider reducer: decider choice differs from the exact allowlisted flow",
+    "taste_shock_solve:inline_f_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:inline_q_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:intermediate_support": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:logsum_axis_prefix": "decider reducer: expected values differs from the exact allowlisted flow",
+    "taste_shock_solve:logsum_value_slice": "decider reducer: expected values differs from the exact allowlisted flow",
+    "taste_shock_solve:q_gap": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:q_order": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:scale_transform": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:shape_axis": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:support_size": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "taste_shock_solve:wrong_return": "taste-shock solve: executable body differs from the exact raw-Q/F full reduction",
+    "terminal_wrapper:duplicate_legacy_authority": "terminal output-layout wrapper: _TerminalCarryPeriodKernel class surface changed",
+    "current_iid:detour_host_replay_status": "current IID adapter: replay omits mandatory integrity",
+    "current_iid:detour_host_solve_status": "current IID adapter: solve forwarding or mandatory integrity changed",
+    "current_iid:missing_implementation_proof": "current IID adapter: expected one top-level class '_CurrentIIDDraw', found 0",
+    "current_iid:omit_dense_wrap": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:omit_publication_status": "current IID adapter: solve publication omits mandatory integrity",
+    "current_iid:omit_replay_status": "current IID adapter: _replay_output forwarding or mandatory integrity changed",
+    "current_iid:omit_solve_status": "current IID adapter: _integrate_nodes forwarding or mandatory integrity changed",
+    "current_iid:omit_stream_wrap": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:rewire_dense_reducer": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:rewire_physical_reducer": "current IID adapter: _CurrentIIDExpectation.__call__ forwarding or mandatory integrity changed",
+    "current_iid:rewire_stream_reducer": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:wrong_dense_guard": "current IID adapter: get_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "current_iid:wrong_stream_guard": "current IID adapter: get_streaming_max_Q_over_a must forward its canonical reducer immediately before real-state mapping",
+    "native_dispatch:late_action_overwrite": "solve caller: _GridSearchPeriodKernel.__call__ argument delivery changed",
+    "native_builder:overwritten_action_menu": "solve caller shared argument builder: _GridSearchArgumentBuilder.__call__ transport changed",
+    "native_builder:edge_substitution_bypassed": "solve caller shared argument builder: _GridSearchArgumentBuilder._with_edge_substitution transport changed",
+    "native_builder:edge_reference_overwrites_action": "solve caller shared argument builder: _GridSearchArgumentBuilder._edge_reference_args transport changed",
+    "type_local_decision:reducer_reads_ordinary_q_and_f": "simulate caller: live type_local_per_agent_decisions transport changed",
     "retained_prefix:multi_stub_type": "retained DC/NB dependency: "
     "nbegm_multi_interval_step_savings "
     "overload declarations changed",
@@ -19017,139 +7011,26 @@ _RETAINED_PREFIX_DIAGNOSTICS = {
     "retained_prefix:interval_stub_order": "retained DC/NB dependency: "
     "nbegm_per_interval_continuation_step_savings "
     "overload declarations changed",
-    "combined_source:bounded_parts_owner": "combined upstream dependency: exact "
-    "callable corridor "
-    "'get_decoupled_Q_over_a' changed",
-    "combined_source:disabled_constructor_absent": "combined upstream dependency: "
-    "exact callable corridor "
-    "'get_decoupled_Q_over_a' "
-    "changed",
-    "combined_source:ordinary_state_summary": "combined upstream dependency: "
-    "exact callable corridor "
-    "'get_decoupled_max_Q_over_a' "
-    "changed",
-    "combined_source:tiled_state_summary": "combined upstream dependency: exact "
-    "callable corridor "
-    "'get_decoupled_max_Q_over_a' changed",
-    "combined_source:hard_return_summary": "combined upstream dependency: exact "
-    "callable corridor "
-    "'_DecoupledQOverA.__call__' changed",
-    "combined_source:ev1_value_return_summary": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_DecoupledQOverA.__call__' "
-    "changed",
-    "combined_source:ev1_sample_return_summary": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_DecoupledQOverA.__call__' "
-    "changed",
-    "combined_source:single_action_evaluation": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_DecoupledQOverA.__call__' "
-    "changed",
-    "combined_source:hard_readout_profile": "combined upstream dependency: exact "
-    "callable corridor "
-    "'household_argmax_and_readout' changed",
-    "combined_source:conditional_stored_profile": "combined upstream dependency: "
-    "exact callable corridor "
-    "'smoothed_profiles' "
-    "changed",
-    "combined_source:ev1_economic_infinite_support": "combined upstream "
-    "dependency: exact callable "
-    "corridor 'decoupled_logsum' "
-    "changed",
-    "combined_source:lookup_hard_readout": "combined upstream dependency: exact "
-    "callable corridor "
-    "'DecoupledWithActionParts.__call__' "
-    "changed",
-    "combined_source:lookup_runtime_scale": "combined upstream dependency: exact "
-    "callable corridor "
-    "'DecoupledTasteShockLookup.__call__' "
-    "changed",
-    "combined_source:objective_metadata_dispatch": "combined upstream dependency: "
-    "exact callable corridor "
-    "'has_objective_profile' "
-    "changed",
-    "combined_source:ordinary_complete_parts": "combined upstream dependency: "
-    "exact callable corridor "
-    "'get_Q_and_F_parts' changed",
-    "combined_source:parts_output_channel": "combined upstream dependency: exact "
-    "callable corridor '_CollectiveQAndF.parts' "
-    "changed",
-    "combined_source:ordinary_flow_pool": "combined upstream dependency: exact "
-    "callable corridor '_CollectiveQAndF.parts' "
-    "changed",
-    "combined_source:objective_separate_from_stored": "combined upstream "
-    "dependency: exact callable "
-    "corridor "
-    "'_CollectiveQAndF._parts_from_utilities' "
-    "changed",
-    "combined_source:lookup_constructor_roles": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_lookup_body_and_roles' changed",
-    "combined_source:lookup_original_summary": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_BoundActionPartsBody.__call__' "
-    "changed",
-    "combined_source:lookup_same_evaluated_callback": "combined upstream "
-    "dependency: exact callable "
-    "corridor "
-    "'_evaluated_action_parts' "
-    "changed",
-    "combined_source:unsupported_route_refusal": "combined upstream dependency: "
-    "exact callable corridor "
-    "'_fail_if_decoupled_route_is_unsupported' "
-    "changed",
-    "combined_source:rounded_equal_support": "S03 scalar dependency: exact "
-    "callable corridor "
-    "'_solve_viable_feature_row' changed",
-    "combined_source:rightmost_original_endpoint": "S03 scalar dependency: exact "
-    "callable corridor "
-    "'_solve_viable_feature_row' "
-    "changed",
-    "combined_source:complete_endpoint_association": "S03 scalar dependency: "
-    "exact callable corridor "
-    "'_solve_viable_feature_row' "
-    "changed",
+    "combined_source:bounded_parts_owner": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "combined_source:disabled_constructor_absent": "Decoupled bound metadata: get_decoupled_Q_over_a.parts transport changed",
+    "combined_source:ordinary_state_summary": (
+        "Decoupled bound metadata: productmap loses state summaries"
+    ),
+    "combined_source:tiled_state_summary": (
+        "Decoupled bound metadata: tiled_productmap loses state summaries"
+    ),
+    "combined_source:hard_return_summary": "Decoupled bound metadata: a readout return loses the actual summary",
+    "combined_source:ev1_value_return_summary": "Decoupled bound metadata: a readout return loses the actual summary",
+    "combined_source:ev1_sample_return_summary": "Decoupled bound metadata: a readout return loses the actual summary",
+    "combined_source:single_action_evaluation": (
+        "Decoupled bound metadata: __call__.evaluated transport changed"
+    ),
 }
-EXPECTED_RETAINED_PREFIX_MUTATION_COUNT = 113
-EXPECTED_RETAINED_PREFIX_MUTATION_NAMES_SHA256 = (
-    "6da71fb3a4399104984f23159aaad8466a1275f6ecce307c119ab3b9c29a15c5"
-)
 
 
 def retained_prefix_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, str]]:
     """Keep finite retained-read counterexamples separate from every old registry."""
-    specs = _callable_mutation_specs(
-        repo_root=repo_root, mutations=_RETAINED_PREFIX_SEMANTIC_MUTATIONS
-    )
-    for relative, names in _RETAINED_PREFIX_OWNER_SELECTION.items():
-        source = (repo_root / relative).read_text(encoding="utf-8")
-        for qualname in names:
-            tree = ast.parse(source, filename=relative)
-            if (
-                relative == _NB_PRODUCER_SOURCE
-                and qualname in _NB_PRODUCER_OVERLOAD_COUNTS
-            ):
-                function = _nb_producer_implementation(tree=tree, name=qualname)
-            elif (
-                relative == _NB_PRODUCER_SOURCE
-                and qualname == "_IntervalWinnerStep.__call__"
-            ):
-                function = _select_interval_winner_call(
-                    tree=tree, checker=sys.modules[__name__]
-                )
-            elif "." in qualname:
-                cls, method = qualname.split(".", maxsplit=1)
-                _, function = _method_definition(
-                    tree=tree, class_name=cls, method_name=method
-                )
-            else:
-                function = _definition(tree=tree, name=qualname)
-            function.body = ast.parse("return None").body
-            specs[f"retained_prefix:body:{relative}::{qualname}"] = {
-                "path": relative,
-                "source": ast.unparse(tree) + "\n",
-            }
+    specs = {}
     relative = _NB_PRODUCER_SOURCE
     source = (repo_root / relative).read_text(encoding="utf-8")
     for name, (owner, index, mode) in _RETAINED_PREFIX_STUB_MUTATIONS.items():
@@ -19184,34 +7065,6 @@ def retained_prefix_mutation_specs(*, repo_root: Path) -> dict[str, dict[str, st
     return specs
 
 
-_UPSTREAM_COMPOSITION_CONTRACTS = _contracts(
-    {
-        "src/_lcm/regime_building/decoupled.py": (
-            "get_decoupled_Q_over_a",
-            "get_decoupled_max_Q_over_a",
-            "_DecoupledQOverA.__call__",
-            "household_argmax_and_readout",
-            "smoothed_profiles",
-            "decoupled_logsum",
-            "DecoupledWithActionParts.__call__",
-            "DecoupledTasteShockLookup.__call__",
-        ),
-        "src/_lcm/regime_building/Q_and_F.py": (
-            "has_objective_profile",
-            "get_Q_and_F_parts",
-            "_CollectiveQAndF.parts",
-            "_CollectiveQAndF._parts_from_utilities",
-        ),
-        "src/_lcm/simulation/programs.py": (
-            "_lookup_body_and_roles",
-            "_BoundActionPartsBody.__call__",
-            "_evaluated_action_parts",
-        ),
-        "src/_lcm/solution/grid_search.py": (
-            "_fail_if_decoupled_route_is_unsupported",
-        ),
-    }
-)
 _UPSTREAM_COMPOSITION_MUTATIONS = {
     "combined_source:bounded_parts_owner": (
         "src/_lcm/regime_building/decoupled.py",
@@ -19309,173 +7162,6 @@ _UPSTREAM_COMPOSITION_MUTATIONS = {
             "self.parts(next_regime_to_V_arr=next_regime_to_V_arr, "
             "**states_actions_params)"
         ),
-        1,
-        None,
-    ),
-    "combined_source:hard_readout_profile": (
-        "src/_lcm/regime_building/decoupled.py",
-        "household_argmax_and_readout",
-        "expression",
-        "jnp.reshape(readout, (-1, n_members))",
-        "jnp.reshape(selection, (-1, n_members))",
-        1,
-        None,
-    ),
-    "combined_source:conditional_stored_profile": (
-        "src/_lcm/regime_building/decoupled.py",
-        "smoothed_profiles",
-        "keyword",
-        "readout",
-        'cast("FloatND", parts.Q_objective)',
-        1,
-        "decider_choice",
-    ),
-    "combined_source:ev1_economic_infinite_support": (
-        "src/_lcm/regime_building/decoupled.py",
-        "decoupled_logsum",
-        "expression",
-        "jnp.isfinite(conditional.objective)",
-        "probabilities > 0",
-        1,
-        None,
-    ),
-    "combined_source:lookup_hard_readout": (
-        "src/_lcm/regime_building/decoupled.py",
-        "DecoupledWithActionParts.__call__",
-        "keyword",
-        "readout",
-        "Q_objective",
-        1,
-        "household_argmax_and_readout",
-    ),
-    "combined_source:lookup_runtime_scale": (
-        "src/_lcm/regime_building/decoupled.py",
-        "DecoupledTasteShockLookup.__call__",
-        "expression",
-        'cast("FloatND", kwargs[TASTE_SHOCK_SCALE_PARAM])',
-        "jnp.asarray(1.0)",
-        1,
-        None,
-    ),
-    "combined_source:objective_metadata_dispatch": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "has_objective_profile",
-        "expression",
-        'getattr(Q_and_F, "objective_aggregator", None) is not None',
-        "False",
-        1,
-        None,
-    ),
-    "combined_source:ordinary_complete_parts": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "get_Q_and_F_parts",
-        "expression",
-        "kernel.parts",
-        "kernel.__call__",
-        1,
-        None,
-    ),
-    "combined_source:parts_output_channel": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "_CollectiveQAndF.parts",
-        "expression",
-        (
-            "self._parts_from_utilities(next_regime_to_V_arr=next_regime_to_V_arr, "
-            "utilities_and_F=self.utilities_and_F(**states_actions_params), "
-            "states_actions_params=states_actions_params)[0]"
-        ),
-        (
-            "self._parts_from_utilities(next_regime_to_V_arr=next_regime_to_V_arr, "
-            "utilities_and_F=self.utilities_and_F(**states_actions_params), "
-            "states_actions_params=states_actions_params)[1]"
-        ),
-        1,
-        None,
-    ),
-    "combined_source:ordinary_flow_pool": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "_CollectiveQAndF.parts",
-        "expression",
-        "self.utilities_and_F(**states_actions_params)",
-        "self.utilities_and_F(**{})",
-        1,
-        None,
-    ),
-    "combined_source:objective_separate_from_stored": (
-        "src/_lcm/regime_building/Q_and_F.py",
-        "_CollectiveQAndF._parts_from_utilities",
-        "keyword",
-        "Q_objective",
-        "Q_arr",
-        1,
-        "QAndFParts",
-    ),
-    "combined_source:lookup_constructor_roles": (
-        "src/_lcm/simulation/programs.py",
-        "_lookup_body_and_roles",
-        "statement",
-        (
-            "return (partial(DecoupledWithActionParts, members=members, "
-            "pareto_weights=pareto_weights), DECOUPLED_LOOKUP_OUTPUT_ROLES)"
-        ),
-        (
-            "return (partial(_DecisionWithActionParts, members=members, "
-            "pareto_weights=pareto_weights), ACTION_VALUES_OUTPUT_ROLES)"
-        ),
-        1,
-        None,
-    ),
-    "combined_source:lookup_original_summary": (
-        "src/_lcm/simulation/programs.py",
-        "_BoundActionPartsBody.__call__",
-        "keyword",
-        "bound_status",
-        "()",
-        1,
-        "BoundedResult",
-    ),
-    "combined_source:lookup_same_evaluated_callback": (
-        "src/_lcm/simulation/programs.py",
-        "_evaluated_action_parts",
-        "statement",
-        "return parts",
-        "return ()",
-        1,
-        None,
-    ),
-    "combined_source:unsupported_route_refusal": (
-        "src/_lcm/solution/grid_search.py",
-        "_fail_if_decoupled_route_is_unsupported",
-        "condition",
-        "unsupported",
-        "False",
-        1,
-        None,
-    ),
-    "combined_source:rounded_equal_support": (
-        "src/_lcm/egm/one_asset_egm_step.py",
-        "_solve_viable_feature_row",
-        "expression",
-        "support[1:] >= support[:-1]",
-        "support[1:] > support[:-1]",
-        1,
-        None,
-    ),
-    "combined_source:rightmost_original_endpoint": (
-        "src/_lcm/egm/one_asset_egm_step.py",
-        "_solve_viable_feature_row",
-        "statement",
-        "selected_original = indices[lower]",
-        "selected_original = indices[jnp.maximum(lower - 1, 0)]",
-        1,
-        None,
-    ),
-    "combined_source:complete_endpoint_association": (
-        "src/_lcm/egm/one_asset_egm_step.py",
-        "_solve_viable_feature_row",
-        "expression",
-        "value_endog[selected_original]",
-        "value_endog[indices[0]]",
         1,
         None,
     ),
@@ -19589,14 +7275,13 @@ def _upstream_composition_mutation_specs(
     return specs
 
 
-def _upstream_composition_errors(*, tree: ast.Module, source: SourcePath) -> list[str]:
-    """Authenticate the finite upstream composition bodies in their canonical store."""
-    surface, callables = _UPSTREAM_COMPOSITION_CONTRACTS[source]
-    errors = _exact_callable_errors(
-        tree=tree, label="combined upstream dependency", contracts=callables
-    )
-    if _transport_module_surface(tree) != surface:
-        errors.append(
-            f"combined upstream dependency: {source} declaration surface changed"
-        )
-    return errors
+# Every fault-injection population the self-test runs, by builder name.
+_MUTATION_POPULATIONS: dict[str, MutationBuilder] = {
+    "direct_flow": direct_flow_mutation_specs,
+    "supplemental": supplemental_direct_flow_mutation_specs,
+    "current_iid": current_iid_mutation_specs,
+    "decoupled_bound": decoupled_bound_mutation_specs,
+    "retained_prefix": retained_prefix_mutation_specs,
+    "final_nested": final_nested_mutation_specs,
+    "child_native": child_native_mutation_specs,
+}

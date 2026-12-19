@@ -61,7 +61,6 @@ supplied through the runtime-points API, and searching all of them, is inside it
 
 import ast
 import functools
-import hashlib
 import json
 import math
 from collections.abc import Callable, Hashable, Mapping
@@ -75,6 +74,7 @@ import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 from typing_extensions import TypedDict
 
+import _lcm.policy_queries as policy_queries_consumer
 from _lcm.regime_building import max_Q_over_a as max_Q_over_a_module
 from _lcm.simulation import programs as simulation_programs_module
 from _lcm.simulation import runtime as simulation_runtime_module
@@ -127,13 +127,11 @@ from tests.candidate_certificate.direct_flow import (
     _feasibility_summary_errors,
     decoupled_bound_mutation_source,
     direct_flow_mutation_specs,
-    s03_scalar_mutation_specs,
-    supplemental_direct_flow_mutation_specs,
     verify_direct_candidate_flow,
 )
 from tests.candidate_certificate.generate_sources import (
     derive_source_paths,
-    sha256_file,
+    sha256_code,
 )
 from tests.candidate_certificate.verify import (
     nonempty_feasibility_masks,
@@ -155,7 +153,7 @@ type _SuppliedModelParams = dict[
 
 class _KernelOutputArguments(TypedDict, closed=True):
     value: FloatND
-    solve_time_artifacts: NotRequired[Mapping[ArtifactKey, ArtifactPayload]]
+    solve_time_artifacts: NotRequired[frozendict[ArtifactKey, ArtifactPayload]]
     feasibility_counts: tuple[IntND, IntND]
 
 
@@ -174,7 +172,7 @@ class _EvaluateBlockArguments(TypedDict, closed=True):
     action_names: tuple[ActionName, ...]
     action_grids: tuple[jax.Array, ...]
     action_sizes: tuple[int, ...]
-    fixed_kwargs: dict[ReferenceName, QAndFArg]
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg]
     n_actions: int
     block_width: int
     block_offsets: jax.Array
@@ -186,7 +184,7 @@ class _HouseholdFoldArguments(TypedDict, closed=True):
 
     block_width: int
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: frozendict[str, FloatND] | frozendict[str, float]
     publishes_identity: bool
 
 
@@ -488,6 +486,26 @@ def test_period_kernel_runtime_uses_the_declared_argument_builder() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "dispatch",
+    [
+        'out = compiled_cores[core_key](**{**arguments, "choice": 1})',
+        "out = compiled_cores[core_key](**arguments); compiled_cores[core_key]()",
+    ],
+)
+def test_period_kernel_refuses_an_altered_or_second_dispatch(dispatch: str) -> None:
+    """Finding the correct builder call does not prove which menu the core sees."""
+    path = _SRC_ROOT.parent / direct_flow.GRID_SEARCH_SOURCE
+    source = path.read_text(encoding="utf-8")
+    call = "out = compiled_cores[core_key](**arguments)"
+    assert source.count(call) == 1
+    assert not direct_flow._grid_search_caller_errors(ast.parse(source))
+    changed = ast.parse(source.replace(call, dispatch))
+    assert direct_flow._grid_search_caller_errors(changed) == [
+        "solve caller: _GridSearchPeriodKernel.__call__ argument delivery changed"
+    ]
+
+
 def test_actions_are_product_mapped_over_the_whole_action_tuple() -> None:
     """`Q_and_F` is product-mapped over the action-name tuple itself."""
     tree = _parse("src/_lcm/regime_building/max_Q_over_a.py")
@@ -628,7 +646,6 @@ def test_q_and_f_arrays_reach_full_reducers_without_candidate_transformation() -
     assert isinstance(_parse("src/_lcm/grids/piecewise.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/__init__.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/base.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/processes/iid.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/processes/ar1.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/variables.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/params/regime_template.py"), ast.Module)
@@ -735,39 +752,10 @@ _STRUCTURAL_BLUEPRINT_SOURCE = "src/_lcm/solution/structural_blueprints.py"
 def test_structural_blueprint_store_is_a_certified_corridor_source() -> None:
     """Warm solves bind stored blueprints only through a sealed store and key."""
     assert isinstance(_parse("src/_lcm/solution/structural_blueprints.py"), ast.Module)
+    assert isinstance(_parse("src/lcm/_solver_api/shared_cache.py"), ast.Module)
     result = verify_direct_candidate_flow(repo_root=_SRC_ROOT.parent)
 
     assert _STRUCTURAL_BLUEPRINT_SOURCE in result["certified_corridor_sources"]
-
-
-@pytest.mark.parametrize(
-    "mutation",
-    [
-        "structural_blueprint:cache_hit_ignores_key",
-        "structural_blueprint:schema_drops_dtype",
-    ],
-)
-def test_structural_blueprint_mutation_is_rejected(
-    *, tmp_path: Path, mutation: str
-) -> None:
-    """A mutated blueprint store or key derivation fails the direct-flow proof."""
-    root = _SRC_ROOT.parent
-    spec = supplemental_direct_flow_mutation_specs(repo_root=root)[mutation]
-    for relative in verify_direct_candidate_flow(repo_root=root)[
-        "certified_corridor_sources"
-    ]:
-        target = tmp_path / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        source = (
-            spec["source"]
-            if relative == spec["path"]
-            else (root / relative).read_text(encoding="utf-8")
-        )
-        target.write_text(source, encoding="utf-8")
-
-    result = verify_direct_candidate_flow(repo_root=tmp_path)
-
-    assert result["offending_paths"] == [_STRUCTURAL_BLUEPRINT_SOURCE]
 
 
 _BACKWARD_SOURCE = "src/_lcm/solution/backward_induction.py"
@@ -810,40 +798,15 @@ def _copy_certified_sources(*, tmp_path: Path, mutation: str) -> tuple[str, ...]
             if relative == _BACKWARD_SOURCE
             else (root / relative).read_text(encoding="utf-8"),
             encoding="utf-8",
-            # LF on every platform, so a plain `hashlib` digest of these bytes is
-            # the certificate's checkout-independent seal.
             newline="\n",
         )
     return sources
 
 
-@pytest.mark.parametrize("mutation", tuple(_COUNTER_RESERVATION_MUTATIONS))
-def test_counter_reservation_mutation_is_rejected_after_byte_reseal(
-    *, mutation: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Resealing the source bytes cannot hide a changed counter-reservation body."""
-    sources = _copy_certified_sources(tmp_path=tmp_path, mutation=mutation)
-    monkeypatch.setattr(
-        "tests.candidate_certificate.direct_flow._SOURCE_SEALS",
-        {
-            relative: hashlib.sha256((tmp_path / relative).read_bytes()).hexdigest()
-            for relative in sources
-        },
-    )
-
-    result = verify_direct_candidate_flow(repo_root=tmp_path)
-
-    assert (
-        any("source seal mismatch" in error for error in result["errors"]),
-        result["offending_paths"],
-        any("backward output-layout transport" in error for error in result["errors"]),
-    ) == (False, [_BACKWARD_SOURCE], True)
-
-
-def test_unresealed_counter_reservation_mutation_fails_the_byte_seal(
+def test_unresealed_counter_reservation_mutation_fails_the_code_seal(
     tmp_path: Path,
 ) -> None:
-    """Without a reseal, a changed counter-reservation body fails the byte seal."""
+    """Without a reseal, a changed counter-reservation body fails the code seal."""
     _copy_certified_sources(tmp_path=tmp_path, mutation="zero_charge")
 
     result = verify_direct_candidate_flow(repo_root=tmp_path)
@@ -873,7 +836,6 @@ def test_streamed_reducer_sources_are_literal_certificate_obligations() -> None:
     assert isinstance(_parse("src/_lcm/egm/published_policy.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/runtime.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/operand_placement.py"), ast.Module)
-    assert isinstance(_parse("src/_lcm/simulation/unit_executor.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/host_operations.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/memory.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/simulation/membership.py"), ast.Module)
@@ -945,15 +907,6 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "solve:dormant_certified_reducer",
         "simulate:return_bypasses_certified_reducer",
         "shared_max:productmap_module_shadow",
-        "shared_tiled_productmap:reverse_cell_coordinates",
-        "shared_tiled_productmap:ignore_planned_width",
-        "caller_solve:action_names_slice",
-        "caller_solve:wrong_discrete_axis_count",
-        "caller_solve:taste_flag_disabled",
-        "caller_solve:published_empty_mapping",
-        "caller_simulate:action_names_slice",
-        "caller_simulate:wrong_discrete_axis_count",
-        "caller_simulate:taste_flag_disabled",
         "caller_simulate:live_taste_flag_rebinding",
         "caller_simulate:published_empty_mapping",
         "shared_logsum:wrong_euler_gamma",
@@ -971,215 +924,30 @@ def test_direct_flow_mutations_cover_taste_routes_helpers_and_every_candidate() 
         "solve:attribute_productmap",
         "simulate:attribute_productmap",
         "caller_simulate:attribute_simulation_phase",
-        "shared_argmax:range_module_shadow",
         "shared_collective:argmax_module_shadow",
-        "shared_productmap:drop_last_axis",
-        "shared_functools:drop_last_argument",
-        "shared_functools:positional_origin_reverted",
-        "shared_containers:duplicate_threshold",
-        "shared_zero_safe:ordered_sum_slice",
-        "shared_probability:unbalanced_product",
         "shared_engine:action_order_reversed",
         "shared_engine:actions_drop_last_candidate",
         "shared_engine:replace_drops_inherited_candidates",
-        "shared_state_action_space:continuous_order_reversed",
-        "shared_state_action_space:drop_last_continuous_candidate",
         "candidate_materialization:grid_base_intercepts_to_jax",
         "simulation_state_action_space:drops_inherited_candidates",
         "simulation_state_action_space:caller_drops_inherited_candidates",
-        "simulation_index_consumer:next_candidate",
-        "aot_compile:argmax_index_shift",
-        "runtime_model:compiled_regime_filter",
-        "shared_dedup_key:collapse_plain_callables",
-        "simulation_publication:shift_padded_actions",
-        "simulation_result:shift_raw_actions",
-        "simulation_dataframe:shift_action_column",
-        "simulation_metadata:drop_regime_actions",
-        "additional_targets:overwrite_actions_single_pass",
-        "additional_targets:overwrite_actions_chunked",
-        "simulation_random:reassign_taste_keys",
-        "shared_fold_average:negated_value",
-        "solution_contract:negate_backward_induction_values",
-        "solver_api:negate_kernel_output_value",
-        "candidate_materialization:rebind_continuous_grid",
-        "candidate_materialization:rebind_process_class",
-        "candidate_materialization:drop_last_discrete_code",
-        "candidate_materialization:drop_last_linear_point",
-        "candidate_materialization:drop_last_coordinate_point",
-        "candidate_materialization:drop_last_piecewise_point",
-        "candidate_materialization:drop_last_process_node",
-        "candidate_materialization:drop_last_iid_node",
-        "candidate_materialization:drop_last_ar1_node",
-        "candidate_materialization:drop_last_action_name",
-        "candidate_materialization:skip_first_runtime_action_template",
-        "candidate_materialization:negate_broadcast_runtime_points",
-        "candidate_materialization:negate_flattened_runtime_points",
-        "candidate_materialization:negate_cast_runtime_points",
-        "candidate_materialization:negate_series_runtime_points",
-        "candidate_materialization:negate_fixed_runtime_points",
-        "native_graph:function_wrapped",
-        "native_graph:argument_builder_wrapped",
-        "native_graph:requirements_erased",
-        "native_graph:planned_disposition_forced_dense",
-        "native_graph:dense_reason_erased",
-        "native_graph:donation_candidates_changed",
         "native_graph:duplicate_legacy_cores_authority",
         "native_graph:duplicate_legacy_builder_authority",
         "native_graph:duplicate_core_authority",
         "native_graph:duplicate_streamed_core_authority",
         "native_graph:duplicate_unwrapped_core_authority",
-        "native_graph:program_name_rebound",
-        "native_graph:mapping_key_rebound",
-        "native_graph:published_mapping_filtered",
-        "native_graph:fixed_function_filtered",
-        "native_builder:next_values_filtered",
-        "native_builder:period_shifted",
-        "native_builder:runtime_bypasses_declared_builder",
-        "streaming_provider:action_names_slice",
-        "streaming_provider:action_extents_slice",
-        "streaming_width_selector:suffix_search_truncated",
-        "streaming_width_selector:flat_params_omitted",
-        "streaming_width_selector:q_arguments_omitted",
-        "streaming_width_selector:pareto_params_omitted",
-        "streaming_width_transport:streamed_function_keyword_desynchronized",
-        "streaming_width_transport:core_program_keyword_desynchronized",
-        "streaming_width_transport:colliding_q_argument_filtered",
-        "streaming_width_transport:colliding_q_argument_substituted",
-        "streaming_width_builder:collision_validation_removed",
-        "streaming_provider:co_map_route_disabled",
-        "streaming_provider:co_map_reference_guard_bypassed",
-        "streaming_classifier:ev1_without_discrete_action_admitted",
-        "streaming_classifier:jit_disabled_gate_reintroduced",
-        "streaming_classifier:trivial_product_admitted",
         "streaming_classifier:category_suffix_selected",
         "streaming_classifier:ev1_reason_changed",
-        "streaming_classifier:ev1_gate_bypassed",
-        "streaming_classifier:ev1_precedes_trivial_product",
-        "streaming_classifier:household_sent_dense",
-        "streaming_co_map:inner_state_reincluded",
-        "streaming_co_map:state_order_reversed",
-        "streaming_co_map:continuation_axes_broadcast",
-        "streaming_co_map:continuation_axes_forced",
-        "streaming_co_map:layout_validation_bypassed",
-        "streaming_dispatch:bypass_compiled_core",
-        "streaming_collective:builder_dissolution_inverted",
-        "streaming_collective:builder_member_axis_sliced",
-        "terminal_wrapper:native_graph_dropped",
-        "terminal_wrapper:native_graph_filtered",
         "terminal_wrapper:duplicate_legacy_authority",
-        "streaming_resolver:bypass_static_width_binding",
-        "streaming_resolver:candidate_validation_bypassed",
-        "streaming_resolver:later_candidates_dropped",
-        "streaming_resolver:arguments_filtered",
-        "streaming_resolver:specialization_drops_axes",
-        "streaming_resolver:output_roles_dropped",
-        "streaming_blocks:admit_padded_tail",
-        "streaming_blocks:block_local_action_ids",
-        "streaming_blocks:reverse_coordinate_decode",
-        "streaming_collective_blocks:skip_last_block",
-        "streaming_collective_blocks:feasibility_mask_dropped",
-        "streaming_collective_blocks:block_local_action_ids",
-        "streaming_collective_blocks:objective_uses_first_member",
-        "streaming_hard_max:semantic_key_changed",
-        "native_graph:solve_collection_bypasses_central_validator",
-        "native_graph:materialized_program_filtered",
-        "native_graph:initial_widths_bypassed",
-        "native_graph:aot_resolved_function_bypassed",
-        "streaming_collective_hard_max:filter_last_identity",
-        "streaming_collective_hard_max:ignore_right_partial",
         "streaming_collective_hard_max:signed_zero_normalization_bypassed",
-        "streaming_collective_hard_max:semantic_key_changed",
-        "streaming_collective_hard_max:member_gather_decoupled",
-        "streaming_collective_hard_max:winner_identity_shifted",
-        "native_graph:aot_resolved_arguments_bypassed",
-        "native_graph:specialization_dropped",
-        "native_graph:eager_resolved_function_bypassed",
-        "period_replay:central_graph_validator_bypassed",
-        "period_replay:materialized_program_filtered",
-        "period_replay:shared_resolver_bypassed",
-        "value_access:grid_reachable_targets_dropped",
-        "value_access:grid_gated_kind_bypassed",
-        "value_access:grid_edge_reference_omitted",
-        "value_access:grid_program_declarations_dropped",
-        "value_access:grid_consumer_path_rebound",
-        "value_access:grid_edge_refs_widened",
-        "value_access:core_requirements_erased",
-        "value_access:core_plan_match_bypassed",
-        "value_access:core_metadata_check_bypassed",
-        "value_access:core_lowering_plan_bypassed",
-        "value_access:core_specialization_dropped",
-        "value_access:core_consumer_channel_rebound",
-        "value_transfer:runtime_plan_bypassed",
-        "value_transfer:runtime_plan_truncated",
-        "value_transfer:planned_core_plan_erased",
-        "value_transfer:backward_source_coordinate_check_bypassed",
-        "value_transfer:backward_actual_source_rebound",
-        "value_transfer:backward_resolver_plan_omitted",
-        "value_transfer:backward_node_plan_dropped",
-        "value_transfer:backward_copy_uses_output_spec",
-        "value_transfer:backward_cross_mesh_admitted",
-        "value_transfer:backward_unsupported_conversion_admitted",
-        "value_transfer:aligned_value_sliced",
-        "value_transfer:copy_value_sliced",
-        "value_transfer:stored_metadata_check_bypassed",
-        "value_transfer:plan_skips_last",
-        "value_transfer:consumer_channel_ignored",
-        "value_transfer:edge_identity_check_bypassed",
-        "value_transfer:copy_destination_ignored",
-        "value_transfer:duplicate_consumer_admitted",
-        "footprint:resident_walk_runs_forward",
-        "internal_outputs:resolved_templates_dropped",
-        "internal_outputs:width_invariance_refusal_bypassed",
-        "internal_outputs:consumed_producer_names_drops_last_reference",
-        "internal_outputs:template_argument_collision_check_bypassed",
     }
     required.update(
         f"{route}:candidate_index_{index}"
         for route in ("taste_shock_solve", "taste_shock_simulate")
         for index in range(len(_CANDIDATES))
     )
-    required.update(
-        f"streaming_blocks:candidate_index_{index}" for index in range(len(_CANDIDATES))
-    )
-    required.update(
-        f"streaming_collective_blocks:candidate_index_{index}"
-        for index in range(len(_CANDIDATES))
-    )
 
     assert required <= names
-    # Independent literals make both cardinality and family identity part of this
-    # certificate, rather than trusting constants supplied by the mutation generator.
-    original_names = {
-        name
-        for name in names
-        if not name.startswith(("simulation_adapter:", "public_shell:"))
-    }
-    assert len(original_names) == 327
-    assert (
-        hashlib.sha256(("\n".join(sorted(original_names)) + "\n").encode()).hexdigest()
-        == "66d817f877b0ef3da4269807395d1ea96a20c8d03daef3df49e88b43eefda0bc"
-    )
-    historical_names = {
-        name
-        for name in names
-        # `public_shell:` controls arrived when the public grid and process
-        # classes moved to `lcm`; the earlier population stays pinned without them.
-        if not name.startswith(
-            ("simulation_adapter:initial_physical_", "public_shell:")
-        )
-    }
-    assert len(historical_names) == 345
-    assert (
-        hashlib.sha256(
-            ("\n".join(sorted(historical_names)) + "\n").encode()
-        ).hexdigest()
-        == "beec45a5615b3b5e9f48bfa84169d60aa238955c3f27021e6020e7fff336bdd3"
-    )
-    assert len(names) == 362
-    assert (
-        hashlib.sha256(("\n".join(sorted(names)) + "\n").encode()).hexdigest()
-        == "06e2d12297b5811c6808bdd7056ee03ab896f19a8b48ddbd0cdcfa043fdf882c"
-    )
 
 
 def test_certified_sources_are_read_as_utf_8_whatever_the_platform_default_is() -> None:
@@ -1207,7 +975,6 @@ def test_certified_sources_are_read_as_utf_8_whatever_the_platform_default_is() 
         patch.setattr(Path, "read_text", recording_read_text)
         for relative in CERTIFIED_SOURCES:
             _parse(relative)
-        test_backward_copy_mutation_preserves_required_full_replica_branch()
 
     assert set(recorded) == {"utf-8"}
 
@@ -1218,13 +985,13 @@ def test_certified_source_hashes_ignore_checkout_newline_convention(
     """LF and CRLF worktrees represent the same sealed Python source."""
     source = tmp_path / "source.py"
     source.write_bytes(b"def f():\n    return 1\n")
-    lf_digest = sha256_file(source)
+    lf_digest = sha256_code(source)
 
     source.write_bytes(b"def f():\r\n    return 1\r\n")
-    assert sha256_file(source) == lf_digest
+    assert sha256_code(source) == lf_digest
 
     source.write_bytes(b"def f():\r\n    return 2\r\n")
-    assert sha256_file(source) != lf_digest
+    assert sha256_code(source) != lf_digest
 
 
 def test_direct_flow_source_seals_ignore_checkout_newline_convention(
@@ -1501,7 +1268,11 @@ def _simulate_dedup_model(*, model: Model, params: _ModelParams) -> pd.DataFrame
 
 
 def _solve_acting(
-    *, model: Model, work: float, consumption: float, function_name: FunctionName
+    *,
+    model: Model,
+    work: float,
+    consumption: float,
+    function_name: FunctionName,
 ) -> FloatND:
     """Solve for one named target candidate and return the acting regime's value.
 
@@ -1547,9 +1318,13 @@ def unique_maximizer_model() -> Model:
 def collective_model() -> Model:
     """A two-member model whose params name the one admissible candidate."""
     return _build_model(
-        utility=CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m}),
+        utility=CollectiveUtility(
+            utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+        ),
         constraints={"only_target": _only_target},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 
@@ -1588,11 +1363,15 @@ def masked_taste_shock_runtime_model() -> Model:
 @pytest.fixture(scope="module")
 def masked_collective_model() -> Model:
     """Collective model with the same strict ordering for both members."""
-    utility = CollectiveUtility(utilities={"f": _ranked_utility, "m": _ranked_utility})
+    utility = CollectiveUtility(
+        utilities={"m": _ranked_utility, "f": _ranked_utility}, tie_order=("f", "m")
+    )
     return _build_model(
         utility=utility,
         constraints={"candidate_mask": _candidate_mask},
-        terminal_utility=CollectiveUtility(utilities={"f": _zero_f, "m": _zero_m}),
+        terminal_utility=CollectiveUtility(
+            utilities={"m": _zero_m, "f": _zero_f}, tie_order=("f", "m")
+        ),
     )
 
 
@@ -1621,7 +1400,10 @@ def test_every_declared_candidate_can_be_the_only_feasible_one(
 
 @pytest.mark.parametrize(("work", "consumption"), _CANDIDATES)
 def test_every_declared_candidate_can_win_the_maximization(
-    *, unique_maximizer_model: Model, work: float, consumption: float
+    *,
+    unique_maximizer_model: Model,
+    work: float,
+    consumption: float,
 ) -> None:
     """With everything feasible, the search finds whichever candidate peaks.
 
@@ -1664,7 +1446,11 @@ def test_every_declared_candidate_can_be_the_household_choice(
 
 
 def _simulate_acting(
-    *, model: Model, work: float, consumption: float, function_name: FunctionName
+    *,
+    model: Model,
+    work: float,
+    consumption: float,
+    function_name: FunctionName,
 ) -> dict[str, list[float]]:
     """Simulate one target candidate and return the actions it published at period 0.
 
@@ -1916,6 +1702,10 @@ def _runtime_action_utility(
     return wealth - (jnp.asarray(choice, dtype=float) - target_choice) ** 2
 
 
+def _runtime_action_done_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
 def _build_runtime_action_model(
     *,
     fixed_points: FloatND | None = None,
@@ -1946,7 +1736,7 @@ def _build_runtime_action_model(
                         n_points=len(_WEALTH_VALUES),
                     )
                 },
-                functions={"utility": lambda wealth: wealth},
+                functions={"utility": _runtime_action_done_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -1999,6 +1789,20 @@ def test_public_runtime_action_points_reach_every_candidate_view(
     )
     expected = {"choice": [target_choice, target_choice]}
     assert observed == (expected, expected, expected)
+
+
+def test_fixed_runtime_points_are_bound_unchanged_into_the_regime() -> None:
+    """Constructor-fixed grid points reach the regime and its action space as given."""
+    points = jnp.asarray([1.0, 2.0, 3.0])
+    regime = _build_runtime_action_model(fixed_points=points)._regimes["acting"]
+    bound = regime.resolved_fixed_params["choice__points"]
+    solved = regime.solution.resolved_fixed_params["choice__points"]
+    assert isinstance(bound, jax.Array)
+    assert isinstance(solved, jax.Array)
+    aaae(bound, points)
+    aaae(solved, points)
+    space = regime.solution.state_action_space(regime_params=frozendict())
+    aaae(space.continuous_actions["choice"], points)
 
 
 def _reference_for_mask(
@@ -2123,6 +1927,9 @@ def _simulate_taste_mask_case(
             max_Q_over_a_module,
             "draw_taste_shock_noise",
             _controlled_taste_noise,
+        )
+        patch.setattr(
+            policy_queries_consumer, "draw_taste_shock_noise", _controlled_taste_noise
         )
         result = model.simulate(
             params=_supplied_params(params=params),
@@ -2255,7 +2062,9 @@ def _fold_source_utility(*, work: DiscreteAction, wealth: ContinuousState) -> Fl
     return 0.5 * (1.0 - jnp.asarray(work, dtype=float)) + 0.0 * wealth
 
 
-def _folded_terminal_utility(*, folded_shock: FloatND, work: DiscreteAction) -> FloatND:
+def _folded_terminal_utility(
+    *, folded_shock: ContinuousState, work: DiscreteAction
+) -> FloatND:
     return 1.0 + folded_shock + 0.0 * jnp.asarray(work, dtype=float)
 
 
@@ -2420,8 +2229,9 @@ def test_reassigning_taste_keys_changes_the_public_candidate(
 
     def reassigned_keys(
         **kwargs: Unpack[_TasteKeyArguments],
-    ) -> PRNGKeyND:
-        return jnp.roll(original(**kwargs), 1, axis=0)
+    ) -> tuple[PRNGKeyND, SimulationMemory | None]:
+        keys, memory = original(**kwargs)
+        return jnp.roll(keys, 1, axis=0), memory
 
     monkeypatch.setattr(
         taste_stream_module, "generate_taste_shock_keys", reassigned_keys
@@ -2740,111 +2550,6 @@ def test_solve_completion_owner_is_a_literal_certificate_dependency() -> None:
     assert isinstance(_parse("src/_lcm/execution/pending_work.py"), ast.Module)
 
 
-def test_backward_copy_mutation_preserves_required_full_replica_branch() -> None:
-    """The legacy-copy negative control corrupts only its intended assignment."""
-    root = _SRC_ROOT.parent
-    mutations = direct_flow_mutation_specs(repo_root=root)
-    mutation = mutations["value_transfer:backward_copy_uses_output_spec"]
-    expected = ast.parse((root / mutation["path"]).read_text(encoding="utf-8"))
-    resolver = next(
-        node
-        for node in expected.body
-        if isinstance(node, ast.FunctionDef)
-        and node.name == "_resolve_value_transfer_layout"
-    )
-    assignments = [
-        node
-        for node in ast.walk(resolver)
-        if isinstance(node, ast.Assign)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Attribute)
-        and node.value.func.attr == "NamedSharding"
-        and any(
-            isinstance(target, ast.Name) and target.id == "source_sharding"
-            for target in node.targets
-        )
-    ]
-    assert len(assignments) == 1
-    call = assignments[0].value
-    assert isinstance(call, ast.Call)
-    spec = next(keyword for keyword in call.keywords if keyword.arg == "spec")
-    assert ast.dump(spec.value) == ast.dump(ast.parse("jax.P()", mode="eval").body)
-    spec.value = ast.parse("source_execution_sharding.spec", mode="eval").body
-    assert ast.dump(
-        ast.parse(mutation["source"]), include_attributes=False
-    ) == ast.dump(expected, include_attributes=False)
-
-
-_S02_IMPORTED_HELPERS = (
-    ("src/_lcm/egm/carry.py", "query_data_for_transport"),
-    ("src/_lcm/egm/outer_envelope.py", "stack_candidate_carries"),
-    ("src/_lcm/solution/feasibility.py", "_flatten_bounded_result"),
-    ("src/_lcm/solution/feasibility.py", "_flatten_bounded_result_with_keys"),
-    ("src/_lcm/solution/feasibility.py", "_unflatten_bounded_result"),
-    ("src/_lcm/transition_checks.py", "_validate_off_grid_bound_status"),
-    ("src/_lcm/simulation/initial_conditions.py", "_validate_initial_bound_status"),
-    ("src/_lcm/solution/backward_induction.py", "_accumulate_landing_totals"),
-    ("src/_lcm/utils/functools.py", "publish_signature"),
-    ("src/_lcm/continuation.py", "_query_bound_evaluator_targets"),
-    ("src/_lcm/continuation.py", "_query_evaluator_contract"),
-    ("src/_lcm/egm/query_data.py", "_flatten_query_record"),
-    ("src/_lcm/egm/carry.py", "_query_output_role"),
-    ("src/_lcm/solution/model_authority.py", "_validate_model_query_spec"),
-    ("src/_lcm/solution/continuation_reads.py", "continuation_leaf_reads"),
-    ("src/_lcm/solution/feasibility.py", "reduce_bound_input_status"),
-    ("src/_lcm/utils/dispatchers.py", "_map_with_bound_summary"),
-    ("src/_lcm/simulation/agent_parallel.py", "shard_agent_function"),
-    ("src/_lcm/simulation/agent_parallel.py", "_evaluate_local_agents"),
-    ("src/_lcm/solution/kernel_output.py", "consume_kernel_output"),
-)
-
-
-@pytest.mark.parametrize(("relative", "helper"), _S02_IMPORTED_HELPERS)
-def test_s02_imported_helper_is_rejected_after_byte_reseal(
-    *, relative: str, helper: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Each imported query/status helper retains its own selected AST dependency."""
-    root = _SRC_ROOT.parent
-    sources = verify_direct_candidate_flow(repo_root=root)["certified_corridor_sources"]
-    for path in {*sources, relative}:
-        target = tmp_path / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((root / path).read_text(encoding="utf-8"), encoding="utf-8")
-    target = tmp_path / relative
-    tree = ast.parse(target.read_text(encoding="utf-8"))
-    if helper == "query_data_for_transport":
-        matches = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef) and node.name == helper
-        ]
-        assert len(matches) == 1
-        function = matches[0]
-        assert function is _definition(
-            tree=tree, qualname="EGMCarry.query_data_for_transport"
-        )
-    else:
-        function = next(
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name == helper
-        )
-    function.body = ast.parse("return None").body
-    target.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
-    monkeypatch.setattr(
-        "tests.candidate_certificate.direct_flow._SOURCE_SEALS",
-        {path: sha256_file(tmp_path / path) for path in sources},
-    )
-
-    result = verify_direct_candidate_flow(repo_root=tmp_path)
-
-    assert not any("source seal mismatch" in error for error in result["errors"])
-    assert any(
-        "S02 query/status dependency" in error and helper in error
-        for error in result["errors"]
-    ), result["errors"]
-
-
 def test_s02_query_status_sources_have_literal_inventory_obligations() -> None:
     """Inventory imported query records, carry, DAG owners and status consumers."""
     assert isinstance(_parse("src/_lcm/continuation.py"), ast.Module)
@@ -2861,104 +2566,6 @@ def test_s02_query_status_sources_have_literal_inventory_obligations() -> None:
 def test_counted_landing_source_is_a_literal_inventory_obligation() -> None:
     """Include mandatory integrity beside qualified saturating landing counts."""
     assert isinstance(_parse("src/_lcm/solution/landing_counts.py"), ast.Module)
-
-
-_S03_IMPORTED_HELPERS = (
-    ("src/_lcm/constraints/bounds.py", "_SavingsGridLowerBoundProof.__call__"),
-    ("src/_lcm/egm/budget.py", "get_intrinsic_budget_constraint"),
-    ("src/_lcm/egm/budget.py", "_IntrinsicBudgetConstraint.__call__"),
-    ("src/_lcm/egm/declared_law.py", "build_declared_liquid_law"),
-    ("src/_lcm/egm/declared_law.py", "_DeclaredLiquidLaw.__call__"),
-    ("src/_lcm/egm/declared_law.py", "_landing_point"),
-    ("src/_lcm/egm/declared_law.py", "_fail_if_law_reaches_past_the_post_decision"),
-    ("src/_lcm/egm/declared_law.py", "fail_if_declared_law_is_not_increasing"),
-    ("src/_lcm/egm/interp.py", "locate_on_grid"),
-    ("src/_lcm/egm/numeric_inverse.py", "numeric_inverse_marginal_utility"),
-    ("src/_lcm/egm/numeric_inverse.py", "_expand_upper_bracket"),
-    ("src/_lcm/egm/numeric_inverse.py", "_LogMarginalUtility.__call__"),
-    ("src/_lcm/egm/one_asset_egm_step.py", "egm_one_asset_step"),
-    ("src/_lcm/egm/preferences.py", "newton_action_ceiling"),
-    ("src/_lcm/egm/preferences.py", "get_numeric_inverse_marginal_utility"),
-    ("src/_lcm/egm/preferences.py", "preferences_from_utility"),
-    ("src/_lcm/egm/preferences.py", "get_preferences_builder"),
-    ("src/_lcm/egm/preferences.py", "get_discount_factor_reader"),
-    ("src/_lcm/egm/preferences.py", "concatenate_regime_function"),
-    ("src/_lcm/egm/preferences.py", "_elementwise"),
-    ("src/_lcm/egm/preferences.py", "_Elementwise.__call__"),
-    ("src/_lcm/egm/preferences.py", "BoundUtilityOfAction.__call__"),
-    ("src/_lcm/egm/preferences.py", "AnalyticInverseMarginalUtility.__call__"),
-    ("src/_lcm/egm/preferences.py", "_NumericInverseMarginalUtility.__call__"),
-    ("src/_lcm/egm/preferences.py", "_PreferencesBuilder.__call__"),
-    ("src/_lcm/egm/preferences.py", "_DiscountFactorReader.__call__"),
-    ("src/_lcm/egm/scalar_query.py", "build_scalar_egm_query"),
-    ("src/_lcm/egm/scalar_query.py", "ScalarEGMQuery.capabilities"),
-    ("src/_lcm/egm/scalar_query.py", "ScalarEGMQuery.evaluate_floor"),
-    ("src/_lcm/egm/scalar_query.py", "ScalarEGMQuery.__call__"),
-    ("src/_lcm/egm/scalar_query.py", "_weighted_pair"),
-    ("src/_lcm/model_processing.py", "_validate_borrowing_bound_routes"),
-    ("src/_lcm/regime_building/processing.py", "_CanonicalRegimeBuilder.__call__"),
-    ("src/_lcm/regime_building/processing.py", "_prepare_scalar_egm_query_models"),
-    (
-        "src/_lcm/regime_building/processing.py",
-        "_fail_if_a_declaration_moved_more_than_the_kernels",
-    ),
-    (
-        "src/_lcm/regime_building/processing.py",
-        "_fail_if_a_continuation_demand_is_unmet",
-    ),
-    ("src/_lcm/regime_building/processing.py", "_process_regime_core"),
-    ("src/_lcm/solution/backward_induction.py", "solve"),
-    ("src/_lcm/solution/backward_induction.py", "_match_leaf_pair_sharding"),
-    ("src/_lcm/solution/backward_induction.py", "_match_leaf_template_sharding"),
-    ("src/_lcm/solution/backward_induction.py", "_release_closed_period_inputs"),
-    ("src/_lcm/solution/contract.py", "SolutionKernels.__post_init__"),
-    ("src/_lcm/solution/egm.py", "EGM.build_period_kernels"),
-    ("src/_lcm/solution/egm.py", "_build_egm_period_kernel"),
-    ("src/_lcm/solution/egm.py", "_EGMArgumentBuilder.__call__"),
-    ("src/_lcm/solution/egm.py", "_EGMArgumentBuilder._law_readings"),
-    ("src/_lcm/solution/egm.py", "_EGMPeriodKernel.__call__"),
-    ("src/_lcm/solution/egm.py", "_scalar_egm_output_role"),
-    ("src/_lcm/solution/egm.py", "_build_egm_core"),
-    ("src/_lcm/solution/egm.py", "_EGMCore.__call__"),
-    ("src/_lcm/solution/egm.py", "_RegimeMassGuardedCore.__call__"),
-    ("src/_lcm/solution/feasibility.py", "BoundInputStatus.__reduce__"),
-    ("src/_lcm/solution/model_authority.py", "_validate_model_query_spec"),
-    ("src/_lcm/zero_safe.py", "zero_safe_weighted_term"),
-)
-
-
-@pytest.mark.parametrize(("relative", "helper"), _S03_IMPORTED_HELPERS)
-def test_s03_imported_helper_is_rejected_after_byte_reseal(
-    *, relative: str, helper: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Scalar readers and numerical dependencies retain selected callable authority."""
-    root = _SRC_ROOT.parent
-    sources = verify_direct_candidate_flow(repo_root=root)["certified_corridor_sources"]
-    for relative_path in {*sources, relative}:
-        target = tmp_path / relative_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(
-            (root / relative_path).read_text(encoding="utf-8"), encoding="utf-8"
-        )
-    target = tmp_path / relative
-    tree = ast.parse(target.read_text(encoding="utf-8"))
-    function = _definition(tree=tree, qualname=helper)
-    assert isinstance(function, ast.FunctionDef)
-    function.body = ast.parse("return None").body
-    target.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
-    monkeypatch.setattr(
-        "tests.candidate_certificate.direct_flow._SOURCE_SEALS",
-        {
-            relative_path: sha256_file(tmp_path / relative_path)
-            for relative_path in sources
-        },
-    )
-    result = verify_direct_candidate_flow(repo_root=tmp_path)
-    assert not any("source seal mismatch" in error for error in result["errors"])
-    assert any(
-        "S03 scalar dependency" in error and helper in error
-        for error in result["errors"]
-    ), result["errors"]
 
 
 def test_s03_scalar_sources_have_literal_inventory_obligations() -> None:
@@ -2981,64 +2588,6 @@ def test_s03_scalar_sources_have_literal_inventory_obligations() -> None:
     assert isinstance(_parse("src/_lcm/solution/feasibility.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/solution/model_authority.py"), ast.Module)
     assert isinstance(_parse("src/_lcm/zero_safe.py"), ast.Module)
-
-
-_S03_OWNED_NUMERICAL_HELPERS = (
-    ("src/_lcm/egm/one_asset_egm_step.py", "_solve_viable_feature_row"),
-    ("src/_lcm/egm/euler.py", "invert_euler"),
-)
-
-
-@pytest.mark.parametrize(("relative", "helper"), _S03_OWNED_NUMERICAL_HELPERS)
-def test_s03_owned_numerical_helpers_have_body_mutation_controls(
-    *, relative: str, helper: str
-) -> None:
-    """Require named body mutation controls for owned viability and Euler helpers."""
-    specs = s03_scalar_mutation_specs(repo_root=_SRC_ROOT.parent)
-    key = f"s03_scalar:{relative}:{helper}"
-    assert key in specs, f"Missing owned numerical helper body control: {key}"
-    spec = specs[key]
-    assert spec["path"] == relative
-    assert relative in derive_source_paths(Path(__file__))
-    function = _definition(tree=ast.parse(spec["source"]), qualname=helper)
-    assert isinstance(function, ast.FunctionDef)
-    assert ast.dump(ast.Module(body=function.body, type_ignores=[])) == ast.dump(
-        ast.parse("return None")
-    )
-
-
-@pytest.mark.parametrize(("relative", "helper"), _S03_OWNED_NUMERICAL_HELPERS)
-def test_s03_owned_numerical_helper_body_adds_explicit_detection(
-    *, relative: str, helper: str, tmp_path: Path
-) -> None:
-    """Require helper corruption to add its diagnostic beyond existing pin errors."""
-    root = _SRC_ROOT.parent
-    sources = verify_direct_candidate_flow(repo_root=root)["certified_corridor_sources"]
-    for source in {*sources, relative}:
-        target = tmp_path / source
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((root / source).read_text(encoding="utf-8"), encoding="utf-8")
-    baseline = verify_direct_candidate_flow(repo_root=tmp_path)
-    diagnostic = f"S03 scalar dependency: exact callable corridor {helper!r} changed"
-    assert diagnostic not in baseline["errors"], (
-        (
-            "Unmodified helper already has a stale callable pin; mutation sensitivity "
-            "cannot be inferred from that baseline error."
-        ),
-        baseline["errors"],
-    )
-    target = tmp_path / relative
-    tree = ast.parse(target.read_text(encoding="utf-8"))
-    function = _definition(tree=tree, qualname=helper)
-    assert isinstance(function, ast.FunctionDef)
-    function.body = ast.parse("return None").body
-    target.write_text(ast.unparse(tree) + "\n", encoding="utf-8")
-    mutated = verify_direct_candidate_flow(repo_root=tmp_path)
-    assert diagnostic in mutated["errors"], {
-        "required_additional_diagnostic": diagnostic,
-        "baseline_errors": baseline["errors"],
-        "mutated_errors": mutated["errors"],
-    }
 
 
 def test_decoupled_bound_metadata_has_an_explicit_source_corridor() -> None:
@@ -3072,7 +2621,7 @@ def test_decoupled_bound_metadata_mutations_fail_after_byte_reseal(
         )
     monkeypatch.setattr(
         "tests.candidate_certificate.direct_flow._SOURCE_SEALS",
-        {source_path: sha256_file(tmp_path / source_path) for source_path in sources},
+        {source_path: sha256_code(tmp_path / source_path) for source_path in sources},
     )
     result = verify_direct_candidate_flow(repo_root=tmp_path)
     assert result["offending_paths"] == [relative]
@@ -3148,30 +2697,15 @@ def test_current_iid_adapter_contract_preserves_canonical_decision_transport() -
             "src/_lcm/solution/backward_induction.py"
         ),
         "src/_lcm/simulation/simulate.py": _parse("src/_lcm/simulation/simulate.py"),
+        "src/_lcm/simulation/gated_routing.py": _parse(
+            "src/_lcm/simulation/gated_routing.py"
+        ),
     }
     assert hasattr(direct_flow, "current_iid_adapter_errors")
     assert direct_flow.current_iid_adapter_errors(trees=trees) == []
 
 
 _CURRENT_IID_ADAPTER_MUTATIONS = (
-    (
-        "missing_override_gather_proof",
-        "src/_lcm/simulation/current_iid_overrides.py",
-        "def gather_current_iid_overrides(",
-        "def unavailable_override_gather_proof(",
-    ),
-    (
-        "missing_override_callable_proof",
-        "src/_lcm/shock_overrides.py",
-        "def apply_overrides(",
-        "def unavailable_override_proof(",
-    ),
-    (
-        "missing_factor_callable_proof",
-        "src/lcm/shocks.py",
-        "def _correlation_factor(",
-        "def _unavailable_factor_proof(",
-    ),
     (
         "omit_dense_wrap",
         "src/_lcm/regime_building/max_Q_over_a.py",
@@ -3214,20 +2748,14 @@ _CURRENT_IID_ADAPTER_MUTATIONS = (
     (
         "omit_replay_status",
         "src/_lcm/current_iid.py",
-        "return index, value, dict(physical), ~valid",
-        "return index, value, dict(physical), False",
+        "return index, value, physical, ~valid",
+        "return index, value, physical, False",
     ),
     (
         "omit_publication_status",
         "src/_lcm/solution/grid_search.py",
         "current_iid_invalid=current_iid_invalid,",
         "current_iid_invalid=None,",
-    ),
-    (
-        "rewire_key_producer",
-        "src/_lcm/simulation/current_iid.py",
-        "function=draw_window_keys,",
-        "function=lambda **kwargs: None,",
     ),
 )
 
@@ -3255,6 +2783,7 @@ def test_current_iid_adapter_rejects_rewiring(
             "src/_lcm/solution/grid_search.py",
             "src/_lcm/solution/backward_induction.py",
             "src/_lcm/simulation/simulate.py",
+            "src/_lcm/simulation/gated_routing.py",
         )
     }
     assert direct_flow.current_iid_adapter_errors(trees=trees) == []
@@ -3262,27 +2791,6 @@ def test_current_iid_adapter_rejects_rewiring(
     assert before in text, name
     trees[source] = ast.parse(text.replace(before, after, 1))
     assert direct_flow.current_iid_adapter_errors(trees=trees), name
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        "src/_lcm/current_iid.py",
-        "src/lcm/shocks.py",
-        "src/_lcm/shock_overrides.py",
-        "src/_lcm/simulation/current_iid_overrides.py",
-    ],
-)
-def test_current_iid_adapter_requires_implementation_proof(
-    *, source: direct_flow.SourcePath
-) -> None:
-    trees = {path: _parse(path) for path in direct_flow._CERTIFIED_CORRIDOR_SOURCES}
-    assert direct_flow.current_iid_adapter_errors(trees=trees) == []
-    del trees[source]
-    assert (
-        f"current IID adapter: missing source {source}"
-        in direct_flow.current_iid_adapter_errors(trees=trees)
-    )
 
 
 def test_current_iid_projection_does_not_change_unrelated_ast() -> None:

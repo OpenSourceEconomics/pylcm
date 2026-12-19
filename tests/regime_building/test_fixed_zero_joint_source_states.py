@@ -107,16 +107,16 @@ def _lottery_probabilities() -> FloatND:
     return jnp.asarray([0.25, 0.75])
 
 
-def _lottery_wealth(*, match: dict[str, FloatND]) -> ContinuousState:
+def _lottery_wealth(*, match: frozendict[str, FloatND]) -> ContinuousState:
     return match["wealth"]
 
 
-def _other_lottery_wealth(*, other: dict[str, FloatND]) -> ContinuousState:
+def _other_lottery_wealth(*, other: frozendict[str, FloatND]) -> ContinuousState:
     return other["wealth"]
 
 
 def _lottery_wealth_with_driver(
-    *, match: dict[str, FloatND], driver: DiscreteState
+    *, match: frozendict[str, FloatND], driver: DiscreteState
 ) -> ContinuousState:
     return match["wealth"] + driver
 
@@ -217,7 +217,7 @@ def _model(
                 law=law,
             )
         },
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         fixed_params={"p_high": probability} if fixed else {},
         enable_jit=enable_jit,
     )
@@ -298,7 +298,7 @@ def test_fixed_zero_edge_is_removed_and_wealth_kept() -> None:
 
 def test_positive_edge_without_a_wealth_law_is_rejected() -> None:
     """Without the joint lottery, the positive `high` edge has no wealth producer."""
-    with pytest.raises(ModelInitializationError, match=r"Missing: \{'wealth'\}"):
+    with pytest.raises(ModelInitializationError, match=r"Missing: \['wealth'\]"):
         _model(
             source_kind="wealth_source",
             fixed=True,
@@ -360,7 +360,7 @@ def _edge_free_wealth_model(*, enable_jit: bool = False) -> Model:
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": {"low": 0}},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         enable_jit=enable_jit,
     )
 
@@ -503,7 +503,7 @@ def _edge_free_driver_model() -> Model:
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": {"low": 0}},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         enable_jit=False,
     )
 

@@ -39,7 +39,7 @@ strict/non-strict comparison split.
 """
 
 import functools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Literal, NamedTuple, cast, overload
 
@@ -106,6 +106,17 @@ from lcm.typing import (
 # the kernel when the positions are static, a traced 0-d index of JAX's default
 # integer width when they are recovered per cell.
 type JumpPosition = Int[Scalar, ""]
+
+# The summary of one read of a child's continuation off its nodes: the child's
+# query records and, when collected, its read counts.
+type NBEGMChildRead = BoundedResult[None]
+# The summaries of the reads one step made, in the order it made them.
+type NBEGMChildReads = tuple[NBEGMChildRead, ...]
+# Reads the continuation value and its marginal at the given savings, where
+# active, and returns them with the summary of that read.
+type NBEGMContinuationRead = Callable[
+    [FloatND, BoolND], tuple[FloatND, FloatND, NBEGMChildRead]
+]
 
 # Below this |xi| = |phi (1-rho) - 1| the Euler equation is treated as constant in
 # consumption: the closed-form inversion `c = x^(1/xi)` is undefined at xi = 0, so
@@ -409,9 +420,8 @@ def nbegm_multi_interval_step(
     boundary_next_liquid: Float1D | None = None,
     retain_query: Literal[False] = False,
     query_grid: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -438,9 +448,8 @@ def nbegm_multi_interval_step(
     retain_query: Literal[True],
     return_owner: bool = False,
     query_grid: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMQueryStep | _OwnedNBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMQueryStep | _OwnedNBEGMQueryStep, NBEGMChildReads]: ...
 
 
 @overload
@@ -467,9 +476,11 @@ def nbegm_multi_interval_step(
     retain_query: bool = False,
     return_owner: bool = False,
     query_grid: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep,
+    NBEGMChildReads,
+]: ...
 
 
 def nbegm_multi_interval_step(
@@ -495,9 +506,11 @@ def nbegm_multi_interval_step(
     retain_query: bool = False,
     return_owner: bool = False,
     query_grid: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep,
+    NBEGMChildReads,
+]:
     """Solve one period of a piecewise-affine, continuous-budget regime by EGM.
 
     The breakpoints partition the liquid axis into intervals on which cash-on-hand
@@ -602,7 +615,7 @@ def nbegm_multi_interval_step(
     )
 
 
-def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original candidate construction/read order
+def _nbegm_multi_interval_step_selected(
     *,
     next_value: Float1D,
     next_marginal: Float1D,
@@ -625,11 +638,14 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
     retain_query: bool = False,
     return_owner: bool = False,
     query_grid: Float1D | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
+    continuation_read: NBEGMContinuationRead | None = None,
     envelope_read: EnvelopeQueryReader,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep:
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep | _OwnedNBEGMQueryStep,
+    NBEGMChildReads,
+]:
     """Build the unchanged original bank and read it with selected arithmetic."""
+    reads: NBEGMChildReads = ()
     interval_of_grid = jnp.searchsorted(breakpoints, liquid_grid, side="right")
     coh_grid = (
         coh_slopes[interval_of_grid] * liquid_grid + coh_intercepts[interval_of_grid]
@@ -677,13 +693,16 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
     # The floor's optimum is read by a dense consumption search at `coh = floor` —
     # robust to a recurring flat continuation, where the Euler inversion is degenerate.
     (
-        liquid_endog,
-        value_endog,
-        consumption,
-        marginal_endog,
-        saving_endog,
-        flat_corners,
-        flat_savings,
+        (
+            liquid_endog,
+            value_endog,
+            consumption,
+            marginal_endog,
+            saving_endog,
+            flat_corners,
+            flat_savings,
+        ),
+        more_reads,
     ) = _nbegm_flat_interval_candidates(
         flat_indices=flat_indices,
         coh_intercepts=coh_intercepts,
@@ -703,6 +722,7 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         retain_query=retain_query,
         continuation_read=continuation_read,
     )
+    reads = (*reads, *more_reads)
     # Degenerate-inversion guard: where the continuation is flat (a recurring floor
     # gives zero marginal value of liquid), the Euler inversion sends consumption to
     # infinity, so those interior candidates are spurious. Drop the ones not already
@@ -715,22 +735,24 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
     interior_segment = segment_ids_from_folds(endog_grid=liquid_endog)
     next_segment = _next_segment_id(segment=interior_segment)
 
-    endog_parts: list[Float1D] = [liquid_endog]
-    value_parts: list[Float1D] = [value_endog]
-    policy_parts: list[Float1D] = [consumption]
-    marginal_parts: list[Float1D] = [marginal_endog]
-    segment_parts: list[Float1D] = [interior_segment]
-    saving_parts = (
-        [jnp.where(jnp.isnan(liquid_endog), jnp.nan, saving_endog)]
-        if retain_query
-        else None
+    parts = _CandidateParts(
+        endog=(liquid_endog,),
+        value=(value_endog,),
+        policy=(consumption,),
+        marginal=(marginal_endog,),
+        segment=(interior_segment,),
+        saving=(
+            (jnp.where(jnp.isnan(liquid_endog), jnp.nan, saving_endog),)
+            if retain_query
+            else ()
+        ),
     )
 
     # Hard borrowing corner: save nothing, consume all of this point's cash-on-hand,
     # and land wherever the declared law sends the savings grid's lowest node. A
     # candidate over the whole grid, since the constraint binds wherever the no-save
     # corner beats the Euler path.
-    n_endpoint_segments = _append_savings_endpoint_corners(
+    endpoint_corners = _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=coh_grid,
         savings_grid=savings_grid,
@@ -740,46 +762,41 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         coh_slope=coh_slopes[interval_of_grid],
         valid=True,
         first_segment=next_segment,
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
+    parts = parts + endpoint_corners
+    n_endpoint_segments = len(endpoint_corners.segment)
 
     for offset, (edges, values, policies, marginals) in enumerate(flat_corners):
-        endog_parts.append(edges)
-        value_parts.append(values)
-        policy_parts.append(policies)
-        marginal_parts.append(marginals)
-        if saving_parts is not None:
-            saving_parts.append(jnp.full((2,), flat_savings[offset]))
-        segment_parts.append(
-            jnp.full((2,), next_segment + float(n_endpoint_segments + offset))
+        parts = parts + _CandidateParts(
+            endog=(edges,),
+            value=(values,),
+            policy=(policies,),
+            marginal=(marginals,),
+            saving=(jnp.full((2,), flat_savings[offset]),) if retain_query else (),
+            segment=(
+                jnp.full((2,), next_segment + float(n_endpoint_segments + offset)),
+            ),
         )
     first_point_segment = (
         next_segment + float(n_endpoint_segments) + float(len(flat_corners))
     )
-    n_current_boundary_segments = _append_current_feasibility_boundary_candidates(
-        feasibility_partition=feasibility_partition,
-        liquid_grid=liquid_grid,
-        savings_grid=savings_grid,
-        continuation_at_savings=value_next,
-        coh_slopes=coh_slopes,
-        coh_intercepts=coh_intercepts,
-        budget_breakpoints=breakpoints,
-        preferences=preferences,
-        discount_factor=discount_factor,
-        first_segment=first_point_segment,
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+    current_boundary, n_current_boundary_segments = (
+        _current_feasibility_boundary_candidates(
+            feasibility_partition=feasibility_partition,
+            liquid_grid=liquid_grid,
+            savings_grid=savings_grid,
+            continuation_at_savings=value_next,
+            coh_slopes=coh_slopes,
+            coh_intercepts=coh_intercepts,
+            budget_breakpoints=breakpoints,
+            preferences=preferences,
+            discount_factor=discount_factor,
+            first_segment=first_point_segment,
+            retain_saving=retain_query,
+        )
     )
-    _append_boundary_savings_corners(
+    boundary_corners, more_reads = _boundary_savings_corners(
         boundary_savings_targets=boundary_savings_targets,
         boundary_next_liquid=boundary_next_liquid,
         lowest_savings=savings_grid[0],
@@ -791,31 +808,24 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         preferences=preferences,
         discount_factor=discount_factor,
         first_segment=first_point_segment + float(n_current_boundary_segments),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
         continuation_read=continuation_read,
     )
+    reads = (*reads, *more_reads)
+    parts = parts + current_boundary + boundary_corners
 
     if retain_query:
-        if saving_parts is None:
-            raise TypeError(
-                "NB original saving channels must accompany their candidates."
-            )
         published = envelope_read(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=query,
             arithmetic=arithmetic,
             feasibility_partition=feasibility_partition,
             feasible_interval_mask=feasible_interval_mask,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
             return_owner=return_owner,
         )
         value, policy, marginal, saving = published[:4]
@@ -845,20 +855,20 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
                 policy,
                 data,
                 published_owner(value=value, stable_index=published[4]),
-            )
+            ), reads
         return _single_row_nbegm_query_step(
             value=value,
             marginal=marginal,
             policy=policy,
             query_data=data,
-        )
+        ), reads
 
     value, policy, marginal = envelope_read(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=query,
         arithmetic=arithmetic,
         feasibility_partition=feasibility_partition,
@@ -870,7 +880,7 @@ def _nbegm_multi_interval_step_selected(  # noqa: PLR0915 - unchanged original c
         policy=policy,
         coh=coh_query,
         lowest_savings=savings_grid[0],
-    )
+    ), reads
 
 
 class _NBEGMContinuousEulerCandidates(NamedTuple):
@@ -894,7 +904,7 @@ def _nbegm_continuous_euler_candidates(
     preferences: Preferences,
     next_liquid: Float1D,
     marginal_return: Float1D,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]] | None,
+    continuation_read: NBEGMContinuationRead | None,
 ) -> _NBEGMContinuousEulerCandidates:
     """Build the original continuous NB Euler path in resource coordinates."""
     if continuation_read is None:
@@ -926,8 +936,8 @@ class _NBEGMFlatIntervalCandidates(NamedTuple):
     consumption: Float1D
     marginal_endog: Float1D
     saving_endog: Float1D
-    flat_corners: list[tuple[Float1D, Float1D, Float1D, Float1D]]
-    flat_savings: list[ScalarFloat]
+    flat_corners: tuple[tuple[Float1D, Float1D, Float1D, Float1D], ...]
+    flat_savings: tuple[ScalarFloat, ...]
 
 
 def _nbegm_flat_interval_candidates(
@@ -948,14 +958,15 @@ def _nbegm_flat_interval_candidates(
     savings_grid: Float1D,
     next_liquid: Float1D,
     retain_query: bool,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]] | None,
-) -> _NBEGMFlatIntervalCandidates:
+    continuation_read: NBEGMContinuationRead | None,
+) -> tuple[_NBEGMFlatIntervalCandidates, NBEGMChildReads]:
     """Build actual flat-budget optimum candidates in their stored interval order."""
+    reads: NBEGMChildReads = ()
     flat_corners: list[tuple[Float1D, Float1D, Float1D, Float1D]] = []
     flat_savings: list[ScalarFloat] = []
     saving_endog = savings_grid
     for i in flat_indices:
-        floor_result = _floor_optimum(
+        floor_result, floor_result_reads = _floor_optimum(
             floor_coh=coh_intercepts[i],
             next_liquid_grid=next_liquid_grid,
             next_value=next_value,
@@ -966,6 +977,7 @@ def _nbegm_flat_interval_candidates(
             retain_savings=retain_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *floor_result_reads)
         floor_value, floor_policy = floor_result[:2]
         in_flat = endog_interval == i
         if retain_query:
@@ -995,38 +1007,35 @@ def _nbegm_flat_interval_candidates(
         consumption,
         marginal_endog,
         saving_endog,
-        flat_corners,
-        flat_savings,
-    )
+        tuple(flat_corners),
+        tuple(flat_savings),
+    ), reads
 
 
-def _new_nbegm_candidate_parts() -> tuple[
-    list[Float1D], list[Float1D], list[Float1D], list[Float1D], list[Float1D]
-]:
-    """Create the five associated candidate lists without copying numeric leaves."""
-    return [], [], [], [], []
+@dataclass(frozen=True, kw_only=True)
+class _CandidateParts:
+    """Associated candidate channels, each holding its blocks in offer order.
 
+    Adding two records appends the second's blocks channel by channel, without
+    copying numeric leaves. `saving` stays empty when savings are not retained.
+    """
 
-def _append_nbegm_candidate_parts(
-    *,
-    parts: tuple[
-        list[Float1D], list[Float1D], list[Float1D], list[Float1D], list[Float1D]
-    ],
-    candidate: tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
-) -> None:
-    """Append one associated grid/value/policy/marginal/segment record in order."""
-    for target, channel in zip(parts, candidate, strict=True):
-        target.append(channel)
+    endog: tuple[Float1D, ...] = ()
+    value: tuple[Float1D, ...] = ()
+    policy: tuple[Float1D, ...] = ()
+    marginal: tuple[Float1D, ...] = ()
+    segment: tuple[Float1D, ...] = ()
+    saving: tuple[Float1D, ...] = ()
 
-
-def _append_nbegm_economic_parts(
-    *,
-    parts: tuple[list[Float1D], list[Float1D], list[Float1D], list[Float1D]],
-    candidate: tuple[Float1D, Float1D, Float1D, Float1D],
-) -> None:
-    """Append one associated grid/value/policy/marginal record in order."""
-    for target, channel in zip(parts, candidate, strict=True):
-        target.append(channel)
+    def __add__(self, other: _CandidateParts) -> _CandidateParts:
+        return _CandidateParts(
+            endog=self.endog + other.endog,
+            value=self.value + other.value,
+            policy=self.policy + other.policy,
+            marginal=self.marginal + other.marginal,
+            segment=self.segment + other.segment,
+            saving=self.saving + other.saving,
+        )
 
 
 def _linear_extension(
@@ -1077,7 +1086,7 @@ def _linear_extension(
     return y_node + jnp.ldexp(significand, exponent)
 
 
-def _append_current_feasibility_boundary_candidates(
+def _current_feasibility_boundary_candidates(
     *,
     feasibility_partition: ResolvedAxisPartition | None,
     liquid_grid: Float1D,
@@ -1089,13 +1098,8 @@ def _append_current_feasibility_boundary_candidates(
     preferences: Preferences,
     discount_factor: ScalarFloat,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
-) -> int:
+    retain_saving: bool = False,
+) -> tuple[_CandidateParts, int]:
     """Offer every savings node at an equality-owned feasibility boundary.
 
     Feasibility masking separates the Euler path into distinct regions. At a
@@ -1106,11 +1110,12 @@ def _append_current_feasibility_boundary_candidates(
     infeasible interval and masks them normally.
 
     Returns:
-        Number of segment identifiers reserved by the fixed-shape candidate block.
+        Tuple of the candidate block and the number of segment identifiers it
+        reserves.
 
     """
     if feasibility_partition is None:
-        return 0
+        return _CandidateParts(), 0
 
     boundaries = feasibility_partition.values
     n_boundaries = boundaries.shape[0]
@@ -1137,23 +1142,29 @@ def _append_current_feasibility_boundary_candidates(
         & jnp.isfinite(continuation_at_savings)[None, :]
     )
 
-    endog_parts.append(
-        jnp.where(
-            live, jnp.broadcast_to(boundaries[:, None], live.shape), jnp.nan
-        ).reshape(-1)
+    parts = _CandidateParts(
+        endog=(
+            jnp.where(
+                live, jnp.broadcast_to(boundaries[:, None], live.shape), jnp.nan
+            ).reshape(-1),
+        ),
+        value=(jnp.where(live, value, jnp.nan).reshape(-1),),
+        policy=(jnp.where(live, consumption, jnp.nan).reshape(-1),),
+        marginal=(jnp.where(live, marginal, jnp.nan).reshape(-1),),
+        saving=(
+            (jnp.where(live, savings_grid[None, :], jnp.nan).reshape(-1),)
+            if retain_saving
+            else ()
+        ),
+        segment=(
+            first_segment
+            + jnp.arange(n_boundaries * n_savings, dtype=liquid_grid.dtype),
+        ),
     )
-    value_parts.append(jnp.where(live, value, jnp.nan).reshape(-1))
-    policy_parts.append(jnp.where(live, consumption, jnp.nan).reshape(-1))
-    marginal_parts.append(jnp.where(live, marginal, jnp.nan).reshape(-1))
-    if saving_parts is not None:
-        saving_parts.append(jnp.where(live, savings_grid[None, :], jnp.nan).reshape(-1))
-    segment_parts.append(
-        first_segment + jnp.arange(n_boundaries * n_savings, dtype=liquid_grid.dtype)
-    )
-    return n_boundaries * n_savings
+    return parts, n_boundaries * n_savings
 
 
-def _append_boundary_savings_corners(
+def _boundary_savings_corners(
     *,
     boundary_savings_targets: Float1D | None,
     boundary_next_liquid: Float1D | None,
@@ -1166,18 +1177,14 @@ def _append_boundary_savings_corners(
     preferences: Preferences,
     discount_factor: ScalarFloat,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> None:
-    """Add fixed-savings branches where a child feasibility boundary binds."""
+    retain_saving: bool = False,
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_CandidateParts, NBEGMChildReads]:
+    """Offer fixed-savings branches where a child feasibility boundary binds."""
+    reads: NBEGMChildReads = ()
+    parts = _CandidateParts()
     if boundary_savings_targets is None or boundary_next_liquid is None:
-        return
+        return parts, reads
 
     for offset in range(boundary_savings_targets.shape[0]):
         fixed_savings = boundary_savings_targets[offset]
@@ -1188,10 +1195,11 @@ def _append_boundary_savings_corners(
                 value=next_value,
             )
         else:
-            continuation, _unused_marginal = continuation_read(
+            continuation, _unused_marginal, read = continuation_read(
                 fixed_savings,
                 jnp.isfinite(fixed_savings) & (fixed_savings >= lowest_savings),
             )
+            reads = (*reads, read)
         boundary_consumption = coh_grid - fixed_savings
         live = (boundary_consumption > 0.0) & jnp.isfinite(continuation)
         boundary_value = (
@@ -1200,18 +1208,17 @@ def _append_boundary_savings_corners(
         boundary_marginal = coh_slope * preferences.marginal_utility(
             boundary_consumption
         )
-        endog_parts.append(jnp.where(live, liquid_grid, jnp.nan))
-        value_parts.append(jnp.where(live, boundary_value, jnp.nan))
-        policy_parts.append(jnp.where(live, boundary_consumption, jnp.nan))
-        marginal_parts.append(jnp.where(live, boundary_marginal, jnp.nan))
-        if saving_parts is not None:
-            saving_parts.append(jnp.where(live, fixed_savings, jnp.nan))
-        segment_parts.append(
-            jnp.full_like(
-                liquid_grid,
-                first_segment + float(offset),
-            )
+        parts = parts + _CandidateParts(
+            endog=(jnp.where(live, liquid_grid, jnp.nan),),
+            value=(jnp.where(live, boundary_value, jnp.nan),),
+            policy=(jnp.where(live, boundary_consumption, jnp.nan),),
+            marginal=(jnp.where(live, boundary_marginal, jnp.nan),),
+            saving=(
+                (jnp.where(live, fixed_savings, jnp.nan),) if retain_saving else ()
+            ),
+            segment=(jnp.full_like(liquid_grid, first_segment + float(offset)),),
         )
+    return parts, reads
 
 
 def _invert_coh_with_linear_extension(
@@ -2519,13 +2526,12 @@ def nbegm_per_interval_continuation_step_savings(
             collect_continuation_read_counts=collect_continuation_read_counts,
         )
         summary = streamed if isinstance(streamed, BoundedResult) else None
-        if summary is not None:
-            streamed = summary.output
-        if retain_query:
-            value, marginal, policy, saving, owner, corner_value, corner_kind = cast(
-                "tuple[Float1D, Float1D, Float1D, Float1D, Int1D, Float1D, Int1D]",
-                streamed,
-            )
+        channels = streamed.output if isinstance(streamed, BoundedResult) else streamed
+        if len(channels) != (7 if retain_query else 4):
+            msg = "The interval stream returned channels of the other query layout."
+            raise TypeError(msg)
+        if len(channels) == 7:  # noqa: PLR2004
+            value, marginal, policy, saving, owner, corner_value, corner_kind = channels
             return _with_nbegm_interval_summary(
                 summary=summary,
                 output=_publish_interval_step(
@@ -2545,7 +2551,7 @@ def nbegm_per_interval_continuation_step_savings(
         return _with_nbegm_interval_summary(
             summary=summary,
             output=_publish_interval_step(
-                published=cast("tuple[Float1D, Float1D, Float1D, Int1D]", streamed),
+                published=channels,
                 liquid_grid=liquid_grid,
                 savings_grid=savings_grid,
                 coh_slopes=coh_slopes,
@@ -4177,6 +4183,90 @@ def _invert_euler_over_rows(
     )
 
 
+def _case_interval_ranges(
+    *,
+    breakpoints: Float1D,
+    jump_positions: tuple[JumpPosition | int, ...],
+    last_interval: int,
+) -> tuple[tuple[IntND | int, ...], tuple[IntND | int, ...]]:
+    """First and last interval of each continuous case between the jumps.
+
+    Interval `i` is `[breakpoints[i-1], breakpoints[i])`. Breakpoints that compare
+    equal in the working format form one group; the intervals between them are
+    empty. Every jump ends its left case at the last interval before its whole
+    group and starts its right case at the first interval after it, so a case reads
+    its cash-on-hand, and extends it linearly past its edge, only from intervals
+    that hold liquid on its own side, wherever the jump sits in the group. Between
+    two jumps of one group the case's range is reversed and its liquid mask
+    `[b, b)` is empty, so it offers no candidate.
+
+    Args:
+        breakpoints: Sorted ascending liquid breakpoints, length N.
+        jump_positions: Indices of the jump breakpoints, static or traced.
+        last_interval: Index of the last interval, N.
+
+    Returns:
+        The cases' first intervals and their last intervals, J+1 each.
+
+    """
+    groups = tuple(
+        _tie_group_edges(breakpoints=breakpoints, cut=breakpoints[position])
+        for position in jump_positions
+    )
+    return (
+        (0, *(past for _first, past in groups)),
+        (*(first for first, _past in groups), last_interval),
+    )
+
+
+def _neighbouring_breakpoints(
+    *,
+    breakpoints: Float1D,
+    cut: ScalarFloat,
+    below: ScalarFloat,
+    above: ScalarFloat,
+) -> tuple[ScalarFloat, ScalarFloat]:
+    """The nearest breakpoints strictly below and strictly above `cut`'s group.
+
+    A one-sided continuation read at a cliff is bounded by its neighbouring cliffs.
+    A breakpoint coincident with `cut` is not a neighbour: it would bound the read
+    to an empty segment. `below` and `above` stand in where no breakpoint lies on
+    that side.
+
+    Args:
+        breakpoints: Sorted ascending breakpoints, at least one.
+        cut: One of the breakpoints.
+        below: The bound when no breakpoint lies below `cut`.
+        above: The bound when no breakpoint lies above `cut`.
+
+    Returns:
+        The lower and upper neighbour of `cut`.
+
+    """
+    n_breakpoints = breakpoints.shape[0]
+    first, past = _tie_group_edges(breakpoints=breakpoints, cut=cut)
+    return (
+        jnp.where(first > 0, breakpoints[jnp.maximum(first - 1, 0)], below),
+        jnp.where(
+            past < n_breakpoints,
+            breakpoints[jnp.minimum(past, n_breakpoints - 1)],
+            above,
+        ),
+    )
+
+
+def _tie_group_edges(*, breakpoints: Float1D, cut: ScalarFloat) -> tuple[IntND, IntND]:
+    """Index of the first breakpoint equal to `cut` and one past the last.
+
+    Equality is the working format's: breakpoints one ulp apart are distinct and
+    the interval between them holds that ulp of liquid.
+    """
+    return (
+        jnp.searchsorted(breakpoints, cut, side="left"),
+        jnp.searchsorted(breakpoints, cut, side="right"),
+    )
+
+
 @overload
 def nbegm_unified_step_savings(
     *,
@@ -4269,7 +4359,8 @@ def nbegm_unified_step_savings(
     case's range — and the case is masked to its liquid interval. Each case adds
     its hard-borrowing corner. The cases plus corners merge by the branch-aware
     upper envelope. The pure-kink budget (no jump) reduces to the same answer as
-    `nbegm_multi_interval_step_savings`.
+    `nbegm_multi_interval_step_savings`. Coincident breakpoints form one group (see
+    `_case_interval_ranges`): which of them carries the jump does not matter.
 
     Args:
         cont_value: Expected continuation value at each savings node.
@@ -4302,10 +4393,12 @@ def nbegm_unified_step_savings(
         policy, each on `liquid_grid`.
 
     """
-    last_interval = coh_slopes.shape[0] - 1
     n_cases = len(jump_positions) + 1
-    case_starts = (0, *(position + 1 for position in jump_positions))
-    case_ends = (*jump_positions, last_interval)
+    case_starts, case_ends = _case_interval_ranges(
+        breakpoints=breakpoints,
+        jump_positions=jump_positions,
+        last_interval=coh_slopes.shape[0] - 1,
+    )
     case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     # The expected marginal already carries `dR/ds`, so the Euler inversion reads
@@ -4322,10 +4415,7 @@ def nbegm_unified_step_savings(
     degenerate = _degenerate_inversion(marginal=cont_marginal, consumption=consumption)
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
-    endog_parts, value_parts, policy_parts, marginal_parts, segment_parts = (
-        _new_nbegm_candidate_parts()
-    )
-    saving_parts: list[Float1D] = []
+    parts = _CandidateParts()
     for case, (start, end) in enumerate(zip(case_starts, case_ends, strict=True)):
         case_grid_interval = jnp.clip(grid_interval, start, end)
         coh_case_grid = (
@@ -4344,8 +4434,8 @@ def nbegm_unified_step_savings(
             consumption
         )
         # The first case opens at the lower grid edge and the last closes at the
-        # upper edge; interior case edges are the adjacent breakpoints, gathered at
-        # the (possibly per-cell traced) jump positions `start - 1` and `end`.
+        # upper edge; interior case edges are the jump coordinates, gathered at the
+        # (possibly per-cell traced) breakpoints `start - 1` and `end`.
         lower = -jnp.inf if case == 0 else breakpoints[start - 1]
         upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
         in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
@@ -4358,24 +4448,16 @@ def nbegm_unified_step_savings(
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                interior[0],
-                interior[1],
-                interior[2],
-                interior[3],
-                segment + float(case) * case_stride,
+        parts = parts + _CandidateParts(
+            endog=(interior[0],),
+            value=(interior[1],),
+            policy=(interior[2],),
+            marginal=(interior[3],),
+            segment=(segment + float(case) * case_stride,),
+            saving=(
+                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
             ),
         )
-        if retain_query:
-            saving_parts.append(jnp.where(in_case, savings_grid, jnp.nan))
 
         # Hard borrowing corner (save nothing) over this case's liquid range, dead
         # wherever cash-on-hand affords no action.
@@ -4389,26 +4471,20 @@ def nbegm_unified_step_savings(
             coh_slope=coh_slopes[case_grid_interval],
             valid=(liquid_grid >= lower) & (liquid_grid < upper),
         )
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                s0[0],
-                s0[1],
-                s0[2],
-                s0[3],
+        parts = parts + _CandidateParts(
+            endog=(s0[0],),
+            value=(s0[1],),
+            policy=(s0[2],),
+            marginal=(s0[3],),
+            segment=(
                 jnp.full_like(liquid_grid, float(case) * case_stride + next_segment),
             ),
+            saving=(
+                (jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan),)
+                if retain_query
+                else ()
+            ),
         )
-        if retain_query:
-            saving_parts.append(
-                jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan)
-            )
 
     # Save-to-cliff point candidates: the continuation's one-sided values at
     # the child cliffs' savings targets, offered at every liquid grid point.
@@ -4432,35 +4508,25 @@ def nbegm_unified_step_savings(
             segment_base=float(n_cases * case_stride),
             retain_query=retain_query,
         )
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                cliff[0],
-                cliff[1],
-                cliff[2],
-                cliff[3],
-                cliff[4],
-            ),
+        parts = parts + _CandidateParts(
+            endog=(cliff[0],),
+            value=(cliff[1],),
+            policy=(cliff[2],),
+            marginal=(cliff[3],),
+            segment=(cliff[4],),
+            saving=(cliff[5],) if retain_query else (),
         )
-        if retain_query:
-            saving_parts.append(cliff[5])
 
     if retain_query:
         value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
         value, marginal, policy = _publish_no_action_carry(
             value=value,
@@ -4486,11 +4552,11 @@ def nbegm_unified_step_savings(
         )
 
     value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
@@ -4524,9 +4590,8 @@ def _floor_optimum(
     next_liquid: Float1D,
     n_dense: int = 512,
     retain_savings: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[ScalarFloat, ScalarFloat]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[ScalarFloat, ScalarFloat], NBEGMChildReads]: ...
 
 
 @overload
@@ -4541,9 +4606,8 @@ def _floor_optimum(
     next_liquid: Float1D,
     n_dense: int = 512,
     retain_savings: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[ScalarFloat, ScalarFloat, ScalarFloat]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[ScalarFloat, ScalarFloat, ScalarFloat], NBEGMChildReads]: ...
 
 
 @overload
@@ -4558,9 +4622,11 @@ def _floor_optimum(
     next_liquid: Float1D,
     n_dense: int = 512,
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[ScalarFloat, ScalarFloat] | tuple[ScalarFloat, ScalarFloat, ScalarFloat]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[ScalarFloat, ScalarFloat] | tuple[ScalarFloat, ScalarFloat, ScalarFloat],
+    NBEGMChildReads,
+]: ...
 
 
 def _floor_optimum(
@@ -4574,9 +4640,11 @@ def _floor_optimum(
     next_liquid: Float1D,
     n_dense: int = 512,
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[ScalarFloat, ScalarFloat] | tuple[ScalarFloat, ScalarFloat, ScalarFloat]:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[ScalarFloat, ScalarFloat] | tuple[ScalarFloat, ScalarFloat, ScalarFloat],
+    NBEGMChildReads,
+]:
     """Find the value and policy at a fixed floor cash-on-hand by a dense search.
 
     Where the floor binds, cash-on-hand equals `floor_coh` for every liquid, so the
@@ -4585,6 +4653,7 @@ def _floor_optimum(
     continuation, where the Euler inversion is degenerate. The search saves what it
     does not consume, so it reads the regime's own law at those savings levels.
     """
+    reads: NBEGMChildReads = ()
     if retain_savings or continuation_read is not None:
         fractions = jnp.linspace(1e-4, 1.0, n_dense)
         consumption = fractions * floor_coh
@@ -4604,7 +4673,10 @@ def _floor_optimum(
                 query=landing, grid=next_liquid_grid, value=next_value
             )
         else:
-            continuation, _unused_marginal = continuation_read(candidate_savings, live)
+            continuation, _unused_marginal, read = continuation_read(
+                candidate_savings, live
+            )
+            reads = (*reads, read)
         values = (
             preferences.utility(jnp.where(live, consumption, 1.0))
             + discount_factor * continuation
@@ -4613,12 +4685,14 @@ def _floor_optimum(
         values = jnp.where(live, values, -jnp.inf)
         best = jnp.argmax(values)
         if not retain_savings:
-            return values[best], consumption[best]
+            return (values[best], consumption[best]), reads
         return (
-            values[best],
-            consumption[best],
-            jnp.where(live[best], candidate_savings[best], jnp.nan),
-        )
+            (
+                values[best],
+                consumption[best],
+                jnp.where(live[best], candidate_savings[best], jnp.nan),
+            )
+        ), reads
     fractions = jnp.linspace(1e-4, 1.0, n_dense)
     consumption = fractions * floor_coh
     landing = _law_at_savings(
@@ -4634,7 +4708,7 @@ def _floor_optimum(
         value=next_value,
     )
     best = jnp.argmax(value)
-    return value[best], consumption[best]
+    return (value[best], consumption[best]), reads
 
 
 @overload
@@ -4649,13 +4723,12 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, IntND]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D, IntND], NBEGMChildReads]: ...
 
 
 @overload
@@ -4670,13 +4743,12 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMDiscreteQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMDiscreteQueryStep, NBEGMChildReads]: ...
 
 
 @overload
@@ -4691,13 +4763,14 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, IntND] | _NBEGMDiscreteQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D, IntND] | _NBEGMDiscreteQueryStep, NBEGMChildReads
+]: ...
 
 
 def nbegm_discrete_envelope_step(
@@ -4711,13 +4784,14 @@ def nbegm_discrete_envelope_step(
     preferences: Preferences | tuple[Preferences, ...],
     next_liquid: Float1D,
     marginal_return: Float1D,
-    choices: tuple[Mapping[str, Float1D], ...],
+    choices: tuple[frozendict[str, Float1D], ...],
     taste_shock_scale: float = 0.0,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, IntND] | _NBEGMDiscreteQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D, IntND] | _NBEGMDiscreteQueryStep, NBEGMChildReads
+]:
     """Compose per-discrete-choice NBEGM solves into a discrete upper envelope.
 
     Each discrete choice (e.g. buy private insurance or not) shifts cash-on-hand
@@ -4769,6 +4843,7 @@ def nbegm_discrete_envelope_step(
         and the modal discrete-choice index, each on `liquid_grid`.
 
     """
+    reads: NBEGMChildReads = ()
     values: list[Float1D] = []
     marginals: list[Float1D] = []
     policies: list[Float1D] = []
@@ -4777,7 +4852,7 @@ def nbegm_discrete_envelope_step(
         preferences if isinstance(preferences, tuple) else (preferences,) * len(choices)
     )
     for choice, branch_preference in zip(choices, branch_preferences, strict=True):
-        branch = nbegm_multi_interval_step(
+        branch, branch_reads = nbegm_multi_interval_step(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid_grid=liquid_grid,
@@ -4794,6 +4869,7 @@ def nbegm_discrete_envelope_step(
             retain_query=retain_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *branch_reads)
         value, marginal, policy = branch[:3]
         if retain_query:
             if not isinstance(branch, _NBEGMQueryStep):
@@ -4828,14 +4904,16 @@ def nbegm_discrete_envelope_step(
             marginal_stack,
             policy_stack,
             data,
-        )
+        ), reads
     if taste_shock_scale == 0.0:
         return (
-            value_stack[modal, index],
-            marginal_stack[modal, index],
-            policy_stack[modal, index],
-            modal,
-        )
+            (
+                value_stack[modal, index],
+                marginal_stack[modal, index],
+                policy_stack[modal, index],
+                modal,
+            )
+        ), reads
     scaled = value_stack / taste_shock_scale
     probabilities = jax.nn.softmax(scaled, axis=0)
     smoothed_value = taste_shock_scale * jax.scipy.special.logsumexp(scaled, axis=0)
@@ -4845,11 +4923,13 @@ def nbegm_discrete_envelope_step(
     # infeasible carry.
     no_action = jnp.all(jnp.isneginf(value_stack), axis=0)
     return (
-        smoothed_value,
-        jnp.where(no_action, 0.0, smoothed_marginal),
-        policy_stack[modal, index],
-        modal,
-    )
+        (
+            smoothed_value,
+            jnp.where(no_action, 0.0, smoothed_marginal),
+            policy_stack[modal, index],
+            modal,
+        )
+    ), reads
 
 
 @overload
@@ -4871,9 +4951,8 @@ def nbegm_unified_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -4895,9 +4974,8 @@ def nbegm_unified_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 @overload
@@ -4919,9 +4997,8 @@ def nbegm_unified_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 def nbegm_unified_step(
@@ -4942,9 +5019,8 @@ def nbegm_unified_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]:
     """Solve one period of a mixed jump-and-kink piecewise-affine budget by EGM.
 
     The breakpoints split the liquid axis into intervals; `jump_mask` marks which
@@ -4958,6 +5034,8 @@ def nbegm_unified_step(
     side of every jump plus the hard borrowing corner; all merge by the
     branch-aware upper envelope.
     The pure-kink (no jump) and pure-jump (slope-1) budgets are special cases.
+    Coincident breakpoints form one group (see `_case_interval_ranges` and
+    `_neighbouring_breakpoints`): which of them carries the jump does not matter.
 
     Args:
         next_value: Next period's value on `next_liquid_grid`.
@@ -4997,16 +5075,20 @@ def nbegm_unified_step(
         policy, each on `liquid_grid`.
 
     """
+    reads: NBEGMChildReads = ()
     n_breakpoints = breakpoints.shape[0]
-    last_interval = coh_slopes.shape[0] - 1
     jump_positions = tuple(j for j in range(n_breakpoints) if jump_mask[j])
+    n_cases = len(jump_positions) + 1
     jump_breakpoints = (
         breakpoints[jnp.asarray(jump_positions)]
         if jump_positions
         else jnp.zeros((0,), dtype=breakpoints.dtype)
     )
-    case_starts = (0, *(p + 1 for p in jump_positions))
-    case_ends = (*jump_positions, last_interval)
+    case_starts, case_ends = _case_interval_ranges(
+        breakpoints=breakpoints,
+        jump_positions=jump_positions,
+        last_interval=coh_slopes.shape[0] - 1,
+    )
     case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     if continuation_read is None:
@@ -5036,10 +5118,7 @@ def nbegm_unified_step(
 
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
-    endog_parts, value_parts, policy_parts, marginal_parts, segment_parts = (
-        _new_nbegm_candidate_parts()
-    )
-    saving_parts: list[Float1D] = []
+    parts = _CandidateParts()
     for case, (start, end) in enumerate(zip(case_starts, case_ends, strict=True)):
         case_grid_interval = jnp.clip(grid_interval, start, end)
         coh_case_grid = (
@@ -5057,8 +5136,8 @@ def nbegm_unified_step(
         marginal_endog = coh_slopes[endog_interval] * preferences.marginal_utility(
             consumption
         )
-        lower = -jnp.inf if start == 0 else breakpoints[start - 1]
-        upper = jnp.inf if end == last_interval else breakpoints[end]
+        lower = -jnp.inf if case == 0 else breakpoints[start - 1]
+        upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
         in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
         interior = mask_dead_candidates(
             endog_grid=liquid_endog,
@@ -5069,28 +5148,20 @@ def nbegm_unified_step(
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        _append_nbegm_candidate_parts(
-            parts=(
-                endog_parts,
-                value_parts,
-                policy_parts,
-                marginal_parts,
-                segment_parts,
-            ),
-            candidate=(
-                interior[0],
-                interior[1],
-                interior[2],
-                interior[3],
-                segment + float(case) * case_stride,
+        parts = parts + _CandidateParts(
+            endog=(interior[0],),
+            value=(interior[1],),
+            policy=(interior[2],),
+            marginal=(interior[3],),
+            segment=(segment + float(case) * case_stride,),
+            saving=(
+                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
             ),
         )
-        if retain_query:
-            saving_parts.append(jnp.where(in_case, savings_grid, jnp.nan))
 
         # Both finite savings endpoints compete over this case.s liquid range.
         in_case_range = (liquid_grid >= lower) & (liquid_grid < upper)
-        n_endpoint_segments = _append_savings_endpoint_corners(
+        endpoint_corners = _savings_endpoint_corners(
             endog_grid=liquid_grid,
             coh=coh_case_grid,
             savings_grid=savings_grid,
@@ -5100,13 +5171,10 @@ def nbegm_unified_step(
             coh_slope=coh_slopes[case_grid_interval],
             valid=in_case_range,
             first_segment=float(case) * case_stride + next_segment,
-            endog_parts=endog_parts,
-            value_parts=value_parts,
-            policy_parts=policy_parts,
-            marginal_parts=marginal_parts,
-            segment_parts=segment_parts,
-            saving_parts=saving_parts if retain_query else None,
+            retain_saving=retain_query,
         )
+        parts = parts + endpoint_corners
+        n_endpoint_segments = len(endpoint_corners.segment)
 
         # Boundary-targeting at each jump: save to land on either side of it for
         # whichever continuation pays more, consuming this case's cash-on-hand.
@@ -5115,16 +5183,14 @@ def nbegm_unified_step(
             cliff = breakpoints[jump_idx]
             # Bound each one-sided continuation read to the segment between this
             # cliff and its neighbour, so close cliffs don't bridge.
-            prev_limit = (
-                breakpoints[jump_idx - 1] if jump_idx > 0 else liquid_grid[0] - 1.0
-            )
-            next_limit = (
-                breakpoints[jump_idx + 1]
-                if jump_idx < n_breakpoints - 1
-                else liquid_grid[-1] + 1.0
+            prev_limit, next_limit = _neighbouring_breakpoints(
+                breakpoints=breakpoints,
+                cut=cliff,
+                below=liquid_grid[0] - 1.0,
+                above=liquid_grid[-1] + 1.0,
             )
             for side in ("below", "above"):
-                kink = _boundary_targeting_coh(
+                kink, kink_reads = _boundary_targeting_coh(
                     liquid_grid=liquid_grid,
                     next_liquid_grid=next_liquid_grid,
                     coh_case_grid=coh_case_grid,
@@ -5143,39 +5209,40 @@ def nbegm_unified_step(
                     coh_slope=coh_slopes[case_grid_interval],
                     valid=in_case_range,
                 )
-                _append_nbegm_economic_parts(
-                    parts=(endog_parts, value_parts, policy_parts, marginal_parts),
-                    candidate=(
-                        kink[0],
-                        kink[1],
-                        kink[2],
-                        kink[3],
+                reads = (*reads, *kink_reads)
+                parts = parts + _CandidateParts(
+                    endog=(kink[0],),
+                    value=(kink[1],),
+                    policy=(kink[2],),
+                    marginal=(kink[3],),
+                    saving=(
+                        (_required_nbegm_boundary_savings(result=kink),)
+                        if retain_query
+                        else ()
                     ),
-                )
-                if retain_query:
-                    saving_parts.append(_required_nbegm_boundary_savings(result=kink))
-                segment_parts.append(
-                    jnp.where(
-                        jnp.isnan(kink[0]),
-                        jnp.nan,
-                        float(case) * case_stride
-                        + next_segment
-                        + float(n_endpoint_segments)
-                        + float(n_boundary_branches),
-                    )
+                    segment=(
+                        jnp.where(
+                            jnp.isnan(kink[0]),
+                            jnp.nan,
+                            float(case) * case_stride
+                            + next_segment
+                            + float(n_endpoint_segments)
+                            + float(n_boundary_branches),
+                        ),
+                    ),
                 )
                 n_boundary_branches += 1
 
     if retain_query:
         value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
         value, marginal, policy = _publish_no_action_carry(
             value=value,
@@ -5198,14 +5265,14 @@ def nbegm_unified_step(
                 breakpoints=breakpoints,
                 corner_continuation=jnp.broadcast_to(value_next[0], coh_slopes.shape),
             ),
-        )
+        ), reads
 
     value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
@@ -5215,7 +5282,7 @@ def nbegm_unified_step(
         policy=policy,
         coh=coh_slopes[grid_interval] * liquid_grid + coh_intercepts[grid_interval],
         lowest_savings=savings_grid[0],
-    )
+    ), reads
 
 
 @overload
@@ -5235,11 +5302,10 @@ def _boundary_targeting_coh(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
+    continuation_read: NBEGMContinuationRead | None = None,
     coh_slope: Float1D,
     valid: BoolND,
-) -> tuple[Float1D, Float1D, Float1D, Float1D]: ...
+) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -5259,11 +5325,10 @@ def _boundary_targeting_coh(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
+    continuation_read: NBEGMContinuationRead | None = None,
     coh_slope: Float1D,
     valid: BoolND,
-) -> tuple[Float1D, Float1D, Float1D, Float1D, Float1D]: ...
+) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -5283,14 +5348,14 @@ def _boundary_targeting_coh(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
+    continuation_read: NBEGMContinuationRead | None = None,
     coh_slope: Float1D,
     valid: BoolND,
-) -> (
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-): ...
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]: ...
 
 
 def _boundary_targeting_coh(
@@ -5309,14 +5374,14 @@ def _boundary_targeting_coh(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
+    continuation_read: NBEGMContinuationRead | None = None,
     coh_slope: Float1D,
     valid: BoolND,
-) -> (
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-):
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]:
     """Save to land next-period liquid on one chosen side of a cliff.
 
     The case's cash-on-hand `coh_case_grid` funds consumption `coh - s_kink`, where
@@ -5333,6 +5398,7 @@ def _boundary_targeting_coh(
     one-sided continuation reads only nodes between the neighbouring breakpoints,
     so with cliffs close together it does not bridge the neighbouring jump.
     """
+    reads: NBEGMChildReads = ()
     limit_at = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
     owns_limit = (side == "above") == (equality_owner == "otherwise")
     if side == "below":
@@ -5373,9 +5439,10 @@ def _boundary_targeting_coh(
         target=target, savings_grid=savings_grid, next_liquid=next_liquid, side=side
     )
     if continuation_read is not None:
-        value_at_target, _unused_marginal = continuation_read(
+        value_at_target, _unused_marginal, read = continuation_read(
             s_kink, jnp.isfinite(s_kink) & (s_kink >= savings_grid[0])
         )
+        reads = (*reads, read)
     kink_consumption = coh_case_grid - s_kink
     kink_value = (
         preferences.utility(kink_consumption) + discount_factor * value_at_target
@@ -5394,7 +5461,7 @@ def _boundary_targeting_coh(
             marginal=kink_marginal,
             valid=kink_valid,
         )
-        return (*result, jnp.where(kink_valid, s_kink, jnp.nan))
+        return ((*result, jnp.where(kink_valid, s_kink, jnp.nan))), reads
 
     return mask_dead_candidates(
         endog_grid=liquid_grid,
@@ -5402,7 +5469,7 @@ def _boundary_targeting_coh(
         policy=kink_consumption,
         marginal=kink_marginal,
         valid=kink_valid,
-    )
+    ), reads
 
 
 @overload
@@ -5422,9 +5489,8 @@ def nbegm_recurring_jump_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -5444,9 +5510,8 @@ def nbegm_recurring_jump_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 @overload
@@ -5466,9 +5531,8 @@ def nbegm_recurring_jump_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 def nbegm_recurring_jump_step(
@@ -5487,9 +5551,8 @@ def nbegm_recurring_jump_step(
     equality_owner: EqualityOwner = "otherwise",
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]:
     """Solve one period of an N-cliff budget with a recurring jumped continuation.
 
     The N-cliff generalization of the binary `nbegm_one_asset_step`. Each of the
@@ -5537,6 +5600,7 @@ def nbegm_recurring_jump_step(
         policy, each on `liquid_grid`.
 
     """
+    reads: NBEGMChildReads = ()
     lower_edges = jnp.concatenate(
         [jnp.asarray([-jnp.inf], dtype=liquid_grid.dtype), jump_breakpoints]
     )
@@ -5553,7 +5617,7 @@ def nbegm_recurring_jump_step(
     segment_parts: list[Float1D] = []
     saving_parts: list[Float1D] = []
     for k in range(n_cases):
-        case_rows = _recurring_jump_case(
+        case_rows, case_rows_reads = _recurring_jump_case(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid_grid=liquid_grid,
@@ -5569,6 +5633,7 @@ def nbegm_recurring_jump_step(
             retain_query=retain_query,
             continuation_read=continuation_read,
         )
+        reads = (*reads, *case_rows_reads)
         case_value, case_policy, case_marginal, case_endog, case_segment = case_rows[:5]
         in_case = (case_endog >= lower_edges[k]) & (case_endog < upper_edges[k])
         masked = mask_dead_candidates(
@@ -5636,7 +5701,7 @@ def nbegm_recurring_jump_step(
                 breakpoints=jump_breakpoints,
                 corner_continuation=jnp.full((n_cases,), continuation),
             ),
-        )
+        ), reads
 
     value, policy, marginal = envelope_at_query(
         endog_grid=jnp.concatenate(endog_parts),
@@ -5656,7 +5721,7 @@ def nbegm_recurring_jump_step(
         policy=policy,
         coh=liquid_grid + subsidy_levels[case_of_node],
         lowest_savings=savings_grid[0],
-    )
+    ), reads
 
 
 @overload
@@ -5675,9 +5740,8 @@ def _recurring_jump_case(
     jump_breakpoints: Float1D,
     equality_owner: EqualityOwner,
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -5696,9 +5760,10 @@ def _recurring_jump_case(
     jump_breakpoints: Float1D,
     equality_owner: EqualityOwner,
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads
+]: ...
 
 
 @overload
@@ -5717,12 +5782,12 @@ def _recurring_jump_case(
     jump_breakpoints: Float1D,
     equality_owner: EqualityOwner,
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> (
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D]
-): ...
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]: ...
 
 
 def _recurring_jump_case(
@@ -5740,12 +5805,12 @@ def _recurring_jump_case(
     jump_breakpoints: Float1D,
     equality_owner: EqualityOwner,
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> (
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D]
-):
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]:
     """Build one subsidy case's candidate path: Euler, per-cliff target, s=0 corner.
 
     `coh = liquid + subsidy`, so the endogenous liquid recovered from the Euler
@@ -5754,6 +5819,7 @@ def _recurring_jump_case(
     contributes, beyond the Euler path, a boundary-targeting candidate on each side
     of every cliff and the hard borrowing corner, all over the liquid grid.
     """
+    reads: NBEGMChildReads = ()
     if continuation_read is None:
         value_next = _jump_aware_interp(
             query=next_liquid,
@@ -5785,27 +5851,31 @@ def _recurring_jump_case(
     interior_segment = segment_ids_from_folds(endog_grid=liquid_endog)
     next_segment = _next_segment_id(segment=interior_segment)
 
-    endog_parts: list[Float1D] = [liquid_endog]
-    value_parts: list[Float1D] = [value_endog]
-    policy_parts: list[Float1D] = [consumption]
-    marginal_parts: list[Float1D] = [marginal_endog]
-    segment_parts: list[Float1D] = [interior_segment]
-    saving_parts = (
-        [jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid)]
-        if retain_query
-        else None
+    parts = _CandidateParts(
+        endog=(liquid_endog,),
+        value=(value_endog,),
+        policy=(consumption,),
+        marginal=(marginal_endog,),
+        segment=(interior_segment,),
+        saving=(
+            (jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),)
+            if retain_query
+            else ()
+        ),
     )
 
     n_cliffs = jump_breakpoints.shape[0]
     n_boundary_branches = 0
     for j in range(n_cliffs):
         cliff = jump_breakpoints[j]
-        prev_cliff = jump_breakpoints[j - 1] if j > 0 else liquid_grid[0] - 1.0
-        next_cliff = (
-            jump_breakpoints[j + 1] if j < n_cliffs - 1 else liquid_grid[-1] + 1.0
+        prev_cliff, next_cliff = _neighbouring_breakpoints(
+            breakpoints=jump_breakpoints,
+            cut=cliff,
+            below=liquid_grid[0] - 1.0,
+            above=liquid_grid[-1] + 1.0,
         )
         for side in ("below", "above"):
-            kink = _boundary_targeting_branch(
+            kink, kink_reads = _boundary_targeting_branch(
                 liquid_grid=liquid_grid,
                 next_liquid_grid=next_liquid_grid,
                 next_value=next_value,
@@ -5822,22 +5892,28 @@ def _recurring_jump_case(
                 retain_savings=retain_query,
                 continuation_read=continuation_read,
             )
-            endog_parts.append(kink[0])
-            value_parts.append(kink[1])
-            policy_parts.append(kink[2])
-            marginal_parts.append(kink[3])
-            if saving_parts is not None:
-                saving_parts.append(_required_nbegm_boundary_savings(result=kink))
-            segment_parts.append(
-                jnp.where(
-                    jnp.isnan(kink[0]),
-                    jnp.nan,
-                    next_segment + float(n_boundary_branches),
-                )
+            reads = (*reads, *kink_reads)
+            parts = parts + _CandidateParts(
+                endog=(kink[0],),
+                value=(kink[1],),
+                policy=(kink[2],),
+                marginal=(kink[3],),
+                saving=(
+                    (_required_nbegm_boundary_savings(result=kink),)
+                    if retain_query
+                    else ()
+                ),
+                segment=(
+                    jnp.where(
+                        jnp.isnan(kink[0]),
+                        jnp.nan,
+                        next_segment + float(n_boundary_branches),
+                    ),
+                ),
             )
             n_boundary_branches += 1
 
-    _append_savings_endpoint_corners(
+    parts = parts + _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=liquid_grid + subsidy,
         savings_grid=savings_grid,
@@ -5847,30 +5923,29 @@ def _recurring_jump_case(
         coh_slope=None,
         valid=True,
         first_segment=next_segment + float(n_boundary_branches),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
 
-    if saving_parts is not None:
+    if retain_query:
         return (
-            jnp.concatenate(value_parts),
-            jnp.concatenate(policy_parts),
-            jnp.concatenate(marginal_parts),
-            jnp.concatenate(endog_parts),
-            jnp.concatenate(segment_parts),
-            jnp.concatenate(saving_parts),
-        )
+            (
+                jnp.concatenate(parts.value),
+                jnp.concatenate(parts.policy),
+                jnp.concatenate(parts.marginal),
+                jnp.concatenate(parts.endog),
+                jnp.concatenate(parts.segment),
+                jnp.concatenate(parts.saving),
+            )
+        ), reads
     return (
-        jnp.concatenate(value_parts),
-        jnp.concatenate(policy_parts),
-        jnp.concatenate(marginal_parts),
-        jnp.concatenate(endog_parts),
-        jnp.concatenate(segment_parts),
-    )
+        (
+            jnp.concatenate(parts.value),
+            jnp.concatenate(parts.policy),
+            jnp.concatenate(parts.marginal),
+            jnp.concatenate(parts.endog),
+            jnp.concatenate(parts.segment),
+        )
+    ), reads
 
 
 def _jump_aware_interp(
@@ -5900,8 +5975,12 @@ def _jump_aware_interp(
         limit_at = jnp.asarray(limit, dtype=grid.dtype)
         # Bound each side's stencil to the interval between adjacent cliffs, so a
         # one-sided limit never extrapolates across a neighbouring jump.
-        prev_limit = breakpoints[j - 1] if j > 0 else grid[0] - 1.0
-        next_limit = breakpoints[j + 1] if j < n_bp - 1 else grid[-1] + 1.0
+        prev_limit, next_limit = _neighbouring_breakpoints(
+            breakpoints=breakpoints,
+            cut=limit,
+            below=grid[0] - 1.0,
+            above=grid[-1] + 1.0,
+        )
         left_at = _bounded_limit_below(
             grid=grid, values=values, limit=limit_at, prev_limit=prev_limit, n=n
         )
@@ -5944,9 +6023,8 @@ def nbegm_one_asset_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -5967,9 +6045,8 @@ def nbegm_one_asset_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 @overload
@@ -5990,9 +6067,8 @@ def nbegm_one_asset_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]: ...
 
 
 def nbegm_one_asset_step(
@@ -6012,9 +6088,8 @@ def nbegm_one_asset_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D] | _NBEGMQueryStep, NBEGMChildReads]:
     """Solve one period of the Medicaid one-asset toy by case-piece EGM.
 
     Args:
@@ -6054,7 +6129,8 @@ def nbegm_one_asset_step(
         policy, each on `liquid_grid`.
 
     """
-    when_rows = _case_step(
+    reads: NBEGMChildReads = ()
+    when_rows, when_rows_reads = _case_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,
@@ -6071,7 +6147,8 @@ def nbegm_one_asset_step(
         retain_query=retain_query,
         continuation_read=continuation_read,
     )
-    otherwise_rows = _case_step(
+    reads = (*reads, *when_rows_reads)
+    otherwise_rows, otherwise_rows_reads = _case_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,
@@ -6088,6 +6165,7 @@ def nbegm_one_asset_step(
         retain_query=retain_query,
         continuation_read=continuation_read,
     )
+    reads = (*reads, *otherwise_rows_reads)
 
     when_value, when_marginal, when_policy = when_rows[:3]
     otherwise_value, otherwise_marginal, otherwise_policy = otherwise_rows[:3]
@@ -6185,7 +6263,7 @@ def nbegm_one_asset_step(
                 breakpoints=selection[jnp.newaxis],
                 corner_continuation=jnp.full((2,), continuation),
             ),
-        )
+        ), reads
 
     env_value, env_policy, env_marginal = envelope_at_query(
         endog_grid=endog_grid,
@@ -6202,7 +6280,7 @@ def nbegm_one_asset_step(
         policy=env_policy,
         coh=liquid_grid + jnp.where(when_valid, subsidy_when, subsidy_otherwise),
         lowest_savings=savings_grid[0],
-    )
+    ), reads
 
 
 @overload
@@ -6222,9 +6300,8 @@ def _case_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -6244,9 +6321,8 @@ def _case_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> _AssociatedNBEGMChannels: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[_AssociatedNBEGMChannels, NBEGMChildReads]: ...
 
 
 @overload
@@ -6266,9 +6342,10 @@ def _case_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _AssociatedNBEGMChannels: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D] | _AssociatedNBEGMChannels, NBEGMChildReads
+]: ...
 
 
 def _case_step(
@@ -6287,9 +6364,10 @@ def _case_step(
     equality_owner: EqualityOwner,
     arithmetic: ComparisonArithmetic = "certified",
     retain_query: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D] | _AssociatedNBEGMChannels:
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
+    tuple[Float1D, Float1D, Float1D] | _AssociatedNBEGMChannels, NBEGMChildReads
+]:
     """Solve one case's 1-D consumption--saving sub-problem as an upper envelope.
 
     `coh = liquid + subsidy`, so the endogenous state recovered from the Euler
@@ -6307,6 +6385,7 @@ def _case_step(
     The continuation is read kink-aware at `asset_limit`: a query landing in the
     boundary cell reads the equality-owning side rather than a bridged average.
     """
+    reads: NBEGMChildReads = ()
     if continuation_read is None:
         value_next = _kink_aware_interp(
             query=next_liquid,
@@ -6342,7 +6421,7 @@ def _case_step(
 
     # A single jump has no neighbouring cliff on either side; the sentinels leave
     # each one-sided continuation stencil unbounded outward.
-    boundary_branches = {
+    boundary_branches_and_reads = {
         side: _boundary_targeting_branch(
             liquid_grid=liquid_grid,
             next_liquid_grid=next_liquid_grid,
@@ -6362,6 +6441,17 @@ def _case_step(
         )
         for side in ("below", "above")
     }
+    reads = (
+        *reads,
+        *(
+            read
+            for side in ("below", "above")
+            for read in boundary_branches_and_reads[side][1]
+        ),
+    )
+    boundary_branches = {
+        side: boundary_branches_and_reads[side][0] for side in ("below", "above")
+    }
     kink_grid, kink_value, kink_consumption, kink_marginal = boundary_branches["below"][
         :4
     ]
@@ -6380,21 +6470,22 @@ def _case_step(
         _next_segment_id(segment=interior_segment, offset=2.0),
     )
 
-    endog_parts = [liquid_endog, kink_grid, above_grid]
-    value_parts = [value_endog, kink_value, above_value]
-    policy_parts = [consumption, kink_consumption, above_consumption]
-    marginal_parts = [marginal_endog, kink_marginal, above_marginal]
-    segment_parts = [interior_segment, kink_segment, above_segment]
-    saving_parts = (
-        [
-            jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),
-            _required_nbegm_boundary_savings(result=boundary_branches["below"]),
-            _required_nbegm_boundary_savings(result=boundary_branches["above"]),
-        ]
-        if retain_query
-        else None
-    )
-    _append_savings_endpoint_corners(
+    parts = _CandidateParts(
+        endog=(liquid_endog, kink_grid, above_grid),
+        value=(value_endog, kink_value, above_value),
+        policy=(consumption, kink_consumption, above_consumption),
+        marginal=(marginal_endog, kink_marginal, above_marginal),
+        segment=(interior_segment, kink_segment, above_segment),
+        saving=(
+            (
+                jnp.where(jnp.isnan(liquid_endog), jnp.nan, savings_grid),
+                _required_nbegm_boundary_savings(result=boundary_branches["below"]),
+                _required_nbegm_boundary_savings(result=boundary_branches["above"]),
+            )
+            if retain_query
+            else ()
+        ),
+    ) + _savings_endpoint_corners(
         endog_grid=liquid_grid,
         coh=liquid_grid + subsidy,
         savings_grid=savings_grid,
@@ -6404,39 +6495,34 @@ def _case_step(
         coh_slope=None,
         valid=True,
         first_segment=_next_segment_id(segment=interior_segment, offset=3.0),
-        endog_parts=endog_parts,
-        value_parts=value_parts,
-        policy_parts=policy_parts,
-        marginal_parts=marginal_parts,
-        segment_parts=segment_parts,
-        saving_parts=saving_parts,
+        retain_saving=retain_query,
     )
 
     if retain_query:
-        if saving_parts is None:
-            raise TypeError("NB case saving channels must accompany their candidates.")
         value, consumption_on_grid, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
+            endog_grid=jnp.concatenate(parts.endog),
+            policy=jnp.concatenate(parts.policy),
+            value=jnp.concatenate(parts.value),
+            marginal=jnp.concatenate(parts.marginal),
+            segment_id=jnp.concatenate(parts.segment),
             x_query=liquid_grid,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
+            candidate_savings=jnp.concatenate(parts.saving),
         )
-        return _AssociatedNBEGMChannels(value, marginal, consumption_on_grid, saving)
+        return _AssociatedNBEGMChannels(
+            value, marginal, consumption_on_grid, saving
+        ), reads
 
     value, consumption_on_grid, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
+        endog_grid=jnp.concatenate(parts.endog),
+        policy=jnp.concatenate(parts.policy),
+        value=jnp.concatenate(parts.value),
+        marginal=jnp.concatenate(parts.marginal),
+        segment_id=jnp.concatenate(parts.segment),
         x_query=liquid_grid,
         arithmetic=arithmetic,
     )
-    return value, marginal, consumption_on_grid
+    return (value, marginal, consumption_on_grid), reads
 
 
 @overload
@@ -6456,9 +6542,8 @@ def _boundary_targeting_branch(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: Literal[False] = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -6478,9 +6563,8 @@ def _boundary_targeting_branch(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: Literal[True],
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> tuple[Float1D, Float1D, Float1D, Float1D, Float1D]: ...
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
 
 
 @overload
@@ -6500,12 +6584,12 @@ def _boundary_targeting_branch(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> (
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-): ...
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]: ...
 
 
 def _boundary_targeting_branch(
@@ -6524,12 +6608,12 @@ def _boundary_targeting_branch(
     equality_owner: EqualityOwner,
     side: Literal["below", "above"],
     retain_savings: bool = False,
-    continuation_read: Callable[[FloatND, BoolND], tuple[FloatND, FloatND]]
-    | None = None,
-) -> (
+    continuation_read: NBEGMContinuationRead | None = None,
+) -> tuple[
     tuple[Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-):
+    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D],
+    NBEGMChildReads,
+]:
     """Build a save-to-the-boundary candidate as a masked grid-aligned branch.
 
     Landing on a boundary is a corner the Euler equation never produces, and which
@@ -6550,6 +6634,7 @@ def _boundary_targeting_branch(
     one-sided continuation reads only nodes between the neighbouring cliffs, so with
     cliffs close together it does not bridge the neighbouring jump.
     """
+    reads: NBEGMChildReads = ()
     limit_at = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
     owns_limit = (side == "above") == (equality_owner == "otherwise")
     if side == "below":
@@ -6590,9 +6675,10 @@ def _boundary_targeting_branch(
         target=target, savings_grid=savings_grid, next_liquid=next_liquid, side=side
     )
     if continuation_read is not None:
-        value_at_target, _unused_marginal = continuation_read(
+        value_at_target, _unused_marginal, read = continuation_read(
             s_kink, jnp.isfinite(s_kink) & (s_kink >= savings_grid[0])
         )
+        reads = (*reads, read)
     kink_consumption = liquid_grid + subsidy - s_kink
     kink_value = (
         preferences.utility(kink_consumption) + discount_factor * value_at_target
@@ -6607,7 +6693,7 @@ def _boundary_targeting_branch(
             marginal=kink_marginal,
             valid=kink_valid,
         )
-        return (*result, jnp.where(kink_valid, s_kink, jnp.nan))
+        return ((*result, jnp.where(kink_valid, s_kink, jnp.nan))), reads
 
     return mask_dead_candidates(
         endog_grid=liquid_grid,
@@ -6615,7 +6701,7 @@ def _boundary_targeting_branch(
         policy=kink_consumption,
         marginal=kink_marginal,
         valid=kink_valid,
-    )
+    ), reads
 
 
 def _kink_aware_interp(
@@ -6810,7 +6896,7 @@ def _next_segment_id(*, segment: Float1D, offset: float = 1.0) -> ScalarFloat:
     return jnp.where(jnp.isnan(segment_max), 0.0, segment_max) + offset
 
 
-def _append_savings_endpoint_corners(
+def _savings_endpoint_corners(
     *,
     endog_grid: Float1D,
     coh: Float1D,
@@ -6821,14 +6907,13 @@ def _append_savings_endpoint_corners(
     coh_slope: FloatND | None,
     valid: BoolND | bool,
     first_segment: ScalarFloat,
-    endog_parts: list[Float1D],
-    value_parts: list[Float1D],
-    policy_parts: list[Float1D],
-    marginal_parts: list[Float1D],
-    segment_parts: list[Float1D],
-    saving_parts: list[Float1D] | None = None,
-) -> int:
-    """Append the lower and upper savings-grid endpoint candidates."""
+    retain_saving: bool = False,
+) -> _CandidateParts:
+    """Offer the lower and upper savings-grid endpoint candidates.
+
+    The record reserves one segment identifier per endpoint, `len(segment)`.
+    """
+    parts = _CandidateParts()
     for offset, index in enumerate((0, -1)):
         corner = _fixed_savings_corner(
             endog_grid=endog_grid,
@@ -6840,22 +6925,25 @@ def _append_savings_endpoint_corners(
             coh_slope=coh_slope,
             valid=valid,
         )
-        endog_parts.append(corner[0])
-        value_parts.append(corner[1])
-        policy_parts.append(corner[2])
-        marginal_parts.append(corner[3])
-        if saving_parts is not None:
-            saving_parts.append(
-                jnp.where(jnp.isnan(corner[0]), jnp.nan, savings_grid[index])
-            )
-        segment_parts.append(
-            jnp.where(
-                jnp.isnan(corner[0]),
-                jnp.nan,
-                jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
-            )
+        parts = parts + _CandidateParts(
+            endog=(corner[0],),
+            value=(corner[1],),
+            policy=(corner[2],),
+            marginal=(corner[3],),
+            saving=(
+                (jnp.where(jnp.isnan(corner[0]), jnp.nan, savings_grid[index]),)
+                if retain_saving
+                else ()
+            ),
+            segment=(
+                jnp.where(
+                    jnp.isnan(corner[0]),
+                    jnp.nan,
+                    jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
+                ),
+            ),
         )
-    return 2
+    return parts
 
 
 def _fixed_savings_corner(

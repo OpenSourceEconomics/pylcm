@@ -82,7 +82,7 @@ class _CostRegimeId:
     done: ScalarInt
 
 
-def _total_costs(*, hcc_transitory: FloatND, cost_scale: float) -> FloatND:
+def _total_costs(*, hcc_transitory: ContinuousState, cost_scale: float) -> FloatND:
     return cost_scale * hcc_transitory
 
 
@@ -120,7 +120,9 @@ def _log_wealth(*, wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _cost_shifted_floor(*, hcc_transitory: FloatND, floor_scale: float) -> FloatND:
+def _cost_shifted_floor(
+    *, hcc_transitory: ContinuousState, floor_scale: float
+) -> FloatND:
     """A floor on savings that moves with this period's health-cost draw."""
     return 2.0 - floor_scale * hcc_transitory
 
@@ -208,10 +210,10 @@ def _health_cost_model(
         )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": _SAVINGS_GRID}, functions={"utility": _log_wealth}
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -426,7 +428,7 @@ class _CareerRegimeId:
 
 def _consumption(
     *, wealth: ContinuousState, saving: ContinuousAction, income: FloatND
-) -> FloatND:
+) -> ContinuousAction:
     return wealth + income - saving
 
 
@@ -451,12 +453,15 @@ def _adjustment_cost_penalty(
 
 
 def _effort_utility(
-    *, consumption: FloatND, effort: DiscreteAction, adjustment_cost_penalty: FloatND
+    *,
+    consumption: ContinuousAction,
+    effort: DiscreteAction,
+    adjustment_cost_penalty: FloatND,
 ) -> FloatND:
     return jnp.log(consumption) - 0.1 * effort - adjustment_cost_penalty
 
 
-def _positive_consumption(*, consumption: FloatND) -> BoolND:
+def _positive_consumption(*, consumption: ContinuousAction) -> BoolND:
     return consumption > 0
 
 
@@ -489,8 +494,8 @@ def _effort_regime(*, income: Callable[..., FloatND], declared: bool) -> Regime:
     return Regime(
         states=states,
         actions={
-            "effort": DiscreteGrid(category_class=_Effort),
             "saving": LinSpacedGrid(start=0.0, stop=4.0, n_points=9),
+            "effort": DiscreteGrid(category_class=_Effort),
         },
         functions={
             "utility": _effort_utility,
@@ -603,7 +608,7 @@ class _Health:
 
 
 def _health_resources_less_cost(
-    *, wealth: ContinuousState, good_health: DiscreteState, cost: FloatND
+    *, wealth: ContinuousState, good_health: DiscreteState, cost: ContinuousState
 ) -> FloatND:
     return wealth + 1.5 + 0.5 * good_health - 0.2 * cost
 
@@ -662,7 +667,7 @@ def _carried_health_model(*, declared: bool) -> Model:
         functions={"utility": _health_bequest},
     )
     return Model(
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={"alive": {"done": Periods(values=(0,))}},
@@ -749,15 +754,19 @@ class _Work:
     yes: ScalarInt
 
 
-def _log_normal_costs(*, hcc_transitory: FloatND) -> FloatND:
+def _log_normal_costs(*, hcc_transitory: ContinuousState) -> FloatND:
     return 0.5 * jnp.exp(0.3 * hcc_transitory)
 
 
-def _scaled_log_normal_costs(*, hcc_transitory: FloatND, hcc_scale: FloatND) -> FloatND:
+def _scaled_log_normal_costs(
+    *, hcc_transitory: ContinuousState, hcc_scale: ContinuousState
+) -> FloatND:
     return hcc_scale * 0.5 * jnp.exp(0.3 * hcc_transitory)
 
 
-def _health_costs(*, hcc_transitory: FloatND, good_health: DiscreteState) -> FloatND:
+def _health_costs(
+    *, hcc_transitory: ContinuousState, good_health: DiscreteState
+) -> FloatND:
     return (0.7 - 0.3 * good_health) * jnp.exp(0.3 * hcc_transitory)
 
 
@@ -772,13 +781,13 @@ def _work_utility(*, consumption: ContinuousAction, work: DiscreteAction) -> Flo
 
 
 def _hcc_shocked_utility(
-    *, consumption: ContinuousAction, hcc_transitory: FloatND
+    *, consumption: ContinuousAction, hcc_transitory: ContinuousState
 ) -> FloatND:
     return (1.0 + 0.2 * hcc_transitory) * jnp.log(consumption)
 
 
 def _hcc_shocked_inverse_marginal_utility(
-    *, marginal_continuation: FloatND, hcc_transitory: FloatND
+    *, marginal_continuation: FloatND, hcc_transitory: ContinuousState
 ) -> FloatND:
     return (1.0 + 0.2 * hcc_transitory) / marginal_continuation
 
@@ -1057,8 +1066,8 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
             "good_health": health,
         },
         actions={
-            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
             "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.05, stop=22.0, n_points=20),
         },
         functions={
             "utility": _work_utility,
@@ -1084,11 +1093,11 @@ def _folding_aca_consumer(*, max_runs: int) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": savings, "good_health": health},
                 functions={"utility": _health_bequest},
             ),
+            "alive": alive,
         },
         n_periods=5,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -1200,7 +1209,7 @@ def test_nested_egm_refuses_a_shock_entering_utility(*, solver: str) -> None:
             **{
                 field.name: getattr(declarations, field.name)
                 for field in fields(declarations)
-                if field.init and field.name != "regimes"
+                if field.init and field.name not in ("regimes", "_slot_order")
             },
             regimes={**declarations.regimes, "child": child},
         )
@@ -1228,9 +1237,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         ),
         "product": ShockGroup(
             shocks={
-                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 "hcc_scale": Uniform(start=0.8, stop=1.2),
+                "hcc_transitory": Normal(mu=0.0, sigma=1.0),
             },
+            order=("hcc_transitory", "hcc_scale"),
             nodes=Product(
                 hcc_transitory=GaussHermite(n=_N_HCC_NODES),
                 hcc_scale=EqualSpacedUniform(n=_SCALE_NODES),
@@ -1259,9 +1269,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=Product(
                     hcc_transitory=GaussHermite(n=3), hcc_other=GaussHermite(n=3)
                 ),
@@ -1279,9 +1290,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_other": Normal(mu=0.0, sigma=1.0),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_other"),
                 nodes=UserNodes(
                     nodes=np.asarray([[-1.0, 0.0], [1.0, 0.0]]),
                     weights=np.asarray([0.5, 0.5]),
@@ -1292,9 +1304,10 @@ def test_declared_node_rule_reproduces_node_state_model(rule: str) -> None:
         (
             ShockGroup(
                 shocks={
-                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                     "hcc_state": Discrete(categories=_Health, probs=(0.5, 0.5)),
+                    "hcc_transitory": Normal(mu=0.0, sigma=1.0),
                 },
+                order=("hcc_transitory", "hcc_state"),
                 nodes=Product(hcc_transitory=GaussHermite(n=3)),
             ),
             "discrete laws",
@@ -1397,9 +1410,7 @@ def _declared_shock_surfaces(
         "initial_state_grids": tuple(
             tuple(model.initial_state_grids(regime_name=name)) for name in names
         ),
-        "regime_states": tuple(
-            tuple(model.user_regimes[name].states) for name in names
-        ),
+        "regime_states": tuple(model.user_regimes[name].state_order for name in names),
         "regime_shocks": tuple(model.user_regimes[name].shocks for name in names),
         "result_state_names": result.state_names,
         "panel_columns": tuple(result.to_dataframe().columns),
@@ -1554,7 +1565,7 @@ def test_declared_shock_solves_nested_egm_on_the_node_axis(*, solver: str) -> No
         **{
             field.name: getattr(declarations, field.name)
             for field in fields(declarations)
-            if field.init and field.name != "regimes"
+            if field.init and field.name not in ("regimes", "_slot_order")
         },
         regimes={**declarations.regimes, "child": child},
     )
@@ -1601,7 +1612,7 @@ def test_finite_nnbegm_extrapolates_a_draw_beyond_its_outer_nodes() -> None:
         **{
             field.name: getattr(declarations, field.name)
             for field in fields(declarations)
-            if field.init and field.name not in ("regimes", "shocks")
+            if field.init and field.name not in ("regimes", "shocks", "_slot_order")
         },
         regimes={**declarations.regimes, "child": _finite_nnbegm_child()},
         shocks={
@@ -1709,7 +1720,13 @@ def _finite_nnbegm_model(*, with_parent: bool) -> Model:
             for field in fields(declarations)
             if field.init
             and field.name
-            not in ("regimes", "edges", "initial_nodes", "regime_id_class")
+            not in (
+                "regimes",
+                "edges",
+                "initial_nodes",
+                "regime_id_class",
+                "_slot_order",
+            )
         },
         regimes=regimes,
         edges=edges,
@@ -1725,7 +1742,7 @@ class _ChildRegimeId:
 
 
 def _simulate_finite_nnbegm(
-    *, model: Model, regime: RegimeName, wealth: FloatND, eps: FloatND | None
+    *, model: Model, regime: RegimeName, wealth: ContinuousState, eps: FloatND | None
 ) -> SimulationResult:
     """Simulate from `regime`; `eps` is the entry draw of a start in the child."""
     n_agents = wealth.shape[0]

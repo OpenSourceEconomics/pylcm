@@ -6,7 +6,6 @@ import pickle
 from collections.abc import Callable
 from dataclasses import make_dataclass
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import jax
@@ -66,12 +65,12 @@ class _Category:
 def test_get_category_codes_returns_each_category_code() -> None:
     """Each category of a validated class maps to its integer code, in order."""
     codes = get_category_codes(_Category)
-    assert [(name, int(code)) for name, code in codes.items()] == [("a", 0), ("b", 1)]
+    assert {name: int(code) for name, code in codes.items()} == {"a": 0, "b": 1}
 
 
 def test_get_category_codes_returns_a_read_only_mapping() -> None:
     """The category codes come back read-only."""
-    assert type(get_category_codes(_Category)) is MappingProxyType
+    assert type(get_category_codes(_Category)) is frozendict
 
 
 def test_validate_discrete_grid_empty() -> None:
@@ -136,17 +135,15 @@ def test_discrete_grid_creation() -> None:
     assert np.allclose(grid.to_jax(), np.arange(3))
 
 
-def test_discrete_grid_accepts_category_class_as_legacy_positional_argument() -> None:
-    """The long-standing public constructor form remains supported."""
+def test_discrete_grid_refuses_a_positional_category_class() -> None:
     category_class = _make_dc(
         "Category",
         ("a", jnp.int32(0)),
         ("b", jnp.int32(1)),
     )
 
-    grid = DiscreteGrid(category_class)
-
-    assert grid.categories == ("a", "b")
+    with pytest.raises(TypeError):
+        DiscreteGrid(category_class)  # ty: ignore[too-many-positional-arguments]
 
 
 def test_discrete_grid_invalid_category_class() -> None:

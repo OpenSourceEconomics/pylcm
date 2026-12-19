@@ -22,8 +22,6 @@ kernel through the shared `get_V_interpolator` entry point in both modes
 rather than duplicating the full multi-regime plumbing of each reader.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -42,7 +40,7 @@ def test_map_coordinates_exact_node_next_to_minus_inf_is_finite() -> None:
     """Kernel-level: querying exactly at an on-grid finite node stays finite."""
     # Coordinate 1.0 is exactly node index 1 (value 5.0); its zero-weight
     # neighbor (index 2) is -inf.
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(1.0)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(1.0),))
     assert bool(jnp.isfinite(result))
     np.testing.assert_allclose(float(result), 5.0)
 
@@ -51,7 +49,7 @@ def test_map_coordinates_pure_minus_inf_node_stays_minus_inf() -> None:
     # Querying exactly at the -inf node itself (weight 1.0 there, 0.0 on its
     # finite neighbor) must still read -inf, not annihilate it: the guard
     # only zeroes a ZERO-weight term, never a genuine positive-weight -inf.
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(2.0)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(2.0),))
     assert float(result) == -jnp.inf
 
 
@@ -64,8 +62,8 @@ def test_ordinary_interpolator_mode_finite_node_next_to_minus_inf_is_finite() ->
     grid = LinSpacedGrid(start=0.0, stop=4.0, n_points=5)  # nodes 0,1,2,3,4
     info = VInterpolationInfo(
         state_names=("x",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType({"x": grid}),
+        discrete_states=frozendict({}),
+        continuous_states=frozendict({"x": grid}),
     )
     interpolator = get_V_interpolator(
         v_interpolation_info=info,
@@ -101,8 +99,8 @@ def test_process_aware_interpolator_mode_finite_node_next_to_minus_inf_is_finite
     )
     info = VInterpolationInfo(
         state_names=("shock",),
-        discrete_states=MappingProxyType({"shock": process}),
-        continuous_states=MappingProxyType({}),
+        discrete_states=frozendict({"shock": process}),
+        continuous_states=frozendict({}),
     )
     interpolator = get_V_interpolator(
         v_interpolation_info=info,
@@ -131,5 +129,5 @@ def test_genuine_fractional_neighbor_of_minus_inf_still_propagates_minus_inf(
     between the finite node (index 1) and the `-inf` node (index 2) gives
     both corners a nonzero weight, so the result is genuinely `-inf`.
     """
-    result = map_coordinates(input=_V_ARR, coordinates=[jnp.array(coordinate)])
+    result = map_coordinates(input=_V_ARR, coordinates=(jnp.array(coordinate),))
     assert float(result) == -jnp.inf

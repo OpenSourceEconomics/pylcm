@@ -11,7 +11,6 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import Literal, TypeVar, cast
 
 import jax
@@ -223,10 +222,10 @@ def _map_with_bound_summary[InputTree, Output: PytreeValue](
     # refuse abstract leaves; the zero leaves are then put back into its structure.
     structures = []
 
-    def window_leaves(start: jax.Array) -> list[jax.Array]:
+    def window_leaves(start: jax.Array) -> tuple[jax.Array, ...]:
         leaves, structure = jax.tree.flatten(evaluate_window(start)[0])
         structures.append(structure)
-        return leaves
+        return tuple(leaves)
 
     abstract = jax.eval_shape(window_leaves, jnp.asarray(0, dtype=jnp.int32))
     empty = cast(
@@ -366,7 +365,7 @@ def simulation_spacemap(
         productmap(
             func=mappable_func,
             variables=action_names,
-            batch_sizes=dict.fromkeys(action_names, 0),
+            batch_sizes=frozendict.fromkeys(action_names, 0),
             bound_summary=bound_summary,
         )
     )
@@ -387,8 +386,8 @@ def vmap_1d(
     func: FunctionWithArrayReturn,
     variables: tuple[str, ...],
     callable_with: Literal["only_args", "only_kwargs"] = "only_kwargs",
-    co_mapped_in_axes: MappingProxyType[
-        ReferenceName, int | MappingProxyType[RegimeName, int | None]
+    co_mapped_in_axes: frozendict[
+        ReferenceName, int | frozendict[RegimeName, int | None]
     ]
     | None = None,
     bound_summary: bool = False,
@@ -434,7 +433,7 @@ def vmap_1d(
 
     positions = [parameters.index(var) for var in variables]
 
-    co_mapped_in_axes = co_mapped_in_axes or MappingProxyType({})
+    co_mapped_in_axes = co_mapped_in_axes or frozendict({})
 
     positional_func = allow_args(func)
 
@@ -448,9 +447,9 @@ def vmap_1d(
         # should be mapped over the leading axis of the input. A `co_mapped_in_axes`
         # entry overrides the default for that argument — a scalar axis index there
         # maps that axis of every pytree leaf, co-mapping it with the variables.
-        in_axes_for_vmap: list[
-            int | MappingProxyType[RegimeName, int | None] | None
-        ] = [None] * len(parameters)
+        in_axes_for_vmap: list[int | frozendict[RegimeName, int | None] | None] = [
+            None
+        ] * len(parameters)
         for p in positions:
             in_axes_for_vmap[p] = 0
         for name, axes in co_mapped_in_axes.items():
@@ -515,7 +514,7 @@ def productmap(
     *,
     func: FunctionWithArrayReturn,
     variables: tuple[str, ...],
-    batch_sizes: dict[str, int],
+    batch_sizes: frozendict[str, int],
     bound_summary: bool = False,
 ) -> FunctionWithArrayReturn:
     """Apply jax.lax.map so func can be evaluated on the Cartesian product of variables.
@@ -562,7 +561,7 @@ def productmap(
     signature = inspect.signature(func_callable_with_args)
     new_parameters = [
         p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-        for p in signature.parameters.values()
+        for p in signature.parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
     publish_signature(target=mapped, signature=new_signature)
@@ -624,7 +623,7 @@ def tiled_productmap(
         raise FunctionDispatchError(msg)
     parameters = [
         parameter.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-        for parameter in signature.parameters.values()
+        for parameter in signature.parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     parameters.append(
         inspect.Parameter(width_keyword, inspect.Parameter.KEYWORD_ONLY, default=1)
@@ -643,7 +642,7 @@ def tiled_productmap(
         mapped = productmap(
             func=mapped,
             variables=outer_variables,
-            batch_sizes=dict.fromkeys(outer_variables, 0),
+            batch_sizes=frozendict.fromkeys(outer_variables, 0),
             bound_summary=bound_summary,
         )
         mapped_order = (*outer_variables, *cell_variables)
@@ -776,7 +775,7 @@ class _TiledProductMap:
                 f"State-cell product exceeds the positive int32 index range: {n_cells}."
             )
             raise ValueError(msg)
-        arguments = MappingProxyType(
+        arguments = frozendict(
             {
                 name: value
                 for name, value in kwargs.items()
@@ -825,7 +824,7 @@ def _map_grouped_product(
     variables: tuple[str, ...],
     coordinates: tuple[jax.Array, ...],
     shape: tuple[int, ...],
-    arguments: MappingProxyType[ReferenceName, QAndFArg],
+    arguments: frozendict[ReferenceName, QAndFArg],
     width: int,
     bound_summary: bool = False,
 ) -> PytreeValue:
@@ -887,7 +886,7 @@ class _MapOverFinalCoordinate:
             variables=(self.variable,),
             coordinates=(self.coordinate,),
             strides=(1,),
-            arguments=MappingProxyType(kwargs),
+            arguments=frozendict(kwargs),
         )
         return map_over_leading_axis(
             func=evaluate,
@@ -902,7 +901,7 @@ def _map_whole_product(
     func: Callable[..., PytreeValue],
     variables: tuple[str, ...],
     coordinates: tuple[jax.Array, ...],
-    arguments: MappingProxyType[ReferenceName, QAndFArg],
+    arguments: frozendict[ReferenceName, QAndFArg],
     bound_summary: bool = False,
 ) -> PytreeValue:
     """Map coordinates whose windows cover them, without decoding a flat index.
@@ -916,7 +915,7 @@ def _map_whole_product(
     mapped = productmap(
         func=func,
         variables=variables,
-        batch_sizes=dict.fromkeys(variables, 0),
+        batch_sizes=frozendict.fromkeys(variables, 0),
         bound_summary=bound_summary,
     )
     named = dict(zip(variables, coordinates, strict=True))
@@ -942,7 +941,7 @@ class _MapWholeCoordinate:
             func=self.func,
             variables=(self.variable,),
             coordinates=(self.coordinate,),
-            arguments=MappingProxyType(kwargs),
+            arguments=frozendict(kwargs),
             bound_summary=self.bound_summary,
         )
 
@@ -973,7 +972,7 @@ class _EvaluateTiledCell:
     """Separate coordinate arrays, without a materialized product mesh."""
     strides: tuple[int, ...]
     """C-order integer strides used to decode a flat cell index."""
-    arguments: MappingProxyType[ReferenceName, QAndFArg]
+    arguments: frozendict[ReferenceName, QAndFArg]
     """Non-coordinate arguments forwarded unchanged to the cell function."""
 
     def __call__(self, index: jax.Array) -> PytreeValue:
@@ -1018,7 +1017,7 @@ def _base_productmap_batched(
     *,
     func: FunctionWithArrayReturn,
     product_axes: tuple[str, ...],
-    batch_sizes: dict[str, int],
+    batch_sizes: frozendict[str, int],
     bound_summary: bool = False,
 ) -> FunctionWithArrayReturn:
     """Map func over the Cartesian product of product_axes and execute in batches.
@@ -1050,7 +1049,7 @@ def _base_productmap_batched(
         _ProductMapBatched(
             func=func,
             product_axes=product_axes,
-            batch_sizes=MappingProxyType(dict(batch_sizes)),
+            batch_sizes=frozendict(batch_sizes),
             bound_summary=bound_summary,
         ),
     )
@@ -1062,7 +1061,7 @@ class _ProductMapBatched:
 
     Accepts whatever values the composed `func` expects (canonical JAX arrays in
     the production pipeline, but also Python scalars, non-canonical-dtype arrays,
-    or `MappingProxyType` containers in callers that wrap their own pytrees) and
+    or `frozendict` containers in callers that wrap their own pytrees) and
     returns whatever `func` returns; the wrapped `func` is responsible for its own
     contract.
     """
@@ -1071,7 +1070,7 @@ class _ProductMapBatched:
     """The function evaluated at every point of the product."""
     product_axes: tuple[str, ...]
     """Names of the arguments whose values span the product, outermost first."""
-    batch_sizes: MappingProxyType[str, int]
+    batch_sizes: frozendict[str, int]
     """The `jax.lax.map` batch size per product axis, `0` for one vectorized pass."""
 
     bound_summary: bool = False
@@ -1137,7 +1136,7 @@ class _MappedOverOneMoreAxis:
             loop_func=self.loop_func,
             axis=self.axis,
             mapped_args=already_mapped_args,
-            mapped_kwargs=already_mapped_kwargs,
+            mapped_kwargs=frozendict(already_mapped_kwargs),
         )
         if self.bound_summary:
             return map_over_leading_axis(
@@ -1166,7 +1165,7 @@ def _evaluate_at_axis_value(
     loop_func: Callable[..., PytreeValue],
     axis: str,
     mapped_args: tuple[ValueND, ...],
-    mapped_kwargs: dict[ReferenceName, ValueND],
+    mapped_kwargs: frozendict[ReferenceName, ValueND],
 ) -> PytreeValue:
     """Evaluate `loop_func` at one value of `axis`, forwarding the other arguments."""
     return loop_func(*mapped_args, **{axis: axis_value}, **mapped_kwargs)

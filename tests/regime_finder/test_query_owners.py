@@ -41,6 +41,8 @@ def policy_snapshot() -> dict[str, JSONValue]:
         "fields": {
             "states": {"partner_history": grid([0, 1])},
             "actions": {},
+            "state_order": ["partner_history"],
+            "action_order": [],
             "functions": {
                 "utility": function(
                     "def utility(partner_history):\n    return partner_history\n",
@@ -283,3 +285,21 @@ def test_nested_query_owners_and_phases_are_separate() -> None:
 def test_legacy_scalar_adapter_refuses_to_erase_query_owner() -> None:
     with pytest.raises(ModelAdapterError, match="policy-query owners"):
         adapt_snapshot(policy_snapshot())
+
+
+def test_query_owner_lists_its_axes_in_the_declared_order() -> None:
+    raw = policy_snapshot()
+    partner = json_member(raw, "user_regimes", "query_partner", "fields")
+    json_member(partner, "states")["wealth"] = grid([0, 1])
+    partner["actions"] = {"work": grid([0, 1]), "consume": grid([0, 1])}
+    partner["state_order"] = ["wealth", "partner_history"]
+    partner["action_order"] = ["work", "consume"]
+    normalized, _, checked = _check_analysis(raw)
+    owners = json_entries(normalized, "query_owners")
+    assert {(*json_list(owner, "states"),) for owner in owners} == {
+        ("wealth", "partner_history")
+    }
+    assert {(*json_list(owner, "actions"),) for owner in owners} == {
+        ("work", "consume")
+    }
+    assert checked["errors"] == []

@@ -2,7 +2,6 @@
 
 import functools
 import importlib
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -78,10 +77,11 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     assert isinstance(policy, NNBEGMSimPolicy)
     assert policy.state_names == ("liquid", "illiquid")
     assert policy.n_keeper_candidates == 1
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=True),
+        regime_name="alive",
     )
     assert model.ages is not None
     age = model.ages.values[0]
@@ -104,7 +104,7 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     feasible = _replay._nnbegm_bank_feasibility(
         candidate_inner=inner,
         candidate_outer=outer,
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
         flat_params=flat,
@@ -148,10 +148,11 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
     solution = model.solve(params=_PARAMS, log_level="off")
     policy = solution.replay_artifacts.project(SIMULATION_POLICY)[0]["alive"]
     assert isinstance(policy, NNBEGMSimPolicy)
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=True), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=True),
+        regime_name="alive",
     )
     assert model.ages is not None
     age = model.ages.values[0]
@@ -173,7 +174,7 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
         candidate_outer=outer,
         candidate_value=value,
         represented=represented,
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         regime=regime,
         sim_policy=policy,
         flat_params=flat,
@@ -181,12 +182,12 @@ def test_finite_replay_does_not_replace_an_all_illegal_published_bank() -> None:
         age=age,
         canonical_states=states,
         action_names=regime.simulation.action_names,
-        next_regime_to_V_arr=MappingProxyType(dict(solution.values[1])),
-        referenced_value_kwargs=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict(solution.values[1]),
+        referenced_value_kwargs=frozendict({}),
     )
     assert type(ranked) is tuple
     actions, value = cast(
-        "tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]", ranked
+        "tuple[frozendict[ActionName, FloatND | IntND], FloatND]", ranked
     )
     np.testing.assert_array_equal(actions["consumption"], [np.nan])
     np.testing.assert_array_equal(actions["investment"], [np.nan])
@@ -226,14 +227,15 @@ def test_public_finite_replay_retains_invalid_flags_for_an_excluded_bank(
     )
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(_PARAMS, runtime_checks=False), regime_name="alive"
+        flat_params=model._process_params(params=_PARAMS, runtime_checks=False),
+        regime_name="alive",
     )
     assert model.ages is not None
     actual = regime.simulation.Q_and_F[0](
         **states,
         consumption=bank[0][0],
         investment=bank[1][0],
-        next_regime_to_V_arr=MappingProxyType(dict(solution.values[1])),
+        next_regime_to_V_arr=frozendict(solution.values[1]),
         **flat,
         period=jnp.int32(0),
         age=model.ages.values[0],
@@ -274,7 +276,7 @@ def _solve_healthy_status_fixture(
 ) -> tuple[
     Model,
     SolutionResult,
-    dict[StateName, Float1D],
+    frozendict[StateName, Float1D],
     tuple[FloatND, FloatND, BoolND, BoolND],
 ]:
     """Qualify the genuine solved bank before an off-grid replay."""
@@ -285,10 +287,11 @@ def _solve_healthy_status_fixture(
     assert policy.state_names == ("liquid", "illiquid")
     assert policy.n_keeper_candidates == 1
     np.testing.assert_array_equal(original._STOCK.to_jax(), [0.0, 1.0, 2.0])
-    states = {"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])}
+    states = frozendict({"liquid": jnp.asarray([0.0]), "illiquid": jnp.asarray([0.5])})
     regime = model._regimes["alive"]
     flat = regime_kernel_params(
-        model._process_params(params, runtime_checks=False), regime_name="alive"
+        flat_params=model._process_params(params=params, runtime_checks=False),
+        regime_name="alive",
     )
     assert model.ages is not None
     assert regime.simulation.replay_route.consumer_route == "nnbegm_finite"
@@ -315,7 +318,7 @@ def _require_transformed_bound_refusal(
     *,
     model: Model,
     solution: SolutionResult,
-    states: dict[StateName, Float1D],
+    states: frozendict[StateName, Float1D],
     params: UserParams,
     runtime_checks: bool,
     monkeypatch: pytest.MonkeyPatch,

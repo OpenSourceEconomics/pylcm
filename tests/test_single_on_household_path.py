@@ -190,7 +190,12 @@ def test_the_engine_regime_of_a_single_carries_the_member_self() -> None:
 def test_role_vocabulary_gives_the_member_self_no_role() -> None:
     """The member `"self"` is no role; a household's members are, in order."""
     vocabulary = build_role_vocabulary(
-        {"single": ("self",), "couple": ("f", "m"), "widow": ("self",)}
+        members_by_regime=frozendict(
+            {"widow": ("self",), "couple": ("f", "m"), "single": ("self",)}
+        ),
+        regime_names_to_ids=frozendict(
+            {"single": jnp.int32(0), "couple": jnp.int32(1), "widow": jnp.int32(2)}
+        ),
     )
 
     assert dict(vocabulary) == {"f": 0, "m": 1}
@@ -198,7 +203,7 @@ def test_role_vocabulary_gives_the_member_self_no_role() -> None:
 
 def test_gated_route_of_the_member_self_carries_no_role() -> None:
     """A leg naming the member `"self"` routes a row with the no-role code."""
-    assert _role_code(name="self", role_ids={"f": 0, "m": 1}) == NO_ROLE
+    assert _role_code(name="self", role_ids=frozendict({"f": 0, "m": 1})) == NO_ROLE
 
 
 def _adapted_without_input_digest(snapshot: dict[str, JSONValue]) -> JSONValue:

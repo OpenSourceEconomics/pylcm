@@ -6,7 +6,7 @@ import inspect
 import sys
 import weakref
 from collections.abc import Callable, Mapping
-from types import CodeType, MappingProxyType
+from types import CodeType
 from typing import Concatenate, NotRequired, TypedDict, Unpack
 
 import jax
@@ -31,7 +31,7 @@ from _lcm.simulation.residency import (
     measure_buffer_footprint,
     resident_bytes_by_device,
 )
-from _lcm.typing import PytreeByPeriod, PytreeValue, StatesPerRegime
+from _lcm.typing import PlacedTree, PytreeByPeriod, PytreeValue, StatesPerRegime
 from lcm import DiscreteGrid, Model, categorical
 from lcm.execution import ExecutionConfig
 from lcm.typing import (
@@ -40,7 +40,6 @@ from lcm.typing import (
     Float1D,
     FloatND,
     Int1D,
-    ReferenceName,
     RegimeName,
     ScalarInt,
     StateName,
@@ -55,7 +54,7 @@ from tests.test_models.initial_nodes import initial_nodes_of
 
 class _InitialStateInputs(TypedDict):
     initial_states: Mapping[StateName, Float1D | Int1D]
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     device_ids: NotRequired[tuple[int, ...]]
     memory: NotRequired[SimulationMemory | None]
 
@@ -171,17 +170,17 @@ def test_membership_activation_preserves_rows_outside_their_entry_period(
     originals = {name: np.asarray(value).copy() for name, value in inputs.items()}
     devices = (jax.devices()[0],)
     memory = (
-        SimulationMemory(
+        SimulationMemory.open(
             budget_bytes=2**28,
             devices=devices,
             agent_devices=devices,
             operations=ProfiledSimulationOperations(),
-            inputs=measure_buffer_footprint(tree=inputs),
+            inputs=measure_buffer_footprint(tree=frozendict(inputs)),
         )
         if budgeted
         else None
     )
-    empty_regimes, empty_roles = initialize_agent_membership(
+    (empty_regimes, empty_roles), _ = initialize_agent_membership(
         initial_regime_ids=inputs["initial_regime_ids"],
         initial_own_member=inputs["initial_own_member"],
         memory=memory,
@@ -189,7 +188,7 @@ def test_membership_activation_preserves_rows_outside_their_entry_period(
     np.testing.assert_array_equal(empty_regimes, [-(2**31)] * 4)
     np.testing.assert_array_equal(empty_roles, [-1, -1, -1, -1])
     for period in range(4):
-        regimes, roles = activate_agent_membership(
+        (regimes, roles), _ = activate_agent_membership(
             period=period, memory=memory, **inputs
         )
         for actual, old_name, initial_name in (
@@ -244,22 +243,24 @@ class _ObservedMembershipRoots:
 
 def _capture_initial_state_roots(
     *,
-    original: Callable[..., StatesPerRegime],
+    original: Callable[..., tuple[StatesPerRegime, SimulationMemory | None]],
     observed: _ObservedMembershipRoots,
     **kwargs: Unpack[_InitialStateInputs],
-) -> StatesPerRegime:
-    observed.initial = measure_buffer_footprint(tree=kwargs["initial_states"])
-    result = original(**kwargs)
-    observed.states = tuple(weakref.ref(array) for array in jax.tree.leaves(result))
-    return result
+) -> tuple[StatesPerRegime, SimulationMemory | None]:
+    observed.initial = measure_buffer_footprint(
+        tree=frozendict(kwargs["initial_states"])
+    )
+    states, memory = original(**kwargs)
+    observed.states = tuple(weakref.ref(array) for array in jax.tree.leaves(states))
+    return states, memory
 
 
-def _capture_placed_age[Result: Mapping[ReferenceName, PytreeValue]](
+def _capture_placed_age(
     *,
-    original: Callable[..., Result],
+    original: Callable[..., frozendict[str, PlacedTree]],
     observed: _ObservedMembershipRoots,
-    **kwargs: Unpack[OperandPlacement[PytreeValue]],
-) -> Result:
+    **kwargs: Unpack[OperandPlacement],
+) -> frozendict[str, PlacedTree]:
     result = original(**kwargs)
     if set(kwargs["arguments"]) == {"age"}:
         age = result["age"]
@@ -338,14 +339,16 @@ def _omit_membership_leaf(
 # keyword-only-exempt: library-callback=functools.partialmethod
 def _omit_observed_membership_hold(
     self: SimulationMemory,
-    tree: PytreeByPeriod,
     *,
-    original: Callable[[SimulationMemory, PytreeByPeriod], None],
+    tree: PytreeByPeriod,
+    original: Callable[..., SimulationMemory],
     observed: _ObservedMembershipRoots,
-) -> None:
-    original(
+) -> SimulationMemory:
+    return original(
         self,
-        jax.tree.map(functools.partial(_omit_membership_leaf, observed=observed), tree),
+        tree=jax.tree.map(
+            functools.partial(_omit_membership_leaf, observed=observed), tree
+        ),
     )
 
 
@@ -366,8 +369,16 @@ def _assert_public_membership_inventory(
                         else regime.functions["utility"]
                     ),
                 },
+                state_order=(
+                    (*regime.state_order, "kind")
+                    if base.graph.laws[name].terminal
+                    else regime.state_order
+                ),
                 states=(
-                    {**regime.states, "kind": DiscreteGrid(_MembershipKind)}
+                    {
+                        **regime.states,
+                        "kind": DiscreteGrid(category_class=_MembershipKind),
+                    }
                     if base.graph.laws[name].terminal
                     else regime.states
                 ),
@@ -425,10 +436,10 @@ def _assert_public_membership_inventory(
     if omit_hold:
         monkeypatch.setattr(
             SimulationMemory,
-            "hold",
+            "with_held",
             functools.partialmethod(
                 _omit_observed_membership_hold,
-                original=SimulationMemory.hold,
+                original=SimulationMemory.with_held,
                 observed=observed,
             ),
         )

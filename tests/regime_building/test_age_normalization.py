@@ -13,7 +13,6 @@ These tests pin the contract the downstream pipeline relies on:
 """
 
 from collections.abc import Hashable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -21,6 +20,7 @@ import pytest
 from _lcm.regime_building.age_normalization import (
     AgeNormalizationResult,
     PeriodizedUserFunction,
+    _function_markers,
     normalize_age_specialization,
 )
 from _lcm.regime_building.finalize import finalize_regimes
@@ -38,7 +38,14 @@ from lcm.ages import AgeGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime as UserRegime
 from lcm.transition import AgeSpecializedFunction, AgeSpecializedGrid
-from lcm.typing import Float1D, RegimeName, ScalarInt, UserFunction
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    Float1D,
+    RegimeName,
+    ScalarInt,
+    UserFunction,
+)
 from tests.conftest import bind_laws
 
 
@@ -51,7 +58,9 @@ def _utility(*, consumption: float, extra: float) -> float:
     return consumption + extra
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
@@ -64,7 +73,7 @@ def _normalized(
     regimes: dict[str, UserRegime],
     ages: AgeGrid,
     coverage: dict[str, tuple[int, ...]] | None = None,
-) -> tuple[MappingProxyType[RegimeName, UserRegime], AgeNormalizationResult]:
+) -> tuple[frozendict[RegimeName, UserRegime], AgeNormalizationResult]:
     """Normalize `regimes`; each is solved at every period unless `coverage` says.
 
     `"work"` moves to regime code 0 every period; `"dead"` is terminal.
@@ -72,9 +81,9 @@ def _normalized(
     declared = {"work": _next_regime, "dead": None}
     laws = bind_laws({name: declared[name] for name in regimes})
     finalized = finalize_regimes(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -86,7 +95,7 @@ def _normalized(
         user_regimes=finalized,
         phased_specs=phased,
         ages=ages,
-        active_periods_by_regime=active_periods_by_regime,
+        active_periods_by_regime=frozendict(active_periods_by_regime),
     )
 
 
@@ -535,3 +544,31 @@ def test_grid_signature_groups_periods(
     """
     groups = _distinct_signature_groups(_grid_signatures_by_period(grid))
     assert groups == expected_groups
+
+
+def _identity_utility(consumption: float) -> float:
+    """Value consumption one for one."""
+    return consumption
+
+
+def _build_identity_utility(age: float) -> UserFunction:
+    """Build the same utility at every age."""
+    del age
+    return _identity_utility
+
+
+def _age_signature(age: float) -> float:
+    """Key a built function by its age."""
+    return age
+
+
+def test_function_markers_read_both_sides_of_a_phased_entry() -> None:
+    """A marker on the simulate side of a `Phased` entry is found like one on solve."""
+    solve_marker = AgeSpecializedFunction(
+        build=_build_identity_utility, signature=_age_signature
+    )
+    simulate_marker = AgeSpecializedFunction(
+        build=_build_identity_utility, signature=_age_signature
+    )
+    markers = _function_markers(Phased(solve=solve_marker, simulate=simulate_marker))
+    assert tuple(map(id, markers)) == (id(solve_marker), id(simulate_marker))

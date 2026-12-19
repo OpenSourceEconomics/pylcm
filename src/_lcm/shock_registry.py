@@ -8,7 +8,6 @@ that rule by a superficially similar base-node rule.
 import inspect
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -25,7 +24,8 @@ from _lcm.regime_building.value_adapter import (
     encoding_grid,
 )
 from _lcm.regime_law import RegimeLaw, RegimeLaws
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from lcm.exceptions import (
     InvalidNameError,
     InvalidParamsError,
@@ -46,6 +46,7 @@ from lcm.shocks import (
     Uniform,
     _arguments,
     _ConditionedLookup,
+    _dependency_order,
     _fingerprint,
 )
 from lcm.state_conditioned import StateConditioned
@@ -60,6 +61,7 @@ from lcm.typing import (
     StateName,
     UserFunction,
     UserParams,
+    UserParamsNode,
 )
 
 
@@ -86,20 +88,28 @@ class ShockBinding:
 
     group: ShockGroup
     """Law with categorical conditioning bound to this phase's domain."""
-    state_inputs: frozenset[StateName]
-    """Transitive current-state inputs of the law."""
-    state_domains: Mapping[StateName, StateEntry]
+    state_input_order: tuple[StateName, ...]
+    """Transitive inputs in order of first use."""
+
+    helper_order: tuple[FunctionName, ...]
+    """Dependencies precede consumers, breaking ties by law and argument position."""
+    state_domains: frozendict[StateName, StateEntry]
     """Unpruned state domains, including carried-state phase declarations."""
-    categorical_domains: Mapping[StateName, DiscreteGrid]
+    categorical_domains: frozendict[StateName, DiscreteGrid]
     """Demanded categorical law inputs, including derived solve imputations."""
-    functions: Mapping[FunctionName, LawCallable]
+    functions: frozendict[FunctionName, LawCallable]
     """Current-state DAG available to the law in this phase."""
-    params_template: Mapping[ParameterName, str]
+    params_template: frozendict[ParameterName, str]
     """Group-local runtime slots; these are not ordinary regime parameters."""
-    param_roles: Mapping[ParameterName, NumericRole]
+    param_roles: frozendict[ParameterName, NumericRole]
     """Mapping of each group-local slot to the numeric role its value is cast to."""
     callable_parameters: frozenset[ParameterName]
     """Parameter leaves read by the law's transitive callable closure."""
+
+    @property
+    def state_inputs(self) -> frozenset[StateName]:
+        """The current states read by this law."""
+        return frozenset(self.state_input_order)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -127,21 +137,21 @@ class LegacyIIDAdapter:
 class ShockRegistry:
     """Snapshot explicit groups and regime/phase-specific compatibility records."""
 
-    groups: Mapping[ShockGroupName, ShockGroup]
+    groups: frozendict[ShockGroupName, ShockGroup]
     """Model declarations; shared references resolve to these exact objects."""
-    innovations: Mapping[ShockName, BaseInnovation]
+    innovations: frozendict[ShockName, BaseInnovation]
     """Named base identities; category codes and quadrature positions are absent."""
-    bindings: Mapping[tuple[RegimeName, Phase, ShockGroupName], ShockBinding]
+    bindings: frozendict[tuple[RegimeName, Phase, ShockGroupName], ShockBinding]
     """Law input and parameter namespaces for every explicit consumer."""
-    legacy: Mapping[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]
+    legacy: frozendict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]
     """Unmodified legacy declarations, with their original ownership."""
 
     @property
-    def discrete_grids(self) -> Mapping[ShockName, DiscreteGrid]:
+    def discrete_grids(self) -> frozendict[ShockName, DiscreteGrid]:
         """Mark physical categorical codes for the ordinary user-function adapter."""
-        return MappingProxyType(
+        return frozendict(
             {
-                name: DiscreteGrid(law.categories)
+                name: DiscreteGrid(category_class=law.categories)
                 for group in self.groups.values()
                 for name, law in group.shocks.items()
                 if isinstance(law, Discrete)
@@ -149,20 +159,20 @@ class ShockRegistry:
         )
 
     @property
-    def params_template(self) -> Mapping[ShockGroupName, Mapping[ParameterName, str]]:
+    def params_template(
+        self,
+    ) -> frozendict[ShockGroupName, frozendict[ParameterName, str]]:
         """Return the shared group-local runtime slots of active declarations."""
         groups: dict[ShockGroupName, dict[ParameterName, str]] = {}
         for (_, _, name), binding in self.bindings.items():
             if binding.params_template:
                 groups.setdefault(name, {}).update(binding.params_template)
-        return MappingProxyType(
-            {name: MappingProxyType(slots) for name, slots in groups.items()}
-        )
+        return frozendict({name: frozendict(slots) for name, slots in groups.items()})
 
     @property
     def param_roles(
         self,
-    ) -> Mapping[ShockGroupName, Mapping[ParameterName, NumericRole]]:
+    ) -> frozendict[ShockGroupName, frozendict[ParameterName, NumericRole]]:
         """Return each group-local slot's numeric role across active declarations."""
         groups: dict[ShockGroupName, dict[ParameterName, NumericRole]] = {}
         for (_, _, name), binding in self.bindings.items():
@@ -173,31 +183,31 @@ class ShockRegistry:
                     left=slots.get(slot, NumericRole.AS_GIVEN),
                     right=role,
                 )
-        return MappingProxyType(
-            {name: MappingProxyType(slots) for name, slots in groups.items()}
-        )
+        return frozendict({name: frozendict(slots) for name, slots in groups.items()})
 
     @property
-    def state_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[StateName]]:
+    def state_inputs_by_regime(self) -> frozendict[RegimeName, frozenset[StateName]]:
         """Retain current-law state dependencies in both canonical phase walks."""
         inputs: dict[RegimeName, frozenset[StateName]] = {}
         for (regime, _, _), binding in self.bindings.items():
             inputs[regime] = inputs.get(regime, frozenset()) | binding.state_inputs
-        return MappingProxyType(inputs)
+        return frozendict(inputs)
 
     @property
-    def helper_inputs_by_regime(self) -> Mapping[RegimeName, frozenset[FunctionName]]:
+    def helper_inputs_by_regime(
+        self,
+    ) -> frozendict[RegimeName, frozenset[FunctionName]]:
         """Retain only helpers transitively read by a declared law."""
         helpers: dict[RegimeName, frozenset[FunctionName]] = {}
         for (regime, _, _), binding in self.bindings.items():
             helpers[regime] = helpers.get(regime, frozenset()) | frozenset(
                 binding.functions
             )
-        return MappingProxyType(helpers)
+        return frozendict(helpers)
 
 
 def law_input_validity(
-    *, binding: ShockBinding, inputs: Mapping[ReferenceName, LawInput]
+    *, binding: ShockBinding, inputs: frozendict[ReferenceName, LawInput]
 ) -> ScalarBool:
     """Validate canonical category codes before a callable can hide an invalid one."""
     valid = jnp.asarray(a=True)
@@ -211,51 +221,75 @@ def law_input_validity(
 
 def bind_fixed_shock_params(
     *, registry: ShockRegistry, fixed_params: UserParams
-) -> tuple[UserParams, frozenset[ParameterName]]:
+) -> tuple[frozendict[str, UserParamsNode], frozenset[ParameterName]]:
     """Bind model-level fixed callable leaves without discarding shared broadcasts."""
     dependencies: dict[ShockGroupName, frozenset[ParameterName]] = {}
     for (_, _, name), binding in registry.bindings.items():
         dependencies[name] = dependencies.get(name, frozenset()) | (
             binding.callable_parameters
         )
-    bound = dict(fixed_params)
-    consumed: set[ParameterName] = set()
-    for name, leaves in dependencies.items():
-        selected = (leaves & fixed_params.keys()) - registry.groups.keys()
-        if not selected:
-            continue
-        group_fixed = fixed_params.get(name, {})
-        if not isinstance(group_fixed, Mapping):
-            raise InvalidParamsError(
-                f"Shock group {name!r} parameters must be a mapping."
-            )
-        if duplicate := selected & group_fixed.keys():
-            raise InvalidNameError(
-                f"Ambiguous fixed shock parameters for {name!r}: "
-                f"{sorted(duplicate)!r} supplied at model and group levels."
-            )
-        bound[name] = {
-            **group_fixed,
-            **{parameter: fixed_params[parameter] for parameter in selected},
+    selected_by_group = frozendict(
+        {
+            name: selected
+            for name, leaves in dependencies.items()
+            if (selected := (leaves & fixed_params.keys()) - registry.groups.keys())
         }
+    )
+    group_fixed = frozendict(
+        {
+            name: value
+            for name in selected_by_group
+            if isinstance(value := fixed_params.get(name, {}), Mapping)
+        }
+    )
+    # A group whose parameters are not a mapping is refused before an ambiguous one.
+    not_mappings = tuple(
+        f"Shock group {name!r} parameters must be a mapping."
+        for name in in_message_order(selected_by_group)
+        if name not in group_fixed
+    )
+    if not_mappings:
+        raise InvalidParamsError(format_messages(not_mappings))
+    ambiguous = tuple(
+        f"Ambiguous fixed shock parameters for {name!r}: "
+        f"{sorted(duplicate)!r} supplied at model and group levels."
+        for name in in_message_order(selected_by_group)
+        if (duplicate := selected_by_group[name] & group_fixed[name].keys())
+    )
+    if ambiguous:
+        raise InvalidNameError(format_messages(ambiguous))
+    bound: dict[str, UserParamsNode] = {}
+    consumed: set[ParameterName] = set()
+    for name, selected in selected_by_group.items():
+        bound[name] = frozendict(
+            {
+                **group_fixed[name],
+                # The order in which `fixed_params` declares the parameters.
+                **{
+                    parameter: value
+                    for parameter, value in fixed_params.items()
+                    if parameter in selected
+                },
+            }
+        )
         consumed.update(selected)
-    return bound, frozenset(consumed)
+    return frozendict({**fixed_params, **bound}), frozenset(consumed)
 
 
-def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific law domains
+def create_shock_registry(
     *,
-    shocks: Mapping[ShockGroupName, ShockGroup],
-    regimes: Mapping[RegimeName, Regime],
-    legacy_regimes: Mapping[RegimeName, Regime],
-    model_states: Mapping[StateName, StateEntry],
-    laws: RegimeLaws = MappingProxyType({}),
-    clock_grids: Mapping[str, StageClock] = MappingProxyType({}),
+    shocks: frozendict[ShockGroupName, ShockGroup],
+    regimes: frozendict[RegimeName, Regime],
+    legacy_regimes: frozendict[RegimeName, Regime],
+    model_states: frozendict[StateName, StateEntry],
+    laws: RegimeLaws = frozendict({}),
+    clock_grids: frozendict[str, StageClock] = frozendict({}),
 ) -> ShockRegistry:
     """Validate explicit identity and bind merged, unpruned consumer dependencies.
 
     A law or helper that reads `period` reads it through `clock_grids`.
     """
-    groups = MappingProxyType(dict(shocks))
+    groups = frozendict(shocks)
     names = (
         frozenset(
             name
@@ -272,27 +306,43 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
         | frozenset(regimes)
         | {"edges", "age", "period", "CE", "V", "D", "Q", "policy"}
     )
-    for name in groups:
-        if (
-            not name.isidentifier()
+    declared_shocks = tuple(
+        name
+        for group_name in in_message_order(groups)
+        for name in groups[group_name].order
+    )
+    errors = (
+        tuple(
+            f"Shock group name {name!r} conflicts with model vocabulary."
+            for name in in_message_order(groups)
+            if not name.isidentifier()
             or path_segment_name_errors(kind="Shock group", names=(name,))
             or name in {*regimes, "edges"}
-        ):
-            raise ShockDeclarationError(
-                f"Shock group name {name!r} conflicts with model vocabulary."
+        )
+        + tuple(
+            f"Shock name {name!r} has conflicting declarations."
+            for name in in_message_order(frozenset(declared_shocks))
+            if declared_shocks.count(name) > 1
+            or name in names
+            or name.endswith("_code")
+            or path_segment_name_errors(kind="Shock", names=(name,))
+        )
+        + tuple(
+            error
+            for regime_name in in_message_order(regimes)
+            for error in _regime_shock_errors(
+                regime_name=regime_name,
+                regime=regimes[regime_name],
+                groups=groups,
+                law=laws.get(regime_name),
             )
+        )
+    )
+    if errors:
+        raise ShockDeclarationError(format_messages(errors))
     innovations: dict[ShockName, BaseInnovation] = {}
     for group_name, group in groups.items():
         for name, law in group.shocks.items():
-            if (
-                name in innovations
-                or name in names
-                or name.endswith("_code")
-                or path_segment_name_errors(kind="Shock", names=(name,))
-            ):
-                raise ShockDeclarationError(
-                    f"Shock name {name!r} has conflicting declarations."
-                )
             innovations[name] = BaseInnovation(
                 group=group_name,
                 shock=name,
@@ -307,34 +357,12 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
     )
     bindings: dict[tuple[RegimeName, Phase, ShockGroupName], ShockBinding] = {}
     for regime_name, regime in regimes.items():
-        unknown = set(regime.shocks) - groups.keys()
-        if unknown:
-            raise ShockDeclarationError(
-                f"Regime {regime_name!r} references unknown shock groups "
-                f"{sorted(unknown)!r}."
-            )
-        _fail_if_a_group_is_observed_in_part(
-            regime_name=regime_name, regime=regime, groups=groups
-        )
-        continuous_codes = frozenset(
-            f"{name}_code"
-            for group_name in regime.shocks
-            for name, law in groups[group_name].shocks.items()
-            if not isinstance(law, Discrete)
-        )
-        law = laws.get(regime_name)
-        ordinary = (law.transition, law.gated_edges) if law is not None else None
-        for func in _iter_declared_callables((regime, ordinary)):
-            if reads := set(inspect.signature(func).parameters) & continuous_codes:
-                raise ShockDeclarationError(
-                    f"{sorted(reads)!r} cannot read a continuous physical shock's "
-                    "code: a physical draw has no quadrature-node position."
-                )
         for phase in ("solve", "simulate"):
             functions = _phase_functions(regime=regime, phase=phase)
             for group_name in regime.shocks:
                 group = groups[group_name]
-                state_inputs = group.validate_dependencies(
+                state_inputs, helpers = _dependency_order(
+                    group=group,
                     states=frozenset(regime.states),
                     actions=all_actions,
                     functions=functions,
@@ -343,16 +371,15 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                         name for item in regimes.values() for name in item.constraints
                     ),
                 )
-                state_grids = {
-                    name: value
-                    for name, raw in regime.states.items()
-                    if isinstance(
-                        value := raw.simulate if isinstance(raw, Phased) else raw,
-                        DiscreteGrid,
-                    )
-                }
-                helpers = _law_helpers(
-                    group=group, functions=functions, states=frozenset(regime.states)
+                state_grids = frozendict(
+                    {
+                        name: value
+                        for name, raw in regime.states.items()
+                        if isinstance(
+                            value := raw.simulate if isinstance(raw, Phased) else raw,
+                            DiscreteGrid,
+                        )
+                    }
                 )
                 params_template, param_roles, callable_parameters = (
                     _create_group_template(
@@ -364,26 +391,29 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                 bindings[regime_name, phase, group_name] = ShockBinding(
                     group=_adapt_law_values(
                         group=group.bind_conditioning(state_grids=state_grids),
-                        grids={**state_grids, **clock_grids},
+                        grids=frozendict({**state_grids, **clock_grids}),
                     ),
-                    state_inputs=state_inputs,
-                    state_domains=MappingProxyType(
+                    state_input_order=state_inputs,
+                    helper_order=helpers,
+                    state_domains=frozendict(
                         {name: regime.states[name] for name in state_inputs}
                     ),
-                    categorical_domains=MappingProxyType(
+                    categorical_domains=frozendict(
                         {
                             name: grid
                             for name, grid in state_grids.items()
                             if name in state_inputs or name in helpers
                         }
                     ),
-                    functions=MappingProxyType(
+                    functions=frozendict(
                         {
                             name: cast(
                                 "LawCallable",
                                 adapt_user_function(
-                                    func=function,
-                                    value_grids={**state_grids, **clock_grids},
+                                    func=functions[name],
+                                    value_grids=frozendict(
+                                        {**state_grids, **clock_grids}
+                                    ),
                                     encode=encoding_grid(
                                         value_grids=state_grids, name=name
                                     )
@@ -391,7 +421,7 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
                                     else None,
                                 ),
                             )
-                            for name, function in helpers.items()
+                            for name in helpers
                         }
                     ),
                     params_template=params_template,
@@ -409,14 +439,14 @@ def create_shock_registry(  # noqa: C901 - bind declarations and phase-specific 
             )
     return ShockRegistry(
         groups=groups,
-        innovations=MappingProxyType(innovations),
-        bindings=MappingProxyType(bindings),
+        innovations=frozendict(innovations),
+        bindings=frozendict(bindings),
         legacy=legacy,
     )
 
 
 def _adapt_law_values(
-    *, group: ShockGroup, grids: Mapping[str, DiscreteGrid | StageClock]
+    *, group: ShockGroup, grids: frozendict[str, DiscreteGrid | StageClock]
 ) -> ShockGroup:
     """Decode only user callable reads; conditioned lookups deliberately read codes."""
     laws = {}
@@ -429,48 +459,17 @@ def _adapt_law_values(
             and not isinstance(value, _ConditionedLookup)
         }
         laws[name] = replace(law, **changes)
-    adapted = replace(group, shocks=laws)
-    object.__setattr__(adapted, "_correlation_support", group._correlation_support)  # noqa: SLF001 - preserve admitted support
-    return adapted
-
-
-def _law_helpers(  # noqa: C901 - select helper closure while normalizing state-code aliases
-    *,
-    group: ShockGroup,
-    functions: Mapping[FunctionName, LawCallable],
-    states: frozenset[StateName],
-) -> Mapping[FunctionName, LawCallable]:
-    """Select the transitive callable closure without executing unrelated nodes."""
-    selected: dict[FunctionName, LawCallable] = {}
-
-    def visit(name: ReferenceName) -> None:
-        if name in functions:
-            if name not in selected:
-                selected[name] = functions[name]
-                for argument in _arguments(functions[name]):
-                    visit(argument)
-        elif name.endswith("_code") and name[:-5] in states:
-            visit(name[:-5])
-
-    for law in group.shocks.values():
-        for item in fields(law):
-            value = getattr(law, item.name)
-            if isinstance(value, StateConditioned | _ConditionedLookup):
-                visit(value.on)
-            elif item.name != "categories" and callable(value):
-                for argument in _arguments(value):
-                    visit(argument)
-    return MappingProxyType(selected)
+    return group._with_laws(shocks=frozendict(laws))  # noqa: SLF001 - the engine's copy keeps the prepared support
 
 
 def _create_group_template(  # noqa: C901 - enumerate law slots and callable leaves
     *,
     group: ShockGroup,
     states: frozenset[StateName],
-    functions: Mapping[FunctionName, LawCallable],
+    functions: frozendict[FunctionName, LawCallable],
 ) -> tuple[
-    Mapping[ParameterName, str],
-    Mapping[ParameterName, NumericRole],
+    frozendict[ParameterName, str],
+    frozendict[ParameterName, NumericRole],
     frozenset[ParameterName],
 ]:
     """Return a group's slots, their numeric roles and its callable leaves.
@@ -522,16 +521,16 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
         template["corr"] = "array"
         roles["corr"] = NumericRole.FLOAT
     return (
-        MappingProxyType(template),
-        MappingProxyType(roles),
+        frozendict(template),
+        frozendict(roles),
         frozenset(callable_parameters),
     )
 
 
 def _phase_functions(
     *, regime: Regime, phase: Phase
-) -> Mapping[FunctionName, LawCallable]:
-    return MappingProxyType(
+) -> frozendict[FunctionName, LawCallable]:
+    return frozendict(
         {
             name: cast("LawCallable", selected)
             for name, value in {
@@ -561,9 +560,9 @@ def _phase_value[T](*, value: T | Phased, phase: Phase) -> T:
 
 def _create_legacy_adapters(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    model_states: Mapping[StateName, StateEntry],
-) -> Mapping[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]:
+    regimes: frozendict[RegimeName, Regime],
+    model_states: frozendict[StateName, StateEntry],
+) -> frozendict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter]:
     records: dict[tuple[RegimeName, Phase, StateName], LegacyIIDAdapter] = {}
     for regime_name, regime in regimes.items():
         for name, raw in {**model_states, **regime.states}.items():
@@ -579,28 +578,72 @@ def _create_legacy_adapters(
                         regime=regime_name,
                         name=name,
                     )
-    return MappingProxyType(records)
+    return frozendict(records)
 
 
-def _fail_if_a_group_is_observed_in_part(
+def _regime_shock_errors(
     *,
     regime_name: RegimeName,
     regime: Regime,
-    groups: Mapping[ShockGroupName, ShockGroup],
-) -> None:
+    groups: frozendict[ShockGroupName, ShockGroup],
+    law: RegimeLaw | None,
+) -> tuple[str, ...]:
+    """Collect why one regime's shock groups and shock reads are refused."""
+    unknown = frozenset(regime.shocks) - groups.keys()
+    continuous_codes = frozenset(
+        f"{name}_code"
+        for group_name in regime.shocks
+        if group_name in groups
+        for name, shock_law in groups[group_name].shocks.items()
+        if not isinstance(shock_law, Discrete)
+    )
+    ordinary = (law.transition, law.gated_edges) if law is not None else None
+    code_reads = frozenset(
+        tuple(sorted(set(inspect.signature(func).parameters) & continuous_codes))
+        for func in _iter_declared_callables((regime, ordinary))
+    ) - {()}
+    return (
+        (
+            (
+                (
+                    f"Regime {regime_name!r} references unknown shock groups "
+                    f"{sorted(unknown)!r}."
+                ),
+            )
+            if unknown
+            else ()
+        )
+        + _group_observed_in_part_errors(
+            regime_name=regime_name, regime=regime, groups=groups
+        )
+        + tuple(
+            f"{list(reads)!r} cannot read a continuous physical shock's "
+            "code: a physical draw has no quadrature-node position."
+            for reads in in_message_order(code_reads)
+        )
+    )
+
+
+def _group_observed_in_part_errors(
+    *,
+    regime_name: RegimeName,
+    regime: Regime,
+    groups: frozendict[ShockGroupName, ShockGroup],
+) -> tuple[str, ...]:
     """Refuse a decision on the composition that observes part of a shock group."""
     observed = frozenset(
         () if regime.composition_action is None else regime.composition_action.observes
     )
-    for group_name, group in groups.items():
-        seen = observed & group.shocks.keys()
-        if seen and seen != group.shocks.keys():
-            raise ShockDeclarationError(
-                f"The composition action of {regime_name!r} observes {sorted(seen)!r} "
-                "of shock "
-                f"group {group_name!r} but not {sorted(group.shocks.keys() - seen)!r}:"
-                " a group is observed whole or not at all."
-            )
+    return tuple(
+        f"The composition action of {regime_name!r} observes {sorted(seen)!r} "
+        "of shock "
+        f"group {group_name!r} but not "
+        f"{sorted(groups[group_name].shocks.keys() - seen)!r}:"
+        " a group is observed whole or not at all."
+        for group_name in in_message_order(groups)
+        if (seen := observed & groups[group_name].shocks.keys())
+        and seen != groups[group_name].shocks.keys()
+    )
 
 
 def _fail_if_shock_reads_are_unlowered(
@@ -634,8 +677,8 @@ def _iter_declared_callables(  # noqa: C901 - one branch per declaration contain
     if callable(value) and not isinstance(value, type):
         yield cast("UserFunction", value)
     if isinstance(value, Mapping):
-        for item in value.values():
-            yield from _iter_declared_callables(item)
+        for key in in_message_order(frozenset(value)):
+            yield from _iter_declared_callables(value[key])
     elif isinstance(value, Phased):
         yield from _iter_declared_callables((value.solve, value.simulate))
     elif isinstance(value, ByAge):

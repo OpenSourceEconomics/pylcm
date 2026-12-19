@@ -1,9 +1,9 @@
 """Composition actions choose with caller information and act once after revelation."""
 
 import math
+import weakref
 from functools import partial
-from types import MappingProxyType
-from typing import Unpack, cast
+from typing import Literal, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -16,14 +16,18 @@ from pandas.testing import assert_frame_equal
 from _lcm.current_iid import _draw_base_value
 from _lcm.execution.workspace_planning import BOOTSTRAP_TILE_WIDTH_CAP
 from _lcm.params.edges import regime_kernel_params
+from _lcm.simulation import membership
+from _lcm.simulation.chunk_operations import _period_age
 from _lcm.simulation.chunk_profiles import profile_simulation_chunk
 from _lcm.simulation.composition_actions import (
     CompositionRoute,
     OriginalCompositionOutput,
     ParticipatingCompositionOutput,
     _BatchedCompositionDecision,
+    apply_retained_state_updates,
     route_original_agents,
 )
+from _lcm.simulation.dissolution_route import empty_gated_entries
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.random_address import (
     RandomAddress,
@@ -46,7 +50,7 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.composition_actions import CompositionRule, PCOnActions
+from lcm.composition_actions import CompositionRule, Consent, Counterparty, PCOnActions
 from lcm.exceptions import (
     InvalidSimulationInputError,
     ShockDeclarationError,
@@ -60,12 +64,22 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
-from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
+from lcm.solver_api import ValueStore
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.simulation._callback_types import HostDispatch, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
+from tests.solution import test_renegotiation as renegotiation
 from tests.solution.test_public_composition_action_queries import (
     _household,
+    _newlywed,
     _rule_model,
 )
 
@@ -134,24 +148,32 @@ def test_opposing_routes_read_original_membership_and_coordinates(
     ids, _, states, moved, paid = route_original_agents(
         original_regime_ids=jnp.asarray([0, 1, 0], dtype=jnp.int32),
         original_roles=jnp.full(3, -1, dtype=jnp.int32),
-        original_states={
-            "source": {"x": jnp.asarray([10.0, 11.0, 12.0])},
-            "target": {"y": jnp.asarray([20.0, 21.0, 22.0])},
-        },
-        decisions={
-            "source": jnp.asarray([1, 0, 0], dtype=jnp.int32),
-            "target": jnp.asarray([0, 1, 0], dtype=jnp.int32),
-        },
-        projections={
-            "outward": {"y": jnp.asarray([110.0, 111.0, 112.0])},
-            "inward": {"x": jnp.asarray([220.0, 221.0, 222.0])},
-        },
-        adjustments={
-            "outward": jnp.full(3, -0.25),
-            "inward": jnp.full(3, -0.5),
-        },
+        original_states=frozendict(
+            {
+                "source": frozendict({"x": jnp.asarray([10.0, 11.0, 12.0])}),
+                "target": frozendict({"y": jnp.asarray([20.0, 21.0, 22.0])}),
+            }
+        ),
+        decisions=frozendict(
+            {
+                "source": jnp.asarray([1, 0, 0], dtype=jnp.int32),
+                "target": jnp.asarray([0, 1, 0], dtype=jnp.int32),
+            }
+        ),
+        projections=frozendict(
+            {
+                "outward": frozendict({"y": jnp.asarray([110.0, 111.0, 112.0])}),
+                "inward": frozendict({"x": jnp.asarray([220.0, 221.0, 222.0])}),
+            }
+        ),
+        adjustments=frozendict(
+            {
+                "outward": jnp.full(3, -0.25),
+                "inward": jnp.full(3, -0.5),
+            }
+        ),
         routes=routes[::-1] if reverse else routes,
-        regime_ids={"source": 0, "target": 1},
+        regime_ids=frozendict({"source": 0, "target": 1}),
     )
     np.testing.assert_array_equal(ids, [1, 0, 0])
     np.testing.assert_array_equal(states["source"]["x"], [10, 221, 12])
@@ -172,7 +194,7 @@ def _five() -> float:
     return 5.0
 
 
-def _shock_location(*, wealth: FloatND) -> FloatND:
+def _shock_location(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -305,7 +327,7 @@ def test_composition_action_source_observations_keep_discrete_codes_and_labels(
     assert frame.loc[frame["agent_id"] == 2, "source__offer"].isna().all()
 
 
-def _target(*, offer: ScalarInt, choice: ScalarInt) -> FloatND:
+def _target(*, offer: ScalarInt, choice: DiscreteAction) -> FloatND:
     return offer + choice * (2.0 * offer - 1.0)
 
 
@@ -327,6 +349,11 @@ def _hidden_offer_model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _target},
+                actions={"choice": DiscreteGrid(category_class=_Binary)},
+                shocks=("innovation",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 shocks=("unused",) if permit_unused else (),
@@ -341,11 +368,6 @@ def _hidden_offer_model(
                     rule=PCOnActions(),
                     observes=("offer",) if observed else (),
                 ),
-            ),
-            "target": Regime(
-                functions={"utility": _target},
-                actions={"choice": DiscreteGrid(category_class=_Binary)},
-                shocks=("innovation",),
             ),
         },
         shocks={
@@ -599,7 +621,7 @@ def test_unread_target_history_does_not_replace_fresh_target_draws() -> None:
 
 
 def _correlated_override_utility(
-    *, first_signal: FloatND, second_signal: FloatND, choice: ScalarInt
+    *, first_signal: FloatND, second_signal: FloatND, choice: DiscreteAction
 ) -> FloatND:
     return first_signal + second_signal + choice * (first_signal - 3)
 
@@ -613,17 +635,17 @@ def test_target_only_correlated_physical_frame_uses_mapped_producer(
     """A complete low physical frame reveals after leaving; a partial frame refuses."""
     model = Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _correlated_override_utility},
+                actions={"choice": DiscreteGrid(category_class=_Binary)},
+                shocks=("signals",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 composition_action=CompositionAction(
                     destinations={"self": Destination(regime="target", projection={})},
                     rule=PCOnActions(),
                 ),
-            ),
-            "target": Regime(
-                functions={"utility": _correlated_override_utility},
-                actions={"choice": DiscreteGrid(category_class=_Binary)},
-                shocks=("signals",),
             ),
         },
         shocks={
@@ -632,6 +654,7 @@ def test_target_only_correlated_physical_frame_uses_mapped_producer(
                     "first_signal": Normal(mu=2, sigma=2),
                     "second_signal": Normal(mu=4, sigma=2),
                 },
+                order=("second_signal", "first_signal"),
                 correlation=((1.0, 0.5), (0.5, 1.0)),
                 nodes=Product(
                     first_signal=GaussHermite(3), second_signal=GaussHermite(3)
@@ -686,11 +709,11 @@ def _shared_source_flow(shared_signal: FloatND) -> FloatND:
     return 0.5 + 0.0 * shared_signal
 
 
-def _mapped_location(location: FloatND) -> FloatND:
+def _mapped_location(location: ContinuousState) -> FloatND:
     return location + 10
 
 
-def _location_mean(location: FloatND) -> FloatND:
+def _location_mean(location: ContinuousState) -> FloatND:
     return location
 
 
@@ -808,14 +831,17 @@ def test_composition_chunk_profile_inventories_native_queries_and_frames() -> No
     """Outer admission includes the actual once-only route, not just final actions."""
     model = _hidden_offer_model(observed=True, enable_jit=True)
     solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    assert isinstance(solution.values, ValueStore)
     regimes = model._runtime_regimes_for_shape(compile_batch_size=3)
     runtime = regimes["source"].simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)
-    flat_params = model._process_params({})
-    spaces = MappingProxyType(
+    flat_params = model._process_params(params={})
+    spaces = frozendict(
         {
             name: regime.solution.state_action_space(
-                regime_params=regime_kernel_params(flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=name
+                )
             )
             for name, regime in regimes.items()
         }
@@ -827,15 +853,17 @@ def test_composition_chunk_profile_inventories_native_queries_and_frames() -> No
         base_spaces=spaces,
         values=solution.values,
         ages=model._time,
-        initial_conditions={
-            "age": jnp.zeros(3, dtype=jnp.int32),
-            "regime_id": jnp.zeros(3, dtype=jnp.int32),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.zeros(3, dtype=jnp.int32),
+                "regime_id": jnp.zeros(3, dtype=jnp.int32),
+            }
+        ),
         regime_names_to_ids=model.regime_names_to_ids,
         n_agents=3,
         population=3,
         original_population=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         independent_taste=False,
         log_level="off",
     )
@@ -1012,27 +1040,27 @@ def _zero() -> float:
     return 0.0
 
 
-def _x_flow(x: FloatND) -> FloatND:
+def _x_flow(x: ContinuousState) -> FloatND:
     return x
 
 
-def _y_flow(y: FloatND) -> FloatND:
+def _y_flow(y: ContinuousState) -> FloatND:
     return y
 
 
-def _into_target(x: FloatND) -> FloatND:
+def _into_target(x: ContinuousState) -> FloatND:
     return 10.0 + 0.5 * x
 
 
-def _into_source(y: FloatND) -> FloatND:
+def _into_source(y: ContinuousState) -> FloatND:
     return 20.0 + 0.5 * y
 
 
-def _next_x(x: FloatND) -> FloatND:
+def _next_x(x: ContinuousState) -> FloatND:
     return jnp.minimum(x + 1.0, 100.0)
 
 
-def _next_y(y: FloatND) -> FloatND:
+def _next_y(y: ContinuousState) -> FloatND:
     return jnp.minimum(y + 2.0, 100.0)
 
 
@@ -1133,18 +1161,18 @@ def test_public_composition_action_replay_uses_simulation_phase_helper_closure()
     """A target's actual helper yields3 while its solve-period price was2."""
     model = Model(
         regimes={
+            "target": Regime(
+                functions={
+                    "utility": _helper_flow,
+                    "benefit": Phased(solve=_two, simulate=_three),
+                }
+            ),
             "source": Regime(
                 functions={"utility": _solve_flow},
                 composition_action=CompositionAction(
                     destinations={"self": Destination(regime="target", projection={})},
                     rule=PCOnActions(),
                 ),
-            ),
-            "target": Regime(
-                functions={
-                    "utility": _helper_flow,
-                    "benefit": Phased(solve=_two, simulate=_three),
-                }
             ),
         },
         n_periods=1,
@@ -1181,7 +1209,7 @@ _MULTI_TILE_AGENT_COUNT = 2 * BOOTSTRAP_TILE_WIDTH_CAP + 2
 
 def _branching_agent(
     *,
-    x: FloatND,
+    x: ContinuousState,
     threefry_key: jax.Array,
     rbg_key: jax.Array,
     empty: FloatND,
@@ -1199,8 +1227,17 @@ def _branching_agent(
         "normal": _draw_base_value(key=rbg_key, uniform=False),
     }
     answer = (value, taken.astype(jnp.int32), taken, ~taken, jnp.ones((), jnp.int32))
-    frame = (physical, {}, {}, {}, {}, {}, taken, {})
-    return answer, frame, {"value": value, "empty": empty * scale}
+    frame = (
+        frozendict(physical),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        frozendict(),
+        taken,
+        frozendict(),
+    )
+    return answer, frame, frozendict({"value": value, "empty": empty * scale})
 
 
 def _published(
@@ -1292,3 +1329,182 @@ def test_composition_action_decision_values_match_one_agent_at_a_time(
     got = jax.jit(_decide_batched)(rows)["decision_value"]
     expected = jax.jit(_decide_one_by_one)(rows)["decision_value"]
     assert_agrees_to_ulp(got=got, expected=expected, n_ulp=4)
+
+
+def _joining_household(*, config: ExecutionConfig) -> Model:
+    """A new couple starts at node zero and renegotiates before choosing."""
+    base = renegotiation._model(values=renegotiation._VALUES)
+    single = Regime(
+        functions={"utility": _zero},
+        composition_action=CompositionAction(
+            destinations={
+                "self": Destination(
+                    regime="couple", role="f", projection={"mu": _newlywed}
+                )
+            },
+            rule=Consent(
+                counterparty=Counterparty(regime="single_m", role="m", projection={})
+            ),
+        ),
+    )
+    return Model(
+        regimes={**base.user_regimes, "single_f": single},
+        initial_nodes=InitialNodes(by_period={0: "single_f"}),
+        regime_id_class=renegotiation._Household,
+        n_periods=1,
+        edges={},
+        execution_config=config,
+        enable_jit=True,
+    )
+
+
+@pytest.mark.parametrize("case", ["none", "original", "participating"])
+def test_profile_covers_composition_update_specializations(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    case: Literal["none", "original", "participating"],
+) -> None:
+    """Profile each exact host specialization before the first concrete dispatch."""
+    config = ExecutionConfig(device_memory_bytes=2**30, axis_widths={"agent": 3})
+    if case == "none":
+        model = _hidden_offer_model(
+            observed=True, enable_jit=True, execution_config=config
+        )
+        initial = "source"
+    elif case == "original":
+        model = renegotiation._model(
+            values=renegotiation._VALUES, execution_config=config
+        )
+        initial = "couple"
+    else:
+        model = _joining_household(config=config)
+        initial = "single_f"
+    inputs = {
+        "period": jnp.zeros(3, dtype=jnp.int32),
+        "regime_id": jnp.full(3, model.regime_names_to_ids[initial], dtype=jnp.int32),
+    }
+    if case == "original":
+        inputs["mu"] = jnp.asarray([0, 3, 1], dtype=jnp.int32)
+        inputs["own_member"] = jnp.full(
+            3, model.member_names_to_ids["f"], dtype=jnp.int32
+        )
+
+    dispatched = set()
+    missing = []
+    dispatch = ProfiledSimulationOperations.dispatch
+
+    def observe_host(
+        self: ProfiledSimulationOperations, **call: Unpack[HostDispatch]
+    ) -> PytreeValue:
+        operation = call["function"]
+        if operation is route_original_agents:
+            name = "route_original_agents"
+        elif operation is apply_retained_state_updates:
+            name = "apply_retained_state_updates"
+        else:
+            return dispatch(self, **call)
+        before = set(self.cache)
+        output = dispatch(self, **call)
+        dispatched.add(name)
+        if self.cache.keys() - before:
+            missing.append(name)
+        return output
+
+    solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", observe_host)
+    frame = (
+        model.simulate(
+            params={},
+            solution=solution,
+            initial_conditions=inputs,
+            seed=17,
+            log_level="off",
+            runtime_checks=False,
+        )
+        .to_dataframe(use_categorical_codes=True)
+        .sort_values("agent_id")
+    )
+    np.testing.assert_array_equal(frame["agent_id"], [0, 1, 2])
+    if case != "none":
+        np.testing.assert_array_equal(frame["regime_name"], "couple")
+        expected = [2, 3, 2] if case == "original" else [2, 2, 2]
+        np.testing.assert_array_equal(frame["mu"], expected)
+        np.testing.assert_array_equal(frame["choice"], expected)
+        assert "apply_retained_state_updates" in dispatched
+    assert "route_original_agents" in dispatched
+    assert not missing
+
+
+def test_composition_dispatch_owns_only_live_membership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Replace the empty membership and keep every pending period input charged."""
+    spent: list[weakref.ReferenceType[jax.Array]] = []
+    pending: list[weakref.ReferenceType[jax.Array]] = []
+    seen: set[str] = set()
+    host_dispatch = ProfiledSimulationOperations.dispatch
+    native_dispatch = SimulationRuntime.dispatch
+
+    def observe_host(
+        self: ProfiledSimulationOperations, **call: Unpack[HostDispatch]
+    ) -> PytreeValue:
+        operation = call["function"]
+        if operation is membership._activate_agent_membership:
+            for name in ("regime_ids", "own_member"):
+                original = call["arguments"][name]
+                assert isinstance(original, jax.Array)
+                spent.append(weakref.ref(original))
+        output = host_dispatch(self, **call)
+        if operation in (
+            _period_age,
+            membership._activate_agent_membership,
+            empty_gated_entries,
+        ):
+            pending.extend(weakref.ref(leaf) for leaf in jax.tree.leaves(output))
+        return output
+
+    def observe_native(
+        self: SimulationRuntime, **call: Unpack[RuntimeDispatch]
+    ) -> PytreeValue:
+        family = call["program"].name
+        if family in {"simulate_exit_full", "simulate_exit_participating"}:
+            seen.add(family)
+            assert len(spent) == 2
+            assert all(ref() is None for ref in spent)
+            live = tuple(ref() for ref in pending)
+            assert len(live) == 4
+            assert all(leaf is not None for leaf in live)
+            residency = call["residency"]
+            assert residency is not None
+            missing = resident_bytes_by_device(
+                live=measure_buffer_footprint(tree=live),
+                arguments=residency.live_footprint(),
+                devices=residency.budget_devices,
+            )
+            assert all(size == 0 for size in missing.values())
+        return native_dispatch(self, **call)
+
+    model = _hidden_offer_model(
+        observed=True,
+        enable_jit=True,
+        execution_config=ExecutionConfig(
+            device_memory_bytes=2**30, axis_widths={"agent": 3}
+        ),
+    )
+    solution = model.solve(params={}, log_level="off", runtime_checks=False)
+    monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", observe_host)
+    monkeypatch.setattr(SimulationRuntime, "dispatch", observe_native)
+    model.simulate(
+        params={},
+        solution=solution,
+        initial_conditions={
+            "period": jnp.zeros(3, dtype=jnp.int32),
+            "regime_id": jnp.full(
+                3, model.regime_names_to_ids["source"], dtype=jnp.int32
+            ),
+        },
+        seed=17,
+        log_level="off",
+        runtime_checks=False,
+    )
+    assert seen == {"simulate_exit_full", "simulate_exit_participating"}

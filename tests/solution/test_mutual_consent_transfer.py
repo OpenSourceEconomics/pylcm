@@ -42,7 +42,14 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionRule
 from lcm.exceptions import ExecutionPlanningError, RegimeInitializationError
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 
 
@@ -104,7 +111,7 @@ _SEPARATES = {
 class _StayValue:
     member: int
 
-    def __call__(self, *, case: IntND, choice: IntND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, choice: DiscreteAction) -> FloatND:
         return jnp.asarray(_STAY)[case, choice, self.member]
 
 
@@ -116,11 +123,11 @@ class _Constant:
         return self.value
 
 
-def _feasible(*, case: IntND) -> BoolND:
+def _feasible(*, case: DiscreteState) -> BoolND:
     return case != _INFEASIBLE
 
 
-def _available(*, case: IntND) -> BoolND:
+def _available(*, case: DiscreteState) -> BoolND:
     return case != _UNAVAILABLE
 
 
@@ -136,7 +143,8 @@ def _comparison_model(*, rule: CompositionRule) -> Model:
                         utilities={
                             member: _StayValue(member=index)
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -250,7 +258,7 @@ class _Singleton:
     target: ScalarInt
 
 
-def _choice(*, choice: IntND) -> FloatND:
+def _choice(*, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(choice, dtype=float)
 
 
@@ -272,7 +280,8 @@ def _taste_couple(
         actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _choice, "m": _choice},
+                utilities={"m": _choice, "f": _choice},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": 1.0, "m": 0.0}),
             )
         },
@@ -285,7 +294,8 @@ _PLAIN_SINGLE = Regime(functions={"utility": _Constant(value=0.0)})
 _PLAIN_COUPLE = Regime(
     functions={
         "utility": CollectiveUtility(
-            utilities={"f": _Constant(value=0.0), "m": _Constant(value=0.0)}
+            utilities={"m": _Constant(value=0.0), "f": _Constant(value=0.0)},
+            tie_order=("f", "m"),
         )
     }
 )
@@ -429,7 +439,7 @@ def _settled_values(*, tie: Literal["stay", "leave"]) -> np.ndarray:
 class _CellValue:
     values: tuple[float, ...]
 
-    def __call__(self, *, case: IntND) -> FloatND:
+    def __call__(self, *, case: DiscreteState) -> FloatND:
         return jnp.asarray(self.values)[case]
 
 
@@ -440,7 +450,7 @@ class _Divided:
     intercepts: tuple[float, ...]
     slope: float
 
-    def __call__(self, *, case: IntND, share: FloatND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, share: FloatND) -> FloatND:
         return jnp.asarray(self.intercepts)[case] + self.slope * share
 
 
@@ -451,11 +461,11 @@ def _divided(member: int) -> _Divided:
     )
 
 
-def _settle_available(*, case: IntND) -> BoolND:
+def _settle_available(*, case: DiscreteState) -> BoolND:
     return case != _SETTLE_UNAVAILABLE
 
 
-def _assets(*, assets: FloatND) -> FloatND:
+def _assets(*, assets: ContinuousState) -> FloatND:
     return assets
 
 
@@ -470,6 +480,7 @@ def _transfer(
         if candidates is None
         else candidates,
         default=_CellValue(values=tuple(cell[2] for cell in _SETTLE_CELLS)),
+        increasing_favours="f",
     )
 
 
@@ -501,7 +512,8 @@ def _transfer_model(
                                 values=tuple(cell[0][index] for cell in _SETTLE_CELLS)
                             )
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -580,7 +592,7 @@ class _Poisoned:
     cells: tuple[int, ...]
     point: float
 
-    def __call__(self, *, case: IntND, share: FloatND) -> FloatND:
+    def __call__(self, *, case: DiscreteState, share: FloatND) -> FloatND:
         slope = 4.0 if self.member == 0 else -4.0
         # Candidates are a quarter apart, so the band holds exactly one of them.
         poisoned = jnp.isin(case, jnp.asarray(self.cells)) & (
@@ -750,6 +762,7 @@ def test_transfer_refuses_a_singleton_regime() -> None:
     with pytest.raises(RegimeInitializationError, match="two collective"):
         Model(
             regimes={
+                "target": Regime(functions={"utility": _Constant(value=0.0)}),
                 "source": Regime(
                     states={
                         "case": DiscreteGrid(values=jnp.arange(len(_SETTLE_CELLS)))
@@ -766,7 +779,6 @@ def test_transfer_refuses_a_singleton_regime() -> None:
                         rule=MutualConsent(transfer=_transfer()),
                     ),
                 ),
-                "target": Regime(functions={"utility": _Constant(value=0.0)}),
             },
             n_periods=1,
             regime_id_class=_Singleton,
@@ -786,7 +798,12 @@ def test_transfer_refuses_candidates_without_fixed_ordered_points(
 ) -> None:
     """Candidates are an ordered continuous grid that is known at declaration."""
     with pytest.raises(RegimeInitializationError, match="Transfer candidates"):
-        Transfer(name="share", candidates=candidates, default=_Constant(value=0.5))
+        Transfer(
+            name="share",
+            candidates=candidates,
+            default=_Constant(value=0.5),
+            increasing_favours="f",
+        )
 
 
 def test_mutual_consent_requires_a_transfer() -> None:
@@ -887,7 +904,7 @@ def _published(
 class _CellFlag:
     values: tuple[bool, ...]
 
-    def __call__(self, *, case: IntND) -> BoolND:
+    def __call__(self, *, case: DiscreteState) -> BoolND:
         return jnp.asarray(self.values)[case]
 
 
@@ -895,7 +912,7 @@ class _CellFlag:
 _FLOOR_F = 2.0
 
 
-def _solvent(*, assets: FloatND) -> BoolND:
+def _solvent(*, assets: ContinuousState) -> BoolND:
     return assets >= _FLOOR_F
 
 
@@ -936,7 +953,8 @@ def _root_model(
                                 values=tuple(cell[1][index] for cell in cells)
                             )
                             for index, member in enumerate(("f", "m"))
-                        }
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -948,6 +966,7 @@ def _root_model(
                                 start=0.0, stop=1.0, n_points=len(_POINTS)
                             ),
                             default=_CellValue(values=tuple(cell[2] for cell in cells)),
+                            increasing_favours="f",
                         ),
                     ),
                     destinations={
@@ -1126,27 +1145,27 @@ def test_transfer_searches_the_candidates_past_an_unsupported_default() -> None:
 _UNDEFINED_STAY = ((3.0, -np.inf), (0.0, -np.inf))
 
 
-def _undefined_stay_f(*, case: IntND, choice: IntND) -> FloatND:
+def _undefined_stay_f(*, case: DiscreteState, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(_UNDEFINED_STAY)[case, 0] + 0.0 * choice
 
 
-def _undefined_stay_m(*, case: IntND, choice: IntND) -> FloatND:
+def _undefined_stay_m(*, case: DiscreteState, choice: DiscreteAction) -> FloatND:
     return jnp.asarray(_UNDEFINED_STAY)[case, 1] + 0.0 * choice
 
 
-def _only_the_first_action(*, choice: IntND) -> BoolND:
+def _only_the_first_action(*, choice: DiscreteAction) -> BoolND:
     return choice == 0
 
 
-def _below_the_grid(*, case: IntND) -> FloatND:
+def _below_the_grid(*, case: DiscreteState) -> FloatND:
     return -1.0 + 0.0 * case
 
 
-def _nonnegative_assets(*, assets: FloatND) -> BoolND:
+def _nonnegative_assets(*, assets: ContinuousState) -> BoolND:
     return assets >= 0.0
 
 
-def _own_assets(*, assets: FloatND, c: IntND) -> FloatND:
+def _own_assets(*, assets: ContinuousState, c: DiscreteAction) -> FloatND:
     return assets + 0.0 * c
 
 
@@ -1154,7 +1173,7 @@ def _paid(*, t: FloatND) -> FloatND:
     return t
 
 
-def _no_default(*, case: IntND) -> FloatND:
+def _no_default(*, case: DiscreteState) -> FloatND:
     return 0.0 * case
 
 
@@ -1171,6 +1190,7 @@ _UNDEFINED_DESTINATION_RULES = {
                 name="t",
                 candidates=LinSpacedGrid(start=0.0, stop=4.0, n_points=5),
                 default=_no_default,
+                increasing_favours="f",
             ),
         ),
         [[3.0, -np.inf], [0.0, -np.inf]],
@@ -1196,13 +1216,21 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
     settles = isinstance(declaration, MutualConsent)
     model = Model(
         regimes={
+            "single_m": Regime(
+                states={"assets": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
+                actions={"c": DiscreteGrid(values=jnp.asarray([0, 1]))},
+                constraints={"solvent": _nonnegative_assets},
+                functions={"utility": _own_assets},
+            ),
+            "single_f": Regime(functions={"utility": _Constant(value=1.0)}),
             "couple": Regime(
                 states={"case": DiscreteGrid(values=jnp.arange(2))},
                 actions={"choice": DiscreteGrid(values=jnp.asarray([0, 1]))},
                 constraints={"only_the_first_action": _only_the_first_action},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _undefined_stay_f, "m": _undefined_stay_m}
+                        utilities={"m": _undefined_stay_m, "f": _undefined_stay_f},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -1218,13 +1246,6 @@ def test_a_member_with_an_undefined_destination_accepts_staying_under_leave(
                         ),
                     },
                 ),
-            ),
-            "single_f": Regime(functions={"utility": _Constant(value=1.0)}),
-            "single_m": Regime(
-                states={"assets": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
-                actions={"c": DiscreteGrid(values=jnp.asarray([0, 1]))},
-                constraints={"solvent": _nonnegative_assets},
-                functions={"utility": _own_assets},
             ),
         },
         n_periods=1,

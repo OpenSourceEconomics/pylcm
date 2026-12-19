@@ -295,9 +295,10 @@ def test_paired_max_rejects_unsupported_float_widths(
 
 def _dense_household_readout(v: Array) -> tuple[Array, ...]:
     index, values, dissolution = collective_argmax_and_readout(
-        member_Q={"f": v, "m": -v},
+        members=("f", "m"),
+        member_Q=frozendict({"f": v, "m": -v}),
         feasibility=v > 0,
-        weights={"f": 0.5, "m": 0.5},
+        weights=frozendict({"f": 0.5, "m": 0.5}),
         action_axes=(1,),
     )
     return index, values["f"], values["m"], dissolution

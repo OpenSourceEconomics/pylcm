@@ -139,6 +139,16 @@ def _compilation_events() -> Iterator[dict[str, float]]:
         monitoring.unregister_event_duration_secs_listener(listener)
 
 
+def _receipt_fields(fields: list[tuple[str, JSONValue]]) -> dict[str, JSONValue]:
+    """Keep the historical JSON list of width pairs for plans and attempts."""
+    return {
+        name: sorted(value.items())
+        if name == "axis_widths" and isinstance(value, frozendict)
+        else value
+        for name, value in fields
+    }
+
+
 def _plan_identity(prepared: PreparedSimulationChunks) -> dict[str, JSONValue]:
     profile = prepared.plan.profile
     receipt = prepared.plan.receipt
@@ -159,7 +169,9 @@ def _plan_identity(prepared: PreparedSimulationChunks) -> dict[str, JSONValue]:
             str(device.id): value
             for device, value in prepared.plan.required_bytes.items()
         },
-        "admission_receipt": None if receipt is None else dataclasses.asdict(receipt),
+        "admission_receipt": None
+        if receipt is None
+        else dataclasses.asdict(receipt, dict_factory=_receipt_fields),
     }
 
 

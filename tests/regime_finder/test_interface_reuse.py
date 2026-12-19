@@ -9,7 +9,7 @@ from .tiny_metadata_family import original
 def test_repeated_interface_returns_an_isolated_plan() -> None:
     analysis = MetadataAnalysis(original(), facts_backend="metadata")
     analysis.dependencies()
-    cell = next(iter(analysis.cells.values()))
+    cell = analysis.cells["c0"]
     projection = {name: {"kind": "identity", "target": name} for name in cell["states"]}
     first = analysis.function_interfaces(cell, projection, {})
     expected = deepcopy(first)
@@ -21,7 +21,7 @@ def test_repeated_interface_returns_an_isolated_plan() -> None:
 def test_changed_projection_constants_and_cell_do_not_share_interfaces() -> None:
     analysis = MetadataAnalysis(original(), facts_backend="metadata")
     analysis.dependencies()
-    cell = next(iter(analysis.cells.values()))
+    cell = analysis.cells["c0"]
     projection = {name: {"kind": "identity", "target": name} for name in cell["states"]}
     first = analysis.function_interfaces(cell, projection, {})
     bound = analysis.function_interfaces(cell, projection, {"family": 0})
@@ -34,6 +34,6 @@ def test_changed_projection_constants_and_cell_do_not_share_interfaces() -> None
     changed["family"] = {"kind": "drop"}
     dropped = analysis.function_interfaces(cell, changed, {})
     assert (first) != (dropped)
-    other = list(analysis.cells.values())[-1]
+    other = analysis.cells["c2"]
     late = analysis.function_interfaces(other, projection, {})
     assert (first) != (late)

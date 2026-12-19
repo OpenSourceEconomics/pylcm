@@ -167,7 +167,7 @@ def utility_with_work(
     return jnp.log(consumption) - jnp.where(labor_supply == LaborChoice.work, 0.3, 0.0)
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -299,8 +299,8 @@ def _health_insurance_model(solver: str) -> Model:
     )
     working = regime_type(
         actions={
-            "buy_private": DiscreteGrid(category_class=Insurance),
             "consumption": CONSUMPTION_GRID,
+            "buy_private": DiscreteGrid(category_class=Insurance),
         },
         states={"wealth": WEALTH_GRID, "health": DiscreteGrid(category_class=Health)},
         state_transitions={
@@ -482,8 +482,8 @@ def _per_target_model(solver: str) -> Model:
     )
     working = regime_type(
         actions={
-            "buy_private": DiscreteGrid(category_class=Insurance),
             "consumption": CONSUMPTION_GRID,
+            "buy_private": DiscreteGrid(category_class=Insurance),
         },
         states={"wealth": WEALTH_GRID, "health": DiscreteGrid(category_class=Health)},
         state_transitions={

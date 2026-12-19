@@ -52,7 +52,7 @@ LABOUR_STATUS = characteristics(
 
 The check raises when the table and the class disagree:
 
-- the table lists the categories of the class, in declaration order;
+- the table lists every category of the class exactly once, in any order;
 - every category sets the same characteristics, in any order;
 - each column contains only Python `bool`, only Python `int`, or only finite Python
   `float` values; write `0.0` rather than `0` in a float column;
@@ -174,10 +174,16 @@ Codes and class constants are the same kind of value, so branches can mix them f
 ## Stochastic transitions
 
 A stochastic transition returns one probability per category, in declaration order.
-Build the probabilities by name and stack them in the order of the checked table, so
-that adding a category cannot shift them silently:
+Build the probabilities by name and stack them in category-code order, read from the
+categorical class. The characteristics table may list its rows in any order; its mapping
+order does not define probability-vector positions:
 
 ```python
+from dataclasses import fields
+
+LABOUR_STATUS_ORDER = tuple(field.name for field in fields(LabourStatus))
+
+
 def next_labour_status_probs(
     *, labour_status_di_years: IntND, work: DiscreteAction
 ) -> FloatND:
@@ -188,7 +194,7 @@ def next_labour_status_probs(
         "di_1": ...,
         "di_2": ...,
     }
-    return jnp.stack([probs[name] for name in LABOUR_STATUS_CASES], axis=-1)
+    return jnp.stack([probs[name] for name in LABOUR_STATUS_ORDER], axis=-1)
 ```
 
 ## Output

@@ -14,16 +14,17 @@ models with JAX. Public code lives in `src/lcm`, engine code in `src/_lcm`, and 
 - Complete one authorized, coherent task and its acceptance gates. Do not start a new
   workstream merely because the current one finished. Continue routine authorized work
   without repeated permission requests; existing approval boundaries still apply.
-- Default to one implementation owner. Delegate test batteries as required below; add
-  implementers only for independent bounded scopes when authorized. Workers return
-  changes and evidence; the parent alone commits. Preserve existing cluster/ACA owners.
+- Default to one implementation owner. Add implementers only for independent bounded
+  scopes when authorized. Workers return changes and evidence; the parent alone commits.
+  Preserve existing cluster/ACA owners.
 - Use `pixi run` for Python and Python entry points. For Linux memory-heavy commands,
   first check `hostname` and `systemctl --user status cap.slice`, read the
   `memory-heavy-jobs` skill, and invoke `zsh -ic "cap pixi run ..."`. Serialize local
   test batteries; never cancel a shared Slurm account wholesale.
-- **Test batteries run through a subagent**, with `-v --junitxml=<absolute-path>`. Never
-  `-q` or pipe through `head`/`tail`. The worker reads the XML and reports exact
-  pass/fail/error counts and failing nodeids. See the mandatory testing route below.
+- Run test batteries with `-v --junitxml=<absolute-path>` and the console output
+  redirected to a log file, so that a battery costs no context and a killed run still
+  leaves evidence. Report pass/fail/error counts and failing nodeids from the XML. A
+  subagent is worthwhile for a long or remote battery; it is not required.
 - Preserve numerical, RNG, ownership, lifetime, admission, API and provenance
   invariants. New behavior and bug fixes require red-green-refactor. Never loosen a gate
   for a usage target; never present source review as native execution evidence.
@@ -35,27 +36,26 @@ models with JAX. Public code lives in `src/lcm`, engine code in `src/_lcm`, and 
   precise blocker and unresolved decision. Do not repeat an unchanged service failure
   indefinitely or bypass approvals. Preserve all remaining gates.
 
-## Mandatory reading by task
+## Where the rules for each surface live
 
-Read every matching route before acting, including dependencies named by those files.
-These are binding instructions, not optional background. Paths are repository-relative.
-The shared standards remain binding; their files and the global guidance are unchanged.
-Expand reading when a concrete dependency requires it, rather than loading all
-references.
+Each file below holds the project-specific rules for its surface: conventions a capable
+agent cannot infer from the code. Read the ones whose rules your change can break, and
+follow a dependency a file names when your task reaches it. A small change inside one
+surface rarely needs more than that surface's row. Paths are repository-relative.
 
-| Task or affected surface                                                                | Required reading                                                                                                                        |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Implementation, review, verification, evidence or tooling                               | `.ai-instructions/AGENTS.md`                                                                                                            |
-| Python code or fixtures, including fixture-only edits                                   | `.ai-instructions/profiles/tier-a.md` (and its shared, beartype and math imports); `agent-guide/development.md`; `agent-guide/style.md` |
-| Any test, build, dependency or environment work                                         | `agent-guide/build-and-test.md`; `agent-guide/testing.md`; `docs/development/continuous_integration.md`; applicable memory skill        |
-| Certificate or corridor anchors, the CI workload manifest, or moving a pinned test file | `docs/development/certification.md`; `agent-guide/build-and-test.md`                                                                    |
-| Numerical/JAX code, numerical assertions, solvers, RNG or transformations               | `.ai-instructions/modules/math.md`; `.ai-instructions/modules/jax.md`; `agent-guide/testing.md`                                         |
-| DAG signatures, processing, transitions or model fixtures                               | `.ai-instructions/modules/dags.md`; `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                     |
-| Model/regime/solver/result API or its documentation                                     | `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                                                         |
-| Sharding, transfers, execution planning, memory lifetime or admission                   | `agent-guide/execution-and-audits.md`; `.ai-instructions/modules/jax.md`                                                                |
-| External audit, Pro handoff, reply intake, ACA/cluster work or pending receipts         | `agent-guide/execution-and-audits.md`; the applicable audit/cluster skill and its complete required reading                             |
-| Documentation, comments, docstrings, plots or notebooks                                 | `agent-guide/style.md`; `agent-guide/development.md` (including notebook rules); `.ai-instructions/AGENTS.md`                           |
-| Task handoff, delegation, escalation or checkpoint update                               | `agent-guide/workflow.md`                                                                                                               |
+| Task or affected surface                                                        | Rules live in                                                                                                                           |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Implementation, review, verification, evidence or tooling                       | `.ai-instructions/AGENTS.md`                                                                                                            |
+| Python code or fixtures, including fixture-only edits                           | `.ai-instructions/profiles/tier-a.md` (and its shared, beartype and math imports); `agent-guide/development.md`; `agent-guide/style.md` |
+| Any test, build, dependency or environment work                                 | `agent-guide/build-and-test.md`; `agent-guide/testing.md`; `docs/development/continuous_integration.md`; applicable memory skill        |
+| Certificate seals or checks, the CI workload manifest, or a pinned test file    | `docs/development/certification.md`; `agent-guide/build-and-test.md`                                                                    |
+| Numerical/JAX code, numerical assertions, solvers, RNG or transformations       | `.ai-instructions/modules/math.md`; `.ai-instructions/modules/jax.md`; `agent-guide/testing.md`                                         |
+| DAG signatures, processing, transitions or model fixtures                       | `.ai-instructions/modules/dags.md`; `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                     |
+| Model/regime/solver/result API or its documentation                             | `agent-guide/architecture.md`; `agent-guide/model-interface.md`                                                                         |
+| Sharding, transfers, execution planning, memory lifetime or admission           | `agent-guide/execution-and-audits.md`; `.ai-instructions/modules/jax.md`                                                                |
+| External audit, Pro handoff, reply intake, ACA/cluster work or pending receipts | `agent-guide/execution-and-audits.md`; the applicable audit/cluster skill and its complete required reading                             |
+| Documentation, comments, docstrings, plots or notebooks                         | `agent-guide/style.md`; `agent-guide/development.md` (including notebook rules); `.ai-instructions/AGENTS.md`                           |
+| Task handoff, delegation, escalation or checkpoint update                       | `agent-guide/workflow.md`                                                                                                               |
 
 Full API examples belong in the topic files, and full plans remain in their
 authoritative location. For the next bounded task, use the templates linked from

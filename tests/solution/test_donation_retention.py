@@ -9,7 +9,10 @@ import pytest
 from numpy.typing import NDArray
 
 from _lcm.egm.carry import EGMCarry
-from _lcm.execution.core_program import CoreBuildContext, CoreProgramGraphAware
+from _lcm.execution.core_program import (
+    CoreProgramGraphAware,
+    SolveBuildContext,
+)
 from _lcm.solution import backward_induction
 from _lcm.solution.continuation_arguments import (
     MARGINAL_ARGUMENT,
@@ -99,7 +102,7 @@ def _assert_complete_live_reads(*, kwargs: RunPeriodKernelKwargs) -> list[int]:
         carry = kwargs["next_regime_to_continuation"]["alive"]
         assert isinstance(carry, EGMCarry)
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=kwargs["state_action_space"],
                 next_regime_to_V_arr=kwargs["next_regime_to_V_arr"],
                 next_regime_to_continuation=kwargs["next_regime_to_continuation"],

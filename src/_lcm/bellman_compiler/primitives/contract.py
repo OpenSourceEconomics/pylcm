@@ -13,13 +13,12 @@ from _lcm.bellman_compiler.primitives.registry import (
     Primitive,
     entries,
     joint_work,
-    register,
 )
 
 
 def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
     ins = [env[i] for i in step.inputs]
-    ws = [x for x in ins if isinstance(x, tb.Weight)]
+    ws = tuple(x for x in ins if isinstance(x, tb.Weight))
     ets = [x for x in ins if isinstance(x, tb.ETable)]
     out_axes = tuple(
         a for a in tb.union(*(t.axes for t in ins), order=ctx.order) if a in step.axes
@@ -35,11 +34,14 @@ def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
     return ir.size(step.axes) * 11
 
 
-def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def _temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """A split read: the finalized input and per point and corner a linear index (XLA
     fuses the corner values into the weighted sum). A contraction: the input's three
     support flags as float64 and each weight's support, and the four float64 einsum
     results before the flags (XLA fuses the flag casts into the einsums)."""
+    del workspace
     out = ir.size(step.axes)
     if "split read" in step.note:
         x = max(
@@ -62,13 +64,11 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return joint_work(ir=ir, step=step, inputs=inputs)
 
 
-register(
-    Primitive(
-        kind="sum",
-        work=_work,
-        impl=_impl,
-        table_bytes=_table_bytes,
-        temp_bytes=_temp_bytes,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="sum",
+    work=_work,
+    impl=_impl,
+    table_bytes=_table_bytes,
+    temp_bytes=_temp_bytes,
+    doc=__doc__ or "",
 )

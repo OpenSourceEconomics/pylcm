@@ -471,7 +471,7 @@ def test_supported_corner_with_absent_rows_flags_only_nonfinite_budget(
     grid, produced = _produce(unaffordable=True)
     query, target_pool = _canonical_query(resource_function=resource_function)
     point = jnp.asarray(6.0, dtype=grid.dtype)
-    pool = {**target_pool, "liquid": point}
+    pool = frozendict({**target_pool, "liquid": point})
     result = query.read_prepared(
         grid=grid,
         value=produced.value,

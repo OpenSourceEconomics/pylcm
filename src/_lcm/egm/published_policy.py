@@ -65,23 +65,25 @@ read requests it. Its rows are shared with the period's carry; only the `policy`
 row is additional state.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated
 
 import jax
+from beartype.vale import Is
 
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from lcm.typing import ActionName, FloatND, IntND, StateName
+lazy from _lcm.typing import PytreeChild
 
 if TYPE_CHECKING:
     from _lcm.execution.output_layout import OutputRoleLeaf
-    from _lcm.typing import PytreeChild
 else:
-    # `_lcm.typing` imports this module, and `_lcm.execution.output_layout` imports
-    # `_lcm.typing`, so neither alias is importable here at runtime.
-    type OutputRoleLeaf = object
-    type PytreeChild = object
+    lazy from _lcm.execution.output_layout import OutputRole, StateAxesLeading
+
+    # Resolve roles after core_program has finished importing the policy types.
+    type OutputRoleLeaf = Annotated[
+        object, Is[lambda role: isinstance(role, OutputRole | StateAxesLeading)]
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -175,13 +177,14 @@ def _flatten_egm_sim_policy(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_egm_sim_policy(
-    aux: _EGMSimPolicyAux, children: Sequence[PytreeChild]
+    aux: _EGMSimPolicyAux,
+    children: tuple[PytreeChild, ...],
 ) -> EGMSimPolicy:
     return _assemble_egm_sim_policy(aux=aux, children=children)
 
 
 def _assemble_egm_sim_policy(
-    *, aux: _EGMSimPolicyAux, children: Sequence[PytreeChild | OutputRoleLeaf]
+    *, aux: _EGMSimPolicyAux, children: tuple[PytreeChild | OutputRoleLeaf, ...]
 ) -> EGMSimPolicy:
     """Set the policy's fields in flatten order, bypassing its checked constructor."""
     policy = object.__new__(EGMSimPolicy)
@@ -329,7 +332,8 @@ def _flatten_grid_policy(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_grid_policy(
-    aux: _GridPolicyAux, children: Sequence[PytreeChild]
+    aux: _GridPolicyAux,
+    children: tuple[PytreeChild, ...],
 ) -> NBEGMGridPolicy:
     state_names, discrete_action_names = aux
     policy = object.__new__(NBEGMGridPolicy)
@@ -377,7 +381,8 @@ def _flatten_nnbegm_policy(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_nnbegm_policy(
-    aux: _NNBEGMPolicyAux, children: Sequence[PytreeChild]
+    aux: _NNBEGMPolicyAux,
+    children: tuple[PytreeChild, ...],
 ) -> NNBEGMSimPolicy:
     (
         state_names,

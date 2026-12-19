@@ -57,13 +57,15 @@ from lcm.typing import ContinuousState, FloatND, RegimeName, ScalarInt, UserAge
 from tests.test_admission_and_random_sites import _model as _admission_model
 from tests.test_demand_worklists import _phased_model
 
+type _AgentFloats = Float[np.ndarray, " agents"]
+
 _WEALTH = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
 _PARAMS = {"discount_factor": 0.9}
 _AGES = AgeGrid(start=25, inclusive_stop=75, step="10Y")
 _LOG_LEVELS = pytest.mark.parametrize("log_level", ["off", "warning"])
 
 
-def _regime_uniforms(*, period: int) -> Float[np.ndarray, " agents"]:
+def _regime_uniforms(*, period: int) -> _AgentFloats:
     """Independently encode the reserved lottery and original rows at this date."""
     encoded = json.dumps(
         ("pylcm.random.v1", "regime", "regime", 0), separators=(",", ":")
@@ -402,9 +404,8 @@ _REMAIN_TARGETS = (
 )
 
 
-# keyword-only-exempt: primary-argument=first_law
 def _job_model(
-    first_law: AgeCaseLaw, *, targets_at_25: tuple[str, ...] = _REMAIN_TARGETS
+    *, first_law: AgeCaseLaw, targets_at_25: tuple[str, ...] = _REMAIN_TARGETS
 ) -> Model:
     """Every destination is a known regime with a law at 35 and a wealth handoff."""
     return Model(
@@ -460,7 +461,7 @@ def test_remain_mass_counted_for_two_distinct_targets_fails_in_solve(
     with pytest.raises(
         InvalidRegimeTransitionProbabilitiesError, match=_DOUBLE_COUNTED
     ):
-        _job_model(_DOUBLE_REMAIN).solve(params=_PARAMS, log_level=log_level)
+        _job_model(first_law=_DOUBLE_REMAIN).solve(params=_PARAMS, log_level=log_level)
 
 
 @_LOG_LEVELS
@@ -468,7 +469,7 @@ def test_remain_mass_counted_for_two_distinct_targets_fails_in_simulate(
     log_level: LogLevel,
 ) -> None:
     """The realized law (0.8, 0.8, 0.2) is refused although the solve law is valid."""
-    model = _job_model(Phased(solve=_SPLIT_REMAIN, simulate=_DOUBLE_REMAIN))
+    model = _job_model(first_law=Phased(solve=_SPLIT_REMAIN, simulate=_DOUBLE_REMAIN))
     with pytest.raises(
         InvalidRegimeTransitionProbabilitiesError, match=_DOUBLE_COUNTED
     ):
@@ -479,7 +480,8 @@ def test_two_targets_sharing_a_half_probability_callable_simulate() -> None:
     """Shared probability callables keep the same half-open addressed lottery."""
     panel = _job_simulate(
         model=_job_model(
-            _SHARED_HALF, targets_at_25=("unemployed_after_switch", "employed")
+            first_law=_SHARED_HALF,
+            targets_at_25=("unemployed_after_switch", "employed"),
         ),
         log_level="warning",
         n_agents=_N_AGENTS,
@@ -777,7 +779,7 @@ def _program_keys(
     tuple[str, tuple[tuple[int, Hashable], ...], tuple[tuple[int, Hashable], ...]],
 ]:
     program_fingerprint = model._program_fingerprint(
-        flat_params=model._process_params(_PARAMS)
+        flat_params=model._process_params(params=_PARAMS)
     )
     return {
         name: (

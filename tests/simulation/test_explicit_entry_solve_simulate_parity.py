@@ -18,7 +18,12 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 _ENTRY = 1.5
@@ -43,7 +48,7 @@ def _double_the_entry(next_shock: ScalarFloat) -> ScalarFloat:
     return 2.0 * next_shock
 
 
-def _wealth_utility(*, wealth: ScalarFloat, shock: ScalarFloat) -> FloatND:
+def _wealth_utility(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
     return wealth + 0.0 * shock
 
 
@@ -60,21 +65,21 @@ PARAMS = {
 def _build_model() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                state_transitions={
-                    "shock": {"target": _enter_shock},
-                    "wealth": {"target": _double_the_entry},
-                },
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
+                    "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11),
                     "shock": NormalIIDProcess(
                         n_points=3, gauss_hermite=False, mu=1.0, sigma=0.5, n_std=2.0
                     ),
-                    "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11),
                 },
                 functions={"utility": _wealth_utility},
+            ),
+            "source": Regime(
+                state_transitions={
+                    "wealth": {"target": _double_the_entry},
+                    "shock": {"target": _enter_shock},
+                },
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

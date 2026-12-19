@@ -1,7 +1,8 @@
 """Canonical liquid-coordinate authority for conditional NB continuation reads."""
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
+lazy from dataclasses import replace
 
 from _lcm.continuation import EGMQuerySpec
 from _lcm.typing import (
@@ -17,6 +18,12 @@ from lcm.typing import (
     ReferenceName,
     StateName,
     UserFunction,
+)
+lazy from _lcm.continuation import build_query_model_authority
+lazy from _lcm.solution.nbegm import build_nbegm_interval_recipe
+lazy from _lcm.solution.negm import (
+    _with_no_adjustment_outer_function,
+    _without_outer_post_decision,
 )
 
 
@@ -54,7 +61,7 @@ class NBEGMQueryModel:
     """Name of the utility function of the regime's one member."""
     intervals: NBEGMIntervalRecipe
     """Independently reconstructed economic interval identity."""
-    intervals_by_period: Mapping[int, NBEGMIntervalRecipe]
+    intervals_by_period: frozendict[int, NBEGMIntervalRecipe]
     """Canonical recipes resolved at each actual target period."""
     passive_state_names: tuple[StateName, ...]
     """Declared passive axes remaining after discrete-state selection."""
@@ -68,7 +75,7 @@ class NBEGMQueryModel:
     """Canonical qualified state-node declarations deferred by the compiler."""
     inverse_eis_name: QualifiedName | None = None
     """Existing EZ elasticity leaf; absent for additive expected utility."""
-    finite_inner_models: Mapping[str, NBEGMQueryModel] | None = field(
+    finite_inner_models: frozendict[str, NBEGMQueryModel] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Finite keeper/adjuster authorities with their actual substituted DAGs."""
@@ -76,7 +83,7 @@ class NBEGMQueryModel:
         default=False, metadata={"fingerprint_omit_if_default": True}
     )
     """Retain each actual D feasibility row for the enclosing outer fold."""
-    functions_by_period: Mapping[int, EconFunctionsMapping] | None = field(
+    functions_by_period: frozendict[int, EconFunctionsMapping] | None = field(
         default=None, metadata={"fingerprint_omit_if_default": True}
     )
     """Actual period-resolved derived role pools, absent on ordinary NB models."""
@@ -85,9 +92,9 @@ class NBEGMQueryModel:
 def derive_finite_inner_models(
     *,
     model: NBEGMQueryModel,
-    functions_by_period: Mapping[int, EconFunctionsMapping],
-    declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
-) -> Mapping[str, NBEGMQueryModel]:
+    functions_by_period: frozendict[int, EconFunctionsMapping],
+    declarations_by_period: frozendict[int, frozendict[FunctionName, UserFunction]],
+) -> frozendict[str, NBEGMQueryModel]:
     """Build finite roles from the actual period-specific substituted DAGs."""
     if model.authority.finite_outer is None:
         raise TypeError("Derived finite roles require their canonical descriptor.")
@@ -101,20 +108,10 @@ def derive_finite_inner_models(
 def _derive_inner_models(
     *,
     model: NBEGMQueryModel,
-    functions_by_period: Mapping[int, EconFunctionsMapping],
-    declarations_by_period: Mapping[int, Mapping[FunctionName, UserFunction]],
-) -> Mapping[str, NBEGMQueryModel]:
+    functions_by_period: frozendict[int, EconFunctionsMapping],
+    declarations_by_period: frozendict[int, frozendict[FunctionName, UserFunction]],
+) -> frozendict[str, NBEGMQueryModel]:
     """Preserve each nested role's real function pool and interval ownership."""
-    from dataclasses import replace  # noqa: PLC0415
-    from types import MappingProxyType  # noqa: PLC0415
-
-    from _lcm.continuation import build_query_model_authority  # noqa: PLC0415
-    from _lcm.solution.nbegm import build_nbegm_interval_recipe  # noqa: PLC0415
-    from _lcm.solution.negm import (  # noqa: PLC0415
-        _with_no_adjustment_outer_function,
-        _without_outer_post_decision,
-    )
-
     outer = model.authority.finite_outer
     if outer is None:
         raise TypeError("Derived nested roles require their canonical descriptor.")
@@ -151,14 +148,15 @@ def _derive_inner_models(
             interval_side_ids=spec.interval_side_ids,
             evaluator_targets=spec.evaluator_targets,
             functions=first,
-            functions_by_period=pools,
+            functions_by_period=frozendict(pools),
             target_periods=periods,
             row_topology=spec.row_topology,
             interval_source_identity=spec.interval_source_identity,
         )
-        recipes = MappingProxyType(
+        recipes = frozendict(
             {
                 period: build_nbegm_interval_recipe(
+                    budget_target=spec.bound.resources_target,
                     declarations=declarations_by_period[period],
                     functions=pools[period],
                     liquid_name=spec.bound.liquid_state,
@@ -176,7 +174,7 @@ def _derive_inner_models(
             intervals=recipes[periods[0]],
             intervals_by_period=recipes,
             finite_inner_models=None,
-            functions_by_period=MappingProxyType(pools),
+            functions_by_period=frozendict(pools),
             retain_nested_feasibility=True,
         )
-    return MappingProxyType(result)
+    return frozendict(result)

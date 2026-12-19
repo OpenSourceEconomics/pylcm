@@ -20,7 +20,6 @@ import functools
 import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -75,11 +74,11 @@ def build_declared_liquid_law(
 
     """
     law_name: TransitionFunctionName = f"next_{target_state}"
-    functions_without_post = MappingProxyType(
+    functions_without_post = frozendict(
         {name: func for name, func in functions.items() if name != post_decision_name}
     )
     next_state_func = get_next_state_function_for_solution(
-        transitions=MappingProxyType({law_name: transitions[target][law_name]}),
+        transitions=frozendict({law_name: transitions[target][law_name]}),
         functions=functions_without_post,
     )
     # A caller holding the regime's whole flat param pool should not have to know
@@ -128,11 +127,13 @@ class _DeclaredLiquidLaw:
     ) -> tuple[Float1D, Float1D]:
         # The DAG's own signature takes arrays, so a scalar param declared as a
         # plain Python float is lifted before it enters.
-        array_params = {
-            name: jnp.asarray(value)
-            for name, value in params.items()
-            if name in self.wanted
-        }
+        array_params = frozendict(
+            {
+                name: jnp.asarray(value)
+                for name, value in params.items()
+                if name in self.wanted
+            }
+        )
         landing = functools.partial(
             _landing_point,
             next_state_func=self.next_state_func,
@@ -150,7 +151,7 @@ def _landing_point(
     next_state_func: NextStateSolutionFunction,
     post_decision_name: str,
     law_name: TransitionFunctionName,
-    array_params: dict[str, ValueND],
+    array_params: frozendict[str, ValueND],
 ) -> FloatND:
     """Where one savings level lands next period under the composed law."""
     return next_state_func(**{post_decision_name: savings}, **array_params)[law_name]

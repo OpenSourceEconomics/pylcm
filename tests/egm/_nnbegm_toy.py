@@ -11,6 +11,7 @@ import math
 import jax.numpy as jnp
 import numpy as np
 
+from _lcm.regime_building.broadcast import ModelSlotOrder
 from lcm import (
     AgeGrid,
     ExecutionConfig,
@@ -102,8 +103,8 @@ def _declarations() -> _ModelConstructorInputs:
             "housing": housing,
         },
         actions={
-            "consumption": IrregSpacedGrid(points=np.asarray([0.1, 5.0])),
             "investment": IrregSpacedGrid(points=np.asarray([-2.0, 0.0, 2.0])),
+            "consumption": IrregSpacedGrid(points=np.asarray([0.1, 5.0])),
         },
         functions={
             "utility": _utility,
@@ -138,26 +139,31 @@ def _declarations() -> _ModelConstructorInputs:
         shocks=("income",),
     )
     return _ModelConstructorInputs(
-        regimes={
-            "child": child,
-            "done": Regime(
-                states={"wealth": savings, "housing": housing},
-                functions={"utility": _terminal},
-            ),
-        },
+        regimes=frozendict(
+            {
+                "done": Regime(
+                    states={"wealth": savings, "housing": housing},
+                    functions={"utility": _terminal},
+                ),
+                "child": child,
+            }
+        ),
         ages=AgeGrid(exact_values=(0, 1, 2)),
         initial_nodes=InitialNodes(by_age={1: "child"}),
         edges={"child": {"done": (1,)}},
         regime_id_class=ReplayRegime,
         execution_config=ExecutionConfig(device_memory_bytes=None),
-        shocks={
-            "income": ShockGroup(
-                shocks={"eps": Uniform(start=0.0, stop=3.0)},
-                nodes=UserNodes(
-                    nodes=np.asarray([[0.0], [1.0]]), weights=np.asarray([0.5, 0.5])
-                ),
-            )
-        },
+        _slot_order=ModelSlotOrder(),
+        shocks=frozendict(
+            {
+                "income": ShockGroup(
+                    shocks={"eps": Uniform(start=0.0, stop=3.0)},
+                    nodes=UserNodes(
+                        nodes=np.asarray([[0.0], [1.0]]), weights=np.asarray([0.5, 0.5])
+                    ),
+                )
+            }
+        ),
     )
 
 

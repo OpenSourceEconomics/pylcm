@@ -14,12 +14,13 @@ import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from types import MappingProxyType
 from typing import no_type_check
 
 import numpy as np
 from jax.tree_util import PyTreeDef
 
+from _lcm.argument_annotations import role_alias
+from _lcm.grids import Grid
 from _lcm.processes.iid import _IIDProcess
 from _lcm.typing import (
     EconFunctionArg,
@@ -28,6 +29,8 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
+from lcm.exceptions import ModelInitializationError
+from lcm.grids import DiscreteGrid
 from lcm.typing import (
     DiscreteState,
     FloatND,
@@ -164,7 +167,7 @@ def signature_with_state(
     signature = inspect.signature(func)
     if state_name in signature.parameters:
         return signature, True
-    parameters = list(signature.parameters.values())
+    parameters = list(signature.parameters.values())  # noqa: MOR002 - signature parameter order is the function's declaration
     position = next(
         (
             i
@@ -213,6 +216,33 @@ class TransitionLotteryInfo:
     """
 
 
+def supplied_draw_is_discrete(
+    *, target_grid: Grid | None, lottery: TransitionLotteryInfo
+) -> bool:
+    """Return whether a supplied realization of a lottery's state is a discrete code.
+
+    The target's own grid decides. A target that holds no grid for the state
+    reads a draw from the source (a post-decision shock or a source process),
+    whose nodes processing built from the source's declared grid: discrete codes
+    for a `DiscreteGrid`, process nodes otherwise. Its node annotation records
+    that kind.
+
+    Raises:
+        ModelInitializationError: If the target holds no grid for the state and
+            the lottery is no draw from the source.
+
+    """
+    if target_grid is not None:
+        return isinstance(target_grid, DiscreteGrid)
+    if lottery.support_origin is not SupportOrigin.SOURCE_PROCESS:
+        msg = (
+            f"The supplied realization of '{lottery.name}' has neither a grid in "
+            "its target nor a draw from its source."
+        )
+        raise ModelInitializationError(msg)
+    return lottery.node_annotation == role_alias(state=True, discrete=True)
+
+
 @dataclass(frozen=True)
 class TransitionOutputInfo:
     """How one genuine target state obtains its next-period value."""
@@ -240,9 +270,11 @@ class TargetTransitionPlan:
     source: RegimeName
     target: RegimeName
     phase: str
-    lotteries: MappingProxyType[str, TransitionLotteryInfo]
-    outputs: MappingProxyType[str, TransitionOutputInfo]
+    lotteries: frozendict[str, TransitionLotteryInfo]
+    outputs: frozendict[str, TransitionOutputInfo]
     output_order: tuple[str, ...]
+    lottery_order: tuple[str, ...]
+    """The names of `lotteries`, in the order of their axes on the continuation."""
 
     def is_lottery(self, transition_name: TransitionFunctionName) -> bool:
         """Return whether a transition name is a finite lottery axis."""
@@ -257,7 +289,7 @@ class TargetTransitionPlan:
 
 
 # Immutable mapping of target regime names to complete target-edge plans.
-type TargetTransitionPlans = MappingProxyType[RegimeName, TargetTransitionPlan]
+type TargetTransitionPlans = frozendict[RegimeName, TargetTransitionPlan]
 
 
 def draws_transition_local_lottery(*, plans: TargetTransitionPlans) -> bool:

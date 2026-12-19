@@ -1,7 +1,5 @@
 """Metadata-only call bindings shared by forward dispatch and profiling."""
 
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -13,7 +11,7 @@ from _lcm.current_iid import (
     CURRENT_IID_OVERRIDES_ARGUMENT,
 )
 from _lcm.engine import Regime, StateActionSpace
-from _lcm.execution.core_program import CoreProgram
+from _lcm.execution.core_program import CoreArguments, CoreProgram
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.shock_overrides import CurrentIIDOverride
 from _lcm.simulation.operand_placement import AgentArgumentNames
@@ -42,157 +40,164 @@ def declares_active_agents(*, program: CoreProgram) -> bool:
 
 def decision_arguments(
     *,
-    current_iid: Mapping[
-        ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
-    states: Mapping[StateName, PytreeValue | ShapeDtypePytree],
-    discrete_actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    continuous_actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    taste_keys: Mapping[ReferenceName, PRNGKeyND | jax.ShapeDtypeStruct],
+    current_iid: CoreArguments = frozendict({}),
+    states: frozendict[StateName, PytreeValue | ShapeDtypePytree],
+    discrete_actions: CoreArguments,
+    continuous_actions: CoreArguments,
+    taste_keys: frozendict[ReferenceName, PRNGKeyND | jax.ShapeDtypeStruct],
     next_values: PytreeValue | ShapeDtypePytree,
-    references: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    params: Mapping[QualifiedName, PytreeValue | ShapeDtypePytree],
+    references: CoreArguments,
+    params: frozendict[QualifiedName, PytreeValue | ShapeDtypePytree],
     period: PytreeValue | ShapeDtypePytree,
     age: PytreeValue | ShapeDtypePytree,
     active_agents: BoolND
     | np.ndarray[tuple[int], np.dtype[np.bool_]]
     | jax.ShapeDtypeStruct
     | None = None,
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Preserve the decision call's existing last-writer precedence exactly."""
-    return {
-        **states,
-        **discrete_actions,
-        **continuous_actions,
-        **taste_keys,
-        **current_iid,
-        "next_regime_to_V_arr": next_values,
-        **references,
-        **params,
-        "period": period,
-        "age": age,
-        **(
-            {ACTIVE_AGENTS_ARGUMENT: active_agents} if active_agents is not None else {}
-        ),
-    }
+    return frozendict(
+        {
+            **states,
+            **discrete_actions,
+            **continuous_actions,
+            **taste_keys,
+            **current_iid,
+            "next_regime_to_V_arr": next_values,
+            **references,
+            **params,
+            "period": period,
+            "age": age,
+            **(
+                {ACTIVE_AGENTS_ARGUMENT: active_agents}
+                if active_agents is not None
+                else {}
+            ),
+        }
+    )
 
 
 def current_iid_arguments(
     *,
     regime: Regime,
-    flat_params: Mapping[str, PytreeValue | ShapeDtypePytree],
-    keys: Mapping[str, PRNGKeyND | jax.ShapeDtypeStruct],
-    overrides: Mapping[str, CurrentIIDOverride] = MappingProxyType({}),
-) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    flat_params: frozendict[str, PytreeValue | ShapeDtypePytree],
+    keys: frozendict[str, PRNGKeyND] | frozendict[str, jax.ShapeDtypeStruct],
+    overrides: frozendict[str, CurrentIIDOverride] = frozendict({}),
+) -> CoreArguments:
     """Use the same group/key operands for forward profiling and dispatch."""
     plan = regime.simulation.current_iid_draw_plan
     if plan is None:
-        return MappingProxyType({})
-    return cast(
-        "Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]",
-        MappingProxyType(
-            {
-                CURRENT_IID_KEYS_ARGUMENT: keys,
-                CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
-                CURRENT_IID_ARGUMENT: {
-                    name: flat_params.get(name, {}) for name in plan.bindings
-                },
-            }
-        ),
+        return frozendict({})
+    arguments: CoreArguments = frozendict(
+        {
+            CURRENT_IID_KEYS_ARGUMENT: keys,
+            CURRENT_IID_OVERRIDES_ARGUMENT: overrides,
+            CURRENT_IID_ARGUMENT: frozendict(
+                {name: flat_params.get(name, frozendict()) for name in plan.group_order}
+            ),
+        }
     )
+    return arguments
 
 
 def process_node_arguments(
     *,
     regime: Regime,
-    regimes: Mapping[str, Regime],
-    base_spaces: Mapping[str, StateActionSpace],
-) -> dict[ReferenceName, ContinuousState | DiscreteState]:
+    regimes: frozendict[str, Regime],
+    base_spaces: frozendict[str, StateActionSpace],
+) -> frozendict[ReferenceName, ContinuousState | DiscreteState]:
     """Supply resolved solve axes only for this source's node-draw targets."""
-    return {
-        f"nodes_{target}__next_{state}": nodes
-        for target in regime.simulation.transition_plans
-        for state, nodes in base_spaces[target].states.items()
-        if isinstance(
-            process := regimes[target].simulation.grids[state],
-            _ContinuousStochasticProcess,
-        )
-        and process.simulated_draws == "nodes"
-    }
+    return frozendict(
+        {
+            f"nodes_{target}__next_{state}": nodes
+            for target in regime.simulation.transition_plans
+            for state, nodes in base_spaces[target].states.items()
+            if isinstance(
+                process := regimes[target].simulation.grids[state],
+                _ContinuousStochasticProcess,
+            )
+            and process.simulated_draws == "nodes"
+        }
+    )
 
 
 def transition_arguments(
     *,
-    current_shocks: Mapping[
+    current_shocks: frozendict[
         ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
-    states: Mapping[StateName, PytreeValue | ShapeDtypePytree],
-    carried: Mapping[StateName, PytreeValue | ShapeDtypePytree],
-    actions: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    keys: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    ] = frozendict({}),
+    states: frozendict[StateName, PytreeValue | ShapeDtypePytree],
+    carried: frozendict[StateName, PytreeValue | ShapeDtypePytree],
+    actions: CoreArguments,
+    keys: CoreArguments,
     period: PytreeValue | ShapeDtypePytree,
     age: PytreeValue | ShapeDtypePytree,
-    params: Mapping[QualifiedName, PytreeValue | ShapeDtypePytree],
-    process_nodes: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree] | None = None,
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    params: frozendict[QualifiedName, PytreeValue | ShapeDtypePytree],
+    process_nodes: CoreArguments | None = None,
+) -> CoreArguments:
     """Preserve the state/route call's existing last-writer parameter precedence."""
-    return {
-        **states,
-        **carried,
-        **current_shocks,
-        **({} if process_nodes is None else process_nodes),
-        **actions,
-        **keys,
-        "period": period,
-        "age": age,
-        **params,
-    }
+    return frozendict(
+        {
+            **states,
+            **carried,
+            **current_shocks,
+            **({} if process_nodes is None else process_nodes),
+            **actions,
+            **keys,
+            "period": period,
+            "age": age,
+            **params,
+        }
+    )
 
 
 def policy_prepare_arguments(
     *,
     payload: PytreeValue | ShapeDtypePytree,
-    states: Mapping[StateName, PytreeValue] | Mapping[StateName, ShapeDtypePytree],
-    params: Mapping[QualifiedName, PytreeValue]
-    | Mapping[QualifiedName, ShapeDtypePytree],
+    states: frozendict[StateName, PytreeValue]
+    | frozendict[StateName, ShapeDtypePytree],
+    params: frozendict[QualifiedName, PytreeValue]
+    | frozendict[QualifiedName, ShapeDtypePytree],
     age: ScalarFloat | ScalarInt | jax.ShapeDtypeStruct,
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind the dynamic published bank to its declared reconstruction inputs."""
-    return {
-        "payload": payload,
-        # A copy of a concrete or an abstract mapping is that same kind of tree.
-        "states": cast(
-            "PytreeValue | ShapeDtypePytree", MappingProxyType(dict(states))
-        ),
-        "params": params,
-        "age": age,
-    }
+    return frozendict(
+        {
+            "payload": payload,
+            # A copy of a concrete or an abstract mapping is that same kind of tree.
+            "states": cast("PytreeValue | ShapeDtypePytree", frozendict(states)),
+            "params": params,
+            "age": age,
+        }
+    )
 
 
 def policy_rank_arguments(
     *,
     payload: PytreeValue | ShapeDtypePytree,
     bank: PytreeValue | ShapeDtypePytree,
-    canonical_states: Mapping[StateName, PytreeValue]
-    | Mapping[StateName, ShapeDtypePytree],
-    params: Mapping[QualifiedName, PytreeValue]
-    | Mapping[QualifiedName, ShapeDtypePytree],
+    canonical_states: frozendict[StateName, PytreeValue]
+    | frozendict[StateName, ShapeDtypePytree],
+    params: frozendict[QualifiedName, PytreeValue]
+    | frozendict[QualifiedName, ShapeDtypePytree],
     age: PytreeValue | ShapeDtypePytree,
     next_values: PytreeValue | ShapeDtypePytree,
-    references: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    references: CoreArguments,
+) -> CoreArguments:
     """Bind canonical ranking with the dispatch's final reference precedence."""
-    return {
-        "payload": payload,
-        "bank": bank,
-        "canonical_states": cast(
-            "PytreeValue | ShapeDtypePytree", MappingProxyType(dict(canonical_states))
-        ),
-        "params": params,
-        "age": age,
-        "next_regime_to_V_arr": next_values,
-        **references,
-    }
+    return frozendict(
+        {
+            "payload": payload,
+            "bank": bank,
+            "canonical_states": cast(
+                "PytreeValue | ShapeDtypePytree", frozendict(canonical_states)
+            ),
+            "params": params,
+            "age": age,
+            "next_regime_to_V_arr": next_values,
+            **references,
+        }
+    )
 
 
 def gate_fold_arguments(
@@ -200,13 +205,15 @@ def gate_fold_arguments(
     edge_values: PytreeValue | ShapeDtypePytree,
     flat_params: PytreeValue | ShapeDtypePytree,
     fold_age: PytreeValue | ShapeDtypePytree,
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind the raw addressed inputs of a gated-continuation fold."""
-    return {
-        "edge_values": edge_values,
-        "flat_params": flat_params,
-        "fold_age": fold_age,
-    }
+    return frozendict(
+        {
+            "edge_values": edge_values,
+            "flat_params": flat_params,
+            "fold_age": fold_age,
+        }
+    )
 
 
 def gate_route_arguments(
@@ -219,15 +226,17 @@ def gate_route_arguments(
     own_member: PytreeValue | ShapeDtypePytree,
     new_own_member: PytreeValue | ShapeDtypePytree,
     fold_age: PytreeValue | ShapeDtypePytree,
-) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+) -> CoreArguments:
     """Bind realized-state gate operands and the current carrier."""
-    return {
-        "edge_values": edge_values,
-        "next_states": next_states,
-        "new_agent_regime_ids": new_agent_regime_ids,
-        "agents_in_regime": agents_in_regime,
-        "flat_params": flat_params,
-        "own_member": own_member,
-        "new_own_member": new_own_member,
-        "fold_age": fold_age,
-    }
+    return frozendict(
+        {
+            "edge_values": edge_values,
+            "next_states": next_states,
+            "new_agent_regime_ids": new_agent_regime_ids,
+            "agents_in_regime": agents_in_regime,
+            "flat_params": flat_params,
+            "own_member": own_member,
+            "new_own_member": new_own_member,
+            "fold_age": fold_age,
+        }
+    )

@@ -1,8 +1,6 @@
 """Address simulation innovations by typed name, original row and period."""
 
 import os
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -20,9 +18,12 @@ from _lcm.simulation.random_address import (
     draw_window_keys,
     encode_agent_row,
 )
-from _lcm.typing import PRNGKeyND
+from _lcm.typing import PRNGKeyND, frozen_host_array
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.typing import PRNGKey, UserSeed
+
+type _RowWordPairs = UInt32[Array | np.ndarray, "rows 2"]
+type _ScalarAnyInt = Int[Scalar, ""]
 
 _INITIAL_PERIOD = 0
 
@@ -65,27 +66,27 @@ def canonicalize_simulation_seed(
 
 def create_simulation_key(
     *, seed: int | PRNGKey, memory: SimulationMemory | None = None
-) -> PRNGKeyND:
+) -> tuple[PRNGKeyND, SimulationMemory | None]:
     """Create the initial Threefry key under the optional forward workspace budget."""
     if isinstance(seed, jax.Array):
-        if memory is not None:
-            memory.hold(tree=seed)
-        return seed
+        return seed, None if memory is None else memory.with_held(tree=seed)
     return run_simulation_operation(
         memory=memory,
         function=_create_simulation_key,
         # JAX first converts Python seeds to host int64, including in fp32 mode,
         # before staging them. Preserve its wrapping of unsigned high-bit seeds.
-        arguments={"seed": seed if memory is None else np.int64(seed)},
-        static_arguments={
-            "impl": "threefry2x32",
-            "seed_offset": jax.config.jax_random_seed_offset,
-        },
+        arguments=frozendict({"seed": seed if memory is None else np.int64(seed)}),
+        static_arguments=frozendict(
+            {
+                "impl": "threefry2x32",
+                "seed_offset": jax.config.jax_random_seed_offset,
+            }
+        ),
     )
 
 
 def _create_simulation_key(
-    *, seed: int | Int[Scalar, ""], impl: str, seed_offset: int
+    *, seed: int | _ScalarAnyInt, impl: str, seed_offset: int
 ) -> PRNGKeyND:
     """Trace the declared PRNG and offset while keeping seed values dynamic.
 
@@ -102,17 +103,18 @@ def _create_simulation_key(
 def generate_simulation_keys(
     *,
     key: PRNGKeyND,
-    names: list[str],
+    names: tuple[str, ...],
     n_initial_states: int,
     agent_slice: slice | AgentRows | None = None,
     original_n_agents: int | None = None,
     memory: SimulationMemory | None = None,
     period: int = 0,
-    addresses: Mapping[str, RandomAddress] = MappingProxyType({}),
-) -> tuple[PRNGKeyND, dict[str, PRNGKeyND]]:
+    addresses: frozendict[str, RandomAddress] = frozendict({}),
+) -> tuple[PRNGKeyND, frozendict[str, PRNGKeyND], SimulationMemory | None]:
     """Address each named innovation by original row and computational period.
 
-    Return the root unchanged. Binding names remain the consumer's DAG names;
+    Return the root unchanged, with the memory holding the keys. Binding names
+    remain the consumer's DAG names;
     `addresses` supplies semantic identities independent of regime qualification.
     Only this chunk's keys are constructed, and padding repeats the last real row.
     """
@@ -128,7 +130,7 @@ def generate_simulation_keys(
         for name in names
     )
     static_arguments = {
-        "names": tuple(names),
+        "names": names,
         "n_initial_states": n_initial_states,
         "original_n_agents": real,
         "partitionable": jax.config.jax_threefry_partitionable,
@@ -139,42 +141,53 @@ def generate_simulation_keys(
         if (
             original_rows.ndim != 1
             or original_rows.dtype.kind not in "iu"
-            or np.any(original_rows < 0)
-            or int(original_rows.max(initial=0)) >= n_initial_states
+            or np.any(np.less(original_rows, 0))
+            or int(np.asarray(original_rows, dtype=np.uint64).max(initial=0))
+            >= n_initial_states
         ):
             raise ExecutionPlanningError(
                 "Grouped random rows must belong to the population."
             )
         rows = np.asarray(original_rows, dtype=np.uint64)
         rows = np.minimum(rows, np.uint64(real - 1))
-        words = np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
-        return key, run_simulation_operation(
+        words = frozen_host_array(
+            np.stack((rows >> np.uint64(32), rows), axis=-1).astype(np.uint32)
+        )
+        keys, memory = run_simulation_operation(
             memory=memory,
             function=_generate_rowed_simulation_keys,
-            arguments={"key": key, "rows": words, "period": np.uint32(period)},
-            static_arguments={
-                name: value
-                for name, value in static_arguments.items()
-                if name not in ("n_initial_states", "original_n_agents")
-            },
+            arguments=frozendict(
+                {"key": key, "rows": words, "period": np.uint32(period)}
+            ),
+            static_arguments=frozendict(
+                {
+                    name: value
+                    for name, value in static_arguments.items()
+                    if name not in ("n_initial_states", "original_n_agents")
+                }
+            ),
             agent_arg_names=("rows",),
             agent_outputs=True,
         )
+        return key, keys, memory
     agent_slice = slice(0, n_initial_states) if agent_slice is None else agent_slice
     start, width = _validated_chunk_window(
         agent_slice=agent_slice, n_initial_states=n_initial_states
     )
-    return key, run_simulation_operation(
+    keys, memory = run_simulation_operation(
         memory=memory,
         function=_generate_windowed_simulation_keys,
-        arguments={
-            "key": key,
-            "start": encode_agent_row(start),
-            "period": np.uint32(period),
-        },
-        static_arguments={**static_arguments, "width": width},
+        arguments=frozendict(
+            {
+                "key": key,
+                "start": encode_agent_row(start),
+                "period": np.uint32(period),
+            }
+        ),
+        static_arguments=frozendict({**static_arguments, "width": width}),
         agent_outputs=True,
     )
+    return key, keys, memory
 
 
 def _validated_chunk_window(
@@ -207,55 +220,59 @@ def _generate_windowed_simulation_keys(
     width: int,
     period: int | np.uint32 | Word = _INITIAL_PERIOD,
     addresses: tuple[tuple[int, ...], ...] | None = None,
-) -> dict[str, PRNGKeyND]:
+) -> frozendict[str, PRNGKeyND]:
     """Construct addressed keys directly for a dynamic original-row window."""
     real = n_initial_states if original_n_agents is None else original_n_agents
     last = encode_agent_row(real - 1)
     with jax.threefry_partitionable(partitionable):
-        return {
-            f"key_{name}": draw_window_keys(
-                key=key,
-                address_words=np.asarray(
-                    RandomAddress(kind="state", name=name).words()
-                    if addresses is None
-                    else addresses[index],
-                    dtype=np.uint32,
-                ),
-                agent_start=start,
-                last_real_agent=last,
-                agent_count=width,
-                period=period,
-            )
-            for index, name in enumerate(names)
-        }
+        return frozendict(
+            {
+                f"key_{name}": draw_window_keys(
+                    key=key,
+                    address_words=np.asarray(
+                        RandomAddress(kind="state", name=name).words()
+                        if addresses is None
+                        else addresses[index],
+                        dtype=np.uint32,
+                    ),
+                    agent_start=start,
+                    last_real_agent=last,
+                    agent_count=width,
+                    period=period,
+                )
+                for index, name in enumerate(names)
+            }
+        )
 
 
 def _generate_rowed_simulation_keys(
     *,
     key: PRNGKeyND,
-    rows: UInt32[Array | np.ndarray, "rows 2"],
+    rows: _RowWordPairs,
     names: tuple[str, ...],
     partitionable: bool,
     period: int | np.uint32 | Word = _INITIAL_PERIOD,
     addresses: tuple[tuple[int, ...], ...] | None = None,
-) -> dict[str, PRNGKeyND]:
+) -> frozendict[str, PRNGKeyND]:
     """Address grouped agents by their encoded original rows."""
     with jax.threefry_partitionable(partitionable):
-        return {
-            f"key_{name}": draw_row_keys(
-                key=key,
-                address_words=np.asarray(
-                    RandomAddress(kind="state", name=name).words()
-                    if addresses is None
-                    else addresses[index],
-                    dtype=np.uint32,
-                ),
-                row_high=rows[:, 0],
-                row_low=rows[:, 1],
-                period=period,
-            )
-            for index, name in enumerate(names)
-        }
+        return frozendict(
+            {
+                f"key_{name}": draw_row_keys(
+                    key=key,
+                    address_words=np.asarray(
+                        RandomAddress(kind="state", name=name).words()
+                        if addresses is None
+                        else addresses[index],
+                        dtype=np.uint32,
+                    ),
+                    row_high=rows[:, 0],
+                    row_low=rows[:, 1],
+                    period=period,
+                )
+                for index, name in enumerate(names)
+            }
+        )
 
 
 def draw_random_seed() -> int:

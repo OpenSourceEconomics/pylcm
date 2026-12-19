@@ -9,7 +9,6 @@ of them per solve, chosen by the result retention.
 
 import functools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -21,10 +20,12 @@ from _lcm.execution.core_program import (
     CoreBuildContext,
     CoreExecutionDisposition,
     ProgramScope,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleTree, StateAxesLeading
+from _lcm.execution.value_transfer import ValueArtifactKind, ValueInputChannel
 from _lcm.solution.nbegm import _RideAlongNBEGMPeriodKernel
 from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig
@@ -114,7 +115,7 @@ def _roles(
 
 
 def _build_context(context: OracleContext) -> CoreBuildContext:
-    return CoreBuildContext(
+    return SolveBuildContext(
         state_action_space=context["state_action_space"],
         next_regime_to_V_arr=context["next_regime_to_V_arr"],
         next_regime_to_continuation=context["next_regime_to_continuation"],
@@ -138,7 +139,7 @@ def test_the_graph_publishes_exactly_a_values_only_main_and_a_replay_program() -
     kernel, _ = _smooth_kernel()
     graph = core_program_graph(kernel=kernel)
 
-    assert tuple(graph) == ("main", "replay")
+    assert graph.keys() == {"main", "replay"}
     assert graph["main"].scope is ProgramScope.VALUES_ONLY
     assert graph["replay"].scope is ProgramScope.REPLAY
     assert graph["replay"].retained_artifact_keys == (SIMULATION_POLICY,)
@@ -146,15 +147,23 @@ def test_the_graph_publishes_exactly_a_values_only_main_and_a_replay_program() -
         SIMULATION_POLICY: NBEGMGridPolicy
     }
     assert graph["replay"].replaces_program == "main"
-    for program in graph.values():
+    for name, program in graph.items():
         assert program.disposition is CoreExecutionDisposition.PLANNED
         assert program.disposition_reason is None
         assert program.requirements.axis_names == (CELL_AXIS,)
-        # A planned program's declared read is resolved into a transfer, and
-        # replacing a leaf inside a carry needs a pytree reconstruction the
-        # transfer runtime does not perform. The carry rows this kernel reads
-        # are therefore not declared here.
-        assert program.requirements.value_reads == ()
+        # Each program declares one read per published leaf of a reachable
+        # target's carry, so the transfer plan places every carry on the
+        # reading regime's devices.
+        reads = program.requirements.value_reads
+        assert reads
+        assert {read.target.kind for read in reads} == {
+            ValueArtifactKind.CONTINUATION_LEAF
+        }
+        assert {read.source.channel for read in reads} == {
+            ValueInputChannel.CONTINUATION_LEAF
+        }
+        assert {read.source.core_key for read in reads} == {name}
+        assert len({read.target for read in reads}) == len(reads)
 
 
 def _carry_role_leaves(roles: EGMCarry) -> dict[str, StateAxesLeading | None]:
@@ -262,8 +271,8 @@ def _fixed_keywords(function: Callable[..., PytreeValue]) -> dict[str, object]: 
 def test_with_fixed_params_rebinds_both_programs() -> None:
     kernel, _ = _smooth_kernel()
     graph = core_program_graph(kernel=kernel)
-    fixed = MappingProxyType(
-        {kernel.regime_name: MappingProxyType({"beta": jax.numpy.asarray(0.9)})}
+    fixed = frozendict(
+        {kernel.regime_name: frozendict({"beta": jax.numpy.asarray(0.9)})}
     )
 
     bound = kernel.with_fixed_params(fixed_flat_params=fixed)
@@ -281,7 +290,7 @@ def test_with_fixed_params_rebinds_both_programs() -> None:
     assert _fixed_keywords(bound_graph["main"].function) == _fixed_keywords(
         bound_graph["replay"].function
     )
-    assert kernel.with_fixed_params(fixed_flat_params=MappingProxyType({})) is kernel
+    assert kernel.with_fixed_params(fixed_flat_params=frozendict({})) is kernel
 
 
 def test_main_and_replay_publish_the_same_value_and_carry() -> None:

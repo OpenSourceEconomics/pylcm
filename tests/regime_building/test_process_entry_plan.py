@@ -17,7 +17,11 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -30,7 +34,7 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousAction) -> ScalarFloat:
     return shock
 
 
@@ -39,9 +43,6 @@ def _model_with_process_action(*, enable_jit: bool) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 actions={
                     "shock": NormalIIDProcess(
@@ -49,6 +50,9 @@ def _model_with_process_action(*, enable_jit: bool) -> Model:
                     )
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

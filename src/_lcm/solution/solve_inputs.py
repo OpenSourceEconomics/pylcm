@@ -9,7 +9,6 @@ every continuation leaf is replaced by its solve-lifetime template leaf.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 
@@ -38,7 +37,7 @@ class SolveInputMappings[Value: ValueTemplate]:
     one.
     """
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, Value]
+    next_regime_to_V_arr: frozendict[RegimeName, Value]
     """Next-period value per regime.
 
     The rolling mapping holds only computed values, keyed by the regimes solved
@@ -46,19 +45,19 @@ class SolveInputMappings[Value: ValueTemplate]:
     for every regime.
     """
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Next-period continuation payload per publishing regime."""
 
-    next_edge_to_V_arr: MappingProxyType[EdgeKey, Value]
+    next_edge_to_V_arr: frozendict[EdgeKey, Value]
     """Next-period gated continuation per `(source, target)` edge.
 
     The rolling mapping holds only the edges folded in the period just
     completed; the template mapping holds an abstract `Wbar` for every edge.
     """
 
-    continuation_templates_by_period: MappingProxyType[
-        RegimeName, MappingProxyType[int, ContinuationPayload]
-    ] = dataclasses.field(default_factory=lambda: MappingProxyType({}))
+    continuation_templates_by_period: frozendict[
+        RegimeName, frozendict[int, ContinuationPayload]
+    ] = dataclasses.field(default_factory=lambda: frozendict({}))
     """Date-specific solve-lifetime placeholders, with their producer identities."""
 
 
@@ -112,7 +111,7 @@ def substitute_artifact(
     if artifact.kind is ValueArtifactKind.REGIME_VALUE:
         return dataclasses.replace(
             inputs,
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {
                     name: value
                     for name, value in inputs.next_regime_to_V_arr.items()
@@ -123,7 +122,7 @@ def substitute_artifact(
     if artifact.kind is ValueArtifactKind.GATED_CONTINUATION:
         return dataclasses.replace(
             inputs,
-            next_edge_to_V_arr=MappingProxyType(
+            next_edge_to_V_arr=frozendict(
                 {
                     edge: value
                     for edge, value in inputs.next_edge_to_V_arr.items()
@@ -151,15 +150,15 @@ def register_rolled_inputs(
     next_period: int,
     ledger: PlannedInputLiveness,
     registry: BufferRegistry,
-) -> None:
-    """Register every known artifact key of the mappings on its current buffer.
+) -> BufferRegistry:
+    """Return `registry` with every known artifact key of the mappings registered.
 
-    Called once per period, after the roll and before the first dispatch, so a
-    buffer the roll carried forward is known under its new key before any count
-    on its old key can close.
+    Each key is registered on its current buffer. Called once per period, after
+    the roll and before the first dispatch, so a buffer the roll carried forward
+    is known under its new key before any count on its old key can close.
     """
     for regime_name, value in inputs.next_regime_to_V_arr.items():
-        _register_known(
+        registry = _register_known(
             registry=registry,
             ledger=ledger,
             array=value,
@@ -170,7 +169,7 @@ def register_rolled_inputs(
             ),
         )
     for (source_name, target_name), value in inputs.next_edge_to_V_arr.items():
-        _register_known(
+        registry = _register_known(
             registry=registry,
             ledger=ledger,
             array=value,
@@ -188,7 +187,7 @@ def register_rolled_inputs(
         if not isinstance(artifact_key, ArtifactKey):
             continue
         for leaf_path, leaf in payload.leaves().items():
-            _register_known(
+            registry = _register_known(
                 registry=registry,
                 ledger=ledger,
                 array=leaf,
@@ -200,6 +199,7 @@ def register_rolled_inputs(
                     leaf_path=leaf_path,
                 ),
             )
+    return registry
 
 
 def _register_known(
@@ -208,11 +208,12 @@ def _register_known(
     ledger: PlannedInputLiveness,
     array: ContinuationLeaf,
     artifact: ValueArtifactAddress,
-) -> None:
+) -> BufferRegistry:
     """Register actual arrays only when the ledger plans their artifact key."""
     if not ledger.is_known(artifact=artifact):
-        return
+        return registry
     if not isinstance(array, jax.Array):
         raise TypeError("Runtime continuation storage requires actual arrays.")
-    if not array.is_deleted():
-        registry.register(array=array, artifact=artifact)
+    if array.is_deleted():
+        return registry
+    return registry.with_registered(array=array, artifact=artifact)

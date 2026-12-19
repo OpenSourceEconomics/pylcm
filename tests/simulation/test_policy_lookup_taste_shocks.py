@@ -20,7 +20,6 @@ The hand model has one decision period and a terminal bequest regime:
 
 import math
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Any
 
 import jax.numpy as jnp
@@ -153,7 +152,7 @@ def get_model(
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={40: "alive"},
@@ -188,7 +187,7 @@ def lookup(
     )
 
 
-def _conditional_actions(got: PolicyLookup) -> MappingProxyType[ActionName, FloatND]:
+def _conditional_actions(got: PolicyLookup) -> frozendict[ActionName, FloatND]:
     """The conditional actions of a taste-shock lookup, which always has them."""
     assert got.conditional_actions is not None
     return got.conditional_actions
@@ -548,7 +547,7 @@ def get_two_axis_model() -> Model:
     )
     return Model(
         edges={"alive": {"done": 40}},
-        regimes={"alive": alive, "done": done},
+        regimes={"done": done, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={40: "alive"},

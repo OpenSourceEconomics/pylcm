@@ -6,8 +6,7 @@ import sys
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
-from typing import Unpack, cast
+from typing import Literal, Unpack, cast
 
 import jax
 import numpy as np
@@ -18,8 +17,9 @@ from jax.sharding import NamedSharding, PartitionSpec
 from numpy.typing import ArrayLike
 
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
+    MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -39,16 +39,16 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
     ValueTransferKind,
-    apply_value_transfer_plan,
+    apply_value_transfer,
 )
 from _lcm.grids import categorical
 from _lcm.params.edges import regime_kernel_params
-from _lcm.solution import backward_induction
+from _lcm.solution import backward_induction, period_replay
 from _lcm.solution.v_topology import (
     _build_V_arr_template,
     _get_regime_V_shapes_and_shardings,
 )
-from _lcm.typing import ArgumentTree
+from _lcm.typing import ArgumentTree, ValueTemplate
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
 from lcm import (
     AgeRange,
@@ -64,13 +64,28 @@ from lcm.grids import DiscreteGrid, LinSpacedGrid
 from lcm.model import Model
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult
-from lcm.typing import RegimeName, ScalarFloat, ScalarInt
+from lcm.solver_api import SolutionResult
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    RegimeName,
+    ScalarFloat,
+    ScalarInt,
+    StateName,
+)
 from tests import conftest as test_config
 from tests.conftest import AttachResolvedOutputLayoutKwargs
 from tests.simulation._profile_comparison import (
     assert_values_agree as assert_agrees_to_ulp,
 )
 from tests.solution._callback_types import RunPeriodKernelKwargs, RunPeriodKernelResult
+from tests.solution._period_lifetime import (
+    observe_period_lifetimes,
+    shared_view_model,
+    unread_pair_model,
+)
 
 _STAY_AGES = AgeRange(exclusive_stop=4)
 _EXIT_AGES = AgeRange(exclusive_stop=5)
@@ -141,25 +156,31 @@ def test_importing_this_module_after_jax_init_leaves_the_platform_unpinned() -> 
 
 
 def _log_consumption_utility(
-    *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    type1: DiscreteState,
+    type2: DiscreteState,
 ) -> ScalarFloat:
     return (jnp.log(consumption) + wealth * 0.001) * type1 * type2
 
 
-def _spend_consumption(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+def _spend_consumption(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ScalarFloat:
     return wealth - consumption
 
 
-def _flip_type2(*, type2: ScalarInt) -> ScalarInt:
+def _flip_type2(*, type2: DiscreteState) -> ScalarInt:
     return 1 - type2
 
 
-def _half_wealth_utility(*, wealth: ScalarFloat) -> ScalarFloat:
+def _half_wealth_utility(*, wealth: ContinuousState) -> ScalarFloat:
     return wealth * 0.5
 
 
 def _half_wealth_by_types_utility(
-    *, wealth: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *, wealth: ContinuousState, type1: DiscreteState, type2: DiscreteState
 ) -> ScalarFloat:
     return (wealth * 0.5) * type1 * type2
 
@@ -219,7 +240,7 @@ def _make_correct_distributed_model(
     )
 
     def retirement_utility_without_type2(
-        *, wealth: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, type1: DiscreteState
     ) -> ScalarFloat:
         return (wealth * 0.5) * type1
 
@@ -277,7 +298,11 @@ def _make_correct_distributed_model(
 
 
 def _calculate_exact_layout_utility(
-    *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt, type2: ScalarInt
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    type1: DiscreteState,
+    type2: DiscreteState,
 ) -> ScalarFloat:
     """Keep layout witnesses independent of floating-point contraction choices."""
     return (wealth + consumption) * type1 * type2
@@ -499,19 +524,19 @@ def _make_one_axis_collective_model(
         highest: ScalarInt
 
     def utility_f(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return jnp.log(consumption) + 0.01 * wealth + 0.1 * type1
 
     def utility_m(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return 1.1 * jnp.log(consumption) + 0.02 * wealth + 0.2 * type1
 
-    def terminal_f(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def terminal_f(*, wealth: ContinuousState, type1: DiscreteState) -> ScalarFloat:
         return 0.5 * wealth + 0.1 * type1
 
-    def terminal_m(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def terminal_m(*, wealth: ContinuousState, type1: DiscreteState) -> ScalarFloat:
         return 0.4 * wealth + 0.2 * type1
 
     return Model(
@@ -522,7 +547,7 @@ def _make_one_axis_collective_model(
                 actions={"consumption": LinSpacedGrid(start=0.5, stop=1, n_points=2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             ),
@@ -530,7 +555,8 @@ def _make_one_axis_collective_model(
                 states={"wealth": LinSpacedGrid(start=1, stop=4, n_points=4)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": terminal_f, "m": terminal_m}
+                        utilities={"m": terminal_m, "f": terminal_f},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -672,7 +698,7 @@ def _compiled_solve_kernel_hlo(
     template, flat params) so the optimized HLO reflects the real solve, then
     returns its text for collective inspection.
     """
-    flat_params = model._process_params({"discount_factor": 0.95})
+    flat_params = model._process_params(params={"discount_factor": 0.95})
     regimes = model._regimes
     topology = _get_regime_V_shapes_and_shardings(
         regimes=regimes, flat_params=flat_params
@@ -680,7 +706,7 @@ def _compiled_solve_kernel_hlo(
     templates = {
         name: _build_V_arr_template(topology=topo) for name, topo in topology.items()
     }
-    next_regime_to_V_arr = MappingProxyType(
+    next_regime_to_V_arr = frozendict(
         {
             name: jnp.zeros(t.shape, dtype=t.dtype, device=t.sharding)
             for name, t in templates.items()
@@ -695,27 +721,31 @@ def _compiled_solve_kernel_hlo(
     for core_key, declaration in core_program_graph(kernel=period_kernel).items():
         materialized = materialize_core_program(
             program=declaration,
-            context=CoreBuildContext(
+            context=SolveBuildContext(
                 state_action_space=regime.solution.state_action_space(
                     regime_params=regime_kernel_params(
-                        flat_params, regime_name=regime_name
+                        flat_params=flat_params, regime_name=regime_name
                     )
                 ),
                 next_regime_to_V_arr=next_regime_to_V_arr,
-                next_regime_to_continuation=MappingProxyType({}),
+                next_regime_to_continuation=frozendict({}),
                 flat_params=flat_params,
                 period=period,
-                ages=model.ages,
+                ages=model._time,
             ),
         )
         resolved = backward_induction._resolve_program_for_execution(
             program=materialized,
-            tile_widths={
-                axis.name: (
-                    cell_width if axis.name == "cell" and cell_width else axis.extent
-                )
-                for axis in materialized.requirements.axes
-            },
+            tile_widths=frozendict(
+                {
+                    axis.name: (
+                        cell_width
+                        if axis.name == "cell" and cell_width
+                        else axis.extent
+                    )
+                    for axis in materialized.requirements.axes
+                }
+            ),
             source_value_template=next_regime_to_V_arr[regime_name],
             source=(regime_name, period, core_key),
         )
@@ -1065,11 +1095,13 @@ def _make_two_source_distributed_model() -> Model:
         highest: ScalarInt
 
     def working_utility(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return (jnp.log(consumption) + wealth * 0.001) * type1
 
-    def next_wealth(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+    def next_wealth(
+        *, wealth: ContinuousState, consumption: ContinuousAction
+    ) -> ScalarFloat:
         return wealth - consumption
 
     def to_retirement(age: ScalarInt) -> ScalarInt:
@@ -1078,7 +1110,9 @@ def _make_two_source_distributed_model() -> Model:
     def to_retirement_b(age: ScalarInt) -> ScalarInt:
         return jnp.where(age >= 4, RegimeId.retirement, RegimeId.working_life_b)
 
-    def retirement_utility(*, wealth: ScalarFloat, type1: ScalarInt) -> ScalarFloat:
+    def retirement_utility(
+        *, wealth: ContinuousState, type1: DiscreteState
+    ) -> ScalarFloat:
         return (wealth * 0.5) * type1
 
     working = UserRegime(
@@ -1643,10 +1677,10 @@ def test_execution_config_cannot_shard_an_action() -> None:
         alive: ScalarInt
         dead: ScalarInt
 
-    def utility(*, wealth: ScalarFloat, choice: ScalarInt) -> ScalarFloat:
+    def utility(*, wealth: ContinuousState, choice: DiscreteAction) -> ScalarFloat:
         return wealth + choice
 
-    def next_wealth(*, wealth: ScalarFloat, choice: ScalarInt) -> ScalarFloat:
+    def next_wealth(*, wealth: ContinuousState, choice: DiscreteAction) -> ScalarFloat:
         return wealth - choice
 
     def dead_utility() -> ScalarFloat:
@@ -1733,11 +1767,13 @@ def _make_two_source_partially_distributed_model() -> Model:
         highest: ScalarInt
 
     def working_utility(
-        *, wealth: ScalarFloat, consumption: ScalarFloat, type1: ScalarInt
+        *, wealth: ContinuousState, consumption: ContinuousAction, type1: DiscreteState
     ) -> ScalarFloat:
         return (jnp.log(consumption) + wealth * 0.001) * type1
 
-    def next_wealth(*, wealth: ScalarFloat, consumption: ScalarFloat) -> ScalarFloat:
+    def next_wealth(
+        *, wealth: ContinuousState, consumption: ContinuousAction
+    ) -> ScalarFloat:
         return wealth - consumption
 
     def to_retirement(age: ScalarInt) -> ScalarInt:
@@ -1746,7 +1782,7 @@ def _make_two_source_partially_distributed_model() -> Model:
     def to_retirement_b(age: ScalarInt) -> ScalarInt:
         return jnp.where(age >= 4, RegimeId.retirement, RegimeId.working_life_b)
 
-    def retirement_utility(*, wealth: ScalarFloat) -> ScalarFloat:
+    def retirement_utility(*, wealth: ContinuousState) -> ScalarFloat:
         return wealth * 0.5
 
     working = UserRegime(
@@ -1781,7 +1817,8 @@ def shared_transfer_executions() -> list[tuple[int, ValueArtifactAddress]]:
     """Solve the partially distributed model once, recording each shared-transfer copy.
 
     Module-scoped so the two tests reading this fixture's result do not each
-    pay for a separate solve of the same model.
+    pay for a separate solve of the same model. The solve loop makes the shared
+    copies; a transfer that delivers the stored buffer makes none.
     """
     from _lcm.execution import value_transfer  # noqa: PLC0415
 
@@ -1794,7 +1831,7 @@ def shared_transfer_executions() -> list[tuple[int, ValueArtifactAddress]]:
         transfer: value_transfer.ResolvedValueTransfer,
         on_materialized: MaterializedTransferObserver | None = None,
     ) -> jax.Array:
-        if transfer.reused_by_several_consumers:
+        if transfer.reused_by_several_consumers and not transfer.delivers_stored_buffer:
             executed.append((transfer.source.source_period, transfer.target))
         return real(value=value, transfer=transfer, on_materialized=on_materialized)
 
@@ -1822,6 +1859,65 @@ def test_a_transfer_two_sources_share_is_copied_once_per_period(
     assert len(shared_transfer_executions) == len(set(shared_transfer_executions))
 
 
+@_skip_pytest_parallel
+def test_no_commit_keeps_a_buffer_sharing_copy_into_the_next_period() -> None:
+    """The replicated copy sharing a stored shard is gone at the next turnover.
+
+    Releasing it would free a buffer its source still occupies, so only its last
+    reference ends it.
+    """
+    lifetimes = observe_period_lifetimes(
+        model=_make_two_source_partially_distributed_model(),
+        params={"discount_factor": 0.95},
+    )
+
+    assert len(lifetimes.copy_periods) > 1
+    assert all(alive == 0 for _, alive in lifetimes.copies_alive_at_turnover)
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("storage", ["host", "device"])
+def test_no_four_device_output_outlives_an_empty_period_unless_stored_there(
+    *, storage: Literal["device", "host"]
+) -> None:
+    """No snapshot of a period's outputs crosses an empty age on four devices."""
+    lifetimes = observe_period_lifetimes(
+        model=unread_pair_model(storage=storage, devices=(0, 1, 2, 3)),
+        params={},
+    )
+
+    ((period, alive),) = lifetimes.outputs_alive_at_turnover[1:]
+    assert period == 0
+    assert set(alive) == (
+        {(2, "first"), (2, "second")} if storage == "device" else set()
+    )
+
+
+@_skip_pytest_parallel
+def test_no_distributed_diagnostic_row_outlives_its_materialization() -> None:
+    """Once a period's sharded rows reach the host, none of its native rows remains."""
+    lifetimes = observe_period_lifetimes(
+        model=_make_two_source_partially_distributed_model(),
+        params={"discount_factor": 0.95},
+        log_level="warning",
+    )
+
+    assert lifetimes.rows_folded
+    assert all(alive == 0 for _, alive in lifetimes.rows_alive_after_materialization)
+
+
+@_skip_pytest_parallel
+def test_no_four_device_block_output_outlives_the_next_block() -> None:
+    """A written invariant block is gone before its unit runs the next block."""
+    lifetimes = observe_period_lifetimes(
+        model=shared_view_model(enable_jit=True, devices=(0, 1, 2, 3)),
+        params={"discount_factor": 0.9},
+    )
+
+    assert lifetimes.blocks_alive_at_next_block
+    assert all(alive == 0 for alive in lifetimes.blocks_alive_at_next_block)
+
+
 def _disjoint_device_shared_transfer() -> tuple[
     BufferRegistry,
     PeriodTransferCache,
@@ -1831,7 +1927,7 @@ def _disjoint_device_shared_transfer() -> tuple[
     """Drive a two-consumer shared transfer whose copy shares no source buffer.
 
     Drives the exact `PeriodTransferCache` / `BufferRegistry` /
-    `apply_value_transfer_plan` machinery a solve dispatches through, by hand,
+    `apply_value_transfer` machinery a solve dispatches through, by hand,
     with a stored value placed on this file's fourth real CPU device and a
     required layout replicated over the other three — disjoint device sets, so
     the copy shares no buffer with its source. A solve reaches the same shape
@@ -1863,18 +1959,10 @@ def _disjoint_device_shared_transfer() -> tuple[
     )
     key = (transfer.target, transfer.source_sharding)
     registry = BufferRegistry()
-    cache = PeriodTransferCache(
-        registry=registry, consumer_counts=MappingProxyType({key: 2})
-    )
-    arguments = MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"target": stored})}
-    )
-    apply_value_transfer_plan(arguments=arguments, plan=(transfer,), cache=cache)
-    copy = cache.get(transfer=transfer)
-    if copy is None:
-        msg = "The shared transfer plan produced no cached copy."
-        raise RuntimeError(msg)
-    return registry, cache, key, copy
+    cache = PeriodTransferCache(consumer_counts=frozendict({key: 2}))
+    copy = apply_value_transfer(value=stored, transfer=transfer)
+    cache = cache.with_copy(transfer=transfer, array=copy, stored=stored)
+    return cache.registered_into(registry=registry), cache, key, copy
 
 
 @_skip_pytest_parallel
@@ -1890,7 +1978,11 @@ def test_a_disjoint_device_shared_copy_survives_its_first_consumers_commit() -> 
     """The copy stays alive while a second declared consumer has not yet committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
 
-    cache.commit_consumer(key=key)
+    cache.with_committed_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert not copy.is_deleted()
 
@@ -1901,9 +1993,17 @@ def test_a_disjoint_device_shared_copy_is_deleted_after_its_last_consumers_commi
 ):
     """The copy is released once every declared consumer has committed."""
     _registry, cache, key, copy = _disjoint_device_shared_transfer()
-    cache.commit_consumer(key=key)
+    cache = cache.with_committed_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    ).cache
 
-    cache.commit_consumer(key=key)
+    cache.with_committed_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert copy.is_deleted()
 
@@ -1935,7 +2035,7 @@ def test_a_wider_replicated_copy_of_a_declared_array_is_not_produced() -> None:
     """Declaring an array also covers a wider copy that reused one of its shards."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.declare_not_produced(tree=stored)
+    registry = registry.with_not_produced(tree=stored)
 
     assert registry.is_not_produced(array=wider)
 
@@ -1945,7 +2045,7 @@ def test_a_wider_replicated_output_of_a_declared_input_is_not_produced() -> None
     """An output reusing one shard of an input is not a buffer a dispatch produced."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.declare_passed_through(inputs=stored, outputs=wider)
+    registry = registry.with_passed_through(inputs=stored, outputs=wider)
 
     assert registry.is_not_produced(array=wider)
 
@@ -1955,29 +2055,10 @@ def test_two_keys_on_one_shared_shard_are_partners() -> None:
     """A key on any shard of a buffer is a partner of every key on that shard."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
 
     assert registry.artifacts_sharing(array=stored) == frozenset({"stored", "wider"})
-
-
-class _FreedShardRegistry(BufferRegistry):
-    """A registry that records the shards of every buffer a release frees.
-
-    `release_closed_artifacts` forgets a buffer immediately before deleting it,
-    so the recorded shards are exactly the ones the release hands back to the
-    runtime, in the order it frees them.
-    """
-
-    def __init__(self) -> None:
-        """Start with an empty release record."""
-        super().__init__()
-        self.freed: list[tuple[int, int]] = []
-
-    def forget(self, *, array: jax.Array) -> None:
-        """Record the shards this buffer occupies, then drop its keys."""
-        self.freed.extend(sorted(shard_identities(array=array)))
-        super().forget(array=array)
 
 
 @_skip_pytest_parallel
@@ -1987,28 +2068,46 @@ class _FreedShardRegistry(BufferRegistry):
     ids=["narrow first", "wide first"],
 )
 def test_a_release_frees_every_shard_of_two_sharing_keys_exactly_once(
-    order: tuple[str, str],
+    *, order: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The freed shards are the union of the eligible buffers', each freed once."""
+    """The freed shards are the union of the eligible buffers', each freed once.
+
+    `release_closed_artifacts` forgets a buffer immediately before deleting it,
+    so the shards recorded there are exactly the ones the release hands back to
+    the runtime, in the order it frees them.
+    """
     stored, wider = _single_device_value_and_wider_replicated_copy()
     expected = sorted(shard_identities(array=stored) | shard_identities(array=wider))
-    registry = _FreedShardRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
-    ledger.commit_successful_dispatch(dispatch="d")
+    freed: list[tuple[int, int]] = []
+    without_buffer = BufferRegistry.without_buffer
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def recording_without_buffer(
+        self: BufferRegistry, *, array: jax.Array
+    ) -> BufferRegistry:
+        freed.extend(sorted(shard_identities(array=array)))
+        return without_buffer(self, array=array)
+
+    monkeypatch.setattr(BufferRegistry, "without_buffer", recording_without_buffer)
+    registry = BufferRegistry()
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
+    ledger, _ = ledger.with_committed(dispatch="d")
 
     release_closed_artifacts(
         ledger=ledger,
         registry=registry,
         artifacts=order,
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),
     )
 
-    assert registry.freed == expected
+    assert freed == expected
 
 
 @_skip_pytest_parallel
@@ -2016,19 +2115,459 @@ def test_a_shard_two_eligible_keys_share_is_released_once() -> None:
     """Two keys on one shard name one release, not one release each."""
     stored, wider = _single_device_value_and_wider_replicated_copy()
     registry = BufferRegistry()
-    registry.register(array=stored, artifact="stored")
-    registry.register(array=wider, artifact="wider")
-    ledger = PlannedInputLiveness(dispatch_accesses={"d": ("stored", "wider")})
-    ledger.commit_successful_dispatch(dispatch="d")
+    registry = registry.with_registered(array=stored, artifact="stored")
+    registry = registry.with_registered(array=wider, artifact="wider")
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({"d": ("stored", "wider")})
+    )
+    ledger, _ = ledger.with_committed(dispatch="d")
 
     records = release_closed_artifacts(
         ledger=ledger,
         registry=registry,
         artifacts=("stored", "wider"),
-        arrays_by_artifact=MappingProxyType({"stored": stored, "wider": wider}),
+        arrays_by_artifact=frozendict({"stored": stored, "wider": wider}),
         pending_outputs=(),
         closing_dispatch="d",
         logger=logging.getLogger("lcm.tests.distributed"),
-    )
+    ).records
 
     assert tuple(record.artifact for record in records) == ("stored", "wider")
+
+
+@categorical(ordered=False)
+class _FlipRegimeId:
+    alive: ScalarInt
+    done: ScalarInt
+
+
+@categorical(ordered=True)
+class _FourCodes:
+    lowest: ScalarInt
+    low: ScalarInt
+    high: ScalarInt
+    highest: ScalarInt
+
+
+def _code_flow(*, z: DiscreteState) -> ScalarFloat:
+    return jnp.asarray(z, dtype=float)
+
+
+def _flip_code(*, z: DiscreteState) -> ScalarInt:
+    return 3 - z
+
+
+def _code_model(*, flipped: bool, budget: int | None = None) -> Model:
+    """One sharded discrete axis `z`, one code per device; `flipped` reverses it."""
+    return Model(
+        regimes={
+            "alive": UserRegime(functions={"utility": _code_flow}),
+            "done": UserRegime(functions={"utility": _code_flow}),
+        },
+        states={"z": DiscreteGrid(category_class=_FourCodes)},
+        state_transitions={"z": _flip_code if flipped else fixed_transition("z")},
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_FlipRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "done": 1}},
+        execution_config=ExecutionConfig(
+            sharded_states=("z",), device_memory_bytes=budget
+        ),
+    )
+
+
+def _code_and_wealth_utility(
+    *, z: DiscreteState, wealth: ContinuousState
+) -> ScalarFloat:
+    return z + wealth
+
+
+# Per precision (keyed by x64), a budget between the smallest one that admitted
+# `_code_and_wealth_model` with flipped codes while its read was planned as local
+# (2036 B fp32, 3652 B fp64) and the smallest one that admits it with the gather
+# charged (2548 B, 5012 B), found by bisection. The fixed model needs 1524 B, 2780 B.
+_GATHER_REFUSAL_BUDGET = frozendict({False: 2304, True: 4096})
+
+
+def _code_and_wealth_model(*, flipped: bool, budget: int) -> Model:
+    """`_code_model` with an unsharded wealth line, so the gather is not negligible."""
+    return Model(
+        regimes={
+            "alive": UserRegime(functions={"utility": _code_and_wealth_utility}),
+            "done": UserRegime(functions={"utility": _code_and_wealth_utility}),
+        },
+        states={
+            "z": DiscreteGrid(category_class=_FourCodes),
+            "wealth": LinSpacedGrid(start=0, stop=1, n_points=32),
+        },
+        state_transitions={
+            "z": _flip_code if flipped else fixed_transition("z"),
+            "wealth": fixed_transition("wealth"),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_FlipRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "done": 1}},
+        execution_config=ExecutionConfig(
+            sharded_states=("z",), device_memory_bytes=budget
+        ),
+    )
+
+
+def _self_read_plan(
+    *,
+    model: Model,
+    core: tuple[RegimeName, int, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[backward_induction._ProgramExecutionMetadata, SolutionResult]:
+    """Solve `model`; return the selected metadata of `core` and the solution."""
+    seen: list[backward_induction._ProgramExecutionMetadata] = []
+    real = backward_induction._execution_metadata
+
+    def observe(
+        *,
+        programs: frozendict[
+            backward_induction._CoreTriple, backward_induction.ResolvedCoreProgram
+        ],
+    ) -> frozendict[
+        backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
+    ]:
+        result = real(programs=programs)
+        if core in result:
+            seen.append(result[core])
+        return result
+
+    monkeypatch.setattr(backward_induction, "_execution_metadata", observe)
+    solution = model.solve(params={"discount_factor": 0.5}, log_level="off")
+    assert seen
+    return seen[-1], solution
+
+
+def _reads_of_next_self(
+    *,
+    metadata: backward_induction._ProgramExecutionMetadata,
+    core: tuple[RegimeName, int, str],
+) -> tuple[ResolvedValueTransfer, ...]:
+    regime, period, _ = core
+    return tuple(
+        transfer
+        for transfer in metadata.input_transfer_plan
+        if transfer.target.regime == regime and transfer.target.period == period + 1
+    )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("flipped", [False, True], ids=["fixed", "flipped"])
+def test_a_tiled_read_across_a_flipped_discrete_shard_is_a_planned_gather(
+    *, flipped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`type2` flips between periods: its read gathers that axis only.
+
+    With the fixed law the read stays local (the control). Values are the
+    exact rational solution either way.
+    """
+    core = ("working_life", 3, "main")
+    metadata, solution = _self_read_plan(
+        model=_make_correct_distributed_model(
+            move_type2=flipped, exact_layout=True, cell_width=1
+        ),
+        core=core,
+        monkeypatch=monkeypatch,
+    )
+    reads = _reads_of_next_self(metadata=metadata, core=core)
+    assert metadata.disposition is CoreExecutionDisposition.PLANNED
+    assert reads
+    if flipped:
+        # Gathering one axis of the two-axis mesh is a reshard, not a replica.
+        assert {read.kind for read in reads} == {ValueTransferKind.RESHARD}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+        assert all(
+            read.source_sharding
+            == NamedSharding(
+                read.source_sharding.mesh, PartitionSpec("type1", None, None)
+            )
+            for read in reads
+            if isinstance(read.source_sharding, NamedSharding)
+        )
+        assert all(isinstance(read.source_sharding, NamedSharding) for read in reads)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+        assert all(read.cost.temporary_bytes == 0 for read in reads)
+    _assert_exact_layout_values(
+        values=solution.values,
+        retirement_reads_type2=True,
+        n_types=2,
+        move_type2=flipped,
+    )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("flipped", [False, True], ids=["fixed", "flipped"])
+def test_a_dense_read_across_a_flipped_discrete_shard_is_planned_as_a_gather(
+    *, flipped: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dense core whose read crosses `z` shards is promoted to planned.
+
+    Value at code z: flow z plus half the next value at 3 - z, exact in binary.
+    """
+    core = ("alive", 0, "main")
+    metadata, solution = _self_read_plan(
+        model=_code_model(flipped=flipped), core=core, monkeypatch=monkeypatch
+    )
+    reads = _reads_of_next_self(metadata=metadata, core=core)
+    z = np.arange(4.0)
+    if flipped:
+        assert metadata.disposition is CoreExecutionDisposition.PLANNED
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+        expected = 1.5 + 0.75 * z
+    else:
+        assert metadata.disposition is CoreExecutionDisposition.DENSE
+        assert reads == ()
+        expected = 1.75 * z
+    np.testing.assert_array_equal(
+        np.asarray(solution.values[0]["alive"]).ravel(), expected
+    )
+
+
+@_skip_pytest_parallel
+def test_a_budget_without_room_for_the_flipped_gather_is_refused() -> None:
+    """The fixed model fits; the flipped one, with its gather charged, is refused."""
+    budget = _GATHER_REFUSAL_BUDGET[jax.config.x64_enabled]
+    _code_and_wealth_model(flipped=False, budget=budget).solve(
+        params={"discount_factor": 0.5}, log_level="off"
+    )
+    with pytest.raises(ExecutionPlanningError, match="transfer operators reserve"):
+        _code_and_wealth_model(flipped=True, budget=budget).solve(
+            params={"discount_factor": 0.5}, log_level="off"
+        )
+
+
+def _planned_transfers(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> list[ResolvedValueTransfer]:
+    """Record every read transfer the solve plans, in planning order."""
+    planned: list[ResolvedValueTransfer] = []
+    real = backward_induction._prepare_abstract_program
+
+    def observe(
+        *,
+        program: MaterializedCoreProgram,
+        source_value_template: ValueTemplate,
+        source: backward_induction._CoreTriple,
+        require_full_next_value: bool = False,
+        moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
+        value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(
+            {}
+        ),
+    ) -> tuple[MaterializedCoreProgram, tuple[ResolvedValueTransfer, ...]]:
+        result = real(
+            program=program,
+            source_value_template=source_value_template,
+            source=source,
+            require_full_next_value=require_full_next_value,
+            moving_axes=moving_axes,
+            value_axis_names=value_axis_names,
+        )
+        planned.extend(result[1])
+        return result
+
+    monkeypatch.setattr(backward_induction, "_prepare_abstract_program", observe)
+    return planned
+
+
+def _assert_values_match(
+    *, got: SolutionResult, expected: SolutionResult, regimes: tuple[RegimeName, ...]
+) -> None:
+    """Compare the named regimes' values with a one-device solve of the model."""
+    for period, by_regime in expected.values.items():
+        for name in regimes:
+            if name in by_regime:
+                np.testing.assert_array_almost_equal(
+                    np.asarray(got.values[period][name]),
+                    np.asarray(by_regime[name]),
+                    decimal=test_config.DECIMAL_PRECISION,
+                )
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("level_into_mate", ["fixed", "reversed"])
+def test_a_gated_continuation_across_a_reversed_shard_is_a_planned_gather(
+    *,
+    level_into_mate: Literal["fixed", "reversed"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`pair` reads the fold of its gated edge into `mate` through `level`'s law.
+
+    The fold belongs to `pair`, but the coordinates come from the law into
+    `mate`: reversed, the read crosses `level` shards and is gathered; kept, it
+    stays local (the control).
+    """
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_sharded_state_across_gated_edge import (  # noqa: PLC0415
+        _PARAMS,
+        build_model,
+    )
+
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = build_model(
+        devices=(0, 1, 2, 3), sharded=("level",), level_into_mate=level_into_mate
+    ).solve(params=_PARAMS, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.target.kind is ValueArtifactKind.GATED_CONTINUATION
+    ]
+    assert reads
+    if level_into_mate == "reversed":
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in reads)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+    reference = build_model(
+        devices=(0,), sharded=(), level_into_mate=level_into_mate
+    ).solve(params=_PARAMS, log_level="off")
+    _assert_values_match(got=solution, expected=reference, regimes=("pair", "mate"))
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("solo_level", ["absent", "identity", "reversed"])
+def test_an_edge_reference_on_the_reading_mesh_is_a_planned_gather(
+    *,
+    solo_level: Literal["absent", "identity", "reversed"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fallback reads `solo` at coordinates its projection computes.
+
+    A projection is a user function, so no law proves the read local: a
+    reference value on the reading mesh is gathered along `level`, whether the
+    projection keeps or reverses it. A `solo` without `level` lies on another
+    mesh and is copied whole, as before (the control).
+    """
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_sharded_state_across_gated_edge import (  # noqa: PLC0415
+        _PARAMS,
+        build_model,
+    )
+
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = build_model(
+        devices=(0, 1, 2, 3), sharded=("level",), solo_level=solo_level
+    ).solve(params=_PARAMS, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.source.channel is ValueInputChannel.EDGE_REFERENCE_VALUE
+    ]
+    assert reads
+    assert all(read.cost.per_device_bytes > 0 for read in reads)
+    if solo_level == "absent":
+        assert {read.kind for read in reads} == {
+            ValueTransferKind.COPY_TO_SOURCE_LAYOUT
+        }
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALL_GATHER}
+    reference = build_model(devices=(0,), sharded=(), solo_level=solo_level).solve(
+        params=_PARAMS, log_level="off"
+    )
+    _assert_values_match(got=solution, expected=reference, regimes=("pair", "mate"))
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("kind_law", ["fixed", "reversed"])
+def test_a_continuation_read_across_a_reversed_shard_is_a_planned_gather(
+    *, kind_law: Literal["fixed", "reversed"], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NB-EGM reads the next continuation of `alive` through `kind`'s law."""
+    # Its module builds grids at import, which would initialise JAX before the pin.
+    from tests.test_models import nbegm_ride_along_toy  # noqa: PLC0415
+
+    def model(*, distributed: bool) -> Model:
+        return nbegm_ride_along_toy.build_model(
+            variant="nbegm",
+            n_periods=3,
+            n_liquid=12,
+            n_savings=12,
+            distributed_kind=distributed,
+            kind_law=kind_law,
+            execution_config=ExecutionConfig(devices=(0, 1) if distributed else (0,)),
+        )
+
+    params = nbegm_ride_along_toy.build_params()
+    planned = _planned_transfers(monkeypatch=monkeypatch)
+    solution = model(distributed=True).solve(params=params, log_level="off")
+    monkeypatch.undo()
+    reads = [
+        transfer
+        for transfer in planned
+        if transfer.source.channel is ValueInputChannel.CONTINUATION_LEAF
+        and transfer.target.regime == "alive"
+    ]
+    # Only a leaf laid out along `kind` can cross its shards.
+    along_kind = [
+        read
+        for read in reads
+        if isinstance(read.stored_sharding, NamedSharding)
+        and "kind" in read.stored_sharding.spec
+    ]
+    assert along_kind
+    if kind_law == "reversed":
+        assert {read.kind for read in along_kind} == {ValueTransferKind.ALL_GATHER}
+        assert all(read.cost.per_device_bytes > 0 for read in along_kind)
+    else:
+        assert {read.kind for read in reads} == {ValueTransferKind.ALIGNED_LOCAL}
+    reference = model(distributed=False).solve(params=params, log_level="off")
+    _assert_values_match(got=solution, expected=reference, regimes=("alive",))
+
+
+@_skip_pytest_parallel
+def test_a_replay_without_a_recorded_layout_reads_everything_on_one_device(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A logical replay lowers on the default device, so no read crosses a shard.
+
+    Its captured arrays all land on the one device unpickling chooses, so a
+    reversed sharded state of the solve has no shard left to cross; the replay
+    reproduces the solve's value.
+    """
+
+    monkeypatch.setenv("LCM_CAPTURE_PERIOD", "alive@0")
+    monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
+    solution = _code_model(flipped=True).solve(
+        params={"discount_factor": 0.5}, log_level="off"
+    )
+    planned: list[ResolvedValueTransfer] = []
+    real = period_replay._resolve_value_input_transfer_plan
+
+    def observe(
+        *,
+        program: MaterializedCoreProgram,
+        source_value_template: ValueTemplate,
+        source: backward_induction._CoreTriple,
+        require_full_next_value: bool = False,
+        moving_axes: frozendict[RegimeName, frozenset[StateName]] = frozendict({}),
+        value_axis_names: frozendict[RegimeName, tuple[StateName, ...]] = frozendict(
+            {}
+        ),
+    ) -> tuple[ResolvedValueTransfer, ...]:
+        result = real(
+            program=program,
+            source_value_template=source_value_template,
+            source=source,
+            require_full_next_value=require_full_next_value,
+            moving_axes=moving_axes,
+            value_axis_names=value_axis_names,
+        )
+        planned.extend(result)
+        return result
+
+    monkeypatch.setattr(period_replay, "_resolve_value_input_transfer_plan", observe)
+    replay = period_replay.replay_period(directory=tmp_path / "alive@0")
+    assert planned
+    assert all(len(read.source_sharding.device_set) == 1 for read in planned)
+    np.testing.assert_array_equal(
+        np.asarray(replay.output.value).ravel(),
+        np.asarray(solution.values[0]["alive"]).ravel(),
+    )

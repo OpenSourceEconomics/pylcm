@@ -20,7 +20,12 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -45,7 +50,7 @@ def _process() -> NormalIIDProcess:
     )
 
 
-def _target_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+def _target_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
     return shock + 10.0 * other
 
 
@@ -74,6 +79,10 @@ PARAMS = {
 def _build_model(*, enable_jit: bool) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                states={"shock": _process(), "other": _process()},
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": _enter_shock},
@@ -81,10 +90,6 @@ def _build_model(*, enable_jit: bool) -> Model:
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _process(), "other": _process()},
-                functions={"utility": _target_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

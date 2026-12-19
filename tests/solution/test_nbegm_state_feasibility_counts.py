@@ -2,7 +2,6 @@
 
 import math
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -12,6 +11,7 @@ from typing_extensions import TypedDict
 
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan
+from _lcm.egm.nbegm_step import NBEGMChildReads
 from _lcm.solution.feasibility import BoundedResult, BoundInputStatus
 from _lcm.solution.nbegm import (
     _build_nbegm_discrete_core,
@@ -52,7 +52,7 @@ def _floor_and_nodes() -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
         offsets=jnp.asarray([0.0, 0.5, 1.0]),
     )
     actual_floor, nodes, status = floor.evaluate_floor(
-        pool={"floor__level": jnp.asarray(0.5)}
+        pool=frozendict({"floor__level": jnp.asarray(0.5)})
     )
     np.testing.assert_array_equal(actual_floor, 0.5)
     np.testing.assert_array_equal(nodes, [0.5, 1.0, 1.5])
@@ -78,9 +78,9 @@ def _eligible_job(*, job: FloatND, permitted_job: FloatND) -> BoolND:
 
 def _empty_probabilities(
     *args: EconFunctionArg, **params: EconFunctionArg
-) -> MappingProxyType[RegimeName, FloatND]:
+) -> frozendict[RegimeName, FloatND]:
     del args, params
-    return MappingProxyType({})
+    return frozendict({})
 
 
 def _no_query_plan() -> ContinuationPlan:
@@ -88,7 +88,7 @@ def _no_query_plan() -> ContinuationPlan:
     return ContinuationPlan(
         stateful_targets=(),
         scalar_targets=(),
-        child_reads=MappingProxyType({}),
+        child_reads=frozendict({}),
         compute_regime_transition_probs=_empty_probabilities,
         post_decision_name="savings",
     )
@@ -133,7 +133,7 @@ def test_single_axis_counts_jointly_empty_states(
     )
     inner = _build_nbegm_discrete_core(
         savings_grid=inputs["effective_savings_grid"],
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": allow_args(_utility),
                 "inverse_marginal_utility": allow_args(_inverse),
@@ -190,13 +190,13 @@ class _AnalyticEconomicMinusInfinityRawCore:
     It is not a native NB envelope producer or a claim of NB infinity admission.
     """
 
-    def __call__(
+    def solve_reading(
         self,
         *,
         liquid: Float1D,
         source_bound_status: BoundInputStatus,
         **inputs: FloatND,
-    ) -> BoundedResult[tuple[FloatND, EGMCarry]]:
+    ) -> tuple[BoundedResult[tuple[FloatND, EGMCarry]], NBEGMChildReads]:
         del inputs
         value = jnp.full_like(liquid, -jnp.inf)
         carry = EGMCarry(
@@ -205,7 +205,9 @@ class _AnalyticEconomicMinusInfinityRawCore:
             marginal_utility=jnp.zeros_like(liquid),
             taste_shock_scale=jnp.asarray(0.0, dtype=liquid.dtype),
         )
-        return BoundedResult(output=(value, carry), bound_status=(source_bound_status,))
+        return BoundedResult(
+            output=(value, carry), bound_status=(source_bound_status,)
+        ), ()
 
 
 def test_economic_infinity_counts_states_once_at_the_wrapper_unit() -> None:
@@ -218,7 +220,7 @@ def test_economic_infinity_counts_states_once_at_the_wrapper_unit() -> None:
         resources=_resources,
         predicates=(_eligible_job,),
         action_names=("job",),
-        action_bindings=(MappingProxyType({"job": 0}), MappingProxyType({"job": 1})),
+        action_bindings=(frozendict({"job": 0}), frozendict({"job": 1})),
         owns_query_rows=False,
     )
     actual = core(**inputs)
@@ -242,13 +244,13 @@ class _AnalyticMixedConditionalRawCore:
     It supplies no installed child-query authority or native NB admission witness.
     """
 
-    def __call__(
+    def solve_reading(
         self,
         *,
         liquid: Float1D,
         source_bound_status: BoundInputStatus,
         **inputs: FloatND,
-    ) -> BoundedResult[tuple[FloatND, EGMCarry]]:
+    ) -> tuple[BoundedResult[tuple[FloatND, EGMCarry]], NBEGMChildReads]:
         del inputs
         finite = jnp.log(liquid)
         rows = jnp.stack((finite, jnp.full_like(liquid, -jnp.inf)))
@@ -260,7 +262,7 @@ class _AnalyticMixedConditionalRawCore:
         )
         return BoundedResult(
             output=(finite, carry), bound_status=(source_bound_status,)
-        )
+        ), ()
 
 
 def test_finite_winner_excludes_infinite_feasible_loser_at_wrapper_unit() -> None:
@@ -278,7 +280,7 @@ def test_finite_winner_excludes_infinite_feasible_loser_at_wrapper_unit() -> Non
         {"job": 1},
     )
     inner = _AnalyticMixedConditionalRawCore()
-    raw = inner(**inputs)
+    raw, _ = inner.solve_reading(**inputs)
     raw_value, raw_carry = raw.output
     expected = [math.log(0.75), math.log(1.5), math.log(3.0)]
     np.testing.assert_array_almost_equal(raw_value, expected, decimal=DECIMAL_PRECISION)

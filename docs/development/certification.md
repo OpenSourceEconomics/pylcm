@@ -4,9 +4,8 @@ title: Certification and preflight
 
 # Certification and preflight
 
-An edit to a file under `src/` can turn a test red for a reason that has nothing to do
-with whether the edit is correct. This page is about the machinery that does that, why
-it exists, and how to re-anchor it honestly.
+An edit to a file under `src/` can turn the candidate certificate red. This page says
+what the certificate checks, what its file seals mean, and what to do when either fails.
 
 It also disambiguates one word. "Preflight" names three unrelated things in this
 repository, and only the first is a runtime concept:
@@ -22,187 +21,155 @@ repository, and only the first is a runtime concept:
 ## What the candidate certificate claims
 
 `tests/candidate_certificate/direct_flow.py` proves route-local candidate-array flow
-from `Q_and_F` to the full reducers, along six named corridors: the collective solve,
-its streamed and action-partitioned variants, the collective simulate, and the
-taste-shock solve and simulate. Every regime has members, and a regime with one member
-has exactly one. So every route carries a trailing member axis. The module docstring of
-`direct_flow.py` is the authoritative statement of the claim and of its boundary.
+from `Q_and_F` to the full reducers, along five named corridors: the collective solve,
+its streamed variant, the collective simulate, and the taste-shock solve and simulate.
+Every regime has members, and a regime with one member has exactly one. So every route
+carries a trailing member axis. The module docstring of `direct_flow.py` is the
+authoritative statement of the claim and of its boundary.
 
 The boundary matters as much as the claim. The certificate says nothing about the
 *economics*: user DAGs, constraints, transitions, continuation values and interpolation
 are an explicit semantic boundary and are not re-proved. What it proves is that the
 arrays a route builds are the arrays that route reduces, with no intervening
-candidate-changing expression, and that the program which was resolved is the program
-which was lowered, compiled and dispatched.
+candidate-changing expression, in the bodies listed under "What is certified" below.
 
-The proof is deliberately strict: a new statement inside a certified transport corridor
-is not assumed harmless. It has to be added to the explicit, independently checked
-representation allowlist. That strictness is the whole value, and it is also why an
-innocent refactor can turn the certificate red.
+## What is certified
 
-## Three kinds of pin
+The certificate checks three things, and only these.
 
-Only the first two are machine-repairable, and each by its own tool.
+**The bodies the analysis reads, statement by statement.**
+`verify_direct_candidate_flow` fetches each of these bodies by name and compares it with
+an exact AST shape or a reviewed declaration. By family:
 
-**Byte seals.** Every certified source is pinned by whole-file SHA-256 in two places:
-the generated inventory `tests/candidate_certificate/sources.json` and the
-hand-maintained `_SOURCE_SEALS` map in `direct_flow.py`. The inventory itself is derived
-from the certificate's AST: `generate_sources.py` collects the repository-relative path
-literal of every `_parse` obligation in
-`tests/test_grid_search_candidate_certificate.py`, so the set of certified sources
-cannot drift from the set the certificate actually parses. Editing any certified source
-invalidates both. `check_seals.py --fix` repairs both.
+| Family                           | Source                                                                                                                                                                              | What the check reads                                                                                                                                             |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Solve and simulate corridors     | `regime_building/max_Q_over_a.py`                                                                                                                                                   | the hard-max, streamed and taste-shock routes from the Q/F origin to the full reducer, their kernel classes and builder wiring, the Gumbel draw, the product map |
+| Reducers                         | `regime_building/argmax.py`, `collective.py`, `logsum.py`                                                                                                                           | the paired maxima, collective scalarization and readout, the EV1 decider, the logsum and softmax                                                                 |
+| Native program graph and callers | `solution/grid_search.py`, `execution/core_program.py`, `regime_building/processing.py`                                                                                             | the program declaration, the shared builder, materialization and resolution, dense reducers and publication                                                      |
+| Streaming and output layout      | `solution/action_streaming.py`, `execution/output_layout.py`, `execution/value_transfer.py`, `solution/backward_induction.py`, `solution/feasibility.py`                            | C-order block evaluation, planned lowering and identity return, source-core input adapters, V/D publication, the feasibility summary's value                     |
+| State-action space               | `grids/base.py`, `state_action_space` engine and simulation adapters, `simulation/simulate.py`                                                                                      | full, order-preserving action publication and replacement                                                                                                        |
+| Current-IID adapter              | `current_iid.py` and its callers                                                                                                                                                    | forwarding, guard position, signatures and status                                                                                                                |
+| Decoupled bounds                 | `regime_building/max_Q_over_a.py` (decoupled reductions)                                                                                                                            | one evaluated bound record across the dense reductions                                                                                                           |
+| Overload declarations            | `upper_envelope/segment_envelope.py`, `egm/nbegm_query.py`, `egm/nbegm_step.py`, `upper_envelope/query.py`, `constraints/dynamic_bound.py`, `solution/egm.py`, `egm/dcegm_query.py` | the ordered typing stubs beside each runtime body                                                                                                                |
+
+A new statement inside one of these bodies is not assumed harmless: it fails the check
+until it enters the reviewed shape. That strictness is the value of the check and the
+reason an innocent refactor of one of these bodies turns the certificate red.
+
+**The file seal: code in a certified file changed.** Every certified source is sealed in
+two places, the generated inventory `tests/candidate_certificate/sources.json` and the
+`_SOURCE_SEALS` map in `direct_flow.py`; `check_seals.py --fix` rewrites both. The seal
+is the SHA-256 of the file's code: a canonical dump of the parsed module with every
+module, class and function docstring removed (`generate_sources.sha256_code`). Comments,
+docstrings, formatting and marker comments (`# noqa`, keyword-only markers) leave it
+unchanged; the lint hooks read the markers on each commit. Any code edit anywhere in the
+file changes it. A changed seal means "code in this file changed, look at the diff". It
+is not a proof of anything, and `check_seals.py --fix` renews it. The inventory itself
+is derived from the certificate's AST: `generate_sources.py` collects the
+repository-relative path literal of every `_parse` obligation in
+`tests/test_grid_search_candidate_certificate.py`.
 
 The inventory lists each certified source once, under `sources`. Each profile in
 `derived_policy.profiles` (`fast`, `certified`) references that list —
 `"inventory": "sources"` — and carries one explicit override slot, `exclude_sources`,
 naming inventory paths the profile drops. The slot is the only hand-maintained part of
 the file: regeneration keeps it, and the verifier refuses an exclusion that names a path
-absent from the inventory or names one twice. The profile contract and an explicit
-derived policy are compared against each profile's resolved set. `schema_version` is
-`"2"`; `generate_sources.py` upgrades a schema-1 inventory, whose profiles repeated the
-whole list, by turning each omitted path into an exclusion.
-
-**AST corridor pins.** For each certified source, `direct_flow.py` pins a *module
-transport surface* digest and a per-callable AST digest for every callable the corridor
-depends on, written as `"<Class>.<method>": "<sha256>"` entries. These are computed from
-the parsed source with docstrings stripped, so they move when the code moves and not
-when a comment does. Each pin stands once, in the `_CORRIDOR_PINS` store keyed by
-source; every certificate family selects its subset by name (`_contracts`,
-`_callable_pins`, `_surface_pin`), and a stored pin that no family selects is a verifier
-error. `repin_corridors.py` recomputes them.
+absent from the inventory or names one twice. `schema_version` is `"2"`;
+`generate_sources.py` refuses an inventory in another schema.
 
 **Reviewable declarations.** Exact field tuples of the transport dataclasses, verbatim
-enum bodies, module-level binding counts (`expected_binding_counts`), and
-`relevant_import_names` / `expected_imports` lists. These are prose a reviewer reads. No
-tool rewrites them; adding a field to `CoreExecutionRequirements` means adding the field
-line to its pinned tuple in the same commit, and adding a module-level name means adding
-its binding count.
+enum bodies, module-level binding counts and import lists. No tool rewrites them; adding
+a field to `CoreExecutionRequirements` means adding the field line to its tuple in the
+same commit.
 
-On top of the three, the mutation matrices are sealed *by name*:
-`EXPECTED_DIRECT_FLOW_MUTATION_NAMES_SHA256` and its supplemental and uniform-process
-siblings hash the sorted mutation-name lists, with a count beside each. A mutation that
-silently disappears is therefore a failure, not a smaller matrix.
+**Everything else is covered by tests.** A function no check above reads, in a certified
+file or outside one, is protected by the tests of the values it returns and by the
+`immutable-boundaries` hook over `src/_lcm` and `src/lcm`
+(`tests/ci/immutable_boundaries.py`), which refuses attribute writes after construction,
+`global` and `nonlocal` rebinding and mutable containers at a boundary. The certificate
+does not descend into a callee, so a callee of a checked body is checked only if it is
+itself in the table.
 
 ### Anchors are named by search string, not by line number
 
-Line numbers inside `direct_flow.py` move whenever a seal is added, and the file is over
-ten thousand lines long. Every anchor is found by searching for the literal string — the
-digest, the `class_name="..."` argument, the field line, the enum body. Any procedure,
-note or review comment that identifies an anchor by line number is already stale. Cite
-the string.
+`direct_flow.py` is several thousand lines long. Every anchor is found by searching for
+the literal string — the `class_name="..."` argument, the field line, the enum body. Any
+procedure, note or review comment that identifies an anchor by line number is already
+stale. Cite the string.
 
 ## The pre-commit gate
 
 `.pre-commit-config.yaml` runs `candidate-certificate-seals` on any change under `src/`,
-to `tests/candidate_certificate/`, or to the certificate module itself. It takes well
-under a second, and it exists because a stale seal fails the certificate tests on every
-CI platform and nowhere earlier.
+to `tests/candidate_certificate/`, or to the certificate module itself. It takes a few
+seconds, and it exists because a stale seal fails the certificate tests on every CI
+platform and nowhere earlier.
 
-It is in the CI `skip:` list, together with `keyword-only-convention`, `ty`,
-`pixi-lock-check`, `pre-push-hooks-installed` and `notebook-cell-source-format`. So the
-seals hook runs in developer clones and nowhere else: `prek run --all-files` locally is
-the only place it fires. A clone that never installed the hooks gets no warning until CI
-runs the certificate batteries.
+pre-commit.ci skips it, as it skips every hook that needs Pixi. The `hooks` job in
+`.github/workflows/ty.yml` runs it instead, on every pull request, together with the
+other skipped hooks that make sense on a runner;
+`tests/ci/test_ci_workloads_manifest.py` fails if a skipped hook runs in no Actions job
+without a stated reason. A clone that never installed the hooks hears about a stale seal
+from that job.
 
-## Re-anchoring after an intended edit
+## After a code edit in a certified source
 
-Run these from the repository root, in this order. Clear the certificate's `__pycache__`
-between steps: each tool loads `direct_flow.py` from the tree under repair, and a stale
-bytecode cache makes a repaired file look unrepaired.
+Run these from the repository root. Clear the certificate's `__pycache__` between steps:
+each tool loads `direct_flow.py` from the tree under repair, and a stale bytecode cache
+makes a repaired file look unrepaired.
 
 ```console
 rm -rf tests/candidate_certificate/__pycache__
-pixi run python tests/candidate_certificate/repin_corridors.py \
-    --changed-source src/_lcm/execution/value_transfer.py \
-    --changed-source src/_lcm/solution/backward_induction.py
-rm -rf tests/candidate_certificate/__pycache__
 pixi run python tests/candidate_certificate/check_seals.py --fix
 rm -rf tests/candidate_certificate/__pycache__
-pixi run python tests/candidate_certificate/verify.py --repo-root .
-pixi run python tests/candidate_certificate/verify.py --repo-root . --self-test
+pixi run python tests/candidate_certificate/check_seals.py
 ```
 
-Both `verify.py` runs must exit 0. The second one re-runs the mutation controls and is
-the check that the certificate can still *fail*: a control that no longer fires is a
-failure, not a pass.
+`check_seals.py` distinguishes two outcomes by its return status.
 
-`repin_corridors.py` is deliberately narrow.
+- **1** — a seal changed: code in the named file changed. Read the diff of that file;
+  `--fix` renews both seal files.
+- **2** — the verifier reports an error that is not a seal: a statement or declaration
+  check failed. A reseal cannot repair it. Either the edit changes what the check
+  proves, or the check's reviewed shape or declaration needs a reviewed edit in
+  `direct_flow.py` in the same commit. Never widen a check to make a changed route
+  green; if a failure is not explicable in one sentence, it is a regression until shown
+  otherwise.
 
-- It recomputes digests with `direct_flow.py`'s own helpers, never a local
-  reimplementation, so a change in how the certificate hashes a callable cannot disagree
-  with how the tool re-pins it.
-- It rewrites only pins owned by the sources named with `--changed-source`. If a pin
-  owned by any *other* certified source drifted, an unintended edit reached that source
-  and the run is refused without writing anything.
-- It rewrites each drifted digest at its own entry in the store, so a digest that two
-  sources share because their callables are identical moves only for the named source.
-- It refuses a name stored twice with two different digests rather than guessing.
-- It never touches the reviewable declarations. When the verifier still reports errors
-  after a re-pin, the tool prints them: those are field tuples, enum bodies and binding
-  counts for a reviewer to edit.
-- `--check` reports drift and exits non-zero without writing, so it is safe to run on a
-  tree you do not intend to change.
+**The regime finder's authority pins are byte pins.** `check_seals.py` also checks the
+digests the regime finder pins in `src/_lcm_regime_finder/current_api_contract.py`
+beside each native class it trusts: the SHA-256 of the class's source text and of its
+whole file, with line endings normalised. At run time `inspect_authority` computes the
+same two digests from `inspect.getsource` and the file bytes and trusts the class only
+when both match, so these pins follow the bytes: a comment or docstring edit anywhere in
+such a file makes the hook fail until `check_seals.py --fix` renews the file digest. A
+change to the class source itself is refused for a hand review of its native contract.
 
-The governing rule, which the architecture transition ledger also states:
+Every table these tools read out of a source by AST (the regime finder's `_AUTHORITIES`,
+`_SOURCE_SEALS`, a family's constants and helpers, the certificate's generated matrices)
+is read from its one binding. A second binding in any form, an annotated, augmented,
+conditional or nested one, an import, a `def`, or a `global` write inside a function is
+refused with an error naming the form, as is an empty or missing table. `--fix` replaces
+a stale authority file digest only where the table reads it; a digest that also stands
+elsewhere in the file (for `src/_lcm/output_roles.py`, in `_NATIVE_CALL_SOURCES`) is
+refused for a hand repin.
 
-> Any callable move, bridge deletion, or source-route change deliberately regenerates
-> and reviews the source inventory. Never refresh a seal merely to make a changed route
-> green.
+## Fault-injection cases and the self-test
 
-Widening an allowlist, deleting an anchor, or resealing past an error you did not
-understand all convert a proof into a formality. If an anchor's failure is not
-explicable in one sentence, it is a regression until shown otherwise.
-
-## Stale seal, or real regression?
-
-`check_seals.py` distinguishes the two by exit code.
-
-- **0** — the inventory, the seal map and the corridor pins all agree with the tree.
-  Nothing to do.
-- **1** — a *byte* seal drifted and nothing else. A certified source's bytes changed but
-  every corridor pin still matches, so the change moved no certified transport: a
-  comment, a docstring, an unrelated helper. `check_seals.py --fix` is the whole repair.
-- **2** — the verifier reports an error that is not a seal. This is the interesting
-  case, and it splits again:
-  - the error names a **callable digest or module surface** ⇒ certified transport moved.
-    If you moved it on purpose, `repin_corridors.py --changed-source <path>` re-anchors
-    it. If you did not, you have found a regression: some edit changed a corridor you
-    were not editing, and the tool will refuse to write for exactly that reason.
-  - the error names a **field, enum member, binding count or import** ⇒ the declaration
-    and the source disagree. Decide which is right and edit the losing one by hand.
-  - the error names a **corridor statement** — an expression that is not in the
-    representation allowlist — ⇒ a new statement entered a proved route. This is never
-    repaired by re-pinning. Either the statement is candidate-preserving and belongs in
-    the allowlist with a reviewed justification, or the route no longer proves what the
-    certificate claims.
-
-One exit-2 failure is neither of the three. If the message is a plain
-`source seal mismatch` that survived a `--fix` which reported success, the reseal
-skipped that entry rather than the entry being unrepairable: `check_seals.py` finds seal
-lines with a regex over the constant's name, so a name class that misses a legitimate
-spelling leaves exactly one seal stale and dresses it as a corridor violation. Before
-hunting a regression, re-run `--fix` and check whether the same source is still named.
-
-A useful sanity question: does the failure mention a source you edited? If not, treat it
-as a regression first and a stale anchor second.
-
-## Mutation controls and the self-test
-
-`verify.py --self-test` runs the mutation matrices: deliberate defects seeded into the
-certified routes, each of which the certificate must reject. The counts and the hash of
-the sorted mutation names are themselves pinned in `direct_flow.py`, so the matrix
-cannot shrink quietly.
+`verify.py --self-test` runs every population of `direct_flow._MUTATION_POPULATIONS`:
+deliberate defects written into a copy of the certified sources, each with the code seal
+of its file renewed, so that only a statement or declaration check can reject it. A case
+passes when the clean tree verifies, the changed tree does not, no error is a seal
+error, and the error the case is named for is among the errors; another check firing is
+not enough. Each case declares that error: the overload families derive it from the case
+name, and every other case lists it in `direct_flow._CASE_DIAGNOSTICS`. A case only a
+seal would reject is not kept: it says nothing about the analysis. Populations carry no
+pinned count or name digest; a deleted case is a reviewed deletion in `direct_flow.py`.
+`tests/test_direct_flow_mutation_runner.py` shows on one case each that the runner
+rejects a defect a check reads and turns red on an edit no check reads.
 
 `tests/candidate_certificate/controls/` holds five standalone controls (`mt5`–`mt9`)
 covering the source set binding, multi-feasible simulate, policy anchor binding, rank
-neighbourhood and direct-flow route. They are cheap individually and exhaustive in
-aggregate; the exhaustive population is why the source-contract lane exists rather than
-running everywhere.
-
-The point of all of it is that a green certificate means something. A probe that reports
-a negative has to be shown capable of reporting a positive in the same run, and the
-mutation matrix is that demonstration.
+neighbourhood and direct-flow route.
 
 ## Where certificates run in CI
 
@@ -210,7 +177,7 @@ mutation matrix is that demonstration.
 
 - **`tests-source-contract`** runs
   `tests/test_simulation_candidate_program_certificate.py` and
-  `tests/test_uniform_process_grid_certificate.py` on one fp64 Linux lane only. They are
+  `tests/test_direct_flow_mutation_runner.py` on one fp64 Linux lane only. They are
   source-only campaigns: they parse and hash, they run no model, and so they carry no
   platform signal worth paying for four times. For the same reason the campaign runs on
   a pull request only when it changes a certified source, anything under
@@ -336,20 +303,20 @@ blocks the commit. To refresh by hand, run
 Several test files are pinned **by path and by classname** outside the file itself.
 Moving or renaming one silently breaks things that stay green:
 
-| Pin site                                                                        | What it pins                                                                                                                                                                             |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cpu.yml`, `--deselect=` lines in the `tests` and `tests-fp32` jobs             | Three timing-witness node IDs in `tests/simulation/test_compile_requests.py` and `tests/simulation/test_preflight_contract.py`, kept off the general lanes so they never run under xdist |
-| `cpu.yml`, the `tests-timing` job                                               | The same three node IDs, selected positively                                                                                                                                             |
-| `cpu.yml`, the `tests-source-contract` job                                      | `tests/test_simulation_candidate_program_certificate.py` and `tests/test_uniform_process_grid_certificate.py` by path                                                                    |
-| `cpu.yml`, the `tests-certified` job                                            | `tests/solution/test_nbegm_multi_discrete_agreement.py` by path                                                                                                                          |
-| `cpu.yml`, the topology jobs                                                    | Every four-device and eight-device witness, each invocation naming one file by path                                                                                                      |
-| `tests/ci/check_simulation_timing_report.py` (`EXPECTED_CASES`)                 | Two module *classnames* × three functions × two witnesses = six expected rows                                                                                                            |
-| `tests/ci/test_simulation_timing_report.py`                                     | The same classnames, in fixtures and in mutation cases                                                                                                                                   |
-| `tests/ci/test_timing_population.py`                                            | The same two sibling modules                                                                                                                                                             |
-| `tests/ci/ci-workloads.json`                                                    | The file paths, the deselected node IDs, `file_weights`, and `per_test_ceiling_backlog`                                                                                                  |
-| `tests/candidate_certificate/generate_sources.py`                               | `tests/test_grid_search_candidate_certificate.py`, the certificate the inventory is derived from                                                                                         |
-| `tests/candidate_certificate/check_seals.py`, `verify.py`, `repin_corridors.py` | `tests/candidate_certificate/direct_flow.py`                                                                                                                                             |
-| `.pre-commit-config.yaml`                                                       | The `candidate-certificate-seals` `files:` regex, and the `name-tests-test` exclusion regex naming `^tests/ci/`, `^tests/candidate_certificate/` and `^tests/conformance_solver/`        |
+| Pin site                                                            | What it pins                                                                                                                                                                             |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cpu.yml`, `--deselect=` lines in the `tests` and `tests-fp32` jobs | Three timing-witness node IDs in `tests/simulation/test_compile_requests.py` and `tests/simulation/test_preflight_contract.py`, kept off the general lanes so they never run under xdist |
+| `cpu.yml`, the `tests-timing` job                                   | The same three node IDs, selected positively                                                                                                                                             |
+| `cpu.yml`, the `tests-source-contract` job                          | `tests/test_simulation_candidate_program_certificate.py` and `tests/test_direct_flow_mutation_runner.py` by path                                                                         |
+| `cpu.yml`, the `tests-certified` job                                | `tests/solution/test_nbegm_multi_discrete_agreement.py` by path                                                                                                                          |
+| `cpu.yml`, the topology jobs                                        | Every four-device and eight-device witness, each invocation naming one file by path                                                                                                      |
+| `tests/ci/check_simulation_timing_report.py` (`EXPECTED_CASES`)     | Two module *classnames* × three functions × two witnesses = six expected rows                                                                                                            |
+| `tests/ci/test_simulation_timing_report.py`                         | The same classnames, in fixtures and in mutation cases                                                                                                                                   |
+| `tests/ci/test_timing_population.py`                                | The same two sibling modules                                                                                                                                                             |
+| `tests/ci/ci-workloads.json`                                        | The file paths, the deselected node IDs, `file_weights`, and `per_test_ceiling_backlog`                                                                                                  |
+| `tests/candidate_certificate/generate_sources.py`                   | `tests/test_grid_search_candidate_certificate.py`, the certificate the inventory is derived from                                                                                         |
+| `tests/candidate_certificate/check_seals.py`, `verify.py`           | `tests/candidate_certificate/direct_flow.py`                                                                                                                                             |
+| `.pre-commit-config.yaml`                                           | The `candidate-certificate-seals` `files:` regex, and the `name-tests-test` exclusion regex naming `^tests/ci/`, `^tests/candidate_certificate/` and `^tests/conformance_solver/`        |
 
 To move a pinned test file:
 

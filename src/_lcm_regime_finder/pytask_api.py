@@ -47,7 +47,7 @@ def export_model(model, destination, *, production_metadata, model_id=None,
     published before callable expansion; the adjacent receipt is bound to the
     exact snapshot bytes and is charged by ``analyse_snapshot``.
     """
-    from .model_snapshot import read_model, normalize
+    from .model_snapshot import read_model
     if (seconds is not None and seconds < 0) or (host_gib is not None and host_gib <= 0):
         raise ValueError('Resource bounds require seconds>=0 and host_gib>0')
     started = time.perf_counter()
@@ -74,18 +74,9 @@ def export_model(model, destination, *, production_metadata, model_id=None,
                           structural_store=structure)
     if model_id is not None:
         snapshot['model_id'] = str(model_id)
-    if snapshot.get('capture_report', {}).get('status') == 'COMPLETE':
-        _enrich_native_grid_metadata(model, snapshot)
-    if 'construction_authorities' not in snapshot:
-        prepared = (getattr(getattr(model, '_declaration_preparation', None), 'prepared_structure', None)
-                    if snapshot.get('capture_report', {}).get('status') == 'COMPLETE' else None)
-        names = ('original_periods_by_regime', 'value_periods_by_regime',
-                 'query_periods_by_phase', 'composition_action_function_demand')
-        snapshot['construction_authorities'] = {
-            'values': {name: normalize(getattr(prepared, name)) for name in names if hasattr(prepared, name)},
-            'source': 'existing Model._declaration_preparation.prepared_structure',
-            'scope': 'captured construction metadata; no query evaluator or allocation semantics asserted',
-        }
+    if snapshot.get('capture_report', {}).get('status') == 'COMPLETE' and 'declaration_api' in snapshot:
+        # Only a native pylcm Model carries declarations; another object has no native grids.
+        _enrich_public_grid_metadata(model.get_declarations(), snapshot)
     snapshot['production_metadata'] = {
         **production_metadata,
         'export_route': 'existing production Model supplied by its normal setup task',
@@ -326,80 +317,6 @@ def _analyse_snapshot(snapshot, output, *, seconds, host_gib, command_prefix, fa
     return record
 
 
-def _enrich_native_grid_metadata(model, snapshot):
-    """Read grids already resolved by native construction; execute no factories."""
-    if snapshot.get('declaration_api', {}).get('schema_version') == 1:
-        return _enrich_public_grid_metadata(model.get_declarations(), snapshot)
-    prepared = getattr(model, "_declaration_preparation", None)
-    structure = getattr(prepared, "prepared_structure", None)
-    schedule = getattr(structure, "grid_schedule", None)
-    groups = {}
-    for period, regimes in getattr(schedule, "by_period", {}).items():
-        for name, states in regimes.items():
-            for state, resolved in states.items():
-                shape = tuple(resolved.nodes.shape)
-                if len(shape) != 1:
-                    raise ValueError(f"Native specialized grid is not one-dimensional: {name}/{state}")
-                groups.setdefault((str(name), str(state)), []).append({
-                    "period": int(period), "size": int(shape[0]), "dtype": str(resolved.nodes.dtype),
-                    "grid_type": type(resolved.grid).__module__ + "." + type(resolved.grid).__qualname__,
-                })
-    observed = []
-    for (name, state), periods in sorted(groups.items()):
-        regime = snapshot.get("user_regimes", {}).get(name, {})
-        fields = regime.get("fields", regime)
-        original = fields.get("states", {}).get(state)
-        if not isinstance(original, dict) or not original.get("type", "").endswith("SpecializedGrid"):
-            continue
-        sizes = {row["size"] for row in periods}
-        record = {"regime": name, "state": state, "periods": sorted(periods, key=lambda item: item["period"]),
-                  "source": "Model._declaration_preparation.prepared_structure.grid_schedule.by_period",
-                  "factories_executed_by_exporter": False}
-        if len(sizes) == 1:
-            original["resolved_cardinality"] = next(iter(sizes))
-            original["resolved_cardinality_source"] = record["source"]
-        else:
-            record["status"] = "varying native cardinalities; no common size asserted"
-        observed.append(record)
-    # Binding fixed parameters can prepare a fresh canonical builder; the
-    # declaration-preparation object then predates its resolved grid schedule.
-    # Canonical phase grids still retain the concrete representative grid.
-    # Native age normalization has already checked shape invariance across all
-    # active periods, so read its actual cardinality, never the marker factory.
-    recorded = {(row["regime"], row["state"]) for row in observed}
-    for name, declaration in snapshot.get("user_regimes", {}).items():
-        fields = declaration.get("fields", declaration)
-        internal = getattr(model, "_regimes", {}).get(name)
-        if internal is None:
-            continue
-        for state, original in fields.get("states", {}).items():
-            if (name, state) in recorded or not isinstance(original, dict) or not original.get("type", "").endswith("SpecializedGrid"):
-                continue
-            counts = []
-            for phase_name in ("solution", "simulation"):
-                phase = getattr(internal, phase_name, None)
-                grid = getattr(phase, "grids", {}).get(state)
-                count = getattr(grid, "n_points", None)
-                if count is None:
-                    space = getattr(phase, "_base_state_action_space", None)
-                    nodes = getattr(space, "states", {}).get(state)
-                    shape = getattr(nodes, "shape", ())
-                    count = shape[0] if len(shape) == 1 else None
-                if count is not None and int(count) > 0:
-                    counts.append({"phase": phase_name, "size": int(count),
-                                   "grid_type": type(grid).__module__ + "." + type(grid).__qualname__})
-            sizes = {row["size"] for row in counts}
-            if len(sizes) == 1:
-                original["resolved_cardinality"] = next(iter(sizes))
-                original["resolved_cardinality_source"] = "native canonical phase grid; native specialization shape-invariance contract"
-                observed.append({"regime": name, "state": state, "phases": counts,
-                                 "source": "Model._regimes[regime].solution/simulation.grids[state]",
-                                 "factories_executed_by_exporter": False})
-    snapshot["native_grid_metadata"] = observed
-    snapshot["specialization_execution"] = "Native Model constructor completed; exporter reads its stored metadata only"
-    return observed
-
-
 def _enrich_public_grid_metadata(declarations, snapshot):
     groups = {}
     for (period, name, phase), spec in declarations.phases.items():
@@ -417,8 +334,9 @@ def _enrich_public_grid_metadata(declarations, snapshot):
             continue
         sizes = {row['size'] for row in rows}
         if len(sizes) == 1:
-            original['resolved_cardinality'] = next(iter(sizes))
+            (original['resolved_cardinality'],) = sizes
             original['resolved_cardinality_source'] = 'pylcm.Model.get_declarations/v1'
+        rows.sort(key=lambda row: (row['period'], row['phase'] != 'solve', row['phase']))
         observed.append({'regime': name, 'state': state, 'periods': rows,
                          'source': 'pylcm.Model.get_declarations/v1',
                          'factories_executed_by_exporter': False})

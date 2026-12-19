@@ -3,7 +3,6 @@
 import inspect
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, cast
 
 import cloudpickle
@@ -38,25 +37,29 @@ from lcm.solver_api import (
     ValueArraySchema,
     _snapshot_artifact_template_once,
 )
-from lcm.typing import FloatND
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+)
 from tests.constraints.test_dynamic_lower_bound import LIQUID, RegimeId, _model, lower
 
 
-def _outer_target(*, adjustment: FloatND) -> FloatND:
+def _outer_target(*, adjustment: ContinuousAction) -> FloatND:
     return adjustment
 
 
 def _outer_utility(
     *,
-    consumption: FloatND,
-    adjustment: FloatND,
+    consumption: ContinuousAction,
+    adjustment: ContinuousAction,
     outer_target: FloatND,
     outer_cost: FloatND,
 ) -> FloatND:
     return consumption - adjustment + 0.0 * (outer_target + outer_cost)
 
 
-def _outer_cost(*, adjustment: FloatND, income: FloatND) -> FloatND:
+def _outer_cost(*, adjustment: ContinuousAction, income: ContinuousState) -> FloatND:
     return adjustment + income
 
 
@@ -135,9 +138,9 @@ def _feature_model(
         interval_side_ids=(0,),
         evaluator_targets=(("resources", "resources"), ("utility", "utility")),
         functions=regime.solution.continuation_functions,
-        functions_by_period=MappingProxyType(
+        functions_by_period=frozendict(
             {
-                period: MappingProxyType({**functions, **constraints})
+                period: frozendict({**functions, **constraints})
                 for period, (
                     functions,
                     constraints,
@@ -158,7 +161,7 @@ def _feature_model(
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 "done": replace(regime, solution=solution_phase),
             }
@@ -172,9 +175,10 @@ def _authority(model: Model) -> SolutionAuthority:
     assert model.ages is not None
     return build_solution_authority(
         regimes=model._regimes,
-        flat_params=model._process_params({"floor_scale": 0.0}),
+        flat_params=model._process_params(params={"floor_scale": 0.0}),
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
 
 
 @pytest.mark.parametrize("liquid_corner", [False, True])
@@ -240,7 +244,7 @@ def test_query_artifact_rejects_semantic_substitution(*, change: str) -> None:
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 "done": replace(
                     regime,
@@ -272,7 +276,7 @@ def test_filtered_read_cannot_drop_query_leaf() -> None:
             source_regime="parent",
             source_period=0,
             core_key="main",
-            argument_by_leaf={("endog_grid",): "next_liquid_grid"},
+            argument_by_leaf=frozendict({("endog_grid",): "next_liquid_grid"}),
         )
 
 
@@ -293,9 +297,8 @@ def test_query_container_snapshot_has_inert_static_metadata(
         ),
     )
     snapshot, containers = _snapshot_artifact_template_once(
-        template=template,
-        payload_runtime_type=type(template),
-    )
+        template=template, payload_runtime_type=type(template), array_copier=None
+    )[:2]
     assert ("attribute:query_data", "attribute:savings") in snapshot.leaf_paths
     assert containers[("attribute:query_data",)] is type(template.query_data)
 
@@ -310,25 +313,29 @@ def _query_solution(model: Model) -> SolutionResult:
         model._regimes["done"].solution.continuation_spec,
     )
     result = SolutionResult(
-        values={0: {"done": jnp.zeros(value.shape)}},
-        retained_continuations=ArtifactStore({ref: spec.template}),
+        values=frozendict({0: frozendict({"done": jnp.zeros(value.shape)})}),
+        retained_continuations=ArtifactStore(frozendict({ref: spec.template})),
         metadata=SolutionMetadata(
             retention=ResultRetention.ALL_PERSISTABLE_ARTIFACTS,
             n_steps=1,
             regime_names=("done",),
-            solver_types={"done": "GridSearch"},
+            solver_types=frozendict({"done": "GridSearch"}),
             model_instance_id="query-transport-fixture",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, "done"): ValueArraySchema(
-                    shape=value.shape, dtype=value.dtype, axis_names=value.axis_names
-                )
-            },
-            artifact_descriptors={ref: authority.artifact_descriptors[ref]},
+            value_schemas=frozendict(
+                {
+                    (0, "done"): ValueArraySchema(
+                        shape=value.shape,
+                        dtype=value.dtype,
+                        axis_names=value.axis_names,
+                    )
+                }
+            ),
+            artifact_descriptors=frozendict({ref: authority.artifact_descriptors[ref]}),
         ),
     )
     object.__setattr__(
-        result, "_artifact_authority", MappingProxyType({ref: authority.artifacts[ref]})
+        result, "_artifact_authority", frozendict({ref: authority.artifacts[ref]})
     )
     return result
 
@@ -353,7 +360,8 @@ def test_query_numeric_archive_roundtrip_uses_fresh_model_template(
         fresh._regimes["done"].solution.continuation_spec,
     ).template
     actual = cast(
-        "EGMCarry", restored.retained_continuations.materialize(ref, template=template)
+        "EGMCarry",
+        restored.retained_continuations.materialize(ref=ref, template=template),
     )
     expected = cast("EGMCarry", result.retained_continuations[ref])
     assert type(actual.query_data) is type(expected.query_data)
@@ -390,12 +398,12 @@ def test_query_authority_authenticates_canonical_context(*, change: str) -> None
         def foreign_resources(*, wealth: FloatND) -> FloatND:
             return 2.0 * wealth
 
-        def foreign_input(*, consumption: FloatND) -> FloatND:
+        def foreign_input(*, consumption: ContinuousAction) -> FloatND:
             return consumption
 
         phase = replace(
             phase,
-            _continuation_functions=MappingProxyType(
+            _continuation_functions=frozendict(
                 {
                     **phase.continuation_functions,
                     "resources": foreign_input
@@ -405,7 +413,7 @@ def test_query_authority_authenticates_canonical_context(*, change: str) -> None
             ),
         )
     object.__setattr__(
-        model, "_regimes", MappingProxyType({"done": replace(regime, solution=phase)})
+        model, "_regimes", frozendict({"done": replace(regime, solution=phase)})
     )
     with pytest.raises(TypeError, match=r"Query|query"):
         _authority(model)
@@ -429,7 +437,7 @@ def test_grouped_query_reads_address_original_nested_operands() -> None:
         source_regime="parent",
         source_period=0,
         core_key="main",
-        argument_by_leaf={("query_data",): "next_query_data"},
+        argument_by_leaf=frozendict({("query_data",): "next_query_data"}),
     )
     expected = {path for path in template.leaves() if path[0] == "query_data"}
     assert {read.target.leaf_path for read in reads} == expected
@@ -449,17 +457,17 @@ def test_query_authority_authenticates_period_evaluator_pool() -> None:
 
     phase = replace(
         regime.solution,
-        feasibility_pools_by_period=MappingProxyType(
+        feasibility_pools_by_period=frozendict(
             {
                 0: (
-                    MappingProxyType({**functions, "resources": foreign_resources}),
+                    frozendict({**functions, "resources": foreign_resources}),
                     constraints,
                 ),
             }
         ),
     )
     object.__setattr__(
-        model, "_regimes", MappingProxyType({"done": replace(regime, solution=phase)})
+        model, "_regimes", frozendict({"done": replace(regime, solution=phase)})
     )
     with pytest.raises(TypeError, match=r"Query|query"):
         _authority(model)
@@ -473,7 +481,7 @@ def _structure_fingerprint(model: Model) -> str:
         user_regimes=model.user_regimes,
         laws=model._graph.laws,
         regime_names_to_ids=model.regime_names_to_ids,
-    )
+    ).digest
 
 
 @pytest.mark.parametrize("change", ["coordinate", "interval", "outer", "source"])
@@ -499,7 +507,7 @@ def test_query_structure_fingerprint_seals_semantics(*, change: str) -> None:
     }
     phase = replace(regime.solution, query_authority=replace(spec, **changes[change]))
     object.__setattr__(
-        model, "_regimes", MappingProxyType({"done": replace(regime, solution=phase)})
+        model, "_regimes", frozendict({"done": replace(regime, solution=phase)})
     )
     assert _structure_fingerprint(model) != expected
 
@@ -593,7 +601,7 @@ def test_query_authority_refuses_scalar_only_budget_descriptors(*, kind: str) ->
             row_discrete_state_names=(),
             row_passive_state_names=("income",),
             row_discrete_action_names=(),
-            row_axis_lengths_by_period=MappingProxyType({0: (2,)}),
+            row_axis_lengths_by_period=frozendict({0: (2,)}),
             float_dtype=str(jnp.asarray(0.0).dtype),
         )
         simulation = replace(
@@ -608,7 +616,7 @@ def test_query_authority_refuses_scalar_only_budget_descriptors(*, kind: str) ->
         )
         simulation = replace(
             regime.simulation,
-            constraints=MappingProxyType(
+            constraints=frozendict(
                 {
                     **regime.simulation.constraints,
                     DCEGM_BUDGET_CONSTRAINT_NAME: scalar,
@@ -618,7 +626,7 @@ def test_query_authority_refuses_scalar_only_budget_descriptors(*, kind: str) ->
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType({"done": replace(regime, simulation=simulation)}),
+        frozendict({"done": replace(regime, simulation=simulation)}),
     )
     with pytest.raises(TypeError, match=r"scalar.*budget|budget.*scalar"):
         _authority(model)
@@ -645,7 +653,7 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
             row_discrete_state_names=(),
             row_passive_state_names=("income",),
             row_discrete_action_names=(),
-            row_axis_lengths_by_period=MappingProxyType({0: (2,)}),
+            row_axis_lengths_by_period=frozendict({0: (2,)}),
             float_dtype=str(jnp.asarray(0.0).dtype),
         )
         simulation = replace(
@@ -657,7 +665,7 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
         )
         simulation = replace(
             regime.simulation,
-            constraints=MappingProxyType(
+            constraints=frozendict(
                 {
                     **regime.simulation.constraints,
                     DCEGM_BUDGET_CONSTRAINT_NAME: scalar,
@@ -667,7 +675,7 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 "done": replace(regime, solution=phase, simulation=simulation),
             }
@@ -676,9 +684,10 @@ def test_literal_budget_descriptors_keep_feature_free_authority(*, kind: str) ->
     assert model.ages is not None
     authority = build_solution_authority(
         regimes=model._regimes,
-        flat_params=model._process_params({}),
+        flat_params=model._process_params(params={}),
         ages=model.ages,
-    )
+        materializer=None,
+    )[0]
     ref = ArtifactRef(step=0, regime="done", key=EGM_CONTINUATION)
     assert cast("EGMCarry", authority.artifacts[ref].template).query_data is None
 
@@ -712,23 +721,23 @@ def test_query_authority_authenticates_period_lower_dependencies(
     target = bound.lower_target if change == "lower" else "floor_helper"
     assert target is not None
 
-    def foreign_floor(*, income: FloatND) -> FloatND:
+    def foreign_floor(*, income: ContinuousState) -> FloatND:
         return 3.0 * income
 
     assert target in functions
     phase = replace(
         regime.solution,
-        feasibility_pools_by_period=MappingProxyType(
+        feasibility_pools_by_period=frozendict(
             {
                 0: (
-                    MappingProxyType({**functions, target: foreign_floor}),
+                    frozendict({**functions, target: foreign_floor}),
                     constraints,
                 ),
             }
         ),
     )
     object.__setattr__(
-        model, "_regimes", MappingProxyType({"done": replace(regime, solution=phase)})
+        model, "_regimes", frozendict({"done": replace(regime, solution=phase)})
     )
     with pytest.raises(TypeError, match=r"Query|query"):
         _authority(model)
@@ -754,7 +763,7 @@ def test_query_authority_authenticates_lower_dependencies_in_every_context(
     target = bound.lower_target if change == "lower" else "floor_helper"
     assert target is not None
 
-    def foreign_floor(*, income: FloatND) -> FloatND:
+    def foreign_floor(*, income: ContinuousState) -> FloatND:
         return 3.0 * income
 
     if pool == "base":
@@ -762,20 +771,18 @@ def test_query_authority_authenticates_lower_dependencies_in_every_context(
         assert target in functions
         phase = replace(
             regime.solution,
-            _continuation_functions=MappingProxyType(
-                {**functions, target: foreign_floor}
-            ),
+            _continuation_functions=frozendict({**functions, target: foreign_floor}),
         )
     else:
         functions, constraints = regime.solution.feasibility_pools_by_period[1]
         assert target in functions
         phase = replace(
             regime.solution,
-            feasibility_pools_by_period=MappingProxyType(
+            feasibility_pools_by_period=frozendict(
                 {
                     **regime.solution.feasibility_pools_by_period,
                     1: (
-                        MappingProxyType({**functions, target: foreign_floor}),
+                        frozendict({**functions, target: foreign_floor}),
                         constraints,
                     ),
                 }
@@ -784,7 +791,7 @@ def test_query_authority_authenticates_lower_dependencies_in_every_context(
     assert phase.query_authority is expected
     assert phase.post_decision_bounds is regime.solution.post_decision_bounds
     object.__setattr__(
-        model, "_regimes", MappingProxyType({"done": replace(regime, solution=phase)})
+        model, "_regimes", frozendict({"done": replace(regime, solution=phase)})
     )
     with pytest.raises(TypeError, match=r"Query|query"):
         _authority(model)

@@ -3,7 +3,7 @@
 import gc
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal, NotRequired, TypedDict, Unpack
 
 import jax
@@ -12,7 +12,11 @@ import pytest
 
 from _lcm.engine import Regime
 from _lcm.execution import workspace_planning
-from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
+from _lcm.execution.core_program import (
+    CoreExecutionRequirements,
+    ReducedAxis,
+    TiledOutputAxis,
+)
 from _lcm.simulation import chunk_admission as admission
 from _lcm.simulation.chunk_planning import (
     IndependentChunkReceipt,
@@ -36,10 +40,62 @@ class WidthCandidateInputs(TypedDict):
     axes: tuple[
         workspace_planning.ReducedAxis | workspace_planning.TiledOutputAxis, ...
     ]
-    fixed_widths: NotRequired[workspace_planning.Mapping[str, int]]
+    fixed_widths: NotRequired[frozendict[str, int]]
     budget_bytes: NotRequired[int | None]
-    width_ceilings: NotRequired[workspace_planning.Mapping[str, int]]
-    covered_axes: NotRequired[workspace_planning.Collection[str]]
+    width_ceilings: NotRequired[frozendict[str, int]]
+    covered_axes: NotRequired[frozenset[str]]
+
+
+def test_common_axes_follow_program_declarations_across_regimes_and_periods() -> None:
+    """A later reduction still precedes agent tiling when sizing the workspace."""
+
+    def program(*names: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            requirements=CoreExecutionRequirements(
+                reduced_axes=tuple(
+                    ReducedAxis(
+                        name=name,
+                        coordinate_names=(name,),
+                        coordinate_extents=(8,),
+                        canonical_order="c",
+                        reduction=_MaxReduction(),
+                        width_keyword=name,
+                    )
+                    for name in names
+                ),
+                tiled_axes=(
+                    TiledOutputAxis(
+                        name="agent", state_names=(), extent=1, width_keyword="tile"
+                    ),
+                ),
+            )
+        )
+
+    def regime(*, identifier: int, decisions: dict[int, SimpleNamespace]) -> Regime:
+        programs = SimpleNamespace(
+            policy_prepare={},
+            decision=decisions,
+            transition={},
+            route={},
+            gate_fold={},
+            gate_route={},
+        )
+        result = object.__new__(Regime)
+        object.__setattr__(result, "regime_id", identifier)
+        object.__setattr__(result, "active_periods", (0, 1))
+        object.__setattr__(result, "simulation", SimpleNamespace(programs=programs))
+        return result
+
+    first = regime(
+        identifier=0,
+        decisions={1: program("z", "x"), 0: program("z", "y")},
+    )
+    second = regime(identifier=1, decisions={0: program("w")})
+    axes = admission._common_axes(
+        regimes=frozendict({"second": second, "first": first}), n_agents=16
+    )
+    assert tuple(axis.name for axis in axes) == ("z", "y", "x", "w", "agent")
+    assert axes[-1].extent == 16
 
 
 def _selector(
@@ -61,15 +117,15 @@ def _selector(
         "runtime": SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=100,
-                axis_widths=pins,
-                axis_width_ceilings=MappingProxyType({}),
+                axis_widths=frozendict(pins),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         ),
         "population": population,
         "original_population": population,
-        "regimes": MappingProxyType({}),
-        "resident": {device: 5},
+        "regimes": frozendict({}),
+        "resident": frozendict({device: 5}),
         "devices": (device,),
     }.items():
         object.__setattr__(profiler, name, value)
@@ -84,14 +140,14 @@ def _selector(
 
     def no_cartesian(
         **kwargs: Unpack[WidthCandidateInputs],
-    ) -> tuple[workspace_planning.Mapping[str, int], ...]:
+    ) -> tuple[frozendict[str, int], ...]:
         assert kwargs["budget_bytes"] is None
         return original_widths(**kwargs)
 
     monkeypatch.setattr(admission, "workspace_width_candidates", no_cartesian)
     profiles = []
 
-    # keyword-only-exempt: primary-argument=_self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def profile_widths(
         _self: admission._ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
     ) -> SimulationChunkProfile:
@@ -107,11 +163,11 @@ def _selector(
             n_agents=n_agents,
             padded_population=-(-population // n_agents) * n_agents,
             stages=(stage,),
-            fixed_reservation=MappingProxyType(
+            fixed_reservation=frozendict(
                 {device: costs[n_agents, widths["action_product"]]}
             ),
-            output_reservation=MappingProxyType({device: 5}),
-            axis_widths=MappingProxyType(dict(widths)),
+            output_reservation=frozendict({device: 5}),
+            axis_widths=frozendict(widths),
         )
         profiles.append(profile)
         return profile
@@ -275,7 +331,7 @@ def test_singleton_anchor_retains_agent_pin_without_manufacturing_axis() -> None
         population=3, alignment=1, agent_width=1
     ) == (1, 2, 3)
     choices = admission._independent_anchor_widths(
-        axes=(), configured={"agent": 1}, ceilings={}
+        axes=(), configured=frozendict({"agent": 1}), ceilings=frozendict({})
     )
     assert choices == ({"agent": 1},)
 
@@ -299,18 +355,16 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     for width in (64, 128, 256):
         prepared = operations.prepare_abstract(
             function=_lookup_values_from_indices,
-            arguments={
-                "flat_indices": jax.ShapeDtypeStruct(
-                    (width,), jnp.int32, sharding=layout
-                ),
-                "grids": MappingProxyType(
-                    {
-                        "consumption": jax.ShapeDtypeStruct(
-                            grid.shape, grid.dtype, sharding=layout
-                        )
-                    }
-                ),
-            },
+            arguments=frozendict(
+                {
+                    "flat_indices": jax.ShapeDtypeStruct(
+                        (width,), jnp.int32, sharding=layout
+                    ),
+                    "grids": (
+                        jax.ShapeDtypeStruct(grid.shape, grid.dtype, sharding=layout),
+                    ),
+                }
+            ),
             agent_arg_names=("flat_indices",),
             devices=(device,),
         )
@@ -325,16 +379,14 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
                     memory=prepared.memory,
                 ),
             ),
-            fixed_reservation=MappingProxyType(
-                {device: width * originals.dtype.itemsize}
-            ),
-            output_reservation=MappingProxyType({device: bank_bytes}),
-            axis_widths=MappingProxyType({"agent": 64}),
+            fixed_reservation=frozendict({device: width * originals.dtype.itemsize}),
+            output_reservation=frozendict({device: bank_bytes}),
+            axis_widths=frozendict({"agent": 64}),
         )
     live = measure_buffer_footprint(tree=(grid, originals, originals))
     resident = resident_bytes_by_device(
         live=live,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=(device,),
     )
     assert resident[device] == grid.nbytes + originals.nbytes
@@ -350,21 +402,21 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         "runtime": SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=totals[64],
-                axis_widths={"agent": 64},
-                axis_width_ceilings=MappingProxyType({}),
+                axis_widths=frozendict({"agent": 64}),
+                axis_width_ceilings=frozendict({}),
                 device_memory_cap_note=lambda: "",
             )
         ),
         "population": 256,
         "original_population": 256,
-        "regimes": MappingProxyType({}),
+        "regimes": frozendict({}),
         "resident": resident,
         "devices": (device,),
     }.items():
         object.__setattr__(profiler, name, value)
     requested = []
 
-    # keyword-only-exempt: primary-argument=_self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def profile_widths(
         _self: admission._ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
     ) -> SimulationChunkProfile:
@@ -377,7 +429,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     assert requested == [256, 64, 128]
     assert plan.profile is profiles[64]
     assert plan.required_bytes[device] == totals[64]
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=totals[64],
         devices=(device,),
         agent_devices=(device,),
@@ -390,7 +442,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     object.__setattr__(chunks, "admitted_inputs", live)
     chunks.require_chunk(memory=memory)
     extra = jax.device_put(jnp.ones(1, dtype=jnp.uint8), layout)
-    memory.derived = extra
+    memory = memory.with_derived(tree=extra)
     with pytest.raises(ExecutionPlanningError, match="no longer fits"):
         chunks.require_chunk(memory=memory)
     object.__setattr__(
@@ -398,13 +450,13 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         "resident",
         resident_bytes_by_device(
             live=memory.snapshot(),
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=(device,),
         ),
     )
     with pytest.raises(ExecutionPlanningError, match="bounded independent frontier"):
         admission._plan_independent_chunks(profiler=profiler, alignment=1)
-    memory.derived = ()
+    memory = memory.with_derived(tree=())
     del extra
     gc.collect()
     chunks.require_chunk(memory=memory)
@@ -479,8 +531,8 @@ class _UnpinnedTile:
         population: int,
         max_block: int,
         refused_agent_tiles: frozenset[int] = frozenset(),
-        axis_widths: Mapping[str, int] = MappingProxyType({}),
-        axis_width_ceilings: Mapping[str, int] = MappingProxyType({}),
+        axis_widths: Mapping[str, int] = frozendict({}),
+        axis_width_ceilings: Mapping[str, int] = frozendict({}),
     ) -> None:
         device = jax.devices()[0]
         self.calls: list[dict[str, int]] = []
@@ -489,15 +541,15 @@ class _UnpinnedTile:
             "runtime": SimpleNamespace(
                 execution=SimpleNamespace(
                     device_memory_bytes=max_block + 20,
-                    axis_widths=MappingProxyType(dict(axis_widths)),
-                    axis_width_ceilings=MappingProxyType(dict(axis_width_ceilings)),
+                    axis_widths=frozendict(axis_widths),
+                    axis_width_ceilings=frozendict(axis_width_ceilings),
                     device_memory_cap_note=lambda: "",
                 )
             ),
             "population": population,
             "original_population": population,
-            "regimes": MappingProxyType({}),
-            "resident": {device: 5},
+            "regimes": frozendict({}),
+            "resident": frozendict({device: 5}),
             "devices": (device,),
         }.items():
             object.__setattr__(self.profiler, name, value)
@@ -526,7 +578,7 @@ class _UnpinnedTile:
         monkeypatch.setattr(admission, "_common_axes", common_axes)
         calls = self.calls
 
-        # keyword-only-exempt: primary-argument=_self
+        # keyword-only-exempt: library-callback=Python.descriptor_binding
         def profile_widths(
             _self: admission._ChunkProfiler,
             *,
@@ -546,15 +598,15 @@ class _UnpinnedTile:
                 n_agents=n_agents,
                 padded_population=-(-population // n_agents) * n_agents,
                 stages=(stage,),
-                fixed_reservation=MappingProxyType(
+                fixed_reservation=frozendict(
                     {
                         device: max_block + 1
                         if widths["agent"] in refused_agent_tiles
                         else widths["agent"] * widths["action_product"]
                     }
                 ),
-                output_reservation=MappingProxyType({device: 5}),
-                axis_widths=MappingProxyType(dict(widths)),
+                output_reservation=frozendict({device: 5}),
+                axis_widths=frozendict(widths),
             )
 
         monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", profile_widths)
@@ -678,6 +730,27 @@ def test_unpinned_agent_tiles_keep_a_pinned_or_capped_action_width(
     )
     tile.select()
     assert {call["action_product"] for call in tile.calls} == {1000}
+
+
+def test_chunk_receipts_keep_widths_by_name_including_pins_absent_from_axes(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unrelated solve pin has no position among the forward axes."""
+    tile = _UnpinnedTile(
+        monkeypatch=monkeypatch,
+        population=4000,
+        max_block=2048 * 6000,
+        axis_widths={"solve_only": 7},
+    )
+    plan = tile.select()
+    receipt = plan.receipt
+    assert receipt is not None
+    assert receipt.axis_widths == plan.profile.axis_widths
+    assert receipt.axis_widths["solve_only"] == 7
+    assert len(receipt.attempts) == len(tile.calls)
+    for attempt, widths in zip(receipt.attempts, tile.calls, strict=True):
+        assert isinstance(attempt.axis_widths, frozendict)
+        assert attempt.axis_widths == widths
 
 
 def _narrowed_receipt(*, monkeypatch: pytest.MonkeyPatch) -> IndependentChunkReceipt:

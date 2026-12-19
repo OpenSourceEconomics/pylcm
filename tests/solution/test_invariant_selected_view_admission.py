@@ -7,8 +7,6 @@ inventory interfaces as test_continuous_transfer_admission.py.
 
 import dataclasses
 import math
-from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -61,7 +59,7 @@ def test_public_blocked_solve_never_credits_a_selected_input_as_its_owner(
         *,
         compiled: jax.stages.Compiled,
         program: ResolvedCoreProgram,
-        internal_arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        internal_arguments: frozendict[ReferenceName, ShapeDtypePytree],
         inventory: ResidentInventory,
     ) -> int:
         got = original(
@@ -86,7 +84,7 @@ def test_public_blocked_solve_never_credits_a_selected_input_as_its_owner(
                 expected = inventory.resident_bytes(
                     consumes=(),
                     consumed_copies=frozenset(),
-                    temporary_bytes={},
+                    temporary_bytes=frozendict({}),
                 )
                 checked.append((got, expected))
                 assert got == expected, (
@@ -171,9 +169,9 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         reused_by_several_consumers=shared,
     )
     args = {
-        "next_regime_to_V_arr": {
-            "terminal": jax.ShapeDtypeStruct((cells,), dtype, sharding=sharding)
-        }
+        "next_regime_to_V_arr": frozendict(
+            {"terminal": jax.ShapeDtypeStruct((cells,), dtype, sharding=sharding)}
+        )
     }
     compiled = jax.jit(_shape_only, out_shardings=sharding).lower(**args).compile()
     assert all(
@@ -185,13 +183,13 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only,
-        arguments=MappingProxyType(dict(args)),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict(args),
+        static_kwargs=frozendict({}),
         requirements=requirements,
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(transfer,),
     )
@@ -222,17 +220,17 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         )
     scratch = bi._period_transfer_scratch_reservations(
         period=0,
-        metadata=metadata,
+        metadata=frozendict(metadata),
         device_ids=(device.id,),
     )
-    copies = bi._period_copy_reservations(period=0, metadata=metadata)
+    copies = bi._period_copy_reservations(period=0, metadata=frozendict(metadata))
     owner_bytes, block_bytes = 3 * cells * dtype.itemsize, cells * dtype.itemsize
     inventory = ResidentInventory(
         device_ids=(device.id,),
-        live={},
-        peer_bytes={device.id: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({device.id: 0}),
         declared_inputs=(),
-        fixed_bytes=MappingProxyType({device.id: owner_bytes}),
+        fixed_bytes=frozendict({device.id: owner_bytes}),
         shared_copies=copies,
         transfer_scratch_bytes=scratch,
     )
@@ -246,7 +244,7 @@ def _case(*, axis: int, code: int, cells: int, shared: bool) -> _Case:
         block_bytes=block_bytes,
         device_id=device.id,
         compiler_bytes=compiler_memory_reservation(
-            compiled=compiled, widths={}
+            compiled=compiled, widths=frozendict({})
         ).reservation_bytes,
     )
 
@@ -268,7 +266,7 @@ def test_only_a_real_owner_pass_through_gets_aligned_input_credit() -> None:
     assert bi._aligned_input_artifacts(metadata=metadata) == (whole.target,)
     assert not bi._period_transfer_scratch_reservations(
         period=0,
-        metadata={("working", 0, "main"): metadata},
+        metadata=frozendict({("working", 0, "main"): metadata}),
         device_ids=(case.device_id,),
     )
 
@@ -297,7 +295,7 @@ def test_pruned_selected_view_has_the_exact_conservative_admission_threshold(
         return bi._candidate_resident_bytes(
             compiled=case.compiled,
             program=case.program,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 
@@ -318,8 +316,6 @@ def test_pruned_selected_view_has_the_exact_conservative_admission_threshold(
         plan(budget=ceiling - 1, inventory=case.inventory)
     assert plan(budget=ceiling, inventory=case.inventory).compiled is case.compiled
     # Negative control: omitted selection scratch incorrectly admits that same ceiling.
-    omitted = dataclasses.replace(
-        case.inventory, transfer_scratch_bytes=MappingProxyType({})
-    )
+    omitted = dataclasses.replace(case.inventory, transfer_scratch_bytes=frozendict({}))
     assert plan(budget=ceiling - 1, inventory=omitted).compiled is case.compiled
     assert not case.owner.is_deleted()

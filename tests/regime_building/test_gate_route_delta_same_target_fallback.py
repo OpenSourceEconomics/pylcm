@@ -101,15 +101,15 @@ def _same_target_fallback_model() -> Model:
             )
         },
         regimes={
+            "target": Regime(
+                states={"x": _X},
+                functions={"utility": _constant_utility},
+            ),
             "source": Regime(
                 states={"x": _X},
                 state_transitions={"x": _next_x},
                 actions={"saving": _SAVING},
                 functions={"utility": _costly_saving},
-            ),
-            "target": Regime(
-                states={"x": _X},
-                functions={"utility": _constant_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),

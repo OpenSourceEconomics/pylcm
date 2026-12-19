@@ -17,7 +17,6 @@ import dataclasses
 import functools
 import logging
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, Protocol, TypedDict, Unpack, cast
 
 import jax
@@ -56,12 +55,15 @@ from lcm.solvers import (
     DeclaredReplay,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateActionSpace,
     StateAxesLeading,
+    solve_context,
 )
 from lcm.typing import (
+    ContinuousState,
     Float1D,
     Float2D,
     FloatND,
@@ -75,7 +77,7 @@ from tests.test_solver_api_out_of_tree import TerminalPublisher, dead_utility
 
 
 class _DonatedKwargs(TypedDict):
-    donations: backward_induction.Mapping[
+    donations: frozendict[
         backward_induction._CoreTriple, tuple[backward_induction.ResolvedDonation, ...]
     ]
     unit: backward_induction.DispatchUnit
@@ -87,7 +89,7 @@ class _DonatedKwargs(TypedDict):
 class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     next_edge_to_V_arr: NotRequired[Mapping[backward_induction._EdgeKey, FloatND]]
-    period_solution: NotRequired[Mapping[RegimeName, FloatND]]
+    period_solution: NotRequired[dict[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 
@@ -132,17 +134,17 @@ class _ReadableCounter[Count: FloatND | StateAxesLeading]:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], Count]:
+    def leaves(self) -> frozendict[tuple[str, ...], Count]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
-def _utility(wealth: ScalarFloat) -> ScalarFloat:
+def _utility(wealth: ContinuousState) -> ScalarFloat:
     """Report flow utility equal to wealth, so the fixture stays arithmetic."""
     return wealth
 
 
-def _next_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _next_wealth(wealth: ContinuousState) -> ScalarFloat:
     """Keep wealth where it is, so every period sees the same grid."""
     return wealth
 
@@ -157,13 +159,15 @@ def _counting_value(
 # keyword-only-exempt: library-callback=lcm.solvers.CoreProgram.argument_builder
 def _counting_arguments(
     build: CoreBuildContext, /, *, regime_name: RegimeName
-) -> Mapping[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the regime's own published count to the program."""
-    assert build.state_action_space is not None
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[missing-attribute]
-    }
+    build = solve_context(build)
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": build.next_regime_to_continuation[regime_name].count,  # ty: ignore[missing-attribute]
+        }
+    )
 
 
 class _CountingCore(Protocol):
@@ -186,7 +190,7 @@ class _GraphKernel:
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
         """Expose the one program the engine compiles and dispatches."""
-        return MappingProxyType({"main": self.program})
+        return frozendict({"main": self.program})
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _GraphKernel:  # noqa: ARG002
         """Return itself: the fixture reads no fixed parameter."""
@@ -195,10 +199,10 @@ class _GraphKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -206,7 +210,7 @@ class _GraphKernel:
         **_unused: Unpack[_ExtraKernelKwargs],
     ) -> KernelOutput:
         """Build the program's arguments and dispatch its compiled core."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -217,7 +221,7 @@ class _GraphKernel:
         value, artifact = cast("_CountingCore", compiled_cores["main"])(
             **cast("_CountingArguments", self.program.argument_builder(context))
         )
-        return KernelOutput(value=value, continuations={_COUNTER: artifact})
+        return KernelOutput(value=value, continuations=frozendict({_COUNTER: artifact}))
 
 
 class _CounterSolver(Solver):
@@ -243,7 +247,9 @@ class _CounterSolver(Solver):
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Declare one dense program per active period, reading the count leaf."""
         regime_name = context.regime_name
-        template = _ReadableCounter(count=jnp.zeros(()))
+        template = context.place_on_regime_devices(
+            template=_ReadableCounter(count=jnp.zeros(()))
+        )
         kernels = {}
         for period in context.regimes_to_active_periods[regime_name]:
             program = CoreProgram(
@@ -260,7 +266,7 @@ class _CounterSolver(Solver):
                         source_regime=regime_name,
                         source_period=period,
                         core_key="main",
-                        argument_by_leaf={("count",): "count"},
+                        argument_by_leaf=frozendict({("count",): "count"}),
                     )
                 ),
                 output_roles=(
@@ -273,7 +279,7 @@ class _CounterSolver(Solver):
             )
             kernels[period] = _GraphKernel(program=program, regime_name=regime_name)
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=template, artifact_key=_COUNTER
             ),

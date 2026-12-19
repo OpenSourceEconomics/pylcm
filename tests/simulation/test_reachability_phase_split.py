@@ -9,7 +9,6 @@ zero/empty fallback.
 """
 
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
@@ -91,18 +90,16 @@ def test_missing_solution_graph_value_raises_descriptive_simulation_input_error(
     solution = model.solve(params=params, log_level="debug")
 
     assert model.reachability.solution.targets(step=0, source="source") == (
-        "high",
         "low",
+        "high",
     )
 
     # Drop "high"'s period-1 value array, which the period-0 decision at
     # "source" needs to compute its continuation value.
-    incomplete_solution = MappingProxyType(
+    incomplete_solution = frozendict(
         {
-            **solution.values,
-            1: MappingProxyType(
-                {k: v for k, v in solution.values[1].items() if k != "high"}
-            ),
+            **{step: frozendict(row) for step, row in solution.values.items()},
+            1: frozendict({k: v for k, v in solution.values[1].items() if k != "high"}),
         }
     )
 

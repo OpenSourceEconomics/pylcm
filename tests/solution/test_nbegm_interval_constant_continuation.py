@@ -14,22 +14,23 @@ backward induction that would follow it.
 
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType, SimpleNamespace
+from dataclasses import replace
 from typing import cast
 
-import jax.numpy as jnp
 import pytest
+from dags import concatenate_functions
 
-from _lcm.egm.continuation import ContinuationPlan
 from _lcm.solution.nbegm import (
     _fail_if_liquid_reading_next_state_varies_within_interval,
     _ProbeArguments,
+    _RideAlongNBEGMPeriodKernel,
 )
 from _lcm.solution.preconditions import check_solver_params
+from _lcm.typing import NextStateSolutionFunction
 from lcm.exceptions import RegimeInitializationError
 from lcm.model import Model
 from lcm.transition import ByAge, StochasticTransition, Transition
-from lcm.typing import Age, ContinuousState, DiscreteState, FloatND
+from lcm.typing import ContinuousState, DiscreteState
 from tests.test_models import nbegm_ride_discrete_toy as ride_toy
 
 
@@ -37,7 +38,8 @@ def _check_probes(model: Model) -> None:
     """Run the solver's parameter-dependent preconditions, and nothing else."""
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(ride_toy.build_params()),
+        flat_params=model._process_params(params=ride_toy.build_params()),
+        materializer=None,
     )
 
 
@@ -180,24 +182,32 @@ def test_constancy_probe_sweeps_each_discrete_arguments_actual_grid_codes() -> N
         gate = (phase - 1) * (phase - 3) * (phase - 5) * (phase - 7)
         return tracker + 0.1 * liquid * gate
 
-    def compute_regime_transition_probs(age: Age) -> FloatND:
-        return jnp.asarray(age) * 0.0
-
-    plan = SimpleNamespace(
-        stateful_targets=("tracker",),
-        child_reads={
-            "tracker": SimpleNamespace(
-                next_state_func=next_tracker, euler_state_func=next_tracker
-            )
-        },
-        compute_regime_transition_probs=compute_regime_transition_probs,
+    model = ride_toy.build_model(
+        variant="nbegm",
+        n_liquid=12,
+        n_savings=20,
+        n_consumption=8,
+        costate_reads_liquid=True,
     )
+    kernel = model._regimes["alive"].solution.period_kernels[0]
+    assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
+    plan = kernel.continuation_plan
+    # Change only the carried-state law. Keep the toy's actual Euler and regime laws.
+    law: NextStateSolutionFunction = concatenate_functions(
+        functions={"next_tracker": next_tracker},
+        targets=("next_tracker",),
+        return_type="dict",
+        return_immutables=True,
+    )
+    child = replace(plan.child_reads["alive"], next_state_func=law)
     with pytest.raises(RegimeInitializationError, match="varies smoothly"):
         _fail_if_liquid_reading_next_state_varies_within_interval(
-            continuation_plan=cast("ContinuationPlan", plan),
+            continuation_plan=replace(
+                plan, child_reads=frozendict({**plan.child_reads, "alive": child})
+            ),
             liquid_name="liquid",
-            regime_name="toy",
+            regime_name="alive",
             probe_arguments=_ProbeArguments(
-                int_arg_values=MappingProxyType({"phase": (0, 1, 2, 3)})
+                regime_name="alive", int_arg_values=frozendict({"phase": (0, 1, 2, 3)})
             ),
         )

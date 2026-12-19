@@ -180,20 +180,18 @@ class _ForwardCase(TypedDict):
 
 class _ForwardProfileInputs(TypedDict):
     runtime: forward_profiles.SimulationRuntime
-    regimes: forward_profiles.Mapping[str, forward_profiles.Regime]
+    regimes: frozendict[str, forward_profiles.Regime]
     regime: forward_profiles.Regime
     name: str
     period: int
     flat_params: forward_profiles.FlatParams
     base: forward_profiles.StateActionSpace
-    base_spaces: forward_profiles.Mapping[str, forward_profiles.StateActionSpace]
-    values: forward_profiles.Mapping[
-        int, forward_profiles.Mapping[str, forward_profiles.jax.Array]
-    ]
+    base_spaces: frozendict[str, forward_profiles.StateActionSpace]
+    values: forward_profiles.DeclaredValues
     ages: forward_profiles.TimeAxis
     n_agents: int
-    widths: forward_profiles.Mapping[str, int]
-    columns: forward_profiles.Mapping[str, forward_profiles.jax.ShapeDtypeStruct]
+    widths: frozendict[str, int]
+    columns: frozendict[str, forward_profiles.jax.ShapeDtypeStruct]
     ordinary_key: forward_profiles.jax.ShapeDtypeStruct
     taste_key: forward_profiles.jax.ShapeDtypeStruct | None
     policy: NotRequired[forward_profiles.SimulationPolicy | None]
@@ -204,14 +202,12 @@ class _ForwardProfileInputs(TypedDict):
 class _RegimeSimulationInputs(TypedDict):
     regime_name: simulate.RegimeName
     regime: simulate.Regime
-    regimes: simulate.Mapping[simulate.RegimeName, simulate.Regime]
+    regimes: frozendict[simulate.RegimeName, simulate.Regime]
     value_owner: simulate.PeriodSimulationReads
     agent_devices: tuple[simulate.jax.Device, ...]
     memory: simulate.SimulationMemory | None
     base_state_action_space: simulate.StateActionSpace
-    base_state_action_spaces: simulate.Mapping[
-        simulate.RegimeName, simulate.StateActionSpace
-    ]
+    base_state_action_spaces: frozendict[simulate.RegimeName, simulate.StateActionSpace]
     period: int
     ages: simulate.TimeAxis
     reported_period: int
@@ -219,8 +215,8 @@ class _RegimeSimulationInputs(TypedDict):
     states: simulate.StatesPerRegime
     agent_regime_ids: simulate.Int1D
     new_agent_regime_ids: simulate.Int1D
-    period_to_regime_to_V_arr: simulate.MappingProxyType[
-        int, simulate.MappingProxyType[simulate.RegimeName, simulate.FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulate.RegimeName, simulate.FloatND]
     ]
     flat_params: simulate.FlatParams
     regime_names_to_ids: simulate.RegimeNamesToIds
@@ -334,7 +330,10 @@ def test_budgeted_forward_units_are_exactly_the_visited_pairs(
 
     def _record_profile(
         **kwargs: Unpack[_ForwardProfileInputs],
-    ) -> forward_profiles.Mapping[str, forward_profiles.ForwardProgramProfile]:
+    ) -> tuple[
+        frozendict[str, forward_profiles.ForwardProgramProfile],
+        forward_profiles.CompilationWave | None,
+    ]:
         profiled.append((kwargs["period"], kwargs["name"]))
         return profile_unit(**kwargs)
 
@@ -349,6 +348,9 @@ def test_budgeted_forward_units_are_exactly_the_visited_pairs(
         simulate.Int1D,
         simulate.Int1D | None,
         simulate.Int1D | None,
+        tuple[simulate.DissolutionFallback, ...],
+        simulate.PeriodSimulationReads,
+        simulate.SimulationMemory | None,
     ]:
         dispatched.append((kwargs["period"], kwargs["regime_name"]))
         return simulate_unit(**kwargs)

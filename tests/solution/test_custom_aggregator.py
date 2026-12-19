@@ -251,17 +251,17 @@ def _zero_utility() -> float:
     return 0.0
 
 
-def _always_to_a() -> dict[str, float]:
-    return {"a": 1.0}
+def _always_to_a() -> frozendict[str, float]:
+    return frozendict({"a": 1.0})
 
 
 def test_default_H_injected_for_non_terminal() -> None:
     """The model-level aggregator is injected on the non-terminal finalized regime."""
     regime = UserRegime(functions={"utility": _zero_utility})
     finalized = finalize_regimes(
-        user_regimes={"regime": regime},
+        user_regimes=frozendict({"regime": regime}),
         laws=bind_laws({"regime": _always_to_a}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -272,9 +272,9 @@ def test_default_W_not_injected_for_terminal() -> None:
     """Terminal regimes have no continuation, so they get no aggregator."""
     r = UserRegime(functions={"utility": _zero_utility})
     finalized = finalize_regimes(
-        user_regimes={"regime": r},
+        user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": None}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -292,9 +292,9 @@ def test_custom_W_not_overwritten() -> None:
         koopmans_aggregator=my_W,
     )
     finalized = finalize_regimes(
-        user_regimes={"regime": r},
+        user_regimes=frozendict({"regime": r}),
         laws=bind_laws({"regime": _always_to_a}),
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]
@@ -408,9 +408,9 @@ def wealth_W(
     utility: float,
     CE: float,
     discount_factor: float,
-    wealth: float,
+    wealth: ContinuousState,
     wealth_weight: float,
-) -> float:
+) -> FloatND:
     return utility + discount_factor * CE + wealth_weight * wealth
 
 
@@ -459,9 +459,9 @@ def consumption_W(
     utility: float,
     CE: float,
     discount_factor: float,
-    consumption: float,
+    consumption: ContinuousAction,
     action_weight: float,
-) -> float:
+) -> FloatND:
     return utility + discount_factor * CE + action_weight * consumption
 
 
@@ -594,8 +594,8 @@ def mixed_W(
     CE: float,
     discount_factor: float,
     ies: float,
-    wealth: float,
-    consumption: float,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
     pref_type: DiscreteState,
 ) -> FloatND:
     rho = 1 - ies
@@ -697,7 +697,7 @@ def _solve_with_age_varying_discount(
         functions={"utility": _wealth_bequest},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=40, inclusive_stop=42, step="Y"),
         regime_id_class=_AgeIndexedRegimeId,
         initial_nodes={40: "alive"},
@@ -748,7 +748,7 @@ def _solve_with_aggregator_slot(
         functions={"utility": _wealth_bequest},
     )
     model = Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_AgeIndexedRegimeId,
         initial_nodes={0: "alive"},

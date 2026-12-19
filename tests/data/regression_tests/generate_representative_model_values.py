@@ -55,7 +55,6 @@ import shlex
 import subprocess
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import jax
@@ -235,11 +234,8 @@ def write_regression_solution(output: Path) -> None:
     )
     with output.open("wb") as stream:
         cloudpickle.dump(
-            MappingProxyType(
-                {
-                    period: MappingProxyType(dict(by_regime))
-                    for period, by_regime in values.items()
-                }
+            frozendict(
+                {period: frozendict(by_regime) for period, by_regime in values.items()}
             ),
             stream,
         )

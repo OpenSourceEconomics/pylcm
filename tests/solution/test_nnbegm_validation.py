@@ -65,8 +65,8 @@ def _valid_regime() -> NestedConsumptionSavingsRegime:
             "illiquid": n_nbegm_toy.durable_transition,
         },
         actions={
-            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
             "illiquid_investment": n_nbegm_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": n_nbegm_toy.CONSUMPTION_GRID,
         },
         functions={
             "utility": n_nbegm_toy.utility,
@@ -125,7 +125,7 @@ def test_explicitly_masked_outer_function_is_rejected_before_model_build() -> No
 
 
 def _euler_law_reading_outer_margin(
-    *, liquid_savings: FloatND, new_illiquid: ContinuousState
+    *, liquid_savings: FloatND, new_illiquid: ContinuousAction
 ) -> ContinuousState:
     """A liquid Euler law whose return depends on the chosen durable stock."""
     return (1.0 + n_nbegm_toy.LIQUID_RATE) * liquid_savings + 0.01 * new_illiquid
@@ -143,7 +143,7 @@ def test_an_euler_law_reading_the_outer_margin_is_accepted() -> None:
 
 
 def _utility_coupling_consumption_and_durable_move(
-    *, consumption: ContinuousAction, new_illiquid: ContinuousState
+    *, consumption: ContinuousAction, new_illiquid: ContinuousAction
 ) -> FloatND:
     """A Cobb-Douglas composite of consumption and chosen durable service."""
     composite = consumption**0.8 * new_illiquid**0.2
@@ -164,7 +164,7 @@ def test_a_utility_composite_of_consumption_and_the_durable_is_accepted() -> Non
 
 
 def _outer_law_reading_the_inner_savings(
-    *, new_illiquid: ContinuousState, liquid_savings: FloatND
+    *, new_illiquid: ContinuousAction, liquid_savings: FloatND
 ) -> ContinuousState:
     """A durable law whose carried stock depends on the inner savings choice."""
     return new_illiquid + 0.01 * liquid_savings
@@ -203,7 +203,7 @@ def test_an_outer_law_reading_the_inner_savings_margin_is_rejected() -> None:
 
 
 def _outer_law_reading_a_sibling_law(
-    *, new_illiquid: ContinuousState, next_wealth: ContinuousState
+    *, new_illiquid: ContinuousAction, next_wealth: ContinuousState
 ) -> ContinuousState:
     """A durable law reaching the inner margin through the Euler-state law."""
     return new_illiquid + 0.01 * next_wealth
@@ -224,7 +224,7 @@ def test_an_outer_law_reaching_the_inner_margin_through_a_sibling_is_rejected() 
 def test_a_depreciating_outer_law_is_accepted() -> None:
     """A law reading only the chosen outer stock stays in scope."""
 
-    def depreciating(new_illiquid: ContinuousState) -> ContinuousState:
+    def depreciating(new_illiquid: ContinuousAction) -> ContinuousState:
         return 0.7 * new_illiquid
 
     regime = _VALID.replace(
@@ -253,7 +253,7 @@ def test_model_build_runs_the_dynamic_nnbegm_contract_check() -> None:
     )
     with pytest.raises(ModelInitializationError, match="belongs to the inner margin"):
         Model(
-            regimes={"alive": alive, "dead": dead},
+            regimes={"dead": dead, "alive": alive},
             edges={"alive": {"dead": 20}},
             regime_id_class=n_nbegm_toy.RegimeId,
             ages=AgeGrid(start=20, inclusive_stop=25, step="5Y"),
@@ -355,7 +355,7 @@ _MESH = AdaptiveOuterMesh(
 
 def _lossy_new_illiquid(
     *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
-) -> ContinuousState:
+) -> ContinuousAction:
     """`s' = Z + Iz`, with the outer action round-tripped through float16.
 
     Structurally affine with unit slope, so the coefficient certificate reads a
@@ -393,7 +393,7 @@ def test_a_lossy_outer_map_is_refused_before_any_policy_is_published(
 
 def _doubled_new_illiquid(
     *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
-) -> ContinuousState:
+) -> ContinuousAction:
     """`s' = Z + 2 * Iz`: affine in the outer action, at two units per unit."""
     return illiquid + 2.0 * illiquid_investment
 
@@ -538,7 +538,7 @@ def _new_illiquid_reading_consumption(
     illiquid: ContinuousState,
     illiquid_investment: ContinuousAction,
     consumption: ContinuousAction,
-) -> ContinuousState:
+) -> ContinuousAction:
     """`s' = Z + Iz + 0.01 c`: affine in the outer action, reads the inner one."""
     return illiquid + illiquid_investment + 0.01 * consumption
 

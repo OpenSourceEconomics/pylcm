@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+from _lcm.typing import frozen_host_array
 from lcm.solver_api import (
     ValueStore,
     _artifact_leaf_values_from_plan,
@@ -72,7 +73,7 @@ def _live_value_entries() -> int:
 def test_dropped_value_stores_release_their_values() -> None:
     """Constructing and discarding stores leaves none of their values alive."""
     for _ in range(8):
-        ValueStore({0: {"alive": np.zeros(_VALUE_LENGTH)}})
+        ValueStore(frozendict({0: frozendict({"alive": np.zeros(_VALUE_LENGTH)})}))
 
     assert _live_holders(_VALUE_LENGTH) == 0
 
@@ -87,7 +88,7 @@ def _any_leaf_alive_after_walks(*, walker: str, retain: bool) -> bool:
     retained: list[tuple[NDArray[np.float64], ...]] = []
     references: list[weakref.ReferenceType[NDArray[np.float64]]] = []
     for _ in range(8):
-        leaves = (np.zeros(_LEAF_LENGTH),)
+        leaves = (frozen_host_array(np.zeros(_LEAF_LENGTH)),)
         references.append(weakref.ref(leaves[0]))
         if walker == "reconstruct":
             _reconstruct_artifact_from_plan(plan=plan, leaves=leaves)

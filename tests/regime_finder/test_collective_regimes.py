@@ -99,7 +99,7 @@ def _role_model() -> Model:
     return Model(
         regimes={
             "single": Regime(
-                states={"w": DiscreteGrid(_Binary)},
+                states={"w": DiscreteGrid(category_class=_Binary)},
                 functions={"utility": _stay},
                 composition_action=CompositionAction(
                     destinations={
@@ -111,9 +111,11 @@ def _role_model() -> Model:
                 ),
             ),
             "couple": Regime(
-                states={"x": DiscreteGrid(_Binary)},
+                states={"x": DiscreteGrid(category_class=_Binary)},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _wife, "m": _husband}, tie_order=("f", "m")
+                    )
                 },
             ),
         },
@@ -167,7 +169,8 @@ def _twin_regimes() -> dict[RegimeName, Regime]:
             state_transitions={} if last else {"wealth": fixed_transition("wealth")},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _twin_wife, "m": _twin_husband}
+                    utilities={"f": _twin_wife, "m": _twin_husband},
+                    tie_order=("f", "m"),
                 )
             },
             shocks=("match",),
@@ -254,10 +257,12 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
     for name, grid in (("couple_u", _Three), ("couple_m", grid_m)):
         regimes[name] = replace(
             couple,
-            states={**couple.states, "theta": DiscreteGrid(grid)},
+            state_order=(*couple.state_order, "theta"),
+            states={**couple.states, "theta": DiscreteGrid(category_class=grid)},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _renegotiating_wife, "m": _twin_husband}
+                    utilities={"f": _renegotiating_wife, "m": _twin_husband},
+                    tie_order=("f", "m"),
                 )
             },
             state_transitions={
@@ -265,7 +270,8 @@ def _renegotiating_couples(*, grid_m: type[_Binary | _Three]) -> Model:
                 "theta": fixed_transition("theta"),
             },
             composition_action=replace(
-                couple.composition_action, rule=PCOnWeight(state="theta")
+                couple.composition_action,
+                rule=PCOnWeight(state="theta", increasing_favours="f"),
             ),
         )
     return _twin_model(regimes)
@@ -328,14 +334,18 @@ def _value_reader_model() -> Model:
             ),
             "formation": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _eight, "m": _seven})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _eight, "m": _seven}, tie_order=("f", "m")
+                    )
                 }
             ),
             "counterparty": Regime(functions={"utility": _three}),
             "done": Regime(functions={"utility": _five}),
             "couple_done": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _ten, "m": _twenty})
+                    "utility": CollectiveUtility(
+                        utilities={"f": _ten, "m": _twenty}, tie_order=("f", "m")
+                    )
                 }
             ),
             "target": Regime(functions={"utility": _five}),
@@ -615,9 +625,11 @@ def _engine_counts() -> tuple[int, int]:
     prepare = action_streaming._prepare_action_call
 
     def recording(
-        *, action_names: tuple[ActionName, ...], kwargs: dict[ReferenceName, QAndFArg]
+        *,
+        action_names: tuple[ActionName, ...],
+        kwargs: frozendict[ReferenceName, QAndFArg],
     ) -> tuple[
-        tuple[jax.Array, ...], dict[ReferenceName, QAndFArg], tuple[int, ...], int
+        tuple[jax.Array, ...], frozendict[ReferenceName, QAndFArg], tuple[int, ...], int
     ]:
         prepared = prepare(action_names=action_names, kwargs=kwargs)
         n_actions.append(prepared[-1])
@@ -737,6 +749,46 @@ def test_gates_with_legs_and_shared_fallbacks_stay_complete(label: str) -> None:
         True,
         True,
     )
+
+
+def _reversed(node: JSONValue, keys: tuple[str, ...]) -> JSONValue:
+    """Return `node` with the mappings and lists under `keys` in reverse order."""
+    if isinstance(node, list):
+        return [_reversed(child, keys) for child in node]
+    if not isinstance(node, dict):
+        return node
+    flipped = {key: _reversed(child, keys) for key, child in node.items()}
+    return {
+        key: (
+            dict(reversed(value.items()))
+            if isinstance(value, dict)
+            else value[::-1]
+            if isinstance(value, list)
+            else value
+        )
+        if key in keys
+        else value
+        for key, value in flipped.items()
+    }
+
+
+@pytest.mark.parametrize("label", ["survivor_gate", "twin"])
+@pytest.mark.parametrize(
+    "keys", [("legs", "destinations"), ("nodes", "visited_nodes")], ids=str
+)
+def test_relations_follow_declared_orders_not_the_input(
+    label: str, keys: tuple[str, ...]
+) -> None:
+    """Gate legs and composition destinations are numbered in the regime's member
+    order, cells in the order of dates and regime ids; writing the input in
+    reverse changes no relation."""
+    captured = _captured(label)
+    declared, reversed_ = (
+        normalize_declarations(snapshot)["relations"]
+        for snapshot in (captured, _reversed(captured, keys))
+    )
+
+    assert declared == reversed_
 
 
 def test_roles_equal_their_lowered_gate() -> None:

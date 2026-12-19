@@ -20,15 +20,24 @@ import pytest
 from lcm import (
     AgeGrid,
     DeterministicTransition,
+    DiscreteGrid,
     LinSpacedGrid,
     Model,
     Phased,
+    StochasticTransition,
     Transition,
     categorical,
 )
 from lcm.exceptions import InvalidInitialConditionsError, ModelInitializationError
 from lcm.regime import Regime as UserRegime
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -49,29 +58,36 @@ WORKING_EDGES = {
 }
 
 
-def _impute_pension_wealth(aime: float) -> float:
+def _impute_pension_wealth(aime: ContinuousState) -> ContinuousState:
     """Solve-phase pension wealth: imputed from AIME."""
     return aime * 0.1
 
 
-def _evolve_pension_wealth(pension_wealth: float) -> float:
+def _evolve_pension_wealth(pension_wealth: ContinuousState) -> ContinuousState:
     """Simulate-phase pension wealth: grows by a fixed factor each period."""
     return pension_wealth * 1.03
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float, pension_wealth: float) -> float:
+def _next_wealth(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    pension_wealth: ContinuousState,
+) -> ContinuousState:
     return wealth - consumption + pension_wealth
 
 
-def _next_aime(aime: float) -> float:
+def _next_aime(aime: ContinuousState) -> ContinuousState:
     return aime
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -258,11 +274,11 @@ class _ThreeRegimeId:
     dead: ScalarInt
 
 
-def _retired_imputed_pension_wealth() -> float:
-    return 12.0
+def _retired_imputed_pension_wealth() -> ContinuousState:
+    return jnp.asarray(12.0)
 
 
-def _retired_utility(pension_wealth: float) -> FloatND:
+def _retired_utility(pension_wealth: ContinuousState) -> FloatND:
     return jnp.log(pension_wealth)
 
 
@@ -360,7 +376,7 @@ def test_solve_V_axis_order_follows_canonical_state_order() -> None:
             assert regime_to_V["working"].shape == (10, 5, 1)
 
 
-def _pension_double(pension_wealth: float) -> float:
+def _pension_double(pension_wealth: ContinuousState) -> FloatND:
     return pension_wealth * 2.0
 
 
@@ -407,7 +423,7 @@ def test_additional_targets_read_carried_value() -> None:
     )
 
 
-def _pension_leq_four(pension_wealth: float) -> bool:
+def _pension_leq_four(pension_wealth: ContinuousState) -> BoolND:
     return pension_wealth <= 4.0
 
 
@@ -514,3 +530,92 @@ def test_solved_V_is_accepted_back_by_simulate() -> None:
         },
     )
     assert result.n_agents == 1
+
+
+@categorical(ordered=False)
+class _MarkovRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+    done: ScalarInt
+
+
+@categorical(ordered=False)
+class _Level:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _level_row() -> FloatND:
+    return jnp.asarray([0.25, 0.75])
+
+
+def _impute_level() -> DiscreteState:
+    return jnp.int32(_Level.low)
+
+
+def _keep_level(level: DiscreteState) -> DiscreteState:
+    return level
+
+
+def _level_utility(level: DiscreteState) -> FloatND:
+    return 1.0 * level
+
+
+def _build_markov_entry_model(*, carried: bool) -> Model:
+    """A Markov law in `source` draws the `level` that `target` keeps.
+
+    With `carried=True` the target keeps `level` only during simulation.
+    """
+    grid = DiscreteGrid(category_class=_Level)
+    return Model(
+        regimes={
+            "source": UserRegime(
+                states={"level": grid},
+                state_transitions={"level": StochasticTransition(func=_level_row)},
+                functions={"utility": _level_utility},
+            ),
+            "target": UserRegime(
+                states={
+                    "level": Phased(solve=_impute_level, simulate=grid)
+                    if carried
+                    else grid
+                },
+                state_transitions={"level": _keep_level},
+                functions={"utility": _level_utility},
+            ),
+            "done": UserRegime(functions={"utility": _zero_utility}),
+        },
+        edges={"source": {"target": 0}, "target": {"done": 1}},
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_MarkovRegimeId,
+        initial_nodes={0: "source"},
+    )
+
+
+def _simulated_levels(model: Model) -> pd.Series:
+    n_agents = 2_000
+    result = model.simulate(
+        log_level="off",
+        params={"discount_factor": 1.0},
+        seed=0,
+        initial_conditions={
+            "level": jnp.zeros(n_agents, dtype=jnp.int32),
+            "age": jnp.zeros(n_agents),
+            "regime_id": jnp.full(n_agents, _MarkovRegimeId.source, dtype=jnp.int32),
+        },
+    )
+    sim = result.to_dataframe(use_categorical_codes=True)
+    return sim[sim["period"] == 1].set_index("agent_id")["level"].sort_index()
+
+
+def test_markov_law_draws_a_carried_state_of_its_target() -> None:
+    """A Markov draw into a state the target carries only in simulation.
+
+    The draw has no solve axis in the target, but simulation still has to draw
+    it. The carried target must see exactly the draws of the same model with
+    an ordinary grid state, at the same seed.
+    """
+    carried = _simulated_levels(_build_markov_entry_model(carried=True))
+    ordinary = _simulated_levels(_build_markov_entry_model(carried=False))
+    pd.testing.assert_series_equal(carried, ordinary)
+    assert abs(float((carried == _Level.high).mean()) - 0.75) < 0.05

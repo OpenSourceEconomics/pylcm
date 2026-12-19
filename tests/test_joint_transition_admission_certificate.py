@@ -1,4 +1,11 @@
-"""Semantic controls for joint transition producer admission."""
+"""Semantic controls for joint transition producer admission.
+
+The simulation memory is a value: a check that charges it takes the memory as it
+stands and returns the next one. A charge therefore exists only where the returned
+memory is bound and passed on, so the controls pin the binding beside the call. A
+check that raises returns no memory, and the caller still holds the memory from
+before the outputs were charged: the failure path releases by construction.
+"""
 
 # Exact production and mutation snippets intentionally preserve long source lines.
 # ruff: noqa: E501
@@ -15,11 +22,11 @@ _ROOT = Path(__file__).parents[1]
 _TRANSITION_CHECKS = "src/_lcm/transition_checks.py"
 
 
-def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef:
+def _definition(*, tree: ast.Module, name: str) -> ast.FunctionDef | ast.ClassDef:
     matches = [
         node
         for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == name
+        if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name == name
     ]
     assert len(matches) == 1, name
     return matches[0]
@@ -44,7 +51,7 @@ def _keyword(*, call: ast.Call, name: str) -> str | None:
 
 
 def _mutate_definition(*, source: PythonSource, name: str, old: str, new: str) -> str:
-    """Replace one exact expression inside one named function."""
+    """Replace one exact expression inside one named function or class."""
     tree = ast.parse(source)
     node = _definition(tree=tree, name=name)
     lines = source.splitlines(keepends=True)
@@ -56,6 +63,82 @@ def _mutate_definition(*, source: PythonSource, name: str, old: str, new: str) -
     return "".join(lines)
 
 
+def _receiver(*, node: ast.AST, call: ast.Call) -> str | None:
+    """Name what takes the value of `call`: a target, `return`, or nothing."""
+    for statement in ast.walk(node):
+        if isinstance(statement, ast.Assign) and statement.value is call:
+            (target,) = statement.targets
+            return ast.unparse(target)
+        if isinstance(statement, ast.Return) and (
+            statement.value is call
+            or (
+                isinstance(statement.value, ast.Tuple)
+                and statement.value.elts[-1] is call
+            )
+        ):
+            return "return"
+    return None
+
+
+def _carries_memory(*, node: ast.AST, call: ast.Call) -> bool:
+    """Whether the memory `call` returns is bound to `memory` or returned."""
+    receiver = _receiver(node=node, call=call)
+    return receiver is not None and (
+        receiver in ("memory", "return") or receiver.endswith(", memory)")
+    )
+
+
+def _summary_holds_memory(*, tree: ast.Module) -> bool:
+    """Whether the summary declares a memory or any code reads one off an object."""
+    (summary,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "_ValidationSummary"
+    ]
+    declared = any(
+        isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "memory"
+        for node in summary.body
+    )
+    read = any(
+        isinstance(node, ast.Attribute) and node.attr == "memory"
+        for node in ast.walk(tree)
+    )
+    return declared or read
+
+
+def _summary_charges(*, tree: ast.Module, check: ast.AST) -> bool:
+    """Whether the summary's reductions in `check` charge the threaded memory."""
+    (summary,) = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "_ValidationSummary"
+    ]
+    (append,) = [
+        node
+        for node in summary.body
+        if isinstance(node, ast.FunctionDef) and node.name == "append"
+    ]
+    admitted = _calls(node=append, name="run_simulation_operation")
+    reductions = [
+        call
+        for call in _calls(node=check, name="append")
+        if ast.unparse(call.func) == "summary.append"
+    ]
+    return (
+        len(admitted) == 1
+        and _keyword(call=admitted[0], name="memory") == "memory"
+        and _receiver(node=append, call=admitted[0]) == "(flag, memory)"
+        and bool(reductions)
+        and all(
+            _keyword(call=call, name="memory") == "memory"
+            and _carries_memory(node=check, call=call)
+            for call in reductions
+        )
+    )
+
+
 def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     *, source: PythonSource
 ) -> list[str]:
@@ -64,81 +147,113 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
 
     sequence = _definition(tree=tree, name="_validate_transition_sequence")
     calls = _calls(node=sequence, name="validate_joint_transitions_all_periods")
-    if len(calls) != 1 or _keyword(call=calls[0], name="memory") != "memory":
+    if (
+        len(calls) != 1
+        or _keyword(call=calls[0], name="memory") != "memory"
+        or not _carries_memory(node=sequence, call=calls[0])
+    ):
         errors.append("transition sequence must forward memory to joint validation")
 
     sweep = _definition(tree=tree, name="validate_joint_transitions_all_periods")
     sweep_source = ast.unparse(sweep)
-    if (
-        "current_memory = summary.memory if summary is not None and "
-        "summary.memory is not None else memory" not in sweep_source
-    ):
-        errors.append("summary memory must remain authoritative for joint laws")
+    if _summary_holds_memory(tree=tree):
+        errors.append(
+            "the threaded memory must be the only one for joint laws: "
+            "the summary holds none"
+        )
     weight_calls = _calls(node=sweep, name="_evaluate_joint_weights")
     if (
         len(weight_calls) != 1
-        or _keyword(call=weight_calls[0], name="memory") != "current_memory"
+        or _keyword(call=weight_calls[0], name="memory") != "memory"
     ):
         errors.append("joint weights must receive current memory")
     law_calls = _calls(node=sweep, name="_validate_joint_laws")
     if (
         len(law_calls) != 1
-        or _keyword(call=law_calls[0], name="memory") != "current_memory"
+        or _keyword(call=law_calls[0], name="memory") != "memory"
+        or _receiver(node=sweep, call=law_calls[0]) != "(support_schemas, memory)"
     ):
         errors.append("joint owners must receive current memory")
-
-    owner = _definition(tree=tree, name="_own_transition_outputs")
-    ownership_calls = _calls(node=owner, name="_set_transition_outputs")
-    observed_owner_updates = {
-        (_keyword(call=call, name="memory"), _keyword(call=call, name="outputs"))
-        for call in ownership_calls
-    }
-    if ("memory", "outputs") not in observed_owner_updates:
-        errors.append("temporary joint outputs must become owners")
-    if ("memory", "restore") not in observed_owner_updates:
-        errors.append("temporary joint outputs must restore their prior owner")
 
     setter = _definition(tree=tree, name="_set_transition_outputs")
     setter_source = ast.unparse(setter)
     normalizer = _definition(tree=tree, name="_transition_owner_tree")
     normalizer_source = ast.unparse(normalizer)
     if (
-        "memory.set_derived(_transition_owner_tree(outputs))" not in setter_source
+        "return memory.with_derived(tree=_transition_owner_tree(outputs))"
+        not in setter_source
         or "if isinstance(tree, Mapping):" not in normalizer_source
-        or "return {key: _transition_owner_tree(value) for key, value in tree.items()}"
+        or "return frozendict({key: _transition_owner_tree(value) for key, value in "
+        "tree.items()})"
         not in normalizer_source
     ):
         errors.append("joint mapping owners must expose every array leaf")
 
     laws = _definition(tree=tree, name="_validate_joint_laws")
     laws_source = ast.unparse(laws)
-    ownership = _calls(node=laws, name="_own_transition_outputs")
-    observed_owners = {
-        (_keyword(call=call, name="outputs"), _keyword(call=call, name="restore"))
-        for call in ownership
-    }
-    if ("weights", None) not in observed_owners:
+    # The owner of the temporary outputs is the memory `_validate_joint_laws`
+    # threads: the weights before the first law, weights and support from a law's
+    # support to its probability check, the weights again after it, and nothing
+    # in the memory it returns.
+    set_weights = "memory = _set_transition_outputs(memory=memory, outputs=weights)"
+    set_owned = "memory = _set_transition_outputs(memory=memory, outputs=owned)"
+    co_owned = "owned = weights if support is None else (weights, support)"
+    loops = [node for node in laws.body if isinstance(node, ast.For)]
+    assert len(loops) == 1
+    opening = [ast.unparse(node) for node in laws.body[: laws.body.index(loops[0])]]
+    per_law = [ast.unparse(node) for node in loops[0].body]
+    if any(
+        _keyword(call=call, name="memory") != "memory"
+        or not _carries_memory(node=laws, call=call)
+        for call in _calls(node=laws, name="_set_transition_outputs")
+    ):
+        errors.append("temporary joint outputs must become owners")
+    if set_weights not in opening:
         errors.append("weight mapping must remain owned through all joint checks")
     if (
-        "owned = weights if support is None else (weights, support)" not in laws_source
-        or ("owned", "weights") not in observed_owners
+        co_owned not in per_law
+        or set_owned not in per_law
+        or per_law.index(co_owned) > per_law.index(set_owned)
     ):
         errors.append("support pytree must be co-owned with its weight mapping")
-    support_scopes = [
-        child
-        for child in ast.walk(laws)
-        if isinstance(child, ast.With)
-        and any(
-            isinstance(item.context_expr, ast.Call)
-            and _keyword(call=item.context_expr, name="outputs") == "owned"
-            for item in child.items
-        )
+    probability_checks = [
+        index
+        for index, statement in enumerate(per_law)
+        if statement.startswith("memory = _validate_joint_probabilities(")
     ]
-    if len(support_scopes) != 1 or not _calls(
-        node=support_scopes[0], name="_validate_joint_probabilities"
+    support_checks = [
+        index
+        for index, statement in enumerate(per_law)
+        if "_validate_joint_support(" in statement
+    ]
+    owner_updates = [
+        index
+        for index, statement in enumerate(per_law)
+        if "_set_transition_outputs(" in statement
+    ]
+    if (
+        set_owned not in per_law
+        or len(probability_checks) != 1
+        or len(support_checks) != 1
+        or len(owner_updates) != 2
+        or owner_updates[0] != per_law.index(set_owned)
+        or not (
+            owner_updates[0]
+            < support_checks[0]
+            < probability_checks[0]
+            < owner_updates[1]
+        )
     ):
         errors.append("support ownership must span probability admission")
-    if "del owned, support" not in laws_source:
+    if (
+        set_weights not in per_law
+        or len(probability_checks) != 1
+        or per_law.index(set_weights) < probability_checks[0]
+        or ast.unparse(laws.body[-1])
+        != "return (support_schemas, _set_transition_outputs(memory=memory, outputs=()))"
+    ):
+        errors.append("temporary joint outputs must restore their prior owner")
+    if "del owned, support" not in per_law:
         errors.append("completed support locals must release after their last use")
     for name, message in (
         ("_evaluate_joint_support", "support producer must receive current memory"),
@@ -149,7 +264,14 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
         ),
     ):
         calls = _calls(node=laws, name=name)
-        if len(calls) != 1 or _keyword(call=calls[0], name="memory") != "memory":
+        if (
+            len(calls) != 1
+            or _keyword(call=calls[0], name="memory") != "memory"
+            or (
+                name != "_evaluate_joint_support"
+                and not _carries_memory(node=laws, call=calls[0])
+            )
+        ):
             errors.append(message)
     if laws_source.index("_validate_joint_support(") > laws_source.index(
         "_check_joint_support_schema("
@@ -161,7 +283,7 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if (
         len(admitted) != 1
         or _keyword(call=admitted[0], name="function") != "func"
-        or _keyword(call=admitted[0], name="arguments") != "MappingProxyType(kwargs)"
+        or _keyword(call=admitted[0], name="arguments") != "frozendict(kwargs)"
         or _keyword(call=admitted[0], name="memory") != "memory"
     ):
         errors.append("complete support provider must use admitted producer")
@@ -169,28 +291,34 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     support_check = _definition(tree=tree, name="_validate_joint_support")
     if any(
         _keyword(call=call, name="tree") == "support"
-        for call in _calls(node=support_check, name="hold")
+        for call in _calls(node=support_check, name="with_held")
     ):
         errors.append("completed support must not survive its synchronous reduction")
+    if not _summary_charges(tree=tree, check=support_check):
+        errors.append("summary reductions must charge the threaded memory")
     admitted = _calls(node=support_check, name="run_simulation_operation")
     if (
         len(admitted) != 1
         or _keyword(call=admitted[0], name="memory") != "memory"
         or _keyword(call=admitted[0], name="function") != "_support_finiteness_flags"
+        or _receiver(node=support_check, call=admitted[0]) != "(flags, memory)"
     ):
         errors.append("serial support finiteness must use admitted reduction")
 
     probability_check = _definition(tree=tree, name="_validate_joint_probabilities")
     if any(
         _keyword(call=call, name="tree") == "probs"
-        for call in _calls(node=probability_check, name="hold")
+        for call in _calls(node=probability_check, name="with_held")
     ):
         errors.append("completed weights must not survive their synchronous reduction")
+    if not _summary_charges(tree=tree, check=probability_check):
+        errors.append("summary reductions must charge the threaded memory")
     admitted = _calls(node=probability_check, name="run_simulation_operation")
     if (
         len(admitted) != 1
         or _keyword(call=admitted[0], name="memory") != "memory"
         or _keyword(call=admitted[0], name="function") != "_joint_probability_flags"
+        or _receiver(node=probability_check, call=admitted[0]) != "(flags, memory)"
     ):
         errors.append("serial joint weights must use admitted reduction")
 
@@ -200,7 +328,7 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     weights = _definition(tree=tree, name="_evaluate_joint_weights")
     weights_source = ast.unparse(weights)
     if (
-        "function = partial(_joint_weight_law, grid_names=tuple(grid_args), func=func)"
+        "function = partial(_joint_weight_law, grid_names=tuple((name for name in inspect.signature(func).parameters if name in grid_args)), func=func)"
         not in weights_source
     ):
         errors.append("joint weight evaluator must bind its complete producer")
@@ -236,39 +364,63 @@ def test_joint_transition_admission_contract_is_complete() -> None:
     ("definition", "old", "new", "expected"),
     [
         (
+            "_evaluate_joint_weights",
+            "name for name in inspect.signature(func).parameters if name in grid_args",
+            "name for name in grid_args",
+            "joint weight evaluator must bind its complete producer",
+        ),
+        (
             "_validate_transition_sequence",
-            "    validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )",
-            "    validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=None,\n    )",
+            "    memory = validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )",
+            "    memory = validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=None,\n    )",
             "transition sequence must forward memory to joint validation",
         ),
         (
-            "validate_joint_transitions_all_periods",
-            "summary.memory if summary is not None and summary.memory is not None else memory",
-            "summary.memory if summary is not None and False else memory",
-            "summary memory must remain authoritative for joint laws",
+            "_validate_transition_sequence",
+            "    memory = validate_joint_transitions_all_periods(",
+            "    validate_joint_transitions_all_periods(",
+            "transition sequence must forward memory to joint validation",
+        ),
+        (
+            "_ValidationSummary",
+            "    _flags: tuple[jax.Array, ...] = ()\n",
+            "    memory: SimulationMemory | None = None\n    _flags: tuple[jax.Array, ...] = ()\n",
+            "the threaded memory must be the only one for joint laws: the summary holds none",
         ),
         (
             "validate_joint_transitions_all_periods",
-            "                        memory=current_memory,\n                    )\n                    if evaluated is None:",
+            "                        memory=memory,\n                    )\n                    if evaluated is None:",
             "                        memory=None,\n                    )\n                    if evaluated is None:",
             "joint weights must receive current memory",
         ),
         (
             "validate_joint_transitions_all_periods",
-            "                            support_schemas=support_schemas,\n                            memory=current_memory,\n                        )",
+            "                            support_schemas=support_schemas,\n                            memory=memory,\n                        )",
             "                            support_schemas=support_schemas,\n                            memory=None,\n                        )",
             "joint owners must receive current memory",
         ),
         (
-            "_own_transition_outputs",
-            "    _set_transition_outputs(memory=memory, outputs=outputs)",
-            "    _set_transition_outputs(memory=memory, outputs=())",
+            "validate_joint_transitions_all_periods",
+            "                        support_schemas, memory = _validate_joint_laws(",
+            "                        support_schemas, _ = _validate_joint_laws(",
+            "joint owners must receive current memory",
+        ),
+        (
+            "_validate_joint_laws",
+            "        memory = _set_transition_outputs(memory=memory, outputs=owned)",
+            "        _set_transition_outputs(memory=memory, outputs=owned)",
             "temporary joint outputs must become owners",
         ),
         (
-            "_own_transition_outputs",
-            "        _set_transition_outputs(memory=memory, outputs=restore)",
-            "        _set_transition_outputs(memory=memory, outputs=outputs)",
+            "_validate_joint_laws",
+            "        memory = _set_transition_outputs(memory=memory, outputs=weights)\n        del owned, support",
+            "        memory = _set_transition_outputs(memory=memory, outputs=owned)\n        del owned, support",
+            "temporary joint outputs must restore their prior owner",
+        ),
+        (
+            "_validate_joint_laws",
+            "    return support_schemas, _set_transition_outputs(memory=memory, outputs=())",
+            "    return support_schemas, _set_transition_outputs(memory=memory, outputs=weights)",
             "temporary joint outputs must restore their prior owner",
         ),
         (
@@ -279,32 +431,32 @@ def test_joint_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_joint_laws",
-            "with _own_transition_outputs(memory=memory, outputs=weights):",
-            "with _own_transition_outputs(memory=memory, outputs=()):",
+            "    memory = _set_transition_outputs(memory=memory, outputs=weights)\n    for kernel_name, law in joint_laws:",
+            "    memory = _set_transition_outputs(memory=memory, outputs=())\n    for kernel_name, law in joint_laws:",
             "weight mapping must remain owned through all joint checks",
         ),
         (
             "_validate_joint_laws",
-            "            owned = weights if support is None else (weights, support)",
-            "            owned = weights",
+            "        owned = weights if support is None else (weights, support)",
+            "        owned = weights",
             "support pytree must be co-owned with its weight mapping",
         ),
         (
             "_validate_joint_laws",
-            "            with _own_transition_outputs(memory=memory, outputs=owned, restore=weights):",
-            "            with _own_transition_outputs(memory=memory, outputs=owned, restore=()):",
-            "support pytree must be co-owned with its weight mapping",
+            "        memory = _set_transition_outputs(memory=memory, outputs=weights)\n        del owned, support",
+            "        memory = _set_transition_outputs(memory=memory, outputs=())\n        del owned, support",
+            "temporary joint outputs must restore their prior owner",
         ),
         (
             "_validate_joint_laws",
-            "            with _own_transition_outputs(memory=memory, outputs=owned, restore=weights):",
-            "            with _own_transition_outputs(memory=memory, outputs=weights, restore=weights):",
+            "        memory = _set_transition_outputs(memory=memory, outputs=owned)",
+            "        memory = _set_transition_outputs(memory=memory, outputs=weights)",
             "support ownership must span probability admission",
         ),
         (
             "_validate_joint_laws",
-            "            del owned, support",
-            "            del owned",
+            "        del owned, support",
+            "        del owned",
             "completed support locals must release after their last use",
         ),
         (
@@ -321,9 +473,21 @@ def test_joint_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_joint_support",
-            "    if summary is not None:\n        summary.append(",
-            "    if summary is not None:\n        memory.hold(tree=support)\n        summary.append(",
+            "    if summary is not None:\n        return True, summary.append(",
+            "    if summary is not None:\n        memory = memory.with_held(tree=support)\n        return True, summary.append(",
             "completed support must not survive its synchronous reduction",
+        ),
+        (
+            "_validate_joint_support",
+            '            arguments=frozendict({"leaves": tuple(leaves)}),\n            memory=memory,\n        )',
+            '            arguments=frozendict({"leaves": tuple(leaves)}),\n            memory=None,\n        )',
+            "summary reductions must charge the threaded memory",
+        ),
+        (
+            "_validate_joint_support",
+            "            flags, memory = run_simulation_operation(",
+            "            flags, _ = run_simulation_operation(",
+            "serial support finiteness must use admitted reduction",
         ),
         (
             "_validate_joint_support",
@@ -333,9 +497,21 @@ def test_joint_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_joint_probabilities",
-            "    if summary is not None:\n        summary.append(",
-            "    if summary is not None:\n        memory.hold(tree=probs)\n        summary.append(",
+            "    if summary is not None:\n        return summary.append(",
+            "    if summary is not None:\n        memory = memory.with_held(tree=probs)\n        return summary.append(",
             "completed weights must not survive their synchronous reduction",
+        ),
+        (
+            "_validate_joint_probabilities",
+            '            arguments=frozendict({"probabilities": probs}),\n            memory=memory,\n        )\n    if memory is None:',
+            '            arguments=frozendict({"probabilities": probs}),\n            memory=None,\n        )\n    if memory is None:',
+            "summary reductions must charge the threaded memory",
+        ),
+        (
+            "_validate_joint_probabilities",
+            "        flags, memory = run_simulation_operation(",
+            "        flags, _ = run_simulation_operation(",
+            "serial joint weights must use admitted reduction",
         ),
         (
             "_validate_joint_probabilities",

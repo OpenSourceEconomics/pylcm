@@ -13,7 +13,6 @@ of the route it is being met on, and assigned by `_lcm.constraints.routes`.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 from _lcm.constraints.ir import Compare
@@ -21,10 +20,9 @@ from _lcm.constraints.processed import ProcessedConstraint
 from _lcm.grids import Grid
 from _lcm.typing import FunctionName, RegimeName, StateOrActionName
 from lcm.typing import ParameterName
+lazy from _lcm.egm.nbegm_constraint_boundaries import NBEGMFeasibilityBoundaryProgram
 
 if TYPE_CHECKING:
-    from _lcm.egm.nbegm_constraint_boundaries import NBEGMFeasibilityBoundaryProgram
-
     # What a boundary-compiling solver hands its own kernel.
     type BoundaryPayload = NBEGMFeasibilityBoundaryProgram
 else:
@@ -68,7 +66,7 @@ class ConstraintContext:
     phase: Literal["solve", "simulate"]
     """Phase this disposition is being decided for."""
 
-    grids: MappingProxyType[StateOrActionName, Grid]
+    grids: frozendict[StateOrActionName, Grid]
     """Immutable mapping of the regime's state and action grids."""
 
     function_names: frozenset[FunctionName]

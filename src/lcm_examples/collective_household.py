@@ -166,7 +166,8 @@ def get_model(
         functions={
             "consumption": _consumption,
             "utility": CollectiveUtility(
-                utilities={"f": _couple_utility_f, "m": _couple_utility_m}
+                utilities={"m": _couple_utility_m, "f": _couple_utility_f},
+                tie_order=("f", "m"),
             ),
         },
         composition_action=CompositionAction(
@@ -188,9 +189,10 @@ def get_model(
             "consumption": _consumption,
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _terminal_utility_collective,
                     "m": _terminal_utility_collective,
-                }
+                    "f": _terminal_utility_collective,
+                },
+                tie_order=("f", "m"),
             ),
         },
     )
@@ -199,7 +201,7 @@ def get_model(
         edges={
             regime: Transition(
                 law=_until_last_age(
-                    {
+                    law={
                         regime: StochasticTransition(func=probability["continues"]),
                         f"{regime}_terminal": StochasticTransition(
                             func=probability["reaches_last_age"]
@@ -472,9 +474,8 @@ def _divorce_cost(divorce_cost: float) -> FloatND:
     return jnp.asarray(-divorce_cost)
 
 
-# keyword-only-exempt: primary-argument=law
 def _until_last_age(
-    law: Mapping[str, StochasticTransition], *, terminal: str, last_age: int
+    *, law: Mapping[str, StochasticTransition], terminal: str, last_age: int
 ) -> ByAge:
     """Apply `law` until the age before `last_age`, then only its `terminal` cell."""
     return ByAge.until(

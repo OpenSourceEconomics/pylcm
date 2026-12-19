@@ -55,7 +55,7 @@ def _carry(*, value: FloatND, marginal: FloatND) -> EGMCarry:
 
 
 def _analytic_bank() -> OuterCandidateBank:
-    results = [
+    results = tuple(
         OuterCandidateResult(
             outer_node=node,
             V_arr=_conditional_value(f=node, m=_M),
@@ -66,7 +66,7 @@ def _analytic_bank() -> OuterCandidateBank:
             sim_policy=None,
         )
         for node in _NODES
-    ]
+    )
     return build_outer_candidate_bank(outer_nodes=_NODES, results=results)
 
 
@@ -165,7 +165,7 @@ def test_nan_padding_rides_through_untouched() -> None:
             taste_shock_scale=jnp.asarray(0.0),
         )
 
-    results = [
+    results = tuple(
         OuterCandidateResult(
             outer_node=node,
             V_arr=jnp.concatenate([_conditional_value(f=node, m=_M), tail]),
@@ -176,7 +176,7 @@ def test_nan_padding_rides_through_untouched() -> None:
             sim_policy=None,
         )
         for node in _NODES
-    ]
+    )
     bank = build_outer_candidate_bank(outer_nodes=_NODES, results=results)
     keeper_value = jnp.concatenate([jnp.log1p(_M) - 1.0, tail])
     collapse = collapse_continuous_candidate_bank(
@@ -195,7 +195,7 @@ def test_all_infeasible_adjuster_column_keeps_finite_fold_semantics() -> None:
     """All-(-inf) adjuster cells lose to a finite keeper but take over a
     NaN-dead keeper cell as -inf value / 0.0 marginal — exactly `fmax`."""
     neg_inf_row = jnp.full_like(_M, -jnp.inf)
-    results = [
+    results = tuple(
         OuterCandidateResult(
             outer_node=node,
             V_arr=neg_inf_row,
@@ -203,7 +203,7 @@ def test_all_infeasible_adjuster_column_keeps_finite_fold_semantics() -> None:
             sim_policy=None,
         )
         for node in _NODES
-    ]
+    )
     bank = build_outer_candidate_bank(outer_nodes=_NODES, results=results)
     keeper_value = jnp.where(_M < 0.5, jnp.log1p(_M), jnp.nan)
     keeper_marginal = jnp.where(_M < 0.5, 1.0 / (1.0 + _M), 0.3)

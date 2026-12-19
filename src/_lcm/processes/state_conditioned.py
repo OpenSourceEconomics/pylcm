@@ -18,7 +18,6 @@ reproduce the `NormalIIDProcess(gauss_hermite=False)`, `TauchenAR1Process` and
 `TauchenNormalMixtureAR1Process` rows exactly.
 """
 
-from collections.abc import Mapping
 from typing import Literal
 
 import jax.numpy as jnp
@@ -47,7 +46,9 @@ type Family = Literal["iid_normal", "tauchen", "tauchen_mixture"]
 type _Scalar = float | ScalarFloat
 
 
-def sigma_array_by_code(*, cond_grid: DiscreteGrid, by: Mapping[str, float]) -> Float1D:
+def sigma_array_by_code(
+    *, cond_grid: DiscreteGrid, by: frozendict[str, float]
+) -> Float1D:
     """Order one parameter's per-category values by the categorical's integer **code**.
 
     Stacking by `Mapping` insertion order silently permutes categories whenever the code

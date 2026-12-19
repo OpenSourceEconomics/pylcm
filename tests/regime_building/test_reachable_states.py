@@ -132,8 +132,8 @@ def _alive_regime(
     state_transitions: Mapping[StateName, StateTransitionEntry] | None = None,
     constraints: Mapping[FunctionName, ConstraintEntry] | None = None,
 ) -> Regime:
-    states = {name: DiscreteGrid(_Count) for name in _COUNTERS} | {
-        "offer": DiscreteGrid(_Offer),
+    states = {name: DiscreteGrid(category_class=_Count) for name in _COUNTERS} | {
+        "offer": DiscreteGrid(category_class=_Offer),
         "wealth": LinSpacedGrid(start=1, stop=4, n_points=4),
     }
     transitions = {
@@ -147,8 +147,8 @@ def _alive_regime(
         states=states,
         state_transitions=transitions | dict(state_transitions or {}),
         actions={
-            "choice": DiscreteGrid(_Choice),
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
+            "choice": DiscreteGrid(category_class=_Choice),
         },
         functions={"utility": _utility},
         constraints={
@@ -167,7 +167,7 @@ def _model(*, alive: Regime | None = None, n_periods: int = 6) -> Model:
     `dead` the last.
     """
     retired = Regime(
-        states={name: DiscreteGrid(_Count) for name in _COUNTERS},
+        states={name: DiscreteGrid(category_class=_Count) for name in _COUNTERS},
         state_transitions={name: fixed_transition(name) for name in _COUNTERS},
         functions={"utility": _retired_utility},
     )
@@ -200,9 +200,9 @@ def _enumerate(
         initial_nodes=model.graph.initial_nodes,
         ages=model._time,
         state_names=state_names,
-        start_codes=dict.fromkeys(state_names, (0,))
-        if start_codes is None
-        else start_codes,
+        start_codes=frozendict(
+            dict.fromkeys(state_names, (0,)) if start_codes is None else start_codes
+        ),
     )
 
 

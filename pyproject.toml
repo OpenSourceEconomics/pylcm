@@ -18,7 +18,7 @@ keywords = [
   "Life cycle models",
   "Statistics",
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
@@ -28,7 +28,7 @@ classifiers = [
   "Operating System :: POSIX",
   "Operating System :: Unix",
   "Programming Language :: Python :: 3 :: Only",
-  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
   "Topic :: Scientific/Engineering",
   "Typing :: Typed",
 ]
@@ -107,7 +107,7 @@ platforms = [
 asv = "*"
 hatch-vcs = "*"
 hatchling = "*"
-python = "~=3.14.0"
+python = "~=3.15.0"
 cloudpickle = ">=3.1.2"
 h5py = ">=3.12"
 jupyterlab = "*"
@@ -120,6 +120,8 @@ pybaum = "*"
 scipy = ">=1.16"
 snakeviz = "*"
 [tool.pixi.pypi-dependencies]
+# Head of dags #95 (immutable return types as opt-in); back to a release once it is out.
+dags = { git = "https://github.com/OpenSourceEconomics/dags.git", rev = "b56808550560babd3e616eaab4054d66d58caa33" }
 jax = ">=0.12.1"
 pdbp = "*"
 pylcm = { path = ".", editable = true }
@@ -155,7 +157,7 @@ grid-search-pair = "python -m benchmarks.grid_search_pair"
 [tool.pixi.feature.benchmarks.pypi-dependencies]
 # ACA benchmark uses folded health-cost shocks and additive asset transitions.
 # Keep an exact revision so benchmark model construction is reproducible.
-aca-model = { git = "https://github.com/OpenSourceEconomics/aca-model.git", rev = "93dadb90385259f3825b8195e55a0ce5296371e6" }
+aca-model = { git = "https://github.com/OpenSourceEconomics/aca-model.git", rev = "d5faf0e30bddb4496cde3a1969d8716dc654a71a" }
 [tool.pixi.feature.cuda12]
 platforms = [ "linux-64-cuda12" ]
 [tool.pixi.feature.cuda12.target.linux-64.dependencies]
@@ -253,7 +255,7 @@ tests-cuda13 = { features = [ "tests", "cuda13" ], solve-group = "cuda13" }
 type-checking = { features = [ "type-checking", "tests" ], solve-group = "default" }
 
 [tool.ruff]
-target-version = "py314"
+target-version = "py315"
 exclude = [ "src/lcm/sandbox" ]
 fix = true
 unsafe-fixes = false
@@ -417,9 +419,16 @@ per-file-ignores."tests/test_Q_and_F.py" = [
 per-file-ignores."tests/test_temporal_aggregation.py" = [
   "ARG001", # Unused function argument (x64_enabled fixture)
 ]
-# `tests/ci/precise_annotations.py` reads `# noqa: PANxxx - <reason>`; ruff keeps
-# those codes when it rewrites a `noqa` comment.
-external = [ "PAN" ]
+per-file-ignores."tools/*.py" = [
+  # Command-line migration tools run from a project root, not library code.
+  "C901",    # Complex structure
+  "INP001",  # Implicit namespace package
+  "PLR0912", # Too many branches
+  "S603",    # subprocess call without shell=True check
+  "T201",    # print found
+]
+# Preserve suppression codes for precise annotations and mapping order.
+external = [ "IMM", "MOR", "PAN" ]  # codespell:ignore
 pydocstyle.convention = "google"
 
 # codespell passes most econ/numerics jargon, but not all of it: `statics`
@@ -436,7 +445,7 @@ skip = "*.lock,*.svg,*.bib,*.ipynb"
 
 [tool.pyproject-fmt]
 column_width = 88
-max_supported_python = "3.14"
+max_supported_python = "3.15"
 table_format = "long"
 expand_tables = [
   "tool.pixi.dependencies",
@@ -466,7 +475,7 @@ rules.invalid-ignore-comment = "error"
 rules.invalid-legacy-positional-parameter = "error"
 rules.redundant-cast = "error"
 rules.unknown-rule-in-ignore-comment = "error"
-rules.unused-awaitable = "error"
+rules.unused-coroutine = "error"
 rules.unused-ignore-comment = "error"
 
 [tool.pytest]

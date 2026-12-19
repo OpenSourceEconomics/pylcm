@@ -16,8 +16,6 @@ agents by the state's code; otherwise it keeps the ungrouped route.
 """
 
 import dataclasses
-from collections.abc import Mapping
-from types import MappingProxyType
 
 from _lcm.engine import Regime
 from _lcm.reachability import ModelReachability
@@ -48,7 +46,7 @@ def bound_state_names(
     *,
     user_regime: FinalizedUserRegime,
     law: RegimeLaw,
-    block_widths: Mapping[StateName, int],
+    block_widths: frozendict[StateName, int],
     state_names: tuple[StateName, ...],
 ) -> tuple[StateName, ...]:
     """Return the blocked states one regime evaluates one code at a time.
@@ -68,9 +66,9 @@ def bound_state_names(
 
 def fail_if_invariant_blocking_route_is_unsupported(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    block_widths: Mapping[StateName, int],
+    block_widths: frozendict[StateName, int],
     sharded_states: frozenset[StateName],
     schedule: InvariantBlockSchedule = InvariantBlockSchedule.PERIOD_MAJOR,
 ) -> None:
@@ -115,14 +113,16 @@ def fail_if_invariant_blocking_route_is_unsupported(
         ),
         *(
             failure
-            for regime_name, regime in user_regimes.items()
+            for regime_name, regime in sorted(user_regimes.items())
             # A terminal regime reads no continuation and is solved unblocked.
             if not laws[regime_name].terminal
             for failure in _regime_failures(
                 regime_name=regime_name,
                 regime=regime,
                 law=laws[regime_name],
-                carried=tuple(name for name in block_widths if name in regime.states),
+                carried=tuple(
+                    sorted(name for name in block_widths if name in regime.states)
+                ),
             )
         ),
         *(
@@ -144,8 +144,8 @@ def fail_if_invariant_blocking_route_is_unsupported(
 
 def _request_failures(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
-    block_widths: Mapping[StateName, int],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    block_widths: frozendict[StateName, int],
     sharded_states: frozenset[StateName],
 ) -> tuple[str, ...]:
     """Name what the request itself asks that the route does not serve."""
@@ -154,7 +154,7 @@ def _request_failures(
         failures.append(
             f"{len(block_widths)} states are blocked; only one state can be blocked"
         )
-    for name, width in block_widths.items():
+    for name, width in sorted(block_widths.items()):
         if width != 1 or type(width) is not int:
             failures.append(
                 f"state {name!r} has block width {width!r}; only width 1 is supported"
@@ -170,23 +170,27 @@ def _request_failures(
 
 def _block_major_failures(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    block_widths: Mapping[StateName, int],
+    block_widths: frozendict[StateName, int],
 ) -> tuple[str, ...]:
     """Name every regime the block-major schedule cannot take components of."""
     return tuple(
-        (
-            f"regime {regime_name!r} does not carry {name!r}, which the "
-            "block-major schedule requires of every regime"
-            if name not in regime.states
-            else f"regime {regime_name!r} carries {name!r} on a non-discrete grid"
+        sorted(
+            (
+                f"regime {regime_name!r} does not carry {name!r}, which the "
+                "block-major schedule requires of every regime"
+                if name not in regime.states
+                else f"regime {regime_name!r} carries {name!r} on a non-discrete grid"
+            )
+            for name in block_widths
+            for regime_name, regime in user_regimes.items()
+            if not isinstance(regime.states.get(name), DiscreteGrid)
+            # A non-terminal carrier's grid is already checked by the route itself.
+            and not (
+                regime.states.get(name) is not None and not laws[regime_name].terminal
+            )
         )
-        for name in block_widths
-        for regime_name, regime in user_regimes.items()
-        if not isinstance(regime.states.get(name), DiscreteGrid)
-        # A non-terminal carrier's grid is already checked by the route itself.
-        and not (regime.states.get(name) is not None and not laws[regime_name].terminal)
     )
 
 
@@ -222,16 +226,16 @@ def _regime_failures(
 
 def admit_invariant_blocking(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     reachability: ModelReachability,
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
-    fixed_component_splits: Mapping[StateName, FixedComponentSplit],
-    block_widths: Mapping[StateName, int],
+    fixed_component_splits: frozendict[StateName, FixedComponentSplit],
+    block_widths: frozendict[StateName, int],
     schedule: InvariantBlockSchedule = InvariantBlockSchedule.PERIOD_MAJOR,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Refuse an unsafe solve-phase request and group simulation where certified.
 
     Nothing is analysed when no state is blocked. Forward simulation groups
@@ -249,7 +253,7 @@ def admit_invariant_blocking(
 
     """
     if not block_widths:
-        return MappingProxyType(dict(regimes))
+        return frozendict(regimes)
     if schedule is InvariantBlockSchedule.BLOCK_MAJOR:
         _fail_if_a_regime_drops_the_component_state(
             regimes=regimes, block_widths=block_widths
@@ -275,13 +279,13 @@ def admit_invariant_blocking(
         or regime.simulation.external_replay_route is not None
         for regime in regimes.values()
     ):
-        return MappingProxyType(dict(regimes))
+        return frozendict(regimes)
     route = AgentGroupingRoute(
         state_name=state_name,
         codes=component.codes,
-        value_axis_names=_value_axis_names(regimes=regimes),
+        value_axis_names=_value_axis_names(regimes=frozendict(regimes)),
     )
-    return MappingProxyType(
+    return frozendict(
         {
             name: dataclasses.replace(
                 regime,
@@ -299,8 +303,8 @@ def admit_invariant_blocking(
 
 def _fail_if_a_regime_drops_the_component_state(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    block_widths: Mapping[StateName, int],
+    regimes: frozendict[RegimeName, Regime],
+    block_widths: frozendict[StateName, int],
 ) -> None:
     """Refuse the block-major schedule when a built regime solves without the state.
 
@@ -313,11 +317,11 @@ def _fail_if_a_regime_drops_the_component_state(
 
     """
     (state_name,) = block_widths
-    dropping = [
+    dropping = sorted(
         name
         for name, regime in regimes.items()
         if state_name not in regime.solution.state_names
-    ]
+    )
     if dropping:
         msg = (
             "ExecutionConfig.invariant_block_schedule=BLOCK_MAJOR requires every "

@@ -84,7 +84,7 @@ def test_case_step_matches_a_dense_brute_through_a_value_jump() -> None:
     next_value = value_function(liquid_grid)
     next_marginal = 1.0 / (1.0 + liquid_grid)
 
-    value, _marginal, _policy = _case_step(
+    (value, _marginal, _policy), _ = _case_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,
@@ -129,7 +129,7 @@ def test_direct_route_offers_both_declared_savings_endpoints(
     """A direct route admits both finite endpoints of its savings grid."""
     liquid = jnp.linspace(20.0, 30.0, 20)
     savings = jnp.asarray(savings_grid)
-    _value, _marginal, consumption = _case_step(
+    (_value, _marginal, consumption), _ = _case_step(
         next_value=jnp.asarray(next_value),
         next_marginal=jnp.zeros_like(savings),
         liquid_grid=liquid,

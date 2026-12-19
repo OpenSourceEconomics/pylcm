@@ -14,7 +14,11 @@ import numpy as np
 import pytest
 
 from _lcm.simulation import host_operations, process_grids
-from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
+from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
+    measure_buffer_footprint,
+    resident_bytes_by_device,
+)
 from _lcm.typing import FootprintTree
 from _lcm.utils.logging import LogLevel
 from lcm import (
@@ -29,6 +33,7 @@ from lcm.exceptions import ExecutionPlanningError
 from lcm.persistence import load_solution
 from lcm.typing import UserInitialConditions, UserParams, ValueND
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
+from tests.simulation._process_grid_owner import ProcessGridOwner
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 from tests.simulation.test_process_grid_entry_admission import (
     _forbid_profiled_dispatch,
@@ -50,9 +55,7 @@ class _HostCompilation(TypedDict):
 
 
 class _ProcessStage(TypedDict):
-    parameters: process_grids.Mapping[
-        process_grids.ParameterName, process_grids.ProcessValue
-    ]
+    parameters: frozendict[process_grids.ParameterName, process_grids.ProcessValue]
     n_points: int
     required: process_grids.jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -60,6 +63,8 @@ class _ProcessStage(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -89,6 +94,7 @@ def _inputs(
     parameters = {"mu": 0.1415, "sigma": 1.876, "n_std": 3.2}
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 states={
                     "income": NormalIIDProcess(
@@ -102,7 +108,6 @@ def _inputs(
                 actions={"saving": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 functions={"utility": _utility},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         regime_id_class=_LifecycleRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -228,9 +233,9 @@ def test_normal_support_preserves_saved_identity_value_and_policy(
     )
 
 
-def _owner(*, parameters: FootprintTree) -> process_grids.SimulationProcessGrids:
-    return process_grids.SimulationProcessGrids(
-        live_footprint=lambda: measure_buffer_footprint(tree=parameters),
+def _owner(*, parameters: FootprintTree) -> ProcessGridOwner:
+    return ProcessGridOwner(
+        live=parameters,
         devices=(jax.devices()[0],),
         budget_bytes=2**28,
         operations=host_operations.ProfiledSimulationOperations(),
@@ -257,24 +262,28 @@ def test_normal_support_matches_eager_bytes_across_generated_parameters(
         )
     ]
     spec = NormalIIDProcess(n_points=n_points, gauss_hermite=False)
-    owner = _owner(parameters=tuple(parameters))
+    owner = _owner(parameters=tuple(frozendict(each) for each in parameters))
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for operands in parameters:
         eager = np.asarray(spec.compute_gridpoints(**operands))
-        actual = np.asarray(owner(spec=spec, parameters=operands, required=required))
+        actual = np.asarray(
+            owner(spec=spec, parameters=frozendict(operands), required=required)
+        )
         assert np.isfinite(eager).all()
         assert actual.dtype == eager.dtype
         assert actual.tobytes() == eager.tobytes()
-    assert len(owner.grids) == 6
+    assert len(owner.supports.grids) == 6
 
 
 @pytest.mark.parametrize("fixed", [3, 3.0])
 def test_normal_fixed_scale_preserves_weak_dtype_promotion(fixed: float) -> None:
     """A fixed weak float multiplies a strong float32 scale at its eager precision."""
-    parameters = {
-        "mu": jnp.asarray(0.0, dtype=jnp.float32),
-        "sigma": jnp.asarray(0.1, dtype=jnp.float32),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(0.0, dtype=jnp.float32),
+            "sigma": jnp.asarray(0.1, dtype=jnp.float32),
+        }
+    )
     spec = NormalIIDProcess(n_points=5, gauss_hermite=False, n_std=fixed)
     eager = np.asarray(spec.compute_gridpoints(**spec.params, **parameters))
     actual = np.asarray(
@@ -292,7 +301,7 @@ def test_normal_fixed_scale_preserves_weak_dtype_promotion(fixed: float) -> None
 def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
     """An integer-written fixed scalar shares its float twin's binding; signed zero
     keeps its own."""
-    parameters = {"sigma": jnp.asarray(0.1)}
+    parameters = frozendict({"sigma": jnp.asarray(0.1)})
     owner = _owner(parameters=parameters)
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     for mu, n_std in ((0.0, 3), (0.0, 3.0), (-0.0, 3.0)):
@@ -300,13 +309,13 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
         actual = np.asarray(owner(spec=spec, parameters=parameters, required=required))
         eager = np.asarray(spec.compute_gridpoints(**spec.params, **parameters))
         assert actual.tobytes() == eager.tobytes()
-    assert len(owner.bindings) == 2
-    assert len(owner.grids) == 2
+    assert len(owner.supports.bindings) == 2
+    assert len(owner.supports.grids) == 2
     mixed = {
         "mu": jnp.asarray(0.0, dtype=jnp.float32),
         "sigma": jnp.asarray(0.1, dtype=jnp.float32),
     }
-    owner = _owner(parameters=mixed)
+    owner = _owner(parameters=frozendict(mixed))
     weak = jax.device_put(3.0)
     strong = jnp.asarray(3.0, dtype=weak.dtype)
     assert weak.weak_type
@@ -317,7 +326,9 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
     for scale in (weak, strong):
         operands = mixed | {"n_std": scale}
         eager = np.asarray(spec.compute_gridpoints(**operands))
-        actual = np.asarray(owner(spec=spec, parameters=operands, required=required))
+        actual = np.asarray(
+            owner(spec=spec, parameters=frozendict(operands), required=required)
+        )
         assert actual.dtype == eager.dtype
         assert actual.tobytes() == eager.tobytes()
         dtypes.append(actual.dtype)
@@ -325,7 +336,7 @@ def test_normal_equal_fixed_scalars_keep_distinct_binding_provenance() -> None:
         np.dtype("float32"),
         np.dtype("float64" if jax.config.x64_enabled else "float32"),
     ]
-    assert len(owner.grids) == 2
+    assert len(owner.supports.grids) == 2
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -339,7 +350,10 @@ def _observe_stages(
     for result in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=result),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values())
@@ -353,11 +367,13 @@ def test_normal_stages_retain_operands_and_prior_outputs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every preceding scalar remains charged through the next stage's admission."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     produced: list[ValueND] = []
     monkeypatch.setattr(
@@ -379,18 +395,19 @@ def test_normal_stages_retain_operands_and_prior_outputs(
         [np.asarray(value).item() for value in produced[:4]], [2.0, 0.0, 2.0, 4.0]
     )
     np.testing.assert_array_equal(result, [0.0, 1.0, 2.0, 3.0, 4.0])
-    assert not owner.temporary_roots
 
 
 def test_normal_refused_stage_releases_temporary_owners(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A refused fourth stage releases all placed parameters and completed scalars."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     stages: list[str] = []
     profiled: list[jax.stages.Compiled] = []
@@ -412,25 +429,26 @@ def test_normal_refused_stage_releases_temporary_owners(
             required=jax.sharding.make_single_device_sharding(jax.devices()[0]),
         )
     assert stages == ["multiply", "subtract", "multiply", "add"]
-    assert not owner.temporary_roots
-    assert not owner.grids
-    assert not owner.bindings
+    assert not owner.supports.grids
+    assert not owner.supports.bindings
 
 
 def test_normal_support_reuses_sealed_bindings_and_rejects_changed_operands() -> None:
     """A sealed owner reuses its exact support and rejects new parameter contents."""
-    parameters = {
-        "mu": jnp.asarray(2.0),
-        "sigma": jnp.asarray(1.0),
-        "n_std": jnp.asarray(2.0),
-    }
+    parameters = frozendict(
+        {
+            "mu": jnp.asarray(2.0),
+            "sigma": jnp.asarray(1.0),
+            "n_std": jnp.asarray(2.0),
+        }
+    )
     owner = _owner(parameters=parameters)
     spec = NormalIIDProcess(n_points=5, gauss_hermite=False)
     required = jax.sharding.make_single_device_sharding(jax.devices()[0])
     result = owner(spec=spec, parameters=parameters, required=required)
     owner.seal()
     assert owner(spec=spec, parameters=parameters, required=required) is result
-    copied = {name: value.copy() for name, value in parameters.items()}
+    copied = frozendict({name: value.copy() for name, value in parameters.items()})
     assert owner(spec=spec, parameters=copied, required=required) is result
     with pytest.raises(ExecutionPlanningError, match="changed after entry"):
         owner(

@@ -12,7 +12,6 @@ the planner in isolation.
 import math
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import jax
@@ -67,7 +66,7 @@ N_SAVINGS = 30
 # budget and no explicit width is declared.
 # The Markov `health` state is both an output state cell and the child
 # stochastic mesh the continuation folds, so this regime declares every axis.
-_EXTENTS = MappingProxyType(
+_EXTENTS = frozendict(
     {
         CELL_AXIS: N_HEALTH,
         SAVINGS_POINT_AXIS: N_SAVINGS,
@@ -76,7 +75,7 @@ _EXTENTS = MappingProxyType(
         STOCHASTIC_NODE_AXIS: N_HEALTH,
     }
 )
-_BOOTSTRAP = MappingProxyType(
+_BOOTSTRAP = frozendict(
     {
         CELL_AXIS: 2,
         SAVINGS_POINT_AXIS: 16,
@@ -124,7 +123,7 @@ def utility(*, consumption: ContinuousAction, health: DiscreteState) -> FloatND:
     return jnp.log(consumption) - jnp.where(health == Health.bad, 0.2, 0.0)
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

@@ -198,7 +198,9 @@ def _couple(
         constraints=constraints or {},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": utility_f, "m": utility_m}, objective=objective
+                utilities={"m": utility_m, "f": utility_f},
+                tie_order=("f", "m"),
+                objective=objective,
             )
         },
         taste_shocks=ExtremeValueTasteShocks(),
@@ -209,7 +211,8 @@ def _couple_model(couple: Regime) -> Model:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -430,7 +433,8 @@ def test_a_single_consents_on_the_values_of_a_taste_shock_household() -> None:
     regimes["married"] = regimes["married"].replace(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_f_works, "m": _u_married_m_rests},
+                utilities={"m": _u_married_m_rests, "f": _u_married_f_works},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": 1.0, "m": 0.0}),
             )
         },
@@ -509,7 +513,8 @@ def _couple_model_with_current_shock() -> Model:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )

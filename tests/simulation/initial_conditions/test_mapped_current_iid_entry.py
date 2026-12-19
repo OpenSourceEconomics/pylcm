@@ -1,8 +1,7 @@
 """Public checked-entry validation retains each mapped producing context."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -32,7 +31,13 @@ from lcm.exceptions import (
     UnsupportedOperationError,
 )
 from lcm.shocks import PhysicalValues, ShockGroup, Uniform, UserNodes
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.simulation.test_current_composition_actions import _hidden_offer_model
 
 
@@ -42,28 +47,30 @@ class _RegimeId:
     target: ScalarInt
 
 
-def _stay(*, x: FloatND) -> FloatND:
+def _stay(*, x: ContinuousState) -> FloatND:
     return 0.5 + 0.0 * x
 
 
-def _mapped_y(*, x: FloatND) -> FloatND:
+def _mapped_y(*, x: ContinuousState) -> FloatND:
     """The target state `y` is the source state `x`, on the same grid."""
     return x
 
 
-def _available(*, x: FloatND) -> BoolND:
+def _available(*, x: ContinuousState) -> BoolND:
     return x > 10
 
 
-def _lower(*, y: FloatND, age: FloatND, period: IntND) -> FloatND:
+def _lower(*, y: ContinuousState, age: FloatND, period: IntND) -> FloatND:
     return jnp.where(period.dtype == jnp.int32, y + age + period, jnp.nan)
 
 
-def _upper(*, y: FloatND, age: FloatND, period: IntND, width: FloatND) -> FloatND:
+def _upper(
+    *, y: ContinuousState, age: FloatND, period: IntND, width: FloatND
+) -> FloatND:
     return _lower(y=y, age=age, period=period) + width
 
 
-def _target(*, signal: FloatND, y: FloatND) -> FloatND:
+def _target(*, signal: FloatND, y: ContinuousState) -> FloatND:
     return signal + 0.0 * y
 
 
@@ -75,6 +82,11 @@ def _model(
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                functions={"utility": _target},
+                states={"y": LinSpacedGrid(start=10, stop=11, n_points=3)},
+                shocks=("risk",),
+            ),
             "source": Regime(
                 functions={"utility": _stay},
                 states={"x": LinSpacedGrid(start=10, stop=11, n_points=3)},
@@ -88,11 +100,6 @@ def _model(
                     observes=("signal",),
                     available=_available,
                 ),
-            ),
-            "target": Regime(
-                functions={"utility": _target},
-                states={"y": LinSpacedGrid(start=10, stop=11, n_points=3)},
-                shocks=("risk",),
             ),
         },
         shocks={
@@ -215,12 +222,12 @@ def test_checked_mapped_entry_uses_model_admission_and_preserves_budget_refusal(
     admitted = []
     original = ProfiledSimulationOperations.admit_producer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe(
         self: ProfiledSimulationOperations,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, ShapeDtypePytree],
+        arguments: frozendict[str, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None,
         budget_bytes: int,
@@ -272,44 +279,44 @@ def test_checked_mapped_entry_uses_model_admission_and_preserves_budget_refusal(
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
 def test_mapped_query_params_merge_fixed_and_runtime_edge_leaves() -> None:
     """A runtime edge slot must preserve other fixed slots of its source."""
-    fixed: FlatParams = MappingProxyType(
+    fixed: FlatParams = frozendict(
         {
-            "source": MappingProxyType(
+            "source": frozendict(
                 {
                     "utility__fixed": jnp.asarray(2.0),
                     "utility__shared": jnp.asarray(3.0),
                 }
             ),
-            "edges": MappingProxyType(
+            "edges": frozendict(
                 {
-                    "source": MappingProxyType(
+                    "source": frozendict(
                         {
                             "target__fixed": jnp.asarray(4.0),
                             "target__shared": jnp.asarray(5.0),
                         }
                     ),
-                    "fixed_only": MappingProxyType({"rate": jnp.asarray(6.0)}),
+                    "fixed_only": frozendict({"rate": jnp.asarray(6.0)}),
                 }
             ),
         }
     )
-    runtime: FlatParams = MappingProxyType(
+    runtime: FlatParams = frozendict(
         {
-            "source": MappingProxyType(
+            "source": frozendict(
                 {
                     "utility__runtime": jnp.asarray(7.0),
                     "utility__shared": jnp.asarray(8.0),
                 }
             ),
-            "edges": MappingProxyType(
+            "edges": frozendict(
                 {
-                    "source": MappingProxyType(
+                    "source": frozendict(
                         {
                             "target__runtime": jnp.asarray(9.0),
                             "target__shared": jnp.asarray(10.0),
                         }
                     ),
-                    "runtime_only": MappingProxyType({"rate": jnp.asarray(11.0)}),
+                    "runtime_only": frozendict({"rate": jnp.asarray(11.0)}),
                 }
             ),
         }
@@ -322,16 +329,18 @@ def test_mapped_query_params_merge_fixed_and_runtime_edge_leaves() -> None:
     np.testing.assert_array_equal(own["utility__fixed"], 2.0)
     np.testing.assert_array_equal(own["utility__runtime"], 7.0)
     np.testing.assert_array_equal(own["utility__shared"], 8.0)
-    source = edge_params(merged, source="source")
+    source = edge_params(flat_params=merged, source="source")
     np.testing.assert_equal(
         set(source), {"target__fixed", "target__runtime", "target__shared"}
     )
     np.testing.assert_array_equal(source["target__fixed"], 4.0)
     np.testing.assert_array_equal(source["target__runtime"], 9.0)
     np.testing.assert_array_equal(source["target__shared"], 10.0)
-    np.testing.assert_array_equal(edge_params(merged, source="fixed_only")["rate"], 6.0)
     np.testing.assert_array_equal(
-        edge_params(merged, source="runtime_only")["rate"], 11.0
+        edge_params(flat_params=merged, source="fixed_only")["rate"], 6.0
+    )
+    np.testing.assert_array_equal(
+        edge_params(flat_params=merged, source="runtime_only")["rate"], 11.0
     )
 
 

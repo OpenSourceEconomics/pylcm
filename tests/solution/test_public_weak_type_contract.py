@@ -9,9 +9,8 @@ typed throughout or strongly typed throughout — publishes one subtree and is
 admitted.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal, Unpack
 
 import jax
@@ -27,6 +26,8 @@ from _lcm.execution.core_program import (
     CoreProgram,
     InternalInputRef,
     InternalOutputSpec,
+    SolveBuildContext,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, StateAxesLeading
 from _lcm.solution import backward_induction
@@ -118,7 +119,7 @@ def _width_dependent_scalar_body(
     return _reduced_row(x=x, candidate=candidate, width=width), scalar
 
 
-_PRODUCER_BODIES = MappingProxyType(
+_PRODUCER_BODIES = frozendict(
     {
         "weak": _weak_scalar_body,
         "strong": _strong_scalar_body,
@@ -153,11 +154,11 @@ class _StateAndCandidates:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row and the candidate coordinate it reduces over."""
-        assert context.state_action_space is not None
+        context = solve_context(context)
         x = context.state_action_space.states["wealth"]
-        return {"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)}
+        return frozendict({"x": x, "candidate": jnp.arange(_CANDIDATES, dtype=x.dtype)})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -166,13 +167,13 @@ class _StateOnly:
 
     def __call__(
         self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue]:
+    ) -> frozendict[ReferenceName, PytreeValue]:
         """Return the wealth row alone."""
-        assert context.state_action_space is not None
-        return {"x": context.state_action_space.states["wealth"]}
+        context = solve_context(context)
+        return frozendict({"x": context.state_action_space.states["wealth"]})
 
 
-def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
+def _programs(*, convention: str) -> frozendict[str, CoreProgram]:
     """Declare a planned producer publishing a scalar and the consumer reading it."""
     producer = CoreProgram(
         name="source",
@@ -199,27 +200,31 @@ def _programs(*, convention: str) -> Mapping[str, CoreProgram]:
         function=_reader_body,
         argument_builder=_StateOnly(),
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "scalar": InternalInputRef(producer="source", label="scalar")
-            }
+            internal_inputs=frozendict(
+                {"scalar": InternalInputRef(producer="source", label="scalar")}
+            )
         ),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:one_row_per_wealth_node",
     )
-    return MappingProxyType({"source": producer, "reader": reader})
+    return frozendict({"reader": reader, "source": producer})
 
 
 @dataclass(frozen=True, kw_only=True)
 class _ScalarEdgeKernel:
     """Dispatch the producer, then the consumer reading its published scalar."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     """The two-program graph this kernel publishes."""
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the graph as the sole execution authority."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the producer, then its reader."""
+        return ("source", "reader")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _ScalarEdgeKernel:
         """Return this kernel; its programs read no fixed regime params."""
@@ -229,10 +234,10 @@ class _ScalarEdgeKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -240,7 +245,7 @@ class _ScalarEdgeKernel:
     ) -> KernelOutput:
         """Hand the producer's published scalar to the consumer and publish its row."""
         del unused
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -284,7 +289,7 @@ class _ScalarEdgeSolver(GridSearch):
         """Share one kernel object across every active period of the regime."""
         kernel = _ScalarEdgeKernel(programs=_programs(convention=self.convention))
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 dict.fromkeys(
                     context.regimes_to_active_periods[context.regime_name], kernel
                 )
@@ -346,21 +351,23 @@ def _solve(*, convention: str) -> SolutionResult:
 
 
 type _PlanningResult = tuple[
-    dict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
-    dict[backward_induction._CoreCandidate, Hashable],
-    dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
-    dict[
+    frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
+    frozendict[backward_induction._CoreCandidate, Hashable],
+    frozendict[
+        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
+    ],
+    frozendict[
         backward_induction._CoreCandidate,
-        Mapping[ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[ReferenceName, backward_induction.ShapeDtypePytree],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
     ],
-    dict[
+    frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,
@@ -436,9 +443,9 @@ def test_a_width_dependent_published_weak_typing_is_refused_where_it_binds(
         decimal=DECIMAL_PRECISION,
     )
     assert {
-        len(candidates)
+        len(observed.bound_candidates(triple=triple))
         for observed in frontiers
-        for candidates in observed.candidates_by_triple.values()
+        for triple in observed.order
     } == {1}
     with pytest.raises(ExecutionPlanningError, match="scalar"):
         frontier.candidate(triple=triple, position=narrowest)
@@ -452,9 +459,9 @@ def test_a_uniformly_typed_published_scalar_binds_at_every_width(
     _, frontiers = _observe(monkeypatch=monkeypatch, convention=convention)
     frontier, triple, narrowest = _consumed_producer(frontiers=frontiers)
 
-    frontier.candidate(triple=triple, position=narrowest)
+    frontier, _ = frontier.candidate(triple=triple, position=narrowest)
 
-    assert len(frontier.candidates_by_triple[triple]) == narrowest + 1
+    assert len(frontier.bound_candidates(triple=triple)) == narrowest + 1
 
 
 @pytest.mark.parametrize("convention", ["weak", "strong"])

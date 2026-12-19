@@ -29,6 +29,7 @@ import pytest
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.regime_building import Q_and_F
 from _lcm.regime_building.ndimage import map_coordinates
+from _lcm.regime_building.shock_average import ShockAveragePlan
 from lcm import (
     AdditiveShockTransition,
     AgeGrid,
@@ -129,6 +130,21 @@ def _cost_reading_wealth(
     return jnp.where(is_poor, 0.01, 0.02) * wealth * jnp.exp(0.5 * next_xi)
 
 
+def _is_frail(health: DiscreteState) -> BoolND:
+    return health == 0
+
+
+def _cost_frail_or_poor(
+    *,
+    next_xi: ContinuousState,
+    next_health: DiscreteState,
+    is_poor: BoolND,
+    is_frail: BoolND,
+) -> FloatND:
+    scale = jnp.where(is_poor, 0.2, 0.4) * jnp.where(is_frail, 1.5, 1.0)
+    return scale * jnp.exp(0.5 * next_xi) * (1.0 + next_health)
+
+
 def _negative_cost(cost: FloatND) -> FloatND:
     return -cost
 
@@ -167,21 +183,32 @@ def _model(
     additive: bool,
     shock_reads_wealth: bool = False,
     off_grid: OffGrid = "extrapolate",
+    conditioners: Mapping[str, tuple[int, ...]] | None = None,
 ) -> Model:
+    """Build the bill model; `conditioners` adds a frailty input to the bill."""
     law = (
         AdditiveShockTransition(
             base="before_bill",
             shock="negative_cost",
-            conditioners={"is_poor": (0, 1)},
+            conditioners={"is_poor": (0, 1)}
+            if conditioners is None
+            else frozendict(conditioners),
         )
         if additive
         else _next_wealth
+    )
+    cost = (
+        _cost_reading_wealth
+        if shock_reads_wealth
+        else _cost
+        if conditioners is None
+        else _cost_frail_or_poor
     )
     alive = Regime(
         actions={"consumption": IrregSpacedGrid(points=np.array(CONSUMPTION_NODES))},
         states={
             "wealth": _wealth_grid(off_grid=off_grid),
-            "health": DiscreteGrid(_Health),
+            "health": DiscreteGrid(category_class=_Health),
         },
         shocks=("bill_shock",),
         state_transitions={
@@ -190,18 +217,19 @@ def _model(
         },
         functions={
             "utility": _utility,
-            "cost": _cost_reading_wealth if shock_reads_wealth else _cost,
+            "cost": cost,
             "is_poor": _is_poor,
             "before_bill": _before_bill,
         }
-        | ({"negative_cost": _negative_cost} if additive else {}),
+        | ({"negative_cost": _negative_cost} if additive else {})
+        | ({"is_frail": _is_frail} if conditioners is not None else {}),
     )
     dead = Regime(
         states={"wealth": _wealth_grid(off_grid=off_grid)},
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": (0, 1), "dead": (0, 1, 2)},
@@ -308,7 +336,7 @@ def _read_average(
     coordinate = get_irreg_coordinate(value=jnp.asarray(at), points=jnp.asarray(knots))
     return np.asarray(
         jax.vmap(
-            lambda c: map_coordinates(input=jnp.asarray(averaged), coordinates=[c])
+            lambda c: map_coordinates(input=jnp.asarray(averaged), coordinates=(c,))
         )(coordinate)
     )
 
@@ -400,6 +428,44 @@ def test_only_the_plain_law_maps_the_continuation_over_the_shock(
 
     assert observed
     assert all(axes == expected for axes in observed)
+
+
+def test_the_conditioner_axes_follow_the_shock_signature_not_the_written_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The averaged value's conditioner axes follow the declared reads of the shock.
+
+    `negative_cost` reads `cost`, which reads `is_poor` before `is_frail`; writing
+    the `conditioners` mapping in either order lays the axes out that way and
+    gives the same values.
+    """
+    observed: list[tuple[str, ...]] = []
+    original = Q_and_F.plan_shock_average
+
+    def observer[**P](
+        func: Callable[P, ShockAveragePlan | None],
+    ) -> Callable[P, ShockAveragePlan | None]:
+        def observe(*args: P.args, **kwargs: P.kwargs) -> ShockAveragePlan | None:
+            plan = func(*args, **kwargs)
+            if plan is not None:
+                observed.append(tuple(name for name, _ in plan.conditioners))
+            return plan
+
+        return observe
+
+    monkeypatch.setattr(Q_and_F, "plan_shock_average", observer(original))
+    values = [
+        _alive_values(
+            _model(additive=True, conditioners=dict.fromkeys(written, (0, 1)))
+        )
+        for written in (("is_frail", "is_poor"), ("is_poor", "is_frail"))
+    ]
+
+    assert observed
+    assert set(observed) == {("is_poor", "is_frail")}
+    assert values[0].keys() == values[1].keys()
+    for period, V in values[1].items():
+        np.testing.assert_array_equal(values[0][period], V)
 
 
 @pytest.mark.parametrize("period", [0, 1, 2])
@@ -527,7 +593,9 @@ class _HarmonicLinearSubclass(LinearExpectation):
         params: Mapping[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return PowerMean().aggregate(
-            values=values, weights=weights, params={"risk_aversion": jnp.asarray(2.0)}
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
         )
 
     def aggregate_scaled(
@@ -542,7 +610,7 @@ class _HarmonicLinearSubclass(LinearExpectation):
             values=values,
             coefficients=coefficients,
             shifts=shifts,
-            params={"risk_aversion": jnp.asarray(2.0)},
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
         )
 
 
@@ -623,7 +691,7 @@ def _ce_model(
         if ce_at_model and ce is not None
         else Model
     )(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": Transition(targets={"dead": (0,)}, law="dead")},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,

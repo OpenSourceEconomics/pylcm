@@ -7,48 +7,40 @@ snapshots or an automatic solve; those operations need their own allocation prof
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import jax
-import numpy as np
 import pandas as pd
 
 from _lcm.engine import placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
-from _lcm.params.mapping_leaf import LeafEntry, UserMappingLeaf
-from _lcm.params.sequence_leaf import UserSequenceLeaf
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
     require_transfer_headroom,
 )
 from _lcm.solution.retained_buffers import retained_solution_buffers
-from lcm.shocks import BaseInnovations, PhysicalValues, ShockOverride
+from _lcm.typing import SolutionResultBoundary
+from lcm.params import LeafEntry, UserMappingLeaf, UserSequenceLeaf
+from lcm.shocks import (
+    BaseInnovations,
+    PhysicalValues,
+    ShockOverride,
+    SimulationInitialConditionsInput,
+)
 from lcm.typing import (
-    ActionName,
+    PolicyActionGrids,
+    PolicyStates,
     PRNGKey,
-    StateName,
     UserParams,
     UserParamsNode,
 )
 
-if TYPE_CHECKING:
-    from lcm._solver_api.result import SolutionResult
-
-    type SolutionResultBoundary = SolutionResult
-else:
-    # The caller's result reaches this module unvalidated; `retained_solution_buffers`
-    # refuses any other class with its own error, before any field is read.
-    type SolutionResultBoundary = object
-
 # The caller inputs a budgeted public call owns: a simulation's initial
 # conditions, or a policy lookup's states and action grids.
 type EntryCallerInputs = (
-    Mapping[
-        StateName, jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride
-    ]
+    SimulationInitialConditionsInput
     | pd.DataFrame
-    | tuple[Mapping[StateName, jax.Array], Mapping[ActionName, jax.Array] | None]
+    | tuple[PolicyStates, PolicyActionGrids | None]
 )
 
 # A value the caller-array walk reaches: a parameter node, an entry input, the
@@ -108,8 +100,8 @@ def capture_simulation_entry_inputs(
     )
     require_transfer_headroom(
         live=inputs.footprint(solution=solution),
-        destination_bytes={},
-        scratch_bytes={},
+        destination_bytes=frozendict({}),
+        scratch_bytes=frozendict({}),
         budget_bytes=execution.device_memory_bytes,
         devices=placed_devices_for_ids(
             submesh_device_ids=(), visible_device_ids=execution.device_ids
@@ -136,8 +128,10 @@ def _caller_arrays(
         seen.add(id(value))
         if isinstance(value, jax.Array):
             arrays.append(value)
-        elif isinstance(value, UserMappingLeaf | UserSequenceLeaf):
-            pending.append(value.data)
+        elif isinstance(value, UserMappingLeaf):
+            pending.extend(value.data.values())
+        elif isinstance(value, UserSequenceLeaf):
+            pending.extend(value.data)
         elif isinstance(value, BaseInnovations | PhysicalValues):
             pending.append(value.values)
         elif isinstance(value, Mapping):

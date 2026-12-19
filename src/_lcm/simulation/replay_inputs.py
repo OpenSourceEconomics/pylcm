@@ -1,7 +1,6 @@
 """Addressed, period-local materialization of stored simulation replay payloads."""
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import numpy as np
@@ -13,9 +12,11 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
 )
+from _lcm.simulation.memory import SimulationMemory, read_value
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.value_reads import PeriodSimulationReads
-from _lcm.typing import ArtifactPayload, PytreeChild
+from _lcm.typing import ArgumentTree, PytreeChild
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.solver_api import (
     ArtifactKey,
@@ -40,7 +41,7 @@ type _PayloadPath = tuple[_PathStep, ...]
 
 def replay_payload_reads(
     *,
-    payload: ArtifactPayload,
+    payload: ArgumentTree,
     key: ArtifactKey,
     period: int,
     regime: RegimeName,
@@ -73,28 +74,34 @@ def place_replay_payload[T](
     regime: RegimeName,
     core: str,
     owner: PeriodSimulationReads,
+    memory: SimulationMemory | None,
     argument: ReferenceName = "payload",
-) -> T:
-    """Acquire the declared payload leaves and preserve its exact pytree shape."""
+) -> tuple[T, PeriodSimulationReads, SimulationMemory | None]:
+    """Acquire the declared payload leaves and preserve its exact pytree shape.
 
-    # keyword-only-exempt: library-callback=jax.tree_util.tree_map_with_path
-    def place(path: _PayloadPath, leaf: PytreeChild) -> PytreeChild:
-        if not isinstance(leaf, jax.Array | np.ndarray):
-            return leaf
-        return owner.read(
-            unit=regime,
-            read=_payload_read(
-                key=key,
-                period=period,
-                regime=regime,
-                core=core,
-                path=path,
-                argument=argument,
-            ),
-            value=leaf,
-        )
-
-    return jax.tree_util.tree_map_with_path(place, payload)
+    Returns the placed payload, the reads holding its leaves and the memory
+    charging those reads.
+    """
+    entries, treedef = jax.tree_util.tree_flatten_with_path(payload)
+    placed: list[PytreeChild] = []
+    for path, leaf in entries:
+        if isinstance(leaf, jax.Array | np.ndarray):
+            leaf, owner, memory = read_value(  # noqa: PLW2901 - the placed leaf replaces it
+                reads=owner,
+                memory=memory,
+                unit=regime,
+                read=_payload_read(
+                    key=key,
+                    period=period,
+                    regime=regime,
+                    core=core,
+                    path=path,
+                    argument=argument,
+                ),
+                value=leaf,
+            )
+        placed.append(leaf)
+    return jax.tree_util.tree_unflatten(treedef, placed), owner, memory
 
 
 def _payload_read(
@@ -157,9 +164,9 @@ class PreparedReplayReader:
         """Return the external reader's exact current-period payload reads."""
         return tuple(
             read
-            for key, payload in self.snapshot.artifacts.items()
+            for key in sorted(self.snapshot.artifacts)
             for read in replay_payload_reads(
-                payload=payload,
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
@@ -168,37 +175,45 @@ class PreparedReplayReader:
         )
 
     def build(
-        self, *, owner: PeriodSimulationReads, devices: tuple[jax.Device, ...]
-    ) -> ReplayReader:
-        """Build the reader against this period's owned device copies."""
-        payloads = {
-            key: place_replay_payload(
-                payload=payload,
+        self,
+        *,
+        owner: PeriodSimulationReads,
+        memory: SimulationMemory | None,
+        devices: tuple[jax.Device, ...],
+    ) -> tuple[ReplayReader, PeriodSimulationReads, SimulationMemory | None]:
+        """Build the reader against this period's owned device copies.
+
+        Returns the reader, the reads holding the placed payloads and the memory
+        charging those reads.
+        """
+        payloads = {}
+        for key in sorted(self.snapshot.artifacts):
+            payloads[key], owner, memory = place_replay_payload(
+                payload=self.snapshot.artifacts[key],
                 key=key,
                 period=self.context.step,
                 regime=self.context.regime_name,
                 core="simulation_external_replay",
                 owner=owner,
+                memory=memory,
             )
-            for key, payload in self.snapshot.artifacts.items()
-        }
         nodes = place_simulation_arguments(
-            arguments={
-                "state_nodes": self.context.state_nodes,
-                "action_nodes": self.context.action_nodes,
-            },
+            arguments=frozendict(
+                {
+                    "state_nodes": self.context.state_nodes,
+                    "action_nodes": self.context.action_nodes,
+                }
+            ),
             agent_arg_names=(),
             value_reads=(),
             devices=devices,
         )
         context = dataclasses.replace(
             self.context,
-            state_nodes=nodes["state_nodes"],
-            action_nodes=nodes["action_nodes"],
+            state_nodes=mapping_of(value=nodes["state_nodes"], leaf=jax.Array),
+            action_nodes=mapping_of(value=nodes["action_nodes"], leaf=jax.Array),
         )
-        snapshot = dataclasses.replace(
-            self.snapshot, artifacts=MappingProxyType(payloads)
-        )
+        snapshot = dataclasses.replace(self.snapshot, artifacts=frozendict(payloads))
         try:
             self.route.validate(snapshot=snapshot, context=context)
         except InvalidSimulationInputError:
@@ -223,4 +238,4 @@ class PreparedReplayReader:
                 "External replay route returned a non-callable reader at "
                 f"({context.step}, {context.regime_name!r})."
             )
-        return reader
+        return reader, owner, memory

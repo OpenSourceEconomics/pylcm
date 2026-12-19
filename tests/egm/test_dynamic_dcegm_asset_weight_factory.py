@@ -240,10 +240,12 @@ def test_actual_asset_factory_blends_weight_only_direct_channel_on_two_passives(
     assert absent.liquid_corner_data is corner
     changed: OracleContext = {
         **context,
-        "next_regime_to_continuation": {
-            **context["next_regime_to_continuation"],
-            "child": replace(child, query_data=absent),
-        },
+        "next_regime_to_continuation": frozendict(
+            {
+                **context["next_regime_to_continuation"],
+                "child": replace(child, query_data=absent),
+            }
+        ),
     }
     output, observations = _observe_choices(
         kernel=kernel,

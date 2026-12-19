@@ -13,14 +13,20 @@ import hashlib
 import json
 import math
 import time
-from typing import Any
+from typing import Protocol
+
+from .records import Record
 
 from . import core
 from .expressions import AdmissionError
 
 
+class _HashSink(Protocol):
+    def update(self, data: bytes, /) -> None: ...
+
+
 class SegmentIndex:
-    def __init__(self, problem: dict, model: dict, lane: list[str]):
+    def __init__(self, problem: Record, model: Record, lane: list[str]):
         self.problem, self.model, self.lane = problem, model, lane
         self.atoms = [model["by_id"][key] for key in lane]
         self.state_names = sorted(problem["states"])
@@ -89,19 +95,19 @@ class SegmentIndex:
                          "work": enumeration + unit * boundary_rows, "blocks": 1, "storage": (stop - start) * ns}
 
 
-def _hash_record(hasher: Any, key: str, start: int, stop: int, cost: dict) -> None:
+def _hash_record(hasher: _HashSink, key: str, start: int, stop: int, cost: dict[str, int]) -> None:
     hasher.update(json.dumps([key, start, stop, cost], sort_keys=True, separators=(",", ":")).encode())
     hasher.update(b"\n")
 
 
-def _materialize(problem: dict, model: dict, key: str, start: int, stop: int, cost: dict | None = None) -> dict:
+def _materialize(problem: Record, model: Record, key: str, start: int, stop: int, cost: dict[str, int] | None = None) -> Record:
     result, reason = core.segment(problem, model, model["lanes"][key], start, stop)
     if result is None or (cost is not None and result["cost"] != cost):
         raise AdmissionError("Compact/full segment contract mismatch: " + str(reason))
     return result
 
 
-def find_compact(problem: dict, budget: dict | None = None) -> dict:
+def find_compact(problem: Record, budget: dict[str, int | float] | None = None) -> Record:
     started = time.perf_counter()
     report = {"schema_version": 1, "status": "INVALID", "problem_sha256": core.digest(problem),
               "layers": {name: {"status": "NOT_RUN", "checks": 0, "notes": []} for name in core.LAYERS}, "diagnostics": []}
@@ -212,7 +218,7 @@ def find_compact(problem: dict, budget: dict | None = None) -> dict:
     return report
 
 
-def verify_compact(problem: dict, report: dict) -> dict:
+def verify_compact(problem: Record, report: Record) -> Record:
     """Check all inequalities and an attaining path without running optimization."""
     errors = []
     def require(condition: bool, message: str) -> None:

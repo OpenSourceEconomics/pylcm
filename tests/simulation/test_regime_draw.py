@@ -1,13 +1,11 @@
 """The realized regime draw over per-agent probability distributions."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 
 from _lcm.simulation.transitions import draw_key_from_dict
 
-_REGIME_IDS = MappingProxyType({"working": jnp.int32(0), "dead": jnp.int32(1)})
+_REGIME_IDS = frozendict({"working": jnp.int32(0), "dead": jnp.int32(1)})
 
 
 def test_regime_draw_broadcasts_unbatched_distribution() -> None:
@@ -15,8 +13,8 @@ def test_regime_draw_broadcasts_unbatched_distribution() -> None:
     yields one shared distribution; the draw broadcasts it across every
     agent's key instead of failing the per-agent vmap."""
     keys = jax.random.split(jax.random.key(0), 4)
-    probs = MappingProxyType({"working": jnp.asarray(1.0), "dead": jnp.asarray(0.0)})
-    ids = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
+    probs = frozendict({"working": jnp.asarray(1.0), "dead": jnp.asarray(0.0)})
+    ids, _ = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
     assert ids.shape == (4,)
     assert bool((ids == 0).all())
 
@@ -24,10 +22,10 @@ def test_regime_draw_broadcasts_unbatched_distribution() -> None:
 def test_regime_draw_uses_per_agent_distributions() -> None:
     """Per-agent probability vectors give each agent its own draw."""
     keys = jax.random.split(jax.random.key(0), 2)
-    probs = MappingProxyType(
+    probs = frozendict(
         {"working": jnp.asarray([1.0, 0.0]), "dead": jnp.asarray([0.0, 1.0])}
     )
-    ids = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
+    ids, _ = draw_key_from_dict(d=probs, regime_names_to_ids=_REGIME_IDS, keys=keys)
     assert ids.tolist() == [0, 1]
 
 
@@ -40,7 +38,7 @@ def test_regime_draw_is_invariant_to_dict_insertion_order() -> None:
     since `regime_names_to_ids` is the only thing that should determine which
     probability row pairs with which regime id.
     """
-    regime_names_to_ids = MappingProxyType(
+    regime_names_to_ids = frozendict(
         {"working": jnp.int32(0), "retired": jnp.int32(1), "dead": jnp.int32(2)}
     )
     keys = jax.random.split(jax.random.key(0), 8)
@@ -49,16 +47,16 @@ def test_regime_draw_is_invariant_to_dict_insertion_order() -> None:
         "retired": jnp.full(8, 0.3),
         "dead": jnp.full(8, 0.5),
     }
-    declared_order = MappingProxyType(
+    declared_order = frozendict(
         {name: probs_by_name[name] for name in ("working", "retired", "dead")}
     )
-    alphabetical_order = MappingProxyType(
+    alphabetical_order = frozendict(
         {name: probs_by_name[name] for name in sorted(probs_by_name)}
     )
-    got_declared = draw_key_from_dict(
+    got_declared, _ = draw_key_from_dict(
         d=declared_order, regime_names_to_ids=regime_names_to_ids, keys=keys
     )
-    got_alphabetical = draw_key_from_dict(
+    got_alphabetical, _ = draw_key_from_dict(
         d=alphabetical_order, regime_names_to_ids=regime_names_to_ids, keys=keys
     )
     assert got_declared.tolist() == got_alphabetical.tolist()

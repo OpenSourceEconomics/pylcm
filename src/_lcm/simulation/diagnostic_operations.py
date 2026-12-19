@@ -2,18 +2,21 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
 from jaxtyping import Integer
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.simulation.host_operations import StaticArgument
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from _lcm.utils.logging import LogLevel, _owned_values, non_finite_by_regime
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import BoolND, FloatND, Int1D, ReferenceName
+
+type _ScalarInteger = Integer[jax.Array, ""]
+type _RegimeMatrix = Integer[jax.Array, "regime regime"]
 
 
 def period_value_flags(
@@ -23,9 +26,7 @@ def period_value_flags(
     return non_finite_by_regime(values=values, in_regime=in_regime)
 
 
-def owned_value_nan_count(
-    *, value: FloatND, in_regime: BoolND
-) -> Integer[jax.Array, ""]:
+def owned_value_nan_count(*, value: FloatND, in_regime: BoolND) -> _ScalarInteger:
     """Count precisely the NaNs that the existing masked validate_V receives."""
     owned = _owned_values(value=value, in_regime=in_regime)
     return jnp.sum(jnp.isnan(owned))
@@ -33,7 +34,7 @@ def owned_value_nan_count(
 
 def transition_counts(
     *, prev_regime_ids: Int1D, new_regime_ids: Int1D, sorted_ids: tuple[int, ...]
-) -> Integer[jax.Array, "regime regime"]:
+) -> _RegimeMatrix:
     """Keep the original ordered transition count tensor expression."""
     id_array = jnp.array(sorted_ids)
     from_one_hot = prev_regime_ids[:, None] == id_array[None, :]
@@ -47,17 +48,20 @@ def profiled_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     sorted_ids: tuple[int, ...],
-) -> list[list[int]]:
+) -> tuple[tuple[tuple[int, ...], ...], SimulationMemory]:
     """Return host counts after admitting the exact current diagnostic operation."""
-    return memory.run(
+    counts, memory = memory.run(
         function=transition_counts,
-        arguments={
-            "prev_regime_ids": prev_regime_ids,
-            "new_regime_ids": new_regime_ids,
-        },
+        arguments=frozendict(
+            {
+                "prev_regime_ids": prev_regime_ids,
+                "new_regime_ids": new_regime_ids,
+            }
+        ),
         agent_arg_names=("prev_regime_ids", "new_regime_ids"),
-        static_arguments={"sorted_ids": sorted_ids},
-    ).tolist()
+        static_arguments=frozendict({"sorted_ids": sorted_ids}),
+    )
+    return tuple(tuple(row) for row in counts.tolist()), memory
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -65,10 +69,10 @@ class DiagnosticBinding:
     """One exact operation with abstract inputs; executable out_info owns its shape."""
 
     function: Callable[..., PytreeValue]
-    arguments: MappingProxyType[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: CoreArguments
     agent_arg_names: tuple[ReferenceName, ...]
-    static_arguments: MappingProxyType[str, StaticArgument] = field(
-        default_factory=lambda: MappingProxyType({})
+    static_arguments: frozendict[str, StaticArgument] = field(
+        default_factory=lambda: frozendict({})
     )
     agent_outputs: bool = False
 
@@ -105,14 +109,14 @@ def diagnostic_bindings(
         bindings.append(
             DiagnosticBinding(
                 function=period_value_flags,
-                arguments=MappingProxyType({"values": values, "in_regime": in_regime}),
+                arguments=frozendict({"values": values, "in_regime": in_regime}),
                 agent_arg_names=("values", "in_regime"),
             )
         )
         bindings.extend(
             DiagnosticBinding(
                 function=owned_value_nan_count,
-                arguments=MappingProxyType({"value": value, "in_regime": mask}),
+                arguments=frozendict({"value": value, "in_regime": mask}),
                 agent_arg_names=("value", "in_regime"),
             )
             for value, mask in zip(values, in_regime, strict=True)
@@ -121,14 +125,14 @@ def diagnostic_bindings(
         bindings.append(
             DiagnosticBinding(
                 function=transition_counts,
-                arguments=MappingProxyType(
+                arguments=frozendict(
                     {
                         "prev_regime_ids": prev_regime_ids,
                         "new_regime_ids": new_regime_ids,
                     }
                 ),
                 agent_arg_names=("prev_regime_ids", "new_regime_ids"),
-                static_arguments=MappingProxyType({"sorted_ids": sorted_ids}),
+                static_arguments=frozendict({"sorted_ids": sorted_ids}),
             )
         )
     return tuple(bindings)

@@ -30,7 +30,13 @@ from lcm import (
 )
 from lcm.regime import Regime as UserRegime
 from lcm.transition import ModelEdges
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 
 BEQUEST_SCALE = 0.8
 
@@ -42,36 +48,38 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _impute_pension_wealth(aime: float) -> float:
+def _impute_pension_wealth(aime: ContinuousState) -> ContinuousState:
     return aime * 0.1
 
 
-def _impute_pension_wealth_by_age(age: float) -> float:
+def _impute_pension_wealth_by_age(age: float) -> ContinuousState:
     """Retirement's solve-phase imputation, from what `retired` itself knows."""
-    return age * 0.1
+    return jnp.asarray(age * 0.1)
 
 
-def _evolve_pension_wealth(pension_wealth: float) -> float:
+def _evolve_pension_wealth(pension_wealth: ContinuousState) -> ContinuousState:
     return pension_wealth * 1.03
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _next_aime(aime: float) -> float:
+def _next_aime(aime: ContinuousState) -> ContinuousState:
     return aime
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _retired_utility(pension_wealth: float) -> FloatND:
+def _retired_utility(pension_wealth: ContinuousState) -> FloatND:
     return jnp.log(pension_wealth + 1.0)
 
 
-def _bequest_utility(pension_wealth: float) -> FloatND:
+def _bequest_utility(pension_wealth: ContinuousState) -> FloatND:
     """Bequest, asserted upon death over the wealth `dead` carries.
 
     Reads `pension_wealth` — the terminal regime's OWN state — not a `next_<state>`
@@ -144,7 +152,9 @@ def _working() -> UserRegime:
     value, because that value belongs to the period the target is in.
     """
 
-    def _feasible_plain(*, consumption: float, wealth: float) -> bool:
+    def _feasible_plain(
+        *, consumption: ContinuousAction, wealth: ContinuousState
+    ) -> BoolND:
         return consumption <= wealth
 
     return UserRegime(

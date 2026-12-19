@@ -15,7 +15,10 @@ from _lcm.egm.dcegm_query import DCEGMQuery, DCEGMQueryResult
 from _lcm.egm.published_policy import EGMSimPolicy
 from _lcm.egm.query_data import EGMQueryData, QueryNodeKind
 from _lcm.egm.step import _EGMStep
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.dcegm import _DCEGMPeriodKernel
 from _lcm.solution.egm import (
     _EGMCore,
@@ -211,7 +214,7 @@ def _produced_row(*, literal: bool) -> tuple[EGMCarry, float]:
     assert isinstance(step, _EGMStep)
     assert step.pieces.feasibility_func is None
     output = kernel(
-        compiled_cores={"replay": program.function},
+        compiled_cores=frozendict({"replay": program.function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -268,7 +271,7 @@ def _installed_reads(
     assert isinstance(query, DCEGMQuery)
     assert query.model.authority.target_periods == (1,)
     materialized = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     )
     arguments = materialized.arguments
     landed = arguments["next_liquid"]
@@ -331,7 +334,7 @@ def _installed_reads(
             "row_gradients": jnp.asarray(1.0, dtype=grid.dtype),
             "passive_values": (),
             "passive_grids": (),
-            "pool": {**pool, "liquid": point},
+            "pool": frozendict({**pool, "liquid": point}),
             "resource_gradient": jnp.asarray(1.0, dtype=grid.dtype),
             "floor_state": floor_state,
         }

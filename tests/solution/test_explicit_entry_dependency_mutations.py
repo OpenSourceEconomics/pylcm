@@ -22,7 +22,14 @@ from lcm import (
     StochasticTransition,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -74,15 +81,15 @@ def _good_probs(next_shock: ScalarFloat) -> FloatND:
     )
 
 
-def _two_process_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+def _two_process_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
     return shock + 10.0 * other
 
 
-def _good_utility(*, good: DiscreteState, shock: ScalarFloat) -> FloatND:
+def _good_utility(*, good: DiscreteState, shock: ContinuousState) -> FloatND:
     return good + 0.0 * shock
 
 
-def _wealth_utility(*, wealth: ScalarFloat, shock: ScalarFloat) -> FloatND:
+def _wealth_utility(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
     return wealth + 0.0 * shock
 
 
@@ -118,14 +125,14 @@ def test_explicit_entry_feeds_another_explicit_entry(
     )
     model = Model(
         regimes={
+            "target": Regime(
+                states=target_states,
+                functions={"utility": _two_process_utility},
+            ),
             "source": Regime(
                 state_transitions=state_transitions,
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states=target_states,
-                functions={"utility": _two_process_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -172,13 +179,13 @@ def test_explicit_entry_feeds_stochastic_weight_law(
     )
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions=state_transitions,
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states=target_states,
                 functions={"utility": _good_utility},
+            ),
+            "source": Regime(
+                state_transitions=state_transitions,
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -232,13 +239,13 @@ def test_explicit_entry_feeds_an_ordinary_deterministic_law(
     )
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions=state_transitions,
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states=target_states,
                 functions={"utility": _wealth_utility},
+            ),
+            "source": Regime(
+                state_transitions=state_transitions,
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

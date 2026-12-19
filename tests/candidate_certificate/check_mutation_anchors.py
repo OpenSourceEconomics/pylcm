@@ -15,6 +15,7 @@ Exit status:
 # ruff: noqa: E402  (the repository root must be importable before the registries are)
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,23 +24,40 @@ sys.path.insert(0, str(ROOT))
 from tests import test_simulation_candidate_program_certificate as campaign
 from tests.candidate_certificate import direct_flow
 
+_CHECKED_REGISTRIES = ("_PROFILED_HELPER_MUTATIONS",)
+
+
+def unchecked_registries() -> list[str]:
+    """Name each mutation registry of the campaign this check does not read."""
+    return sorted(
+        name
+        for name, value in vars(campaign).items()
+        if name.endswith("_MUTATIONS")
+        and isinstance(value, dict)
+        and name not in _CHECKED_REGISTRIES
+    )
+
+
+# A direct-flow mutation-spec builder: `repo_root` in, specs by mutation name out.
+type SpecBuilder = Callable[..., dict[str, dict[str, str]]]
+
+
+def direct_flow_builders() -> dict[str, SpecBuilder]:
+    """Every direct-flow mutation-spec builder; each raises on a lost anchor."""
+    return {
+        name: value
+        for name, value in vars(direct_flow).items()
+        if name.endswith("_mutation_specs")
+        and not name.startswith("_")
+        and callable(value)
+    }
+
 
 def collect_anchors() -> dict[str, tuple[str, str]]:
     """Return `{mutation name: (repo-relative path, literal snippet)}`."""
     anchors: dict[str, tuple[str, str]] = {}
-    for name, (old, _new) in campaign._RANDOM_HELPER_MUTATIONS.items():
-        anchors[name] = ("src/_lcm/simulation/random.py", old)
-    registries = (
-        campaign._PROFILED_HELPER_MUTATIONS,
-        campaign._FINITE_POLICY_MUTATIONS,
-        campaign._COMBINED_INPUT_MUTATIONS,
-        campaign._EAGER_PLACEMENT_MUTATIONS,
-        campaign._FINITE_BUDGET_MUTATIONS,
-        campaign._SOLVE_READINESS_MUTATIONS,
-    )
-    for registry in registries:
-        for name, (relative, old, _new) in registry.items():
-            anchors[name] = (relative, old)
+    for name, (relative, old, _new) in campaign._PROFILED_HELPER_MUTATIONS.items():
+        anchors[name] = (relative, old)
     return anchors
 
 
@@ -53,13 +71,17 @@ def main() -> int:
             defects.append(
                 f"{name}: {relative} holds the anchor {count} times (need 1)"
             )
+    defects.extend(
+        f"{name}: a campaign mutation registry this check does not read"
+        for name in unchecked_registries()
+    )
     # The direct-flow registries build their specs from the live tree and raise
-    # on a lost anchor themselves; building them is the check.
-    try:
-        direct_flow.direct_flow_mutation_specs(repo_root=ROOT)
-        direct_flow.supplemental_direct_flow_mutation_specs(repo_root=ROOT)
-    except AssertionError as error:
-        defects.append(f"direct-flow registry: {error}")
+    # on a lost anchor themselves; building every one of them is the check.
+    for name, build in sorted(direct_flow_builders().items()):
+        try:
+            build(repo_root=ROOT)
+        except (AssertionError, ValueError) as error:
+            defects.append(f"direct-flow registry {name}: {error}")
     for line in defects:
         print(line, file=sys.stderr)
     return 1 if defects else 0

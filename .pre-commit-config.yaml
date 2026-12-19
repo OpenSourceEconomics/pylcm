@@ -21,7 +21,7 @@ repos:
         args:
           - --maxkb=10000
       - id: check-ast
-        language_version: python3.14
+        language_version: python3.15
       - id: check-case-conflict
       - id: check-docstring-first
       - id: check-merge-conflict
@@ -29,7 +29,7 @@ repos:
       - id: check-vcs-permalinks
       - id: check-yaml
       - id: debug-statements
-        language_version: python3.14
+        language_version: python3.15
       - id: end-of-file-fixer
       - id: fix-byte-order-marker
         types:
@@ -41,7 +41,7 @@ repos:
       - id: name-tests-test
         args:
           - --pytest-test-first
-        exclude: tests/mock_regime.py|tests/collective_fixtures.py|tests/single_member.py|tests/envelope_configs.py|^tests/test_models/|^tests/data/|^tests/egm/_|^tests/execution/_|^tests/params/_|^tests/regime_building/_|^tests/solution/_|^tests/simulation/_|^tests/simulation/initial_conditions/_|^tests/ci/|^tests/candidate_certificate/|^tests/conformance_solver/|^tests/regime_finder/(?!test_).*\.py$
+        exclude: tests/mock_regime.py|tests/hash_seed.py|tests/collective_fixtures.py|tests/single_member.py|tests/envelope_configs.py|^tests/test_models/|^tests/data/|^tests/egm/_|^tests/execution/_|^tests/params/_|^tests/regime_building/_|^tests/solution/_|^tests/simulation/_|^tests/simulation/initial_conditions/_|^tests/ci/|^tests/candidate_certificate/|^tests/conformance_solver/|^tests/regime_finder/(?!test_).*\.py$
       - id: no-commit-to-branch
         args:
           - --branch
@@ -56,7 +56,7 @@ repos:
     hooks:
       - id: check-github-workflows
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.7
     hooks:
       - id: ruff-check
         args:
@@ -74,14 +74,14 @@ repos:
           - pyi
           - python
   - repo: https://github.com/astral-sh/ty-pre-commit
-    rev: v1.1.0
+    rev: v1.4.0
     hooks:
       - id: ty
         # Run ty directly so import resolution uses `[tool.ty] environment.python`.
         # Keep this dependency pin aligned with the hook revision above.
         entry: ty check
         additional_dependencies:
-          - ty==1.1.0
+          - ty==1.4.0
   - repo: https://github.com/kynan/nbstripout
     rev: 0.9.2
     hooks:
@@ -138,13 +138,13 @@ repos:
         language: script
         pass_filenames: false
         always_run: true
-      # The candidate certificate pins every certified source by digest in two
-      # files, the generated inventory and the hand-maintained seal map. An edit
-      # under `src/` that leaves them stale fails the certificate tests on every
-      # CI platform and nowhere earlier; this check takes well under a second
-      # and names the `--fix` that reseals both. Exit 2 means the drift is an
-      # AST corridor pin instead, which `repin_corridors.py` re-anchors for the
-      # sources whose edit was intended; see docs/development/certification.md.
+      # The candidate certificate seals the code of every certified source in two
+      # files, the generated inventory and the hand-maintained seal map. A code
+      # edit under `src/` that leaves them stale fails the certificate tests on
+      # every CI platform and nowhere earlier; this check takes a few seconds and
+      # names the `--fix` that reseals both. Return status 2 means a statement or
+      # declaration check failed, which no reseal repairs; see
+      # docs/development/certification.md.
       - id: candidate-certificate-seals
         name: candidate certificate seals match the tree
         entry: pixi run python tests/candidate_certificate/check_seals.py
@@ -212,6 +212,52 @@ repos:
         language: system
         files: ^((src|tests|benchmarks)/.*\.py|docs/.*\.ipynb)$
         exclude: ^src/_lcm_regime_finder/
+        require_serial: true
+      # Check direct iteration and comprehensions across the entire source tree.
+      # The loop and display rules for mappings cover the engine and the public
+      # package; the imported regime finder is outside them. The rule for a
+      # loop that raises or returns an element (`--pick-files`) is enforced file
+      # by file: 207 findings in 81 other files of the two packages remain; add
+      # a file to its list when it is clean. The set rule (MOR006) skips the two
+      # files listed below, whose findings the Bellman IR ordering change
+      # removes; drop them from the list with that change.
+      - id: mapping-order
+        name: positions come from names, not the order of a mapping or a set
+        entry: pixi run -e type-checking python -m tests.ci.mapping_order
+        args:
+          - --iteration-files=.*
+          - --loop-files=^src/(?:_lcm|lcm)/
+          - --pick-files=^src/_lcm/time_validation\.py$
+          - --set-declarations=src
+          - |-
+            --set-files=(?x)^(?!src/(?:
+               _lcm/bellman_compiler/frontend/lower
+              |_lcm/bellman_compiler/rules/graph/additive_split
+            )\.py$)
+        language: system
+        files: ^src/.*\.py$
+        require_serial: true
+      # This check scans the whole engine.
+      - id: engine-mapping-annotations
+        name: engine annotations use concrete mapping types
+        entry: pixi run -e type-checking python -m tests.ci.engine_mapping_annotations
+        language: system
+        files: ^(src/_lcm/.*|tests/ci/engine_mapping_annotations)\.py$
+        pass_filenames: false
+        require_serial: true
+      # Mutable containers at engine boundaries, mutable module and instance
+      # state, untyped ContextVars, TypedDicts, casts to frozendict/tuple/frozenset
+      # and stored or cached writable NumPy arrays (IMM001-IMM012, see the module
+      # docstring). Over `src/lcm` too: its private modules fully, its public
+      # modules except for the public-input positions the module docstring names.
+      # In both packages no object changes after construction (IMM013-IMM016:
+      # attributes set after construction, `global`/`nonlocal`, ContextVar.set,
+      # `cached_property`); the public-input positions exempt no rebinding.
+      - id: immutable-boundaries
+        name: engine boundaries carry immutable containers
+        entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
+        language: system
+        files: ^src/(_lcm|lcm)/.*\.py$
         require_serial: true
       # Whole-repository analysis: a change in one file can orphan code in another.
       - id: dead-code
@@ -282,24 +328,23 @@ repos:
           - python
 ci:
   autoupdate_schedule: monthly
-  # pre-commit.ci has no pixi environments and blocks network at hook runtime;
-  # the GitHub Actions run-ty job covers type checking and the keyword-only and
-  # precise-annotation conventions, while pixi-lock-check needs a pixi binary
-  # that pre-commit.ci does not provide.
-  # CPU manifest contract tests also check canonical bytes; the local fixing
-  # hook requires Pixi and therefore runs only in developer clones.
+  # pre-commit.ci has no pixi environments and blocks network at hook runtime.
+  # The two jobs of .github/workflows/ty.yml run every hook below instead,
+  # except `pre-push-hooks-installed`, which asks about the local clone, and
+  # the fill mode of `ci-workload-weights`, whose CI side is cpu.yml's
+  # `workload-weights` job; tests/ci/test_ci_workloads_manifest.py holds that.
   #
   # The two script hooks live in the `.ai-instructions` submodule, which
   # pre-commit.ci does not check out, so there they fail as a missing
-  # executable rather than running. `pre-push-hooks-installed` asks about the
-  # local clone and is meaningless on a runner anyway; the notebook check does
-  # lose CI coverage and holds only where the submodule is present, which is
-  # every developer clone and no CI job here.
+  # executable rather than running.
   skip:
     - candidate-certificate-seals
     - candidate-certificate-anchors
     - keyword-only-convention
     - precise-annotations
+    - mapping-order
+    - engine-mapping-annotations
+    - immutable-boundaries
     - dead-code
     - ty
     - pixi-lock-check

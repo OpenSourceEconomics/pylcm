@@ -24,22 +24,19 @@ Forward simulation reads a component's values through a `ComponentValueSource`:
 `SolvingComponentValues` solves each component as its agents are simulated,
 and `UploadedComponentValues` places a retained component back on the device.
 
-A component job solves a selection of the codes: `selected_components` scopes
-the schedules a solve or a simulation starts to those codes. A selected
-schedule retains its codes on the host and never publishes a result; its
-simulation holds the rows of its codes' agents alone.
+A component job solves a selection of the codes: the solve or simulation it
+starts passes those codes to the one schedule it builds. A selected schedule
+retains its codes on the host and never publishes a result; its simulation
+holds the rows of its codes' agents alone.
 """
 
+import copy
 import dataclasses
 import json
 import logging
 import math
-from collections.abc import Callable, Generator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 import jax
 import numpy as np
@@ -54,16 +51,22 @@ from _lcm.persistence.solution import (
     place_stored_leaf,
 )
 from _lcm.processes.grid_resolution import ProcessGridResolver
+from _lcm.simulation.agent_groups import AcquiredComponent, ComponentProgress
 from _lcm.solution import backward_induction
 from _lcm.solution.backward_induction import ExecutableCache
-from _lcm.solution.contract import BackwardInductionResult, PeriodKernel
+from _lcm.solution.contract import (
+    BackwardInductionResult,
+    PeriodKernel,
+    SolvedPolicies,
+    values_not_on_disk,
+)
 from _lcm.solution.diagnostics import (
-    FeasibilityWarnings,
-    collect_component_feasibility_warnings,
+    add_feasibility_counts,
     emit_component_feasibility_warnings,
 )
 from _lcm.solution.grid_search import _GridSearchPeriodKernel
 from _lcm.solution.host_values import (
+    StoredValues,
     is_host_value,
     value_storage_error,
     wait_for_host_copies,
@@ -76,23 +79,14 @@ from _lcm.solution.v_topology import (
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
-    PeriodToRegimeToSimulationPolicy,
+    ReadOnlyHostArray,
     RegimeName,
     StateName,
 )
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
-from lcm._solver_api.stores import ArtifactStore, ValueStore, _ValueStoreBoundary
+from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStore, ValueStoreBoundary
 from lcm.exceptions import ExecutionPlanningError
-
-if TYPE_CHECKING:
-    type _ComponentBlocks = MappingProxyType[
-        int, MappingProxyType[RegimeName, jax.Array]
-    ]
-else:
-    # A component's blocks are read and deleted by the schedule itself; the
-    # runtime annotation check must not walk them while they are being retired.
-    type _ComponentBlocks = object
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -127,6 +121,8 @@ class _ArchivedBlock:
 # One retained block of one code: a host NumPy array, the pinned host array a
 # solve with host storage made, or a block written to the solve's archive.
 type _HostBlock = np.ndarray | jax.Array | _ArchivedBlock
+# A block the retention holds: a read-only copy of a NumPy block, or as above.
+type _RetainedBlock = ReadOnlyHostArray | jax.Array | _ArchivedBlock
 
 
 def _block_array(block: _HostBlock) -> np.ndarray | jax.Array:
@@ -144,9 +140,9 @@ type _Coordinate = tuple[int, RegimeName]
 # One payload channel a solve result publishes: per-period, per-regime payloads
 # or an addressed artifact store.
 type _PublishedChannel = (
-    PeriodToRegimeToSimulationPolicy
-    | MappingProxyType[int, MappingProxyType[RegimeName, SolverDiagnostics]]
-    | ArtifactStore
+    SolvedPolicies
+    | frozendict[int, frozendict[RegimeName, SolverDiagnostics]]
+    | ArtifactStoreBoundary
 )
 
 
@@ -165,7 +161,7 @@ class InvariantComponent:
 
 
 def invariant_components(
-    *, regimes: Mapping[RegimeName, Regime], state_name: StateName
+    *, regimes: frozendict[RegimeName, Regime], state_name: StateName
 ) -> tuple[InvariantComponent, ...]:
     """Return one component per code of the blocked state, in grid order.
 
@@ -182,14 +178,15 @@ def invariant_components(
         )
         for name, regime in regimes.items()
     }
-    codes = next(iter(grids.values()))
-    if any(other != codes for other in grids.values()):
+    layouts = frozenset(grids.values())
+    if len(layouts) != 1:
         msg = (
             f"The block-major schedule takes one component per code of "
             f"{state_name!r}, but the regimes hold different codes: {grids!r}. "
             f"{_REMEDY}"
         )
         raise ExecutionPlanningError(msg)
+    (codes,) = layouts
     return tuple(
         InvariantComponent(state_name=state_name, start=start, code=code)
         for start, code in enumerate(codes)
@@ -197,8 +194,8 @@ def invariant_components(
 
 
 def component_regimes(
-    *, regimes: Mapping[RegimeName, Regime], component: InvariantComponent
-) -> MappingProxyType[RegimeName, Regime]:
+    *, regimes: frozendict[RegimeName, Regime], component: InvariantComponent
+) -> frozendict[RegimeName, Regime]:
     """Return the regimes as one component solves them.
 
     Each regime's grid of the state holds the component's code alone, built on
@@ -212,7 +209,7 @@ def component_regimes(
             kernel, or holds no program for the code.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: dataclasses.replace(
                 regime,
@@ -222,7 +219,7 @@ def component_regimes(
                         space=regime.solution._base_state_action_space,  # noqa: SLF001
                         binding=_component_binding(component=component),
                     ),
-                    period_kernels=MappingProxyType(
+                    period_kernels=frozendict(
                         {
                             period: _component_kernel(
                                 kernel=kernel, component=component, regime_name=name
@@ -277,7 +274,7 @@ def _component_kernel(
             f"exactly one. {_REMEDY}"
         )
         raise ExecutionPlanningError(msg)
-    return dataclasses.replace(kernel, _core_programs=MappingProxyType(selected))
+    return dataclasses.replace(kernel, _core_programs=frozendict(selected))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -369,7 +366,7 @@ class ComponentRetentionRecord:
     codes: tuple[int, ...]
     """Codes retained, in grid order."""
 
-    host_bytes_by_code: MappingProxyType[int, int]
+    host_bytes_by_code: frozendict[int, int]
     """Host bytes each code's retained values occupy."""
 
     device_to_host_bytes: int
@@ -378,7 +375,7 @@ class ComponentRetentionRecord:
     host_to_device_bytes: int
     """Bytes placed back on devices for simulation, summed over every upload."""
 
-    full_value_bytes_by_device: MappingProxyType[int, int]
+    full_value_bytes_by_device: frozendict[int, int]
     """Bytes every complete value would occupy on each device at once."""
 
     def to_json(self) -> str:
@@ -401,6 +398,17 @@ class ComponentRetentionRecord:
         )
 
 
+@dataclass(frozen=True, kw_only=True, eq=False)
+class _RetainedCode:
+    """One code's retained host blocks, written once."""
+
+    blocks: frozendict[_Coordinate, _RetainedBlock]
+    """The code's block of every solved value."""
+
+    device_to_host_bytes: int
+    """Bytes copied from devices to the host to retain the code."""
+
+
 class RetainedComponentValues:
     """The host-retained values of one block-major solve, and their owner.
 
@@ -408,6 +416,10 @@ class RetainedComponentValues:
     here is cached on a device: an assembled value or an uploaded component is
     a fresh array owned by its reader. The owner is referenced only by the
     result it backs, so dropping that result frees every block.
+
+    A retention is a value: retaining a code returns the retention that holds
+    it and leaves this one as it was. The loop that solves the codes carries
+    the latest one.
     """
 
     def __init__(
@@ -415,7 +427,9 @@ class RetainedComponentValues:
         *,
         state_name: StateName,
         codes: tuple[int, ...],
-        layouts: Mapping[_Coordinate, ValueLayout],
+        layouts: frozendict[_Coordinate, ValueLayout],
+        regime_names: tuple[RegimeName, ...],
+        n_steps: int,
         budget_bytes: int | None,
         archive: BlockedSolutionArchive | None = None,
     ) -> None:
@@ -424,20 +438,24 @@ class RetainedComponentValues:
         With an `archive`, each retained code's blocks are written to it and only
         their description is held.
         """
-        self._coverage = ComponentCoverage(
+        self._empty_coverage = ComponentCoverage(
             state_name=state_name, codes=codes, entries=frozenset(layouts)
         )
-        self._layouts = MappingProxyType(dict(layouts))
-        self._coordinates: tuple[_Coordinate, ...] = ()
+        self._layouts = layouts
+        self._coordinates = tuple(
+            (step, name)
+            for step in range(n_steps)
+            for name in regime_names
+            if (step, name) in layouts
+        )
+        if len(self._coordinates) != len(layouts):
+            raise ExecutionPlanningError("The model must cover every value layout.")
         self._budget_bytes = budget_bytes
-        # A block is a NumPy array, or a pinned host array when the solve kept
-        # its values with host storage.
-        self._blocks: dict[int, MappingProxyType[_Coordinate, _HostBlock]] = {}
-        self._device_to_host_bytes = 0
-        self._host_to_device_bytes = 0
+        # The coverage and the byte totals are derived from these records.
+        self._codes: frozendict[int, _RetainedCode] = frozendict()
         self._archive = archive
         if archive is not None:
-            archive.prepare(codes=codes)
+            archive.prepare(codes=codes, coordinates=self._coordinates)
 
     @property
     def archive_file(self) -> _ArchiveFile | None:
@@ -446,95 +464,123 @@ class RetainedComponentValues:
 
     @property
     def coverage(self) -> ComponentCoverage:
-        """Return the codes retained so far and the domain each covers."""
-        return self._coverage
+        """Return the codes retained so far, in grid order, and their domain."""
+        return dataclasses.replace(
+            self._empty_coverage,
+            covered=tuple(
+                code for code in self._empty_coverage.codes if code in self._codes
+            ),
+        )
 
     @property
-    def layouts(self) -> MappingProxyType[_Coordinate, ValueLayout]:
+    def retained_codes(self) -> frozendict[int, _RetainedCode]:
+        """Return the record of every code retained so far."""
+        return self._codes
+
+    def with_retained(
+        self, *, retained: frozendict[int, _RetainedCode]
+    ) -> RetainedComponentValues:
+        """Return this retention holding the records `retained` instead of its own."""
+        other = copy.copy(self)
+        other._codes = retained  # noqa: SLF001 - the copy made on the line above
+        return other
+
+    @property
+    def layouts(self) -> frozendict[_Coordinate, ValueLayout]:
         """Return the published layout of every solved value."""
         return self._layouts
 
     @property
     def coordinates(self) -> tuple[_Coordinate, ...]:
-        """Return every solved coordinate in the order the solve published it.
-
-        Every component publishes in the same order, the period-major loop's,
-        which the first retained component records.
-        """
+        """Return solved coordinates by time step, then regime id."""
         return self._coordinates
 
-    def retain(self, *, code: int, blocks: _ComponentBlocks) -> None:
+    def retain(self, *, code: int, blocks: StoredValues) -> RetainedComponentValues:
         """Copy one component's values to the host, then delete them on the device.
 
         The host copy completes before any buffer is deleted, so a reader still
         in flight on the device finishes first.
+
+        Returns:
+            The retention that also holds the code.
+
         """
         flat = {
             (period, regime): block
             for period, regimes in blocks.items()
             for regime, block in regimes.items()
         }
-        coverage = self._coverage.with_code(code=code, entries=frozenset(flat))
+        self.coverage.with_code(code=code, entries=frozenset(flat))
         # Under host storage the solve already copied each period to pinned host
         # memory; those copies are the blocks. Device values are copied here.
         wait_for_host_copies(
             copies=tuple(
-                (period, regime, block)
-                for (period, regime), block in flat.items()
-                if is_host_value(block)
+                (period, regime, flat[period, regime])
+                for period, regime in self._coordinates
+                if is_host_value(flat[period, regime])
             )
         )
         copied: dict[_Coordinate, np.ndarray | jax.Array] = {
-            coordinate: block if is_host_value(block) else jax.device_get(block)
-            for coordinate, block in flat.items()
+            coordinate: flat[coordinate]
+            if is_host_value(flat[coordinate])
+            else jax.device_get(flat[coordinate])
+            for coordinate in self._coordinates
         }
-        self._device_to_host_bytes += sum(
-            int(array.nbytes) for array in copied.values()
-        )
-        host: dict[_Coordinate, _HostBlock] = (
-            dict(copied)
+        host: frozendict[_Coordinate, _HostBlock] = (
+            frozendict(copied)
             if self._archive is None
-            else {
-                coordinate: self._write_block(
-                    archive=self._archive, code=code, coordinate=coordinate, block=block
-                )
-                for coordinate, block in copied.items()
-            }
+            else frozendict(
+                {
+                    coordinate: self._write_block(
+                        archive=self._archive,
+                        code=code,
+                        coordinate=coordinate,
+                        block=copied[coordinate],
+                    )
+                    for coordinate in self._coordinates
+                }
+            )
         )
-        self._keep(code=code, coverage=coverage, host=host)
+        kept = self._keep(
+            code=code,
+            host=host,
+            device_to_host_bytes=sum(int(array.nbytes) for array in copied.values()),
+        )
         if self._archive is not None:
             self._archive.mark_code_written(code=code)
-        if not self._coordinates:
-            self._coordinates = tuple(flat)
         delete_blocks(blocks=blocks)
+        return kept
 
     def retain_host(
-        self, *, code: int, blocks: Mapping[_Coordinate, np.ndarray]
-    ) -> None:
+        self,
+        *,
+        code: int,
+        blocks: frozendict[_Coordinate, np.ndarray],
+        coordinates: tuple[_Coordinate, ...],
+    ) -> RetainedComponentValues:
         """Retain one component's host blocks, listed in the solve's publication order.
 
         The blocks come from where a component job wrote them; they are held as
         given, never placed on a device.
 
+        Returns:
+            The retention that also holds the code.
+
         Raises:
             ExecutionPlanningError: The code is not one of the state's or is
                 already covered, the blocks cover other coordinates than the
-                solved domain or list them in another order than the codes
-                retained before, or a block does not have the component shape.
+                solved domain or list them outside publication order, or a block
+                does not have the component shape.
 
         """
-        coverage = self._coverage.with_code(code=code, entries=frozenset(blocks))
-        coordinates = tuple(blocks)
-        if self._coordinates and coordinates != self._coordinates:
+        self.coverage.with_code(code=code, entries=frozenset(blocks))
+        if coordinates != self._coordinates:
             msg = (
                 f"Component {code} lists its values in the order "
-                f"{coordinates!r}, not the order {self._coordinates!r} of the "
-                "codes retained before it."
+                f"{coordinates!r}, expected {self._coordinates!r}."
             )
             raise ExecutionPlanningError(msg)
-        self._keep(code=code, coverage=coverage, host=blocks)
-        if not self._coordinates:
-            self._coordinates = coordinates
+        return self._keep(code=code, host=blocks, device_to_host_bytes=0)
 
     def _write_block(
         self,
@@ -580,24 +626,47 @@ class RetainedComponentValues:
 
     def host_blocks(
         self, *, code: int
-    ) -> MappingProxyType[_Coordinate, np.ndarray | jax.Array]:
-        """Return one retained component's host blocks in publication order."""
-        blocks = self._blocks[code]
-        return MappingProxyType(
+    ) -> frozendict[_Coordinate, np.ndarray | jax.Array]:
+        """Return one retained component's host blocks by coordinate."""
+        blocks = self._retained_code(code=code).blocks
+        return frozendict(
             {
                 coordinate: _block_array(blocks[coordinate])
                 for coordinate in self._coordinates
             }
         )
 
+    def _retained_code(self, *, code: int) -> _RetainedCode:
+        """Return the record of one retained code.
+
+        Raises:
+            ExecutionPlanningError: The code is not retained.
+
+        """
+        if code not in self._codes:
+            msg = f"Code {code} of {self._empty_coverage.state_name!r} is not retained."
+            raise ExecutionPlanningError(msg)
+        return self._codes[code]
+
     def _keep(
         self,
         *,
         code: int,
-        coverage: ComponentCoverage,
-        host: Mapping[_Coordinate, _HostBlock],
-    ) -> None:
-        """Hold one component's host blocks once each has the component shape."""
+        host: frozendict[_Coordinate, _HostBlock],
+        device_to_host_bytes: int,
+    ) -> RetainedComponentValues:
+        """Return the retention that also holds one component's host blocks.
+
+        Raises:
+            ExecutionPlanningError: A block does not have the component shape, or
+                the code is already retained.
+
+        """
+        if code in self._codes:
+            msg = (
+                f"Code {code} of {self._empty_coverage.state_name!r} is covered twice."
+            )
+            raise ExecutionPlanningError(msg)
         for coordinate, array in host.items():
             layout = self._layouts[coordinate]
             expected = (
@@ -611,27 +680,35 @@ class RetainedComponentValues:
                     f"{array.shape}, not the component shape {expected}."
                 )
                 raise ExecutionPlanningError(msg)
-        self._blocks[code] = MappingProxyType(
-            {
-                coordinate: (
-                    array
-                    if isinstance(array, _ArchivedBlock)
-                    or (isinstance(array, jax.Array) and is_host_value(array))
-                    else np.asarray(array)
-                )
-                for coordinate, array in host.items()
-            }
+        kept: dict[_Coordinate, _RetainedBlock] = {}
+        for coordinate, array in host.items():
+            if isinstance(array, _ArchivedBlock) or (
+                isinstance(array, jax.Array) and is_host_value(array)
+            ):
+                kept[coordinate] = array
+                continue
+            block = np.asarray(array)
+            # Every reader of the retention shares the block.
+            block.flags.writeable = False
+            kept[coordinate] = block
+        record = _RetainedCode(
+            blocks=frozendict(kept), device_to_host_bytes=device_to_host_bytes
         )
-        self._coverage = coverage
+        return self.with_retained(retained=self._codes | {code: record})
 
     def assemble_host_value(self, *, period: int, regime: RegimeName) -> np.ndarray:
         """Return one complete value on the host, codes in grid order."""
-        self._coverage.fail_if_incomplete()
+        coverage = self.coverage
+        coverage.fail_if_incomplete()
         layout = self._layouts[(period, regime)]
         return np.concatenate(
             [
-                np.asarray(_block_array(self._blocks[code][(period, regime)]))
-                for code in self._coverage.codes
+                np.asarray(
+                    _block_array(
+                        self._retained_code(code=code).blocks[(period, regime)]
+                    )
+                )
+                for code in coverage.codes
             ],
             axis=layout.axis,
         )
@@ -676,39 +753,41 @@ class RetainedComponentValues:
             raise ExecutionPlanningError(msg)
         return value
 
-    def upload(
-        self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    def upload(self, *, code: int) -> tuple[StoredValues, int]:
         """Place one retained component back on the devices it was solved on.
+
+        Returns:
+            The placed values, by period and regime, and the bytes placed.
 
         Raises:
             IncompatibleSolutionError: The active JAX configuration would narrow
                 a block.
 
         """
-        blocks = self._blocks[code]
-        placed = {
-            coordinate: place_stored_leaf(
-                array=_block_array(array),
+        blocks = self._retained_code(code=code).blocks
+        placed: dict[int, dict[RegimeName, jax.Array]] = {}
+        for period, regime in self._coordinates:
+            coordinate = (period, regime)
+            placed.setdefault(period, {})[regime] = place_stored_leaf(
+                array=_block_array(blocks[coordinate]),
                 sharding=self._layouts[coordinate].sharding,
                 weak_type=False,
                 label=f"block of code {code} of value {coordinate!r}",
             )
-            for coordinate, array in blocks.items()
-        }
-        self._host_to_device_bytes += sum(array.nbytes for array in blocks.values())
-        return _nested(flat=placed)
+        return frozendict(
+            {period: frozendict(placed[period]) for period in sorted(placed)}
+        ), sum(array.nbytes for array in blocks.values())
 
-    def value_store(self) -> _ValueStoreBoundary:
+    def value_store(self) -> ValueStoreBoundary:
         """Return the complete logical store, one lazy entry per solved value."""
-        self._coverage.fail_if_incomplete()
+        self.coverage.fail_if_incomplete()
         entries: dict[_Coordinate, _ComponentValueEntry] = {
             coordinate: _ComponentValueEntry(
                 owner=self, period=coordinate[0], regime=coordinate[1]
             )
             for coordinate in self._coordinates
         }
-        return ValueStore(entries)
+        return ValueStore(frozendict(entries))
 
     def admit_full_materialization(
         self, *, coordinates: tuple[_Coordinate, ...]
@@ -753,13 +832,13 @@ class RetainedComponentValues:
 
     def _over_budget(
         self, *, coordinates: tuple[_Coordinate, ...]
-    ) -> MappingProxyType[int, int]:
+    ) -> frozendict[int, int]:
         """Return each device whose bytes for `coordinates` exceed the budget."""
         need = _bytes_by_device(
             layouts=tuple(self._layouts[coordinate] for coordinate in coordinates),
             item_bytes=self._item_bytes(),
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 device: count
                 for device, count in need.items()
@@ -767,37 +846,47 @@ class RetainedComponentValues:
             }
         )
 
-    def retention_record(self) -> ComponentRetentionRecord:
-        """Return what this retention holds on the host and has moved."""
+    def retention_record(
+        self, *, host_to_device_bytes: int
+    ) -> ComponentRetentionRecord:
+        """Return what this retention holds on the host and has moved.
+
+        Args:
+            host_to_device_bytes: Bytes its readers placed back on the devices,
+                as the uploads returned them.
+
+        """
+        codes = self.coverage.covered
+        records = tuple(self._retained_code(code=code) for code in codes)
         return ComponentRetentionRecord(
-            state_name=self._coverage.state_name,
-            codes=tuple(code for code in self._coverage.codes if code in self._blocks),
-            host_bytes_by_code=MappingProxyType(
+            state_name=self._empty_coverage.state_name,
+            codes=codes,
+            host_bytes_by_code=frozendict(
                 {
-                    code: sum(array.nbytes for array in self._blocks[code].values())
-                    for code in self._coverage.codes
-                    if code in self._blocks
+                    code: sum(array.nbytes for array in record.blocks.values())
+                    for code, record in zip(codes, records, strict=True)
                 }
             ),
-            device_to_host_bytes=self._device_to_host_bytes,
-            host_to_device_bytes=self._host_to_device_bytes,
+            device_to_host_bytes=sum(record.device_to_host_bytes for record in records),
+            host_to_device_bytes=host_to_device_bytes,
             full_value_bytes_by_device=_bytes_by_device(
-                layouts=tuple(self._layouts.values()),
+                layouts=tuple(self._layouts.values()),  # noqa: MOR002 - summed per device
                 item_bytes=self._item_bytes(),
             ),
         )
 
     def _item_bytes(self) -> int:
-        """Return the bytes of one value element, from any retained block."""
-        for blocks in self._blocks.values():
-            for array in blocks.values():
-                return array.dtype.itemsize
+        """Return the bytes of one value element, from the first retained block."""
+        for code in self._empty_coverage.codes:
+            if code in self._codes:
+                for coordinate in self._coordinates:
+                    return self._codes[code].blocks[coordinate].dtype.itemsize
         return 0
 
 
 def _bytes_by_device(
     *, layouts: tuple[ValueLayout, ...], item_bytes: int
-) -> MappingProxyType[int, int]:
+) -> frozendict[int, int]:
     """Sum the per-device bytes of complete values on their layouts."""
     totals: dict[int, int] = {}
     for layout in layouts:
@@ -806,7 +895,7 @@ def _bytes_by_device(
         )
         for device in footprint.device_ids:
             totals[device] = totals.get(device, 0) + footprint.bytes_per_device
-    return MappingProxyType(totals)
+    return frozendict(totals)
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -853,7 +942,7 @@ class _ComponentValueEntry(_LazyEntry):
             owner.admit_full_materialization(coordinates=tuple(coordinates))
 
 
-def delete_blocks(*, blocks: _ComponentBlocks) -> None:
+def delete_blocks(*, blocks: StoredValues) -> None:
     """Delete every device buffer of one component's values that is still alive.
 
     A block in host memory is the retention's own copy under host storage, so it
@@ -869,18 +958,6 @@ def delete_blocks(*, blocks: _ComponentBlocks) -> None:
                 block.delete()
 
 
-def _nested(
-    *, flat: Mapping[_Coordinate, jax.Array]
-) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
-    """Return `(period, regime) -> array` as `period -> regime -> array`."""
-    nested: dict[int, dict[RegimeName, jax.Array]] = {}
-    for (period, regime), array in sorted(flat.items()):
-        nested.setdefault(period, {})[regime] = array
-    return MappingProxyType(
-        {period: MappingProxyType(regimes) for period, regimes in nested.items()}
-    )
-
-
 class ComponentSchedule:
     """Solve one invariant component at a time and retain each on the host.
 
@@ -889,12 +966,16 @@ class ComponentSchedule:
     executable cache, so codes after the first compile nothing. A component's
     device values belong to the schedule until they are retained; whatever
     fails while they are alive, they are deleted before the error propagates.
+    The schedule holds no retained value: the loop that solves the codes
+    carries them in its `ComponentProgress`.
     """
 
     def __init__(
         self,
         *,
-        regimes: MappingProxyType[RegimeName, Regime],
+        regime_names: tuple[RegimeName, ...],
+        n_steps: int,
+        regimes: frozendict[RegimeName, Regime],
         state_name: StateName,
         flat_params: FlatParams,
         device_ids: tuple[int, ...],
@@ -909,6 +990,8 @@ class ComponentSchedule:
 
         Args:
             regimes: The canonical regimes.
+            regime_names: The regimes in order of their ids.
+            n_steps: Number of steps on the model's time axis.
             state_name: The blocked state.
             flat_params: The solve's parameters, which complete runtime grids.
             device_ids: The model's device ids, ascending.
@@ -953,9 +1036,9 @@ class ComponentSchedule:
         self._solve = solve
         self._cache = ExecutableCache()
         self._logger = logger
-        self._feasibility_warnings: FeasibilityWarnings = {}
-        self._unflushed_codes: list[int] = []
-        self._retained = RetainedComponentValues(
+        self._empty_retention = RetainedComponentValues(
+            regime_names=regime_names,
+            n_steps=n_steps,
             state_name=state_name,
             codes=tuple(component.code for component in every_component),
             layouts=value_layouts(
@@ -982,15 +1065,20 @@ class ComponentSchedule:
         """Return the selected codes, or `None` when every code is solved."""
         return self._agent_codes
 
-    @property
-    def retained(self) -> RetainedComponentValues:
-        """Return the host retention the components are copied into."""
-        return self._retained
+    def retention(
+        self, *, progress: ComponentProgress[_RetainedCode]
+    ) -> RetainedComponentValues:
+        """Return the host retention of the codes `progress` has retained."""
+        return self._empty_retention.with_retained(retained=progress.retained)
 
     def solve_component(
-        self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+        self, *, code: int, progress: ComponentProgress[_RetainedCode]
+    ) -> tuple[StoredValues, ComponentProgress[_RetainedCode]]:
         """Run one component through every period; its values stay on the device.
+
+        Returns:
+            The component's values, and `progress` with the code and its
+            feasibility counts added.
 
         Raises:
             ExecutionPlanningError: The component published anything but values,
@@ -1000,21 +1088,30 @@ class ComponentSchedule:
         (component,) = (
             component for component in self._components if component.code == code
         )
-        with collect_component_feasibility_warnings(counts=self._feasibility_warnings):
-            result = self._solve(
-                regimes=component_regimes(regimes=self._regimes, component=component),
-                executable_cache=self._cache,
-            )
-        self._unflushed_codes.append(code)
+        result = self._solve(
+            regimes=component_regimes(regimes=self._regimes, component=component),
+            executable_cache=self._cache,
+            defer_feasibility_warnings=True,
+        )
+        progress = dataclasses.replace(
+            progress,
+            codes=(*progress.codes, code),
+            feasibility=add_feasibility_counts(
+                left=progress.feasibility, right=result.feasibility_warnings
+            ),
+        )
         values = result.value_functions
-        published = {
-            "simulation policies": result.simulation_policies,
-            "replay artifacts": result.replay_artifacts,
-            "retained continuations": result.retained_continuations,
-            "auxiliary artifacts": result.auxiliary_artifacts,
-            "solver diagnostics": result.diagnostics,
-        }
-        extra = [name for name, store in published.items() if _has_payload(store)]
+        # A component solves under device or host value storage, never disk.
+        assert values_not_on_disk(values)  # noqa: S101
+        published = (
+            ("simulation policies", result.simulation_policies),
+            ("replay artifacts", result.replay_artifacts),
+            ("retained continuations", result.retained_continuations),
+            ("auxiliary artifacts", result.auxiliary_artifacts),
+            ("solver diagnostics", result.diagnostics),
+        )
+        extra = [name for name, store in published if _has_payload(store)]
+
         if extra:
             delete_blocks(blocks=values)
             msg = (
@@ -1023,62 +1120,86 @@ class ComponentSchedule:
                 f"{_REMEDY}"
             )
             raise ExecutionPlanningError(msg)
-        return values
+        return values, progress
 
-    def retain_component(self, *, code: int, blocks: _ComponentBlocks) -> None:
+    def retain_component(
+        self,
+        *,
+        code: int,
+        blocks: StoredValues,
+        progress: ComponentProgress[_RetainedCode],
+    ) -> ComponentProgress[_RetainedCode]:
         """Retain one solved component on the host; its device buffers are deleted.
 
         The buffers are deleted whether or not the retention succeeds.
+
+        Returns:
+            `progress` with the code's host blocks added.
+
         """
         try:
-            self._retained.retain(code=code, blocks=blocks)
+            retained = self.retention(progress=progress).retain(
+                code=code, blocks=blocks
+            )
         finally:
             delete_blocks(blocks=blocks)
+        return dataclasses.replace(progress, retained=retained.retained_codes)
 
     def run(self) -> RetainedComponentValues:
         """Solve and retain every component in grid order, then log the record."""
+        progress: ComponentProgress[_RetainedCode] = ComponentProgress()
         for component in self._components:
-            blocks = self.solve_component(code=component.code)
-            self.retain_component(code=component.code, blocks=blocks)
-        return self.finish()
+            blocks, progress = self.solve_component(
+                code=component.code, progress=progress
+            )
+            progress = self.retain_component(
+                code=component.code, blocks=blocks, progress=progress
+            )
+        return self.finish(progress=progress)
 
-    def flush_feasibility_warnings(self) -> None:
-        """Log the empty-set and other-Inf counts of the components solved so far.
+    def flush_feasibility_warnings(
+        self, *, progress: ComponentProgress[_RetainedCode]
+    ) -> None:
+        """Log the empty-set and other-Inf counts of the components in `progress`.
 
-        The counts are released once logged, so each is logged exactly once:
-        a later flush, including the one `finish` runs, logs only components
-        solved since. Counts that cover fewer than all components — a
-        selection of the codes, or a run refused before it solved every
-        component — label each message with the blocked-state codes they cover.
+        Each caller reports a progress once, so each count is logged exactly
+        once. Counts that cover fewer than all components — a selection of the
+        codes, or a run refused before it solved every component — label each
+        message with the blocked-state codes they cover.
         """
-        codes = tuple(self._unflushed_codes)
-        self._unflushed_codes.clear()
+        codes = progress.codes
+        counts = progress.feasibility
         every_code = tuple(component.code for component in self._components)
         emit_component_feasibility_warnings(
             logger=self._logger,
-            counts=self._feasibility_warnings,
+            counts=counts,
             scope=""
             if not codes or (self._agent_codes is None and codes == every_code)
             else f", {self._components[0].state_name} codes {codes} only",
         )
 
-    def finish(self) -> RetainedComponentValues:
-        """Return the complete retention after logging its record.
+    def finish(
+        self, *, progress: ComponentProgress[_RetainedCode]
+    ) -> RetainedComponentValues:
+        """Return the complete retention after logging `progress` and its record.
 
         Raises:
             ExecutionPlanningError: A code was never retained.
 
         """
-        self._retained.coverage.fail_if_incomplete()
-        self.flush_feasibility_warnings()
+        retained = self.retention(progress=progress)
+        retained.coverage.fail_if_incomplete()
+        self.flush_feasibility_warnings(progress=progress)
         if self._logger.isEnabledFor(logging.DEBUG):
-            record = self._retained.retention_record()
+            record = retained.retention_record(
+                host_to_device_bytes=progress.host_to_device_bytes
+            )
             self._logger.debug(
                 "component retention record %s",
                 record.to_json(),
                 extra={"component_retention_record": record},
             )
-        return self._retained
+        return retained
 
 
 def _has_payload(store: _PublishedChannel) -> bool:
@@ -1094,27 +1215,24 @@ class SolvingComponentValues:
     `acquire` solves the code's component and hands its device values to the
     simulation; `release` retains them on the host once the code's agents
     are simulated. Every code is acquired and released, including codes no
-    agent holds, so the retained result is complete.
+    agent holds, so the retained result is complete. The simulation loop
+    holds each acquired component and the progress between calls.
     """
 
     def __init__(self, *, schedule: ComponentSchedule) -> None:
         """Wrap a schedule whose components have not been solved."""
         self._schedule = schedule
-        self._live: dict[
-            int, MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]
-        ] = {}
-        # Codes retained at acquisition, whose live values are uploaded copies.
-        self._read_back: set[int] = set()
 
     @property
     def codes(self) -> tuple[int, ...]:
         """Return the codes in the order they are solved."""
         return tuple(component.code for component in self._schedule.components)
 
-    @property
-    def retained(self) -> RetainedComponentValues:
-        """Return the host retention the solved components are copied into."""
-        return self._schedule.retained
+    def retention(
+        self, *, progress: ComponentProgress[_RetainedCode]
+    ) -> RetainedComponentValues:
+        """Return the host retention of the codes `progress` has released."""
+        return self._schedule.retention(progress=progress)
 
     @property
     def agent_codes(self) -> tuple[int, ...] | None:
@@ -1122,67 +1240,80 @@ class SolvingComponentValues:
         return self._schedule.agent_codes
 
     def acquire(
-        self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+        self, *, code: int, progress: ComponentProgress[_RetainedCode]
+    ) -> AcquiredComponent:
         """Solve the code's component and return its values on the device.
 
         Under host storage the solve has already moved the values to the host,
         so they are retained at once and read back for the code's agents.
         """
-        values = self._schedule.solve_component(code=code)
-        if any(
+        values, progress = self._schedule.solve_component(code=code, progress=progress)
+        if not any(
             is_host_value(block)
             for regimes in values.values()
             for block in regimes.values()
         ):
-            self._schedule.retain_component(code=code, blocks=values)
-            self._read_back.add(code)
-            values = self._schedule.retained.upload(code=code)
-        self._live[code] = values
-        return values
+            return AcquiredComponent(
+                code=code, stored_values=values, read_back=False, progress=progress
+            )
+        progress = self._schedule.retain_component(
+            code=code, blocks=values, progress=progress
+        )
+        uploaded, uploaded_bytes = self._schedule.retention(progress=progress).upload(
+            code=code
+        )
+        return AcquiredComponent(
+            code=code,
+            stored_values=uploaded,
+            read_back=True,
+            progress=dataclasses.replace(
+                progress,
+                host_to_device_bytes=progress.host_to_device_bytes + uploaded_bytes,
+            ),
+        )
 
-    def release(self, *, code: int) -> None:
+    def release(
+        self, *, acquired: AcquiredComponent
+    ) -> ComponentProgress[_RetainedCode]:
         """Retain the code's values on the host and delete them on the device."""
-        if code in self._read_back:
-            self._read_back.discard(code)
-            delete_blocks(blocks=self._live.pop(code))
-            return
-        self._schedule.retain_component(code=code, blocks=self._live.pop(code))
+        if acquired.read_back:
+            delete_blocks(blocks=acquired.stored_values)
+            return acquired.progress
+        return self._schedule.retain_component(
+            code=acquired.code,
+            blocks=acquired.stored_values,
+            progress=acquired.progress,
+        )
 
-    def abandon(self, *, code: int) -> None:
+    def abandon(self, *, acquired: AcquiredComponent) -> None:
         """Delete the code's device values without retaining them.
 
         The simulation abandons a code when it fails, so the counts of the
         components solved so far are logged here: they explain a refused empty
         action set.
         """
-        live = self._live.pop(code, None)
-        if live is not None:
-            delete_blocks(blocks=live)
-        self.flush_feasibility_warnings()
+        delete_blocks(blocks=acquired.stored_values)
+        self.flush_feasibility_warnings(progress=acquired.progress)
 
-    def flush_feasibility_warnings(self) -> None:
-        """Log the counts of the components solved so far, each exactly once."""
-        self._schedule.flush_feasibility_warnings()
+    def flush_feasibility_warnings(self, *, progress: ComponentProgress) -> None:
+        """Log the counts of the components in `progress`."""
+        self._schedule.flush_feasibility_warnings(progress=progress)
 
-    def values(self) -> _ValueStoreBoundary:
+    def values(self, *, progress: ComponentProgress) -> ValueStoreBoundary:
         """Return the complete logical value store once every code is retained."""
-        return self._schedule.finish().value_store()
+        return self._schedule.finish(progress=progress).value_store()
 
 
 class UploadedComponentValues:
     """Place each retained component back on the device for its agents."""
 
     def __init__(
-        self, *, retained: RetainedComponentValues, store: _ValueStoreBoundary
+        self, *, retained: RetainedComponentValues, store: ValueStoreBoundary
     ) -> None:
         """Wrap a complete retention and the value store the result exposes."""
         retained.coverage.fail_if_incomplete()
         self._retained = retained
         self._store = store
-        self._live: dict[
-            int, MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]
-        ] = {}
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1194,100 +1325,44 @@ class UploadedComponentValues:
         """Every code's agents are simulated from a complete retention."""
         return
 
-    def acquire(
-        self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+    def acquire(self, *, code: int, progress: ComponentProgress) -> AcquiredComponent:
         """Upload the code's retained values onto their solve layout."""
-        values = self._retained.upload(code=code)
-        self._live[code] = values
-        return values
+        values, uploaded_bytes = self._retained.upload(code=code)
+        return AcquiredComponent(
+            code=code,
+            stored_values=values,
+            read_back=True,
+            progress=dataclasses.replace(
+                progress,
+                host_to_device_bytes=progress.host_to_device_bytes + uploaded_bytes,
+            ),
+        )
 
-    def release(self, *, code: int) -> None:
+    def release(self, *, acquired: AcquiredComponent) -> ComponentProgress:
         """Delete the uploaded values; the host blocks stay retained."""
-        self.abandon(code=code)
+        self.abandon(acquired=acquired)
+        return acquired.progress
 
-    def abandon(self, *, code: int) -> None:
+    def abandon(self, *, acquired: AcquiredComponent) -> None:
         """Delete the uploaded values."""
-        live = self._live.pop(code, None)
-        if live is not None:
-            delete_blocks(blocks=live)
+        delete_blocks(blocks=acquired.stored_values)
 
-    def values(self) -> _ValueStoreBoundary:
+    def flush_feasibility_warnings(self, *, progress: ComponentProgress) -> None:
+        """Nothing is solved, so there are no counts to log."""
+        del progress
+
+    def values(self, *, progress: ComponentProgress) -> ValueStoreBoundary:
         """Return the value store of the result being simulated."""
+        del progress
         return self._store
-
-
-class ComponentSelection:
-    """The codes that the block-major schedules started in one scope solve.
-
-    Each schedule started in the scope records its retention here, so the
-    caller that opened the scope reads the selected codes' host blocks after a
-    solve or a simulation that does not publish them.
-    """
-
-    def __init__(self, *, codes: tuple[int, ...]) -> None:
-        """Select `codes`; no schedule has started yet."""
-        self._codes = codes
-        self._retained: list[RetainedComponentValues] = []
-
-    @property
-    def codes(self) -> tuple[int, ...]:
-        """Return the selected codes."""
-        return self._codes
-
-    def record(self, *, retained: RetainedComponentValues) -> None:
-        """Record the retention of a schedule started in the scope."""
-        self._retained.append(retained)
-
-    @property
-    def retained(self) -> RetainedComponentValues:
-        """Return the retention of the one schedule the scope started.
-
-        Raises:
-            ExecutionPlanningError: The scope started no schedule, or several.
-
-        """
-        if len(self._retained) != 1:
-            msg = (
-                f"A component selection expects one block-major schedule, but "
-                f"{len(self._retained)} were started in its scope."
-            )
-            raise ExecutionPlanningError(msg)
-        return self._retained[0]
-
-
-_SELECTION: ContextVar[ComponentSelection | None] = ContextVar(
-    "component_selection", default=None
-)
-
-
-@contextmanager
-def selected_components(*, codes: tuple[int, ...]) -> Generator[ComponentSelection]:
-    """Scope the block-major schedules started inside to `codes`.
-
-    A selected solve retains its codes and publishes no result; a selected
-    simulation simulates the agents of its codes alone. The active selection
-    scope ends with the block; its returned retention can remain owned by the caller.
-    """
-    selection = ComponentSelection(codes=codes)
-    token = _SELECTION.set(selection)
-    try:
-        yield selection
-    finally:
-        _SELECTION.reset(token)
-
-
-def active_component_selection() -> ComponentSelection | None:
-    """Return the selection of the enclosing `selected_components` scope, if any."""
-    return _SELECTION.get()
 
 
 def value_layouts(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     state_name: StateName,
-    topology: Mapping[RegimeName, _RegimeVTopology],
-) -> MappingProxyType[_Coordinate, ValueLayout]:
+    topology: frozendict[RegimeName, _RegimeVTopology],
+) -> frozendict[_Coordinate, ValueLayout]:
     """Return the published layout of every value the solve publishes.
 
     A regime publishes a value in every period it is active, as the
@@ -1301,7 +1376,7 @@ def value_layouts(
 
     """
     axes = backward_induction._value_axis_names(regimes=regimes)  # noqa: SLF001
-    return MappingProxyType(
+    return frozendict(
         {
             (period, name): ValueLayout(
                 shape=tuple(topology[name].shape),

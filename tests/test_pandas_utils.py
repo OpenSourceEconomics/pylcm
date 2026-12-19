@@ -1,7 +1,6 @@
 """Tests for _lcm.pandas_utils and categorical.to_categorical_dtype."""
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -12,7 +11,10 @@ from jax import Array
 from pandas.api.types import CategoricalDtype
 
 from _lcm.pandas_utils import (
+    _age_level_mapping,
     _build_discrete_grid_lookup,
+    _grid_level_mapping,
+    _map_level,
     _scheduled_consumer,
     array_from_series,
     convert_series_in_params,
@@ -38,7 +40,13 @@ from lcm import (
 )
 from lcm.exceptions import InvalidParamsError
 from lcm.regime import Regime as UserRegime
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 from tests.simulation.initial_conditions._models import (
     make_heterogeneous_health_model,
 )
@@ -55,13 +63,30 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 
 @categorical(ordered=False)
 class Occupation:
     blue_collar: ScalarInt
     white_collar: ScalarInt
+
+
+def test_level_code_lookups_hold_immutable_snapshots() -> None:
+    age = _age_level_mapping(AgeGrid(start=60, inclusive_stop=62, step="Y"))
+    occupation = _grid_level_mapping(
+        name="occupation", grid=DiscreteGrid(category_class=Occupation)
+    )
+    for mapping, labels, expected in (
+        (age, (62.0, 60.0, 62.0, 61.0), (2, 0, 2, 1)),
+        (occupation, ("white_collar", "blue_collar", "white_collar"), (1, 0, 1)),
+    ):
+        assert isinstance(
+            getattr(mapping.get_code_from_label, "__self__", None), frozendict
+        )
+        np.testing.assert_array_equal(
+            _map_level(mapping=mapping, level_values=pd.Index(labels)), expected
+        )
 
 
 def test_to_categorical_dtype_returns_correct_type() -> None:
@@ -97,27 +122,31 @@ def test_to_categorical_dtype_ordered() -> None:
 
 
 def test_build_discrete_grid_lookup_basic() -> None:
-    regimes = {
-        "a": UserRegime(
-            states={"health": DiscreteGrid(category_class=Health)},
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     lookup = _build_discrete_grid_lookup(regimes)
     assert "health" in lookup
     assert lookup["health"].categories == ("bad", "good")
 
 
 def test_build_discrete_grid_lookup_ignores_continuous() -> None:
-    regimes = {
-        "a": UserRegime(
-            states={
-                "health": DiscreteGrid(category_class=Health),
-                "wealth": LinSpacedGrid(start=0, stop=100, n_points=10),
-            },
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={
+                    "health": DiscreteGrid(category_class=Health),
+                    "wealth": LinSpacedGrid(start=0, stop=100, n_points=10),
+                },
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     lookup = _build_discrete_grid_lookup(regimes)
     assert "wealth" not in lookup
     assert "health" in lookup
@@ -129,16 +158,18 @@ def test_build_discrete_grid_lookup_inconsistent_raises() -> None:
         sick: ScalarInt
         healthy: ScalarInt
 
-    regimes = {
-        "a": UserRegime(
-            states={"health": DiscreteGrid(category_class=Health)},
-            functions={"utility": lambda: 0.0},
-        ),
-        "b": UserRegime(
-            states={"health": DiscreteGrid(category_class=HealthAlt)},
-            functions={"utility": lambda: 0.0},
-        ),
-    }
+    regimes = frozendict(
+        {
+            "a": UserRegime(
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": lambda: 0.0},
+            ),
+            "b": UserRegime(
+                states={"health": DiscreteGrid(category_class=HealthAlt)},
+                functions={"utility": lambda: 0.0},
+            ),
+        }
+    )
     with pytest.raises(ValueError, match="Inconsistent DiscreteGrid"):
         _build_discrete_grid_lookup(regimes)
 
@@ -172,10 +203,15 @@ def test_convert_series_next_function_no_outcome_axis() -> None:
         a: ScalarInt
         dead: ScalarInt
 
-    def _next_wealth(*, wealth: float, rate: float, period: int) -> float:  # noqa: ARG001
+    def _next_wealth(
+        *,
+        wealth: ContinuousState,
+        rate: float,
+        period: int,  # noqa: ARG001 - a law reads the period it is given
+    ) -> ContinuousState:
         return wealth * rate
 
-    def _utility(wealth: float) -> float:
+    def _utility(wealth: ContinuousState) -> FloatND:
         return wealth
 
     def _dead_utility() -> float:
@@ -332,7 +368,8 @@ def test_array_from_series_transition_basic_round_trip() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -354,7 +391,8 @@ def test_array_from_series_transition_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -379,7 +417,8 @@ def test_array_from_series_transition_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_invalid_label_raises() -> None:
@@ -402,7 +441,8 @@ def test_array_from_series_transition_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_period_level_raises() -> None:
@@ -425,7 +465,8 @@ def test_array_from_series_transition_period_level_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_duplicate_level_names_raises() -> None:
@@ -448,7 +489,8 @@ def test_array_from_series_transition_duplicate_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_surplus_ages_do_not_supply_missing_rows() -> None:
@@ -472,7 +514,8 @@ def test_array_from_series_surplus_ages_do_not_supply_missing_rows() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_transition_sparse_input_is_rejected() -> None:
@@ -499,7 +542,8 @@ def test_array_from_series_transition_sparse_input_is_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def _make_regime_probs_array() -> FloatND:
@@ -568,7 +612,7 @@ def test_convert_series_regime_transition_under_a_schedule() -> None:
         declared_vocabulary=model._declared_edge_vocabulary,
     )
     np.testing.assert_allclose(
-        cast("FloatND", edge_params(result, source="alive")["probs_array"]),
+        cast("FloatND", edge_params(flat_params=result, source="alive")["probs_array"]),
         arr,
         atol=1e-7,
     )
@@ -590,7 +634,8 @@ def test_array_from_series_regime_transition_basic_round_trip() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -611,7 +656,8 @@ def test_array_from_series_regime_transition_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, arr, atol=1e-7)
 
 
@@ -633,7 +679,8 @@ def test_array_from_series_regime_transition_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="alive",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_regime_transition_invalid_label_raises() -> None:
@@ -655,7 +702,8 @@ def test_array_from_series_regime_transition_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="alive",
-        )
+            array_writer=None,
+        )[0]
 
 
 def _build_partner_probs_series(model: Model) -> pd.Series:
@@ -702,7 +750,8 @@ def test_array_from_series_fully_qualified() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     # First element: age=40, work, single, single
     assert float(result[0, 0, 0, 0]) == pytest.approx(1.0)
@@ -725,7 +774,8 @@ def test_array_from_series_scalar_param() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     np.testing.assert_allclose(result, jnp.array([10.0]))
 
 
@@ -762,7 +812,8 @@ def test_array_from_series_extra_ages_dropped() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     # age=30 was idx 0 in input (vals 1-8), age=40 was idx 1 (vals 9-16)
     assert float(result[0, 0, 0, 0]) == pytest.approx(9.0)
@@ -797,7 +848,8 @@ def test_array_from_series_missing_required_ages_are_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_reordered_levels() -> None:
@@ -817,7 +869,8 @@ def test_array_from_series_reordered_levels() -> None:
         ages=model.ages,
         regime_names_to_ids=model.regime_names_to_ids,
         regime_name="working_life",
-    )
+        array_writer=None,
+    )[0]
     assert result.shape == (3, 2, 2, 2)
     assert float(result[0, 0, 0, 0]) == pytest.approx(1.0)
 
@@ -842,7 +895,8 @@ def test_array_from_series_invalid_label_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_wrong_level_names_raises() -> None:
@@ -865,7 +919,8 @@ def test_array_from_series_wrong_level_names_raises() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_array_from_series_integer_labels_rejected() -> None:
@@ -889,7 +944,8 @@ def test_array_from_series_integer_labels_rejected() -> None:
             ages=model.ages,
             regime_names_to_ids=model.regime_names_to_ids,
             regime_name="working_life",
-        )
+            array_writer=None,
+        )[0]
 
 
 def test_convert_series_function_level_series() -> None:
@@ -916,7 +972,7 @@ def test_convert_series_function_level_series() -> None:
     )
     arr = cast(
         "Array",
-        regime_kernel_params(result, regime_name="working_life")[
+        regime_kernel_params(flat_params=result, regime_name="working_life")[
             "next_partner__probs_array"
         ],
     )
@@ -970,7 +1026,7 @@ def test_convert_series_regime_level_series() -> None:
     )
     arr = cast(
         "Array",
-        regime_kernel_params(result, regime_name="working_life")[
+        regime_kernel_params(flat_params=result, regime_name="working_life")[
             "next_partner__probs_array"
         ],
     )
@@ -1148,14 +1204,18 @@ def test_convert_series_with_derived_categoricals() -> None:
         )
 
     # With derived_categoricals on the regime, it succeeds
-    updated_regimes = {
-        name: (
-            dataclasses.replace(r, derived_categoricals={"labor_supply": labor_grid})
-            if name == "retirement"
-            else r
-        )
-        for name, r in model.user_regimes.items()
-    }
+    updated_regimes = frozendict(
+        {
+            name: (
+                dataclasses.replace(
+                    r, derived_categoricals={"labor_supply": labor_grid}
+                )
+                if name == "retirement"
+                else r
+            )
+            for name, r in model.user_regimes.items()
+        }
+    )
     result = convert_series_in_params(
         flat_params=internal,
         user_regimes=updated_regimes,
@@ -1172,7 +1232,7 @@ def test_convert_series_with_derived_categoricals() -> None:
 def test_convert_series_per_target_transition() -> None:
     """Per-target state transitions should be convertible."""
     from lcm import AgeGrid, StochasticTransition  # noqa: PLC0415
-    from lcm.typing import DiscreteState, Period  # noqa: PLC0415
+    from lcm.typing import Period  # noqa: PLC0415
 
     @categorical(ordered=False)
     class _RId:
@@ -1184,10 +1244,10 @@ def test_convert_series_per_target_transition() -> None:
     ) -> FloatND:
         return probs_array[period, health]
 
-    def _utility(*, health: DiscreteState, wealth: float) -> FloatND:
+    def _utility(*, health: DiscreteState, wealth: ContinuousState) -> FloatND:
         return wealth + health
 
-    def _next_wealth(wealth: float) -> float:
+    def _next_wealth(wealth: ContinuousState) -> ContinuousState:
         return wealth
 
     working = UserRegime(
@@ -1300,19 +1360,19 @@ def test_convert_series_structured_derived_categoricals() -> None:
     # "derived" is a DAG function output used as an index in both regimes,
     # but with different cardinalities (2 vs 3 categories). Since it's a
     # function output (not a state/action), it needs external categoricals.
-    def func_a(*, wealth: float, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
+    def func_a(*, wealth: ContinuousState, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
         return rates[derived]
 
-    def func_b(*, wealth: float, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
+    def func_b(*, wealth: ContinuousState, derived: FloatND, rates: FloatND) -> FloatND:  # noqa: ARG001
         return rates[derived]
 
-    def _derived_a(wealth: float) -> FloatND:
+    def _derived_a(wealth: ContinuousState) -> FloatND:
         return jnp.where(wealth > 5, 1, 0)
 
-    def _derived_b(wealth: float) -> FloatND:
+    def _derived_b(wealth: ContinuousState) -> FloatND:
         return jnp.where(wealth > 7, 2, jnp.where(wealth > 3, 1, 0))
 
-    def _next_wealth_sc(wealth: float) -> float:
+    def _next_wealth_sc(wealth: ContinuousState) -> ContinuousState:
         return wealth
 
     regime_a = UserRegime(
@@ -1360,6 +1420,20 @@ def test_convert_series_structured_derived_categoricals() -> None:
     assert cast("Array", result_both["regime_b"]["utility__rates"]).shape == (3,)
 
 
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _wealth_plus_health_utility(
+    *, health: DiscreteState, wealth: ContinuousState
+) -> FloatND:
+    return wealth + health
+
+
 def test_convert_series_runtime_grid_param() -> None:
     """Runtime grid points should be convertible or give a clear error."""
     from lcm import AgeGrid, IrregSpacedGrid  # noqa: PLC0415
@@ -1371,12 +1445,12 @@ def test_convert_series_runtime_grid_param() -> None:
 
     alive = UserRegime(
         states={"wealth": IrregSpacedGrid(n_points=4)},
-        state_transitions={"wealth": lambda wealth: wealth},
-        functions={"utility": lambda wealth: wealth},
+        state_transitions={"wealth": _keep_wealth},
+        functions={"utility": _wealth_utility},
     )
     dead = UserRegime(
         states={"wealth": IrregSpacedGrid(n_points=4)},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
     model = Model(
         regimes={"alive": alive, "dead": dead},
@@ -1448,7 +1522,7 @@ def test_resolve_categoricals_conflict_raises() -> None:
     )
     with pytest.raises(ValueError, match="conflicts with model grid"):
         _resolve_categoricals(
-            user_regimes={"working_life": conflicting_regime},
+            user_regimes=frozendict({"working_life": conflicting_regime}),
             regime_name="working_life",
         )
 
@@ -1461,7 +1535,7 @@ def test_convert_series_cross_grid_transition() -> None:
     match the target's grid size (2), not the source's (3).
     """
     from lcm import StochasticTransition  # noqa: PLC0415
-    from lcm.typing import DiscreteState, Period  # noqa: PLC0415
+    from lcm.typing import Period  # noqa: PLC0415
 
     @categorical(ordered=True)
     class _HealthPre:
@@ -1499,16 +1573,16 @@ def test_convert_series_cross_grid_transition() -> None:
                 "pre65": StochasticTransition(func=_health_probs_same),
                 "post65": StochasticTransition(func=_health_probs_cross),
             },
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
-        functions={"utility": lambda health, wealth: wealth + health},
+        functions={"utility": _wealth_plus_health_utility},
     )
     post65 = UserRegime(
         states={
             "health": DiscreteGrid(category_class=_HealthPost),
             "wealth": LinSpacedGrid(start=0, stop=10, n_points=5),
         },
-        functions={"utility": lambda health, wealth: wealth + health},
+        functions={"utility": _wealth_plus_health_utility},
     )
     model = Model(
         regimes={"pre65": pre65, "post65": post65},
@@ -1570,12 +1644,14 @@ def test_resolve_categoricals_includes_derived_when_no_regime_name() -> None:
         a: ScalarInt
         b: ScalarInt
 
-    updated_regimes = {
-        name: dataclasses.replace(
-            r, derived_categoricals={"extra": DiscreteGrid(category_class=ExtraVar)}
-        )
-        for name, r in model.user_regimes.items()
-    }
+    updated_regimes = frozendict(
+        {
+            name: dataclasses.replace(
+                r, derived_categoricals={"extra": DiscreteGrid(category_class=ExtraVar)}
+            )
+            for name, r in model.user_regimes.items()
+        }
+    )
     grids = _resolve_categoricals(
         user_regimes=updated_regimes,
         regime_name=None,
@@ -1583,11 +1659,11 @@ def test_resolve_categoricals_includes_derived_when_no_regime_name() -> None:
     assert "extra" in grids
 
 
-def _impute_occupation() -> ScalarInt:
+def _impute_occupation() -> DiscreteState:
     return jnp.int32(0)
 
 
-def _evolve_occupation(occupation: ScalarInt) -> ScalarInt:
+def _evolve_occupation(occupation: DiscreteState) -> ScalarInt:
     return occupation
 
 
@@ -1601,10 +1677,10 @@ def _occupation_pair_regime() -> UserRegime:
             ),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
             "occupation": _evolve_occupation,
         },
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
 
 
@@ -1614,7 +1690,7 @@ def test_build_discrete_grid_lookup_unwraps_carried_state() -> None:
     The carried value is a categorical state in simulation output, so its
     label/code mapping must be discoverable like any other discrete grid.
     """
-    lookup = _build_discrete_grid_lookup({"a": _occupation_pair_regime()})
+    lookup = _build_discrete_grid_lookup(frozendict({"a": _occupation_pair_regime()}))
     assert "occupation" in lookup
     assert lookup["occupation"].categories == ("blue_collar", "white_collar")
 
@@ -1631,8 +1707,8 @@ def test_initial_conditions_map_discrete_pair_labels_to_codes() -> None:
     )
     conditions = initial_conditions_from_dataframe(
         df=df,
-        user_regimes={"a": _occupation_pair_regime()},
-        regime_names_to_ids=MappingProxyType({"a": jnp.int32(0)}),
+        user_regimes=frozendict({"a": _occupation_pair_regime()}),
+        regime_names_to_ids=frozendict({"a": jnp.int32(0)}),
     )
     assert jnp.array_equal(
         conditions["occupation"],
@@ -1644,9 +1720,9 @@ def test_initial_conditions_map_discrete_pair_labels_to_codes() -> None:
 # probabilities; output parameters retain the ordinary target-local next_* path.
 def _series_joint_support(
     *, support_shift: FloatND, period: ScalarInt
-) -> dict[str, FloatND]:
+) -> frozendict[str, FloatND]:
     shift = support_shift[period]
-    return {"wealth": jnp.asarray([shift, shift + 1.0])}
+    return frozendict({"wealth": jnp.asarray([shift, shift + 1.0])})
 
 
 def _series_joint_probabilities(
@@ -1658,7 +1734,7 @@ def _series_joint_probabilities(
 
 def _series_joint_next_wealth(
     *,
-    match: dict[str, FloatND],
+    match: frozendict[str, FloatND],
     output_shift: FloatND,
     scalar_offset: ScalarFloat,
     period: ScalarInt,
@@ -1683,36 +1759,42 @@ def test_convert_series_resolves_joint_support_probability_and_output_roles() ->
     )
     target = UserRegime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=11)},
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": _wealth_utility},
     )
     ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
     age_index = pd.Index([20.0, 21.0], name="age")
-    flat_params = {
-        "source": {
-            "target__match__support__support_shift": pd.Series(
-                [1.0, 2.0], index=age_index
-            ),
-            "target__match__probabilities__probability_by_period": pd.Series(
-                [0.25, 0.75], index=age_index
-            ),
-            "target__next_wealth__output_shift": pd.Series([3.0, 4.0], index=age_index),
-            # A scalar joint-output parameter coexists with Series leaves and must
-            # pass through without being mistaken for a target-regime function.
-            "target__next_wealth__scalar_offset": 0.5,
+    flat_params = frozendict(
+        {
+            "source": frozendict(
+                {
+                    "target__match__support__support_shift": pd.Series(
+                        [1.0, 2.0], index=age_index
+                    ),
+                    "target__match__probabilities__probability_by_period": pd.Series(
+                        [0.25, 0.75], index=age_index
+                    ),
+                    "target__next_wealth__output_shift": pd.Series(
+                        [3.0, 4.0], index=age_index
+                    ),
+                    # Keep this scalar joint output beside the Series leaves.
+                    # It does not name a target-regime function.
+                    "target__next_wealth__scalar_offset": 0.5,
+                }
+            )
         }
-    }
+    )
 
     converted = convert_series_in_params(
         flat_params=flat_params,
         ages=ages,
-        user_regimes={"source": source, "target": target},
-        laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        user_regimes=frozendict({"source": source, "target": target}),
+        laws=frozendict({"source": _NON_TERMINAL_LAW}),
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
-            user_regimes={"source": source, "target": target}
+            user_regimes=frozendict({"source": source, "target": target})
         ),
     )["source"]
 
@@ -1771,16 +1853,18 @@ def test_joint_output_series_uses_the_explicit_target_for_its_outcome_axis() -> 
     series = pd.Series([0.9, 0.1, 0.2, 0.8], index=index)
 
     converted = convert_series_in_params(
-        flat_params={"source": {"target__next_health__transition_matrix": series}},
+        flat_params=frozendict(
+            {"source": frozendict({"target__next_health__transition_matrix": series})}
+        ),
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
-        user_regimes={"source": source, "target": target},
-        laws={"source": _NON_TERMINAL_LAW},
-        regime_names_to_ids=MappingProxyType(
+        user_regimes=frozendict({"source": source, "target": target}),
+        laws=frozendict({"source": _NON_TERMINAL_LAW}),
+        regime_names_to_ids=frozendict(
             {"source": jnp.int32(0), "target": jnp.int32(1)}
         ),
-        declared_transitions=MappingProxyType({}),
+        declared_transitions=frozendict({}),
         declared_vocabulary=create_edge_vocabulary(
-            user_regimes={"source": source, "target": target}
+            user_regimes=frozendict({"source": source, "target": target})
         ),
     )["source"]["target__next_health__transition_matrix"]
 
@@ -1792,3 +1876,34 @@ def test_schedule_without_a_callable_law_cannot_consume_a_parameter() -> None:
     parameter error naming the parameter."""
     with pytest.raises(InvalidParamsError, match=r"'rate'.*no callable law"):
         _scheduled_consumer(func=ByAge(cases={61: "a"}), param_name="rate")
+
+
+def _no_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+@pytest.mark.parametrize("names", [("a", "b", "c"), ("c", "b", "a")])
+def test_build_discrete_grid_lookup_names_every_regime_of_a_conflict(
+    names: tuple[str, str, str],
+) -> None:
+    """A conflict names every regime by its categories, whatever the regime order."""
+
+    @categorical(ordered=False)
+    class HealthAlt:
+        sick: ScalarInt
+        healthy: ScalarInt
+
+    category_class = {"a": Health, "b": HealthAlt, "c": Health}
+    regimes = frozendict(
+        {
+            name: UserRegime(
+                states={"health": DiscreteGrid(category_class=category_class[name])},
+                functions={"utility": _no_utility},
+            )
+            for name in names
+        }
+    )
+    with pytest.raises(ValueError, match="Inconsistent DiscreteGrid") as error:
+        _build_discrete_grid_lookup(regimes)
+
+    assert "regime 'a' and regime 'c'" in str(error.value)

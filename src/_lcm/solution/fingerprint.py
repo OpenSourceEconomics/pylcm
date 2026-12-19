@@ -16,11 +16,10 @@ import re
 import sys
 import types
 import typing
-from collections.abc import Callable, Iterable, Mapping, Sized
+from collections.abc import Callable, Iterator, Mapping, Sized
 from enum import Enum, auto
 from fractions import Fraction
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Literal, Protocol, TypeIs, cast
+from typing import TYPE_CHECKING, Annotated, Final, Literal, TypeIs, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -30,9 +29,9 @@ import jaxlib
 import numpy as np
 from beartype import BeartypeConf
 from beartype import beartype as _beartype_decorator
+from beartype.vale import Is
 from jax import Array
 
-import _lcm.additive_shock_transition as additive_shock_declarations
 import _lcm.certainty_equivalent as certainty_equivalent_declarations
 import _lcm.constraints.ir as constraint_ir
 import _lcm.egm.interp as interp_declarations
@@ -42,6 +41,7 @@ import _lcm.power_mean as power_mean_declarations
 import _lcm.probability as probability_declarations
 import _lcm.utils.functools as functools_declarations
 import _lcm.zero_safe as zero_safe_declarations
+import lcm.additive_shock_transition as additive_shock_declarations
 import lcm.exceptions as lcm_exceptions
 import lcm.grids as grid_declarations
 import lcm.koopmans_aggregation as koopmans_declarations
@@ -56,7 +56,7 @@ from _lcm.output_roles import InRole, OutputRole
 from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.value_adapter import AdaptedBuild, ValueAdapter
-from _lcm.regime_law import RegimeLaw
+from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.time import ModelTime, Stages, TimeAxis, coordinate_kind, step_count
 from _lcm.typing import (
     DataclassInstance,
@@ -68,6 +68,8 @@ from _lcm.typing import (
     RegimeNamesToIds,
     StateName,
 )
+from _lcm.utils.containers import in_message_order, without_key
+from _lcm.utils.error_messages import format_messages
 from lcm.case_piece import (
     AffineBreakpoint,
     CaseBoundary,
@@ -79,7 +81,13 @@ from lcm.execution import InvariantBlockSchedule, WidthSearch
 from lcm.grids import ConditionalAction, DiscreteGrid
 from lcm.phased import Phased
 from lcm.shocks import Discrete as DiscreteShock
-from lcm.shocks import ShockGroup, ShockGroupName, _correlation_record, _Independence
+from lcm.shocks import (
+    ShockGroup,
+    ShockGroupName,
+    _correlation_record,
+    _Independence,
+    _ordered_laws,
+)
 from lcm.solver_api import (
     ArtifactChannel,
     AxisRole,
@@ -96,6 +104,15 @@ from lcm.typing import (
     UserAge,
     UserParams,
 )
+lazy from _lcm.regime_building.collective import ParetoWeights
+lazy from _lcm.solution.contract import FinalizedUserRegime, Solver, UserRegimesMapping
+lazy from _lcm.typing import (
+    ConstraintFunctionsMapping,
+    EconFunctionsMapping,
+    RegimeTransitionFunction,
+    TransitionFunctionsMapping,
+    VmappedRegimeTransitionFunction,
+)
 
 # beartype compiles every guard it writes under this synthetic filename.
 _BEARTYPE_BODY_FILENAME_PREFIX = "<@beartype("
@@ -104,6 +121,24 @@ _BEARTYPE_CLAW_STATE = vars(certainty_equivalent_declarations).get(
 )
 _INSPECT_SIGNATURE_FUNCTION = inspect.signature
 _INSPECT_SIGNATURE_CODE = inspect.signature.__code__
+_FUNCTION_METADATA = frozenset(
+    {
+        "__annotate__",
+        "__annotations__",
+        "__beartype_annotations",
+        "__beartype_args_lens",
+        "__signature__",
+        "__type_params__",
+    }
+)
+_KEY_OBSERVERS = (iter, tuple, list, len)
+_BUILTIN_TYPE = type
+_BUILTIN_VARS = vars
+_BUILTIN_GETATTR = getattr
+_GETATTR_WITHOUT_DEFAULT = 2
+_GETATTR_WITH_DEFAULT = 3
+_BUILTIN_NEXT = next
+_BUILTIN_ITER = iter
 _DATACLASSES_MISSING = dataclasses.MISSING
 # A value the hasher walks: what a hashed callable's globals, closure cells,
 # defaults, fields and instance state hold, or what a pylcm module binds.
@@ -133,7 +168,8 @@ _PYTHON_IMPLEMENTATION_SEAL = (
 _BUILTIN_TYPE_OBJECTS = frozenset(
     value for value in vars(builtins).values() if isinstance(value, type)
 )
-_MAPPING_PROXY_TYPE = type(MappingProxyType({}))
+# Accept the exact namespace type that Python exposes on classes and signatures.
+_CLASS_NAMESPACE_TYPE = type(vars(type))
 _TRUSTED_DECLARATIVE_ENUM_TYPES = frozenset(
     {
         ArtifactChannel,
@@ -148,7 +184,7 @@ _TRUSTED_DECLARATIVE_ENUM_TYPES = frozenset(
         type(inspect.Parameter.POSITIONAL_ONLY),
     }
 )
-_ARRAY_METADATA_READS = MappingProxyType(
+_ARRAY_METADATA_READS = frozendict(
     {
         "shape": tuple,
         "size": int,
@@ -211,7 +247,8 @@ _TRUSTED_DIRECT_TYPE_OBJECTS = (
             inspect.Signature.empty,
             np.dtype,
             GoldenSectionResult,
-            MappingProxyType,
+            frozendict,
+            _CLASS_NAMESPACE_TYPE,
         }
     )
     | _TRUSTED_GRID_TYPE_OBJECTS
@@ -230,24 +267,11 @@ _TRUSTED_TERMINAL_OBJECT_TYPES = (
     # an output-role wrapper means its user function and role.
     | frozenset({ValueAdapter, AdaptedBuild, InRole})
 )
-# A fingerprint hashes the names of declaration types and fields. These keep the
-# literal `stakeholder` names they are hashed under until the single-member and
-# collective engine paths merge, so a model's durable fingerprint does not move
-# with the vocabulary.
-_DURABLE_TYPE_NAMES = MappingProxyType(
-    {"lcm.collective.MemberRoute": "lcm.collective.StakeholderRoute"}
-)
-_DURABLE_FIELD_NAMES = MappingProxyType(
-    {
-        ("lcm.collective.MemberRoute", "target_member"): "target_stakeholder",
-        ("lcm.collective.ProjectedRegimeValue", "member"): "stakeholder",
-    }
-)
 # Every regime declaration was hashed with these two empty slots, so they stay in
 # its record at their empty values and no model's durable fingerprint moves.
 _DURABLE_EMPTY_REGIME_FIELDS = (
-    ("value_constraints", MappingProxyType({})),
-    ("same_period_refs", MappingProxyType({})),
+    ("value_constraints", frozendict({})),
+    ("same_period_refs", frozendict({})),
 )
 
 
@@ -301,7 +325,7 @@ _JAX_PUBLIC_NUMERIC_VALUES = (
     *(
         value
         for module in _JAX_PUBLIC_NUMERIC_MODULES
-        for name, value in vars(module).items()
+        for name, value in sorted(vars(module).items())
         if not name.startswith("_")
     ),
     jax.tree.map,
@@ -320,8 +344,8 @@ _JAX_NUMERIC_PYTHON_FUNCTIONS = tuple(
 ) + tuple(
     (value, value.__code__)
     for ufunc in _JAX_NUMPY_UFUNCS
-    for value in cast(
-        "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+    for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
+        "dict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if isinstance(value, types.FunctionType)
 )
@@ -344,8 +368,8 @@ _JAX_NUMERIC_PJIT_FUNCTIONS = tuple(
 ) + tuple(
     (value, vars(value).get("_fun"), getattr(vars(value).get("_fun"), "__code__", None))
     for ufunc in _JAX_NUMPY_UFUNCS
-    for value in cast(
-        "Mapping[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
+    for value in cast(  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
+        "dict[str, _UfuncStaticProperty]", vars(ufunc)["_ufunc__static_props"]
     ).values()
     if type(value) is _JAX_PJIT_FUNCTION_TYPE
 )
@@ -357,7 +381,7 @@ _JAX_NUMERIC_SCALAR_TYPES = tuple(
 _JAX_PUBLIC_NUMERIC_TYPE_OBJECTS = tuple(
     value for value in _JAX_PUBLIC_NUMERIC_VALUES if isinstance(value, type)
 )
-_NUMPY_UFUNCS = tuple(value for value in vars(np).values() if type(value) is np.ufunc)
+_NUMPY_UFUNCS = tuple(value for value in vars(np).values() if type(value) is np.ufunc)  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
 # Capture public extension objects, not objects merely claiming a NumPy name.
 # Their C dispatch machinery is version-sealed like ufuncs; the exposed Python
 # implementation must retain the identity and executable bytes captured here.
@@ -373,7 +397,7 @@ _NUMPY_ARRAY_FUNCTION_DISPATCHERS = tuple(
 )
 _NUMPY_SCALAR_TYPES = tuple(
     value
-    for value in vars(np).values()
+    for value in vars(np).values()  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
     if isinstance(value, type) and issubclass(value, np.generic)
 )
 _NUMPY_SCALAR_CATEGORIES = (
@@ -390,35 +414,12 @@ _NUMPY_SCALAR_CATEGORIES = (
 )
 _NUMPY_PUBLIC_TYPE_OBJECTS = tuple(
     value
-    for name, value in vars(np).items()
+    for name, value in vars(np).items()  # noqa: MOR002 - identity allowlist searched only with `is`; a set would invoke overloaded equality
     if not name.startswith("_") and isinstance(value, type)
 )
 
+
 if TYPE_CHECKING:
-    from _lcm.regime_building.collective import ParetoWeights
-    from _lcm.solution.contract import Solver
-    from _lcm.typing import (
-        ConstraintFunctionsMapping,
-        EconFunctionsMapping,
-        RegimeTransitionFunction,
-        TransitionFunctionsMapping,
-        VmappedRegimeTransitionFunction,
-    )
-
-    type _ProjectionRegime = Regime
-    type _ProjectionRegimes = Mapping[RegimeName, Regime]
-
-    class _SolverDeclaration(Protocol):
-        @property
-        def identity(self) -> SolverIdentity: ...
-
-    class _UserRegimeDeclaration(Protocol):
-        @property
-        def solver(self) -> _SolverDeclaration: ...
-
-    type _FingerprintUserRegimes = Mapping[RegimeName, _UserRegimeDeclaration]
-    type _UserRegime = _UserRegimeDeclaration
-    type _FingerprintLaws = Mapping[RegimeName, RegimeLaw]
     # The solve or simulate declarations whose callables a parameter-usage walk
     # reads, in one tuple.
     type _CallableDeclarations = tuple[
@@ -433,31 +434,29 @@ if TYPE_CHECKING:
     ]
     type _SolverInstance = Solver
 else:
-    # Runtime structural tests and extension boundaries reach the function's own
-    # conservative attribute inspection instead of decorator nominal checking.
-    type _ProjectionRegime = object
-    type _ProjectionRegimes = object
-    type _FingerprintUserRegimes = object
-    type _UserRegime = object
-    type _FingerprintLaws = object
-    type _CallableDeclarations = object
-    # The solver contract imports this module through the engine, so `Solver` is
-    # importable only once a value is classified, and the claw checks no solver.
-    type _SolverInstance = object
+    # Solver imports this module. Check its class at call time.
+    type _SolverInstance = Annotated[
+        object, Is[lambda solver: isinstance(solver, Solver)]
+    ]
+    # The conservative walk must classify arbitrary nested callable declarations
+    # itself, without a decorator reading their attributes first.
+    type _CallableDeclarations = tuple[_Reachable, ...]
 
 
-type SolutionParamProjection = MappingProxyType[RegimeName, frozenset[str]]
+type SolutionParamProjection = frozendict[RegimeName, frozenset[str]]
 
 # The rank, shape and dtype of one parameter leaf, nested like the data of a
 # mapping or sequence leaf.
 type _ParamShapeSignature = (
     tuple[tuple[int, ...], str]
-    | dict[str, _ParamShapeSignature]
+    | frozendict[str, _ParamShapeSignature]
     | tuple[_ParamShapeSignature, ...]
 )
 
 
-def solution_param_projection(regimes: _ProjectionRegimes) -> SolutionParamProjection:
+def solution_param_projection(
+    regimes: frozendict[RegimeName, Regime],
+) -> SolutionParamProjection:
     """Name, per regime, the parameters proved to be realized-transition-only.
 
     A stored policy is priced against the solve-phase transition laws. A
@@ -491,13 +490,13 @@ def solution_param_projection(regimes: _ProjectionRegimes) -> SolutionParamProje
         projection[regime_name] = (
             frozenset() if solve_accepts_unknown else simulate_names - solve_names
         )
-    return MappingProxyType(projection)
+    return frozendict(projection)
 
 
 def project_solution_params(
     *,
     flat_params: FlatParams,
-    regimes: _ProjectionRegimes,
+    regimes: frozendict[RegimeName, Regime],
     projection: SolutionParamProjection | None = None,
 ) -> FlatParams:
     """Drop canonical parameters proved to be realized-transition-only.
@@ -514,7 +513,7 @@ def project_solution_params(
     # realized-only names apply to its edge slots as well.
     for path, leaves in flat_namespaces(flat_params):
         realized_only = realized_only_by_regime.get(path[-1], frozenset())
-        kept = MappingProxyType(
+        kept = frozendict(
             {name: value for name, value in leaves.items() if name not in realized_only}
         )
         if path[0] == EDGES:
@@ -522,13 +521,13 @@ def project_solution_params(
         else:
             projected[path[0]] = kept
     if EDGES in flat_params:
-        projected[EDGES] = MappingProxyType(projected_edges)
-    return MappingProxyType(projected)
+        projected[EDGES] = frozendict(projected_edges)
+    return frozendict(projected)
 
 
 def fingerprint_solution_support(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> str:
@@ -543,20 +542,25 @@ def fingerprint_solution_support(
     rather than deriving it again per solve.
     """
     return _fingerprint_resolved_solution_support(
-        support={
-            name: _grid_support(
-                regime=regime,
-                regime_params=regime_kernel_params(flat_params, regime_name=name),
-                process_grid_resolver=process_grid_resolver,
+        support=frozendict(
+            (
+                name,
+                _grid_support(
+                    regime=regime,
+                    regime_params=regime_kernel_params(
+                        flat_params=flat_params, regime_name=name
+                    ),
+                    process_grid_resolver=process_grid_resolver,
+                ),
             )
             for name, regime in regimes.items()
-        },
+        ),
         flat_params=flat_params,
     )
 
 
 def _fingerprint_resolved_solution_support(
-    *, support: Mapping[RegimeName, _Reachable], flat_params: FlatParams
+    *, support: frozendict[RegimeName, _Reachable], flat_params: FlatParams
 ) -> str:
     """Hash original base coordinates and parameter schemas in one shared format."""
     record = (
@@ -567,7 +571,7 @@ def _fingerprint_resolved_solution_support(
                 {
                     param_name: _param_shape_signature(value)
                     for param_name, value in regime_kernel_params(
-                        flat_params, regime_name=name
+                        flat_params=flat_params, regime_name=name
                     ).items()
                 },
             )
@@ -581,15 +585,17 @@ def _param_shape_signature(value: ParamsLeaf) -> _ParamShapeSignature:
     """Return the rank, shape, and dtype of one parameter leaf, never its bytes."""
     data = getattr(value, "data", None)
     if isinstance(data, Mapping):
-        return {key: _param_shape_signature(child) for key, child in data.items()}
+        return frozendict(
+            {key: _param_shape_signature(child) for key, child in data.items()}
+        )
     if isinstance(data, tuple | list):
         return tuple(_param_shape_signature(child) for child in data)
     array = np.asarray(value)
-    return (tuple(array.shape), array.dtype.str)
+    return (tuple(array.shape), _dtype_code(array.dtype))
 
 
 def _solution_parameter_usage(
-    regime: _ProjectionRegime,
+    regime: Regime,
 ) -> tuple[frozenset[str], bool]:
     """Return named solve params and whether a callable can accept unknown keys."""
     solution = regime.solution
@@ -618,9 +624,13 @@ def _nested_callable_parameter_names(value: _CallableDeclarations) -> frozenset[
 def _walk_parameter_usage(  # noqa: PLR0911
     *,
     current: _Reachable,
-    seen: set[int],
+    seen: frozenset[int],
 ) -> tuple[frozenset[str], bool]:
-    """Collect parameter usage below one object; `seen` guards against cycles."""
+    """Collect parameter usage below one object; `seen` guards against cycles.
+
+    `seen` holds the objects on the path from the root, so a shared object
+    reached along two paths is walked on each.
+    """
     if current is None or _has_exact_type(
         value=current, candidates=(bool, int, float, str, bytes)
     ):
@@ -628,47 +638,40 @@ def _walk_parameter_usage(  # noqa: PLR0911
     identity = id(current)
     if identity in seen:
         return frozenset(), False
-    seen.add(identity)
-    try:
-        if isinstance(current, Mapping):
-            return _union_parameter_usage(
-                _walk_parameter_usage(seen=seen, current=child)
-                for child in current.values()
-            )
-        if _has_exact_type(
-            value=current, candidates=(tuple, list, frozenset, set)
-        ) and isinstance(current, tuple | list | frozenset | set):
-            return _union_parameter_usage(
-                _walk_parameter_usage(seen=seen, current=child) for child in current
-            )
-        if dataclasses.is_dataclass(current) and not isinstance(current, type):
-            field_names, field_unknown = _union_parameter_usage(
-                _walk_parameter_usage(
-                    seen=seen, current=getattr(current, declaration.name)
-                )
-                for declaration in dataclasses.fields(current)
-            )
-            if not callable(current):
-                return field_names, field_unknown
-            callable_names, callable_unknown = _callable_parameter_usage(current)
-            return (
-                field_names | callable_names,
-                field_unknown or callable_unknown,
-            )
+    seen = seen | {identity}
+    if isinstance(current, Mapping):
+        return _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=child)
+            for child in current.values()
+        )
+    if _has_exact_type(
+        value=current, candidates=(tuple, list, frozenset, set)
+    ) and isinstance(current, tuple | list | frozenset | set):
+        return _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=child) for child in current
+        )
+    if dataclasses.is_dataclass(current) and not isinstance(current, type):
+        field_names, field_unknown = _union_parameter_usage(
+            _walk_parameter_usage(seen=seen, current=getattr(current, declaration.name))
+            for declaration in dataclasses.fields(current)
+        )
         if not callable(current):
-            return frozenset(), False
-        return _callable_parameter_usage(current)
-    finally:
-        seen.remove(identity)
+            return field_names, field_unknown
+        callable_names, callable_unknown = _callable_parameter_usage(current)
+        return (
+            field_names | callable_names,
+            field_unknown or callable_unknown,
+        )
+    if not callable(current):
+        return frozenset(), False
+    return _callable_parameter_usage(current)
 
 
 def _nested_callable_parameter_usage(
     value: _CallableDeclarations,
 ) -> tuple[frozenset[str], bool]:
     """Collect explicit names and conservatively flag generic/opaque callables."""
-    seen: set[int] = set()
-
-    return _walk_parameter_usage(seen=seen, current=value)
+    return _walk_parameter_usage(seen=frozenset(), current=value)
 
 
 def _callable_parameter_usage(
@@ -686,9 +689,9 @@ def _callable_parameter_usage(
 
 
 def _union_parameter_usage(
-    usages: Iterable[tuple[frozenset[str], bool]],
+    usages: Iterator[tuple[frozenset[str], bool]],
 ) -> tuple[frozenset[str], bool]:
-    """Union a one-shot iterable of parameter-usage pairs."""
+    """Union a one-shot iterator of parameter-usage pairs."""
     names: set[str] = set()
     accepts_unknown = False
     for child_names, child_accepts_unknown in usages:
@@ -700,9 +703,9 @@ def _union_parameter_usage(
 def fingerprint_model(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    regimes: frozendict[RegimeName, Regime],
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     structure: str | None = None,
@@ -746,9 +749,9 @@ def fingerprint_model(
 def fingerprint_model_programs(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    regimes: frozendict[RegimeName, Regime],
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     flat_params: FlatParams,
     structure: str | None = None,
@@ -773,14 +776,16 @@ def fingerprint_model_programs(
             user_regimes=user_regimes,
             laws=laws,
             regime_names_to_ids=regime_names_to_ids,
-        )
+        ).digest
     record = (
         ("pylcm-model-programs", 1),
         structure_digest,
         {
             name: _grid_support(
                 regime=regime,
-                regime_params=regime_kernel_params(flat_params, regime_name=name),
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=name
+                ),
                 process_grid_resolver=process_grid_resolver,
             )
             for name, regime in regimes.items()
@@ -802,7 +807,7 @@ class SealedBinding:
     """Qualified name of the function that reads the binding."""
     name: str
     """The name as the function's code reads it."""
-    namespace: dict[str, _Reachable] | None
+    namespace: dict[str, _Reachable] | None  # noqa: IMM001 - Python: the function's live `__globals__`, re-read to detect a rebound name
     """The globals mapping holding the binding, for a global reference."""
     cell: types.CellType | None
     """The closure cell holding the binding, for a free variable."""
@@ -829,7 +834,14 @@ class _Missing(Enum):
 
 _MISSING: Final = _Missing.MISSING
 
-type BindingRecorder = Callable[[SealedBinding], None]
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class ModelStructureFingerprint:
+    """A model's structure digest and the bindings the walk read to compute it."""
+
+    digest: str
+    bindings: tuple[SealedBinding, ...]
+    """Every global and closure binding read, once each, in the order read."""
 
 
 def _clock_record(
@@ -849,8 +861,8 @@ def _clock_record(
 def fingerprint_model_declarations(
     *,
     ages: TimeAxis,
-    user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
     fixed_params: FlatParams,
 ) -> str:
@@ -865,7 +877,7 @@ def fingerprint_model_declarations(
             _clock_record(ages),
             {name: int(code) for name, code in regime_names_to_ids.items()},
             {
-                name: _project_user_regime_declaration(regime, law=laws[name])
+                name: _project_user_regime_declaration(regime=regime, law=laws[name])
                 for name, regime in user_regimes.items()
             },
             fixed_params,
@@ -876,15 +888,14 @@ def fingerprint_model_declarations(
 def fingerprint_model_structure(
     *,
     ages: TimeAxis,
-    regimes: Mapping[RegimeName, Regime],
-    user_regimes: _FingerprintUserRegimes,
-    laws: _FingerprintLaws,
+    regimes: frozendict[RegimeName, Regime],
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
     regime_names_to_ids: RegimeNamesToIds,
-    binding_recorder: BindingRecorder | None = None,
     array_recorder: Callable[[Array], None] | None = None,
-    shock_groups: Mapping[ShockGroupName, ShockGroup] = MappingProxyType({}),
-    shock_fixed_params: UserParams = MappingProxyType({}),
-) -> str:
+    shock_groups: frozendict[ShockGroupName, ShockGroup] = frozendict({}),
+    shock_fixed_params: UserParams = frozendict({}),
+) -> ModelStructureFingerprint:
     """Hash the mathematical facts a model fixes at build.
 
     No parameter vector reaches this record: it carries period and regime
@@ -895,12 +906,12 @@ def fingerprint_model_structure(
     Concrete grid support and canonical solution parameters belong to
     `fingerprint_model`, which reads them from the parameter vector.
 
-    `binding_recorder`, when given, receives every global and closure binding
-    the walk reads, so the caller can later detect a rebinding that would make
-    the digest describe code the model no longer runs.
+    The result also carries every global and closure binding the walk read, so
+    the caller can later detect a rebinding that would make the digest describe
+    code the model no longer runs.
     """
     projected_fixed_params = project_solution_params(
-        flat_params=MappingProxyType(
+        flat_params=frozendict(
             {name: regime.resolved_fixed_params for name, regime in regimes.items()}
         ),
         regimes=regimes,
@@ -921,8 +932,7 @@ def fingerprint_model_structure(
                 ),
                 "state_names": regime.solution.state_names,
                 "action_names": regime.solution.action_names,
-                # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
-                "stakeholders": regime.members,
+                "members": regime.members,
                 "solver_identity": user_regimes[name].solver.identity,
                 "replay_identity": (
                     None
@@ -961,7 +971,7 @@ def fingerprint_model_structure(
                                     (
                                         group_name,
                                         nodes,
-                                        tuple(binding.group.shocks.items()),
+                                        _ordered_laws(group=binding.group),
                                         binding.state_inputs,
                                         binding.state_domains,
                                         binding.functions,
@@ -995,16 +1005,14 @@ def fingerprint_model_structure(
                 # defaults, closures and globals instead of relying on compiled
                 # wrapper identity.
                 "declaration": _project_user_regime_declaration(
-                    user_regimes[name], law=laws[name]
+                    regime=user_regimes[name], law=laws[name]
                 ),
                 "fixed_params": projected_fixed_params[name],
             }
             for name, regime in regimes.items()
         },
     )
-    hasher = _SemanticHasher(
-        binding_recorder=binding_recorder, array_recorder=array_recorder
-    )
+    hasher = _SemanticHasher(array_recorder=array_recorder)
     hasher.visit(value=record)
     if shock_groups:
         hasher.visit(
@@ -1013,7 +1021,7 @@ def fingerprint_model_structure(
                 1,
                 {
                     name: (
-                        tuple(group.shocks.items()),
+                        _ordered_laws(group=group),
                         group.nodes,
                         _correlation_record(group.correlation),
                         group._correlation_support,  # noqa: SLF001 - identity retains the prepared rank support
@@ -1024,7 +1032,9 @@ def fingerprint_model_structure(
         )
     if shock_fixed_params:
         hasher.visit(value=("current-iid-fixed-params", 1, shock_fixed_params))
-    return hasher.hexdigest()
+    return ModelStructureFingerprint(
+        digest=hasher.hexdigest(), bindings=hasher.bindings
+    )
 
 
 def _dated_continuation_identity(*, spec: ContinuationSpec) -> _Reachable:
@@ -1042,12 +1052,18 @@ def _dated_continuation_identity(*, spec: ContinuationSpec) -> _Reachable:
             )
             for period, template in sorted(spec.templates_by_period.items())
         ),
+        # Serialised into the digest: the alias pairs in a canonical order.
         tuple(
-            (
-                _continuation_origin_identity(alias),
-                _continuation_origin_identity(origin),
+            sorted(
+                (
+                    (
+                        _continuation_origin_identity(alias),
+                        _continuation_origin_identity(origin),
+                    )
+                    for alias, origin in spec.stored_value_aliases().items()  # noqa: MOR002 - canonical serialization of named alias pairs
+                ),
+                key=_semantic_sort_key,
             )
-            for alias, origin in spec.stored_value_aliases().items()
         ),
     )
 
@@ -1085,18 +1101,18 @@ def _grid_support(
     regime: Regime,
     regime_params: FlatRegimeParams,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> MappingProxyType[
+) -> frozendict[
     str,
-    MappingProxyType[StateName, ContinuousState | DiscreteState]
-    | MappingProxyType[ActionName, DiscreteAction]
-    | MappingProxyType[ActionName, ContinuousAction],
+    frozendict[StateName, ContinuousState | DiscreteState]
+    | frozendict[ActionName, DiscreteAction]
+    | frozendict[ActionName, ContinuousAction],
 ]:
     """Return one regime's concrete support under a canonical parameter vector."""
     state_action_space = regime.solution.state_action_space(
         regime_params=regime_params,
         process_grid_resolver=process_grid_resolver,
     )
-    return MappingProxyType(
+    return frozendict(
         {
             "states": state_action_space.states,
             "discrete_actions": state_action_space.discrete_actions,
@@ -1109,14 +1125,12 @@ def _grid_support(
 _TRANSITION_SLOTS = frozenset({"state_transitions", "transition"})
 
 
-# keyword-only-exempt: primary-argument=regime
 def _project_user_regime_declaration(
-    # A dataclass or `SimpleNamespace` declaration; the branches below inspect it.
-    regime: _UserRegime,
     *,
+    regime: FinalizedUserRegime,
     law: RegimeLaw,
-) -> MappingProxyType[str, str | MappingProxyType[str, _Reachable]]:
-    """Return the semantic dataclass fields without importing declaration topology.
+) -> frozendict[str, str | frozendict[str, _Reachable]]:
+    """Return the semantic dataclass fields of the regime and its law.
 
     The regime's law joins its fields as `transition` and `gated_edges`, read as
     declared without interpreting them.
@@ -1128,34 +1142,24 @@ def _project_user_regime_declaration(
     aggregator, or carried-state grid changes what the solution is replayed
     with, so two models that differ there are different models.
     """
-    if type(regime) is types.SimpleNamespace:
-        fields = vars(regime).items()
-    elif dataclasses.is_dataclass(regime) and not isinstance(regime, type):
-        fields = (
-            *(
-                (declaration.name, getattr(regime, declaration.name))
-                for declaration in dataclasses.fields(cast("DataclassInstance", regime))
-            ),
-            *_DURABLE_EMPTY_REGIME_FIELDS,
-        )
-    else:
-        msg = "A model fingerprint requires a dataclass user-regime declaration."
-        raise TypeError(msg)
     all_fields = (
-        *fields,
+        *(
+            (declaration.name, getattr(regime, declaration.name))
+            for declaration in dataclasses.fields(regime)
+        ),
+        *_DURABLE_EMPTY_REGIME_FIELDS,
         *(
             (declaration.name, getattr(law, declaration.name))
             for declaration in dataclasses.fields(law)
         ),
     )
     declaration_type = type(regime)
-    return MappingProxyType(
+    return frozendict(
         {
             "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
-            "fields": MappingProxyType(
+            "fields": frozendict(
                 {
-                    # Hashed under its kept literal name, as in `_DURABLE_FIELD_NAMES`.
-                    ("stakeholders" if name == "members" else name): (
+                    name: (
                         _project_transition_slot_to_solve(value)
                         if name in _TRANSITION_SLOTS
                         else value
@@ -1182,13 +1186,27 @@ def _project_transition_slot_to_solve(value: _Reachable) -> _Reachable:
     if type(value) is Phased:
         return value.solve
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: (law.solve if type(law) is Phased else law)
                 for name, law in value.items()
             }
         )
     return value
+
+
+def _dtype_code(dtype: np.dtype) -> str:
+    """Refuse records whose string code omits the names and layout of fields."""
+    base = dtype
+    while base.subdtype is not None:
+        base = base.subdtype[0]
+    if base.fields is not None:
+        msg = (
+            "Cannot fingerprint a structured NumPy dtype. Use field names as "
+            "keys and store each field in a separate numeric array."
+        )
+        raise TypeError(msg)
+    return dtype.str
 
 
 def _semantic_fingerprint(value: _Reachable) -> str:
@@ -1204,7 +1222,7 @@ def _semantic_fingerprint(value: _Reachable) -> str:
 
 def _function_annotations(
     function: types.FunctionType,
-) -> Mapping[str, _Annotation]:
+) -> dict[str, _Annotation]:  # noqa: IMM001 - Python: a function's `__annotations__` mapping
     """Read annotations, resolving forward references beartype cached as errors.
 
     The beartype claw evaluates annotations at definition time and re-raises the
@@ -1219,14 +1237,33 @@ def _function_annotations(
         )
 
 
-@dataclasses.dataclass(kw_only=True)
-class _OpenVisit:
-    """A function visit in progress: where its events start, and what it saw."""
+type _DigestEvent = tuple[str, bytes] | SealedBinding | Array
 
-    start: int
-    replayable: bool = True
-    entered: set[int] = dataclasses.field(default_factory=set)
-    entered_bound_methods: set[tuple[int, int]] = dataclasses.field(default_factory=set)
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _Entries:
+    """Identities and bound methods a visit in progress entered or replayed."""
+
+    identities: frozenset[tuple[int, bool]]
+    bound_methods: frozenset[tuple[int, int]]
+
+
+class _BackReference(Enum):
+    """A back-reference emitted inside the visits in progress."""
+
+    EMITTED = auto()
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _LogNode:
+    """One event of the visits in progress, linked to the event before it."""
+
+    event: _DigestEvent | _Entries | _BackReference
+    previous: _VisitLog
+
+
+# The events of the function visits in progress, newest first; None when empty.
+type _VisitLog = _LogNode | None
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1240,9 +1277,59 @@ class _FunctionVisit:
     """
 
     function: types.FunctionType
-    events: tuple[tuple[str, bytes] | SealedBinding | Array, ...]
-    entered: frozenset[int]
+    events: tuple[_DigestEvent, ...]
+    entered: frozenset[tuple[int, bool]]
     entered_bound_methods: frozenset[tuple[int, int]]
+
+
+class _IdentityMemberError(TypeError):
+    """A set the fingerprint walks holds a member that compares by identity."""
+
+    def __init__(
+        self, *, member_type: type[_Reachable], owner: str | None = None
+    ) -> None:
+        self.member_type = member_type
+        self.owner = owner
+        type_name = f"{member_type.__module__}.{member_type.__qualname__}"
+        where = "A set" if owner is None else f"{owner} captures a set that"
+        super().__init__(
+            f"{where} holds a member of type {type_name}, which compares by "
+            "identity: two sets of equal-valued members can differ, and their "
+            "iteration order is fixed by no value. Capture a tuple instead."
+        )
+
+
+def _identity_compared_type(value: _Reachable) -> type[_Reachable] | None:
+    """Return the type of the first part of `value` that compares by identity.
+
+    A part compares by value when two equal parts give one fingerprint: `None`,
+    an enum member (a singleton), a tuple, frozenset or frozendict of such parts,
+    a dataclass whose generated `__eq__` compares its fields (each such a part),
+    and any other object whose type defines its own `__eq__` (numbers, strings,
+    bytes). A part whose `__eq__` is `object.__eq__` compares by identity:
+    functions, classes, `Phased` and other `eq=False` dataclasses, plain
+    objects.
+    """
+    if value is None or isinstance(value, Enum):
+        return None
+    if isinstance(value, tuple | frozenset) and type(value) in (tuple, frozenset):
+        parts: tuple[_Reachable, ...] = tuple(value)
+    elif isinstance(value, frozendict) and type(value) is frozendict:
+        parts = tuple(part for item in value.items() for part in item)  # noqa: MOR002 - any part that compares by identity refuses; the order only picks the type the message names
+    elif type(value).__eq__ is object.__eq__:
+        return type(value)
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        parts = tuple(
+            getattr(value, field.name)
+            for field in dataclasses.fields(value)
+            if field.compare
+        )
+    else:
+        return None
+    return next(
+        (found for part in parts if (found := _identity_compared_type(part))),
+        None,
+    )
 
 
 class _SemanticHasher:
@@ -1252,28 +1339,44 @@ class _SemanticHasher:
     user function, for example) is walked once: later visits replay the frames
     and recorder calls of the first, so the digest is the one a full walk gives.
     A visit that emitted a back-reference depends on where it was reached and
-    is never replayed.
+    is never replayed. A function always projects its own bindings as executable
+    values, independent of how the visitor reached the function.
     """
 
     def __init__(
         self,
         *,
-        binding_recorder: BindingRecorder | None = None,
         array_recorder: Callable[[Array], None] | None = None,
     ) -> None:
         self._digest = hashlib.sha256()
-        self._active: dict[int, int] = {}
-        self._active_bound_methods: dict[tuple[int, int], int] = {}
-        self._binding_recorder = binding_recorder
+        # A keyed visit cannot stand in for an executable one. A receiver can
+        # store its own bound method in the namespace that method iterates.
+        # The identities and bound methods on the walk's path, each with its
+        # depth; replaced as each visit enters and leaves.
+        self._active: frozendict[tuple[int, bool], int] = frozendict()
+        self._active_bound_methods: frozendict[tuple[int, int], int] = frozendict()
+        # The bindings read so far, once per (container, name). A model's
+        # callables read a few hundred distinct globals and cells, so each new one
+        # rebuilds both at little cost.
+        self._bindings: tuple[SealedBinding, ...] = ()
+        self._binding_keys: frozenset[tuple[int, str]] = frozenset()
         self._array_recorder = array_recorder
-        # Events of the function visits in progress, those visits, and the
+        # The events of the function visits in progress, newest first, linked
+        # back to the oldest; where each open visit's events start; and the
         # completed replayable visits by function identity and guard mode.
-        self._log: list[tuple[str, bytes] | SealedBinding | Array] = []
-        self._open_visits: list[_OpenVisit] = []
-        self._function_visits: dict[tuple[int, bool], _FunctionVisit] = {}
+        self._log: _VisitLog = None
+        self._open_visits: tuple[_VisitLog, ...] = ()
+        self._function_visits: frozendict[tuple[int, bool], _FunctionVisit] = (
+            frozendict()
+        )
 
     def hexdigest(self) -> str:
         return self._digest.hexdigest()
+
+    def _push(self, event: _DigestEvent | _Entries | _BackReference) -> None:
+        """Link one event onto the log while a function visit is in progress."""
+        if self._open_visits:
+            self._log = _LogNode(event=event, previous=self._log)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _record_binding(
         self,
@@ -1281,12 +1384,10 @@ class _SemanticHasher:
         owner: types.FunctionType,
         name: str,
         value: _Reachable,
-        namespace: dict[str, _Reachable] | None = None,
+        namespace: dict[str, _Reachable] | None = None,  # noqa: IMM001 - Python: the function's live `__globals__` a binding records
         cell: types.CellType | None = None,
     ) -> None:
-        """Report one read binding to the recorder, when one listens."""
-        if self._binding_recorder is None:
-            return
+        """Record one read binding."""
         binding = SealedBinding(
             owner=f"{owner.__module__}.{owner.__qualname__}",
             name=name,
@@ -1294,46 +1395,67 @@ class _SemanticHasher:
             cell=cell,
             value=value,
         )
-        if self._open_visits:
-            self._log.append(binding)
-        self._binding_recorder(binding)
+        self._push(binding)
+        self._keep_binding(binding)
+
+    @property
+    def bindings(self) -> tuple[SealedBinding, ...]:
+        """Every binding read so far, once each, in the order read."""
+        return self._bindings
+
+    def _keep_binding(self, binding: SealedBinding) -> None:
+        container = binding.cell if binding.cell is not None else binding.namespace
+        key = (id(container), binding.name)
+        if key not in self._binding_keys:
+            self._binding_keys |= {key}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+            self._bindings = (*self._bindings, binding)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def frame(self, *, label: str, payload: bytes = b"") -> None:
-        if self._open_visits:
-            self._log.append((label, payload))
+        self._push((label, payload))
         for part in (label.encode(), payload):
             self._digest.update(len(part).to_bytes(8, byteorder="big"))
             self._digest.update(part)
 
     def _back_reference(self, *, label: str, payload: bytes) -> None:
         """Emit a back-reference; the visits in progress depend on their site."""
-        for open_visit in self._open_visits:
-            open_visit.replayable = False
+        self._push(_BackReference.EMITTED)
         self.frame(label=label, payload=payload)
 
-    def _enter(self, identity: int) -> None:
-        self._active[identity] = len(self._active)
-        if self._open_visits:
-            self._open_visits[-1].entered.add(identity)
+    def _enter(self, identity: tuple[int, bool]) -> None:
+        self._active = self._active | {identity: len(self._active)}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+        self._push(
+            _Entries(identities=frozenset({identity}), bound_methods=frozenset())
+        )
 
     def _enter_bound_method(self, identity: tuple[int, int]) -> None:
-        self._active_bound_methods[identity] = len(self._active_bound_methods)
-        if self._open_visits:
-            self._open_visits[-1].entered_bound_methods.add(identity)
+        self._active_bound_methods = self._active_bound_methods | {  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+            identity: len(self._active_bound_methods)
+        }
+        self._push(
+            _Entries(identities=frozenset(), bound_methods=frozenset({identity}))
+        )
 
     def _record_array(self, value: Array) -> None:
         if self._array_recorder is None:
             return
-        if self._open_visits:
-            self._log.append(value)
+        self._push(value)
         self._array_recorder(value)
 
     def visit(
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
-        if not isinstance(value, types.FunctionType) or id(value) in self._active:
+        if (
+            not isinstance(value, types.FunctionType)
+            or (id(value), False) in self._active
+        ):
             self._visit_value(
-                value=value, _ignore_beartype_guards=_ignore_beartype_guards
+                value=value,
+                _ignore_beartype_guards=_ignore_beartype_guards,
+                executable=executable,
             )
             return
         key = (id(value), _ignore_beartype_guards)
@@ -1346,54 +1468,80 @@ class _SemanticHasher:
         ):
             self._replay(done)
             return
-        self._open_visits.append(_OpenVisit(start=len(self._log)))
+        start = self._log
+        self._open_visits = (*self._open_visits, start)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         try:
             self._visit_value(
                 value=value, _ignore_beartype_guards=_ignore_beartype_guards
             )
         finally:
-            open_visit = self._close_visit()
-        if open_visit.replayable:
-            self._function_visits[key] = _FunctionVisit(
-                function=value,
-                events=tuple(self._log[open_visit.start :]),
-                entered=frozenset(open_visit.entered),
-                entered_bound_methods=frozenset(open_visit.entered_bound_methods),
-            )
+            self._open_visits = self._open_visits[:-1]  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+        completed = self._completed_visit(function=value, start=start)
+        if completed is not None:
+            self._function_visits = self._function_visits | {key: completed}  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
         if not self._open_visits:
-            self._log.clear()
+            self._log = None  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
-    def _close_visit(self) -> _OpenVisit:
-        """Finish the innermost visit; its enclosing visit saw all it saw."""
-        open_visit = self._open_visits.pop()
-        if self._open_visits:
-            enclosing = self._open_visits[-1]
-            enclosing.replayable &= open_visit.replayable
-            enclosing.entered |= open_visit.entered
-            enclosing.entered_bound_methods |= open_visit.entered_bound_methods
-        return open_visit
+    def _completed_visit(
+        self, *, function: types.FunctionType, start: _VisitLog
+    ) -> _FunctionVisit | None:
+        """Read the visit whose events follow `start`; None if it is site-dependent.
+
+        Its events include those of the visits it enclosed and replayed, so what
+        it entered is what they entered too, and one back-reference in any of them
+        makes it site-dependent.
+        """
+        events: list[_DigestEvent] = []
+        identities: list[frozenset[tuple[int, bool]]] = []
+        bound_methods: list[frozenset[tuple[int, int]]] = []
+        node = self._log
+        while node is not start:
+            if node is None:
+                msg = "A function visit's start is not on the visit log."
+                raise RuntimeError(msg)
+            event = node.event
+            if event is _BackReference.EMITTED:
+                return None
+            if isinstance(event, _Entries):
+                identities.append(event.identities)
+                bound_methods.append(event.bound_methods)
+            else:
+                events.append(event)
+            node = node.previous
+        return _FunctionVisit(
+            function=function,
+            events=tuple(reversed(events)),
+            entered=frozenset().union(*identities),
+            entered_bound_methods=frozenset().union(*bound_methods),
+        )
 
     def _replay(self, done: _FunctionVisit) -> None:
         """Repeat a completed visit's frames and recorder calls, in order."""
-        if self._open_visits:
-            enclosing = self._open_visits[-1]
-            enclosing.entered |= done.entered
-            enclosing.entered_bound_methods |= done.entered_bound_methods
+        self._push(
+            _Entries(identities=done.entered, bound_methods=done.entered_bound_methods)
+        )
         for event in done.events:
             if isinstance(event, tuple):
                 label, payload = event
                 self.frame(label=label, payload=payload)
             elif isinstance(event, SealedBinding):
-                if self._open_visits:
-                    self._log.append(event)
-                if self._binding_recorder is not None:
-                    self._binding_recorder(event)
+                self._push(event)
+                self._keep_binding(event)
             else:
                 self._record_array(event)
 
     def _visit_value(  # noqa: C901, PLR0911, PLR0912, PLR0915
-        self, *, value: _Reachable, _ignore_beartype_guards: bool = False
+        self,
+        *,
+        value: _Reachable,
+        _ignore_beartype_guards: bool = False,
+        executable: bool = False,
+        bound: bool = False,
     ) -> None:
+        # A first-class namespace accessor can escape via a partial, closure,
+        # container or default and be applied to an arbitrary function later.
+        if value is _BUILTIN_VARS or value is _BUILTIN_GETATTR:
+            raise TypeError("Unsupported durable callback namespace accessor.")
         if value is Ellipsis:
             self.frame(label="ellipsis")
             return
@@ -1415,7 +1563,8 @@ class _SemanticHasher:
             semantic_slice = cast("slice", value)
             self.frame(label="slice-start")
             self.visit(
-                value=(semantic_slice.start, semantic_slice.stop, semantic_slice.step)
+                value=(semantic_slice.start, semantic_slice.stop, semantic_slice.step),
+                executable=executable,
             )
             self.frame(label="slice-end")
             return
@@ -1458,7 +1607,7 @@ class _SemanticHasher:
             )
             return
         if isinstance(value, np.dtype):
-            self.frame(label="dtype", payload=value.str.encode())
+            self.frame(label="dtype", payload=_dtype_code(value).encode())
             return
         is_exact_numpy_value = type(value) is np.ndarray or _has_exact_type(
             value=value, candidates=_NUMPY_SCALAR_TYPES
@@ -1478,7 +1627,7 @@ class _SemanticHasher:
             self.frame(
                 label="array-shape", payload=json.dumps(list(array.shape)).encode()
             )
-            self.frame(label="array-dtype", payload=array.dtype.str.encode())
+            self.frame(label="array-dtype", payload=_dtype_code(array.dtype).encode())
             self.frame(label="array-bytes", payload=array.tobytes(order="C"))
             return
         if isinstance(value, np.ndarray | np.generic):
@@ -1516,7 +1665,13 @@ class _SemanticHasher:
             self._visit_native_numeric_type(value)
             return
 
-        identity = id(value)
+        # Only actual bound methods may delegate their first argument to
+        # receiver analysis. An unbound use of the same code must prove its
+        # own observations even inside an active method visit.
+        identity = (
+            id(value),
+            bound if isinstance(value, types.FunctionType) else executable,
+        )
         if identity in self._active:
             self._back_reference(
                 label="cycle-backreference",
@@ -1580,10 +1735,10 @@ class _SemanticHasher:
                 # slots are exempt from simulate truth, and the regime
                 # declaration projects those before they reach the hasher.
                 self.frame(label="Phased-solve-start")
-                self.visit(value=value.solve)
+                self.visit(value=value.solve, executable=executable)
                 self.frame(label="Phased-solve-end")
                 self.frame(label="Phased-simulate-start")
-                self.visit(value=value.simulate)
+                self.visit(value=value.simulate, executable=executable)
                 self.frame(label="Phased-simulate-end")
                 return
             if isinstance(value, Decoupled):
@@ -1594,10 +1749,10 @@ class _SemanticHasher:
                     )
                     raise TypeError(msg)
                 self.frame(label="Decoupled-objective-start")
-                self.visit(value=value.objective)
+                self.visit(value=value.objective, executable=executable)
                 self.frame(label="Decoupled-objective-end")
                 self.frame(label="Decoupled-value-start")
-                self.visit(value=value.value)
+                self.visit(value=value.value, executable=executable)
                 self.frame(label="Decoupled-value-end")
                 return
             if isinstance(value, types.CodeType):
@@ -1614,24 +1769,49 @@ class _SemanticHasher:
                 return
             if isinstance(value, Mapping):
                 if not _has_exact_type(
-                    value=value, candidates=(dict, _MAPPING_PROXY_TYPE)
+                    value=value, candidates=(dict, frozendict, _CLASS_NAMESPACE_TYPE)
                 ):
                     msg = (
                         "Cannot durably fingerprint custom Mapping semantic value "
                         f"{type(value).__module__}.{type(value).__qualname__}."
                     )
                     raise TypeError(msg)
+                # Keyed declaration records keep their canonical projection.
+                # A callback can inspect both the mapping kind and iteration order.
+                if executable:
+                    self.frame(
+                        label="executable-mapping-kind",
+                        payload=type(value).__name__.encode(),
+                    )
                 self.frame(label="mapping-start", payload=str(len(value)).encode())
-                for key in sorted(value, key=_semantic_sort_key):
-                    self.visit(value=key)
-                    self.visit(value=value[key])
+                keys = value if executable else sorted(value, key=_semantic_sort_key)
+                for key in keys:
+                    self.visit(value=key, executable=executable)
+                    self.visit(value=value[key], executable=executable)
                 self.frame(label="mapping-end")
                 return
             if _has_exact_type(
                 value=value, candidates=(tuple, list, frozenset, set)
             ) and isinstance(value, tuple | list | frozenset | set):
+                # Members sort by the digest of what is emitted for them, in the
+                # same context, so an equal set gives one digest in every walk.
+                # That holds only for members that compare by value.
+                if isinstance(value, frozenset | set):
+                    member_type = next(
+                        (
+                            found
+                            for member in value
+                            if (found := _identity_compared_type(member))
+                        ),
+                        None,
+                    )
+                    if member_type is not None:
+                        raise _IdentityMemberError(member_type=member_type)
                 children = (
-                    sorted(value, key=_semantic_sort_key)
+                    sorted(
+                        value,
+                        key=_executable_sort_key if executable else _semantic_sort_key,
+                    )
                     if isinstance(value, frozenset | set)
                     else value
                 )
@@ -1640,16 +1820,16 @@ class _SemanticHasher:
                     payload=str(len(value)).encode(),
                 )
                 for child in children:
-                    self.visit(value=child)
+                    self.visit(value=child, executable=executable)
                 self.frame(label=type(value).__name__ + "-end")
                 return
             if isinstance(value, functools.partial):
                 self._validate_partial_arguments(value)
                 self.frame(label="partial-start")
                 self.visit(value=value.func)
-                self.visit(value=value.args)
-                self.visit(value=value.keywords or {})
-                self._visit_named_state(state=value.__dict__)
+                self.visit(value=value.args, executable=True)
+                self.visit(value=value.keywords, executable=True)
+                self._visit_callback_attributes(value.__dict__)
                 self.frame(label="partial-end")
                 return
             if inspect.ismethod(value):
@@ -1657,7 +1837,9 @@ class _SemanticHasher:
                 return
             if inspect.isfunction(value):
                 self._visit_function(
-                    function=value, ignore_beartype_guards=_ignore_beartype_guards
+                    function=value,
+                    ignore_beartype_guards=_ignore_beartype_guards,
+                    bound=bound,
                 )
                 return
             if inspect.isbuiltin(value):
@@ -1670,7 +1852,7 @@ class _SemanticHasher:
                 )
                 owner = getattr(value, "__self__", None)
                 if owner is not None and not isinstance(owner, types.ModuleType):
-                    self.visit(value=owner)
+                    self.visit(value=owner, executable=True)
                 return
             if _is_solver_instance(value):
                 self._visit_solver(value)
@@ -1678,20 +1860,23 @@ class _SemanticHasher:
             if self._visit_certainty_equivalent(value):
                 return
             if dataclasses.is_dataclass(value) and not isinstance(value, type):
-                self._visit_dataclass(value)
+                self._visit_dataclass(value=value, executable=executable)
                 return
             if callable(value):
-                self._visit_callable_object(value)
+                self._visit_callable_object(value=value, executable=executable)
                 return
-            state = getattr(value, "__dict__", None)
+            state = _instance_namespace(value)
             slots = _slot_state(value)
             if state or slots:
                 self.frame(
                     label="object-state-start",
                     payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
                 )
-                self._visit_named_state(state=state or {})
-                self._visit_named_state(state=slots)
+                if executable and state:
+                    self.visit(value=state, executable=True)
+                else:
+                    self._visit_named_state(state=state or {}, executable=executable)
+                self._visit_named_state(state=slots, executable=executable)
                 self.frame(label="object-state-end")
                 return
             msg = (
@@ -1700,7 +1885,7 @@ class _SemanticHasher:
             )
             raise TypeError(msg)
         finally:
-            del self._active[identity]
+            self._active = without_key(mapping=self._active, key=identity)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _visit_code(self, code: types.CodeType) -> None:
         """Hash executable code without source paths or line-table noise."""
@@ -1716,9 +1901,7 @@ class _SemanticHasher:
             )
         )
         self.frame(label="code-bytes", payload=code.co_code)
-        self.frame(
-            label="exception-table", payload=getattr(code, "co_exceptiontable", b"")
-        )
+        self.frame(label="exception-table", payload=code.co_exceptiontable)
         constants = code.co_consts
         # A function docstring is the first code constant but is not executable
         # mathematics. Comments and source locations are absent for the same reason.
@@ -1842,7 +2025,7 @@ class _SemanticHasher:
 
     def _visit_custom_jvp(self, value: jax.custom_jvp[_CallResult]) -> None:
         """Hash an exact JAX custom-JVP wrapper through its semantic callables."""
-        identity = id(value)
+        identity = (id(value), False)
         if identity in self._active:
             self._back_reference(
                 label="cycle-backreference",
@@ -1887,7 +2070,7 @@ class _SemanticHasher:
                 raise TypeError("A JAX custom_jvp has invalid symbolic_zeros state.")
             self.visit(value=(function, jvp, nondiff_argnums, symbolic_zeros))
         finally:
-            del self._active[identity]
+            self._active = without_key(mapping=self._active, key=identity)  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
 
     def _visit_native_python_function_seal(self, function: types.FunctionType) -> None:
         """Hash one captured library function without following private globals."""
@@ -1902,8 +2085,8 @@ class _SemanticHasher:
             self.visit(value=_JAX_COND_ORIGINAL_CODE)
         self._visit_signature(function=function, cond_operand=cond_operand)
         self.visit(value=function.__code__)
-        self.visit(value=function.__defaults__)
-        self.visit(value=function.__kwdefaults__)
+        self.visit(value=function.__defaults__, executable=True)
+        self.visit(value=function.__kwdefaults__, executable=True)
         self.frame(label="native-python-function-end")
 
     def _visit_native_numeric_type(self, value: type[_Reachable]) -> None:
@@ -1949,7 +2132,7 @@ class _SemanticHasher:
                     raise TypeError("Original JAX cond operand signature changed.")
                 self.frame(label="jax-cond-omitted-operand")
             else:
-                self.visit(value=parameter.default)
+                self.visit(value=parameter.default, executable=True)
             self._visit_annotation(parameter.annotation)
         self.frame(label="return-annotation")
         self._visit_annotation(signature.return_annotation)
@@ -2043,7 +2226,7 @@ class _SemanticHasher:
 
     def _visit_function_annotations(
         self,
-        annotations: Mapping[str, _Annotation],
+        annotations: dict[str, _Annotation],  # noqa: IMM001 - Python: a function's `__annotations__` mapping
     ) -> None:
         """Hash a function's raw annotation mapping via metadata-only traversal."""
         self.frame(label="function-annotations-start")
@@ -2052,8 +2235,12 @@ class _SemanticHasher:
             self._visit_annotation(annotations[name])
         self.frame(label="function-annotations-end")
 
-    def _visit_function(  # noqa: C901, PLR0912, PLR0915
-        self, *, function: types.FunctionType, ignore_beartype_guards: bool = False
+    def _visit_function(
+        self,
+        *,
+        function: types.FunctionType,
+        ignore_beartype_guards: bool = False,
+        bound: bool,
     ) -> None:
         wrapped = _unwrap_exact_beartype_wrapper(function)
         if wrapped is not None:
@@ -2072,8 +2259,8 @@ class _SemanticHasher:
         )
         self._visit_signature(function=function)
         self.visit(value=function.__code__)
-        self.visit(value=function.__defaults__)
-        self.visit(value=function.__kwdefaults__)
+        self.visit(value=function.__defaults__, executable=True)
+        self.visit(value=function.__kwdefaults__, executable=True)
         self._visit_function_annotations(_function_annotations(function))
         self.frame(label="function-type-params-start")
         for type_parameter in getattr(function, "__type_params__", ()):
@@ -2098,13 +2285,9 @@ class _SemanticHasher:
                     continue
                 self._record_binding(owner=function, name=name, value=value, cell=cell)
                 paths = closure_references.get(name, frozenset({()}))
-                if any(paths):
-                    self._visit_object_reference(
-                        value=value,
-                        attribute_paths=paths,
-                    )
-                else:
-                    self._visit_direct_global_reference(value)
+                self._visit_function_binding(
+                    function=function, name=name, value=value, paths=paths
+                )
             self.frame(label="closure-end")
         self.frame(label="globals-start")
         references = _referenced_global_attribute_paths(
@@ -2129,32 +2312,79 @@ class _SemanticHasher:
                         module=value,
                         attribute_paths=references[name],
                     )
-                elif any(references[name]):
-                    self._visit_object_reference(
-                        value=value,
-                        attribute_paths=references[name],
-                    )
                 else:
-                    self._visit_direct_global_reference(value)
+                    self._visit_function_binding(
+                        function=function,
+                        name=name,
+                        value=value,
+                        paths=references[name],
+                    )
         self.frame(label="globals-end")
+        _validate_namespace_consumers(
+            function=function, code=function.__code__, bound=bound
+        )
         # The import-time beartype claw annotates the original function with
         # cached signature metadata. The signature and annotations above already
-        # carry that information; the caches are not executable user state.
-        redundant_metadata = {
-            "__annotate__",
-            "__annotations__",
-            "__beartype_annotations",
-            "__beartype_args_lens",
-            "__signature__",
-            "__type_params__",
-        }
+        # carry their content. Raw key observations are bound at the reference,
+        # before a self-reference can terminate in a cycle anchor.
         function_state = {
             name: member
             for name, member in function.__dict__.items()
-            if name not in redundant_metadata
+            if name not in _FUNCTION_METADATA
         }
-        self._visit_named_state(state=function_state)
+        self._visit_callback_attributes(function_state)
         self.frame(label="function-end")
+
+    def _visit_function_binding(
+        self,
+        *,
+        function: types.FunctionType,
+        name: str,
+        value: _Reachable,
+        paths: frozenset[tuple[str, ...]],
+    ) -> None:
+        """Bind metadata positions only where a callback consumes namespace keys."""
+        try:
+            self._visit_bound_value(
+                function=function, name=name, value=value, paths=paths
+            )
+        except _IdentityMemberError as error:
+            if error.owner is not None:
+                raise
+            raise _IdentityMemberError(
+                member_type=error.member_type,
+                owner=f"{function.__module__}.{function.__qualname__} (name {name!r})",
+            ) from None
+
+    def _visit_bound_value(
+        self,
+        *,
+        function: types.FunctionType,
+        name: str,
+        value: _Reachable,
+        paths: frozenset[tuple[str, ...]],
+    ) -> None:
+        raw = frozenset(path for path in paths if path[:1] == ("__dict__",))
+        if (
+            type(value) is types.FunctionType
+            and (
+                raw or (() in paths and not _FUNCTION_METADATA.isdisjoint(vars(value)))
+            )
+            and _reads_function_keys(
+                function=function, code=function.__code__, name=name
+            )
+        ):
+            self.frame(label="callback-namespace-keys")
+            if type(vars(value)) is not dict or any(
+                type(key) is not str for key in vars(value)
+            ):
+                raise TypeError("Unsupported durable callback namespace keys.")
+            self.visit(value=tuple(vars(value)))
+            paths = (paths - raw) | frozenset({()})
+        if any(paths):
+            self._visit_object_reference(value=value, attribute_paths=paths)
+        else:
+            self._visit_direct_global_reference(value)
 
     @staticmethod
     def _validate_function_defaults(function: types.FunctionType) -> None:
@@ -2167,7 +2397,7 @@ class _SemanticHasher:
             len(positional_names) - len(positional_defaults) :
         ]
         defaults = (*zip(positional_default_names, positional_defaults, strict=True),)
-        defaults += tuple((function.__kwdefaults__ or {}).items())
+        defaults += tuple((function.__kwdefaults__ or {}).items())  # noqa: MOR002 - each default is validated alone; nothing is hashed here
         for parameter_name, default in defaults:
             if _is_closed_terminal_reference(value=default):
                 continue
@@ -2181,18 +2411,27 @@ class _SemanticHasher:
     @staticmethod
     def _validate_partial_arguments(value: functools.partial[_CallResult]) -> None:
         """Fail closed when a partial binds an argument with unsealed semantics."""
-        for index, argument in enumerate(value.args):
-            if not _is_closed_terminal_reference(value=argument):
-                raise TypeError(
-                    "Cannot durably fingerprint partial bound positional argument "
-                    f"{index}."
-                )
-        for name, argument in (value.keywords or {}).items():
-            if not _is_closed_terminal_reference(value=argument):
-                raise TypeError(
-                    "Cannot durably fingerprint partial bound keyword argument "
-                    f"{name!r}."
-                )
+        if type(value) is not functools.partial:
+            msg = (
+                "Unsupported durable callback identity: a partial subclass can "
+                "override the wrapped function."
+            )
+            raise TypeError(msg)
+        keywords = frozendict(value.keywords or {})
+        errors = (
+            *(
+                f"Cannot durably fingerprint partial bound positional argument {index}."
+                for index, argument in enumerate(value.args)
+                if not _is_closed_terminal_reference(value=argument)
+            ),
+            *(
+                f"Cannot durably fingerprint partial bound keyword argument {name!r}."
+                for name in in_message_order(keywords)
+                if not _is_closed_terminal_reference(value=keywords[name])
+            ),
+        )
+        if errors:
+            raise TypeError(format_messages(errors))
 
     def _visit_object_reference(
         self,
@@ -2239,7 +2478,7 @@ class _SemanticHasher:
             self._visit_referenced_bound_method(value)
             return
         if _is_closed_terminal_reference(value=value):
-            self.visit(value=value)
+            self.visit(value=value, executable=True)
             return
         if type(value) is typing.TypeVar:
             # A PEP 695 type parameter closed over by deferred annotations.
@@ -2289,32 +2528,67 @@ class _SemanticHasher:
                 label="referenced-bound-method-start",
                 payload=f"{function.__module__}.{function.__qualname__}".encode(),
             )
-            self.visit(
+            # Bound code must not populate or reuse the unbound function memo.
+            self._visit_value(
                 value=function,
+                bound=type(receiver) is not types.FunctionType,
                 _ignore_beartype_guards=ignore_beartype_guards,
             )
-            receiver_name = _bound_method_receiver_name(function)
-            paths, has_opaque_use = _referenced_receiver_attribute_paths(
-                code=function.__code__,
-                receiver_name=receiver_name,
+            reads = _receiver_reads(
+                receiver=receiver,
+                function=function,
                 ignore_beartype_guards=ignore_beartype_guards,
             )
-            if has_opaque_use:
+            if reads.full:
+                _validate_static_attribute_access(value=receiver, path=("__dict__",))
+                _validate_receiver_namespace(receiver)
                 self.frame(label="bound-receiver-full")
-                self.visit(value=receiver)
+                self.visit(value=receiver, executable=True)
+            if reads.class_fields:
+                self._visit_receiver_class_fields(
+                    receiver=receiver, names=reads.class_fields
+                )
+            for helper in reads.helpers:
+                self._visit_referenced_bound_method(types.MethodType(helper, receiver))
             receiver_type = receiver if isinstance(receiver, type) else type(receiver)
             self.frame(
                 label="bound-receiver-type",
                 payload=f"{receiver_type.__module__}.{receiver_type.__qualname__}".encode(),
             )
-            if paths:
+            if reads.paths:
                 self._visit_object_reference(
                     value=receiver,
-                    attribute_paths=paths,
+                    attribute_paths=reads.paths,
                 )
             self.frame(label="referenced-bound-method-end")
         finally:
-            del self._active_bound_methods[identity]
+            self._active_bound_methods = without_key(  # noqa: IMM013 - hasher being fed: the semantic hasher's own visit bookkeeping
+                mapping=self._active_bound_methods, key=identity
+            )
+
+    def _visit_receiver_class_fields(
+        self, *, receiver: _Reachable, names: frozenset[str]
+    ) -> None:
+        """Bind static MRO lookups separately from the receiver's own attributes."""
+        owner = type(receiver)
+        _validate_static_attribute_access(value=receiver, path=("__class__",))
+        if (
+            type(owner) is not type
+            or inspect.getattr_static(receiver, "__class__")
+            is not object.__dict__["__class__"]
+        ):
+            raise TypeError("Unsupported durable receiver use: dynamic receiver class.")
+        # On an ordinary class the built-in type descriptor has priority over
+        # any same-named entry in the class dictionary. Static inspection alone
+        # would return the descriptor instead of the class name.
+        if "__name__" in names:
+            self.frame(label="receiver-class-name", payload=owner.__name__.encode())
+            names = names - {"__name__"}
+        self.frame(label="receiver-class-fields")
+        self._visit_object_reference(
+            value=owner,
+            attribute_paths=frozenset((name,) for name in names),
+        )
 
     def _resolve_referenced_attribute(
         self,
@@ -2381,13 +2655,20 @@ class _SemanticHasher:
             self._visit_terminal_reference(current)
         self.frame(label="module-reference-end")
 
-    def _visit_dataclass(self, value: DataclassInstance) -> None:
-        type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+    def _visit_dataclass(self, *, value: DataclassInstance, executable: bool) -> None:
+        executable_fields = executable or (
+            callable(value) and not _is_engine_callable_dataclass(value)
+        )
         self.frame(
             label="dataclass-start",
-            payload=_DURABLE_TYPE_NAMES.get(type_name, type_name).encode(),
+            payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
+        # An extension can inspect the runtime namespace, including extra
+        # attributes absent from fields() and assignment order unlike field order.
+        state = self._visit_extension_namespace(value) if executable else None
         for declaration in dataclasses.fields(value):
+            if state and declaration.name in state:
+                continue
             # An optional field left at its default hashes like its absence, so
             # declarations that never use it keep their durable fingerprint.
             if declaration.metadata.get("fingerprint_omit_if_default") and (
@@ -2397,11 +2678,10 @@ class _SemanticHasher:
                 )
             ):
                 continue
-            field_name = _DURABLE_FIELD_NAMES.get(
-                (type_name, declaration.name), declaration.name
+            self.frame(label="field", payload=declaration.name.encode())
+            self.visit(
+                value=getattr(value, declaration.name), executable=executable_fields
             )
-            self.frame(label="field", payload=field_name.encode())
-            self.visit(value=getattr(value, declaration.name))
         # Exact pylcm declarations have their implementation sealed by the
         # separately checked pylcm version; their fully traversed fields carry
         # instance semantics. Extension dataclasses still bind their own call code.
@@ -2417,7 +2697,9 @@ class _SemanticHasher:
 
     def _visit_callable_object(
         self,
+        *,
         value: Callable[..., _CallResult],
+        executable: bool,
     ) -> None:
         self.frame(
             label="callable-object-start",
@@ -2430,16 +2712,18 @@ class _SemanticHasher:
                 getattr(value, "__qualname__", getattr(value, "__name__", ""))
             ).encode(),
         )
-        # Signature and annotation metadata are already serialized by
-        # ``_visit_signature``. Treating those introspection objects as executable
-        # instance state both double-counts them and sends Python 3.14
-        # ``TypeAliasType`` annotations through the opaque-value policy.
-        dictionary_state = {
-            name: member
-            for name, member in (getattr(value, "__dict__", {}) or {}).items()
-            if name not in {"__annotations__", "__signature__"}
-        }
-        self._visit_named_state(state=dictionary_state)
+        # A named __call__ uses the keyed projection. An opaque use below
+        # revisits the receiver in executable mode, as does a nested capture.
+        if not executable or self._visit_extension_namespace(value) is None:
+            # Shipped adapters use these attributes solely for introspection.
+            # Their annotations are already bound by _visit_signature.
+            self._visit_named_state(
+                state={
+                    name: member
+                    for name, member in (_instance_namespace(value) or {}).items()
+                    if name not in {"__annotations__", "__signature__"}
+                }
+            )
         self._visit_named_state(state=_slot_state(value))
         call = inspect.getattr_static(type(value), "__call__", None)
         if not inspect.isfunction(call):
@@ -2478,8 +2762,11 @@ class _SemanticHasher:
             payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
         self.visit(value=identity)
+        state = self._visit_extension_namespace(value)
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             for declaration in dataclasses.fields(cast("DataclassInstance", value)):
+                if state and declaration.name in state:
+                    continue
                 if declaration.metadata.get("fingerprint_omit_if_default") and (
                     _matches_semantic_default(
                         value=getattr(value, declaration.name),
@@ -2488,9 +2775,10 @@ class _SemanticHasher:
                 ):
                     continue
                 self.frame(label="solver-field", payload=declaration.name.encode())
-                self.visit(value=getattr(value, declaration.name))
+                self.visit(value=getattr(value, declaration.name), executable=True)
         else:
-            self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+            if state is None:
+                self._visit_named_state(state=_instance_namespace(value) or {})
             self._visit_named_state(state=_slot_state(value))
         self.frame(label="solver-end")
 
@@ -2505,7 +2793,8 @@ class _SemanticHasher:
             label="certainty-equivalent-start",
             payload=f"{type(value).__module__}.{type(value).__qualname__}".encode(),
         )
-        self._visit_named_state(state=getattr(value, "__dict__", {}) or {})
+        if self._visit_extension_namespace(value) is None:
+            self._visit_named_state(state=_instance_namespace(value) or {})
         self._visit_named_state(state=_slot_state(value))
 
         # Shipped implementations are sealed by the exact pylcm version checked
@@ -2547,16 +2836,39 @@ class _SemanticHasher:
         self.frame(label="certainty-equivalent-end")
         return True
 
+    def _visit_extension_namespace(
+        self, value: _Reachable
+    ) -> dict[str, _Reachable] | None:  # noqa: IMM001 - Python: an instance `__dict__`, hashed as the dict it is
+        """Bind the namespace a user extension can iterate, before any back-reference.
+
+        Shipped adapters are sealed by package version and use named fields.
+        Return the visited state so declared fields stored there are walked once.
+        """
+        state = _instance_namespace(value)
+        if not state or _is_shipped_pylcm_type(type(value)):
+            return None
+        self.visit(value=state, executable=True)
+        return state
+
+    def _visit_callback_attributes(self, state: dict[str, _Reachable]) -> None:  # noqa: IMM001 - Python: a function's or partial's attribute `__dict__`
+        """Preserve order of user attributes on functions and partials."""
+        if len(state) > 1:
+            self.visit(value=state, executable=True)
+        else:
+            # Empty and singleton attribute tables have only one possible order.
+            self._visit_named_state(state=state)
+
     def _visit_named_state(
         self,
         *,
-        state: Mapping[str, _Reachable],
+        state: dict[str, _Reachable] | frozendict[str, _Reachable],  # noqa: IMM001 - Python: an instance `__dict__` or a frozen field table
+        executable: bool = True,
     ) -> None:
         entries = state
         self.frame(label="state-start", payload=str(len(entries)).encode())
         for name in sorted(entries):
             self.frame(label="state-field", payload=name.encode())
-            self.visit(value=entries[name])
+            self.visit(value=entries[name], executable=executable)
         self.frame(label="state-end")
 
 
@@ -2606,7 +2918,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
     )
     loaded_roots = tuple(
         module
-        for name, module in tuple(sys.modules.items())
+        for name, module in tuple(sys.modules.items())  # noqa: MOR002 - reachability walk of the code fingerprint
         if isinstance(module, types.ModuleType) and _is_shipped_pylcm_module_name(name)
     )
     queue: list[_Reachable] = [*explicit_roots, *loaded_roots]
@@ -2622,7 +2934,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
 
         if isinstance(value, types.ModuleType):
             if _is_shipped_pylcm_module_name(value.__name__):
-                queue.extend(tuple(vars(value).values()))
+                queue.extend(tuple(vars(value).values()))  # noqa: MOR002 - reachability walk of the code fingerprint
             continue
 
         if type(value) is _JAX_CUSTOM_JVP_TYPE:
@@ -2659,7 +2971,7 @@ def _capture_shipped_beartype_wrappers() -> tuple[  # noqa: C901, PLR0912
             continue
 
         if isinstance(value, type) and _is_shipped_pylcm_module_name(value.__module__):
-            for member in tuple(vars(value).values()):
+            for member in tuple(vars(value).values()):  # noqa: MOR002 - reachability walk of the code fingerprint
                 if isinstance(member, staticmethod | classmethod):
                     queue.append(member.__func__)
                 elif isinstance(member, property):
@@ -2770,7 +3082,7 @@ def _matches_semantic_default(*, value: _Reachable, default: _Reachable) -> bool
         return False
     if _has_exact_type(value=default, candidates=(str, int)):
         return cast("str | int", value) == default
-    if _has_exact_type(value=default, candidates=(tuple, frozenset, MappingProxyType)):
+    if _has_exact_type(value=default, candidates=(tuple, frozenset, frozendict)):
         original = cast("Sized", default)
         restored = cast("Sized", value)
         return len(original) == 0 and len(restored) == 0
@@ -2779,12 +3091,10 @@ def _matches_semantic_default(*, value: _Reachable, default: _Reachable) -> bool
 
 def _is_solver_instance(value: _Reachable) -> TypeIs[_SolverInstance]:
     """Recognize the one stateless extension object sealed by public identity."""
-    from _lcm.solution.contract import Solver  # noqa: PLC0415
-
     return isinstance(value, Solver)
 
 
-def _slot_state(value: _Reachable) -> MappingProxyType[str, _Reachable]:
+def _slot_state(value: _Reachable) -> frozendict[str, _Reachable]:
     """Read inherited slot state without invoking arbitrary properties."""
     result: dict[str, _Reachable] = {}
     for owner in type(value).__mro__:
@@ -2802,18 +3112,20 @@ def _slot_state(value: _Reachable) -> MappingProxyType[str, _Reachable]:
                 result[raw_name] = object.__getattribute__(value, name)
             except AttributeError:
                 continue
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def _contains_identity[Candidate](
-    *, value: Candidate, candidates: Iterable[Candidate]
+    *, value: Candidate, candidates: tuple[Candidate, ...] | frozenset[Candidate]
 ) -> bool:
     """Check a captured runtime allowlist without invoking overloaded equality."""
     return any(value is candidate for candidate in candidates)
 
 
 def _has_exact_type[Candidate](
-    *, value: Candidate, candidates: Iterable[type[Candidate]]
+    *,
+    value: Candidate,
+    candidates: tuple[type[Candidate], ...] | frozenset[type[Candidate]],
 ) -> bool:
     """Classify a value by type identity without invoking metaclass equality."""
     return _contains_identity(value=type(value), candidates=candidates)
@@ -2840,7 +3152,7 @@ def _require_original_cond_operand_default(*, function: types.FunctionType) -> N
         or vars(module).get("_no_operand_sentinel") is not _JAX_COND_OPERAND_DEFAULT
         or original.__defaults__ is not None
         or original.__kwdefaults__ is None
-        or tuple(original.__kwdefaults__) != ("operand",)
+        or original.__kwdefaults__.keys() != {"operand"}
         or original.__kwdefaults__["operand"] is not _JAX_COND_OPERAND_DEFAULT
         # The API-boundary wrapper has no defaults; these are still walked below.
         or function.__defaults__ is not None
@@ -2902,7 +3214,7 @@ def _dependency_seal(value: _Reachable) -> str | None:
     elif callable(value):
         # An instance's own `__module__`; a wrapper such as `jax.jit` of a model
         # function records the model's module there, not the wrapper's.
-        state = getattr(value, "__dict__", None)
+        state = _instance_namespace(value)
         module = state.get("__module__") if isinstance(state, dict) else None
         if module is None and type(value) is _JAX_UFUNC_TYPE:
             module = type(value).__module__
@@ -2940,7 +3252,7 @@ def _jax_wrapper_seal(value: _Reachable) -> str | None:
 
 
 @functools.cache
-def _dependency_versions() -> Mapping[str, str]:
+def _dependency_versions() -> frozendict[str, str]:
     """Map each top-level module of Python or a declared dependency to its version.
 
     The dependencies are pylcm's own declared requirements, so every package whose
@@ -2959,7 +3271,7 @@ def _dependency_versions() -> Mapping[str, str]:
                 versions[module] = (
                     f"{distribution}=={importlib.metadata.version(distribution)}"
                 )
-    return MappingProxyType(versions)
+    return frozendict(versions)
 
 
 def _normalized_distribution(name: str) -> str:
@@ -3029,7 +3341,7 @@ def _is_versioned_numeric_library_type(value: type[_Reachable]) -> bool:
 def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
     *,
     value: _Reachable,
-    _active: set[int] | None = None,
+    _active: frozenset[int] = frozenset(),
 ) -> bool:
     """Whether the semantic serializer closes direct use of this exact value."""
     if value is Ellipsis or value is _DATACLASSES_MISSING:
@@ -3069,49 +3381,50 @@ def _is_closed_terminal_reference(  # noqa: C901, PLR0911, PLR0912
         and not isinstance(value, functools.partial)
         and not _has_exact_type(
             value=value,
-            candidates=(tuple, list, frozenset, set, dict, _MAPPING_PROXY_TYPE),
+            candidates=(
+                tuple,
+                list,
+                frozenset,
+                set,
+                dict,
+                frozendict,
+                _CLASS_NAMESPACE_TYPE,
+            ),
         )
     ):
         return False
 
-    active = set() if _active is None else _active
     identity = id(value)
-    if identity in active:
+    if identity in _active:
         return False
-    active.add(identity)
-    try:
-        if engine_callable:
-            # The class is pylcm's, so its `__call__` is sealed by the pylcm
-            # version; what varies per instance is its fields.
-            return all(
-                _is_closed_terminal_reference(
-                    value=getattr(value, field.name), _active=active
-                )
-                for field in dataclasses.fields(cast("DataclassInstance", value))
+    active = _active | {identity}
+    if engine_callable:
+        # The class is pylcm's, so its `__call__` is sealed by the pylcm
+        # version; what varies per instance is its fields.
+        return all(
+            _is_closed_terminal_reference(
+                value=getattr(value, field.name), _active=active
             )
-        if isinstance(value, functools.partial):
-            return _is_closed_terminal_reference(
-                value=value.func, _active=active
-            ) and all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for item in (*value.args, *(value.keywords or {}).values())
-            )
-        if _has_exact_type(
-            value=value, candidates=(tuple, list, frozenset, set)
-        ) and isinstance(value, tuple | list | frozenset | set):
-            return all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for item in value
-            )
-        if isinstance(value, Mapping):
-            return all(
-                _is_closed_terminal_reference(value=item, _active=active)
-                for pair in value.items()
-                for item in pair
-            )
-        return False
-    finally:
-        active.remove(identity)
+            for field in dataclasses.fields(cast("DataclassInstance", value))
+        )
+    if isinstance(value, functools.partial):
+        return _is_closed_terminal_reference(value=value.func, _active=active) and all(
+            _is_closed_terminal_reference(value=item, _active=active)
+            for item in (*value.args, *(value.keywords or {}).values())
+        )
+    if _has_exact_type(
+        value=value, candidates=(tuple, list, frozenset, set)
+    ) and isinstance(value, tuple | list | frozenset | set):
+        return all(
+            _is_closed_terminal_reference(value=item, _active=active) for item in value
+        )
+    if isinstance(value, Mapping):
+        return all(
+            _is_closed_terminal_reference(value=item, _active=active)
+            for pair in value.items()
+            for item in pair
+        )
+    return False
 
 
 def _is_engine_callable_dataclass(value: _Reachable) -> bool:
@@ -3176,6 +3489,26 @@ def _dataclasses_field_marker_name(value: _Reachable) -> str | None:
         (name for name, marker in _DATACLASSES_FIELD_MARKERS if value is marker),
         None,
     )
+
+
+def _validate_receiver_namespace(value: _Reachable) -> None:
+    """Refuse dynamic namespaces before reading a receiver's dictionary."""
+    descriptor = inspect.getattr_static(type(value), "__dict__", None)
+    if descriptor is None or isinstance(
+        descriptor, types.GetSetDescriptorType | types.MemberDescriptorType
+    ):
+        return
+    msg = "Unsupported durable receiver state: dynamic receiver __dict__."
+    raise TypeError(msg)
+
+
+def _instance_namespace(value: _Reachable) -> dict[str, _Reachable] | None:  # noqa: IMM001 - Python: the instance `__dict__` itself
+    """Read ordinary instance state without running user-defined accessors."""
+    _validate_receiver_namespace(value)
+    try:
+        return object.__getattribute__(value, "__dict__")
+    except AttributeError:
+        return None
 
 
 def _validate_static_attribute_access(
@@ -3320,10 +3653,7 @@ def _descriptor_binding_context(
 ) -> tuple[_Reachable | None, type[_Reachable]] | None:
     """Return the standard descriptor arguments when ``member`` comes from a type."""
     if not isinstance(value, type):
-        try:
-            instance_state = object.__getattribute__(value, "__dict__")
-        except AttributeError:
-            instance_state = None
+        instance_state = _instance_namespace(value)
         if isinstance(instance_state, Mapping) and (
             instance_state.get(attribute, _MISSING) is member
         ):
@@ -3404,47 +3734,483 @@ def _beartype_local_annotation_guard_offsets(
     return frozenset(guarded)
 
 
-def _referenced_receiver_attribute_paths(
-    *,
-    code: types.CodeType,
-    receiver_name: str,
-    ignore_beartype_guards: bool = False,
-) -> tuple[frozenset[tuple[str, ...]], bool]:
-    """Collect static receiver paths and flag any opaque receiver consumption."""
-    instructions = tuple(dis.get_instructions(code))
-    ignored_offsets = (
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ReceiverReads:
+    """Closed dependency projection of one Python receiver argument."""
+
+    paths: frozenset[tuple[str, ...]]
+    class_fields: frozenset[str]
+    helpers: tuple[types.FunctionType, ...]
+    full: bool
+
+
+def _receiver_reads(
+    *, receiver: _Reachable, function: types.FunctionType, ignore_beartype_guards: bool
+) -> _ReceiverReads:
+    """Require a known consumer for every load of the first argument.
+
+    An attribute consumes the last operand of a fused load. Passing a receiver
+    as a value instead requires a proven call target and argument position.
+    Helpers are traversed as bound methods, so the same rules and cycle guards
+    apply transitively. Never guess a consumer across a control-flow join.
+    """
+    name = _bound_method_receiver_name(function)
+    instructions = tuple(dis.get_instructions(function))
+    ignored = (
         _beartype_local_annotation_guard_offsets(instructions)
         if ignore_beartype_guards
         else frozenset()
     )
-    collected, has_opaque_use = _receiver_paths_from_instructions(
-        instructions=instructions,
-        receiver_name=receiver_name,
-        ignored_offsets=ignored_offsets,
+    paths: set[tuple[str, ...]] = set()
+    class_fields: set[str] = set()
+    helpers: list[types.FunctionType] = []
+    full = False
+    for index, instruction in enumerate(instructions):
+        loaded = _loaded_local_names(instruction)
+        if name not in loaded or instruction.offset in ignored:
+            continue
+        if name in loaded[:-1]:
+            raise _unsupported_receiver(function)
+        path = _receiver_attribute_path(instructions[index + 1 :])
+        if path:
+            if path[0] == "__class__":
+                if len(path) == 1:
+                    raise _unsupported_receiver(function)
+                class_fields.add(path[1])
+            else:
+                paths.add(path)
+            continue
+        target = _receiver_consumer(
+            receiver=receiver, function=function, instructions=instructions, index=index
+        )
+        if target == "class":
+            # Resolve the selected field, including inherited data, before
+            # methods on the field (e.g. dict.values) can obscure the read.
+            path = _receiver_attribute_path(instructions[index + 2 :])
+            if not path:
+                raise _unsupported_receiver(function)
+            class_fields.add(path[0])
+        elif isinstance(target, types.FunctionType):
+            helpers.append(target)
+        else:
+            full = True
+    return _ReceiverReads(
+        paths=frozenset(paths),
+        class_fields=frozenset(class_fields),
+        helpers=tuple(helpers),
+        full=full,
     )
 
-    for constant in code.co_consts:
-        if not isinstance(constant, types.CodeType):
-            continue
-        if _is_annotationlib_thunk(constant):
-            continue
-        if receiver_name not in constant.co_freevars:
-            continue
-        nested_paths, nested_opaque = _referenced_receiver_attribute_paths(
-            code=constant,
-            receiver_name=receiver_name,
-            ignore_beartype_guards=ignore_beartype_guards,
+
+def _receiver_attribute_path(
+    instructions: tuple[dis.Instruction, ...],
+) -> tuple[str, ...]:
+    names: list[str] = []
+    for op in instructions:
+        if op.opname not in {"LOAD_ATTR", "LOAD_METHOD"} or op.is_jump_target:
+            break
+        names.append(str(op.argval))
+    return tuple(names)
+
+
+def _unsupported_receiver(function: types.FunctionType) -> TypeError:
+    return TypeError(
+        f"Unsupported durable receiver use in {function.__qualname__}: "
+        "use named attributes, vars(receiver) or a static type(receiver).field."
+    )
+
+
+def _receiver_consumer(
+    *,
+    receiver: _Reachable,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> types.FunctionType | Literal["class", "full"]:
+    """Recognize direct receiver dispatch and exact unary function application."""
+    load = instructions[index]
+    call = instructions[index + 1]
+    if call.opname == "PUSH_NULL" and not call.is_jump_target:
+        # The receiver itself is invoked. Its __call__ is part of the full walk.
+        return "full"
+    target = instructions[index - 1]
+    if (
+        len(_loaded_local_names(load)) != 1
+        or load.is_jump_target
+        or target.opname != "LOAD_GLOBAL"
+        or not ((target.arg or 0) & 1)
+        or call.is_jump_target
+        or call.opname != "CALL"
+        or call.arg != 1
+    ):
+        raise _unsupported_receiver(function)
+    consumer = _resolved_global(function=function, instruction=target)
+    if consumer is _BUILTIN_TYPE:
+        return "class"
+    if consumer is _BUILTIN_VARS:
+        _validate_namespace_read(
+            receiver=receiver, function=function, instructions=instructions, index=index
         )
-        collected.update(nested_paths)
-        has_opaque_use |= nested_opaque
-    return frozenset(collected), has_opaque_use
+        return "full"
+    if type(consumer) is types.FunctionType and consumer.__code__.co_argcount == 1:
+        return consumer
+    raise _unsupported_receiver(function)
+
+
+def _resolved_global(
+    *, function: types.FunctionType, instruction: dis.Instruction
+) -> _Reachable:
+    name = str(instruction.argval)
+    return function.__globals__.get(name, function.__builtins__.get(name))
+
+
+def _validate_namespace_read(
+    *,
+    receiver: _Reachable,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> None:
+    """A namespace must not leak an alias carrying unprojected class state.
+
+    Arbitrary consumers may see closed data. With back-references we require
+    a proven observation of a closed entry. In both cases the executable walk
+    still binds the whole ordered namespace, including its cycle anchors.
+    """
+    _validate_static_attribute_access(value=receiver, path=("__dict__",))
+    namespace = _instance_namespace(receiver)
+    if type(namespace) is not dict:
+        raise _unsupported_receiver(function)
+    if _namespace_data(namespace):
+        return
+    view = _first_namespace_view(
+        function=function, instructions=instructions, index=index
+    )
+    if view is None:
+        raise _unsupported_receiver(function)
+    key, entry = next(iter(namespace.items()))
+    if view != "values" and not _namespace_data(key):
+        raise _unsupported_receiver(function)
+    if view != "keys" and not _namespace_data(entry):
+        raise _unsupported_receiver(function)
+
+
+def _namespace_data(value: _Reachable) -> bool:
+    """Only acyclic trees of data can escape as arbitrary namespace observations."""
+    if not _is_closed_terminal_reference(value=value):
+        return False
+    if isinstance(value, tuple | list | frozenset | set):
+        return all(_namespace_data(item) for item in value)
+    if isinstance(value, Mapping):
+        return all(_namespace_data(item) for pair in value.items() for item in pair)
+    return (
+        value is None
+        or _has_exact_type(
+            value=value, candidates=(bool, int, float, str, bytes, Fraction)
+        )
+        or isinstance(value, Array | np.ndarray | np.generic)
+    )
+
+
+def _first_namespace_view(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> str | None:
+    """Recognize a straight-line first-element observation on an exact dict."""
+    outer_index = index - 3
+    if outer_index < 0 or index + 5 >= len(instructions):
+        return None
+    outer, inner = instructions[outer_index : index - 1]
+    if any(op.is_jump_target for op in instructions[index - 2 : index + 6]):
+        return None
+    for target, expected in ((outer, _BUILTIN_NEXT), (inner, _BUILTIN_ITER)):
+        if (
+            target.opname != "LOAD_GLOBAL"
+            or not ((target.arg or 0) & 1)
+            or _resolved_global(function=function, instruction=target) is not expected
+        ):
+            return None
+    view = instructions[index + 2]
+    calls = instructions[index + 3 : index + 6]
+    if (
+        view.opname == "LOAD_ATTR"
+        and (view.arg or 0) & 1
+        and view.argval in {"keys", "items", "values"}
+        and all(op.opname == "CALL" for op in calls)
+        and tuple(op.arg for op in calls) == (0, 1, 1)
+    ):
+        return str(view.argval)
+    return None
+
+
+def _validate_namespace_consumers(
+    *, function: types.FunctionType, code: types.CodeType, bound: bool
+) -> None:
+    """Check namespace consumers independently of how a subject is carried.
+
+    Only direct function bindings get a raw-key projection. The first
+    argument of a bound method has its own receiver proof. Inspecting an
+    unknown value can otherwise reveal metadata lost on a normalized visit,
+    even if that visit ended at a memo or active-cycle reference.
+    """
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType) and not _is_annotationlib_thunk(
+            constant
+        ):
+            _validate_namespace_consumers(function=function, code=constant, bound=False)
+    if function.__builtins__ is builtins.__dict__ and _NAMESPACE_NAMES.isdisjoint(
+        code.co_names
+    ):
+        return
+    instructions = tuple(dis.get_instructions(code))
+    for index, op in enumerate(instructions):
+        if op.opname in {"LOAD_ATTR", "LOAD_METHOD", "IMPORT_FROM"}:
+            if op.argval in _FUNCTION_METADATA or op.argval in {
+                "__getattribute__",
+                "getattr",
+                "vars",
+            }:
+                raise _unsupported_namespace(function)
+            if op.argval == "__dict__":
+                _require_namespace_subject(
+                    function=function,
+                    instructions=instructions,
+                    index=index - 1,
+                    bound=bound,
+                )
+        elif op.opname in {"LOAD_GLOBAL", "LOAD_NAME"}:
+            _validate_namespace_global(
+                function=function, instructions=instructions, index=index, bound=bound
+            )
+
+
+def _validate_namespace_global(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+    bound: bool,
+) -> None:
+    op = instructions[index]
+    target = _resolved_global(function=function, instruction=op)
+    if target is _BUILTIN_VARS:
+        if not (op.arg or 0) & 1:
+            raise _unsupported_namespace(function)
+        _require_namespace_subject(
+            function=function,
+            instructions=instructions,
+            index=index + 1,
+            bound=bound,
+        )
+    elif target is _BUILTIN_GETATTR and not _ordinary_getattr(
+        instructions=instructions, index=index
+    ):
+        if bound:
+            raise _unsupported_receiver(function)
+        raise _unsupported_namespace(function)
+
+
+_NAMESPACE_NAMES = _FUNCTION_METADATA | {
+    "vars",
+    "getattr",
+    "__dict__",
+    "__getattribute__",
+}
+
+
+def _unsupported_namespace(function: types.FunctionType) -> TypeError:
+    return TypeError(
+        f"Unsupported durable callback namespace access in {function.__qualname__}: "
+        "use named fields or observe the keys of a directly bound function."
+    )
+
+
+def _ordinary_getattr(*, instructions: tuple[dis.Instruction, ...], index: int) -> bool:
+    """A fixed ordinary field name cannot select the raw namespace."""
+    if index + 3 >= len(instructions):
+        return False
+    target, subject, name = instructions[index : index + 3]
+    loads = {"LOAD_DEREF", "LOAD_GLOBAL", "LOAD_FAST", "LOAD_FAST_BORROW"}
+    if (
+        not (target.arg or 0) & 1
+        or subject.opname not in loads
+        or name.opname != "LOAD_CONST"
+        or type(name.argval) is not str
+        or name.argval in _NAMESPACE_NAMES
+    ):
+        return False
+    # Without a proven call boundary, the apparent literal might instead be
+    # a subscript on the subject. Allow a simple value or unary default.
+    end = index + 3
+    default = instructions[end]
+    arity = _GETATTR_WITHOUT_DEFAULT
+    if default.opname in loads or default.opname in {
+        "LOAD_CONST",
+        "LOAD_COMMON_CONSTANT",
+        "LOAD_SMALL_INT",
+    }:
+        arity = _GETATTR_WITH_DEFAULT
+        end += 1
+        if default.opname == "LOAD_GLOBAL" and (default.arg or 0) & 1:
+            if (
+                end + 2 >= len(instructions)
+                or instructions[end].opname not in loads
+                or instructions[end + 1].opname != "CALL"
+                or instructions[end + 1].arg != 1
+            ):
+                return False
+            end += 2
+    return (
+        end < len(instructions)
+        and instructions[end].opname == "CALL"
+        and instructions[end].arg == arity
+        and not any(op.is_jump_target for op in instructions[index + 1 : end + 1])
+    )
+
+
+def _require_namespace_subject(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+    bound: bool,
+) -> None:
+    load = instructions[index]
+    if bound and _loaded_local_names(load) == (_bound_method_receiver_name(function),):
+        if any(
+            op.opname.startswith("STORE_")
+            and (
+                op.argval == load.argval
+                or (isinstance(op.argval, tuple) and load.argval in op.argval)
+            )
+            for op in instructions
+        ):
+            raise _unsupported_namespace(function)
+        following = instructions[index + 1]
+        if (following.opname == "CALL" and following.arg == 1) or (
+            following.opname == "LOAD_ATTR" and following.argval == "__dict__"
+        ):
+            return
+        raise _unsupported_namespace(function)
+    if load.opname == "LOAD_GLOBAL" and load.argval in function.__globals__:
+        subject = function.__globals__[load.argval]
+    elif (
+        load.opname == "LOAD_DEREF"
+        and function.__closure__ is not None
+        and load.argval in function.__code__.co_freevars
+    ):
+        slot = function.__code__.co_freevars.index(load.argval)
+        subject = function.__closure__[slot].cell_contents
+    else:
+        raise _unsupported_namespace(function)
+    if type(subject) is not types.FunctionType or not _is_key_observation(
+        function=function, instructions=instructions, index=index
+    ):
+        raise _unsupported_namespace(function)
+
+
+def _reads_function_keys(
+    *, function: types.FunctionType, code: types.CodeType, name: str
+) -> bool:
+    """Classify every load of a function carrying normalized cache metadata."""
+    instructions = tuple(dis.get_instructions(code))
+    observed = False
+    for index, load in enumerate(instructions):
+        if load.argval != name or load.opname not in {
+            "LOAD_GLOBAL",
+            "LOAD_NAME",
+            "LOAD_DEREF",
+            "LOAD_CLASSDEREF",
+            "LOAD_FROM_DICT_OR_DEREF",
+        }:
+            continue
+        following = instructions[index + 1]
+        if (load.opname == "LOAD_GLOBAL" and (load.arg or 0) & 1) or (
+            following.opname == "PUSH_NULL" and not following.is_jump_target
+        ):
+            continue
+        if (
+            following.opname == "LOAD_ATTR"
+            and following.argval != "__dict__"
+            and not following.is_jump_target
+        ):
+            continue
+        if not _is_key_observation(
+            function=function, instructions=instructions, index=index
+        ):
+            raise TypeError(
+                f"Unsupported durable callback use in {function.__qualname__}: "
+                f"cannot seal a possible metadata payload read through {name!r}."
+            )
+        observed = True
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType) and not _is_annotationlib_thunk(
+            constant
+        ):
+            observed |= _reads_function_keys(
+                function=function, code=constant, name=name
+            )
+    return observed
+
+
+def _is_key_observation(
+    *,
+    function: types.FunctionType,
+    instructions: tuple[dis.Instruction, ...],
+    index: int,
+) -> bool:
+    """Prove that a direct consumer can observe keys but no cache payload."""
+    op = instructions[index + 1]
+    if op.opname == "LOAD_ATTR" and op.argval == "__dict__":
+        start = index - 1
+    elif (
+        op.opname == "CALL"
+        and op.arg == 1
+        and _is_global_call(
+            function=function,
+            target=instructions[index - 1],
+            consumers=(_BUILTIN_VARS,),
+        )
+    ):
+        start = index - 2
+    else:
+        return False
+    if start < 0 or index + 2 >= len(instructions):
+        return False
+    call = instructions[index + 2]
+    return (
+        call.opname == "CALL"
+        and call.arg == 1
+        and not any(op.is_jump_target for op in instructions[start + 1 : index + 3])
+        and _is_global_call(
+            function=function, target=instructions[start], consumers=_KEY_OBSERVERS
+        )
+    )
+
+
+def _is_global_call(
+    *,
+    function: types.FunctionType,
+    target: dis.Instruction,
+    consumers: tuple[_Reachable, ...],
+) -> bool:
+    return (
+        target.opname == "LOAD_GLOBAL"
+        and bool((target.arg or 0) & 1)
+        and _contains_identity(
+            value=_resolved_global(function=function, instruction=target),
+            candidates=consumers,
+        )
+    )
 
 
 def _referenced_closure_attribute_paths(  # noqa: C901
     *,
     code: types.CodeType,
     ignore_beartype_guards: bool = False,
-) -> MappingProxyType[str, frozenset[tuple[str, ...]]]:
+) -> frozendict[str, frozenset[tuple[str, ...]]]:
     """Collect static attribute chains rooted at closure-cell loads."""
     collected: dict[str, set[tuple[str, ...]]] = {}
     instructions = tuple(dis.get_instructions(code))
@@ -3483,48 +4249,14 @@ def _referenced_closure_attribute_paths(  # noqa: C901
         )
         for name, paths in nested.items():
             collected.setdefault(name, set()).update(paths)
-    return MappingProxyType(
-        {name: frozenset(paths) for name, paths in collected.items()}
-    )
-
-
-def _receiver_paths_from_instructions(
-    *,
-    instructions: tuple[dis.Instruction, ...],
-    receiver_name: str,
-    ignored_offsets: frozenset[int] = frozenset(),
-) -> tuple[set[tuple[str, ...]], bool]:
-    """Extract immediate attribute chains rooted at one loaded local name."""
-    collected: set[tuple[str, ...]] = set()
-    has_opaque_use = False
-    for index, instruction in enumerate(instructions):
-        if instruction.offset in ignored_offsets:
-            continue
-        loaded_names = _loaded_local_names(instruction)
-        if receiver_name not in loaded_names:
-            continue
-        # A fused load pushes its names in order. Only the final value can be
-        # the receiver consumed by an immediately following attribute chain.
-        if receiver_name in loaded_names[:-1]:
-            has_opaque_use = True
-        if loaded_names[-1] != receiver_name:
-            continue
-        attributes: list[str] = []
-        for following in instructions[index + 1 :]:
-            if following.offset in ignored_offsets:
-                break
-            if following.opname not in {"LOAD_ATTR", "LOAD_METHOD"}:
-                break
-            attributes.append(str(following.argval))
-        if attributes:
-            collected.add(tuple(attributes))
-        else:
-            has_opaque_use = True
-    return collected, has_opaque_use
+    return frozendict({name: frozenset(paths) for name, paths in collected.items()})
 
 
 def _loaded_local_names(instruction: dis.Instruction) -> tuple[str, ...]:
     """Return local/cell names pushed by one regular or fused load opcode."""
+    if instruction.opname == "STORE_FAST_LOAD_FAST":
+        # The first operand is a destination, only the second is read.
+        return (str(instruction.argval[1]),)
     is_local_load = instruction.opname.startswith("LOAD_FAST")
     is_cell_load = instruction.opname in {
         "LOAD_DEREF",
@@ -3543,7 +4275,7 @@ def _referenced_global_attribute_paths(  # noqa: C901
     *,
     code: types.CodeType,
     ignore_beartype_guards: bool = False,
-) -> MappingProxyType[str, frozenset[tuple[str, ...]]]:
+) -> frozendict[str, frozenset[tuple[str, ...]]]:
     """Collect each global plus consecutive module attribute chains it reads."""
     collected: dict[str, set[tuple[str, ...]]] = {}
     instructions = tuple(dis.get_instructions(code))
@@ -3579,25 +4311,47 @@ def _referenced_global_attribute_paths(  # noqa: C901
         for name, paths in nested.items():
             collected.setdefault(name, set()).update(paths)
 
-    return MappingProxyType(
-        {name: frozenset(paths) for name, paths in collected.items()}
-    )
+    return frozendict({name: frozenset(paths) for name, paths in collected.items()})
 
 
 def _semantic_sort_key(value: _Reachable) -> tuple[str, str]:
-    """Stable ordering key for unordered containers."""
+    """Return the ordering key of a member of an unordered declaration container."""
+    return _member_sort_key(value=value, executable=False)
+
+
+def _executable_sort_key(value: _Reachable) -> tuple[str, str]:
+    """Return the ordering key of a member of a set a callback can observe."""
+    return _member_sort_key(value=value, executable=True)
+
+
+def _member_sort_key(*, value: _Reachable, executable: bool) -> tuple[str, str]:
+    """Return the ordering key of a member of an unordered container.
+
+    Args:
+        value: The member.
+        executable: Whether the member is emitted in executable context.
+
+    Returns:
+        The member's type name and the digest of what is emitted for it.
+
+    Raises:
+        TypeError: If the member has no durable fingerprint.
+    """
     type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+    hasher = _SemanticHasher()
     try:
-        digest = _semantic_fingerprint(value)
-    except TypeError, ValueError:
-        # Keys in pylcm's semantic mappings are strings, ints, tuples and small
-        # frozen dataclasses. This fallback keeps diagnostics possible for an
-        # unsupported user key without feeding its repr into the fingerprint.
-        digest = type_name
-    return type_name, digest
+        hasher.visit(value=value, executable=executable)
+    except TypeError as error:
+        msg = (
+            "Cannot order a member of an unordered container: a member of type "
+            f"{type_name} has no durable fingerprint ({error})"
+        )
+        raise TypeError(msg) from error
+    return type_name, hasher.hexdigest()
 
 
 __all__ = [
+    "ModelStructureFingerprint",
     "SealedBinding",
     "fingerprint_model",
     "fingerprint_model_programs",

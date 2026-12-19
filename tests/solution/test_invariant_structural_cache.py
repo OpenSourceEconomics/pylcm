@@ -12,14 +12,14 @@ result equals the one a fresh model returns.
 
 import copy
 import dataclasses
+import functools
 import gc
 import logging
 import math
 import weakref
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
-from types import MappingProxyType
-from typing import NotRequired, TypedDict, Unpack
+from typing import Any, NotRequired, TypedDict, Unpack
 
 import cloudpickle
 import jax
@@ -56,7 +56,7 @@ type _PlanSummary = tuple[
 
 
 class _CanonicalizeKwargs(TypedDict):
-    array_writer: NotRequired[SimulationEntryAllocations | None]
+    array_writer: SimulationEntryAllocations | None
     use_categorical_codes: NotRequired[bool]
 
 
@@ -83,6 +83,11 @@ def _count_builder[**Parameters, Result](
         return original(*args, **kwargs)
 
     return observe
+
+
+def _never(blueprint: bi._StructuralBlueprint) -> bool:
+    del blueprint
+    return False
 
 
 @contextmanager
@@ -367,12 +372,12 @@ def _respecify_processed_params(
 
     def processed(
         params: UserParams, **kwargs: Unpack[_CanonicalizeKwargs]
-    ) -> FlatParams:
-        flat_params = process(params, **kwargs)
+    ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
+        flat_params, array_writer = process(params=params, **kwargs)
         memo: dict[int, jax.Array] = {}
-        respecified = MappingProxyType(
+        respecified = frozendict(
             {
-                regime: MappingProxyType(
+                regime: frozendict(
                     {
                         name: memo.setdefault(id(leaf), respecify(leaf))
                         for name, leaf in leaves.items()
@@ -384,7 +389,7 @@ def _respecify_processed_params(
         leaves = jax.tree.leaves(respecified)
         assert any(leaf.weak_type for leaf in leaves) is weak
         assert any(leaf.committed for leaf in leaves) is committed
-        return respecified
+        return respecified, array_writer
 
     monkeypatch.setattr(model, "_canonicalize_params", processed)
 
@@ -450,6 +455,16 @@ def test_the_cache_is_bounded_and_released_with_its_model(
         name="independent_types", execution_config=_config(blocked=True)
     )
     cache = model._structural_blueprints
+    builds = {"_build_structural_blueprint": 0}
+    monkeypatch.setattr(
+        bi,
+        "_build_structural_blueprint",
+        _count_builder(
+            original=bi._build_structural_blueprint,
+            name="_build_structural_blueprint",
+            calls=builds,
+        ),
+    )
     working = params["working"]
     assert isinstance(working, dict)
     utility = working["utility"]
@@ -469,7 +484,7 @@ def test_the_cache_is_bounded_and_released_with_its_model(
                 variant_utility["weight"] = jax.device_put(weight, jax.devices()[0])
             result = _solve(model=model, params=variant)
             del result
-    assert (len(cache), cache.misses) == (1, 1)
+    assert (len(cache), builds["_build_structural_blueprint"]) == (1, 1)
     for budget in (2**30, None):
         model._execution = dataclasses.replace(
             model._execution, device_memory_bytes=budget
@@ -482,7 +497,7 @@ def test_the_cache_is_bounded_and_released_with_its_model(
                     )
                     result = _solve(model=model, params=params)
                     del result
-    assert cache.misses == 8
+    assert builds["_build_structural_blueprint"] == 8
     assert len(cache) == cache.max_entries
     reference = weakref.ref(cache)
     del cache, model
@@ -496,7 +511,7 @@ def test_cached_blueprints_retain_no_concrete_array() -> None:
         name="independent_types", execution_config=_config(blocked=True)
     )
     _warm(model=model, params=params)
-    entries = list(model._structural_blueprints.values())
+    entries = list(model._structural_blueprints.entries.values())
     assert entries
     concrete = [leaf for leaf in _walk(value=entries) if isinstance(leaf, jax.Array)]
     assert concrete == []
@@ -513,7 +528,7 @@ def _walk(
         return
     seen.add(id(value))
     yield value
-    if isinstance(value, Mapping | MappingProxyType):
+    if isinstance(value, Mapping | frozendict):
         for key, child in value.items():
             yield from _walk(value=key, seen=seen)
             yield from _walk(value=child, seen=seen)
@@ -557,16 +572,57 @@ def test_a_blueprint_holding_other_program_objects_is_rebuilt(
     )
     _warm(model=model, params=params)
     cache = model._structural_blueprints
-    ((key, stored),) = cache._entries.items()
-    copies = tuple(copy.copy(program) for program in stored.programs)
-    cache.put(key=key, blueprint=dataclasses.replace(stored, programs=copies))
+    ((key, stored),) = cache.entries.items()
+    copies = frozendict(
+        {triple: copy.copy(program) for triple, program in stored.programs.items()}
+    )
+    cache.get_or_build(
+        key=key,
+        build=functools.partial(dataclasses.replace, stored, programs=copies),
+        accept=_never,
+    )
     with _counted_builders(monkeypatch) as calls:
         _solve(model=model, params=params)
     assert calls["materialize_core_program"] > 0, calls
     assert not any(
-        new is old
-        for new, old in zip(cache._entries[key].programs, copies, strict=True)
+        program is copies[triple]
+        for triple, program in cache.entries[key].programs.items()
     )
+
+
+def test_programs_listed_in_another_order_bind_the_stored_blueprint(
+    *, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Programs are keyed by their address, so their listed order is no identity.
+
+    The warm solve receives the very same program objects with the keys of its
+    program map written back to front; it still binds the stored blueprint.
+    """
+    original = bi._resolve_output_layouts_and_lowering_keys
+    calls: list[int] = []
+
+    def reversed_programs(
+        **kwargs: Any,  # noqa: PAN002 - forwards the resolver's keyword arguments
+    ) -> Any:  # noqa: PAN002 - returns the resolver's result unchanged
+        if calls:
+            kwargs["all_programs"] = frozendict(
+                reversed(kwargs["all_programs"].items())
+            )
+        calls.append(1)
+        return original(**kwargs)
+
+    monkeypatch.setattr(
+        bi, "_resolve_output_layouts_and_lowering_keys", reversed_programs
+    )
+    model, params = _workload(
+        name="independent_types", execution_config=_config(blocked=True)
+    )
+    with caplog.at_level(logging.DEBUG, logger="lcm"):
+        for _ in range(2):
+            result = model.solve(params=params, log_level="debug")
+            del result
+    assert len(calls) == 2
+    assert _logged_outcomes(caplog) == ["miss", "hit"]
 
 
 def _logged_outcomes(caplog: pytest.LogCaptureFixture) -> list[str]:

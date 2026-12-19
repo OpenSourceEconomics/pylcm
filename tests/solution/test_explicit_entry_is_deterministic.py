@@ -22,6 +22,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.bellman_compiler.solver import adapter
 from lcm import (
     AgeGrid,
     DeterministicTransition,
@@ -38,7 +39,15 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import InvalidValueFunctionError, ModelInitializationError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.solvers import FactoredGridSearch, GridSearch, Solver
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 # `mu=1, sigma=0.5, n_std=2` at three points puts the target's nodes on
@@ -58,7 +67,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _squared_shock_utility(shock: ScalarFloat) -> FloatND:
+def _squared_shock_utility(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
@@ -83,14 +92,14 @@ def _build_model(*, entry_value: float, enable_jit: bool) -> Model:
 
     return Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at}},
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -189,23 +198,23 @@ def test_a_state_dependent_entry_outside_the_support_fails_loudly() -> None:
     surface here as a missing argument rather than as the NaN report.
     """
 
-    def _enter_at_wealth(wealth: ScalarFloat) -> ScalarFloat:
+    def _enter_at_wealth(wealth: ContinuousState) -> ScalarFloat:
         return wealth
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 # The top of this grid lies outside the target's `(0, 1, 2)`.
                 states={"wealth": LinSpacedGrid(start=1.0, stop=9.0, n_points=3)},
                 state_transitions={
-                    "shock": {"target": _enter_at_wealth},
                     "wealth": fixed_transition("wealth"),
+                    "shock": {"target": _enter_at_wealth},
                 },
                 functions={"utility": _zero_utility},
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -243,7 +252,7 @@ def test_a_linear_payoff_entry_interpolates_to_its_own_value(
     worth `1.4`, while the correct `1.5` is above it.
     """
 
-    def _one_plus_shock(shock: ScalarFloat) -> FloatND:
+    def _one_plus_shock(shock: ContinuousState) -> FloatND:
         return 1.0 + shock
 
     def _enter_at_half() -> ScalarFloat:
@@ -251,14 +260,14 @@ def test_a_linear_payoff_entry_interpolates_to_its_own_value(
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _one_plus_shock},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at_half}},
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _one_plus_shock},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -297,6 +306,10 @@ def test_a_non_power_quasi_arithmetic_mean_also_sees_one_value() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _target_process()},
+                functions={"utility": _squared_shock_utility},
+            ),
             "source": Regime(
                 state_transitions={"shock": {"target": _enter_at}},
                 functions={"utility": _zero_utility},
@@ -304,10 +317,6 @@ def test_a_non_power_quasi_arithmetic_mean_also_sees_one_value() -> None:
                     transform=_negative_exponential,
                     inverse=_inverse_negative_exponential,
                 ),
-            ),
-            "target": Regime(
-                states={"shock": _target_process()},
-                functions={"utility": _squared_shock_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -348,11 +357,18 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
     def _enter_second() -> ScalarFloat:
         return jnp.asarray(0.5)
 
-    def _product_utility(*, shock: ScalarFloat, other: ScalarFloat) -> FloatND:
+    def _product_utility(*, shock: ContinuousState, other: ContinuousState) -> FloatND:
         return shock**2 + 10.0 * other
 
     model = Model(
         regimes={
+            "target": Regime(
+                states={
+                    "shock": _target_process(),
+                    "other": UniformIIDProcess(n_points=2, start=0.0, stop=1.0),
+                },
+                functions={"utility": _product_utility},
+            ),
             "source": Regime(
                 state_transitions={
                     "shock": {"target": _enter_first},
@@ -360,13 +376,6 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={
-                    "shock": _target_process(),
-                    "other": UniformIIDProcess(n_points=2, start=0.0, stop=1.0),
-                },
-                functions={"utility": _product_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -413,22 +422,22 @@ def test_a_declared_entry_and_a_drawn_process_are_aggregated_differently() -> No
     def _enter_at() -> ScalarFloat:
         return jnp.asarray(1.5)
 
-    def _sum_utility(*, shock: ScalarFloat, extra: ScalarFloat) -> FloatND:
+    def _sum_utility(*, shock: ContinuousState, extra: ContinuousState) -> FloatND:
         return shock**2 + extra
 
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at}},
-                functions={"utility": _zero_utility},
-                certainty_equivalent=PowerMean(),
-            ),
             "target": Regime(
                 states={
                     "shock": _target_process(),
                     "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
                 },
                 functions={"utility": _sum_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -467,7 +476,7 @@ def test_the_entry_representation_decides_the_action() -> None:
     choice, which no tolerance can absorb.
     """
 
-    def _stay_utility(wealth: ScalarFloat) -> FloatND:
+    def _stay_utility(wealth: ContinuousState) -> FloatND:
         return 2.0 + 0.0 * wealth
 
     def _enter_at() -> ScalarFloat:
@@ -479,7 +488,7 @@ def test_the_entry_representation_decides_the_action() -> None:
         stay: ScalarInt
         enter: ScalarInt
 
-    def _choose(go: ScalarInt) -> ScalarInt:
+    def _choose(go: ContinuousAction) -> ScalarInt:
         return jnp.where(go == 1, _ThreeRegimeId.enter, _ThreeRegimeId.stay)
 
     model = Model(
@@ -529,3 +538,80 @@ def test_the_entry_representation_decides_the_action() -> None:
     got = _source_value(model=model, params=params)
 
     np.testing.assert_almost_equal(got, 2.5, decimal=DECIMAL_PRECISION)
+
+
+def _wealth_squared_plus_extra(
+    *, wealth: ContinuousState, extra: ContinuousState
+) -> FloatND:
+    return wealth**2 + extra
+
+
+def _next_wealth_between_nodes() -> ScalarFloat:
+    return jnp.asarray(1.5)
+
+
+@pytest.mark.parametrize(
+    "solver", [GridSearch(), FactoredGridSearch()], ids=["grid-search", "factored"]
+)
+def test_an_ordinary_law_between_nodes_is_interpolated_at_each_draw(
+    solver: Solver,
+) -> None:
+    """A deterministic next state is no lottery, whichever solver reads it.
+
+    The target holds `V = wealth**2 + extra` on wealth nodes `(1, 2)` and the two
+    equally likely nodes `(1, 3)` of `extra`, a genuine draw. The source's ordinary
+    law sets `next_wealth = 1.5`, halfway between the wealth nodes.
+
+    Interpolating first, at each draw: `V(1.5, extra)` is
+    `0.5 * (1 + extra) + 0.5 * (4 + extra) = 2.5 + extra`, so the draws are worth
+    `3.5` and `5.5`. `PowerMean` at `risk_aversion = 2` is the harmonic mean:
+    `2 / (1/3.5 + 1/5.5) = 2 / (2/7 + 2/11) = 77/18 = 4.27778`.
+
+    Reading the two interpolation weights as probabilities makes a four-point
+    lottery over the node values `(2, 4, 5, 7)`:
+    `4 / (1/2 + 1/4 + 1/5 + 1/7) = 4 / (153/140) = 560/153 = 3.66013`.
+    """
+    model = Model(
+        regimes={
+            "source": Regime(
+                state_transitions={"wealth": {"target": _next_wealth_between_nodes}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
+                solver=solver,
+            ),
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
+                    "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
+                },
+                functions={"utility": _wealth_squared_plus_extra},
+            ),
+        },
+        ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
+        regime_id_class=RegimeId,
+        enable_jit=False,
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        initial_nodes={20: "source"},
+        edges={"source": {"target": (20, 21)}},
+    )
+    params = {
+        "source": {
+            "utility": {},
+            "koopmans_aggregator": {"discount_factor": 1.0},
+            "certainty_equivalent": {"risk_aversion": _RISK_AVERSION},
+            "target": {"next_wealth": {}},
+        },
+        "target": {"utility": {}},
+    }
+
+    got = _source_value(model=model, params=params)
+
+    factored = [
+        isinstance(kernel, adapter._Kernel)
+        for kernel in model._regimes["source"].solution.period_kernels.values()
+    ]
+    assert factored
+    assert all(factored) == isinstance(solver, FactoredGridSearch)
+    assert any(factored) == isinstance(solver, FactoredGridSearch)
+    np.testing.assert_allclose(got, 77 / 18, rtol=10**-DECIMAL_PRECISION)
+    assert abs(got - 560 / 153) > 0.5

@@ -6,7 +6,6 @@ so coverage remains complete as the result schema evolves.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -49,11 +48,11 @@ def _period_data(n_rows: int) -> PeriodRegimeSimulationData:
     automatically. Each field holds an array or a named mapping of arrays,
     and beartype checks the individual field annotations at construction.
     """
-    kwargs: dict[str, jax.Array | MappingProxyType[str, jax.Array]] = {}
+    kwargs: dict[str, jax.Array | frozendict[str, jax.Array]] = {}
     for field in dataclasses.fields(PeriodRegimeSimulationData):
         column = _column(field=field, n_rows=n_rows)
         if field.name in _MAPPING_FIELDS:
-            kwargs[field.name] = MappingProxyType({"a": column, "b": column})
+            kwargs[field.name] = frozendict({"a": column, "b": column})
         else:
             kwargs[field.name] = column
     # Dynamic field names are paired with their declared array or mapping shape.
@@ -95,8 +94,8 @@ def test_the_mapping_fields_are_still_the_mapping_fields() -> None:
 
 def test_every_field_of_the_structure_is_trimmed() -> None:
     """No field may survive the trim at its padded width."""
-    raw = MappingProxyType({"work": MappingProxyType({0: _padded_period_data()})})
-    trimmed = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
+    raw = frozendict({"work": frozendict({0: _padded_period_data()})})
+    trimmed, _ = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
     widths = _widths(trimmed["work"][0])
 
     # The test is worthless if it inspects nothing.
@@ -111,9 +110,9 @@ def test_every_field_of_the_structure_is_trimmed() -> None:
 def test_an_already_trimmed_period_is_returned_untouched() -> None:
     """The no-op path must stay a no-op -- it is keyed on `V_arr`'s width."""
     data = _period_data(_N_REAL)
-    raw = MappingProxyType({"work": MappingProxyType({0: data})})
+    raw = frozendict({"work": frozendict({0: data})})
 
-    trimmed = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
+    trimmed, _ = trim_pad_from_raw_results(raw_results=raw, original_n_agents=_N_REAL)
     assert trimmed["work"][0] is data
 
 
@@ -125,18 +124,16 @@ def test_the_coverage_check_rejects_a_field_left_behind(skipped: str) -> None:
     hand it a result in which one field really was left at its padded width.
     """
     trimmed_data = trim_pad_from_raw_results(
-        raw_results=MappingProxyType(
-            {"work": MappingProxyType({0: _padded_period_data()})}
-        ),
+        raw_results=frozendict({"work": frozendict({0: _padded_period_data()})}),
         original_n_agents=_N_REAL,
-    )["work"][0]
+    )[0]["work"][0]
 
     field = next(
         f for f in dataclasses.fields(PeriodRegimeSimulationData) if f.name == skipped
     )
     padded_column = _column(field=field, n_rows=_N_PADDED)
     value = (
-        MappingProxyType({"a": padded_column, "b": padded_column})
+        frozendict({"a": padded_column, "b": padded_column})
         if skipped in _MAPPING_FIELDS
         else padded_column
     )

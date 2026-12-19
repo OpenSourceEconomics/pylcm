@@ -8,6 +8,7 @@ import jax
 import numpy as np
 import pytest
 
+from _lcm.simulation import random as simulation_random
 from _lcm.simulation.random import generate_simulation_keys
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_population_allocation_budget import _memory
@@ -46,9 +47,9 @@ def test_budgeted_chunk_windows_share_one_profile_and_preserve_every_key(
                     [raw, np.repeat(raw[-1:], 9 - original, axis=0)]
                 )
                 expected[f"key_{name}"] = padded[start : start + width]
-            actual_carry, actual = generate_simulation_keys(
+            actual_carry, actual, _ = generate_simulation_keys(
                 key=key,
-                names=["health", "shock"],
+                names=("health", "shock"),
                 n_initial_states=9,
                 original_n_agents=original,
                 agent_slice=slice(start, start + width),
@@ -62,7 +63,6 @@ def test_budgeted_chunk_windows_share_one_profile_and_preserve_every_key(
                 np.testing.assert_array_equal(
                     jax.random.key_data(value), expected[name]
                 )
-            memory.close_unit()
     assert len(memory.operations.cache) == 1
     np.testing.assert_array_equal(jax.random.key_data(key), [0, 41])
 
@@ -76,10 +76,30 @@ def test_dynamic_rng_windows_refuse_clamping_or_striding(window: slice) -> None:
     with pytest.raises(ExecutionPlanningError, match="window"):
         generate_simulation_keys(
             key=key,
-            names=["health"],
+            names=("health",),
             n_initial_states=9,
             original_n_agents=7,
             agent_slice=window,
             memory=memory,
         )
     assert not memory.operations.cache
+
+
+@pytest.mark.parametrize("partitionable", [False, True])
+def test_each_row_key_depends_on_its_own_row_alone(*, partitionable: bool) -> None:
+    """A row's key is the one it gets when drawn alone, whatever rows surround it."""
+    rows = np.asarray([[0, 5], [0, 9], [1, 2]], dtype=np.uint32)
+    key = jax.random.key(17)
+    together = simulation_random._generate_rowed_simulation_keys(
+        key=key, rows=rows, names=("z",), partitionable=partitionable
+    )["key_z"]
+    for index in range(len(rows)):
+        alone = simulation_random._generate_rowed_simulation_keys(
+            key=key,
+            rows=rows[index : index + 1],
+            names=("z",),
+            partitionable=partitionable,
+        )["key_z"]
+        np.testing.assert_array_equal(
+            jax.random.key_data(together[index]), jax.random.key_data(alone[0])
+        )

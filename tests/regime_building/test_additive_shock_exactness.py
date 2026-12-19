@@ -93,7 +93,7 @@ def _zero_shock() -> FloatND:
 
 def _one_step(*, alive: Regime, dead: Regime, enable_jit: bool) -> Model:
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={"alive": Transition(targets={"dead": (0,)}, law="dead")},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
@@ -359,8 +359,8 @@ def _rare_event_model(
     alive = Regime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
-            "u": DiscreteGrid(_Binary),
-            "v": DiscreteGrid(_Binary),
+            "u": DiscreteGrid(category_class=_Binary),
+            "v": DiscreteGrid(category_class=_Binary),
         },
         actions={"safe": IrregSpacedGrid(points=np.array([0.0, 1.0]))},
         state_transitions={
@@ -490,8 +490,8 @@ def _rare_finite_model(
     alive = Regime(
         states={
             "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
-            "u": DiscreteGrid(_Binary),
-            "v": DiscreteGrid(_Binary),
+            "u": DiscreteGrid(category_class=_Binary),
+            "v": DiscreteGrid(category_class=_Binary),
         },
         actions={"safe": IrregSpacedGrid(points=np.array([0.0, 1.0]))},
         state_transitions={

@@ -30,7 +30,14 @@ from lcm import (
 from lcm.exceptions import InvalidRegimeTransitionProbabilitiesError
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, FunctionEntry
-from lcm.typing import BoolND, ContinuousState, FloatND, ScalarInt, UserFunction
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+)
 
 
 @categorical(ordered=False)
@@ -40,7 +47,7 @@ class RegimeId:
     right: ScalarInt
 
 
-def _consumption(*, consumption: ContinuousState) -> FloatND:
+def _consumption(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
@@ -56,22 +63,22 @@ def _half() -> FloatND:
     return jnp.asarray(0.5)
 
 
-def _left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # The raw Cartesian check must fail, but only economically infeasible rows
     # are undefined. Feasibility cannot be manufactured from this validity mask.
     return jnp.where(consumption <= wealth, 0.5, jnp.nan)
 
 
-def _right(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _right(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return 1.0 - _left(wealth=wealth, consumption=consumption)
 
 
-def _bad_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_left(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     # This cell is feasible under every scale in this module.
     return jnp.where((wealth == 1.0) & (consumption == 0.0), 1.5, 0.5)
 
 
-def _bad_right(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _bad_right(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return 1.0 - _bad_left(wealth=wealth, consumption=consumption)
 
 
@@ -86,7 +93,7 @@ def _constraint_factory(age: float) -> UserFunction:
     def budget(
         *,
         wealth: ContinuousState,
-        consumption: ContinuousState,
+        consumption: ContinuousAction,
         spending_scale: float,
     ) -> BoolND:
         return consumption <= spending_scale * (
@@ -102,7 +109,7 @@ def _age_signature(age: float) -> float:
 
 def _uses_limit(
     *,
-    consumption: ContinuousState,
+    consumption: ContinuousAction,
     spending_limit: ContinuousState,
 ) -> BoolND:
     return consumption <= spending_limit

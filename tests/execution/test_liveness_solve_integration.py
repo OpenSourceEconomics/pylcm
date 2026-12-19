@@ -21,21 +21,21 @@ def test_real_solve_rejects_one_suppressed_dispatch_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Final closure names the exact real period-regime dispatch that was skipped."""
-    real_commit = PlannedInputLiveness.commit_successful_dispatch
+    real_commit = PlannedInputLiveness.with_committed
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def suppress_acting_commit(
         self: _Ledger,
         *,
         dispatch: _Dispatch,
-    ) -> frozenset[ValueArtifactAddress]:
+    ) -> tuple[_Ledger, tuple[ValueArtifactAddress, ...]]:
         if dispatch == (0, "acting"):
-            return frozenset()
+            return self, ()
         return real_commit(self, dispatch=dispatch)
 
     monkeypatch.setattr(
         PlannedInputLiveness,
-        "commit_successful_dispatch",
+        "with_committed",
         suppress_acting_commit,
     )
 
@@ -54,7 +54,7 @@ def test_failed_real_period_kernel_records_no_dispatch_commit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A core failure occurs before the solve loop can commit that dispatch ID."""
-    real_commit = PlannedInputLiveness.commit_successful_dispatch
+    real_commit = PlannedInputLiveness.with_committed
     observed: list[_Dispatch] = []
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
@@ -62,7 +62,7 @@ def test_failed_real_period_kernel_records_no_dispatch_commit(
         self: _Ledger,
         *,
         dispatch: _Dispatch,
-    ) -> frozenset[ValueArtifactAddress]:
+    ) -> tuple[_Ledger, tuple[ValueArtifactAddress, ...]]:
         observed.append(dispatch)
         return real_commit(self, dispatch=dispatch)
 
@@ -72,7 +72,7 @@ def test_failed_real_period_kernel_records_no_dispatch_commit(
 
     monkeypatch.setattr(
         PlannedInputLiveness,
-        "commit_successful_dispatch",
+        "with_committed",
         record_commit,
     )
     monkeypatch.setattr(

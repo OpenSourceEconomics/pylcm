@@ -8,12 +8,16 @@ CPU tests establish semantics and ownership only, never GPU performance.
 """
 
 import dataclasses
+import json
 import logging
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+import os
+import subprocess
+import sys
+from collections.abc import Callable, Hashable
 from fractions import Fraction
 from functools import cache, partial
-from types import MappingProxyType
-from typing import Literal, Never, NotRequired, Unpack
+from pathlib import Path
+from typing import Literal, Never, NotRequired, Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -26,7 +30,12 @@ from typing_extensions import TypedDict
 import _lcm.simulation.runtime as simulation_runtime
 import _lcm.simulation.simulate as simulation
 from _lcm.execution import output_layout, scheduler, value_transfer
-from _lcm.execution.core_program import CoreProgram, ValueRead
+from _lcm.execution.core_program import (
+    CoreExecutionDisposition,
+    CoreProgram,
+    MaterializedCoreProgram,
+    ValueRead,
+)
 from _lcm.execution.liveness import PlannedInputLiveness
 from _lcm.execution.pending_work import BeforeArrayDelete
 from _lcm.execution.value_transfer import (
@@ -41,10 +50,12 @@ from _lcm.regime_building.max_Q_over_a import (
 )
 from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import DeviceBufferFootprint
-from _lcm.simulation.simulate import AgentChunkKwargs, AgentChunkResults
-from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
+from _lcm.simulation.simulate import AgentChunkInputs
+from _lcm.solution import backward_induction, period_replay
+from _lcm.typing import ArgumentTree, PlacedTree, PytreeValue, ShapeDtypePytree
 from _lcm.variables import from_regime
 from lcm import (
     AgeGrid,
@@ -90,6 +101,7 @@ from tests.conftest import (
 )
 from tests.simulation import test_type_grouped_simulation as grouped_simulation
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
+from tests.solution.test_capture_padding import recorded_devices
 from tests.test_continuous_assets_aca_vocabulary import (
     TAUCHEN_AND_LOG_NORMAL,
 )
@@ -104,7 +116,7 @@ type _RecordProperty = Callable[[str, bool | int | float], None]
 
 class _MaxQArguments(TypedDict, closed=True):
     Q_and_F: Callable[..., tuple[FloatND, BoolND]]
-    batch_sizes: dict[StateName, int]
+    batch_sizes: frozendict[StateName, int]
     action_names: tuple[ActionName, ...]
     state_names: tuple[StateName, ...]
     cell_width_keyword: str
@@ -115,7 +127,7 @@ class _MaxQArguments(TypedDict, closed=True):
 
 class _DispatchArguments(TypedDict, closed=True):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
     residency: NotRequired[simulation_runtime.SimulationDispatchContext | None]
@@ -123,19 +135,19 @@ class _DispatchArguments(TypedDict, closed=True):
 
 class _PrepareArguments(TypedDict, closed=True):
     program: CoreProgram
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree]
     period: int
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _ProfileArguments(TypedDict, closed=True):
     n_agents: int
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _PlacementArguments(TypedDict, closed=True):
-    arguments: Mapping[str, _OperandValue]
+    arguments: frozendict[str, _OperandValue]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]
@@ -157,21 +169,22 @@ class _CachePutArguments(TypedDict, closed=True):
 
 class _CacheCommitArguments(TypedDict, closed=True):
     key: tuple[Hashable, Hashable]
+    pending_outputs: tuple[jax.Array, ...]
+    registry: scheduler.BufferRegistry
 
 
 class _ReleaseArguments(TypedDict, closed=True):
     ledger: PlannedInputLiveness[Hashable, Hashable]
     registry: scheduler.BufferRegistry
-    artifacts: Iterable[Hashable]
-    arrays_by_artifact: Mapping[Hashable, jax.Array]
-    pending_outputs: Sequence[jax.Array]
+    artifacts: tuple[Hashable, ...]
+    arrays_by_artifact: frozendict[Hashable, jax.Array]
+    pending_outputs: tuple[jax.Array, ...]
     closing_dispatch: Hashable
     logger: logging.Logger
     before_delete: NotRequired[BeforeArrayDelete | None]
 
 
 class _TrackedCopy(TypedDict, total=False, closed=True):
-    cache: scheduler.PeriodTransferCache
     key: tuple[ValueArtifactAddress, jax.sharding.Sharding]
     cache_key: tuple[Hashable, Hashable]
     copy: jax.Array
@@ -301,9 +314,11 @@ def _regime(
         return (pref_type + 1 + source) % 3
 
     return Regime(
-        actions={"decision": DiscreteGrid(_Three)},
+        actions={"decision": DiscreteGrid(category_class=_Three)},
         functions={
-            "utility": CollectiveUtility(utilities={"a": utility, "b": partner})
+            "utility": CollectiveUtility(
+                utilities={"b": partner, "a": utility}, tie_order=("a", "b")
+            )
             if household
             else utility,
             "landing": landing if shift else _landing,
@@ -357,7 +372,7 @@ def _model(
             "terminal": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"a": terminal, "b": terminal}
+                        utilities={"b": terminal, "a": terminal}, tie_order=("a", "b")
                     )
                     if household
                     else terminal
@@ -370,8 +385,8 @@ def _model(
             "assets": LinSpacedGrid(start=-4, stop=19, n_points=24)
             if grid is None
             else grid,
-            "pref_type": DiscreteGrid(_Three),
-            "spousal_income": DiscreteGrid(_Three),
+            "pref_type": DiscreteGrid(category_class=_Three),
+            "spousal_income": DiscreteGrid(category_class=_Three),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
@@ -407,14 +422,16 @@ type _ExactValues = dict[tuple[int, RegimeName], _ExactTable]
 type _ExactPolicies = dict[tuple[int, RegimeName], dict[_Coordinate, int]]
 
 
+_COORDINATES = tuple((p, s, i) for p in range(3) for s in range(3) for i in range(24))
+
+
 @cache
 def _reference() -> tuple[_ExactValues, _ExactPolicies]:
     """Exact independent finite-grid Bellman values and first maximizing actions."""
-    coords = [(p, s, i) for p in range(3) for s in range(3) for i in range(24)]
     values = {
         (2, "terminal"): {
             (p, s, i): -40 + p + Fraction(s, 4) - Fraction((i - 9) ** 2, 8)
-            for p, s, i in coords
+            for p, s, i in _COORDINATES
         }
     }
     policies = {}
@@ -428,7 +445,7 @@ def _reference() -> tuple[_ExactValues, _ExactPolicies]:
     for period in (1, 0):
         for regime in range(2):
             table, policy = {}, {}
-            for p, s, i in coords:
+            for p, s, i in _COORDINATES:
                 assets = i - 4
                 candidates = []
                 for decision in range(3):
@@ -498,7 +515,7 @@ def _assert_assets_shards(value: jax.Array) -> None:
 def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> None:
     def q(
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         pref_type: DiscreteState,
         spousal_income: DiscreteState,
         assets: ContinuousState,
@@ -511,7 +528,9 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
 
     kwargs: _MaxQArguments = {
         "Q_and_F": with_member_axis(q),
-        "batch_sizes": dict.fromkeys(("pref_type", "spousal_income", "assets"), 0),
+        "batch_sizes": frozendict(
+            dict.fromkeys(("pref_type", "spousal_income", "assets"), 0)
+        ),
         "action_names": ("decision",),
         "state_names": ("pref_type", "spousal_income", "assets"),
         "cell_width_keyword": "cell_width",
@@ -531,7 +550,7 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
         function,
         static_argnames=("cell_width", "action_width") if streamed else ("cell_width",),
     )(
-        next_regime_to_V_arr={},
+        next_regime_to_V_arr=frozendict({}),
         pref_type=jnp.arange(3),
         spousal_income=jnp.arange(3),
         assets=jnp.arange(-4, 20),
@@ -546,6 +565,75 @@ def test_trailing_untiled_axis_is_restored_inside_max_q(*, streamed: bool) -> No
         + np.arange(-4, 20)[None, None, :]
     )
     np.testing.assert_array_equal(result[0], expected[..., np.newaxis])
+
+
+class _ReleaseKwargs(TypedDict):
+    ledger: scheduler.ReleaseLedger
+    registry: scheduler.BufferRegistry
+    artifacts: tuple[Hashable, ...]
+    arrays_by_artifact: frozendict[Hashable, jax.Array]
+    pending_outputs: tuple[jax.Array, ...]
+    closing_dispatch: Hashable
+    logger: logging.Logger
+    before_delete: NotRequired[BeforeArrayDelete | None]
+
+
+def _without_generation(*, key: Hashable) -> str:
+    """Name a shared copy's key by its artifact and layout, not its generation."""
+    artifact, layout = cast("tuple[tuple[Hashable, ...], Hashable]", key)
+    return repr((artifact[1:] if artifact[0] == "value-view" else artifact[1], layout))
+
+
+def _shared_copy_release_trace(*, model: Model) -> tuple[str, ...]:
+    """Solve `model`; name its shared copies in the order the cache deleted them."""
+    trace: list[str] = []
+    real = scheduler.release_closed_artifacts
+
+    def record(**kwargs: Unpack[_ReleaseKwargs]) -> scheduler.ReleaseOutcome:
+        outcome = real(**kwargs)
+        trace.extend(
+            _without_generation(key=release.artifact) for release in outcome.records
+        )
+        return outcome
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(scheduler, "release_closed_artifacts", record)
+        model.solve(params={"discount_factor": 0.5}, log_level="off")
+    return tuple(trace)
+
+
+def shared_copy_release_traces() -> tuple[tuple[str, ...], ...]:
+    """Solve the two-reader model twice; return each solve's shared-copy releases."""
+    return tuple(
+        _shared_copy_release_trace(model=_model(devices=tuple(range(8)), widths=(3, 9)))
+        for _ in range(2)
+    )
+
+
+def test_shared_copies_release_in_one_order_across_runs_and_hash_seeds() -> None:
+    """Two processes with different hash seeds, two solves each: one release order.
+
+    Every copy key carries a fresh solve generation, so a set of keys iterates
+    in a different order from solve to solve; the declared order does not.
+    """
+    traces = []
+    for seed in ("0", "1"):
+        result = subprocess.run(
+            [sys.executable, "-m", "tests.test_continuous_assets_sharding"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=Path(__file__).parent.parent,
+            env=os.environ | {"PYTHONHASHSEED": seed},
+        )
+        assert result.returncode == 0, result.stderr
+        traces.extend(
+            tuple(trace) for trace in json.loads(result.stdout.splitlines()[-1])
+        )
+
+    assert len(traces) == 4
+    assert len(set(traces[0])) > 1, "no wave released two shared copies"
+    assert set(traces) == {traces[0]}
 
 
 @pytest.mark.parametrize(
@@ -616,7 +704,8 @@ def test_eight_assets_shards_use_full_reads_and_match_exact_bellman_reference(  
             snapshot = np.asarray(value).copy()
             originals.append((value, snapshot))
             expected = np.array(
-                [float(x) for x in exact[period, regime].values()], dtype=snapshot.dtype
+                [float(exact[period, regime][cell]) for cell in _COORDINATES],
+                dtype=snapshot.dtype,
             ).reshape(3, 3, 24, 1)
             assert_agrees_to_ulp(got=snapshot, expected=expected, n_ulp=8)
             assert_agrees_to_ulp(
@@ -663,7 +752,9 @@ def test_eight_assets_shards_use_full_reads_and_match_exact_bellman_reference(  
             data = result.raw_results[regime][period]
             mask = np.asarray(data.in_regime)
             assert mask.sum() == 216
-            expected_actions = np.array(list(policies[period, regime].values()))
+            expected_actions = np.array(
+                [policies[period, regime][cell] for cell in _COORDINATES]
+            )
             np.testing.assert_array_equal(
                 np.asarray(data.actions["decision"])[mask], expected_actions
             )
@@ -758,7 +849,7 @@ def _observe_agent_programs(*, monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
     def observe_place(
         **call: Unpack[_PlacementArguments],
-    ) -> MappingProxyType[str, _OperandValue]:
+    ) -> frozendict[str, PlacedTree]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):
@@ -829,11 +920,13 @@ def _assert_seventeen_rows(
     run_chunk = simulation._simulate_agent_chunk
     padded_calls = []
 
-    def observe_chunk(**call: Unpack[AgentChunkKwargs]) -> AgentChunkResults:
-        result = run_chunk(**call)
-        assert call["original_n_agents"] == 17
-        assert call["n_agents"] == 24
-        assert result["r0"][0].V_arr.shape[0] == 24
+    def observe_chunk(
+        *, inputs: AgentChunkInputs, memory: SimulationMemory | None
+    ) -> simulation.ChunkOutcome:
+        result = run_chunk(inputs=inputs, memory=memory)
+        assert inputs.original_n_agents == 17
+        assert inputs.n_agents == 24
+        assert result[0]["r0"][0].V_arr.shape[0] == 24
         padded_calls.append(24)
         return result
 
@@ -878,6 +971,150 @@ def _assert_seventeen_rows(
             else:
                 np.testing.assert_array_equal(got, want)
     assert padded_calls == [24, 24]
+
+
+@categorical(ordered=False)
+class _MirrorRegimeId:
+    alive: ScalarInt
+    done: ScalarInt
+
+
+def _mirror_utility(*, assets: ContinuousState) -> FloatND:
+    return assets
+
+
+def _mirror_assets(*, assets: ContinuousState) -> ContinuousState:
+    return 7.0 - assets
+
+
+def _mirror_model(*, budget: int | None = 2**28) -> Model:
+    """One asset point per device; every point lands on another device's point.
+
+    The program reading `done` runs on the eight devices `done` is stored on,
+    so the full line it interpolates is the only reason to move anything.
+    """
+    return Model(
+        regimes={
+            "alive": Regime(
+                functions={"utility": _mirror_utility},
+                state_transitions={"assets": _mirror_assets},
+            ),
+            "done": Regime(functions={"utility": _mirror_utility}),
+        },
+        states={"assets": LinSpacedGrid(start=0, stop=7, n_points=8)},
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_MirrorRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"done": 0}},
+        execution_config=ExecutionConfig(
+            devices=tuple(range(8)),
+            sharded_states=("assets",),
+            device_memory_bytes=budget,
+        ),
+    )
+
+
+class _ApplyKwargs(TypedDict):
+    value: ArgumentTree
+    transfer: value_transfer.ResolvedValueTransfer
+    on_materialized: NotRequired[value_transfer.MaterializedTransferObserver | None]
+
+
+def _applied_transfer_kinds(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[RegimeName, ValueTransferKind]]:
+    """Record the reading regime and operator of every transfer applied."""
+    applied: list[tuple[RegimeName, ValueTransferKind]] = []
+    real = value_transfer.apply_value_transfer
+
+    def record(**kwargs: Unpack[_ApplyKwargs]) -> jax.Array:
+        transfer = kwargs["transfer"]
+        applied.append((transfer.source.source_regime, transfer.kind))
+        return real(**kwargs)
+
+    monkeypatch.setattr(value_transfer, "apply_value_transfer", record)
+    return applied
+
+
+def test_a_full_line_read_on_its_own_devices_is_one_planned_gather(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gather a same-mesh full-line read needs is planned, not left to XLA."""
+    applied = _applied_transfer_kinds(monkeypatch=monkeypatch)
+
+    solution = _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
+
+    assert applied == [("alive", ValueTransferKind.ALL_GATHER)]
+    assets = np.arange(8.0)
+    np.testing.assert_array_equal(
+        np.asarray(solution.values[0]["alive"]).ravel(), assets + (7 - assets) / 2
+    )
+
+
+def test_a_full_line_read_on_its_own_devices_replays_its_gather(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A replay on the recorded layout restores the gather the solve planned."""
+    monkeypatch.setenv("LCM_CAPTURE_PERIOD", "alive@0")
+    monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
+    solution = _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
+    applied = _applied_transfer_kinds(monkeypatch=monkeypatch)
+
+    directory = tmp_path / "alive@0"
+    replay = period_replay.replay_period_on_recorded_layout(
+        directory=directory, devices=recorded_devices(directory=directory)
+    )
+
+    assert applied == [("alive", ValueTransferKind.ALL_GATHER)]
+    np.testing.assert_array_equal(
+        np.asarray(replay.output.value), np.asarray(solution.values[0]["alive"])
+    )
+
+
+def test_a_tight_budget_refuses_a_full_line_read_with_its_gather_charged() -> None:
+    """The refusal counts the planned gather: one full line on a single device.
+
+    256 bytes admit the simulation-side transfers but no candidate of the core
+    in either precision.
+    """
+    line_bytes = 8 * jnp.asarray(0.0).dtype.itemsize
+
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=rf"Regime 'alive' at period 0 .* the period's transfer operators "
+        rf"reserve up to {line_bytes} bytes on a single device",
+    ):
+        _mirror_model(budget=256).solve(
+            params={"discount_factor": 0.5}, log_level="off"
+        )
+
+
+class _PromotionKwargs(TypedDict):
+    program: MaterializedCoreProgram
+    transfers: tuple[value_transfer.ResolvedValueTransfer, ...]
+    consumer: tuple[RegimeName, int, str]
+
+
+def test_a_host_loop_with_a_full_line_read_on_its_own_devices_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host loop cannot take the gather its full-line read on one mesh needs."""
+    real = backward_induction.planned_for_moving_reads
+
+    def host_driven(**kwargs: Unpack[_PromotionKwargs]) -> MaterializedCoreProgram:
+        if kwargs["consumer"][0] == "alive":
+            kwargs["program"] = dataclasses.replace(
+                kwargs["program"], disposition=CoreExecutionDisposition.HOST_DRIVEN
+            )
+        return real(**kwargs)
+
+    monkeypatch.setattr(backward_induction, "planned_for_moving_reads", host_driven)
+
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=r"Regime 'alive', core 'main', period 0 .* 'host_driven'.* all_gather",
+    ):
+        _mirror_model().solve(params={"discount_factor": 0.5}, log_level="off")
 
 
 def test_continuous_identity_still_materializes_full_continuation(
@@ -1059,8 +1296,8 @@ def test_renamed_trailing_axis_maps_blocks_in_mesh_order() -> None:
     regime = Regime(
         states={
             "liquid": LinSpacedGrid(start=-4, stop=19, n_points=24),
-            "pref_type": DiscreteGrid(_Three),
-            "spousal_income": DiscreteGrid(_Three),
+            "pref_type": DiscreteGrid(category_class=_Three),
+            "spousal_income": DiscreteGrid(category_class=_Three),
         },
         functions={"utility": _liquid_utility},
     )
@@ -1105,16 +1342,15 @@ def _renamed_public_model(*, original: Model) -> Model:
             },
         )
     terminal = original.user_regimes["terminal"]
-    regimes["terminal"] = dataclasses.replace(
-        terminal,
+    regimes["terminal"] = terminal.replace(
         states={},
         functions=_renamed_functions(regime=terminal),
     )
     return Model(
         regimes=regimes,
         states={
-            "liquid" if key == "assets" else key: grid
-            for key, grid in terminal.states.items()
+            "liquid" if key == "assets" else key: terminal.states[key]
+            for key in terminal.state_order
         },
         ages=original.ages,
         regime_id_class=_RegimeId,
@@ -1158,7 +1394,8 @@ def _assert_renamed_values(
                 )
             assert_agrees_to_ulp(got=actual, expected=value, n_ulp=8)
             expected = np.array(
-                [float(x) for x in exact[period, regime].values()], dtype=actual.dtype
+                [float(exact[period, regime][cell]) for cell in _COORDINATES],
+                dtype=actual.dtype,
             ).reshape(3, 3, 24, 1)
             assert_agrees_to_ulp(got=actual, expected=expected, n_ulp=8)
 
@@ -1201,20 +1438,20 @@ def test_public_state_rename_and_reversed_device_selection_preserve_solve_and_rn
             log_level="off",
         )
         assert result.n_agents == renamed_result.n_agents == 17
-        assert isinstance(result.raw_results, MappingProxyType)
-        assert isinstance(renamed_result.raw_results, MappingProxyType)
+        assert isinstance(result.raw_results, frozendict)
+        assert isinstance(renamed_result.raw_results, frozendict)
         assert tuple(renamed_result.raw_results) == tuple(result.raw_results)
         for regime, periods in renamed_result.raw_results.items():
-            assert isinstance(periods, MappingProxyType)
-            assert isinstance(result.raw_results[regime], MappingProxyType)
+            assert isinstance(periods, frozendict)
+            assert isinstance(result.raw_results[regime], frozendict)
             assert tuple(periods) == tuple(result.raw_results[regime])
-        normalized = MappingProxyType(
+        normalized = frozendict(
             {
-                regime: MappingProxyType(
+                regime: frozendict(
                     {
                         period: dataclasses.replace(
                             data,
-                            states=MappingProxyType(
+                            states=frozendict(
                                 {
                                     "assets" if name == "liquid" else name: array
                                     for name, array in data.states.items()
@@ -1252,9 +1489,9 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
     hits = []
     barriers = []
     apply = value_transfer.apply_value_transfer
-    put = scheduler.PeriodTransferCache.put
+    with_copy = scheduler.PeriodTransferCache.with_copy
     get = scheduler.PeriodTransferCache.get
-    commit = scheduler.PeriodTransferCache.commit_consumer
+    commit = scheduler.PeriodTransferCache.with_committed_consumer
     release = scheduler.release_closed_artifacts
     wait = jax.block_until_ready
 
@@ -1264,9 +1501,9 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
         materializations.append((transfer.target, transfer.source_sharding))
         return result
 
-    def observe_put(
+    def observe_with_copy(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CachePutArguments]
-    ) -> None:
+    ) -> scheduler.PeriodTransferCache:
         transfer, copied, stored = (
             kwargs["transfer"],
             kwargs["array"],
@@ -1284,40 +1521,42 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
             record_property("native_all_gather_aliases_source", aliased)
             assert not aliased
             tracked.update(
-                cache=self,
                 key=(transfer.target, transfer.source_sharding),
                 # The cache keys every copy by the solve's transfer generation.
                 cache_key=value_transfer.transfer_result_key(
                     transfer=transfer,
-                    generation=self._generation,
+                    generation=self.generation,
                 ),
                 copy=copied,
                 source=stored,
                 expected=np.asarray(stored).copy(),
             )
             np.testing.assert_array_equal(copied, stored)
-        put(self, **kwargs)
+        return with_copy(self, **kwargs)
 
     def observe_get(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CacheGetArguments]
     ) -> jax.Array | None:
         result = get(self, **kwargs)
-        if tracked and self is tracked["cache"] and result is not None:
-            transfer = kwargs["transfer"]
-            if (transfer.target, transfer.source_sharding) == tracked["key"]:
-                assert result is tracked["copy"]
-                assert not result.is_deleted()
-                hits.append(result)
+        transfer = kwargs["transfer"]
+        if (
+            tracked
+            and result is not None
+            and value_transfer.transfer_result_key(
+                transfer=transfer, generation=self.generation
+            )
+            == tracked["cache_key"]
+            and (transfer.target, transfer.source_sharding) == tracked["key"]
+        ):
+            assert result is tracked["copy"]
+            assert not result.is_deleted()
+            hits.append(result)
         return result
 
     def observe_commit(
         self: scheduler.PeriodTransferCache, **kwargs: Unpack[_CacheCommitArguments]
-    ) -> tuple[scheduler.ReleaseRecord, ...]:
-        selected = (
-            tracked
-            and self is tracked["cache"]
-            and kwargs["key"] == tracked["cache_key"]
-        )
+    ) -> scheduler.TransferCommit:
+        selected = tracked and kwargs["key"] == tracked["cache_key"]
         if selected:
             assert not tracked["copy"].is_deleted()
         result = commit(self, **kwargs)
@@ -1338,7 +1577,7 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
 
     def observe_release(
         **kwargs: Unpack[_ReleaseArguments],
-    ) -> tuple[scheduler.ReleaseRecord, ...]:
+    ) -> scheduler.ReleaseOutcome:
         selected = (
             tracked
             and any(
@@ -1374,9 +1613,11 @@ def test_shared_native_all_gather_releases_after_both_consumers_are_ready(  # no
 
     with monkeypatch.context() as probe:
         probe.setattr(value_transfer, "apply_value_transfer", observe_apply)
-        probe.setattr(scheduler.PeriodTransferCache, "put", observe_put)
+        probe.setattr(scheduler.PeriodTransferCache, "with_copy", observe_with_copy)
         probe.setattr(scheduler.PeriodTransferCache, "get", observe_get)
-        probe.setattr(scheduler.PeriodTransferCache, "commit_consumer", observe_commit)
+        probe.setattr(
+            scheduler.PeriodTransferCache, "with_committed_consumer", observe_commit
+        )
         probe.setattr(scheduler, "release_closed_artifacts", observe_release)
         probe.setattr(jax, "block_until_ready", observe_wait)
         solution = model.solve(params={"discount_factor": 0.5}, log_level="off")
@@ -1629,3 +1870,7 @@ def test_block_major_combined_simulation_over_assets_shards_equals_period_major(
         strict=True,
     ):
         assert np.asarray(got_leaf).tobytes() == np.asarray(want_leaf).tobytes()
+
+
+if __name__ == "__main__":
+    print(json.dumps(shared_copy_release_traces()))  # noqa: T201 - the child reports its trace on stdout

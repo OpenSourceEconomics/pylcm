@@ -11,9 +11,6 @@ These checks run once per phase while the model builds, over Python-level
 descriptors and function signatures, so they cost nothing on the traced path.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 from dags import get_annotations
 from dags.tree.tree_utils import QNAME_DELIMITER
 
@@ -30,6 +27,8 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import UserFunction
 
@@ -39,8 +38,8 @@ def fail_if_transition_namespaces_are_mixed(
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    processed_functions: MappingProxyType[str, UserFunction],
-    all_grids: MappingProxyType[RegimeName, MappingProxyType[StateOrActionName, Grid]],
+    processed_functions: frozendict[str, UserFunction],
+    all_grids: frozendict[RegimeName, frozendict[StateOrActionName, Grid]],
 ) -> None:
     """Check one phase's transition laws against the two-namespace contract.
 
@@ -64,41 +63,47 @@ def fail_if_transition_namespaces_are_mixed(
         all_grids: Immutable mapping of regime names to Grid spec objects.
 
     Raises:
-        ModelInitializationError: If any of the three conditions fails.
+        ModelInitializationError: If any of the three conditions fails; one error
+            names every failure, targets and functions in name order.
 
     """
-    _fail_if_joint_node_scopes_are_crossed(
-        source_regime_name=source_regime_name,
-        transitions=transitions,
-        transition_plans=transition_plans,
-        processed_functions=processed_functions,
+    errors = list(
+        _crossed_joint_node_scope_errors(
+            source_regime_name=source_regime_name,
+            transitions=transitions,
+            transition_plans=transition_plans,
+            processed_functions=processed_functions,
+        )
     )
-    for target, bundle in transitions.items():
+    for target in in_message_order(transitions):
+        bundle = transitions[target]
         plan = transition_plans[target]
-        _fail_if_a_stochastic_law_carries_a_basis(
+        errors += _stochastic_law_with_basis_errors(
             source_regime_name=source_regime_name, target=target, plan=plan
         )
-        _fail_if_a_basis_law_is_incomplete(
+        errors += _incomplete_basis_law_errors(
             source_regime_name=source_regime_name,
             target=target,
             bundle=bundle,
             plan=plan,
         )
-        _fail_if_a_read_next_state_has_no_value(
+        errors += _unproduced_next_state_errors(
             source_regime_name=source_regime_name,
             target=target,
             bundle=bundle,
             plan=plan,
             processed_functions=processed_functions,
-            target_state_names=set(all_grids.get(target, MappingProxyType({}))),
+            target_state_names=frozenset(all_grids.get(target, frozendict({}))),
         )
+    if errors:
+        raise ModelInitializationError(format_messages(tuple(errors)))
 
 
 def _functions_feeding(
     *,
-    roots: Mapping[str, UserFunction],
-    candidates: Mapping[str, UserFunction],
-) -> dict[str, UserFunction]:
+    roots: frozendict[str, UserFunction],
+    candidates: frozendict[str, UserFunction],
+) -> frozendict[str, UserFunction]:
     """Return the unqualified functions the roots read, directly or through others.
 
     Args:
@@ -108,11 +113,11 @@ def _functions_feeding(
             another target's bundle, not to this regime's plain namespace.
 
     Returns:
-        Dictionary of the reachable candidate functions, excluding the roots.
+        Immutable mapping of the reachable candidate functions, excluding the roots.
 
     """
     found: dict[str, UserFunction] = {}
-    frontier = list(roots.values())
+    frontier = list(roots.values())  # noqa: MOR002 - worklist of a closure collected by name
     while frontier:
         func = frontier.pop()
         for arg in get_annotations(func):
@@ -122,17 +127,17 @@ def _functions_feeding(
                 continue
             found[arg] = candidates[arg]
             frontier.append(candidates[arg])
-    return found
+    return frozendict(found)
 
 
-def _fail_if_joint_node_scopes_are_crossed(
+def _crossed_joint_node_scope_errors(
     *,
     source_regime_name: RegimeName,
     transitions: TransitionFunctionsMapping,
     transition_plans: TargetTransitionPlans,
-    processed_functions: MappingProxyType[str, UserFunction],
-) -> None:
-    """Reject a target output DAG that reads another target's local node."""
+    processed_functions: frozendict[str, UserFunction],
+) -> tuple[str, ...]:
+    """Name each target output DAG function that reads another target's local node."""
     all_local_nodes = frozenset(
         lottery.name
         for plan in transition_plans.values()
@@ -140,9 +145,11 @@ def _fail_if_joint_node_scopes_are_crossed(
         if lottery.lifetime is LotteryLifetime.TRANSITION_LOCAL
     )
     if not all_local_nodes:
-        return
+        return ()
 
-    for target, bundle in transitions.items():
+    errors: list[str] = []
+    for target in in_message_order(transitions):
+        bundle = transitions[target]
         plan = transition_plans[target]
         # Every lottery of this edge names a node it may read: a draw local to
         # another edge may share its name with one this target persists.
@@ -160,12 +167,14 @@ def _fail_if_joint_node_scopes_are_crossed(
             for name in weight_names
             if name in processed_functions
         }
-        consumers |= _functions_feeding(roots=consumers, candidates=processed_functions)
+        consumers |= _functions_feeding(
+            roots=frozendict(consumers), candidates=processed_functions
+        )
 
-        for consumer_name, consumer in consumers.items():
+        for consumer_name in in_message_order(frozenset(consumers)):
             foreign = sorted(
                 arg
-                for arg in get_annotations(consumer)
+                for arg in get_annotations(consumers[consumer_name])
                 if arg in all_local_nodes and arg not in target_local_nodes
             )
             if not foreign:
@@ -177,16 +186,17 @@ def _fail_if_joint_node_scopes_are_crossed(
                 "A JointTransition node is available only to outputs and helpers "
                 "of the target that declares it."
             )
-            raise ModelInitializationError(msg)
+            errors.append(msg)
+    return tuple(errors)
 
 
-def _fail_if_a_stochastic_law_carries_a_basis(
+def _stochastic_law_with_basis_errors(
     *,
     source_regime_name: RegimeName,
     target: RegimeName,
     plan: TargetTransitionPlan,
-) -> None:
-    """Check that no law is both a draw and a declared entry.
+) -> tuple[str, ...]:
+    """Name each law that is both a draw and a declared entry.
 
     The two place a value on the target's nodes for opposite reasons. A declared
     entry names one value, and its coefficients express that value in the node
@@ -201,7 +211,9 @@ def _fail_if_a_stochastic_law_carries_a_basis(
     at each of its nodes the law still names exactly one value for the basis to
     express — which is how a correlated joint output lands on a process's grid.
     """
-    for law in plan.outputs.values():
+    errors: list[str] = []
+    for output_name in in_message_order(plan.outputs):
+        law = plan.outputs[output_name]
         next_state_name = law.next_state_name
         if not isinstance(law.continuation_coordinate, InterpolationBasisInfo):
             continue
@@ -215,18 +227,21 @@ def _fail_if_a_stochastic_law_carries_a_basis(
             f"coefficients expressing one value in them. Nothing is both, and "
             f"reading either as the other prices a different object."
         )
-        raise ModelInitializationError(msg)
+        errors.append(msg)
+    return tuple(errors)
 
 
-def _fail_if_a_basis_law_is_incomplete(
+def _incomplete_basis_law_errors(
     *,
     source_regime_name: RegimeName,
     target: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, UserFunction],
+    bundle: frozendict[TransitionFunctionName, UserFunction],
     plan: TargetTransitionPlan,
-) -> None:
-    """Check that each declared entry has all three of its parts, and only those."""
-    for law in plan.outputs.values():
+) -> tuple[str, ...]:
+    """Name each declared entry lacking one of its three parts, or with a fourth."""
+    errors: list[str] = []
+    for output_name in in_message_order(plan.outputs):
+        law = plan.outputs[output_name]
         next_state_name = law.next_state_name
         if not isinstance(law.continuation_coordinate, InterpolationBasisInfo):
             continue
@@ -255,19 +270,20 @@ def _fail_if_a_basis_law_is_incomplete(
                 f"without all three the value function would be indexed by "
                 f"something other than what the law names."
             )
-            raise ModelInitializationError(msg)
+            errors.append(msg)
+    return tuple(errors)
 
 
-def _fail_if_a_read_next_state_has_no_value(
+def _unproduced_next_state_errors(
     *,
     source_regime_name: RegimeName,
     target: RegimeName,
-    bundle: MappingProxyType[TransitionFunctionName, UserFunction],
+    bundle: frozendict[TransitionFunctionName, UserFunction],
     plan: TargetTransitionPlan,
-    processed_functions: MappingProxyType[str, UserFunction],
-    target_state_names: set[StateOrActionName],
-) -> None:
-    """Check that every `next_<state>` a law reads is produced and not a draw."""
+    processed_functions: frozendict[str, UserFunction],
+    target_state_names: frozenset[StateOrActionName],
+) -> tuple[str, ...]:
+    """Name each `next_<state>` a law reads that is not produced."""
     consumers: dict[str, UserFunction] = dict(bundle)
     weight_names = {lottery.weight_name for lottery in plan.lotteries.values()} | {
         output.continuation_coordinate.weight_name
@@ -284,10 +300,13 @@ def _fail_if_a_read_next_state_has_no_value(
     # law consumes, `utility` above all, names an ordinary parameter: utility is
     # evaluated at this period's states, where no next-period value exists to
     # confuse it with.
-    consumers |= _functions_feeding(roots=consumers, candidates=processed_functions)
+    consumers |= _functions_feeding(
+        roots=frozendict(consumers), candidates=processed_functions
+    )
 
-    for consumer_name, consumer in consumers.items():
-        for arg in get_annotations(consumer):
+    errors: list[str] = []
+    for consumer_name in in_message_order(frozenset(consumers)):
+        for arg in get_annotations(consumers[consumer_name]):
             if arg == "return" or not arg.startswith("next_"):
                 continue
             state_name = arg.removeprefix("next_")
@@ -301,4 +320,5 @@ def _fail_if_a_read_next_state_has_no_value(
                     f"'{state_name}' toward '{target}', or read a value the "
                     f"transition does produce."
                 )
-                raise ModelInitializationError(msg)
+                errors.append(msg)
+    return tuple(errors)

@@ -22,7 +22,6 @@ specified — and entry into a process requires its law to be fixed *here*.
 
 import dataclasses
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast, overload
 
 import jax.numpy as jnp
@@ -43,6 +42,8 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.namespace import ParamsQnameDepth, flatten_regime_namespace
 from lcm.exceptions import InvalidNameError, InvalidParamsError
 from lcm.phased import Phased
@@ -64,9 +65,9 @@ type StateDeclaration = (
 
 def bind_fixed_process_laws(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     fixed_params: UserParams,
-) -> tuple[MappingProxyType[RegimeName, UserRegime], UserParams, frozenset[str]]:
+) -> tuple[frozendict[RegimeName, UserRegime], UserParams, frozenset[str]]:
     """Bake `fixed_params` entries naming a process's law into that process.
 
     Args:
@@ -88,43 +89,46 @@ def bind_fixed_process_laws(
 
     """
     if not fixed_params:
-        return MappingProxyType(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(user_regimes), fixed_params, frozenset()
 
     params_flat = flatten_regime_namespace(fixed_params)
     bound_values, consumed_keys = _resolve_process_law_params(
         user_regimes=user_regimes, params_flat=params_flat
     )
     if not bound_values:
-        return MappingProxyType(dict(user_regimes)), fixed_params, frozenset()
+        return frozendict(user_regimes), fixed_params, frozenset()
 
     bound_regimes = {
         regime_name: _bind_regime(
             user_regime=user_regime,
-            regime_values=bound_values.get(regime_name, {}),
+            regime_values=bound_values.get(regime_name, frozendict()),
         )
         for regime_name, user_regime in user_regimes.items()
     }
     # A key naming the state exactly pinned that process and nothing else, so it
     # leaves the residual. A coarser key is a broadcast, which may serve slots
     # beyond the one it bound, so it stays — and is reported instead.
-    exact_keys = {
+    exact_keys = frozenset(
         key
         for key in consumed_keys
         if len(tree_path_from_qname(key)) == ParamsQnameDepth.REGIME__FUNC__PARAM
-    }
+    )
     residual = _drop_flat_keys(params=fixed_params, drop=exact_keys)
     return (
-        MappingProxyType(bound_regimes),
+        frozendict(bound_regimes),
         residual,
-        frozenset(consumed_keys - exact_keys),
+        consumed_keys - exact_keys,
     )
 
 
 def _resolve_process_law_params(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
-    params_flat: Mapping[QualifiedName, UserParamsLeaf],
-) -> tuple[dict[RegimeName, dict[StateName, dict[str, float]]], set[str]]:
+    user_regimes: frozendict[RegimeName, UserRegime],
+    params_flat: frozendict[QualifiedName, UserParamsLeaf],
+) -> tuple[
+    frozendict[RegimeName, frozendict[StateName, frozendict[str, float]]],
+    frozenset[str],
+]:
     """Resolve every runtime process parameter against the user's `fixed_params`.
 
     The slots come from the regimes as declared, before any binding: binding only
@@ -140,7 +144,8 @@ def _resolve_process_law_params(
         keys they came from.
 
     Raises:
-        InvalidNameError: If a process parameter is written at two levels.
+        InvalidNameError: If process parameters are written at two levels; one
+            error names every such parameter.
         InvalidParamsError: If a resolved leaf is not a numeric scalar, or is a
             leaf type the canonical boundary cast rejects.
 
@@ -150,6 +155,16 @@ def _resolve_process_law_params(
     }
     slot_owner: dict[tuple[RegimeName, str], tuple[StateName, str]] = {}
     consumed: set[str] = set()
+    if ambiguous := tuple(
+        f"Ambiguous parameter specification for {qname!r}. "
+        f"Found values at: {candidates}"
+        for qname in _process_param_qnames(user_regimes)
+        if len(
+            candidates := find_param_candidates(qname=qname, params_flat=params_flat)
+        )
+        > 1
+    ):
+        raise InvalidNameError(format_messages(ambiguous))
     for regime_name, user_regime in user_regimes.items():
         for state_name, declaration in user_regime.states.items():
             for process in _processes_in(declaration):
@@ -158,12 +173,6 @@ def _resolve_process_law_params(
                     candidates = find_param_candidates(
                         qname=qname, params_flat=params_flat
                     )
-                    if len(candidates) > 1:
-                        msg = (
-                            f"Ambiguous parameter specification for {qname!r}. "
-                            f"Found values at: {candidates}"
-                        )
-                        raise InvalidNameError(msg)
                     if not candidates:
                         continue
                     slot = qname_from_tree_path((state_name, param_name))
@@ -171,41 +180,67 @@ def _resolve_process_law_params(
                     slot_owner[regime_name, slot] = (state_name, param_name)
                     consumed.add(candidates[0])
 
+    collected = frozendict({k: frozendict(v) for k, v in raw.items()})
+    owners = frozendict(slot_owner)
     # A varying leaf is rejected before the boundary cast, which speaks to the
     # dtype contract rather than to the process's own one-number-per-field law.
-    _fail_if_any_process_law_field_varies(raw=raw, slot_owner=slot_owner)
+    _fail_if_any_process_law_field_varies(raw=collected, slot_owner=owners)
 
     # The same boundary cast every other fixed parameter goes through, so a
     # process law has one dtype and leaf-type contract rather than a second one.
     # It also raises on the leaf types no parameter may take, naming the qname.
     # Every slot is a law coefficient, so an integer becomes a float here, before
     # any integer range check could apply to it.
-    canonical = cast_params_to_canonical_dtypes(
-        cast(
-            "FlatParams",
-            MappingProxyType({k: MappingProxyType(v) for k, v in raw.items()}),
+    canonical, _ = cast_params_to_canonical_dtypes(
+        flat_params=cast("FlatParams", collected),
+        array_writer=None,
+        roles=frozendict(
+            {
+                qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
+                for regime_name, slot in owners
+            }
         ),
-        roles={
-            qname_from_tree_path((regime_name, slot)): NumericRole.FLOAT
-            for regime_name, slot in slot_owner
-        },
     )
 
     resolved: dict[RegimeName, dict[StateName, dict[str, float]]] = {}
     for regime_name, regime_slots in canonical.items():
         # The cast input holds regime levels only, so no edge level comes back.
         for slot, value in cast("FlatRegimeParams", regime_slots).items():
-            state_name, param_name = slot_owner[regime_name, slot]
+            state_name, param_name = owners[regime_name, slot]
             resolved.setdefault(regime_name, {}).setdefault(state_name, {})[
                 param_name
             ] = _as_process_field(
                 value=value,
                 qname=qname_from_tree_path((regime_name, state_name, param_name)),
             )
-    return resolved, consumed
+    return frozendict(
+        {
+            regime_name: frozendict(
+                {state: frozendict(fields) for state, fields in by_state.items()}
+            )
+            for regime_name, by_state in resolved.items()
+        }
+    ), frozenset(consumed)
 
 
-def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticProcess]:
+def _process_param_qnames(
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> tuple[QualifiedName, ...]:
+    """The qualified name of every runtime process parameter, in name order."""
+    return in_message_order(
+        frozenset(
+            qname_from_tree_path((regime_name, state_name, param_name))
+            for regime_name, user_regime in user_regimes.items()
+            for state_name, declaration in user_regime.states.items()
+            for process in _processes_in(declaration)
+            for param_name in process.params_to_pass_at_runtime
+        )
+    )
+
+
+def _processes_in(
+    declaration: StateDeclaration,
+) -> tuple[_ContinuousStochasticProcess, ...]:
     """Return the stochastic processes a state declaration holds.
 
     Args:
@@ -214,24 +249,24 @@ def _processes_in(declaration: StateDeclaration) -> list[_ContinuousStochasticPr
             solve-phase callable.
 
     Returns:
-        List of the processes in it, empty when it holds none.
+        Tuple of the processes in it, empty when it holds none.
 
     """
     if isinstance(declaration, Phased):
-        return [
+        return tuple(
             process
             for member in (declaration.solve, declaration.simulate)
             for process in _processes_in(cast("StateDeclaration", member))
-        ]
+        )
     if isinstance(declaration, _ContinuousStochasticProcess):
-        return [declaration]
-    return []
+        return (declaration,)
+    return ()
 
 
 def _fail_if_any_process_law_field_varies(
     *,
-    raw: Mapping[RegimeName, Mapping[QualifiedName, UserParamsLeaf]],
-    slot_owner: Mapping[tuple[RegimeName, str], tuple[StateName, str]],
+    raw: frozendict[RegimeName, frozendict[QualifiedName, UserParamsLeaf]],
+    slot_owner: frozendict[tuple[RegimeName, str], tuple[StateName, str]],
 ) -> None:
     """Reject every process law field that was given more than one number.
 
@@ -311,7 +346,7 @@ def _as_process_field(*, value: ParamsLeaf, qname: QualifiedName) -> float:
 def _bind_regime(
     *,
     user_regime: UserRegime,
-    regime_values: Mapping[StateName, Mapping[str, float]],
+    regime_values: frozendict[StateName, frozendict[str, float]],
 ) -> UserRegime:
     """Return one regime with every resolved process law baked into its grids.
 
@@ -331,19 +366,19 @@ def _bind_regime(
         states[state_name] = _bind_declaration(
             declaration=states[state_name], values=values
         )
-    return user_regime.replace(states=MappingProxyType(states))
+    return user_regime.rebuild(states=frozendict(states))
 
 
 @overload
 def _bind_declaration(
-    *, declaration: StateEntry, values: Mapping[str, float]
+    *, declaration: StateEntry, values: frozendict[str, float]
 ) -> StateEntry: ...
 @overload
 def _bind_declaration(
-    *, declaration: StateDeclaration, values: Mapping[str, float]
+    *, declaration: StateDeclaration, values: frozendict[str, float]
 ) -> StateDeclaration: ...
 def _bind_declaration(
-    *, declaration: StateDeclaration, values: Mapping[str, float]
+    *, declaration: StateDeclaration, values: frozendict[str, float]
 ) -> StateDeclaration:
     """Bind a state declaration, which may be `Phased` over two grids.
 
@@ -376,7 +411,7 @@ def _bind_declaration(
     return dataclasses.replace(declaration, **to_bind)
 
 
-def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
+def _drop_flat_keys(*, params: UserParams, drop: frozenset[str]) -> UserParams:
     """Return `params` without the entries named by their flat qualified names.
 
     Args:
@@ -391,12 +426,12 @@ def _drop_flat_keys(*, params: UserParams, drop: set[str]) -> UserParams:
     if not drop:
         return params
 
-    return MappingProxyType(_prune_flat_keys(branch=params, prefix=(), drop=drop))
+    return _prune_flat_keys(branch=params, prefix=(), drop=drop)
 
 
 def _prune_flat_keys(
-    *, branch: Mapping[str, UserParamsNode], prefix: tuple[str, ...], drop: set[str]
-) -> dict[str, UserParamsNode]:
+    *, branch: UserParams, prefix: tuple[str, ...], drop: frozenset[str]
+) -> frozendict[str, UserParamsNode]:
     """Copy `branch` without the leaves whose qualified name is in `drop`."""
     kept: dict[str, UserParamsNode] = {}
     for key, value in branch.items():
@@ -409,4 +444,4 @@ def _prune_flat_keys(
                 kept[key] = inner
             continue
         kept[key] = value
-    return kept
+    return frozendict(kept)

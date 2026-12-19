@@ -1,10 +1,8 @@
 """Actual DC corner records and installed consumers preserve values and units."""
 
 import logging
-from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -12,7 +10,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.continuation import ContinuationPayload
 from _lcm.egm import continuation as continuation_module
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import QueryNodeKind
@@ -74,18 +71,18 @@ def _capture_with_checks_off(
         patch.setenv("LCM_CAPTURE_DIR", str(directory))
         model.solve(params=params, log_level="off", runtime_checks=False)
     payload = _load_capture_payload(directory=directory / f"{regime_name}@0")
-    inputs = payload["kernel_kwargs"]
+    inputs = payload.kernel_kwargs
     kernel = model._regimes[regime_name].solution.period_kernels[0]
     assert isinstance(kernel, _DCEGMPeriodKernel | _EGMPeriodKernel)
     return kernel, {
-        "state_action_space": inputs["state_action_space"],
+        "state_action_space": inputs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=inputs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-        "flat_params": inputs["flat_params"],
-        "period": inputs["period"],
-        "ages": inputs["ages"],
+        "next_regime_to_continuation": inputs.next_regime_to_continuation,
+        "flat_params": inputs.flat_params,
+        "period": inputs.period,
+        "ages": inputs.ages,
     }
 
 
@@ -93,7 +90,7 @@ def _run_installed(
     *, kernel: _DCEGMPeriodKernel | _EGMPeriodKernel, context: OracleContext
 ) -> KernelOutput:
     return kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -349,12 +346,10 @@ def _with_invalid_child_floor(
         np.testing.assert_array_equal(np.diff(shifted), np.zeros(offsets.size - 1))
     return {
         **context,
-        "flat_params": MappingProxyType(
+        "flat_params": frozendict(
             {
                 **context["flat_params"],
-                "child": MappingProxyType(
-                    {**child_params, "borrowing_lower__floor": floor}
-                ),
+                "child": frozendict({**child_params, "borrowing_lower__floor": floor}),
             }
         ),
     }
@@ -414,11 +409,8 @@ def test_actual_child_failure_survives_literal_source_with_optional_checks_off(
         assert isinstance(child_carry, EGMCarry)
         changed_context = {
             **context,
-            "next_regime_to_continuation": cast(
-                "Mapping[RegimeName, ContinuationPayload]",
-                MappingProxyType(
-                    {**carries, "child": _without_child_support(carry=child_carry)}
-                ),
+            "next_regime_to_continuation": frozendict(
+                {**carries, "child": _without_child_support(carry=child_carry)}
             ),
         }
         reason = "query_coverage_missing"

@@ -26,7 +26,6 @@ Both containers are registered as JAX pytrees (explicit
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -35,13 +34,7 @@ from _lcm.egm.carry import EGMCarry
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from _lcm.egm.published_policy import EGMSimPolicy
 from lcm.typing import ActionName, Float1D, FunctionName, StateName
-
-if TYPE_CHECKING:
-    from _lcm.typing import PytreeChild
-else:
-    # `_lcm.typing` imports this module, so the alias is not importable here at
-    # runtime.
-    type PytreeChild = object
+lazy from _lcm.typing import PytreeChild
 
 
 def derive_inner_sim_policy(

@@ -123,7 +123,7 @@ def test_boundary_targeting_coh_reads_continuation_without_bridging_lower_cliff(
     valid = jnp.ones(grid.shape[0], dtype=bool)
     savings_grid = jnp.linspace(0.0, 9.0, grid.shape[0])
 
-    kink = _boundary_targeting_coh(
+    kink, _ = _boundary_targeting_coh(
         liquid_grid=grid,
         next_liquid_grid=grid,
         coh_case_grid=coh_case_grid,

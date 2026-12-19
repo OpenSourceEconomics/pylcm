@@ -83,7 +83,7 @@ def _expected_consumption() -> np.ndarray:
 def test_the_step_solves_the_declared_felicity() -> None:
     """A subsistence-floor felicity yields its own optimum, not a CRRA one."""
     next_grid = jnp.asarray(_NEXT_GRID)
-    _value, _marginal, consumption = nbegm_one_asset_step(
+    (_value, _marginal, consumption), _ = nbegm_one_asset_step(
         next_value=jnp.log(next_grid),
         next_marginal=1.0 / next_grid,
         liquid_grid=jnp.asarray(_CURRENT_GRID),

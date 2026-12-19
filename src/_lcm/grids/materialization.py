@@ -6,7 +6,6 @@ a Grid surrogate nor changes the coordinate arithmetic or endpoint ownership.
 """
 
 from functools import partial
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -24,12 +23,7 @@ from lcm.grids import (
     PiecewiseLogSpacedGrid,
 )
 from lcm.typing import Float1D, Int1D
-
-if TYPE_CHECKING:
-    from _lcm.materialization import DatedGenerationMaterializer
-else:
-    # The owner protocol imports the grid declarations during runtime initialization.
-    type DatedGenerationMaterializer = object
+lazy from _lcm.materialization import DatedGenerationMaterializer
 
 
 def admitted_grid_extent(*, spec: Grid) -> int:
@@ -93,46 +87,53 @@ def _grid_placeholder(*, n_points: int) -> jax.Array:
     return jnp.full(n_points, jnp.nan)
 
 
-def _uniform_points(
+def _uniform_points[O: DatedGenerationMaterializer](
     *,
-    owner: DatedGenerationMaterializer,
+    owner: O,
     start: jax.Array,
     stop: jax.Array,
     n_points: int,
     logarithmic: bool,
-) -> jax.Array:
+) -> tuple[jax.Array, O]:
     if not logarithmic:
-        return owner.produce(
+        return owner.with_produced(
             function=partial(_grid_linspace, n_points=n_points),
-            arguments={"start": start, "stop": stop},
+            arguments=frozendict({"start": start, "stop": stop}),
         )
-    start_linear = owner.produce(function=_grid_log, arguments={"value": start})
-    stop_linear = owner.produce(function=_grid_log, arguments={"value": stop})
-    grid = owner.produce(
+    start_linear, owner = owner.with_produced(
+        function=_grid_log, arguments=frozendict({"value": start})
+    )
+    stop_linear, owner = owner.with_produced(
+        function=_grid_log, arguments=frozendict({"value": stop})
+    )
+    grid, owner = owner.with_produced(
         function=partial(_grid_logspace, n_points=n_points),
-        arguments={"start": start_linear, "stop": stop_linear},
+        arguments=frozendict({"start": start_linear, "stop": stop_linear}),
     )
-    grid = owner.produce(
+    grid, owner = owner.with_produced(
         function=partial(_grid_set_endpoint, index=0),
-        arguments={"grid": grid, "value": start},
+        arguments=frozendict({"grid": grid, "value": start}),
     )
-    return owner.produce(
+    return owner.with_produced(
         function=partial(_grid_set_endpoint, index=-1),
-        arguments={"grid": grid, "value": stop},
+        arguments=frozendict({"grid": grid, "value": stop}),
     )
 
 
-def materialize_original_grid(
-    *, owner: DatedGenerationMaterializer, spec: Grid, placeholder: bool
-) -> Float1D | Int1D:
+def materialize_original_grid[O: DatedGenerationMaterializer](
+    *, owner: O, spec: Grid, placeholder: bool
+) -> tuple[Float1D | Int1D, O]:
     """Run only original built-in factories after their source roots are retained.
+
+    Each factory is admitted against the owner holding the stages before it; the
+    owner comes back holding every stage.
 
     Continuous process supports use the owner's existing process resolver, not
     this module. Custom Grid factories remain unsupported before invocation.
     """
     count = admitted_grid_extent(spec=spec)
     if type(spec) is DiscreteGrid:
-        return owner(
+        return owner.with_written(
             value=np.asarray(spec.codes, dtype=np.int32),
             dtype=np.dtype(np.int32),
             name="dated_grid_codes",
@@ -141,12 +142,15 @@ def materialize_original_grid(
         if spec.pass_points_at_runtime:
             if not placeholder:
                 # Preserve its original diagnostic without a numerical allocation.
-                return spec.to_jax()
-            return owner.produce(
-                function=partial(_grid_placeholder, n_points=count), arguments={}
+                return spec.to_jax(), owner
+            return owner.with_produced(
+                function=partial(_grid_placeholder, n_points=count),
+                arguments=frozendict({}),
             )
         points = spec.to_jax()
-        return owner(value=points, dtype=points.dtype, name="dated_grid_points")
+        return owner.with_written(
+            value=points, dtype=points.dtype, name="dated_grid_points"
+        )
     if isinstance(spec, LinSpacedGrid | LogSpacedGrid) and type(spec) in (
         LinSpacedGrid,
         LogSpacedGrid,
@@ -163,25 +167,25 @@ def materialize_original_grid(
     ) in (PiecewiseLinSpacedGrid, PiecewiseLogSpacedGrid):
         segments = []
         for index, n in enumerate(spec.points_per_segment):
-            start = owner.produce(
+            start, owner = owner.with_produced(
                 function=partial(_grid_index, index=index),
-                arguments={"array": spec._segment_starts},  # noqa: SLF001 - original stored geometry
+                arguments=frozendict({"array": spec._segment_starts}),  # noqa: SLF001 - original stored geometry
             )
-            stop = owner.produce(
+            stop, owner = owner.with_produced(
                 function=partial(_grid_index, index=index),
-                arguments={"array": spec._segment_stops},  # noqa: SLF001 - original stored geometry
+                arguments=frozendict({"array": spec._segment_stops}),  # noqa: SLF001 - original stored geometry
             )
-            segments.append(
-                _uniform_points(
-                    owner=owner,
-                    start=start,
-                    stop=stop,
-                    n_points=n,
-                    logarithmic=type(spec) is PiecewiseLogSpacedGrid,
-                )
+            segment, owner = _uniform_points(
+                owner=owner,
+                start=start,
+                stop=stop,
+                n_points=n,
+                logarithmic=type(spec) is PiecewiseLogSpacedGrid,
             )
-        return owner.produce(
-            function=_grid_concatenate, arguments={"segments": tuple(segments)}
+            segments.append(segment)
+        return owner.with_produced(
+            function=_grid_concatenate,
+            arguments=frozendict({"segments": tuple(segments)}),
         )
     raise ExecutionPlanningError(
         "Continuous processes require the existing admitted process support owner."

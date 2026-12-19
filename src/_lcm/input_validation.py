@@ -30,7 +30,7 @@ import inspect
 import operator
 from collections.abc import Callable, Mapping, Sequence
 from types import UnionType
-from typing import Annotated, Literal, Union, cast, get_args, get_origin
+from typing import Annotated, Literal, Union, get_args, get_origin
 
 from pydantic import (
     AllowInfNan,
@@ -107,7 +107,9 @@ def translate_validation_errors[T](
                 bound.apply_defaults()
                 raise error_type(
                     format_validation_error(
-                        class_name=cls.__name__, error=error, inputs=bound.arguments
+                        class_name=cls.__name__,
+                        error=error,
+                        inputs=frozendict(bound.arguments),
                     )
                 ) from error
 
@@ -149,7 +151,7 @@ def validate_field[T](
             format_validation_error(
                 class_name=owner,
                 error=error,
-                inputs={field_name: value},
+                inputs=frozendict({field_name: value}),
                 prefix=(field_name,),
             )
         ) from error
@@ -159,7 +161,7 @@ def format_validation_error(
     *,
     class_name: str,
     error: ValidationError,
-    inputs: Mapping[str, object],  # noqa: PAN001 - the caller's arguments, any kind
+    inputs: frozendict[str, object],  # noqa: PAN001 - the caller's arguments, any kind
     prefix: tuple[str, ...] = (),
 ) -> str:
     """Render each failing field path of `error` with its violated requirement.
@@ -183,7 +185,7 @@ def format_validation_error(
             # A relation check names its own fields in its message.
             lines.append(f"  {detail['ctx']['error']}")
             continue
-        steps = _supplied_steps(inputs=inputs, loc=(*prefix, *detail["loc"]))
+        steps = _supplied_steps(node=inputs, loc=(*prefix, *detail["loc"]))
         path = "".join(
             f".{step}" if index == 0 else f"[{step!r}]"
             for index, step in enumerate(steps)
@@ -194,15 +196,16 @@ def format_validation_error(
 
 def _supplied_steps(
     *,
-    inputs: Mapping[str, object],  # noqa: PAN001 - the caller's arguments, any kind
+    node: object,  # noqa: PAN001 - walks arbitrary caller input
     loc: tuple[int | str, ...],
 ) -> tuple[int | str, ...]:
     """Keep the location steps that index the supplied value, in order."""
-    node: object = inputs  # noqa: PAN001 - walks arbitrary caller input
     steps: list[int | str] = []
     for step in loc:
-        if isinstance(node, Mapping) and step in node:
-            node = cast("Mapping[int | str, object]", node)[step]  # noqa: PAN001 - arbitrary caller input
+        if isinstance(node, Mapping):
+            if step not in node:
+                continue
+            node = node[step]
         elif (
             isinstance(step, int)
             and isinstance(node, Sequence)
@@ -221,7 +224,7 @@ def _plain_signature(signature: inspect.Signature) -> inspect.Signature:
     return signature.replace(
         parameters=[
             parameter.replace(annotation=_plain(parameter.annotation))
-            for parameter in signature.parameters.values()
+            for parameter in signature.parameters.values()  # noqa: MOR002 - explicit signature order
         ]
     )
 
@@ -238,7 +241,7 @@ def _plain(annotation: object) -> object:  # noqa: PAN001 - any annotation objec
         return annotation
     plain_args = tuple(_plain(arg) for arg in args)
     if origin in (Union, UnionType):
-        return functools.reduce(operator.or_, plain_args)
+        return functools.reduce(operator.or_, plain_args)  # ty: ignore[invalid-argument-type]
     return origin[plain_args]
 
 

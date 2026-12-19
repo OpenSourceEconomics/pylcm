@@ -7,7 +7,14 @@ from numpy.testing import assert_array_almost_equal
 
 from lcm import ExecutionConfig, InitialNodes, Model, Regime, categorical
 from lcm.shocks import Discrete, Product, ShockGroup
-from lcm.typing import BoolND, DiscreteAction, DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -112,8 +119,8 @@ def test_continuous_physical_shock_has_no_code_alias(*, where: str) -> None:
     with pytest.raises(ShockDeclarationError, match=r"eps_code.*continuous"):
         Model(
             regimes={
-                "alive": Regime(functions={"utility": utility}, shocks=("innovation",)),
                 "last": Regime(functions={"utility": _last_utility}),
+                "alive": Regime(functions={"utility": utility}, shocks=("innovation",)),
             },
             n_periods=3,
             regime_id_class=_TwoRegimeId,
@@ -128,11 +135,11 @@ def test_continuous_physical_shock_has_no_code_alias(*, where: str) -> None:
         )
 
 
-def _impute_status(wealth: FloatND) -> FloatND:
+def _impute_status(wealth: ContinuousState) -> FloatND:
     return 10.0 + 10.0 * wealth
 
 
-def _status_location(status: FloatND) -> FloatND:
+def _status_location(status: DiscreteState) -> FloatND:
     return status / 40
 
 
@@ -140,32 +147,32 @@ def _status_code_location(status_code: ScalarInt) -> FloatND:
     return 0.25 + 0.25 * status_code
 
 
-def _shock_payoff(eps: FloatND) -> FloatND:
+def _shock_payoff(eps: DiscreteState) -> FloatND:
     return 1.0 * eps
 
 
-def _fixed_wealth(wealth: FloatND) -> FloatND:
+def _fixed_wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _fixed_status(status: FloatND) -> FloatND:
+def _fixed_status(status: DiscreteState) -> FloatND:
     return status
 
 
-def _impute_status_code(wealth: FloatND) -> ScalarInt:
+def _impute_status_code(wealth: ContinuousState) -> ScalarInt:
     return jnp.where(wealth == 0, jnp.int32(0), jnp.int32(1))
 
 
-def _class_location(status: ScalarInt) -> FloatND:
+def _class_location(status: DiscreteState) -> FloatND:
     return 0.25 + 0.25 * status
 
 
-def _status_probabilities(status: FloatND) -> FloatND:
+def _status_probabilities(status: DiscreteState) -> FloatND:
     high = _status_location(status)
     return jnp.stack((1 - high, high))
 
 
-def _class_probabilities(status: ScalarInt) -> FloatND:
+def _class_probabilities(status: DiscreteState) -> FloatND:
     high = _class_location(status)
     return jnp.stack((1 - high, high))
 
@@ -175,11 +182,11 @@ def _status_code_probabilities(status_code: ScalarInt) -> FloatND:
     return jnp.stack((1 - high, high))
 
 
-def _flip_status(status: FloatND) -> FloatND:
+def _flip_status(status: DiscreteState) -> FloatND:
     return 30.0 - status
 
 
-def _flip_status_code(status: ScalarInt) -> ScalarInt:
+def _flip_status_code(status: DiscreteState) -> ScalarInt:
     return jnp.int32(1) - status
 
 
@@ -214,6 +221,10 @@ def test_carried_categorical_law_uses_its_canonical_domain(
     }[mode]
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
@@ -221,7 +232,7 @@ def test_carried_categorical_law_uses_its_canonical_domain(
                         solve=_impute_status if value_grid else _impute_status_code,
                         simulate=DiscreteGrid(values=np.array([10.0, 20.0]))
                         if value_grid
-                        else DiscreteGrid(_Outcome),
+                        else DiscreteGrid(category_class=_Outcome),
                     ),
                 },
                 functions={"utility": _shock_payoff},
@@ -230,10 +241,6 @@ def test_carried_categorical_law_uses_its_canonical_domain(
                     "status": _flip_status if value_grid else _flip_status_code,
                 },
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=3,
@@ -305,12 +312,14 @@ def test_carried_categorical_law_uses_its_canonical_domain(
         np.testing.assert_array_equal(rows["value"], rows["eps"])
 
 
-def _current_probabilities(*, state: FloatND, period: ScalarInt, p: FloatND) -> FloatND:
+def _current_probabilities(
+    *, state: ContinuousState, period: ScalarInt, p: FloatND
+) -> FloatND:
     high = p + state / 8 + period / 8
     return jnp.stack((1 - high, high))
 
 
-def _next_state(state: FloatND) -> FloatND:
+def _next_state(state: ContinuousState) -> FloatND:
     return 2.0 - state
 
 
@@ -327,13 +336,13 @@ def test_categorical_law_uses_current_date_and_original_uniform(width: int) -> N
 
     model = Model(
         regimes={
+            "last": Regime(
+                functions={"utility": _shock_payoff}, shocks=("innovation",)
+            ),
             "alive": Regime(
                 functions={"utility": _shock_payoff},
                 state_transitions={"state": _next_state},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                functions={"utility": _shock_payoff}, shocks=("innovation",)
             ),
         },
         states={"state": LinSpacedGrid(start=0, stop=2, n_points=3)},
@@ -393,7 +402,7 @@ def test_categorical_law_uses_current_date_and_original_uniform(width: int) -> N
         np.testing.assert_array_equal(rows["state"], state)
 
 
-def _impute_invalid_status(wealth: FloatND) -> FloatND:
+def _impute_invalid_status(wealth: ContinuousState) -> DiscreteState:
     return wealth * 0 + 15.0
 
 
@@ -409,6 +418,10 @@ def test_invalid_carried_code_cannot_be_hidden_by_a_finite_law() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
@@ -420,10 +433,6 @@ def test_invalid_carried_code_cannot_be_hidden_by_a_finite_law() -> None:
                 functions={"utility": _shock_payoff},
                 state_transitions={"wealth": _fixed_wealth, "status": _fixed_status},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=2,
@@ -456,7 +465,7 @@ def test_conditioned_lookup_cannot_wrap_an_invalid_code(code: int) -> None:
             )
         },
         nodes=Product(eps=GaussHermite(n=1)),
-    ).bind_conditioning(state_grids={"status": DiscreteGrid(_Outcome)})
+    ).bind_conditioning(state_grids={"status": DiscreteGrid(category_class=_Outcome)})
     realised = group.transform(
         base_nodes=jnp.zeros((1, 1)),
         inputs={"status": jnp.asarray(code, dtype=jnp.int32)},
@@ -468,7 +477,7 @@ def _ordinary_code_helper(shift: FloatND) -> FloatND:
     return shift
 
 
-def _unread_ordinary_helper(shift: FloatND) -> FloatND:  # noqa: ARG001 - must remain unread
+def _unread_ordinary_helper(shift: FloatND) -> ContinuousState:  # noqa: ARG001 - must remain unread
     raise AssertionError("Unrelated ordinary helper must not run inside a shock law.")
 
 
@@ -541,8 +550,12 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _fixed_wealth},
+            ),
             "alive": Regime(
-                actions={"action": DiscreteGrid(_Outcome)},
+                actions={"action": DiscreteGrid(category_class=_Outcome)},
                 functions={
                     "utility": _coded_choice_utility,
                     "marker": Phased(solve=_solve_marker, simulate=_simulate_marker),
@@ -552,10 +565,6 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
                 output_only_functions=("reported",),
                 state_transitions={"wealth": _wealth_from_code},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _fixed_wealth},
             ),
         },
         n_periods=2,
@@ -593,7 +602,7 @@ def test_category_alias_is_shared_by_the_entire_native_flow() -> None:
     np.testing.assert_array_equal(destination["wealth"], source["eps"])
 
 
-def _shock_plus_scale(*, eps: FloatND, scale: FloatND) -> FloatND:
+def _shock_plus_scale(*, eps: DiscreteState, scale: ContinuousState) -> FloatND:
     return eps + scale
 
 

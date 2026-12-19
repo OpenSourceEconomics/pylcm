@@ -9,13 +9,12 @@ not a change of the transition structure.
 """
 
 from collections.abc import Mapping
-from typing import Unpack
+from typing import TypedDict, Unpack
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.regime_building.broadcast import ModelSlots
 from lcm import (
     AgeGrid,
     DiscreteGrid,
@@ -26,8 +25,24 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.regime import RegimeReplacement
-from lcm.typing import FloatND, ScalarInt, StateName
+from lcm.regime import (
+    ActionEntry,
+    ConstraintEntry,
+    FunctionEntry,
+    RegimeReplacement,
+    StateEntry,
+    StateTransitionEntry,
+)
+from lcm.typing import (
+    ActionName,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    FunctionName,
+    ScalarInt,
+    StateName,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -53,23 +68,25 @@ _INITIAL_CONDITIONS = {
 }
 
 
-def _utility_without_health(consumption: float) -> FloatND:
+def _utility_without_health(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _bequest_utility(wealth: float) -> FloatND:
+def _bequest_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _utility_with_health(*, wealth: float, health: int) -> FloatND:
+def _utility_with_health(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * health)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
-def _entry_health(wealth: float) -> FloatND:
+def _entry_health(wealth: ContinuousState) -> FloatND:
     """Probabilities over `_Health`, richer agents arriving healthier."""
     good = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - good, good], axis=-1)
@@ -105,7 +122,17 @@ def _entry_targets(*, regime: Regime, state_name: StateName) -> set[str]:
     return set(law)
 
 
-def _build(*, regimes: dict[str, Regime], **model_slots: Unpack[ModelSlots]) -> Model:
+class _ModelSlotKwargs(TypedDict, total=False):
+    functions: Mapping[FunctionName, FunctionEntry]
+    constraints: Mapping[FunctionName, ConstraintEntry]
+    states: Mapping[StateName, StateEntry]
+    state_transitions: Mapping[StateName, StateTransitionEntry]
+    actions: Mapping[ActionName, ActionEntry]
+
+
+def _build(
+    *, regimes: dict[str, Regime], **model_slots: Unpack[_ModelSlotKwargs]
+) -> Model:
     return Model(
         regimes=regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -135,7 +162,7 @@ def _model_level_model() -> Model:
     """The same model with `health` promoted to a model-level state."""
     return _build(
         regimes={"working": _working_regime(), "retired": _retired_regime()},
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
 
 
@@ -219,7 +246,7 @@ def test_an_unkeyed_entry_law_survives_toward_a_retaining_target() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -239,7 +266,7 @@ def test_an_identity_law_goes_with_the_state_it_fixes() -> None:
             ),
             "retired": _retired_regime(functions={"utility": _bequest_utility}),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -255,7 +282,7 @@ def test_a_keyed_law_is_dropped_when_no_target_retains_the_state() -> None:
             "working": _working_regime(),
             "retired": _retired_regime(functions={"utility": _bequest_utility}),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
     working = model.user_regimes["working"]
 
@@ -267,7 +294,7 @@ def test_a_keyed_law_is_dropped_when_no_target_retains_the_state() -> None:
 def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
     """Everything a retained entry law reads survives pruning in the source."""
 
-    def _entry_health_from_endowment(endowment: float) -> FloatND:
+    def _entry_health_from_endowment(endowment: ContinuousState) -> FloatND:
         good = jnp.clip(endowment, 0.0, 1.0)
         return jnp.stack([1.0 - good, good], axis=-1)
 
@@ -286,10 +313,12 @@ def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={
-            "health": DiscreteGrid(category_class=_Health),
-            "endowment": LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
-        },
+        states=frozendict(
+            {
+                "health": DiscreteGrid(category_class=_Health),
+                "endowment": LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+            }
+        ),
     )
     working = model.user_regimes["working"]
 
@@ -301,7 +330,7 @@ def test_a_kept_entry_law_leaves_no_dangling_reference() -> None:
 def test_an_entry_law_reading_the_state_itself_keeps_the_state() -> None:
     """A law that reads the state it enters forces the source to carry it."""
 
-    def _persistent_health(health: int) -> FloatND:
+    def _persistent_health(health: DiscreteState) -> FloatND:
         return jnp.where(
             health == _Health.good,
             jnp.asarray([0.2, 0.8]),
@@ -320,7 +349,7 @@ def test_an_entry_law_reading_the_state_itself_keeps_the_state() -> None:
             ),
             "retired": _retired_regime(),
         },
-        states={"health": DiscreteGrid(category_class=_Health)},
+        states=frozendict({"health": DiscreteGrid(category_class=_Health)}),
     )
 
     assert model.pruned_variables["working"] == frozenset()

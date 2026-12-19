@@ -1,9 +1,12 @@
+import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
 from typing import Literal
 
+import cloudpickle
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
@@ -31,17 +34,59 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.regime import Regime as UserRegime
+from lcm.solver_api import SolutionResult
 from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
     FunctionName,
+    IntND,
+    RegimeName,
     ScalarInt,
     UserFunction,
+    UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION, bind_laws
+from tests.test_models.deterministic import regression
+
+
+def _same_health(health: DiscreteState) -> DiscreteState:
+    return health
+
+
+def _health_utility(health: DiscreteState) -> IntND:
+    return health
+
+
+def _zero_health_utility(health: DiscreteState) -> IntND:
+    return health * 0
+
+
+def _alive_to_terminal_probs() -> FloatND:
+    return jnp.array([0.8, 0.1, 0.1])
+
+
+def _working_life_utility(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return jnp.log(consumption) + wealth * 0.001
+
+
+def _next_wealth_after_consumption(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _retirement_utility(wealth: ContinuousState) -> FloatND:
+    return wealth * 0.5
+
+
+def _working_life_regime_probs() -> FloatND:
+    return jnp.array([0.9, 0.1])
 
 
 def test_regime_invalid_functions_values() -> None:
@@ -81,9 +126,9 @@ def test_regime_overlapping_states_actions(
         match=r"States and actions cannot have overlapping names.",
     ):
         finalize_regimes(
-            user_regimes={"regime": regime},
+            user_regimes=frozendict({"regime": regime}),
             laws=bind_laws({"regime": lambda: 0}),
-            derived_categoricals={},
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -102,9 +147,9 @@ def test_model_requires_terminal_regime(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        state_transitions={"health": lambda health: health},
+        state_transitions={"health": _same_health},
         actions={},
-        functions={"utility": lambda health: health},
+        functions={"utility": _health_utility},
     )
     with pytest.raises(ModelInitializationError, match="nonterminal at the last age"):
         Model(
@@ -138,20 +183,20 @@ def test_model_accepts_multiple_terminal_regimes(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        state_transitions={"health": lambda health: health},
-        functions={"utility": lambda health: health},
+        state_transitions={"health": _same_health},
+        functions={"utility": _health_utility},
     )
     dead1 = UserRegime(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        functions={"utility": lambda health: health * 0},
+        functions={"utility": _zero_health_utility},
     )
     dead2 = UserRegime(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        functions={"utility": lambda health: health * 0},
+        functions={"utility": _zero_health_utility},
     )
     # Should not raise - multiple terminal regimes are allowed
     model = Model(
@@ -162,7 +207,7 @@ def test_model_accepts_multiple_terminal_regimes(
         edges={
             "alive": Transition(
                 targets={"dead1": 0, "dead2": 0},
-                law=StochasticTransition(func=lambda: jnp.array([0.8, 0.1, 0.1])),
+                law=StochasticTransition(func=_alive_to_terminal_probs),
             )
         },
     )
@@ -183,14 +228,14 @@ def test_model_regime_id_mapping_created_from_dict_keys(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        state_transitions={"health": lambda health: health},
-        functions={"utility": lambda health: health},
+        state_transitions={"health": _same_health},
+        functions={"utility": _health_utility},
     )
     dead = UserRegime(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        functions={"utility": lambda health: health * 0},
+        functions={"utility": _zero_health_utility},
     )
     model = Model(
         regimes={"alive": alive, "dead": dead},
@@ -216,12 +261,12 @@ def test_model_rejects_a_regime_id_class_whose_codes_are_not_scalar_ints(
 
     alive = UserRegime(
         states={"health": DiscreteGrid(category_class=binary_category_class)},
-        state_transitions={"health": lambda health: health},
-        functions={"utility": lambda health: health},
+        state_transitions={"health": _same_health},
+        functions={"utility": _health_utility},
     )
     dead = UserRegime(
         states={"health": DiscreteGrid(category_class=binary_category_class)},
-        functions={"utility": lambda health: health * 0},
+        functions={"utility": _zero_health_utility},
     )
 
     with pytest.raises(
@@ -255,14 +300,14 @@ def test_model_regime_name_validation(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        state_transitions={"health": lambda health: health},
-        functions={"utility": lambda health: health},
+        state_transitions={"health": _same_health},
+        functions={"utility": _health_utility},
     )
     dead = UserRegime(
         states={
             "health": DiscreteGrid(category_class=binary_category_class),
         },
-        functions={"utility": lambda health: health * 0},
+        functions={"utility": _zero_health_utility},
     )
     # Using separator in regime name should raise error
     with pytest.raises(ModelInitializationError, match="separator character"):
@@ -292,9 +337,7 @@ def test_unused_state_raises_error() -> None:
     # Define a regime where 'unused_state' is not used in any function
     working_life = UserRegime(
         functions={
-            "utility": lambda wealth, consumption: (
-                jnp.log(consumption) + wealth * 0.001
-            ),
+            "utility": _working_life_utility,
         },
         states={
             "wealth": LinSpacedGrid(
@@ -305,14 +348,14 @@ def test_unused_state_raises_error() -> None:
             "unused_state": DiscreteGrid(category_class=UnusedState),
         },
         state_transitions={
-            "wealth": lambda wealth, consumption: wealth - consumption,
+            "wealth": _next_wealth_after_consumption,
             "unused_state": fixed_transition("unused_state"),
         },
         actions={"consumption": LinSpacedGrid(start=1, stop=50, n_points=10)},
     )
 
     retirement = UserRegime(
-        functions={"utility": lambda wealth: wealth * 0.5},
+        functions={"utility": _retirement_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
             "unused_state": DiscreteGrid(category_class=UnusedState),
@@ -332,7 +375,7 @@ def test_unused_state_raises_error() -> None:
                         "working_life": (0, 1, 2, 3),
                         "retirement": (0, 1, 2, 3, 4),
                     },
-                    law=StochasticTransition(func=lambda: jnp.array([0.9, 0.1])),
+                    law=StochasticTransition(func=_working_life_regime_probs),
                 )
             },
         )
@@ -353,9 +396,7 @@ def test_unused_action_raises_error() -> None:
 
     working_life = UserRegime(
         functions={
-            "utility": lambda wealth, consumption: (
-                jnp.log(consumption) + wealth * 0.001
-            ),
+            "utility": _working_life_utility,
         },
         states={
             "wealth": LinSpacedGrid(
@@ -365,7 +406,7 @@ def test_unused_action_raises_error() -> None:
             ),
         },
         state_transitions={
-            "wealth": lambda wealth, consumption: wealth - consumption,
+            "wealth": _next_wealth_after_consumption,
         },
         actions={
             "consumption": LinSpacedGrid(start=1, stop=50, n_points=10),
@@ -376,7 +417,7 @@ def test_unused_action_raises_error() -> None:
     )
 
     retirement = UserRegime(
-        functions={"utility": lambda wealth: wealth * 0.5},
+        functions={"utility": _retirement_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
@@ -395,7 +436,7 @@ def test_unused_action_raises_error() -> None:
                         "working_life": (0, 1, 2, 3),
                         "retirement": (0, 1, 2, 3, 4),
                     },
-                    law=StochasticTransition(func=lambda: jnp.array([0.9, 0.1])),
+                    law=StochasticTransition(func=_working_life_regime_probs),
                 )
             },
         )
@@ -444,7 +485,7 @@ def test_constraint_naming_a_transition_output_is_rejected() -> None:
     ) -> ContinuousState:
         return assets - consumption_q
 
-    def next_lagged_employment(employment: DiscreteState) -> DiscreteState:
+    def next_lagged_employment(employment: DiscreteAction) -> DiscreteState:
         return jnp.where(
             employment == EmploymentStatus.employed,
             EmploymentLastPeriod.employed,
@@ -532,7 +573,7 @@ def test_state_only_used_in_transitions() -> None:
     ) -> ContinuousState:
         return assets - consumption_q
 
-    def next_lagged_employment(employment: DiscreteState) -> DiscreteState:
+    def next_lagged_employment(employment: DiscreteAction) -> DiscreteState:
         return jnp.where(
             employment == EmploymentStatus.employed,
             EmploymentLastPeriod.employed,
@@ -651,11 +692,11 @@ class _OutputRegimeId:
     alive: ScalarInt
 
 
-def _output_utility(wealth: FloatND) -> FloatND:
+def _output_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _output_report(*, wealth: FloatND, report_scale: float) -> FloatND:
+def _output_report(*, wealth: ContinuousState, report_scale: float) -> FloatND:
     return wealth * report_scale
 
 
@@ -826,7 +867,8 @@ def test_collective_utility_cannot_be_declared_output_only(level: str) -> None:
         _output_model(
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"first": _output_utility, "second": _output_utility}
+                    utilities={"second": _output_utility, "first": _output_utility},
+                    tie_order=("first", "second"),
                 )
             },
             model_output=("utility",) if level == "model" else (),
@@ -989,3 +1031,84 @@ def test_constraints_read_their_helpers_and_need_no_output_declaration(
             build()
     else:
         assert "report" in build().user_regimes["alive"].functions
+
+
+def _regression_run() -> tuple[Model, UserParams, dict[str, FloatND]]:
+    model = regression.get_model(n_periods=3)
+    params = regression.get_params(n_periods=3)
+    initial_conditions = {
+        "wealth": jnp.array([20.0, 50.0]),
+        "age": jnp.array([18.0, 18.0]),
+        "regime_id": jnp.array([regression.RegimeId.working_life] * 2),
+    }
+    return model, params, initial_conditions
+
+
+def _value_arrays(
+    solution: SolutionResult,
+) -> dict[tuple[int, RegimeName], np.ndarray]:
+    return {
+        (step, regime): np.asarray(solution.values[step][regime])
+        for step in sorted(solution.values)
+        for regime in sorted(solution.values[step])
+    }
+
+
+def _same_values(*, got: SolutionResult, expected: SolutionResult) -> bool:
+    got_arrays, expected_arrays = _value_arrays(got), _value_arrays(expected)
+    return got_arrays.keys() == expected_arrays.keys() and all(
+        np.array_equal(got_arrays[key], expected_arrays[key])
+        for key in sorted(expected_arrays)
+    )
+
+
+def _bindings(owner: object) -> dict[str, int]:  # noqa: PAN001 - any object's attributes
+    return {name: id(value) for name, value in vars(owner).items()}
+
+
+def test_model_attributes_are_not_rebound_by_solve_and_simulate() -> None:
+    """Solving and simulating leave every attribute of the model bound as built."""
+    model, params, initial_conditions = _regression_run()
+    built = _bindings(model)
+
+    solution = model.solve(params=params, log_level="off")
+    model.simulate(
+        params=params,
+        initial_conditions=initial_conditions,
+        solution=solution,
+        log_level="off",
+    )
+    model.simulate(
+        params=params, initial_conditions=initial_conditions, log_level="off"
+    )
+
+    assert _bindings(model) == built
+
+
+def test_model_pickle_does_not_depend_on_use() -> None:
+    """A model pickles to the same size before and after it solves."""
+    model, params, _ = _regression_run()
+    built = len(cloudpickle.dumps(model))
+
+    model.solve(params=params, log_level="off")
+
+    assert len(cloudpickle.dumps(model)) == built
+
+
+def test_model_copies_and_pickles_start_with_empty_caches() -> None:
+    """A copy, deep copy or pickle of a used model solves alike from empty caches."""
+    model, params, _ = _regression_run()
+    expected = model.solve(params=params, log_level="off")
+    assert len(model._validated_selection_params) == 1
+
+    for other in (
+        copy.copy(model),
+        copy.deepcopy(model),
+        cloudpickle.loads(cloudpickle.dumps(model)),
+    ):
+        assert other != model
+        assert hash(other) != hash(model)
+        assert len(other._validated_selection_params) == 0
+        assert _same_values(
+            got=other.solve(params=params, log_level="off"), expected=expected
+        )

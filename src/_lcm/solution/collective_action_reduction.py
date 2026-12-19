@@ -41,7 +41,7 @@ class CollectiveHardMaxReduction:
     ``objectives`` and ``feasible`` carry the action block on their final axis;
     ``member_values`` carries the same block on its penultimate axis and a
     trailing member axis. The winner maximizes the collective objective; ties go
-    to the members in declared order, then to the smallest global identity, as
+    to the members in member order, then to the smallest global identity, as
     on the dense route. Every member value is read at that one winner.
 
     A feasible NaN objective has no collective value: the objective and every

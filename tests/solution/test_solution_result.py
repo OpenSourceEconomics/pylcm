@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import NoReturn, NotRequired, TypedDict, Unpack, cast
 
 import cloudpickle
@@ -70,8 +70,10 @@ from lcm.solver_api import (
 )
 from lcm.typing import (
     ActionName,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
     FloatND,
-    IntND,
     RegimeName,
     ScalarInt,
     UserInitialConditions,
@@ -110,32 +112,32 @@ class _KernelKwargs(TypedDict):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[backward_induction.RegimeName, FloatND]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_V_arr: frozendict[backward_induction.RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: MappingProxyType[backward_induction._EdgeKey, FloatND]
-    period_solution: Mapping[backward_induction.RegimeName, FloatND]
+    next_edge_to_V_arr: frozendict[backward_induction._EdgeKey, FloatND]
+    period_solution: frozendict[backward_induction.RegimeName, FloatND]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 class _SimulationKwargs(TypedDict):
     flat_params: FlatParams
     initial_conditions: simulation_module.InitialConditions
-    regimes: MappingProxyType[simulation_module.RegimeName, simulation_module.Regime]
+    regimes: frozendict[simulation_module.RegimeName, simulation_module.Regime]
     regime_names_to_ids: simulation_module.RegimeNamesToIds
     logger: simulation_module.logging.Logger
-    period_to_regime_to_V_arr: MappingProxyType[
-        int, MappingProxyType[simulation_module.RegimeName, FloatND]
+    period_to_regime_to_V_arr: frozendict[
+        int, frozendict[simulation_module.RegimeName, FloatND]
     ]
     ages: simulation_module.TimeAxis
     simulation_output_dtypes: Mapping[str, simulation_module.pd.CategoricalDtype]
@@ -268,59 +270,127 @@ def test_artifact_store_is_immutable_and_projects_one_artifact_type() -> None:
     policy = ArtifactKey(type_id="example.policy")
     diagnostic = ArtifactKey(type_id="example.diagnostic")
     refs = {
-        ArtifactRef(step=1, regime="alive", key=policy): "p1",
-        ArtifactRef(step=0, regime="alive", key=policy): "p0",
-        ArtifactRef(step=0, regime="alive", key=diagnostic): "d0",
+        ArtifactRef(step=1, regime="alive", key=policy): 1,
+        ArtifactRef(step=0, regime="alive", key=policy): 0,
+        ArtifactRef(step=0, regime="alive", key=diagnostic): 2,
     }
-    store = ArtifactStore(cast("Mapping[ArtifactRef, ArtifactPayload]", refs))
+    store = ArtifactStore(frozendict(refs))
 
     assert dict(store) == refs
     projected = store.project(policy)
-    assert projected == {0: {"alive": "p0"}, 1: {"alive": "p1"}}
-    assert isinstance(projected, MappingProxyType)
-    assert all(isinstance(inner, MappingProxyType) for inner in projected.values())
+    assert projected == {0: {"alive": 0}, 1: {"alive": 1}}
+    assert isinstance(projected, frozendict)
+    assert all(isinstance(inner, frozendict) for inner in projected.values())
     with pytest.raises(TypeError):
-        projected[0]["alive"] = "changed"  # ty: ignore[invalid-assignment]
+        projected[0]["alive"] = 3  # ty: ignore[invalid-assignment]
 
 
 def test_solution_result_keeps_values_explicit_and_immutable() -> None:
-    values = {0: {"alive": jnp.asarray([1.0, 2.0])}}
+    values = frozendict({0: frozendict({"alive": jnp.asarray([1.0, 2.0])})})
     metadata = SolutionMetadata(
         retention=ResultRetention.VALUES,
         n_steps=1,
         regime_names=("alive",),
-        solver_types={"alive": "example.Grid"},
+        solver_types=frozendict({"alive": "example.Grid"}),
         model_instance_id="model-1",
         params_fingerprint="0" * 64,
-        value_schemas={
-            (0, "alive"): ValueArraySchema(
-                shape=(2,), dtype="float32", axis_names=("wealth",)
-            )
-        },
+        value_schemas=frozendict(
+            {
+                (0, "alive"): ValueArraySchema(
+                    shape=(2,), dtype="float32", axis_names=("wealth",)
+                )
+            }
+        ),
     )
     result = SolutionResult(values=values, metadata=metadata)
 
     np.testing.assert_array_equal(result.value(step=0, regime="alive"), [1.0, 2.0])
     assert isinstance(result.values, ValueStore)
     assert isinstance(result.values[0], Mapping)
-    assert isinstance(result.omissions, MappingProxyType)
+    assert isinstance(result.omissions, frozendict)
     with pytest.raises(TypeError):
         result.values[0]["alive"] = jnp.asarray([9.0])  # ty: ignore[invalid-assignment]
+
+
+def test_the_engines_constructor_sets_what_a_copy_must_not_carry() -> None:
+    """A result the engine builds is complete at construction; a copy drops its view.
+
+    The public constructor takes the published fields only.
+    """
+    values = frozendict({0: frozendict({"alive": jnp.asarray([1.0, 2.0])})})
+    metadata = SolutionMetadata(
+        retention=ResultRetention.VALUES,
+        n_steps=1,
+        regime_names=("alive",),
+        solver_types=frozendict({"alive": "example.Grid"}),
+        model_instance_id="model-1",
+        params_fingerprint="0" * 64,
+        value_schemas=frozendict(
+            {
+                (0, "alive"): ValueArraySchema(
+                    shape=(2,), dtype="float32", axis_names=("wealth",)
+                )
+            }
+        ),
+    )
+    plain = SolutionResult(values=values, metadata=metadata)
+    view = cast("private_artifacts.OwnedSolutionView", object())
+
+    built = SolutionResult._built_by_engine(
+        values=values,
+        metadata=metadata,
+        artifact_authority=frozendict({}),
+        engine_view=view,
+        node_axis_solution=plain,
+    )
+
+    assert built._engine_view is view
+    assert getattr(built, "_lcm_node_axis_solution", None) is plain
+    assert isinstance(built.values, ValueStore)
+    copied = replace(built)
+    assert copied._engine_view is None
+    assert not hasattr(copied, "_lcm_node_axis_solution")
+    assert not hasattr(plain, "_lcm_node_axis_solution")
+    assert tuple(inspect.signature(SolutionResult).parameters) == (
+        "values",
+        "metadata",
+        "retained_continuations",
+        "replay_artifacts",
+        "auxiliary_artifacts",
+        "omissions",
+        "diagnostics",
+    )
 
 
 @pytest.mark.parametrize("period", [0, 2])
 def test_value_store_missing_period_names_stored_periods(*, period: int) -> None:
     """An absent period reports the available value coordinates."""
-    values = ValueStore({(1, "alive"): jnp.asarray([1.0])})
+    values = ValueStore(frozendict({(1, "alive"): jnp.asarray([1.0])}))
     with pytest.raises(KeyError, match=rf"step {period}.*stored steps.*1"):
         values[period]
 
 
 def test_value_store_missing_regime_names_stored_regimes() -> None:
     """An incoming-only actor need not have a stored value in its entry period."""
-    values = ValueStore({(0, "working"): jnp.asarray([1.0])})
+    values = ValueStore(frozendict({(0, "working"): jnp.asarray([1.0])}))
     with pytest.raises(KeyError, match=r"retired.*step 0.*stored regimes.*working"):
         values[0]["retired"]
+
+
+def test_value_store_initialize_returns_the_canonical_store_and_writes_nothing() -> (
+    None
+):
+    """The constructor's check returns both mappings; the store sets them itself."""
+    supplied = frozendict({(1, "alive"): jnp.asarray([1.0])})
+
+    entries, regimes_by_step, owner = ValueStore._initialize(
+        supplied=supplied, array_copier=None
+    )
+
+    assert owner is None
+    assert tuple(entries) == ((1, "alive"),)
+    assert regimes_by_step == frozendict({1: ("alive",)})
+    assert ValueStore(supplied)._regimes_by_step == regimes_by_step
 
 
 def test_store_lookups_reject_nonexact_coordinates_before_hashing() -> None:
@@ -334,21 +404,25 @@ def test_store_lookups_reject_nonexact_coordinates_before_hashing() -> None:
                 raise RuntimeError("hostile lookup hash escaped")
             return super().__hash__()
 
-    values = ValueStore({(0, "alive"): jnp.asarray([1.0], dtype=jnp.float32)})
+    values = ValueStore(
+        frozendict({(0, "alive"): jnp.asarray([1.0], dtype=jnp.float32)})
+    )
     result = SolutionResult(
         values=values,
         metadata=SolutionMetadata(
             retention=ResultRetention.VALUES,
             n_steps=1,
             regime_names=("alive",),
-            solver_types={"alive": "example.Grid"},
+            solver_types=frozendict({"alive": "example.Grid"}),
             model_instance_id="model-1",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, "alive"): ValueArraySchema(
-                    shape=(1,), dtype="float32", axis_names=("wealth",)
-                )
-            },
+            value_schemas=frozendict(
+                {
+                    (0, "alive"): ValueArraySchema(
+                        shape=(1,), dtype="float32", axis_names=("wealth",)
+                    )
+                }
+            ),
         ),
     )
     hostile_regime = _ArmedHashString("alive")
@@ -361,7 +435,7 @@ def test_store_lookups_reject_nonexact_coordinates_before_hashing() -> None:
 
     key = ArtifactKey(type_id="example.policy")
     ref = ArtifactRef(step=0, regime="alive", key=key)
-    artifacts = ArtifactStore({ref: cast("ArtifactPayload", object())})
+    artifacts = ArtifactStore(frozendict({ref: cast("ArtifactPayload", object())}))
     hostile_ref = replace(ref)
     object.__setattr__(hostile_ref, "regime", hostile_regime)
 
@@ -392,8 +466,8 @@ def test_flat_param_fingerprint_frames_marker_like_path_components() -> None:
     array = jnp.asarray([1.0], dtype=jnp.float32)
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
-            {"alive": MappingProxyType({"array": array})},
+        frozendict(
+            {"alive": frozendict({"array": array})},
         ),
     )
 
@@ -459,12 +533,16 @@ def test_model_rejects_a_present_inapplicable_artifact() -> None:
     )
     malformed = replace(
         solution,
-        replay_artifacts=ArtifactStore({policy_ref: cast("ArtifactPayload", object())}),
-        omissions={
-            ref: reason
-            for ref, reason in solution.omissions.items()
-            if ref != policy_ref
-        },
+        replay_artifacts=ArtifactStore(
+            frozendict({policy_ref: cast("ArtifactPayload", object())})
+        ),
+        omissions=frozendict(
+            {
+                ref: reason
+                for ref, reason in solution.omissions.items()
+                if ref != policy_ref
+            }
+        ),
     )
 
     with pytest.raises(
@@ -600,7 +678,7 @@ def test_solve_retains_kernel_diagnostics_only_when_runtime_checks_enabled(
         )
         return replace(
             output,
-            auxiliary={**output.auxiliary, SOLVER_DIAGNOSTICS: diagnostics},
+            auxiliary=frozendict({**output.auxiliary, SOLVER_DIAGNOSTICS: diagnostics}),
         )
 
     monkeypatch.setattr(backward_induction, "_run_period_kernel", _with_diagnostics)
@@ -678,17 +756,16 @@ def test_direct_solution_simulation_processes_params_once(
     original = model._canonicalize_params
     call_count = 0
 
-    # keyword-only-exempt: primary-argument=raw_params
     def _counted_canonicalize_params(
-        raw_params: UserParams,
         *,
-        array_writer: SimulationEntryAllocations | None = None,
+        params: UserParams,
+        array_writer: SimulationEntryAllocations | None,
         use_categorical_codes: bool = False,
-    ) -> FlatParams:
+    ) -> tuple[FlatParams, SimulationEntryAllocations | None]:
         nonlocal call_count
         call_count += 1
         return original(
-            raw_params,
+            params=params,
             array_writer=array_writer,
             use_categorical_codes=use_categorical_codes,
         )
@@ -719,29 +796,6 @@ def test_model_instance_id_survives_pickle_for_result_replay() -> None:
     )
 
     assert result.n_agents == 1
-
-
-def test_legacy_model_pickle_backfills_solution_instance_id() -> None:
-    model, params, _ = _small_grid_search_inputs()
-    del model._solution_model_instance_id
-
-    restored = cloudpickle.loads(cloudpickle.dumps(model))
-    solution = restored.solve(params=params, log_level="off")
-
-    assert restored._solution_model_instance_id
-    assert solution.metadata.model_instance_id == restored._solution_model_instance_id
-
-
-def test_model_archive_with_dict_fixed_component_splits_restores_them_read_only() -> (
-    None
-):
-    """An archive holding the fixed-component splits as a dict restores them frozen."""
-    model, _, _ = _small_grid_search_inputs()
-    model._fixed_component_splits = dict(model._fixed_component_splits)  # ty: ignore[invalid-assignment]
-
-    restored = cloudpickle.loads(cloudpickle.dumps(model))
-
-    assert isinstance(restored._fixed_component_splits, MappingProxyType)
 
 
 def test_retained_finite_nnbegm_result_replay_matches_automatic_solve() -> None:
@@ -932,6 +986,18 @@ def test_solution_result_has_no_mapping_compatibility_bridge() -> None:
         )
 
 
+def test_simulate_reports_a_dictionary_in_place_of_a_solution() -> None:
+    """A table of values alone cannot identify the model that produced it."""
+    model, params, initial_conditions = _small_grid_search_inputs()
+    with pytest.raises(InvalidSimulationInputError, match="SolutionResult"):
+        model.simulate(
+            params=params,
+            initial_conditions=initial_conditions,
+            solution=cast("SolutionResult", {}),
+            log_level="off",
+        )
+
+
 @pytest.mark.parametrize("defect", ["metadata", "coverage"])
 def test_solution_result_structure_is_checked_before_simulation(defect: str) -> None:
     model, params, initial_conditions = _small_grid_search_inputs()
@@ -946,11 +1012,13 @@ def test_solution_result_structure_is_checked_before_simulation(defect: str) -> 
         first_period = min(value_store)
         malformed = replace(
             solution,
-            values={
-                period: regime_to_value
-                for period, regime_to_value in value_store.items()
-                if period != first_period
-            },
+            values=frozendict(
+                {
+                    period: frozendict(regime_to_value)
+                    for period, regime_to_value in value_store.items()
+                    if period != first_period
+                }
+            ),
         )
 
     with pytest.raises(InvalidSimulationInputError, match=defect):
@@ -967,9 +1035,9 @@ def test_solution_result_rejects_constructor_bypassed_nested_value_mapping() -> 
     model, params, initial_conditions = _small_grid_search_inputs()
     solution = model.solve(params=params, log_level="off")
     malformed = replace(solution)
-    bypassed_values = MappingProxyType(
+    bypassed_values = frozendict(
         {
-            period: MappingProxyType(dict(regime_to_value))
+            period: frozendict(regime_to_value)
             for period, regime_to_value in solution.values.items()
         }
     )
@@ -1012,7 +1080,7 @@ def test_lazy_value_decoder_errors_cross_the_public_boundary(
     }
     coordinate = next(iter(entries))
     entries[coordinate] = _RaisingLazyValueEntry(decoder_error)
-    malformed = replace(solution, values=ValueStore(entries))
+    malformed = replace(solution, values=ValueStore(frozendict(entries)))
 
     with pytest.raises(expected_error, match="hostile value decoder"):
         model.simulate(
@@ -1033,7 +1101,9 @@ def test_solution_result_from_another_model_instance_is_refused_at_log_off(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before identity preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="model_instance_id"):
         target.simulate(
             params=params,
@@ -1053,7 +1123,9 @@ def test_solution_result_with_changed_canonical_params_is_refused_before_forward
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before params preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="params_fingerprint"):
         model.simulate(
             params=changed_params,
@@ -1087,14 +1159,16 @@ def test_solution_result_value_schema_is_checked_before_forward(
             named_axes=tuple(
                 replace(axis, name=f"wrong_{axis.name}") for axis in schema.named_axes
             ),
-            categorical_domains={
-                f"wrong_{name}": domain
-                for name, domain in schema.categorical_domains.items()
-            },
+            categorical_domains=frozendict(
+                {
+                    f"wrong_{name}": domain
+                    for name, domain in schema.categorical_domains.items()
+                }
+            ),
         )
         malformed = replace(
             solution,
-            metadata=replace(solution.metadata, value_schemas=schemas),
+            metadata=replace(solution.metadata, value_schemas=frozendict(schemas)),
         )
     else:
         replacement = (
@@ -1107,12 +1181,17 @@ def test_solution_result_value_schema_is_checked_before_forward(
             for outer_period, regime_to_value in value_store.items()
         }
         values[period][regime_name] = replacement
-        malformed = replace(solution, values=values)
+        malformed = replace(
+            solution,
+            values=frozendict({step: frozendict(row) for step, row in values.items()}),
+        )
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before value-schema preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match=defect):
         model.simulate(
             params=params,
@@ -1130,7 +1209,10 @@ def test_solution_result_normalizes_an_unexpected_empty_value_period() -> None:
         for period, regime_to_value in solution.values.items()
     }
     values[model.n_steps] = {}
-    malformed = replace(solution, values=values)
+    malformed = replace(
+        solution,
+        values=frozendict({step: frozendict(row) for step, row in values.items()}),
+    )
 
     assert model.n_steps not in malformed.values
     model.simulate(
@@ -1164,8 +1246,10 @@ def test_solution_result_rejects_unexpected_artifact_coordinates_before_forward(
     if channel == "omissions":
         malformed = replace(
             solution,
-            omissions=dict(solution.omissions)
-            | {unexpected_ref: OmissionReason.NOT_REQUESTED},
+            omissions=frozendict(
+                dict(solution.omissions)
+                | {unexpected_ref: OmissionReason.NOT_REQUESTED}
+            ),
         )
     else:
         malformed = _with_artifact(
@@ -1177,7 +1261,9 @@ def test_solution_result_rejects_unexpected_artifact_coordinates_before_forward(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="unexpected"):
         model.simulate(
             params=params,
@@ -1210,13 +1296,17 @@ def test_solution_result_rejects_present_and_omitted_artifacts_before_forward(
     with_artifact = _with_artifact(solution=solution, channel=channel, ref=ref)
     malformed = replace(
         with_artifact,
-        omissions=dict(with_artifact.omissions) | {ref: OmissionReason.NOT_REQUESTED},
+        omissions=frozendict(
+            dict(with_artifact.omissions) | {ref: OmissionReason.NOT_REQUESTED}
+        ),
     )
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="both present and omitted"):
         model.simulate(
             params=params,
@@ -1250,7 +1340,9 @@ def test_solution_result_rejects_one_ref_in_multiple_artifact_stores_before_forw
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before artifact preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(InvalidSimulationInputError, match="multiple stores"):
         model.simulate(
             params=params,
@@ -1273,7 +1365,9 @@ def test_values_only_finite_nnbegm_result_is_refused_before_forward_simulation(
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"pylcm\.simulation\.policy.*not_requested",
@@ -1346,12 +1440,14 @@ def test_malformed_finite_nnbegm_payload_is_refused_before_forward(
         malformed_policy = replace(policy, n_keeper_candidates=n_candidates + 1)
     entries = dict(solution.replay_artifacts)
     entries[policy_ref] = malformed_policy
-    malformed = replace(solution, replay_artifacts=ArtifactStore(entries))
+    malformed = replace(solution, replay_artifacts=ArtifactStore(frozendict(entries)))
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay-payload preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -1393,12 +1489,14 @@ def test_declared_egm_policy_read_requires_a_valid_egm_payload_before_forward(
             policy,
             value=policy.value[..., :-1],
         )
-    solution = replace(solution, replay_artifacts=ArtifactStore(entries))
+    solution = replace(solution, replay_artifacts=ArtifactStore(frozendict(entries)))
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before EGM replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     reason = (
         r"mismatched_payload|artifact payloads cannot be detached"
         if payload is not None
@@ -1436,16 +1534,20 @@ def test_adaptive_policy_omission_is_derived_from_model_authority(
         output = original(**kwargs)
         return replace(
             output,
-            replay={
-                key: payload
-                for key, payload in output.replay.items()
-                if key != SIMULATION_POLICY
-            },
-            auxiliary={
-                key: payload
-                for key, payload in output.auxiliary.items()
-                if key != GENERATED_REPLAY_AUTHORITY
-            },
+            replay=frozendict(
+                {
+                    key: payload
+                    for key, payload in output.replay.items()
+                    if key != SIMULATION_POLICY
+                }
+            ),
+            auxiliary=frozendict(
+                {
+                    key: payload
+                    for key, payload in output.auxiliary.items()
+                    if key != GENERATED_REPLAY_AUTHORITY
+                }
+            ),
         )
 
     monkeypatch.setattr(backward_induction, "_run_period_kernel", _without_policy)
@@ -1476,12 +1578,14 @@ def test_nested_egm_payload_is_validated_recursively_before_forward(
     )
     entries = dict(solution.replay_artifacts)
     entries[policy_ref] = malformed_policy
-    malformed = replace(solution, replay_artifacts=ArtifactStore(entries))
+    malformed = replace(solution, replay_artifacts=ArtifactStore(frozendict(entries)))
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before nested replay preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"mismatched_payload|artifact payloads cannot be detached",
@@ -1516,14 +1620,17 @@ def test_policy_at_an_undeclared_coordinate_is_refused_before_forward(
     malformed = replace(
         solution,
         replay_artifacts=ArtifactStore(
-            dict(solution.replay_artifacts) | {policy_ref: nested_policy}
+            frozendict(solution.replay_artifacts)
+            | frozendict({policy_ref: nested_policy})
         ),
     )
 
     def _forward_loop_must_not_run(**_kwargs: Unpack[_SimulationKwargs]) -> NoReturn:
         raise AssertionError("forward simulation ran before replay-route preflight")
 
-    monkeypatch.setattr(model_module, "simulate", _forward_loop_must_not_run)
+    monkeypatch.setattr(
+        model_module, "simulate_with_progress", _forward_loop_must_not_run
+    )
     with pytest.raises(
         InvalidSimulationInputError,
         match=r"undeclared=.*pylcm\.simulation\.policy",
@@ -1560,7 +1667,9 @@ def _with_artifact(
 ) -> SolutionResult:
     """Return a result with one test artifact added to the named store."""
     store = cast("ArtifactStore", getattr(solution, channel))
-    replacement = ArtifactStore(dict(store) | {ref: cast("ArtifactPayload", object())})
+    replacement = ArtifactStore(
+        frozendict(store) | frozendict({ref: cast("ArtifactPayload", object())})
+    )
     return replace(
         solution,
         **{channel: replacement},
@@ -1640,7 +1749,7 @@ def test_value_frame_labels_grid_nodes(
     class Alive:
         alive: ScalarInt
 
-    def utility(*, wealth: FloatND, kind: ScalarInt) -> FloatND:
+    def utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
         return wealth + 10 * kind
 
     model = Model(
@@ -1648,14 +1757,14 @@ def test_value_frame_labels_grid_nodes(
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1, stop=3, n_points=3),
-                    "kind": DiscreteGrid(Kind),
+                    "kind": DiscreteGrid(category_class=Kind),
                 },
                 functions={"utility": utility},
             )
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
         execution_config=ExecutionConfig(axis_widths={"cell": width}),
         regime_id_class=Alive,
     )
@@ -1697,30 +1806,34 @@ def test_value_frame_rejects_colliding_column_names(
     """A frame must not silently overwrite coordinates with another column."""
     shape = (2,) * len(axis_names)
     result = SolutionResult(
-        values=ValueStore({(0, "alive"): jnp.ones(shape, dtype=jnp.float32)}),
+        values=ValueStore(
+            frozendict({(0, "alive"): jnp.ones(shape, dtype=jnp.float32)})
+        ),
         metadata=SolutionMetadata(
             retention=ResultRetention.VALUES,
             n_steps=1,
             regime_names=("alive",),
-            solver_types={"alive": "example.Grid"},
+            solver_types=frozendict({"alive": "example.Grid"}),
             model_instance_id="model-1",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, "alive"): ValueArraySchema(
-                    shape=shape,
-                    dtype="float32",
-                    axis_names=axis_names,
-                    named_axes=tuple(
-                        AxisDescriptor(
-                            name=name,
-                            length=2,
-                            role=AxisRole.STATE,
-                            coordinates=(1.0, 2.0),
-                        )
-                        for name in axis_names
-                    ),
-                )
-            },
+            value_schemas=frozendict(
+                {
+                    (0, "alive"): ValueArraySchema(
+                        shape=shape,
+                        dtype="float32",
+                        axis_names=axis_names,
+                        named_axes=tuple(
+                            AxisDescriptor(
+                                name=name,
+                                length=2,
+                                role=AxisRole.STATE,
+                                coordinates=(1.0, 2.0),
+                            )
+                            for name in axis_names
+                        ),
+                    )
+                }
+            ),
         ),
     )
     np.testing.assert_array_equal(result.value(step=0, regime="alive"), np.ones(shape))
@@ -1763,11 +1876,13 @@ def test_value_frame_preserves_state_named_member(
         low: ScalarInt
         high: ScalarInt
 
-    def utility(*, member: FloatND | IntND) -> FloatND:
+    member_alias = DiscreteState if categorical_state else ContinuousState
+
+    def utility(*, member: member_alias) -> FloatND:  # ty: ignore[invalid-type-form]
         return member.astype(float)
 
     grid = (
-        DiscreteGrid(Kind)
+        DiscreteGrid(category_class=Kind)
         if categorical_state
         else LinSpacedGrid(start=1, stop=3, n_points=3)
     )
@@ -1779,7 +1894,9 @@ def test_value_frame_preserves_state_named_member(
                 states={"member": grid},
                 functions={
                     "utility": (
-                        CollectiveUtility(utilities={"f": utility, "m": utility})
+                        CollectiveUtility(
+                            utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+                        )
                         if collective
                         else utility
                     )
@@ -1789,7 +1906,7 @@ def test_value_frame_preserves_state_named_member(
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, log_level="off")
     axes = result.metadata.value_schemas[0, "alive"].named_axes
@@ -1811,7 +1928,7 @@ def _age_signature(age: float) -> float:
     return age
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -1836,7 +1953,7 @@ def test_value_frame_uses_resolved_grid_coordinates(*, grid_kind: str) -> None:
         ages=AgeGrid(exact_values=(18, 19)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"), (19, "alive")),
+        initial_nodes={18: "alive", 19: "alive"},
     )
     params = (
         {"alive": {"wealth": {"mu": 1.0, "sigma": 0.5, "n_std": 2.0}}}
@@ -1873,19 +1990,19 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
     class Alive:
         alive: ScalarInt
 
-    def utility_f(*, member: ScalarInt) -> FloatND:
+    def utility_f(*, member: DiscreteAction) -> FloatND:
         return 3.0 + member
 
-    def utility_m(*, member: ScalarInt) -> FloatND:
+    def utility_m(*, member: DiscreteAction) -> FloatND:
         return 5.0 + member
 
     model = Model(
         regimes={
             "alive": Regime(
-                actions={"member": DiscreteGrid(Choice)},
+                actions={"member": DiscreteGrid(category_class=Choice)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": utility_f, "m": utility_m}
+                        utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
                     )
                 },
             )
@@ -1893,7 +2010,7 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, log_level="off")
     # Household means are 4 and 5, so action 1 wins with payoffs 4 and 6.
@@ -1903,19 +2020,19 @@ def test_value_frame_keeps_members_beside_an_action_named_member() -> None:
     }
 
 
-def _choice_from_action(*, choice: ScalarInt) -> ScalarInt:
+def _choice_from_action(*, choice: DiscreteAction) -> ScalarInt:
     return choice
 
 
-def _choice_from_member(*, member: ScalarInt) -> ScalarInt:
+def _choice_from_member(*, member: DiscreteAction) -> ScalarInt:
     return member
 
 
-def _collective_utility_f(*, wealth: FloatND, selected: ScalarInt) -> FloatND:
+def _collective_utility_f(*, wealth: ContinuousState, selected: ScalarInt) -> FloatND:
     return wealth + 3.0 * selected
 
 
-def _collective_utility_m(*, wealth: FloatND, selected: ScalarInt) -> FloatND:
+def _collective_utility_m(*, wealth: ContinuousState, selected: ScalarInt) -> FloatND:
     return 2.0 * wealth + 5.0 * selected
 
 
@@ -1998,7 +2115,7 @@ def test_value_frame_categorical_action_does_not_relabel_members(
         regimes={
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
-                actions={action_name: DiscreteGrid(Choice)},
+                actions={action_name: DiscreteGrid(category_class=Choice)},
                 functions={
                     "selected": (
                         _choice_from_member
@@ -2006,7 +2123,8 @@ def test_value_frame_categorical_action_does_not_relabel_members(
                         else _choice_from_action
                     ),
                     "utility": CollectiveUtility(
-                        utilities={name: utilities[name] for name in member_names}
+                        utilities={name: utilities[name] for name in member_names},
+                        tie_order=member_names,
                     ),
                 },
             )
@@ -2014,7 +2132,7 @@ def test_value_frame_categorical_action_does_not_relabel_members(
         ages=AgeGrid(exact_values=(18,)),
         regime_id_class=Alive,
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
     )
     result = model.solve(params={}, retention=retention, log_level="off")
     restored = load_solution(path=result.save(path=tmp_path / "collective"))
@@ -2065,7 +2183,7 @@ def _solve_labelled_model() -> SolutionResult:
     class Alive:
         alive: ScalarInt
 
-    def utility(*, wealth: FloatND, kind: ScalarInt) -> FloatND:
+    def utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
         return wealth + 10 * kind
 
     model = Model(
@@ -2073,14 +2191,14 @@ def _solve_labelled_model() -> SolutionResult:
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1, stop=3, n_points=3),
-                    "kind": DiscreteGrid(Kind),
+                    "kind": DiscreteGrid(category_class=Kind),
                 },
                 functions={"utility": utility},
             )
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alive"),),
+        initial_nodes={18: "alive"},
         regime_id_class=Alive,
     )
     return model.solve(params={}, log_level="off")
@@ -2106,16 +2224,18 @@ def _solve_scalar_and_collective_model() -> SolutionResult:
 
     model = Model(
         regimes={
-            "alone": Regime(functions={"utility": _seven}),
             "couple": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _three, "m": _five})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _five, "f": _three}, tie_order=("f", "m")
+                    )
                 }
             ),
+            "alone": Regime(functions={"utility": _seven}),
         },
         ages=AgeGrid(exact_values=(18,)),
         edges={},
-        initial_nodes=((18, "alone"), (18, "couple")),
+        initial_nodes={18: ("alone", "couple")},
         regime_id_class=Household,
     )
     return model.solve(params={}, log_level="off")

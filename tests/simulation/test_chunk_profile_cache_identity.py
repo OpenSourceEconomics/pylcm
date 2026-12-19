@@ -10,9 +10,9 @@ import gc
 import inspect
 import threading
 import weakref
-from collections.abc import Callable, Hashable, Iterator, Mapping
+from collections.abc import Callable, Hashable, Iterator
 from functools import partial
-from types import CodeType, MappingProxyType
+from types import CodeType
 from typing import Never, Unpack
 
 import jax
@@ -22,6 +22,7 @@ import pytest
 from jax.typing import DTypeLike
 
 import _lcm.simulation.chunk_admission as admission
+import _lcm.simulation.chunk_profile_cache as chunk_profile_cache_module
 import _lcm.simulation.chunk_profile_inventory as chunk_profile_inventory_module
 from _lcm.simulation.chunk_admission import (
     _simulation_chunk_profile_key,
@@ -74,11 +75,11 @@ def _next_wealth(*, wealth: ContinuousState, saving: ContinuousAction) -> FloatN
 def _budgeted_model(*, device_memory_bytes: int = 2**32) -> Model:
     return Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 functions={"utility": _utility},
                 actions={"saving": LinSpacedGrid(start=1, stop=2, n_points=2)},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=5, n_points=5)},
         state_transitions={"wealth": _next_wealth},
@@ -139,9 +140,9 @@ def test_repeated_call_same_metadata_reuses_profile_and_reruns_admission(
     def counted_admission(
         *,
         profile: SimulationChunkProfile,
-        resident: Mapping[jax.Device, int],
+        resident: frozendict[jax.Device, int],
         devices: tuple[jax.Device, ...],
-    ) -> MappingProxyType[jax.Device, int]:
+    ) -> frozendict[jax.Device, int]:
         admission_calls.append(1)
         return original_required(profile=profile, resident=resident, devices=devices)
 
@@ -198,18 +199,18 @@ def _key_for_initial_conditions(
         regimes=regimes,
         call_inputs=SimulationCallInputs(
             devices=runtime.agent_devices,
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
-        values={},
+        values=frozendict({}),
         policies=None,
         ages=model.ages,
-        initial_conditions=initial,
+        initial_conditions=frozendict(initial),
         regime_names_to_ids=model.regime_names_to_ids,
         n_agents=3,
         population=3,
         original_population=3,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
         independent_taste=False,
         log_level="off",
         runtime_checks=runtime_checks,
@@ -330,18 +331,18 @@ def test_key_is_stable_and_versioned() -> None:
         "regimes": regimes,
         "call_inputs": SimulationCallInputs(
             devices=(jax.devices()[0],),
-            flat_params=MappingProxyType({}),
-            base_state_action_spaces=MappingProxyType({}),
+            flat_params=frozendict({}),
+            base_state_action_spaces=frozendict({}),
         ),
-        "values": {},
+        "values": frozendict({}),
         "policies": None,
         "ages": model.ages,
-        "initial_conditions": _initial(n=3),
+        "initial_conditions": frozendict(_initial(n=3)),
         "regime_names_to_ids": model.regime_names_to_ids,
         "n_agents": 3,
         "population": 3,
         "original_population": 3,
-        "widths": {"agent": 3},
+        "widths": frozendict({"agent": 3}),
         "independent_taste": False,
         "log_level": "off",
         "runtime_checks": True,
@@ -351,7 +352,7 @@ def test_key_is_stable_and_versioned() -> None:
     second = _simulation_chunk_profile_key(**key_kwargs)
     assert first == second
     assert hash(first) == hash(second)
-    assert first[0] == ("chunk-profile-key", 6)
+    assert first[0] == ("chunk-profile-key", 7)
 
 
 @pytest.mark.parametrize("role", ["seed", "taste_shock_seed"])
@@ -409,42 +410,76 @@ def test_actual_key_implementation_misses_then_repeat_hits(
 _RUNTIME_MARKER = ProfileCacheToken()
 
 
-def test_concurrent_requests_share_one_immutable_build() -> None:
-    """Only one thread actually builds; every waiter observes the same object."""
+def test_a_request_for_another_profile_does_not_wait_for_a_running_build() -> None:
+    """A second key is built and returned while the first key's build is blocked."""
     registry = ChunkProfileCacheRegistry()
     started = threading.Event()
     release = threading.Event()
-    build_calls = [0]
-    sentinel = _CacheWitness()
+    results: dict[str, _CacheWitness] = {}
 
-    def slow_build() -> _CacheWitness:
-        build_calls[0] += 1
+    def blocked_build() -> _CacheWitness:
         started.set()
-        release.wait(timeout=5)
-        return sentinel
+        release.wait(timeout=30)
+        return _CacheWitness()
 
-    def fast_build() -> _CacheWitness:
-        build_calls[0] += 1
-        return sentinel
-
-    results: list[_CacheWitness] = []
-
-    def worker(build: Callable[[], _CacheWitness]) -> None:
-        results.append(
-            registry.get_or_build(runtime_token=_RUNTIME_MARKER, key="k", build=build)
+    def request(*, key: str, build: Callable[[], _CacheWitness]) -> None:
+        results[key] = registry.get_or_build(
+            runtime_token=_RUNTIME_MARKER, key=key, build=build
         )
 
-    first = threading.Thread(target=worker, args=(slow_build,))
+    first = threading.Thread(target=partial(request, key="first", build=blocked_build))
     first.start()
-    started.wait(timeout=5)
-    second = threading.Thread(target=worker, args=(fast_build,))
+    assert started.wait(timeout=5)
+    second = threading.Thread(
+        target=partial(request, key="second", build=_CacheWitness)
+    )
     second.start()
+    second.join(timeout=5)
+    finished_while_first_was_blocked = not second.is_alive()
     release.set()
     first.join(timeout=5)
     second.join(timeout=5)
 
-    assert build_calls[0] == 1
-    assert results == [sentinel, sentinel]
+    assert finished_while_first_was_blocked
+    assert set(results) == {"first", "second"}
+    assert len(registry) == 2
+
+
+def test_concurrent_requests_for_one_profile_end_with_one_kept_entry() -> None:
+    """Both threads may build; the first published profile is the one both get."""
+    registry = ChunkProfileCacheRegistry()
+    started = threading.Event()
+    release = threading.Event()
+    results: list[_CacheWitness] = []
+
+    def blocked_build() -> _CacheWitness:
+        started.set()
+        release.wait(timeout=30)
+        return _CacheWitness()
+
+    def request(*, build: Callable[[], _CacheWitness]) -> None:
+        results.append(
+            registry.get_or_build(runtime_token=_RUNTIME_MARKER, key="k", build=build)
+        )
+
+    first = threading.Thread(target=partial(request, build=blocked_build))
+    first.start()
+    assert started.wait(timeout=5)
+    second = threading.Thread(target=partial(request, build=_CacheWitness))
+    second.start()
+    second.join(timeout=5)
+    release.set()
+    first.join(timeout=5)
+
+    assert len(results) == 2
+    assert results[0] is results[1]
+    assert len(registry) == 1
+    assert (
+        registry.get_or_build(
+            runtime_token=_RUNTIME_MARKER, key="k", build=_CacheWitness
+        )
+        is results[0]
+    )
 
 
 def test_failed_build_publishes_nothing() -> None:
@@ -479,9 +514,8 @@ def test_restore_resets_the_profile_cache(monkeypatch: pytest.MonkeyPatch) -> No
     `lcm/model.py`) always rebuilds `_simulate_runtime_regimes` from scratch,
     so it always constructs a fresh `SimulationRuntime` with a fresh
     `profile_cache_token`, regardless of whether the surrounding state
-    round-trips through `pickle` byte-for-byte. Drive that exact boundary
-    directly rather than the full pickle machinery, which has a pre-existing,
-    unrelated `mappingproxy` limitation for this model's `fixed_params`.
+    round-trips through `pickle` byte-for-byte. Exercise the restore
+    boundary directly to isolate cache invalidation from serialization.
     """
     model = _budgeted_model()
     calls = _count_builds(monkeypatch)
@@ -630,3 +664,74 @@ def test_dropped_runtime_release_frees_its_cached_profile_object() -> None:
 
 class _Profile:
     """Weak-referenceable stand-in for a cached profile holding executables."""
+
+
+class _SameAddressToken(ProfileCacheToken):
+    """A token whose hash is shared by every instance, as a reused address would be."""
+
+    __slots__ = ()
+
+    def __hash__(self) -> int:
+        return 7
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+
+def _same_address[Value](value: Value) -> int:
+    """Give every object one identity number, as a reused address would."""
+    del value
+    return 7
+
+
+# keyword-only-exempt: library-callback=weakref.finalize
+def _release_not_yet_processed[Watched](
+    watched: Watched, release: Callable[..., None], *args: int
+) -> None:
+    """Register no release, as if another thread had taken it and not acted yet."""
+    del watched, release, args
+
+
+def test_a_retired_token_never_serves_a_new_token_at_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dead runtime's profile is never returned to a runtime that reuses its address.
+
+    Address reuse is injected: every token hashes alike and the module's `id`
+    returns one number. The release of the dead token is held back, which is
+    the window in which a second thread has drained it but not yet discarded.
+    """
+    monkeypatch.setattr(chunk_profile_cache_module, "id", _same_address, raising=False)
+    monkeypatch.setattr(weakref, "finalize", _release_not_yet_processed)
+    registry = ChunkProfileCacheRegistry()
+    retired = _SameAddressToken()
+    stale = registry.get_or_build(runtime_token=retired, key="k", build=_CacheWitness)
+    del retired
+    gc.collect()
+
+    fresh = registry.get_or_build(
+        runtime_token=_SameAddressToken(), key="k", build=_CacheWitness
+    )
+    assert fresh is not stale, "a retired runtime's profile served a new runtime"
+
+
+def test_one_token_holds_at_most_one_release_watch_across_builds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Building many profiles for one runtime never stacks a finalizer per build."""
+    watches = [0]
+    original_finalize = weakref.finalize
+
+    # keyword-only-exempt: library-callback=weakref.finalize
+    def counted_finalize[Watched](
+        watched: Watched, release: Callable[..., None], *args: int
+    ) -> weakref.finalize:
+        watches[0] += 1
+        return original_finalize(watched, release, *args)
+
+    monkeypatch.setattr(weakref, "finalize", counted_finalize)
+    registry = ChunkProfileCacheRegistry()
+    token = ProfileCacheToken()
+    for shape in range(PROFILE_CACHE_MAX_ENTRIES + 1):
+        registry.get_or_build(runtime_token=token, key=shape, build=_CacheWitness)
+    assert watches[0] <= 1, f"{watches[0]} release watches for one runtime"

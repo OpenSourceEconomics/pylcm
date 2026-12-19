@@ -14,9 +14,8 @@ façade stays a thin re-export that pulls in no numerical engine modules.
 import functools
 import inspect
 import logging
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import ClassVar, cast
 
 import jax
@@ -73,10 +72,12 @@ from _lcm.egm.query_data import EGMQueryData
 from _lcm.engine import ParamCheck, StateActionSpace
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreBuildContext,
     CoreProgram,
     ValueRead,
     core_program_graph,
+    core_program_order,
 )
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.grids.materialization import admitted_grid_extent
@@ -84,8 +85,6 @@ from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.params.edges import regime_kernel_params
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.solution.continuation_reads import (
-    continuation_leaf_reads,
-    published_continuation_templates,
     rekeyed_value_reads,
 )
 from _lcm.solution.contract import (
@@ -98,6 +97,7 @@ from _lcm.solution.contract import (
     Solver,
     SolverBuildContext,
     SolverModelContext,
+    TargetReaderCapabilities,
     TwoMarginSolver,
     _BoundLiquidMargin,
     _BoundOuterContinuousMargin,
@@ -124,6 +124,7 @@ from _lcm.solution.nbegm import (
     _RideAlongNBEGMPeriodKernel,
     _validate_nbegm_case_piece_declarations,
     proved_post_decision_of,
+    ride_along_carry_reads,
 )
 from _lcm.solution.negm import (
     OUTER_CANDIDATE_AXIS,
@@ -150,10 +151,11 @@ from _lcm.typing import (
     PytreeValue,
     ReferenceName,
     RegimeName,
-    ShapeDtypePytree,
     SimulationPolicy,
 )
+from _lcm.utils.containers import unique_in_order, values_in_order
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import (
     ModelInitializationError,
     RegimeInitializationError,
@@ -179,6 +181,18 @@ from lcm.typing import (
     ScalarFloat,
     StateName,
 )
+lazy from _lcm.egm.nbegm_constraint_boundaries import (
+    build_nbegm_feasibility_boundary_compiler,
+)
+lazy from _lcm.egm.nbegm_routes import case_piece_routes
+lazy from _lcm.egm.nnbegm_validation import validate_nnbegm_regime
+lazy from _lcm.egm.outer_envelope import stack_candidate_carries
+lazy from _lcm.egm.validation import (
+    fail_if_declared_lower_bound_disagrees_with_the_grid,
+    fail_if_kernel_grids_withhold_their_points,
+)
+lazy from _lcm.solution.negm import _stack_owned_carry_template
+lazy from lcm.exceptions import ExecutionPlanningError
 
 
 @beartype(conf=REGIME_CONF)
@@ -329,7 +343,7 @@ class NNBEGM(TwoMarginSolver):
         """
         return replace(
             kernels,
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
                     period: _with_declared_nested_reads(
                         kernel=kernel, context=context, period=period
@@ -348,8 +362,6 @@ class NNBEGM(TwoMarginSolver):
     def egm_continuation_layout(self) -> EGMContinuationLayout:
         """Describe the carry published by the configured outer search."""
         if isinstance(self.outer_search, FiniteOuterGrid):
-            from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
             try:
                 extent = admitted_grid_extent(spec=self.outer_search.grid)
             except ExecutionPlanningError:
@@ -387,11 +399,6 @@ class NNBEGM(TwoMarginSolver):
         them, since the inner case-piece solve is the only place a liquid
         constraint could be met and it evaluates none.
         """
-        from _lcm.egm.nbegm_constraint_boundaries import (  # noqa: PLC0415
-            build_nbegm_feasibility_boundary_compiler,
-        )
-        from _lcm.egm.nbegm_routes import case_piece_routes  # noqa: PLC0415
-
         if context.phase == "simulate":
             return case_piece_routes(
                 context=context,
@@ -441,14 +448,6 @@ class NNBEGM(TwoMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate the nested contract, kernel grids, and borrowing limit."""
-        from _lcm.egm.nnbegm_validation import (  # noqa: PLC0415
-            validate_nnbegm_regime,
-        )
-        from _lcm.egm.validation import (  # noqa: PLC0415
-            fail_if_declared_lower_bound_disagrees_with_the_grid,
-            fail_if_kernel_grids_withhold_their_points,
-        )
-
         user_regime = context.user_regimes[context.regime_name]
         _fail_if_nnbegm_phase_variation(
             regime_name=context.regime_name,
@@ -477,7 +476,7 @@ class NNBEGM(TwoMarginSolver):
             case AdaptiveOuterMesh():
                 kernel_grids["outer grid"] = bound.outer_search.initial_grid
         fail_if_kernel_grids_withhold_their_points(
-            grids=kernel_grids,
+            grids=frozendict(kernel_grids),
             regime_name=context.regime_name,
             solver_name="NNBEGM",
         )
@@ -509,13 +508,20 @@ class NNBEGM(TwoMarginSolver):
         bound = cast("_BoundNNBEGM", self)
         bound.inner.validate_build(context=context)
 
-    def build_period_kernels(  # noqa: C901, PLR0915
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
+        """Build one nested period adapter per period, wrapping inner kernels."""
+        return self._build_owned_period_kernels(context=context, materializer=None)[0]
+
+    def _build_owned_period_kernels[M: DatedGenerationMaterializer | None](  # noqa: C901, PLR0912, PLR0915
         self,
         *,
         context: SolverBuildContext,
-        materializer: DatedGenerationMaterializer | None = None,
-    ) -> SolutionKernels:
+        materializer: M,
+    ) -> tuple[SolutionKernels, M]:
         r"""Build one nested period adapter per period, wrapping inner kernels.
+
+        The kernels come with the owner, which holds the grids and templates the
+        build placed.
 
         Mirrors the NEGM keeper/adjuster split with an NB-EGM inner:
 
@@ -536,29 +542,27 @@ class NNBEGM(TwoMarginSolver):
         period_group_keys: dict[int, Hashable] = {}
         resolved_by_period: dict[int, SolverBuildContext] = {}
         outer_target_function_by_period: dict[
-            int, Callable[..., Mapping[str, FloatND]]
+            int, Callable[..., frozendict[str, FloatND]]
         ] = {}
         grouped_param_checks = []
-        reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
-        ] = {}
-        query_input_authorities: dict[
+        reader_capabilities: frozendict[int, TargetReaderCapabilities] = frozendict()
+        query_input_authorities: frozendict[
             int,
             tuple[
                 tuple[RegimeName, int, PostDecisionBoundSpec],
                 ...,
             ],
-        ] = {}
-        reader_periods: set[int] = set()
+        ] = frozendict()
+        reader_periods: frozenset[int] = frozenset()
         keeper_continuation_spec = None
-        for group_key, periods in grouped_periods.items():
+        for group_key, periods in grouped_periods:
             # The complete key above has already established that every period in
             # this group may share one concrete inner build. Resolve that pool once,
             # then narrow only the source regime's active-period tuple before handing
             # it to NBEGM. Otherwise the inner builder pairs this representative pool
             # with foreign periods and retains checks for combinations the model never
             # evaluates. The target regimes' lifecycle metadata remains intact.
-            group_periods = tuple(periods)
+            group_periods = periods
             representative_period = group_periods[0]
             keeper_role_model = _bind_nnbegm_keeper_query_model(
                 inner_models=inner_models, representative_period=representative_period
@@ -592,8 +596,10 @@ class NNBEGM(TwoMarginSolver):
                 )
             # The inner kernels publish values without the member axis; the
             # republished programs append it.
-            adjuster_group = bound.inner.build_inner_period_kernels(
-                context=adjuster_context, materializer=materializer
+            adjuster_group, materializer = (
+                bound.inner._build_owned_inner_period_kernels(  # noqa: SLF001
+                    context=adjuster_context, materializer=materializer
+                )
             )
             no_adjustment_func = (
                 group_context.functions[bound.outer_no_adjustment_candidate]
@@ -623,17 +629,18 @@ class NNBEGM(TwoMarginSolver):
                     keeper_context,
                     nbegm_source_query_model=inner_models["keeper"],
                 )
-            keeper_group = bound.inner.build_inner_period_kernels(
+            keeper_group, materializer = bound.inner._build_owned_inner_period_kernels(  # noqa: SLF001
                 context=keeper_context, materializer=materializer
             )
-            _merge_nnbegm_reader_contracts(
+            group_capabilities, group_authorities = _nnbegm_reader_contracts(
                 keeper=keeper_group,
                 adjuster=adjuster_group,
                 periods=group_periods,
                 seen_periods=reader_periods,
-                capabilities=reader_capabilities,
-                authorities=query_input_authorities,
             )
+            reader_periods |= frozenset(group_periods)
+            reader_capabilities |= group_capabilities
+            query_input_authorities |= group_authorities
             outer_target_function = _nnbegm_outer_replay_function(
                 functions=group_context.functions,
                 outer_post_decision=bound.outer_post_decision,
@@ -683,22 +690,17 @@ class NNBEGM(TwoMarginSolver):
                 build_kernel = functools.partial(
                     _FiniteNNBEGMPeriodKernel, outer_search=search
                 )
-                outer_grid_values = (
-                    search.grid.to_jax()
-                    if materializer is None
-                    else materializer.materialize_grid(spec=search.grid)
-                )
                 if materializer is None:
+                    outer_grid_values = search.grid.to_jax()
                     template = _stack_carry_template(
                         template=cast("EGMCarry", inner_template),
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
                     )
                 else:
-                    from _lcm.solution.negm import (  # noqa: PLC0415
-                        _stack_owned_carry_template,
+                    outer_grid_values, materializer = (
+                        materializer.with_materialized_grid(spec=search.grid)
                     )
-
-                    template = _stack_owned_carry_template(
+                    template, materializer = _stack_owned_carry_template(
                         template=cast("EGMCarry", inner_template),
                         n_candidates=int(outer_grid_values.shape[0]) + 1,
                         materializer=materializer,
@@ -749,23 +751,22 @@ class NNBEGM(TwoMarginSolver):
         # The representative age's outer nodes. Each period's own endpoints are
         # read off that period's nodes wherever it declares them, so this is
         # only the fallback for an age-invariant outer grid.
-        representative_outer_values = (
-            context.grids[bound.outer_state].to_jax()
-            if materializer is None
-            else materializer.materialize_grid(spec=context.grids[bound.outer_state])
-        )
-        owned_savings = (
-            None
-            if materializer is None
-            else materializer.materialize_grid(spec=spec.savings_grid)
-        )
-        owned_liquid = (
-            None
-            if materializer is None
-            else materializer.materialize_grid(
+        owned_savings = None
+        owned_liquid = None
+        if materializer is None:
+            representative_outer_values = context.grids[bound.outer_state].to_jax()
+        else:
+            representative_outer_values, materializer = (
+                materializer.with_materialized_grid(
+                    spec=context.grids[bound.outer_state]
+                )
+            )
+            owned_savings, materializer = materializer.with_materialized_grid(
+                spec=spec.savings_grid
+            )
+            owned_liquid, materializer = materializer.with_materialized_grid(
                 spec=context.grids[spec.continuous_state]
             )
-        )
         layout = (
             self.egm_continuation_layout
             if materializer is None
@@ -775,82 +776,82 @@ class NNBEGM(TwoMarginSolver):
             )
         )
 
-        branch_aggregation_by_period = {
-            period: _resolve_branch_fixed_cost(
-                aggregator=bound.branch_aggregator,
-                context=resolved_by_period[period],
-            )
-            for period in adjuster_by_period
-        }
-        period_kernels = MappingProxyType(
+        branch_aggregation_by_period = frozendict(
             {
-                period: build_kernel(
-                    keeper_kernel=keeper_by_period[period],
-                    adjuster_kernel=adjuster_kernel,
-                    regime_name=context.regime_name,
-                    outer_grid_values=outer_grid_values,
-                    outer_state_name=bound.outer_state,
-                    outer_state_domain=_outer_state_domain_at(
-                        period=period,
-                        period_to_state_nodes=context.period_to_state_nodes,
-                        outer_state=bound.outer_state,
-                        representative_outer_values=representative_outer_values,
-                        materializer=materializer,
-                    ),
-                    outer_post_decision=bound.outer_post_decision,
-                    outer_target_function=outer_target_function_by_period[period],
-                    outer_dispatch_width=context.axis_widths.get(OUTER_CANDIDATE_AXIS),
-                    outer_action=bound.outer_action,
-                    inner_action=inner_action,
-                    resources_target=spec.budget_target,
-                    savings_lower_bound=float(spec.savings_grid.to_jax()[0])
-                    if materializer is None
-                    else float(
-                        materializer.evaluate_validation(
-                            function=_nnbegm_grid_first,
-                            arguments={"points": owned_savings},
-                        )
-                    ),
-                    liquid_grid_values=context.grids[spec.continuous_state].to_jax()
-                    if materializer is None
-                    else owned_liquid,
-                    liquid_state_name=spec.continuous_state,
-                    outer_no_adjustment_name=bound.outer_no_adjustment_candidate,
-                    inverse_marginal=_nested_inverse_marginal(
-                        context=resolved_by_period[period],
-                        rows_on_state_grid=layout.rows_share_state_grid,
-                        inner_action=inner_action,
-                        savings_top=float(spec.savings_grid.to_jax()[-1])
-                        if materializer is None
-                        else float(
-                            materializer.evaluate_validation(
-                                function=_nnbegm_grid_last,
-                                arguments={"points": owned_savings},
-                            )
-                        ),
-                    ),
-                    row_discrete_state_names=row_discrete_state_names,
-                    row_passive_state_names=row_passive_state_names,
-                    inner_discrete_action_names=tuple(
-                        context.state_action_space.discrete_actions
-                    ),
-                    replay_functions=resolved_by_period[period].functions,
-                    replay_bindable_names=(
-                        context.flat_param_names
-                        | {"period", "age"}
-                        | set(context.state_action_space.state_names)
-                    ),
-                    replay_state_names=frozenset(
-                        context.state_action_space.state_names
-                    ),
-                    branch_fixed_cost=branch_aggregation_by_period[period][0],
-                    branch_scale_function=branch_aggregation_by_period[period][1],
-                    query_model=query_model,
-                    members=context.members,
+                period: _resolve_branch_fixed_cost(
+                    aggregator=bound.branch_aggregator,
+                    context=resolved_by_period[period],
                 )
-                for period, adjuster_kernel in adjuster_by_period.items()
+                for period in adjuster_by_period
             }
         )
+
+        built_kernels: dict[int, _NNBEGMPeriodKernel] = {}
+        for period, adjuster_kernel in adjuster_by_period.items():
+            # The owner's reads keep the original argument order: domain, then
+            # the savings grid's first and last node.
+            outer_state_domain, materializer = _outer_state_domain_at(
+                period=period,
+                period_to_state_nodes=context.period_to_state_nodes,
+                outer_state=bound.outer_state,
+                representative_outer_values=representative_outer_values,
+                materializer=materializer,
+            )
+            if materializer is None:
+                savings_lower_bound = float(spec.savings_grid.to_jax()[0])
+                savings_top = float(spec.savings_grid.to_jax()[-1])
+                liquid_grid_values = context.grids[spec.continuous_state].to_jax()
+            else:
+                savings_first, materializer = materializer.with_validation(
+                    function=_nnbegm_grid_first,
+                    arguments=frozendict({"points": owned_savings}),
+                )
+                savings_lower_bound = float(savings_first)
+                liquid_grid_values = cast("Float1D", owned_liquid)
+                savings_last, materializer = materializer.with_validation(
+                    function=_nnbegm_grid_last,
+                    arguments=frozendict({"points": owned_savings}),
+                )
+                savings_top = float(savings_last)
+            built_kernels[period] = build_kernel(
+                keeper_kernel=keeper_by_period[period],
+                adjuster_kernel=adjuster_kernel,
+                regime_name=context.regime_name,
+                outer_grid_values=outer_grid_values,
+                outer_state_name=bound.outer_state,
+                outer_state_domain=outer_state_domain,
+                outer_post_decision=bound.outer_post_decision,
+                outer_target_function=outer_target_function_by_period[period],
+                outer_dispatch_width=context.axis_widths.get(OUTER_CANDIDATE_AXIS),
+                outer_action=bound.outer_action,
+                inner_action=inner_action,
+                resources_target=spec.budget_target,
+                savings_lower_bound=savings_lower_bound,
+                liquid_grid_values=liquid_grid_values,
+                liquid_state_name=spec.continuous_state,
+                outer_no_adjustment_name=bound.outer_no_adjustment_candidate,
+                inverse_marginal=_nested_inverse_marginal(
+                    context=resolved_by_period[period],
+                    rows_on_state_grid=layout.rows_share_state_grid,
+                    inner_action=inner_action,
+                    savings_top=savings_top,
+                ),
+                row_discrete_state_names=row_discrete_state_names,
+                row_passive_state_names=row_passive_state_names,
+                inner_discrete_action_names=context.state_action_space.discrete_action_names,
+                replay_functions=resolved_by_period[period].functions,
+                replay_bindable_names=(
+                    context.flat_param_names
+                    | {"period", "age"}
+                    | set(context.state_action_space.state_names)
+                ),
+                replay_state_names=frozenset(context.state_action_space.state_names),
+                branch_fixed_cost=branch_aggregation_by_period[period][0],
+                branch_scale_function=branch_aggregation_by_period[period][1],
+                query_model=query_model,
+                members=context.members,
+            )
+        period_kernels = frozendict(built_kernels)
         # The bridged outer envelope folds candidates pointwise on shared inner
         # abscissae. Plain rows use the liquid grid; compiled feasibility augments
         # keeper and adjuster identically, and the forwarded spec retains that
@@ -864,9 +865,9 @@ class NNBEGM(TwoMarginSolver):
         )
         return SolutionKernels(
             period_kernels=period_kernels,
-            period_group_keys=MappingProxyType(period_group_keys),
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_input_authorities or None,
+            period_group_keys=frozendict(period_group_keys),
+            continuation_reader_capabilities=(reader_capabilities or None),
+            query_input_authorities=(query_input_authorities or None),
             continuation_spec=(
                 None
                 if keeper_egm_spec is None
@@ -890,7 +891,7 @@ class NNBEGM(TwoMarginSolver):
                 if scale_check is None
                 else (*grouped_param_checks, scale_check)
             ),
-        )
+        ), materializer
 
 
 def _nnbegm_outer_replay_function(
@@ -898,7 +899,7 @@ def _nnbegm_outer_replay_function(
     functions: EconFunctionsMapping,
     outer_post_decision: FunctionName,
     outer_no_adjustment_candidate: FunctionName | None,
-) -> Callable[..., Mapping[str, FloatND]]:
+) -> Callable[..., frozendict[str, FloatND]]:
     """Compile the declared outer transition and optional keeper replay targets."""
     replay_targets = [outer_post_decision]
     if outer_no_adjustment_candidate is not None:
@@ -907,6 +908,7 @@ def _nnbegm_outer_replay_function(
         functions=functions,
         targets=replay_targets,
         return_type="dict",
+        return_immutables=True,
         set_annotations=True,
     )
 
@@ -1034,14 +1036,12 @@ class _NestedArgumentBuilder:
     outer_node: _OuterNodeBinding | None
     """The node bound into the flat params, or `None` for the keeper."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the inner program's arguments for the (possibly bound) context."""
         if self.outer_node is None:
             return self.inner(context)
         bound_flat_params = _with_outer_post_decision(
-            flat_params=cast("FlatParams", context.flat_params),
+            flat_params=context.flat_params,
             regime_name=self.outer_node.regime_name,
             outer_post_decision=self.outer_node.outer_post_decision,
             value=self.outer_node.value,
@@ -1098,7 +1098,7 @@ class _NNBEGMPeriodKernel:
     outer_post_decision: FunctionName
     """Name of the outer post-decision function bound per outer-grid node."""
 
-    outer_target_function: Callable[..., Mapping[str, FloatND]]
+    outer_target_function: Callable[..., frozendict[str, FloatND]]
     """Resolved solve-phase DAG used to recover the outer action bank."""
 
     outer_dispatch_width: int | None
@@ -1208,7 +1208,7 @@ class _NNBEGMPeriodKernel:
     values without it, and the kernel appends it to the collapsed value.
     """
 
-    _core_programs: MappingProxyType[str, CoreProgram] = field(
+    _core_programs: frozendict[str, CoreProgram] = field(
         init=False, repr=False, compare=False
     )
     """The republished graph, the keeper's programs then the adjuster's, each
@@ -1245,13 +1245,16 @@ class _NNBEGMPeriodKernel:
             ),
         ):
             for name, program in core_program_graph(kernel=kernel).items():
-                retained_artifact_payload_types = dict(
-                    program.retained_artifact_payload_types
-                )
-                if SIMULATION_POLICY in program.retained_artifact_keys:
-                    retained_artifact_payload_types[SIMULATION_POLICY] = (
-                        self._published_policy_type
+                retained_artifact_payload_types = (
+                    frozendict(
+                        {
+                            **program.retained_artifact_payload_types,
+                            SIMULATION_POLICY: self._published_policy_type,
+                        }
                     )
+                    if SIMULATION_POLICY in program.retained_artifact_keys
+                    else program.retained_artifact_payload_types
+                )
                 graph_key = f"{role}:{name}"
                 role_reads = (
                     self.keeper_value_reads
@@ -1289,21 +1292,32 @@ class _NNBEGMPeriodKernel:
                     argument_builder=_NestedArgumentBuilder(
                         inner=program.argument_builder, outer_node=outer_node
                     ),
-                    retained_artifact_payload_types=(retained_artifact_payload_types),
+                    retained_artifact_payload_types=retained_artifact_payload_types,
                 )
                 programs[graph_key] = with_member_axis(
                     program=programs[graph_key], members=self.members
                 )
-        object.__setattr__(self, "_core_programs", MappingProxyType(programs))
+        object.__setattr__(self, "_core_programs", frozendict(programs))
 
     @property
     def _published_policy_type(self) -> type[NNBEGMSimPolicy | NestedEGMSimPolicy]:
         """Return the final policy type assembled by this composite kernel."""
         raise NotImplementedError
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the keeper's programs, then the adjuster's, each in its order."""
+        return tuple(
+            f"{role}:{name}"
+            for role, kernel in (
+                ("keeper", self.keeper_kernel),
+                ("adjuster", self.adjuster_kernel),
+            )
+            for name in core_program_order(kernel=kernel)
+        )
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams
@@ -1322,10 +1336,10 @@ class _NNBEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1385,10 +1399,10 @@ class _NNBEGMPeriodKernel:
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1398,11 +1412,11 @@ class _NNBEGMPeriodKernel:
         raise NotImplementedError
 
     def _role_cores(
-        self, *, compiled_cores: Mapping[str, Callable[..., PytreeValue]], role: str
-    ) -> Mapping[str, Callable[..., PytreeValue]]:
+        self, *, compiled_cores: frozendict[str, Callable[..., PytreeValue]], role: str
+    ) -> frozendict[str, Callable[..., PytreeValue]]:
         """Select one role's inner cores, each value read without the member axis."""
         cores = _subcores(compiled_cores=compiled_cores, role=role)
-        return MappingProxyType(
+        return frozendict(
             {
                 name: functools.partial(
                     _core_without_member_axis, core=core, members=self.members
@@ -1416,10 +1430,10 @@ class _NNBEGMPeriodKernel:
     def _solve_keeper(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1443,10 +1457,10 @@ class _NNBEGMPeriodKernel:
         self,
         *,
         node: FloatND,
-        adjuster_cores: Mapping[str, Callable[..., PytreeValue]],
+        adjuster_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1514,7 +1528,9 @@ class _NNBEGMPeriodKernel:
             RegimeInitializationError: If the outer action does not enter the
                 declared map affinely with an exactly invertible coefficient.
         """
-        params = dict(regime_kernel_params(flat_params, regime_name=self.regime_name))
+        params = dict(
+            regime_kernel_params(flat_params=flat_params, regime_name=self.regime_name)
+        )
         accepted = inspect.signature(self.outer_target_function).parameters
         scalar = jnp.zeros(())
         pool: dict[ReferenceName, EconFunctionArg] = {
@@ -1529,11 +1545,15 @@ class _NNBEGMPeriodKernel:
             "period": jnp.int32(period),
             "age": ages.values[period],
         }
-        bound = {name: value for name, value in pool.items() if name in accepted}
+        # The map's own signature orders its arguments.
+        arg_names = tuple(name for name in accepted if name in pool)
+        bound = frozendict({name: pool[name] for name in arg_names})
         return certify_declared_outer_inverse(
             func=self.outer_target_function,
-            arg_names=tuple(bound),
-            abstract_args=abstract_like(tuple(bound.values())),
+            arg_names=arg_names,
+            abstract_args=abstract_like(
+                values_in_order(mapping=bound, names=arg_names)
+            ),
             outer_action_name=self.outer_action,
             outer_post_decision_name=self.outer_post_decision,
             outer_state_domain=self.outer_state_domain,
@@ -1599,26 +1619,32 @@ class _NNBEGMPeriodKernel:
         """
         state_shape = candidate_inner_action.shape[1:]
         n_state_axes = len(state_names)
-        state_inputs = {
-            name: jnp.asarray(state_action_space.states[name]).reshape(
-                (1,) * axis
-                + (jnp.asarray(state_action_space.states[name]).shape[0],)
-                + (1,) * (n_state_axes - axis - 1)
-            )
-            for axis, name in enumerate(state_names)
-        }
+        state_inputs = frozendict(
+            {
+                name: jnp.asarray(state_action_space.states[name]).reshape(
+                    (1,) * axis
+                    + (jnp.asarray(state_action_space.states[name]).shape[0],)
+                    + (1,) * (n_state_axes - axis - 1)
+                )
+                for axis, name in enumerate(state_names)
+            }
+        )
         if discrete_action_names:
             if candidate_discrete_actions is None:
                 raise ValueError("NNBEGM discrete replay is missing candidate codes.")
-            discrete_inputs = {
-                name: candidate_discrete_actions[:, position].reshape(
-                    (candidate_inner_action.shape[0],) + (1,) * n_state_axes
-                )
-                for position, name in enumerate(discrete_action_names)
-            }
+            discrete_inputs = frozendict(
+                {
+                    name: candidate_discrete_actions[:, position].reshape(
+                        (candidate_inner_action.shape[0],) + (1,) * n_state_axes
+                    )
+                    for position, name in enumerate(discrete_action_names)
+                }
+            )
         else:
-            discrete_inputs = {}
-        params = dict(regime_kernel_params(flat_params, regime_name=self.regime_name))
+            discrete_inputs = frozendict({})
+        params = regime_kernel_params(
+            flat_params=flat_params, regime_name=self.regime_name
+        )
         accepted = inspect.signature(self.outer_target_function).parameters
 
         bind = _OuterTargetArguments(
@@ -1714,13 +1740,13 @@ class _OuterTargetArguments:
     through a map defined per solve.
     """
 
-    params: Mapping[str, EconFunctionArg]
+    params: FlatRegimeParams
     """The regime's flat parameters at this period."""
 
-    state_inputs: Mapping[StateName, EconFunctionArg]
+    state_inputs: frozendict[StateName, EconFunctionArg]
     """The state grids, each broadcast onto its own axis of the candidate bank."""
 
-    discrete_inputs: Mapping[ActionName, EconFunctionArg]
+    discrete_inputs: frozendict[ActionName, EconFunctionArg]
     """The candidate discrete-action codes, or empty for a continuous-only regime."""
 
     inner_action: ActionName
@@ -1741,7 +1767,7 @@ class _OuterTargetArguments:
     accepted: frozenset[str]
     """The argument names the outer target map declares."""
 
-    def __call__(self, outer_action: FloatND) -> dict[str, EconFunctionArg]:
+    def __call__(self, outer_action: FloatND) -> frozendict[str, EconFunctionArg]:
         """Return the arguments the outer target map takes at one outer action."""
         pool = {
             **self.params,
@@ -1752,7 +1778,9 @@ class _OuterTargetArguments:
             "period": jnp.int32(self.period),
             "age": self.age,
         }
-        return {name: value for name, value in pool.items() if name in self.accepted}
+        return frozendict(
+            (name, value) for name, value in pool.items() if name in self.accepted
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1764,7 +1792,7 @@ class _OuterPostDecisionForward:
     declaration the solve used.
     """
 
-    outer_target_function: Callable[..., Mapping[str, FloatND]]
+    outer_target_function: Callable[..., frozendict[str, FloatND]]
     """The regime's outer target map, returning its post-decision outputs."""
 
     arguments: _OuterTargetArguments
@@ -1802,10 +1830,10 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1907,8 +1935,6 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             V_arr = jnp.asarray(ready_value)
             del chunk_results, adjuster_result
 
-        from _lcm.egm.outer_envelope import stack_candidate_carries  # noqa: PLC0415
-
         carry = stack_candidate_carries(
             candidates=(keeper_carry, *adjuster_carries),
             nan_is_infeasible=True,
@@ -1927,13 +1953,13 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             )
             return FeasibilityKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
-                replay=(
+                continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=frozendict(
                     {
                         SIMULATION_POLICY: self._finite_replay_policy(
                             replay_capability=replay_capability,
                             keeper_result=keeper_result,
-                            adjuster_results=adjuster_results,
+                            adjuster_results=tuple(adjuster_results),
                             state_action_space=state_action_space,
                             flat_params=flat_params,
                             period=period,
@@ -1951,24 +1977,28 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             )
         if not retain_replay:
             return inherited.publish(
-                KernelOutput(value=V_arr, continuations={EGM_CONTINUATION: carry})
+                KernelOutput(
+                    value=V_arr, continuations=frozendict({EGM_CONTINUATION: carry})
+                )
             )
         return inherited.publish(
             KernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: carry},
-                replay={
-                    SIMULATION_POLICY: self._finite_replay_policy(
-                        replay_capability=replay_capability,
-                        keeper_result=keeper_result,
-                        adjuster_results=adjuster_results,
-                        state_action_space=state_action_space,
-                        flat_params=flat_params,
-                        period=period,
-                        ages=ages,
-                        logger=logger,
-                    )
-                },
+                continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=frozendict(
+                    {
+                        SIMULATION_POLICY: self._finite_replay_policy(
+                            replay_capability=replay_capability,
+                            keeper_result=keeper_result,
+                            adjuster_results=tuple(adjuster_results),
+                            state_action_space=state_action_space,
+                            flat_params=flat_params,
+                            period=period,
+                            ages=ages,
+                            logger=logger,
+                        )
+                    }
+                ),
             )
         )
 
@@ -1977,7 +2007,7 @@ class _FiniteNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         *,
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
-        adjuster_results: list[KernelOutput],
+        adjuster_results: tuple[KernelOutput, ...],
         state_action_space: StateActionSpace,
         flat_params: FlatParams,
         period: int,
@@ -2073,10 +2103,10 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         replay_capability: OuterReplayCapability,
         keeper_result: KernelOutput,
         retain_replay: bool,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -2096,13 +2126,11 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         capability gates publication rather than the search.
         """
         config = self.outer_search
-        cache: dict[float, OuterCandidateResult] = {}
         solve_nodes = _AdaptiveNodeSolver(
             kernel=self,
             adjuster_cores=self._role_cores(
                 compiled_cores=compiled_cores, role="adjuster"
             ),
-            cache=cache,
             dispatch_width=self.outer_dispatch_width,
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
@@ -2119,9 +2147,10 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             fail_closed=config.fail_closed,
         )
         mesh_nodes_host = np.asarray(mesh.nodes)
+        cache = solve_nodes.solved()
         bank = build_outer_candidate_bank(
             outer_nodes=mesh.nodes,
-            results=[cache[float(node)] for node in mesh_nodes_host],
+            results=tuple(cache[float(node)] for node in mesh_nodes_host),
         )
         if self.branch_fixed_cost is None:
             fixed_cost_scale = None
@@ -2130,7 +2159,7 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
             fixed_cost_scale = _resolve_branch_scale(
                 scale_function=self.branch_scale_function,
                 regime_params=regime_kernel_params(
-                    flat_params, regime_name=self.regime_name
+                    flat_params=flat_params, regime_name=self.regime_name
                 ),
                 period=period,
                 ages=ages,
@@ -2257,9 +2286,9 @@ class _AdaptiveNNBEGMPeriodKernel(_NNBEGMPeriodKernel):
         return inherited.publish(
             KernelOutput(
                 value=collapse.V_arr,
-                continuations={EGM_CONTINUATION: collapse.carry},
-                replay=replay,
-                auxiliary=auxiliary,
+                continuations=frozendict({EGM_CONTINUATION: collapse.carry}),
+                replay=frozendict(replay),
+                auxiliary=frozendict(auxiliary),
             )
         )
 
@@ -2350,8 +2379,15 @@ def _nnbegm_query_period_groups(
     context: SolverBuildContext,
     query_model: NBEGMQueryModel | None,
     outer_search: OuterSearch,
-) -> tuple[Mapping[str, NBEGMQueryModel] | None, dict[Hashable, list[int]]]:
-    """Validate canonical inner authorities and group periods by their real targets."""
+) -> tuple[
+    frozendict[str, NBEGMQueryModel] | None,
+    tuple[tuple[Hashable, tuple[int, ...]], ...],
+]:
+    """Validate canonical inner authorities and group periods by their real targets.
+
+    The groups come in the order of their first active period, each with its
+    periods in the order of the regime's active periods.
+    """
     inner_models = None
     if query_model is not None:
         if (
@@ -2374,8 +2410,9 @@ def _nnbegm_query_period_groups(
     # `next_<durable>` $= (1 - \delta)\, s_t^\textit{post-dec}$ is therefore
     # the stock the continuation is read at, not the raw node the outer
     # search picked.
-    grouped_periods: dict[Hashable, list[int]] = {}
-    for step in context.regimes_to_active_periods[context.regime_name]:
+    steps = context.regimes_to_active_periods[context.regime_name]
+    keys: list[Hashable] = []
+    for step in steps:
         targets = (
             ()
             if step == context.solution_reachability.n_steps - 1
@@ -2391,24 +2428,33 @@ def _nnbegm_query_period_groups(
         )
         if query_model is not None:
             key = (key, query_model.authority)
-        grouped_periods.setdefault(key, []).append(step)
+        keys.append(key)
 
-    return inner_models, grouped_periods
+    return inner_models, tuple(
+        (
+            group_key,
+            tuple(
+                step for step, key in zip(steps, keys, strict=True) if key == group_key
+            ),
+        )
+        for group_key in unique_in_order(tuple(keys))
+    )
 
 
-def _merge_nnbegm_reader_contracts(
+def _nnbegm_reader_contracts(
     *,
     keeper: SolutionKernels,
     adjuster: SolutionKernels,
     periods: tuple[int, ...],
-    seen_periods: set[int],
-    capabilities: dict[int, Mapping[RegimeName, ContinuationCapabilities]],
-    authorities: dict[
-        int,
-        tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...],
-    ],
-) -> None:
-    """Forward matching actual inner readers across disjoint source-period groups."""
+    seen_periods: frozenset[int],
+) -> tuple[
+    frozendict[int, TargetReaderCapabilities],
+    frozendict[int, tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...]],
+]:
+    """Return one source-period group's matching inner readers to forward.
+
+    Groups must be disjoint: `seen_periods` holds the earlier groups' periods.
+    """
     if (
         keeper.continuation_reader_capabilities
         != adjuster.continuation_reader_capabilities
@@ -2421,21 +2467,19 @@ def _merge_nnbegm_reader_contracts(
     group_periods = set(periods)
     if group_periods & seen_periods:
         raise TypeError("Nested child reader source-period groups overlap.")
-    group_capabilities = adjuster.continuation_reader_capabilities or {}
-    group_authorities = adjuster.query_input_authorities or {}
+    group_capabilities = adjuster.continuation_reader_capabilities or frozendict()
+    group_authorities = adjuster.query_input_authorities or frozendict()
     if (
         set(group_capabilities) - group_periods
         or set(group_authorities) - group_periods
     ):
         raise TypeError("Nested child readers exceed their source-period group.")
-    seen_periods.update(group_periods)
-    capabilities.update(group_capabilities)
-    authorities.update(group_authorities)
+    return group_capabilities, group_authorities
 
 
 def _bind_nnbegm_keeper_query_model(
     *,
-    inner_models: Mapping[str, NBEGMQueryModel] | None,
+    inner_models: frozendict[str, NBEGMQueryModel] | None,
     representative_period: int,
 ) -> NBEGMQueryModel | None:
     """Bind the canonical keeper once to its proved group's period pool."""
@@ -2463,10 +2507,12 @@ def _prepare_nnbegm_query_inner_pair(
         keeper=keeper,
         adjuster=adjuster,
         model=role_model,
-        state_grids={
-            name: group_context.grids[name].to_jax()
-            for name in role_model.authority.state_names
-        },
+        state_grids=frozendict(
+            {
+                name: group_context.grids[name].to_jax()
+                for name in role_model.authority.state_names
+            }
+        ),
     )
 
 
@@ -2510,7 +2556,7 @@ def _with_declared_nested_reads(
     )
     return replace(
         kernel,
-        keeper_value_reads=_role_carry_reads(
+        keeper_value_reads=ride_along_carry_reads(
             inner=kernel.keeper_kernel,
             context=context,
             period=period,
@@ -2518,7 +2564,7 @@ def _with_declared_nested_reads(
             core_key="keeper",
             reachable=reachable,
         ),
-        adjuster_value_reads=_role_carry_reads(
+        adjuster_value_reads=ride_along_carry_reads(
             inner=kernel.adjuster_kernel,
             context=context,
             period=period,
@@ -2526,33 +2572,6 @@ def _with_declared_nested_reads(
             core_key="adjuster",
             reachable=reachable,
         ),
-    )
-
-
-def _role_carry_reads(
-    *,
-    inner: _RideAlongNBEGMPeriodKernel,
-    context: SolverBuildContext,
-    period: int,
-    regime_name: RegimeName,
-    core_key: str,
-    reachable: frozenset[RegimeName],
-) -> tuple[ValueRead, ...]:
-    """Return one inner role's read per published leaf of its reachable targets."""
-    return tuple(
-        read
-        for target, template in published_continuation_templates(
-            continuation_specs=context.continuation_specs,
-            targets=inner.stateful_targets & reachable,
-        ).items()
-        for read in continuation_leaf_reads(
-            template=template,
-            artifact_key=EGM_CONTINUATION,
-            target=target,
-            source_regime=regime_name,
-            source_period=period,
-            core_key=core_key,
-        )
     )
 
 
@@ -2570,12 +2589,8 @@ class _AdaptiveNodeSolver:
     kernel: _AdaptiveNNBEGMPeriodKernel
     """The period kernel whose adjuster branch each node is solved through."""
 
-    adjuster_cores: Mapping[str, Callable[..., PytreeValue]]
+    adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     """Immutable mapping of the adjuster's compiled core programs."""
-
-    cache: dict[float, OuterCandidateResult]
-    """Node value to its solved candidate; the driver's caller reads it back
-    to assemble the final bank."""
 
     dispatch_width: int | None
     """Mesh nodes dispatched per host loop step, or `None` for all pending."""
@@ -2583,10 +2598,10 @@ class _AdaptiveNodeSolver:
     state_action_space: StateActionSpace
     """The period's state-action space."""
 
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     """Immutable mapping of next-period regime name to its value array."""
 
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Immutable mapping of next-period regime name to its continuation payload."""
 
     flat_params: FlatParams
@@ -2601,6 +2616,15 @@ class _AdaptiveNodeSolver:
     logger: logging.Logger
     """Logger the adjuster kernel reports through."""
 
+    _cache: SharedCache[float, OuterCandidateResult] = field(
+        default_factory=SharedCache, init=False, repr=False, compare=False
+    )
+    """Node value to its solved candidate, published as each chunk is solved."""
+
+    def solved(self) -> frozendict[float, OuterCandidateResult]:
+        """Return the candidates solved so far, by node value."""
+        return self._cache.entries
+
     def __call__(self, nodes_arr: Float1D) -> FloatND:
         """Return the candidate values on `nodes_arr`, stacked in request order.
 
@@ -2608,7 +2632,7 @@ class _AdaptiveNodeSolver:
         sole positional argument.
         """
         requested = [float(node) for node in np.asarray(nodes_arr)]
-        pending = [node for node in requested if node not in self.cache]
+        pending = [node for node in requested if node not in self._cache.entries]
         for chunk_start, chunk_stop in _dispatch_bounds(
             n_items=len(pending), width=self.dispatch_width
         ):
@@ -2630,8 +2654,16 @@ class _AdaptiveNodeSolver:
             jax.block_until_ready(
                 [(result.V_arr, result.carry) for result in chunk_results]
             )
-            self.cache.update(zip(chunk, chunk_results, strict=True))
-        return jnp.stack([self.cache[node].V_arr for node in requested])
+            for node, result in zip(chunk, chunk_results, strict=True):
+                self._cache.get_or_build(
+                    key=node, build=functools.partial(_solved_node, result=result)
+                )
+        solved = self._cache.entries
+        return jnp.stack([solved[node].V_arr for node in requested])
+
+
+def _solved_node(*, result: OuterCandidateResult) -> OuterCandidateResult:
+    return result
 
 
 def derive_nnbegm_replay_capability(
@@ -2778,11 +2810,11 @@ def _core_without_member_axis(
 
 
 def _subcores(
-    *, compiled_cores: Mapping[str, Callable[..., PytreeValue]], role: str
-) -> Mapping[str, Callable[..., PytreeValue]]:
+    *, compiled_cores: frozendict[str, Callable[..., PytreeValue]], role: str
+) -> frozendict[str, Callable[..., PytreeValue]]:
     """Select one role's inner cores, stripping the `role:` prefix."""
     token = f"{role}:"
-    return MappingProxyType(
+    return frozendict(
         {
             key.removeprefix(token): core
             for key, core in compiled_cores.items()
@@ -2802,7 +2834,7 @@ def _nnbegm_inner_action(
     """
     names = [
         name
-        for name in context.state_action_space.continuous_actions
+        for name in context.state_action_space.continuous_action_names
         if name != outer_action
     ]
     if len(names) != 1:
@@ -2814,16 +2846,14 @@ def _nnbegm_inner_action(
     return names[0]
 
 
-def _outer_state_domain_at(
+def _outer_state_domain_at[M: DatedGenerationMaterializer | None](
     *,
     period: int,
-    period_to_state_nodes: (
-        MappingProxyType[int, MappingProxyType[StateName, Float1D]] | None
-    ),
+    period_to_state_nodes: (frozendict[int, frozendict[StateName, Float1D]] | None),
     outer_state: StateName,
     representative_outer_values: Float1D,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> tuple[float, float]:
+    materializer: M,
+) -> tuple[tuple[float, float], M]:
     """Return the outer state's declared endpoints in one period.
 
     A domain endpoint is a node value, so it is the solved period's own. With an
@@ -2841,7 +2871,8 @@ def _outer_state_domain_at(
             wherever the period declares none of its own.
 
     Returns:
-        Tuple of the outer state's lowest and highest node in that period.
+        Tuple of the outer state's lowest and highest node in that period, and
+        the owner that holds what reading them placed.
     """
     nodes = (
         representative_outer_values
@@ -2850,20 +2881,15 @@ def _outer_state_domain_at(
             outer_state, representative_outer_values
         )
     )
-    if materializer is not None:
-        return (
-            float(
-                materializer.evaluate_validation(
-                    function=_nnbegm_grid_first, arguments={"points": nodes}
-                )
-            ),
-            float(
-                materializer.evaluate_validation(
-                    function=_nnbegm_grid_last, arguments={"points": nodes}
-                )
-            ),
-        )
-    return float(nodes[0]), float(nodes[-1])
+    if materializer is None:
+        return (float(nodes[0]), float(nodes[-1])), materializer
+    first, materializer = materializer.with_validation(
+        function=_nnbegm_grid_first, arguments=frozendict({"points": nodes})
+    )
+    last, materializer = materializer.with_validation(
+        function=_nnbegm_grid_last, arguments=frozendict({"points": nodes})
+    )
+    return (float(first), float(last)), materializer
 
 
 def _nested_inverse_marginal(
@@ -2888,8 +2914,6 @@ def _nested_inverse_marginal(
     Anything else returns `None`: the solve is unaffected and simulation
     keeps the grid-argmax path.
     """
-    import inspect  # noqa: PLC0415
-
     if not rows_on_state_grid:
         return None
     closed_form = context.functions.get("inverse_marginal_utility")
@@ -2996,8 +3020,6 @@ def _resolve_branch_fixed_cost(
     the deterministic maximum, which would publish a value function for an
     aggregation the caller did not ask for.
     """
-    import inspect  # noqa: PLC0415
-
     _fail_if_aggregator_unsupported(aggregator)
     if not isinstance(aggregator, UniformObservedFixedCost):
         return None, None
@@ -3056,7 +3078,7 @@ def _branch_scale_check(
     *,
     regime_name: RegimeName,
     ages: TimeAxis,
-    branch_aggregation_by_period: Mapping[
+    branch_aggregation_by_period: frozendict[
         int, tuple[UniformObservedFixedCost | None, Callable[..., FloatND] | None]
     ],
 ) -> ParamCheck | None:
@@ -3069,11 +3091,15 @@ def _branch_scale_check(
     Returns `None` when no period aggregates a fixed cost, so a deterministic
     regime carries no check at all.
     """
+    # Ascending, so a failing check names the earliest period out of support.
     periods = tuple(
-        period
-        for period, (fixed_cost, _) in branch_aggregation_by_period.items()
-        if fixed_cost is not None
+        sorted(
+            period
+            for period, (fixed_cost, _) in branch_aggregation_by_period.items()
+            if fixed_cost is not None
+        )
     )
+
     if not periods:
         return None
 
@@ -3082,7 +3108,9 @@ def _branch_scale_check(
             regime_name=regime_name,
             periods=periods,
             branch_aggregation_by_period=branch_aggregation_by_period,
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            ),
             ages=ages,
         )
 
@@ -3093,7 +3121,7 @@ def _fail_if_branch_scale_outside_support(
     *,
     regime_name: RegimeName,
     periods: tuple[int, ...],
-    branch_aggregation_by_period: Mapping[
+    branch_aggregation_by_period: frozendict[
         int, tuple[UniformObservedFixedCost | None, Callable[..., FloatND] | None]
     ],
     regime_params: FlatRegimeParams,
@@ -3137,8 +3165,6 @@ def _resolve_branch_scale(
     ages: TimeAxis,
 ) -> FloatND:
     """Evaluate the fixed cost's per-period scalar scale at kernel-call time."""
-    import inspect  # noqa: PLC0415
-
     if scale_function is None:  # pragma: no cover - guarded at build time
         msg = "branch_fixed_cost set without a resolved scale function"
         raise RegimeInitializationError(msg)

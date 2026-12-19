@@ -2,9 +2,8 @@
 
 `sources.json` lists the certified sources once. Each profile references that list
 and carries an explicit override slot, `exclude_sources`, naming the inventory paths
-the profile drops. Regenerating the inventory keeps the slot, and an inventory in
-the older schema, where each profile repeated the whole list, upgrades to the
-reference form.
+the profile drops. Regenerating the inventory keeps the slot and refuses an inventory
+in another schema.
 """
 
 import copy
@@ -22,7 +21,6 @@ from tests.candidate_certificate.generate_sources import (
     build_inventory,
     canonical_json,
     profile_sources,
-    upgrade_inventory,
 )
 
 _REPO_ROOT = Path(__file__).parents[2]
@@ -44,23 +42,6 @@ def _inventory(**exclusions: list[str]) -> Inventory:
                 profile: {
                     "inventory": "sources",
                     "exclude_sources": exclusions.get(profile, []),
-                }
-                for profile in REQUIRED_PROFILES
-            }
-        },
-    }
-
-
-def _schema_one(**listed: list[dict[str, str]]) -> Inventory:
-    """Return an older-schema inventory whose profiles repeat their source lists."""
-    return {
-        "schema_version": "1",
-        "sources": copy.deepcopy(_SOURCES),
-        "derived_policy": {
-            "profiles": {
-                profile: {
-                    "candidate_sources": listed.get(profile, copy.deepcopy(_SOURCES)),
-                    "source_count": len(listed.get(profile, _SOURCES)),
                 }
                 for profile in REQUIRED_PROFILES
             }
@@ -163,31 +144,6 @@ def test_a_missing_profile_is_refused() -> None:
         profile_sources(inventory)
 
 
-def test_a_schema_one_inventory_upgrades_to_references() -> None:
-    """Profiles repeating the whole list become references with empty overrides."""
-    upgraded = upgrade_inventory(_schema_one())
-
-    assert (upgraded["schema_version"], upgraded["derived_policy"]) == (
-        "2",
-        _inventory()["derived_policy"],
-    )
-
-
-def test_a_schema_one_profile_listing_a_subset_upgrades_to_an_exclusion() -> None:
-    """A profile that listed only `a` and `c` excludes `b` after the upgrade."""
-    upgraded = upgrade_inventory(_schema_one(fast=[_SOURCES[0], _SOURCES[2]]))
-
-    assert profile_sources(upgraded)["fast"] == [_SOURCES[0], _SOURCES[2]]
-
-
-def test_a_schema_one_profile_with_an_unknown_source_is_refused() -> None:
-    """A profile entry absent from the inventory cannot become an exclusion."""
-    stray = {"path": "src/stray.py", "sha256": "d" * 64}
-
-    with pytest.raises(ValueError, match=re.escape("src/stray.py")):
-        upgrade_inventory(_schema_one(fast=[*_SOURCES, stray]))
-
-
 def test_regeneration_keeps_a_committed_override(certificate_root: Path) -> None:
     """A hand-set exclusion survives `build_inventory`."""
     path = certificate_root / INVENTORY_PATH
@@ -201,26 +157,14 @@ def test_regeneration_keeps_a_committed_override(certificate_root: Path) -> None
     assert profiles["fast"]["exclude_sources"] == [excluded]
 
 
-def test_regeneration_upgrades_a_schema_one_committed_inventory(
+def test_regeneration_refuses_a_committed_inventory_in_another_schema(
     certificate_root: Path,
 ) -> None:
-    """A committed profile that listed fewer sources regenerates as an exclusion."""
+    """A committed inventory in an earlier schema is refused, not carried forward."""
     generated = build_inventory(certificate_root)
-    sources = generated["sources"]
-    schema_one = {
-        "schema_version": "1",
-        "sources": sources,
-        "derived_policy": {
-            "profiles": {
-                "fast": {"candidate_sources": sources[1:]},
-                "certified": {"candidate_sources": sources},
-            }
-        },
-    }
     (certificate_root / INVENTORY_PATH).write_text(
-        canonical_json(schema_one), encoding="utf-8"
+        canonical_json({**generated, "schema_version": "1"}), encoding="utf-8"
     )
 
-    profiles = build_inventory(certificate_root)["derived_policy"]["profiles"]
-
-    assert profiles["fast"]["exclude_sources"] == [sources[0]["path"]]
+    with pytest.raises(ValueError, match="schema_version '1' is not '2'"):
+        build_inventory(certificate_root)

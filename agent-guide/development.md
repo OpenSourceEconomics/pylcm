@@ -7,13 +7,110 @@
   is no `metal` pixi environment, so Apple-Silicon GPU acceleration is not installable
   from this project
 - Functions are JIT-compiled during Model initialization for performance
-- `MappingProxyType` is registered as a JAX pytree for use in JIT-compiled functions
+- `frozendict` is a JAX pytree; JAX flattens it in sorted key order, like a `dict`
+- A mapping carries names and no order. Wherever positions are needed (a stacked
+  axis, a splatted call, a tuple handed to a compiled program), take them from an
+  explicit tuple of names the owning object holds, with `values_in_order` and
+  `key_by_names` from `_lcm.utils.containers`. The `mapping-order` hook
+  (`tests/ci/mapping_order.py`) reports a mapping view feeding a splat, `tuple`,
+  `list`, an array constructor or `enumerate` under `src/`; a deliberate one
+  carries `# noqa: MORxxx - <reason>`. The same check covers direct iteration
+  and comprehensions over mappings and their views throughout the source tree.
+  In `src/_lcm` and `src/lcm` it also reports a `for` loop over a mapping that
+  appends or yields, and a mapping unpacked into a tuple or list display
+  (`(*names, *m)`): walk a declared tuple of names (`regime_names_by_id`, a
+  `state_names` field, ascending periods) and index the mapping, or, where only
+  a message or the first error depends on the order, walk `sorted(m)` or
+  `in_message_order(m)`. A loop over a mapping that raises or returns an element
+  is reported in the files the hook's `--pick-files` lists; add a file there
+  once it is clean. `Model` keeps its regimes in the order of the regime ids,
+  but engine code still takes positions from the ids, not from that mapping.
+- A set has no order at all, and the iteration order of a set of names changes
+  with the interpreter's hash seed, so it differs between two processes. Never
+  turn a set into a `tuple` or `list`, a joined or formatted string, or the
+  order of a loop that appends, yields, raises or returns; take the order from
+  a declared tuple of names
+  (`tuple(name for name in declared if name in a_set)`), from a signature
+  (`inspect.signature(func).parameters`), or sort at an I/O boundary such as an
+  error message. A single element is taken by unpacking (`(only,) = a_set`),
+  not by `next(iter(a_set))`. The same hook reports these as `MOR006`; it knows
+  a set from its annotation, its construction, and the attributes and functions
+  every declaration under `src` types as a set. A set that only fills a
+  mapping (a dict comprehension, or a loop that assigns by key) is not reported,
+  because readers take values from a mapping by name; do not compute traced
+  values in such a comprehension inside a traced function, where the set order
+  would become the order of the operations. Wherever a user can see the mapping
+  (a result, the graph, the fixed parameters), fill it in a declared order all
+  the same. The files the hook still skips are listed at the hook in
+  `.pre-commit-config.yaml`.
+- Inside the engine (`src/_lcm`) an annotation names the concrete
+  `frozendict[K, V]`; `Mapping` and `MutableMapping` stay in the public package
+  `src/lcm`. The `engine-mapping-annotations` hook
+  (`tests/ci/engine_mapping_annotations.py`) rejects abstract mapping annotations
+  including casts and type aliases. Use the ABC for runtime checks and base
+  classes only. No `# noqa` suppresses the check. Its one exemption is the runtime
+  definition of `CheckedFrozenDict` in `src/_lcm/typing.py`, recognised by where it
+  stands (the `else:` branch of its `if TYPE_CHECKING:`, with its imports bound once),
+  not by its text: a copy anywhere else is counted.
 
 ### Immutability
 
-- Internal data structures use `MappingProxyType` instead of `dict` for immutability
-- Type annotations use `Mapping` for read-only dict-like interfaces
-- User-provided dicts in `Regime` are automatically wrapped in `MappingProxyType`
+- Internal data structures use `frozendict` instead of `dict` for immutability
+- Public annotations (`src/lcm`) use `Mapping` for read-only dict-like interfaces;
+  engine annotations name `frozendict` (see the check above)
+- User-provided dicts in `Regime` are automatically wrapped in `frozendict`
+
+#### Accepted exceptions to "no state changes after construction"
+
+Inside `src/_lcm` and `src/lcm` no object changes after construction: a value changes
+by being returned anew. `Model` is the object a user holds and the engine reads; it is
+complete when its constructor returns. A value computed from an object's own fields is
+computed in its constructor, never in a `functools.cached_property`. The
+`immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`) enforces this
+(`IMM013` to `IMM016`). Three objects are accepted exceptions. Each changing line carries a
+`# noqa: IMMxxx - <reason>` that names the exception. The gate's only class-level
+exemption is `SharedCache` in `src/lcm/_solver_api/shared_cache.py`, which replaces a
+frozen snapshot of its entries under a lock; it covers `IMM013` alone, and `IMM014` to
+`IMM016` apply inside it. A `SharedCache` whose entries must not outlive an owner keys
+them by a `weakref.ref` to the owner and drops the entries whose reference has died at
+each entry point; a dead reference equals only itself, so a new owner at a reused
+address never reads them (`src/_lcm/simulation/chunk_profile_cache.py`).
+
+- **`PendingSolveWork`** (`src/_lcm/execution/pending_work.py`). Reason: within one
+  kernel call a core must wait for device work that earlier cores of the same call
+  started. The kernel decides the order of its cores and the loop does not run in
+  between, so only an object shared by the engine's core wrappers can carry that
+  without changing the solver contract. Safe because, each pinned by a test in
+  `tests/execution/test_pending_solve_work.py`:
+  - the solve loop makes one per budgeted solve and never reuses it; an unbudgeted
+    solve makes none;
+  - only the loop and `PlannedCore` hold it, under the private field `_pending_work`;
+    no public name reaches it from any argument a solver kernel receives;
+  - it refuses a call from any thread but the one that created it;
+  - the solve closes it in a `finally`, so a kernel error leaves no record behind.
+
+  The policy-query kernel makes its own owner for one kernel call and closes it in a
+  `finally`. Python hides nothing: a solver author who reads private attributes, or
+  walks `gc.get_referents`, still reaches the owner.
+- **`CanonicalGenerationCache._live`** (`src/_lcm/solution/generation.py`). A
+  `weakref.WeakValueDictionary` that keeps custody of an evicted generation exactly as
+  long as a result still holds it, so memory accounting (`roots()`) still sees its
+  buffers. Safe because one `Model` owns the cache, every read and write happens under
+  the cache's `RLock`, `roots()` hands out a tuple snapshot rather than the mapping, and
+  an entry disappears with the last strong reference to its generation. A test pins that
+  `roots()` includes a published generation's buffers; the lock and the weak release are
+  not pinned by a test.
+- **`_REPLICAS`** (`src/_lcm/simulation/memory.py`). A module-level dict of replicas of
+  single-device operands on the agent mesh, keyed by source buffer. Reason: on GPU every
+  copy of a buffer to other devices leaves a usage event on the source that is freed
+  only with the source (jax-ml/jax#42433), so copying a long-lived operand on every
+  call grows host memory without bound. Safe because a weakref callback drops an entry
+  with its source, a hit is served only while the source is still the same object and
+  the replica is not deleted, and the cache never keeps the source alive. Tests in
+  `tests/simulation/test_eager_operation_placement.py` pin that repeated operations
+  read the same replica and that the replica does not keep its operand alive. It has no
+  lock; that it is only used from one thread is not pinned by a test. It goes when the
+  JAX issue is fixed or the model places its long-lived operands once.
 
 ### Type System
 
@@ -59,7 +156,7 @@ The shared pieces live in `_lcm/input_validation.py`:
   execution records `ValueError`.
 
 Every entry of a mapping or tuple field is validated. A record then copies its mappings
-into read-only `MappingProxyType`s in `__post_init__`, so the caller's later mutation
+into read-only `frozendict`s in `__post_init__`, so the caller's later mutation
 cannot reach it, and checks relations between fields there by raising `ValueError`.
 A grid, policy or other configured object is held with `InstanceOf[...]`: it keeps its
 identity and is never rebuilt from a dictionary.
@@ -116,7 +213,7 @@ generics without type arguments and aliases outside `type` statements; see
 - Google-style docstrings
 - All functions require type annotations
 - Pre-commit hooks ensure code quality
-- Never use `from __future__ import annotations` — this project requires Python 3.14+
+- Never use `from __future__ import annotations` — this project requires Python 3.15+
 
 ### Keyword-Only Arguments
 
@@ -155,10 +252,15 @@ There are exactly three exemptions:
    function. The declaration is `Keyword-only exemption: arithmetic-only module.`
 
 1. **A public loader with one natural primary resource argument** — keep that resource
-   positional while making every option keyword-only. Mark the function with the exact
-   primary parameter so the exception remains auditable:
+   positional while making every option keyword-only. A public loader is a module-level
+   function of a public module of `src/lcm` that reads the resource its one positional
+   argument names and returns what it holds; the reviewed list is
+   `PRIMARY_ARGUMENT_LOADERS` in `tests/ci/keyword_only_convention.py` (today
+   `lcm.persistence.load_snapshot`). Mark the function with the exact primary parameter
+   so the exception remains auditable; a marker on anything else (an internal
+   validator, a test double, a public function that loads nothing) is `KWO005`:
 
-   ```python
+   ```text
    # keyword-only-exempt: primary-argument=path
    def load_snapshot(path: Path, *, exclude: Sequence[str] = ()) -> Snapshot: ...
    ```
@@ -195,10 +297,10 @@ Code structure should be self-evident from function names and ordering.
   `regime_transition_probs=regime_transition_probs` not `probs=regime_transition_probs`.
 - **Docstrings must match type annotations.** Use the type name from the annotation:
   - `Mapping[...]` → "Mapping of ..." in docstrings
-  - `MappingProxyType[...]` → "Immutable mapping of ..." in docstrings
+  - `frozendict[...]` → "Immutable mapping of ..." in docstrings
   - `tuple[...]` → "Tuple of ..." in docstrings
   - `list[...]` → "List of ..." in docstrings
-  - Never write "Dict" when the annotation is `Mapping` or `MappingProxyType`
+  - Never write "Dict" when the annotation is `Mapping` or `frozendict`
 - **Consistent naming across a file.** When multiple functions in the same file use the
   same concept (e.g., `arg_names`), use the same parameter name everywhere — don't
   introduce synonyms like `parameters`.

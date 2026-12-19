@@ -18,6 +18,7 @@ from _lcm_regime_finder.facts import (
 from _lcm_regime_finder.graph_scope import apply_scope
 from _lcm_regime_finder.layout_search import (
     LayoutProblem,
+    RegimeKind,
     dense_regimes,
     regime_kinds,
     search_layouts,
@@ -36,7 +37,15 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 
 
 def _kind(
@@ -45,7 +54,7 @@ def _kind(
     key: str = "k",
     taste: JSONValue = None,
     discrete: bool = True,
-) -> Record:
+) -> RegimeKind:
     return {
         "terminal": terminal,
         "key": key,
@@ -115,7 +124,7 @@ def _stay(health: DiscreteState) -> DiscreteState:
 
 
 def life_model() -> Model:
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     return Model(
         n_periods=3,
         regime_id_class=Stages,
@@ -163,14 +172,14 @@ def test_a_fibre_keeps_what_its_status_point_needs_statuses_included() -> None:
     Unhealthy, the payoff is 0 whoever works, so employment is released first and
     health stays live; healthy and unemployed, employment stays live instead.
     """
-    from _lcm_regime_finder.facts import fibre_live, make_facts
+    from _lcm_regime_finder.facts import FibreMemo, fibre_live, make_facts
 
     from .test_status_splitting import joint_model
 
     declarations = _declarations(joint_model())
     facts = make_facts("dense", declarations, {"seconds": 120}, lambda: None)
     cell = next(c for c in facts.cells.values() if c["regime"] == "working_age")
-    memo: dict[tuple[str, tuple[tuple[str, int], ...]], set[str]] = {}
+    memo: FibreMemo = {}
     expected = {
         (0, 0): {"health"},
         (0, 1): {"employment"},
@@ -293,7 +302,7 @@ class Work:
     work: ScalarInt
 
 
-def _work_utility(health: DiscreteState, work: DiscreteState) -> FloatND:
+def _work_utility(health: DiscreteState, work: DiscreteAction) -> FloatND:
     return jnp.where(health == Health.good, 1.0 + work, 0.0)
 
 
@@ -306,14 +315,14 @@ class Ends:
 def test_layouts_run_with_default_limits_on_a_model_with_a_discrete_action() -> None:
     from _lcm_regime_finder.layout_search import analyze_layouts
 
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=2,
         regime_id_class=Ends,
         regimes={
             "young": Regime(
                 states=states,
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _work_utility},
                 state_transitions={"health": _stay},
             ),
@@ -329,23 +338,25 @@ def test_layouts_run_with_default_limits_on_a_model_with_a_discrete_action() -> 
     assert result["curve"][0]["evaluations"] == 2 * 2 + 2
 
 
-def _impute_pension(aime: float) -> float:
+def _impute_pension(aime: ContinuousState) -> ContinuousState:
     return aime * 0.1
 
 
-def _keep_aime(aime: float) -> float:
+def _keep_aime(aime: ContinuousState) -> ContinuousState:
     return aime
 
 
-def _next_cash(*, cash: float, consumption: float, pension: float) -> float:
+def _next_cash(
+    *, cash: ContinuousState, consumption: ContinuousAction, pension: ContinuousState
+) -> ContinuousState:
     return cash - consumption + pension
 
 
-def _log_utility(consumption: float) -> FloatND:
+def _log_utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _affordable(*, consumption: float, cash: float) -> bool:
+def _affordable(*, consumption: ContinuousAction, cash: ContinuousState) -> BoolND:
     return consumption <= cash
 
 
@@ -384,11 +395,11 @@ def _carried_model() -> Model:
     )
 
 
-def _keep_noise(noise: float) -> float:
+def _keep_noise(noise: ContinuousState) -> ContinuousState:
     return noise
 
 
-def _grow_pension(pension: float) -> float:
+def _grow_pension(pension: ContinuousState) -> ContinuousState:
     return pension * 1.03
 
 
@@ -417,14 +428,14 @@ def test_a_block_records_the_values_it_excludes_for_an_action_its_members_lack()
     """(E3) with the fill rule: a member without `work` can only take its first value."""
     from _lcm_regime_finder.layout_search import analyze_layouts
 
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=3,
         regime_id_class=Stages,
         regimes={
             "young": Regime(
                 states=states,
-                actions={"work": DiscreteGrid(Work)},
+                actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _work_utility},
                 state_transitions={"health": _stay},
             ),
@@ -483,22 +494,23 @@ def _cover_model() -> Model:
         regimes={
             "young": Regime(
                 states={
-                    "health": DiscreteGrid(Health),
-                    "cover": DiscreteGrid(WideCover),
+                    "health": DiscreteGrid(category_class=Health),
+                    "cover": DiscreteGrid(category_class=WideCover),
                 },
                 functions={"utility": _covered_utility},
                 state_transitions={"health": _stay, "cover": {"old": _no_cover}},
             ),
             "old": Regime(
                 states={
-                    "health": DiscreteGrid(Health),
-                    "cover": DiscreteGrid(NarrowCover),
+                    "health": DiscreteGrid(category_class=Health),
+                    "cover": DiscreteGrid(category_class=NarrowCover),
                 },
                 functions={"utility": _covered_utility},
                 state_transitions={"health": _stay, "cover": _no_cover},
             ),
             "dead": Regime(
-                states={"health": DiscreteGrid(Health)}, functions={"utility": _utility}
+                states={"health": DiscreteGrid(category_class=Health)},
+                functions={"utility": _utility},
             ),
         },
         initial_nodes=InitialNodes(by_period={0: "young"}),
@@ -563,7 +575,7 @@ class _Flag:
     on: ScalarInt
 
 
-def _flag_utility(*, consumption: float, flag: DiscreteState) -> FloatND:
+def _flag_utility(*, consumption: ContinuousAction, flag: DiscreteState) -> FloatND:
     return jnp.log(consumption) + 0.5 * flag
 
 
@@ -571,7 +583,7 @@ def _keep_flag(flag: DiscreteState) -> DiscreteState:
     return flag
 
 
-def _keep_cash(cash: float) -> float:
+def _keep_cash(cash: ContinuousState) -> ContinuousState:
     return cash
 
 
@@ -598,7 +610,7 @@ def _phased_regime(slot: str) -> Regime:
     utility = {
         "utility": phased_utility,
         "member_utility": CollectiveUtility(
-            utilities={"f": phased_utility, "m": _log_utility}
+            utilities={"f": phased_utility, "m": _log_utility}, tie_order=("f", "m")
         ),
     }.get(slot, _log_utility)
     functions = {"utility": utility}
@@ -607,7 +619,7 @@ def _phased_regime(slot: str) -> Regime:
     return Regime(
         states={
             "cash": LinSpacedGrid(start=1.0, stop=4.0, n_points=3),
-            "flag": DiscreteGrid(_Flag),
+            "flag": DiscreteGrid(category_class=_Flag),
         },
         state_transitions={"cash": _keep_cash, "flag": _keep_flag},
         actions={"consumption": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
@@ -624,7 +636,7 @@ def _phased_regime(slot: str) -> Regime:
 
 def _phased_model(slot: str) -> Model:
     end = (
-        CollectiveUtility(utilities={"f": _zero, "m": _zero})
+        CollectiveUtility(utilities={"f": _zero, "m": _zero}, tie_order=("f", "m"))
         if slot == "member_utility"
         else _zero
     )
@@ -705,12 +717,16 @@ class WideWork:
     full: ScalarInt
 
 
-def _effort_utility(health: DiscreteState, work: float) -> FloatND:
+def _effort_utility(health: DiscreteState, work: ContinuousAction) -> FloatND:
     return jnp.where(health == Health.good, 1.0, 0.0) - (work - 1.5) ** 2
 
 
 _UNEQUAL_ACTION_GRIDS = {
-    "categories": (DiscreteGrid(WideWork), DiscreteGrid(Work), _work_utility),
+    "categories": (
+        DiscreteGrid(category_class=WideWork),
+        DiscreteGrid(category_class=Work),
+        _work_utility,
+    ),
     "points": (
         LinSpacedGrid(start=1.0, stop=2.0, n_points=3),
         LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
@@ -732,7 +748,7 @@ def test_regimes_with_unequal_grids_of_one_action_do_not_pool(case: str) -> None
     two, and the layout check of the genuine declarations rejects them.
     """
     young, old, utility = _UNEQUAL_ACTION_GRIDS[case]
-    states = {"health": DiscreteGrid(Health)}
+    states = {"health": DiscreteGrid(category_class=Health)}
     model = Model(
         n_periods=3,
         regime_id_class=Stages,

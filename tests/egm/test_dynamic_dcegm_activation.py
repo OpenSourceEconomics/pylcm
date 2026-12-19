@@ -319,7 +319,7 @@ def _represented_dc_value(
     assert isinstance(kernel, _DCEGMPeriodKernel)
     program = kernel.core_programs()["replay"]
     output = kernel(
-        compiled_cores={"replay": program.function},
+        compiled_cores=frozendict({"replay": program.function}),
         **context,
         logger=logging.getLogger(__name__),
     )

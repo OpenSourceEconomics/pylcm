@@ -5,10 +5,10 @@ The public `lcm.certainty_equivalent` module re-exports the three classes
 Engine modules may import directly from here.
 """
 
+import inspect
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 from beartype import beartype
@@ -64,7 +64,7 @@ class CertaintyEquivalent(ABC):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Reduce the continuation lottery over its last axis.
 
@@ -90,7 +90,7 @@ class CertaintyEquivalent(ABC):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Reduce a continuation lottery whose weights carry per-entry scales.
 
@@ -136,7 +136,7 @@ class CertaintyEquivalent(ABC):
         raise NotImplementedError(msg)
 
     @property
-    def flat_param_names(self) -> MappingProxyType[str, str]:
+    def flat_param_names(self) -> frozendict[str, str]:
         """Immutable mapping of each runtime parameter to its flat params name.
 
         The parameters live under the pseudo-function name
@@ -144,7 +144,7 @@ class CertaintyEquivalent(ABC):
         closure can assemble `aggregate`'s `params` straight from
         `states_actions_params`.
         """
-        return MappingProxyType(
+        return frozendict(
             {arg: f"certainty_equivalent__{arg}" for arg in self.param_names}
         )
 
@@ -172,7 +172,7 @@ class LinearExpectation(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         """Return the probability-weighted mean of the lottery.
 
@@ -208,7 +208,7 @@ class LinearExpectation(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         """Return the expectation of a lottery whose weights carry their scales.
 
@@ -264,7 +264,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
     def __post_init__(self) -> None:
         for name in ("transform", "inverse"):
             func = getattr(self, name)
-            if CE_VALUE_ARG not in get_union_of_args([func]):
+            if CE_VALUE_ARG not in get_union_of_args(func):
                 msg = (
                     f"The `{name}` callable of a `QuasiArithmeticMean` must "
                     f"take the value array via an argument named "
@@ -276,7 +276,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
     def param_names(self) -> frozenset[str]:
         """Names of the runtime parameters of `transform` and `inverse`."""
         return frozenset(
-            get_union_of_args([self.transform, self.inverse]) - {CE_VALUE_ARG}
+            get_union_of_args(self.transform, self.inverse) - {CE_VALUE_ARG}
         )
 
     @beartype(conf=PARAMS_CONF)
@@ -285,7 +285,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Return the certainty equivalent `g⁻¹(Σ w · g(v))` over the last axis.
 
@@ -359,7 +359,7 @@ class QuasiArithmeticMean(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Reduce the scaled lottery, transforming before the scales are spent.
 
@@ -486,7 +486,7 @@ class PowerMean(QuasiArithmeticMean):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Return the weighted power mean `(Σ w̃ · v^(1-ra))^(1/(1-ra))`, stably.
 
@@ -540,7 +540,7 @@ class PowerMean(QuasiArithmeticMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         """Return the power mean of a lottery carrying per-entry scales, exactly.
 
@@ -561,7 +561,7 @@ class PowerMean(QuasiArithmeticMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> _PowerMeanContext:
         """Expose original anchored operands to the explicit economic reader.
 
@@ -597,16 +597,27 @@ _states_no_derivative = without_derivative(_identity)
 
 
 def _args_for(
-    *, func: Callable[..., FloatND], params: Mapping[str, FloatND]
-) -> dict[str, FloatND]:
+    *,
+    func: Callable[..., FloatND],
+    params: frozendict[str, FloatND],
+) -> frozendict[str, FloatND]:
     """Pick the entries of `params` that `func`'s signature declares."""
-    return {name: params[name] for name in get_union_of_args([func]) - {CE_VALUE_ARG}}
+    return frozendict(
+        {
+            name: params[name]
+            for name in inspect.signature(func).parameters
+            if name != CE_VALUE_ARG
+        }
+    )
+
+
+# A collective regime's certainty equivalents keyed by member, as `Regime` holds
+# them: a public `Mapping` that the regime freezes on construction.
+type MemberCertaintyEquivalents = frozendict[str, CertaintyEquivalent]
 
 
 def aggregates_nonlinearly(
-    certainty_equivalent: CertaintyEquivalent
-    | Mapping[str, CertaintyEquivalent]
-    | None,
+    certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
 ) -> bool:
     """Whether this certainty equivalent is anything other than the linear one.
 
@@ -619,10 +630,17 @@ def aggregates_nonlinearly(
     equivalent and presence separates nothing. A guard that means "this path
     does not implement a nonlinear CE" therefore asks whether the certainty
     equivalent is `LinearExpectation`; an unattached slot carries no nonlinear
-    aggregation of its own and answers False as well.
+    aggregation of its own and answers False as well. A subclass that defines its
+    own `aggregate` or `aggregate_scaled` states a different mean, so it answers
+    True; one that inherits both is the linear expectation.
     """
     if isinstance(certainty_equivalent, Mapping):
         return any(map(aggregates_nonlinearly, certainty_equivalent.values()))
-    return certainty_equivalent is not None and not isinstance(
-        certainty_equivalent, LinearExpectation
+    return certainty_equivalent is not None and not (
+        isinstance(certainty_equivalent, LinearExpectation)
+        and all(
+            getattr(type(certainty_equivalent), name)
+            is getattr(LinearExpectation, name)
+            for name in ("aggregate", "aggregate_scaled")
+        )
     )

@@ -57,6 +57,9 @@ from lcm.solver_api import SolutionResult
 from lcm.typing import (
     ActionName,
     BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
     FloatND,
     FunctionName,
     RegimeName,
@@ -99,28 +102,30 @@ _INITIAL_CONDITIONS = {
 }
 
 
-def _next_wealth(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
-def _utility_of_consumption(consumption: FloatND) -> FloatND:
+def _utility_of_consumption(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_by_kind(*, consumption: FloatND, kind: ScalarInt) -> FloatND:
+def _utility_by_kind(*, consumption: ContinuousAction, kind: DiscreteState) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * kind)
 
 
-def _bequest_utility(wealth: FloatND) -> FloatND:
+def _bequest_utility(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _positive_bequest_wealth(*, wealth: FloatND, consumption: FloatND) -> BoolND:
+def _positive_bequest_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> BoolND:
     # The simulation must stay inside the logarithmic bequest's domain.
     return consumption < wealth
 
 
-def _entry_kind(wealth: FloatND) -> FloatND:
+def _entry_kind(wealth: ContinuousState) -> FloatND:
     """Probabilities over `_Kind`, richer entrants arriving in higher categories."""
     high = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - high, 0.5 * high, 0.5 * high], axis=-1)
@@ -249,7 +254,7 @@ def mirror_model(*, devices: tuple[int, ...], sharded: tuple[StateName, ...]) ->
     )
 
 
-def _utility_of_kind(kind: ScalarInt) -> FloatND:
+def _utility_of_kind(kind: DiscreteState) -> FloatND:
     return 1.0 + 0.1 * kind
 
 
@@ -295,17 +300,19 @@ def build_unread_sharded_state() -> Model:
     )
 
 
+def _utility_with_assets(
+    *, consumption: ContinuousAction, assets: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption) + 0.01 * assets
+
+
 def build_pruned_continuous_sharded_state() -> Model:
     """Build a model sharding a continuous state one regime prunes."""
     assets = LinSpacedGrid(start=1.0, stop=50.0, n_points=4)
     return Model(
         regimes={
             "working": _working(
-                functions={
-                    "utility": lambda consumption, assets: (
-                        jnp.log(consumption) + 0.01 * assets
-                    )
-                },
+                functions={"utility": _utility_with_assets},
                 state_transitions={
                     "wealth": _next_wealth,
                     "assets": {"working": fixed_transition("assets")},

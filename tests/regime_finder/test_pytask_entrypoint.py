@@ -5,6 +5,7 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from _lcm_regime_finder.pytask_api import analyse_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,3 +55,26 @@ def test_output_namespace_cannot_overwrite_original_summary_named_input() -> Non
         with pytest.raises(ValueError, match="original input"):
             analyse_snapshot(source, folder, facts_backend="metadata")
         assert (source.read_bytes()) == (before)
+
+
+def test_mapping_order_does_not_change_phase_grid_evidence() -> None:
+    from _lcm_regime_finder.pytask_api import _enrich_public_grid_metadata
+
+    grid = SimpleNamespace(n_points=2)
+    spec = SimpleNamespace(grid_states={"x": grid})
+    phases = {
+        (period, "A", phase): spec
+        for period in (0, 1)
+        for phase in ("solve", "simulate")
+    }
+    snapshot = {
+        "user_regimes": {
+            "A": {"fields": {"states": {"x": {"type": "SpecializedGrid"}}}}
+        }
+    }
+    expected = _enrich_public_grid_metadata(SimpleNamespace(phases=phases), snapshot)
+    reversed_phases = dict(reversed(phases.items()))
+    observed = _enrich_public_grid_metadata(
+        SimpleNamespace(phases=reversed_phases), snapshot
+    )
+    assert observed == expected

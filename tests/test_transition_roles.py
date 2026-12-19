@@ -122,12 +122,12 @@ def match_probabilities() -> FloatND:
 
 
 def pooled_wealth(
-    *, wealth: ContinuousState, match: Mapping[str, FloatND]
+    *, wealth: ContinuousState, match: frozendict[str, FloatND]
 ) -> ContinuousState:
     return jnp.minimum(wealth + 0.5 * match["partner_wealth"], 3.0)
 
 
-def partner_wealth_at_match(match: Mapping[str, FloatND]) -> ContinuousState:
+def partner_wealth_at_match(match: frozendict[str, FloatND]) -> ContinuousState:
     return match["partner_wealth"]
 
 
@@ -153,10 +153,11 @@ def _single() -> Regime:
                         "wealth": pooled_wealth,
                         "partner_wealth": partner_wealth_at_match,
                     },
+                    output_order=("wealth", "partner_wealth"),
                 )
             }
         },
-        actions={"work": DiscreteGrid(Work)},
+        actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": utility_single},
     )
 
@@ -168,10 +169,12 @@ def _couple(*, collective: bool, infeasible_at_low_wealth: bool) -> Regime:
             "wealth": fixed_transition("wealth"),
             "partner_wealth": fixed_transition("partner_wealth"),
         },
-        actions={"work": DiscreteGrid(Work)},
+        actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": (
-                CollectiveUtility(utilities={"f": utility_f, "m": utility_m})
+                CollectiveUtility(
+                    utilities={"m": utility_m, "f": utility_f}, tie_order=("f", "m")
+                )
                 if collective
                 else utility_f
             )
@@ -186,7 +189,8 @@ def _couple_end(*, collective: bool) -> Regime:
         functions={
             "utility": (
                 CollectiveUtility(
-                    utilities={"f": utility_couple_end, "m": utility_couple_end}
+                    utilities={"m": utility_couple_end, "f": utility_couple_end},
+                    tie_order=("f", "m"),
                 )
                 if collective
                 else utility_couple_end
@@ -431,7 +435,10 @@ def _no_feasible_action_message(*, edge_form: EdgeForm) -> str:
     model = build_model(edge_form=edge_form, infeasible_at_low_wealth=True)
     with pytest.raises(
         NoFeasibleActionError,
-        match=r"^Regime 'couple', period 1, state \{.*\} has no feasible action\.$",
+        match=(
+            r"^Regime 'couple', period 1, state frozendict\(\{.*\}\) "
+            r"has no feasible action\.$"
+        ),
     ) as raised:
         _solve_and_simulate(model=model, marriage_rate=1.0)
     return str(raised.value)

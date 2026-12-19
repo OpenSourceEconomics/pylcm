@@ -48,6 +48,7 @@ from lcm.transition import (
 )
 from lcm.typing import (
     BoolND,
+    ContinuousState,
     DiscreteState,
     FloatND,
     Period,
@@ -93,8 +94,12 @@ def _die(health: DiscreteState) -> FloatND:
     return 1 - _stay(health)
 
 
-def _utility(*, wealth: FloatND, health: DiscreteState) -> FloatND:
+def _utility(*, wealth: ContinuousState, health: DiscreteState) -> FloatND:
     return wealth + health
+
+
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
 
 
 def _regime() -> Regime:
@@ -105,13 +110,17 @@ def _regime() -> Regime:
         },
         state_transitions={
             "health": fixed_transition("health"),
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
         functions={"utility": _utility},
     )
 
 
-DEAD = Regime(functions={"utility": lambda: 0.0})
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+DEAD = Regime(functions={"utility": _zero_utility})
 
 
 def _working_law() -> ByAge:
@@ -246,7 +255,7 @@ def test_dated_model_edges_are_the_declared_support_at_each_period(
     period: int,
 ) -> None:
     """The exit age reaches only `then`; earlier ages only the ordinary law."""
-    expected = {0: ("dead", "working"), 3: ("retirement",)}[period]
+    expected = {0: ("working", "dead"), 3: ("retirement",)}[period]
     targets = _dated_model().reachability.solution.targets_by_period[period]
     assert targets["working"] == expected
 
@@ -321,8 +330,8 @@ def test_dated_model_accepts_targetless_kernels_with_explicit_graph(
         },
     )
     assert model.reachability.solution.targets_by_period[3]["working"] == (
-        "dead",
         "retirement",
+        "dead",
     )
 
 
@@ -343,6 +352,19 @@ def test_target_age_mapping_rejects_unknown_target_only_named_at_final_age() -> 
         _dated_model(edges={"working": {"dead": 25, "typo": 75}})
 
 
+@pytest.mark.parametrize("typos", [("typo_a", "typo_b"), ("typo_b", "typo_a")])
+def test_graph_names_every_unknown_target_in_one_error(
+    typos: tuple[str, str],
+) -> None:
+    """Two unknown targets give one error naming both, whatever the edge order."""
+    destinations = {"dead": 25} | dict.fromkeys(typos, 75)
+    with pytest.raises(ModelInitializationError, match="typo_a") as error:
+        _dated_model(edges={"working": destinations})
+
+    message = str(error.value)
+    assert message.index("'typo_a'") < message.index("'typo_b'")
+
+
 def test_choose_routes_to_the_returned_regime_code() -> None:
     """A deterministic selector's regime code picks the target."""
 
@@ -360,7 +382,7 @@ def test_choose_routes_to_the_returned_regime_code() -> None:
         ),
     )
     targets = model.reachability.solution.targets_by_period[3]
-    assert targets["working"] == ("dead", "retirement")
+    assert targets["working"] == ("retirement", "dead")
 
 
 def _model_with_entries(initial_nodes: UserInitialNodes) -> Model:
@@ -521,8 +543,8 @@ def test_invalid_regime_selection_raises_at_every_log_level(
 def test_shared_state_law_may_name_targets_outside_the_declared_support() -> None:
     """Support comes from the graph; extra per-target state laws go unused."""
     shared_wealth_law = {
-        "working": lambda wealth: wealth,
-        "retirement": lambda wealth: wealth,
+        "working": _keep_wealth,
+        "retirement": _keep_wealth,
     }
     retirement = Regime(
         states={
@@ -560,7 +582,7 @@ def test_scheduled_cells_keep_the_annotations_of_the_laws_they_wrap() -> None:
         },
         state_transitions={
             "health": fixed_transition("health"),
-            "wealth": lambda wealth: wealth,
+            "wealth": _keep_wealth,
         },
         functions={"utility": _utility, "is_healthy": _is_healthy},
     )
@@ -755,10 +777,6 @@ class _VectorRegimeId:
     done: ScalarInt
 
 
-def _zero_utility() -> FloatND:
-    return jnp.asarray(0.0)
-
-
 def _support_only_vector() -> FloatND:
     """One entry per declared target, not one per regime id."""
     return jnp.asarray([1.0])
@@ -889,7 +907,7 @@ def test_the_graph_supplies_the_destinations_of_a_target_tagged_law(
     bound = _bind_law(
         law=wrapper(func=lambda: RegimeId.dead, targets=("dead",)),
         targets=("working", "dead", "retirement"),
-        fallbacks=(),
+        fallbacks=frozenset(),
         source="working",
         age=25,
         side="solve",

@@ -372,18 +372,18 @@ def _capture_nb_with_checks_off(
         patch.setenv("LCM_CAPTURE_DIR", str(directory))
         model.solve(params=params, log_level="off", runtime_checks=False)
     payload = _load_capture_payload(directory=directory / f"{regime_name}@0")
-    inputs = payload["kernel_kwargs"]
+    inputs = payload.kernel_kwargs
     kernel = model._regimes[regime_name].solution.period_kernels[0]
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     return kernel, {
-        "state_action_space": inputs["state_action_space"],
+        "state_action_space": inputs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=inputs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-        "flat_params": inputs["flat_params"],
-        "period": inputs["period"],
-        "ages": inputs["ages"],
+        "next_regime_to_continuation": inputs.next_regime_to_continuation,
+        "flat_params": inputs.flat_params,
+        "period": inputs.period,
+        "ages": inputs.ages,
     }
 
 
@@ -392,7 +392,7 @@ def _run_nb_installed(
 ) -> KernelOutput:
     """Run the installed NB main program on its real captured solve inputs."""
     return kernel(
-        compiled_cores={"main": kernel.core_programs()["main"].function},
+        compiled_cores=frozendict({"main": kernel.core_programs()["main"].function}),
         **context,
         logger=logging.getLogger(__name__),
     )

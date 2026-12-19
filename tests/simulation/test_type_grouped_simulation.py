@@ -13,7 +13,6 @@ A model whose simulate phase does not preserve the type keeps the ungrouped rout
 import dataclasses
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -183,7 +182,7 @@ def _model(
 
     """
     wealth = LinSpacedGrid(start=1, stop=10, n_points=6)
-    pref_type = DiscreteGrid(_PrefType)
+    pref_type = DiscreteGrid(category_class=_PrefType)
     consumption = {"consumption": LinSpacedGrid(start=1, stop=3, n_points=5)}
     laws = {
         "work": StochasticTransition(
@@ -195,7 +194,7 @@ def _model(
             states={
                 "wealth": wealth,
                 "pref_type": pref_type,
-                "health": DiscreteGrid(_Health),
+                "health": DiscreteGrid(category_class=_Health),
             },
             state_transitions={
                 "wealth": _next_wealth,
@@ -481,7 +480,7 @@ def test_plan_groups_original_rows_by_code_and_restores_their_order() -> None:
     )
 
     route = AgentGroupingRoute(
-        state_name="pref_type", codes=(0, 1, 2), value_axis_names=MappingProxyType({})
+        state_name="pref_type", codes=(0, 1, 2), value_axis_names=frozendict({})
     )
     codes = np.asarray((0, 2, 0, 0, 2, 0, 0, 2, 0, 0, 7), dtype=np.int32)
     plan = plan_agent_groups(route=route, codes=codes, n_real=11, width=3)
@@ -496,16 +495,16 @@ def test_plan_groups_original_rows_by_code_and_restores_their_order() -> None:
 
 def test_rowed_keys_are_the_full_population_keys_of_those_rows() -> None:
     """A chunk of arbitrary original rows draws exactly those rows' keys."""
-    from _lcm.simulation.agent_groups import AgentRows  # noqa: PLC0415
+    from _lcm.simulation.agent_groups import AgentRows, read_only  # noqa: PLC0415
 
     key = jax.random.key(3)
     rows = np.asarray([9, 0, 4, 4], dtype=np.int32)
-    _, full = generate_simulation_keys(key=key, names=["x"], n_initial_states=11)
-    _, rowed = generate_simulation_keys(
+    _, full, _ = generate_simulation_keys(key=key, names=("x",), n_initial_states=11)
+    _, rowed, _ = generate_simulation_keys(
         key=key,
-        names=["x"],
+        names=("x",),
         n_initial_states=11,
-        agent_slice=AgentRows(rows=rows),
+        agent_slice=AgentRows(rows=read_only(rows)),
     )
     np.testing.assert_array_equal(
         jax.random.key_data(rowed["key_x"]),

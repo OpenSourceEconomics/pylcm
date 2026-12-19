@@ -29,19 +29,19 @@ def _good_three(
 def test_get_func_indexing_params_multi() -> None:
     assert _get_func_indexing_params(
         func=_good_multi, array_param_name="probs_array"
-    ) == ["period", "health"]
+    ) == ("period", "health")
 
 
 def test_get_func_indexing_params_single() -> None:
     assert _get_func_indexing_params(
         func=_good_single, array_param_name="probs_array"
-    ) == ["health"]
+    ) == ("health",)
 
 
 def test_get_func_indexing_params_three() -> None:
     assert _get_func_indexing_params(
         func=_good_three, array_param_name="probs_array"
-    ) == ["period", "work", "partner"]
+    ) == ("period", "work", "partner")
 
 
 def _swapped(*, period: int, health: int, probs_array: FloatND) -> FloatND:
@@ -50,10 +50,10 @@ def _swapped(*, period: int, health: int, probs_array: FloatND) -> FloatND:
 
 def test_get_func_indexing_params_detects_actual_order() -> None:
     """AST returns the ACTUAL subscript order, not signature order."""
-    assert _get_func_indexing_params(func=_swapped, array_param_name="probs_array") == [
+    assert _get_func_indexing_params(func=_swapped, array_param_name="probs_array") == (
         "health",
         "period",
-    ]
+    )
 
 
 def _computed_index(*, period: int, health: int, probs_array: FloatND) -> FloatND:
@@ -94,7 +94,7 @@ def test_no_subscript_returns_empty() -> None:
     """Array param without subscript — no indexing params."""
     assert (
         _get_func_indexing_params(func=_no_subscript, array_param_name="probs_array")
-        == []
+        == ()
     )
 
 
@@ -105,7 +105,7 @@ def _no_probs_param(*, period: int, health: int) -> int:
 def test_scalar_function_returns_empty() -> None:
     assert (
         _get_func_indexing_params(func=_no_probs_param, array_param_name="nonexistent")
-        == []
+        == ()
     )
 
 
@@ -124,7 +124,7 @@ def test_non_probs_array_param() -> None:
     """Work with array param names other than probs_array."""
     assert _get_func_indexing_params(
         func=_custom_array, array_param_name="wage_grid"
-    ) == ["period", "health"]
+    ) == ("period", "health")
 
 
 def _custom_array_wrong_order(
@@ -137,7 +137,7 @@ def test_non_probs_array_param_actual_order() -> None:
     """AST returns actual subscript order for non-probs_array params."""
     assert _get_func_indexing_params(
         func=_custom_array_wrong_order, array_param_name="wage_grid"
-    ) == ["health", "period"]
+    ) == ("health", "period")
 
 
 def _dict_subscript(
@@ -151,7 +151,7 @@ def test_dict_subscript_not_confused_with_array() -> None:
     """Dict subscripts (string keys) are not mistaken for array indexing."""
     assert _get_func_indexing_params(
         func=_dict_subscript, array_param_name="probs_array"
-    ) == ["period"]
+    ) == ("period",)
 
 
 def _param_subscripted_before_array(
@@ -165,7 +165,7 @@ def test_array_param_name_skips_false_positive() -> None:
     """Named array_param_name avoids false positive from earlier subscripts."""
     assert _get_func_indexing_params(
         func=_param_subscripted_before_array, array_param_name="arr"
-    ) == ["period", "health"]
+    ) == ("period", "health")
 
 
 def _multiple_subscripts(*, period: int, health: int, probs_array: FloatND) -> FloatND:
@@ -201,7 +201,7 @@ def test_callable_object_indexing_params_match_the_equivalent_function() -> None
     """A callable object is inspected through its `__call__`."""
     assert _get_func_indexing_params(
         func=_CallableMulti(), array_param_name="probs_array"
-    ) == ["period", "health"]
+    ) == ("period", "health")
 
 
 def test_callable_object_without_a_subscript_returns_empty() -> None:
@@ -210,7 +210,7 @@ def test_callable_object_without_a_subscript_returns_empty() -> None:
         _get_func_indexing_params(
             func=_CallableScalar(), array_param_name="probs_array"
         )
-        == []
+        == ()
     )
 
 
@@ -236,11 +236,11 @@ def test_get_func_indexing_params_reads_through_a_dated_law() -> None:
         periods=(0, 1),
         names=("period", "work", "partner", "probs_array"),
     )
-    assert _get_func_indexing_params(func=masked, array_param_name="probs_array") == [
+    assert _get_func_indexing_params(func=masked, array_param_name="probs_array") == (
         "period",
         "work",
         "partner",
-    ]
+    )
 
 
 def test_get_func_indexing_params_reads_through_a_dated_markov_law() -> None:
@@ -253,4 +253,4 @@ def test_get_func_indexing_params_reads_through_a_dated_markov_law() -> None:
     assert _get_func_indexing_params(
         func=_SupportedStochasticTransition(func=masked, targets=("a",)),
         array_param_name="probs_array",
-    ) == ["period", "work", "partner"]
+    ) == ("period", "work", "partner")

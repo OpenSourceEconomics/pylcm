@@ -12,7 +12,6 @@ budget constraint. Nothing here solves a model.
 
 import dataclasses
 import inspect
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -198,7 +197,7 @@ def test_negm_configuration_does_not_change_reachability() -> None:
     }
     negm_model = Model(
         edges=edges,
-        regimes={"alive": alive, "dead": negm_kinked_toy.build_dead_regime()},
+        regimes={"dead": negm_kinked_toy.build_dead_regime(), "alive": alive},
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=ages,
         fixed_params={"final_age_alive": final_age_alive},
@@ -207,6 +206,7 @@ def test_negm_configuration_does_not_change_reachability() -> None:
     grid_search_model = Model(
         edges=edges,
         regimes={
+            "dead": negm_kinked_toy.build_dead_regime(),
             "alive": alive.replace(
                 solver=GridSearch(),
                 functions={
@@ -215,7 +215,6 @@ def test_negm_configuration_does_not_change_reachability() -> None:
                     if name != "inverse_marginal_utility"
                 },
             ),
-            "dead": negm_kinked_toy.build_dead_regime(),
         },
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=ages,
@@ -240,8 +239,9 @@ def test_keeper_outer_function_threads_every_declared_argument() -> None:
     in — not only the durable leaf.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
     def growth(perm_income: FloatND) -> FloatND:
         return perm_income
@@ -251,7 +251,7 @@ def test_keeper_outer_function_threads_every_declared_argument() -> None:
 
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType({"resources": resources, "growth": growth}),
+        frozendict({"resources": resources, "growth": growth}),
     )
     updated = _with_no_adjustment_outer_function(
         functions=functions,
@@ -276,10 +276,11 @@ def test_keeper_outer_function_identity_holds_the_durable_stock() -> None:
     unchanged.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
-    functions = cast("EconFunctionsMapping", MappingProxyType({"resources": resources}))
+    functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     updated = _with_no_adjustment_outer_function(
         functions=functions,
         durable_state="car",
@@ -301,10 +302,11 @@ def test_keeper_outer_function_names_itself_in_an_invalid_argument_error() -> No
     name so a modeller can find it.
     """
 
-    def resources(next_car: ContinuousState) -> FloatND:
-        return next_car
+    # The injected function replaces the producer of `new_car` for its readers.
+    def resources(new_car: ContinuousState) -> FloatND:
+        return new_car
 
-    functions = cast("EconFunctionsMapping", MappingProxyType({"resources": resources}))
+    functions = cast("EconFunctionsMapping", frozendict({"resources": resources}))
     injected = _with_no_adjustment_outer_function(
         functions=functions,
         durable_state="car",

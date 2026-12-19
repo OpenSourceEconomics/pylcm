@@ -17,7 +17,6 @@ from _lcm.bellman_compiler.primitives.env import (
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
-    register,
 )
 
 
@@ -26,7 +25,7 @@ def _summed(*, ctx: EvalContext, step: Step, env: Env) -> tuple[tb.Table, OuterS
     if not isinstance(detail, OuterSum):
         msg = f"outer_sum step {step.id} has no parts"
         raise TypeError(msg)
-    t = tb.add(tables=[as_table(env[i]) for i in detail.parts], order=ctx.order)
+    t = tb.add(tables=tuple(as_table(env[i]) for i in detail.parts), order=ctx.order)
     return t, detail
 
 
@@ -61,12 +60,10 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return ir.size(step.axes + ir.outer)
 
 
-register(
-    Primitive(
-        kind="outer_sum",
-        abstract_eval=_abstract_eval,
-        work=_work,
-        impl=_impl,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="outer_sum",
+    abstract_eval=_abstract_eval,
+    work=_work,
+    impl=_impl,
+    doc=__doc__ or "",
 )

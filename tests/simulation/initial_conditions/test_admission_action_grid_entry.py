@@ -35,7 +35,17 @@ from lcm import (
 )
 from lcm.exceptions import ExecutionPlanningError, InvalidInitialConditionsError
 from lcm.solver_api import SolutionResult
-from lcm.typing import BoolND, FloatND, ScalarInt, UserInitialConditions, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    ScalarInt,
+    UserInitialConditions,
+    UserParams,
+)
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 
@@ -46,15 +56,19 @@ class _Choice:
     high: ScalarInt
 
 
-def _utility(*, wealth: FloatND, choice: ScalarInt, saving: FloatND) -> FloatND:
+def _utility(
+    *, wealth: ContinuousState, choice: DiscreteAction, saving: ContinuousAction
+) -> FloatND:
     return wealth + 3 * choice + saving
 
 
-def _feasible(*, wealth: FloatND, choice: ScalarInt, saving: FloatND) -> BoolND:
+def _feasible(
+    *, wealth: ContinuousState, choice: DiscreteAction, saving: ContinuousAction
+) -> BoolND:
     return choice + saving <= wealth
 
 
-def _terminal_utility(wealth: FloatND) -> FloatND:
+def _terminal_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 
@@ -76,8 +90,8 @@ def _inputs(
             states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
             state_transitions={"wealth": fixed_transition("wealth")},
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=2, n_points=3),
+                "choice": DiscreteGrid(category_class=_Choice),
             },
             functions={"utility": _utility},
             constraints={"budget": _feasible},
@@ -91,8 +105,8 @@ def _inputs(
         regimes["other"] = dataclasses.replace(
             regimes["alive"],
             actions={
-                "choice": DiscreteGrid(_Choice),
                 "saving": LinSpacedGrid(start=0, stop=3, n_points=4),
+                "choice": DiscreteGrid(category_class=_Choice),
             },
         )
     model = Model(
@@ -135,10 +149,11 @@ class CompileCandidateInputs(TypedDict):
 
 class ActionResolutionInputs(TypedDict):
     action_names: tuple[action_grids.ActionName, ...]
-    grids: action_grids.MappingProxyType[
+    grids: frozendict[
         action_grids.ActionName, action_grids.FloatND | action_grids.IntND
     ]
     retained_arrays: action_grids.ArrayTree
+    memory: action_grids.SimulationMemory | None
 
 
 class FeasibilityInputs(TypedDict):
@@ -278,24 +293,35 @@ def _record_resolution(
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+        tuple[
+            frozendict[
+                action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+            ],
+            PreflightActionGrids,
+            action_grids.SimulationMemory | None,
         ],
     ],
     products: list[Mapping[str, FloatND]],
     **kwargs: Unpack[ActionResolutionInputs],
-) -> Mapping[str, FloatND]:
-    if self.memory is not None and products:
-        owned = measure_buffer_footprint(tree=tuple(products))
+) -> tuple[
+    frozendict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]:
+    memory = kwargs["memory"]
+    if memory is not None and products:
+        owned = measure_buffer_footprint(
+            tree=tuple(frozendict(product) for product in products)
+        )
         missing = resident_bytes_by_device(
-            live=owned, arguments=self.memory.snapshot(), devices=tuple(owned.spans)
+            live=owned, arguments=memory.snapshot(), devices=tuple(owned.spans)
         )
         assert not any(missing.values()), (
             "An admitted Cartesian product disappeared from current residency"
         )
-    result = original(self, **kwargs)
+    result, grids, memory = original(self, **kwargs)
     products.append(result)
-    return result
+    return result, grids, memory
 
 
 @pytest.mark.parametrize("budget", [None, 2**28])
@@ -333,8 +359,7 @@ def test_preflight_action_grid_preserves_order_dtypes_and_public_decisions(
         [[2, 1, 1, 6]],
     )
     assert len(products) == 1
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=products[0], n_saving=3)
     assert products[0]["choice"].dtype == np.dtype("int32")
     assert products[0]["saving"].dtype == np.dtype(
         "float64" if jax.config.jax_enable_x64 else "float32"
@@ -374,8 +399,7 @@ def test_invalid_initial_conditions_reuse_admitted_products_during_diagnostics(
     assert len(products) == 2
     assert products[0] is products[1]
     assert observations == [True]
-    np.testing.assert_array_equal(products[0]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=products[0], n_saving=3)
 
 
 def test_repeated_simulation_reuses_only_action_grid_executable_code(
@@ -423,8 +447,8 @@ def test_distinct_regime_products_are_cumulatively_owned_during_preflight(
         params=params, initial_conditions=initial, log_level="debug"
     )
     assert len(products) == 2
-    np.testing.assert_array_equal(products[0]["saving"], [0, 1, 2, 0, 1, 2])
-    np.testing.assert_array_equal(products[1]["saving"], [0, 1, 2, 3, 0, 1, 2, 3])
+    _assert_action_product(product=products[0], n_saving=3)
+    _assert_action_product(product=products[1], n_saving=4)
     rows = result.to_dataframe(use_categorical_codes=True)
     np.testing.assert_array_equal(
         rows.loc[
@@ -435,26 +459,87 @@ def test_distinct_regime_products_are_cumulatively_owned_during_preflight(
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
-def _observe_product_owners(
+def _record_retained(
     self: PreflightActionGrids,
     *,
     original: Callable[
         ...,
-        action_grids.Mapping[
-            action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+        tuple[
+            frozendict[
+                action_grids.ActionName, action_grids.FloatND | action_grids.IntND
+            ],
+            PreflightActionGrids,
+            action_grids.SimulationMemory | None,
         ],
     ],
+    retained: list[action_grids.ArrayTree],
+    **kwargs: Unpack[ActionResolutionInputs],
+) -> tuple[
+    frozendict[action_grids.ActionName, action_grids.FloatND | action_grids.IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]:
+    retained.append(kwargs["retained_arrays"])
+    return original(self, **kwargs)
+
+
+def test_preflight_keeps_the_states_and_actions_live_beside_the_product(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The arrays a product is built from are charged while it is admitted."""
+    model, params, initial = _inputs(budget=2**28)
+    retained: list[action_grids.ArrayTree] = []
+    monkeypatch.setattr(
+        PreflightActionGrids,
+        "resolve",
+        partialmethod(
+            _record_retained, original=PreflightActionGrids.resolve, retained=retained
+        ),
+    )
+    model.simulate(params=params, initial_conditions=initial, log_level="off")
+    assert retained
+    for tree in retained:
+        assert isinstance(tree, tuple)
+        states, actions = tree
+        assert isinstance(states, Mapping)
+        assert isinstance(actions, Mapping)
+        assert set(states) == {"wealth"}
+        assert set(actions) == {"saving", "choice"}
+
+
+def _assert_action_product(*, product: Mapping[str, FloatND], n_saving: int) -> None:
+    """Every (choice, saving) combination once; which varies fastest is not pinned."""
+    assert sorted(
+        zip(
+            np.asarray(product["choice"]).tolist(),
+            np.asarray(product["saving"]).tolist(),
+            strict=True,
+        )
+    ) == [(choice, saving) for choice in (0, 1) for saving in range(n_saving)]
+
+
+type ActionResolution = tuple[
+    frozendict[action_grids.ActionName, FloatND | IntND],
+    PreflightActionGrids,
+    action_grids.SimulationMemory | None,
+]
+
+
+# keyword-only-exempt: library-callback=functools.partialmethod
+def _observe_product_owners(
+    self: PreflightActionGrids,
+    *,
+    original: Callable[..., ActionResolution],
     references: list[weakref.ReferenceType[jax.Array]],
     **kwargs: Unpack[ActionResolutionInputs],
-) -> Mapping[str, FloatND]:
+) -> ActionResolution:
     result = original(self, **kwargs)
-    references.extend(weakref.ref(value) for value in result.values())
+    references.extend(weakref.ref(value) for value in result[0].values())
     return result
 
 
 def _controlled_feasibility_failure(**kwargs: Unpack[FeasibilityInputs]) -> None:
-    np.testing.assert_array_equal(kwargs["flat_actions"]["choice"], [0, 0, 0, 1, 1, 1])
-    np.testing.assert_array_equal(kwargs["flat_actions"]["saving"], [0, 1, 2, 0, 1, 2])
+    _assert_action_product(product=kwargs["flat_actions"], n_saving=3)
     raise RuntimeError("Controlled failure after Cartesian admission")
 
 
@@ -497,7 +582,7 @@ def test_preflight_releases_cartesian_owners_without_cyclic_gc(
     )
     if fails:
         monkeypatch.setattr(
-            preflight, "_batched_feasibility_check", _controlled_feasibility_failure
+            preflight, "_admitted_feasibility_check", _controlled_feasibility_failure
         )
     enabled = gc.isenabled()
     gc.disable()

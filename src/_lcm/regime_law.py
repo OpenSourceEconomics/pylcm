@@ -7,9 +7,7 @@ can go, or how a gated target routes, reads it from the law keyed by source
 regime name.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 from typing import cast
 
 from beartype import beartype
@@ -41,7 +39,7 @@ type DecomposedTransition = (
     | StochasticTransition
     | Phased
     | ByAge
-    | Mapping[RegimeName, StochasticTransition | UserFunction | Phased]
+    | frozendict[RegimeName, StochasticTransition | UserFunction | Phased]
     | None
 )
 
@@ -63,8 +61,8 @@ class RegimeLaw:
     - a `Phased` pairing the perceived and the realized law.
     """
 
-    gated_edges: MappingProxyType[RegimeName, GatedEdge] = field(
-        default_factory=lambda: MappingProxyType({})
+    gated_edges: frozendict[RegimeName, GatedEdge] = field(
+        default_factory=lambda: frozendict({})
     )
     """The edges the source's `Transition.gates` declare, by gated target.
 
@@ -89,7 +87,7 @@ class RegimeLaw:
         return _engine_view(self.transition)
 
 
-type RegimeLaws = Mapping[RegimeName, RegimeLaw]
+type RegimeLaws = frozendict[RegimeName, RegimeLaw]
 
 type RegimeLawDeclaration = (
     RegimeName
@@ -98,17 +96,16 @@ type RegimeLawDeclaration = (
     | UserFunction
     | StochasticTransition
     | Phased
-    | Mapping[RegimeName, StochasticTransition | UserFunction | Phased]
+    | frozendict[RegimeName, StochasticTransition | UserFunction | Phased]
     | None
 )
 
 
-# keyword-only-exempt: primary-argument=transition
 @beartype(conf=REGIME_CONF)
 def bind_regime_law(
-    transition: RegimeLawDeclaration,
     *,
-    gated_edges: Mapping[RegimeName, GatedEdge] = MappingProxyType({}),
+    transition: RegimeLawDeclaration,
+    gated_edges: frozendict[RegimeName, GatedEdge] = frozendict({}),
 ) -> RegimeLaw:
     """Validate a source's law and attach the gated edges that apply to it.
 
@@ -155,9 +152,10 @@ def _named_targets(transition: RegimeTransitionLaw) -> frozenset[RegimeName] | N
         named = tuple(
             _named_targets(cast("RegimeTransitionLaw", case)) for case in cases
         )
-        if any(case_named is None for case_named in named):
+        known = tuple(case_named for case_named in named if case_named is not None)
+        if len(known) != len(named):
             return None
-        return frozenset().union(*cast("tuple[frozenset[RegimeName], ...]", named))
+        return frozenset().union(*known)
     if transition is None:
         return frozenset()
     if isinstance(transition, str):
@@ -166,7 +164,7 @@ def _named_targets(transition: RegimeTransitionLaw) -> frozenset[RegimeName] | N
         transition, _SupportedDeterministicTransition | _SupportedStochasticTransition
     ):
         return frozenset(transition.targets)
-    return frozenset(transition) if isinstance(transition, Mapping) else None
+    return frozenset(transition) if isinstance(transition, frozendict) else None
 
 
 def _engine_view(transition: RegimeTransitionLaw) -> DecomposedTransition:

@@ -1,5 +1,6 @@
 """Public tagged current innovations preserve original rows and producing laws."""
 
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
+from _lcm.simulation.current_iid_overrides import split_current_iid_inputs
 from _lcm.simulation.entry_inputs import capture_simulation_entry_inputs
 from lcm import (
     DiscreteGrid,
@@ -23,6 +25,7 @@ from lcm import (
 )
 from lcm.exceptions import (
     ExecutionPlanningError,
+    InvalidInitialConditionsError,
     InvalidSimulationInputError,
     ShockDeclarationError,
 )
@@ -35,7 +38,13 @@ from lcm.shocks import (
     ShockGroup,
     Uniform,
 )
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.test_shock_overrides import _keys, _plan
 
 
@@ -52,7 +61,7 @@ class _Actions:
     on: ScalarInt
 
 
-def _utility(*, eps: FloatND, action: IntND) -> FloatND:
+def _utility(*, eps: FloatND, action: DiscreteAction) -> FloatND:
     return eps * (2 * action - 1)
 
 
@@ -179,7 +188,10 @@ def test_seeded_partial_correlated_base_entry_matches_a_path_at_entry(
     model = _model(
         budgeted=budgeted,
         group=ShockGroup(
-            shocks={"eps": Normal(mu=0, sigma=1), "nu": Normal(mu=0, sigma=1)},
+            # `eps` leads: a base innovation equals the realised value only for the
+            # first shock of a correlated group.
+            shocks={"nu": Normal(mu=0, sigma=1), "eps": Normal(mu=0, sigma=1)},
+            order=("eps", "nu"),
             nodes=MonteCarlo(2, seed=7),
             correlation=((1.0, 0.5), (0.5, 1.0)),
         ),
@@ -253,6 +265,7 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
     """Unread partial correlated observations cannot condition a joint frame."""
     group = ShockGroup(
         shocks={"x": Normal(mu=0, sigma=None), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         nodes=MonteCarlo(2, seed=1),
         correlation=((1.0, 0.5), (0.5, 1.0)),
     )
@@ -260,13 +273,13 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
 
     def draw(*, scale: FloatND, supplied: bool) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {"x__sigma": scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=jnp.asarray(jnp.nan))}
-            if supplied
-            else {},
-            override_active={"x": jnp.asarray(a=False)} if supplied else {},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({"x__sigma": scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict(
+                {"x": PhysicalValues(values=jnp.asarray(jnp.nan))} if supplied else {}
+            ),
+            override_active=frozendict({"x": jnp.asarray(a=False)} if supplied else {}),
         )
         return jnp.where(
             frame.valid, frame.physical["x"] + frame.physical["y"], jnp.nan
@@ -285,11 +298,11 @@ def test_inactive_observation_preserves_joint_draw_and_derivative(
     )
     np.testing.assert_array_equal(actual, expected)
     invalid = plan.realise(
-        keys=keys,
-        group_params={"risk": {"x__sigma": 2.0}},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": PhysicalValues(values=jnp.asarray(1.0))},
-        override_active={"x": jnp.asarray(a=True)},
+        keys=frozendict(keys),
+        group_params=frozendict({"risk": frozendict({"x__sigma": 2.0})}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict({"x": PhysicalValues(values=jnp.asarray(1.0))}),
+        override_active=frozendict({"x": jnp.asarray(a=True)}),
     )
     assert not bool(invalid.valid)
 
@@ -320,19 +333,19 @@ def test_agent_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
     # keyword-only-exempt: library-callback=jax.value_and_grad
     def draw(scale: FloatND, enabled: BoolND, value: FloatND) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {parameter: scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=value)},
-            override_active={"x": enabled},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({parameter: scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict({"x": PhysicalValues(values=value)}),
+            override_active=frozendict({"x": enabled}),
         )
         return jnp.where(frame.valid, frame.physical["x"], jnp.nan)
 
     def ordinary(scale: FloatND) -> FloatND:
         frame = plan.realise(
-            keys=keys,
-            group_params={"risk": {parameter: scale}},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
+            keys=frozendict(keys),
+            group_params=frozendict({"risk": frozendict({parameter: scale})}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
         )
         return jnp.where(frame.valid, frame.physical["x"], jnp.nan)
 
@@ -347,6 +360,7 @@ def test_agent_vmap_keeps_inactive_inverse_arithmetic_and_gradients_safe(
 def test_superseded_physical_cell_does_not_undo_an_active_correlated_base() -> None:
     group = ShockGroup(
         shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         nodes=MonteCarlo(2, seed=1),
         correlation=((1.0, 0.5), (0.5, 1.0)),
     )
@@ -354,17 +368,21 @@ def test_superseded_physical_cell_does_not_undo_an_active_correlated_base() -> N
     keys = _keys(group=group)
     base = BaseInnovations(values=jnp.asarray(2.0))
     expected = plan.realise(
-        keys=keys,
-        group_params={},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": base},
+        keys=frozendict(keys),
+        group_params=frozendict({}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict({"x": base}),
     )
     actual = plan.realise(
-        keys=keys,
-        group_params={},
-        arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-        overrides={"x": base, "y": PhysicalValues(values=jnp.asarray(jnp.nan))},
-        override_active={"x": jnp.asarray(a=True), "y": jnp.asarray(a=False)},
+        keys=frozendict(keys),
+        group_params=frozendict({}),
+        arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+        overrides=frozendict(
+            {"x": base, "y": PhysicalValues(values=jnp.asarray(jnp.nan))}
+        ),
+        override_active=frozendict(
+            {"x": jnp.asarray(a=True), "y": jnp.asarray(a=False)}
+        ),
     )
     assert bool(actual.valid)
     np.testing.assert_array_equal(actual.physical["y"], expected.physical["y"])
@@ -383,11 +401,13 @@ def test_physical_dtype_precedes_inactive_sanitization(*, masked: bool) -> None:
     dtype = np.float32 if jax.config.jax_enable_x64 else np.float16
     with pytest.raises(ShockDeclarationError, match="producing law's dtype"):
         _plan(group=group).realise(
-            keys=_keys(group=group),
-            group_params={},
-            arguments={"period": jnp.int32(0), "age": jnp.int32(0)},
-            overrides={"x": PhysicalValues(values=np.asarray(0.5, dtype=dtype))},
-            override_active={"x": jnp.asarray(a=False)} if masked else {},
+            keys=frozendict(_keys(group=group)),
+            group_params=frozendict({}),
+            arguments=frozendict({"period": jnp.int32(0), "age": jnp.int32(0)}),
+            overrides=frozendict(
+                {"x": PhysicalValues(values=np.asarray(0.5, dtype=dtype))}
+            ),
+            override_active=frozendict({"x": jnp.asarray(a=False)} if masked else {}),
         )
 
 
@@ -395,6 +415,7 @@ def test_physical_dtype_precedes_inactive_sanitization(*, masked: bool) -> None:
 def test_public_partial_correlated_frame_has_an_explicit_refusal() -> None:
     group = ShockGroup(
         shocks={"eps": Normal(mu=0, sigma=1), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=MonteCarlo(2, seed=7),
     )
@@ -418,6 +439,7 @@ def _simulate_correlated_paths(
 ) -> pd.DataFrame:
     group = ShockGroup(
         shocks={"eps": Normal(mu=0, sigma=1), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=((1.0, 0.5), (0.5, 1.0)),
         nodes=MonteCarlo(2, seed=7),
     )
@@ -586,7 +608,7 @@ class _OfferRegime:
     done: ScalarInt
 
 
-def _offer_utility(*, eps: IntND, action: IntND) -> FloatND:
+def _offer_utility(*, eps: IntND, action: DiscreteAction) -> FloatND:
     return jnp.where(action == eps, 2.0, -1.0)
 
 
@@ -692,3 +714,67 @@ def test_discrete_override_labels_codes_and_saved_raw_values(
         np.testing.assert_array_equal(
             loaded.raw_results[regime_name][period].shocks["eps"], values
         )
+
+
+def _tag(*, tagged: bool) -> BaseInnovations | np.ndarray:
+    values = np.zeros(1, dtype=jnp.asarray(0.0).dtype)
+    return BaseInnovations(values=values) if tagged else values
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("eps", "spare"), ("spare", "eps")])
+@pytest.mark.parametrize("where", ["entry", "path"])
+def test_every_mistagged_current_iid_input_is_named(
+    *, names: tuple[str, str], where: str
+) -> None:
+    """One error names every untagged named shock and every tagged other name."""
+    supplied = {name: _tag(tagged=name == "spare") for name in names}
+    with pytest.raises(
+        InvalidInitialConditionsError
+        if where == "entry"
+        else InvalidSimulationInputError
+    ) as info:
+        split_current_iid_inputs(
+            initial=supplied if where == "entry" else {},
+            paths=supplied if where == "path" else None,
+            names=frozenset({"eps"}),
+        )
+    assert re.search(
+        rf"{where} 'eps' requires BaseInnovations.*Tagged {where} 'spare' is not",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("eps", "eta"), ("eta", "eps")])
+def test_every_current_iid_path_of_invalid_shape_is_named(
+    names: tuple[str, str],
+) -> None:
+    """One error names every tagged path whose shape fits no path layout."""
+    group = ShockGroup(
+        shocks={name: Normal(mu=1, sigma=1) for name in names},
+        order=names,
+        nodes=MonteCarlo(2, seed=7),
+    )
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _model(group=group).simulate(
+            params={"discount_factor": 0.5},
+            initial_conditions={
+                "period": np.zeros(1, dtype=np.int32),
+                "regime_id": np.zeros(1, dtype=np.int32),
+            },
+            shock_paths={
+                name: BaseInnovations(
+                    values=np.ones((4, 3), dtype=jnp.asarray(0.0).dtype)
+                )
+                for name in names
+            },
+            log_level="off",
+            runtime_checks=False,
+        )
+    assert re.search(
+        r"path 'eps' requires shape.*path 'eta' requires shape",
+        str(info.value),
+        flags=re.DOTALL,
+    )

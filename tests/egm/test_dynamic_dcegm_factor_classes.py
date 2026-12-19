@@ -61,15 +61,17 @@ def _read(
         row_gradients=jnp.ones((2, 3)) if gradients is None else gradients,
         passive_values=(z, w),
         passive_grids=(jnp.asarray([0.0, 1.0]), jnp.asarray([0.0, 1.0, 2.0])),
-        pool={
-            "liquid": jnp.asarray(0.0),
-            "z": z,
-            "w": w,
-            "period": jnp.asarray(1),
-            "age": jnp.asarray(41.0),
-            "borrowing_lower__floor": jnp.asarray(0.0),
-            "koopmans_aggregator__discount_factor": jnp.asarray(0.5),
-        },
+        pool=frozendict(
+            {
+                "liquid": jnp.asarray(0.0),
+                "z": z,
+                "w": w,
+                "period": jnp.asarray(1),
+                "age": jnp.asarray(41.0),
+                "borrowing_lower__floor": jnp.asarray(0.0),
+                "koopmans_aggregator__discount_factor": jnp.asarray(0.5),
+            }
+        ),
         resource_gradient=jnp.asarray(1.0),
     )
 

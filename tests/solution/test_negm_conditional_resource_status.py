@@ -3,7 +3,6 @@
 import logging
 from functools import partial
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -46,21 +45,21 @@ def _capture_empty_child(
             log_level="off",
             runtime_checks=False,
         )
-    inputs = _load_capture_payload(directory=directory / "child@1")["kernel_kwargs"]
+    inputs = _load_capture_payload(directory=directory / "child@1").kernel_kwargs
     kernel = model._regimes["child"].solution.period_kernels[1]
     assert isinstance(kernel, _NEGMPeriodKernel)
     return (
         model,
         kernel,
         {
-            "state_action_space": inputs["state_action_space"],
+            "state_action_space": inputs.state_action_space,
             "next_regime_to_V_arr": computed_next_values(
-                next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+                next_regime_to_V_arr=inputs.next_regime_to_V_arr
             ),
-            "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-            "flat_params": inputs["flat_params"],
-            "period": inputs["period"],
-            "ages": inputs["ages"],
+            "next_regime_to_continuation": inputs.next_regime_to_continuation,
+            "flat_params": inputs.flat_params,
+            "period": inputs.period,
+            "ages": inputs.ages,
         },
     )
 
@@ -69,16 +68,18 @@ def _run_child(
     *, kernel: _NEGMPeriodKernel, context: OracleContext
 ) -> FeasibilityKernelOutput:
     output = kernel(
-        compiled_cores={
-            name: partial(
-                program.function,
-                **{
-                    axis.width_keyword: axis.extent
-                    for axis in program.requirements.axes
-                },
-            )
-            for name, program in kernel.core_programs().items()
-        },
+        compiled_cores=frozendict(
+            {
+                name: partial(
+                    program.function,
+                    **{
+                        axis.width_keyword: axis.extent
+                        for axis in program.requirements.axes
+                    },
+                )
+                for name, program in kernel.core_programs().items()
+            }
+        ),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -95,7 +96,8 @@ def test_nested_nonfinite_resources_survive_false_current_predicate(
         directory=tmp_path, monkeypatch=monkeypatch
     )
     healthy = _run_child(kernel=kernel, context=context)
-    np.testing.assert_array_equal(healthy.value, np.full((4, 2, 1), -np.inf))
+    # Declared states `stock` (2 nodes), then `liquid` (4), then the member.
+    np.testing.assert_array_equal(healthy.value, np.full((2, 4, 1), -np.inf))
     assert healthy.bound_status
     for status in healthy.bound_status:
         np.testing.assert_array_equal(status, [False, False])
@@ -117,17 +119,17 @@ def test_nested_nonfinite_resources_survive_false_current_predicate(
     np.testing.assert_array_equal(resources[1:], [1.75, 2.25, 3.25])
     changed: OracleContext = {
         **context,
-        "flat_params": MappingProxyType(
+        "flat_params": frozendict(
             {
                 **context["flat_params"],
-                "child": MappingProxyType(
+                "child": frozendict(
                     {**actual, key: jnp.asarray(invalid_resource, dtype=dtype)}
                 ),
             }
         ),
     }
     output = _run_child(kernel=kernel, context=changed)
-    np.testing.assert_array_equal(output.value, np.full((4, 2, 1), -np.inf))
+    np.testing.assert_array_equal(output.value, np.full((2, 4, 1), -np.inf))
     for status in output.bound_status:
         np.testing.assert_array_equal(status, [False, False])
     assert output.query_status is not None

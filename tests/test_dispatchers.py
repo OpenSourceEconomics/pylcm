@@ -1,6 +1,5 @@
 import itertools
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -56,7 +55,7 @@ def test_map_over_leading_axis_selects_the_declared_execution_window(
     assert selected == [(expected, batch_size if expected == "lax" else None)]
 
 
-def _scan_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
+def _scan_body(row: frozendict[str, jax.Array]) -> frozendict[str, jax.Array]:
     """Row body with a scan inside, so the trace is not a single primitive."""
 
     # keyword-only-exempt: library-callback=jax.lax.scan
@@ -65,16 +64,18 @@ def _scan_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
         return carry, carry
 
     total, path = jax.lax.scan(step, jnp.float32(0.0), row["values"])
-    return {"total": total, "path": path, "index": row["index"] * 2}
+    return frozendict({"total": total, "path": path, "index": row["index"] * 2})
 
 
-def _scan_tree(n_rows: int) -> dict[str, jax.Array]:
+def _scan_tree(n_rows: int) -> frozendict[str, jax.Array]:
     key = jax.random.key(n_rows)
-    return {
-        "values": jax.random.normal(key, (n_rows, 3), dtype=jnp.float32),
-        "scale": jnp.linspace(0.5, 1.5, n_rows, dtype=jnp.float32),
-        "index": jnp.arange(n_rows, dtype=jnp.int32),
-    }
+    return frozendict(
+        {
+            "values": jax.random.normal(key, (n_rows, 3), dtype=jnp.float32),
+            "scale": jnp.linspace(0.5, 1.5, n_rows, dtype=jnp.float32),
+            "index": jnp.arange(n_rows, dtype=jnp.int32),
+        }
+    )
 
 
 @pytest.mark.parametrize(("n_rows", "batch_size"), [(1016, 64), (1000, 64), (5, 4)])
@@ -104,7 +105,9 @@ def test_map_over_leading_axis_traces_the_body_once_when_padding_is_cheap(
     """
     traces: list[int] = []
 
-    def counting_body(row: dict[str, jax.Array]) -> dict[str, jax.Array]:
+    def counting_body(
+        row: frozendict[str, jax.Array],
+    ) -> frozendict[str, jax.Array]:
         traces.append(1)
         return _scan_body(row)
 
@@ -183,7 +186,7 @@ def expected_productmap_f() -> FloatND:
         "c": jnp.linspace(1, 5, 5),
     }
 
-    helper = jnp.array(list(itertools.product(*grids.values()))).T
+    helper = jnp.array(list(itertools.product(grids["a"], grids["b"], grids["c"]))).T
     return allow_args(f)(*helper).reshape(10, 7, 5)
 
 
@@ -206,7 +209,7 @@ def test_productmap_with_all_arguments_mapped(
 
     variables = tuple(args)
     decorated = productmap(
-        func=func, variables=variables, batch_sizes=dict.fromkeys(variables, 0)
+        func=func, variables=variables, batch_sizes=frozendict.fromkeys(variables, 0)
     )
 
     calculated = decorated(**grids)
@@ -217,14 +220,16 @@ def test_productmap_with_positional_args(
     setup_productmap_f: dict[str, FloatND],
 ) -> None:
     decorated = productmap(
-        func=f, variables=("a", "b", "c"), batch_sizes=dict.fromkeys(("a", "b", "c"), 0)
+        func=f,
+        variables=("a", "b", "c"),
+        batch_sizes=frozendict.fromkeys(("a", "b", "c"), 0),
     )
     match = (
         "This function has been decorated so that it allows only kwargs, but was "
         "called with positional arguments."
     )
     with pytest.raises(ValueError, match=match):
-        decorated(*setup_productmap_f.values())  # ty: ignore[missing-argument]
+        decorated(*(setup_productmap_f[name] for name in ("a", "b", "c")))  # ty: ignore[missing-argument]
 
 
 def test_productmap_change_arg_order(
@@ -233,7 +238,9 @@ def test_productmap_change_arg_order(
     expected = jnp.transpose(expected_productmap_f, (1, 0, 2))
 
     decorated = productmap(
-        func=f, variables=("b", "a", "c"), batch_sizes=dict.fromkeys(("b", "a", "c"), 0)
+        func=f,
+        variables=("b", "a", "c"),
+        batch_sizes=frozendict.fromkeys(("b", "a", "c"), 0),
     )
     calculated = decorated(**setup_productmap_f)
 
@@ -247,12 +254,14 @@ def test_productmap_with_all_arguments_mapped_some_len_one() -> None:
         "c": jnp.linspace(1, 5, 5),
     }
 
-    helper = jnp.array(list(itertools.product(*grids.values()))).T
+    helper = jnp.array(list(itertools.product(grids["a"], grids["b"], grids["c"]))).T
 
     expected = allow_args(f)(*helper).reshape(1, 1, 5)
 
     decorated = productmap(
-        func=f, variables=("a", "b", "c"), batch_sizes=dict.fromkeys(("a", "b", "c"), 0)
+        func=f,
+        variables=("a", "b", "c"),
+        batch_sizes=frozendict.fromkeys(("a", "b", "c"), 0),
     )
     calculated = decorated(**grids)
     aaae(calculated, expected)
@@ -270,7 +279,7 @@ def test_productmap_with_some_arguments_mapped() -> None:
     expected = allow_args(f)(*helper).reshape(10, 5)
 
     decorated = productmap(
-        func=f, variables=("a", "c"), batch_sizes=dict.fromkeys(("a", "c"), 0)
+        func=f, variables=("a", "c"), batch_sizes=frozendict.fromkeys(("a", "c"), 0)
     )
     calculated = decorated(**grids)
     aaae(calculated, expected)
@@ -287,12 +296,12 @@ def test_productmap_batch_size_produces_same_result(batch_size: int) -> None:
         return a**2 + b
 
     reference = productmap(
-        func=h, variables=("a", "b"), batch_sizes=dict.fromkeys(("a", "b"), 0)
+        func=h, variables=("a", "b"), batch_sizes=frozendict.fromkeys(("a", "b"), 0)
     )(**grids)
     batched = productmap(
         func=h,
         variables=("a", "b"),
-        batch_sizes={"a": batch_size, "b": batch_size},
+        batch_sizes=frozendict({"a": batch_size, "b": batch_size}),
     )(**grids)
     aaae(batched, reference)
 
@@ -303,7 +312,7 @@ def test_productmap_with_some_argument_mapped_twice() -> None:
         productmap(
             func=f,
             variables=("a", "a", "c"),
-            batch_sizes=dict.fromkeys(("a", "a", "c"), 0),
+            batch_sizes=frozendict.fromkeys(("a", "a", "c"), 0),
         )
 
 
@@ -313,7 +322,9 @@ def test_productmap_rejects_positional_only() -> None:
         return a + b
 
     with pytest.raises(FunctionDispatchError, match="POSITIONAL_ONLY"):
-        productmap(func=h, variables=("a", "b"), batch_sizes={"a": 0, "b": 0})
+        productmap(
+            func=h, variables=("a", "b"), batch_sizes=frozendict({"a": 0, "b": 0})
+        )
 
 
 @pytest.fixture
@@ -327,7 +338,7 @@ def setup_spacemap() -> tuple[dict[str, FloatND], dict[str, FloatND]]:
         "c": jnp.array([7.0, 8, 9, 10]),
     }
 
-    helper = jnp.array(list(itertools.product(*combination_values.values()))).T
+    helper = jnp.array(list(itertools.product(combination_values["c"]))).T
 
     combination_grid = {
         "c": helper[0],
@@ -347,7 +358,9 @@ def expected_spacemap() -> FloatND:
     }
 
     all_grids = {**value_grid, **combination_grid}
-    helper = jnp.array(list(itertools.product(*all_grids.values()))).T
+    helper = jnp.array(
+        list(itertools.product(all_grids["a"], all_grids["b"], all_grids["c"]))
+    ).T
 
     return allow_args(f)(*helper).reshape(3, 2, 4)
 
@@ -411,9 +424,9 @@ def test_vmap_1d() -> None:
 def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     """A co-mapped pytree argument is sliced along each leaf's leading axis in
     lockstep with the mapped variable, so the body sees only the matching slice."""
-    table = MappingProxyType({"r": jnp.arange(6).reshape(3, 2)})
+    table = frozendict({"r": jnp.arange(6).reshape(3, 2)})
 
-    def func(*, idx: IntND, table: MappingProxyType[str, IntND]) -> IntND:  # noqa: ARG001
+    def func(*, idx: IntND, table: frozendict[str, IntND]) -> IntND:  # noqa: ARG001
         # `table["r"]` is already the per-idx slice (shape (2,)); a leftover
         # leading axis would make this the full (3, 2) and break the stack.
         return table["r"]
@@ -421,7 +434,7 @@ def test_vmap_1d_co_maps_pytree_argument_leading_axis_with_variable() -> None:
     mapped = vmap_1d(
         func=func,
         variables=("idx",),
-        co_mapped_in_axes=MappingProxyType({"table": 0}),
+        co_mapped_in_axes=frozendict({"table": 0}),
     )
     got = mapped(idx=jnp.arange(3), table=table)
 
@@ -492,7 +505,7 @@ def test_productmap_publishes_the_name_of_the_mapped_function() -> None:
     mapped = productmap(
         func=_identity_utility,
         variables=("consumption",),
-        batch_sizes={"consumption": 0},
+        batch_sizes=frozendict({"consumption": 0}),
     )
 
     assert mapped.__name__ == "_identity_utility"
@@ -503,7 +516,7 @@ def test_productmap_accepts_jax_instrumentation_that_reads_the_name() -> None:
     mapped = productmap(
         func=_identity_utility,
         variables=("consumption",),
-        batch_sizes={"consumption": 0},
+        batch_sizes=frozendict({"consumption": 0}),
     )
 
     got = jax.named_call(mapped)(consumption=jnp.array([1.0, 2.0]))

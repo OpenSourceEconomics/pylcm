@@ -27,7 +27,11 @@ from lcm import (
 )
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.regime import Regime
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 _DISCOUNT_FACTOR = 0.95
@@ -49,12 +53,12 @@ def _equal_probabilities() -> FloatND:
     return jnp.asarray([0.5, 0.5])
 
 
-def _next_wage_shock(match: dict[str, FloatND]) -> FloatND:
+def _next_wage_shock(match: frozendict[str, FloatND]) -> FloatND:
     """The shared draw, named as a physical value on the process's own axis."""
     return match["innovation"]
 
 
-def _utility(*, wealth: float, wage_shock: float) -> FloatND:
+def _utility(*, wealth: ContinuousState, wage_shock: ContinuousState) -> FloatND:
     """Convex in the shock, so interpolating the nodes is visible in the value."""
     return jnp.asarray(wealth) + wage_shock**2
 

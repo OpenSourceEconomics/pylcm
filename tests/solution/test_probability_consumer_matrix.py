@@ -160,7 +160,7 @@ def test_a_subnormal_weight_on_an_infinity_keeps_it_in_a_linear_expectation(
         jax.jit(expectation.aggregate) if compile_it else expectation.aggregate
     )
 
-    got = fn(values=values, weights=weights, params={})
+    got = fn(values=values, weights=weights, params=frozendict({}))
 
     assert bool(jnp.isneginf(got))
 
@@ -177,7 +177,9 @@ def test_a_subnormal_weight_on_a_finite_value_is_bounded_in_a_linear_expectation
 
     got = np.longdouble(
         np.asarray(
-            LinearExpectation().aggregate(values=values, weights=weights, params={})
+            LinearExpectation().aggregate(
+                values=values, weights=weights, params=frozendict({})
+            )
         )
     )
     exact = (
@@ -200,7 +202,7 @@ def test_a_subnormal_weight_is_priced_under_a_power_mean_certainty_equivalent(
     values = jnp.asarray([1.0, tiny], dtype=dtype)
     weights = jnp.asarray([1.0, rare], dtype=dtype)
     equivalent = PowerMean()
-    params = {"risk_aversion": jnp.asarray(2.0, dtype=dtype)}
+    params = frozendict({"risk_aversion": jnp.asarray(2.0, dtype=dtype)})
     fn: Callable[..., FloatND] = (
         jax.jit(equivalent.aggregate) if compile_it else equivalent.aggregate
     )
@@ -222,7 +224,7 @@ def test_a_subnormal_weight_does_not_reverse_a_discrete_choice() -> None:
     lottery = PowerMean().aggregate(
         values=jnp.asarray([1.0, tiny], dtype=dtype),
         weights=jnp.asarray([1.0, _largest_subnormal()], dtype=dtype),
-        params={"risk_aversion": jnp.asarray(2.0, dtype=dtype)},
+        params=frozendict({"risk_aversion": jnp.asarray(2.0, dtype=dtype)}),
     )
 
     assert float(np.asarray(lottery)) < 0.75
@@ -241,7 +243,7 @@ def test_a_subnormal_weight_is_priced_under_a_user_written_transform() -> None:
     got = equivalent.aggregate(
         values=jnp.asarray([1.0, tiny], dtype=dtype),
         weights=jnp.asarray([1.0, rare], dtype=dtype),
-        params={},
+        params=frozendict({}),
     )
     exact = (np.longdouble(1) + np.longdouble(rare)) / (
         np.longdouble(1) + np.longdouble(rare) / np.longdouble(tiny)
@@ -287,14 +289,14 @@ def test_a_subnormal_weight_is_priced_in_the_pair_power_mean(
             lambda values, weights: PowerMean().aggregate(
                 values=values,
                 weights=weights,
-                params={"risk_aversion": jnp.asarray(2.0, dtype=_dtype())},
+                params=frozendict({"risk_aversion": jnp.asarray(2.0, dtype=_dtype())}),
             ),
             id="power_mean",
         ),
         pytest.param(
             lambda values, weights: QuasiArithmeticMean(
                 transform=lambda value: value, inverse=lambda value: value
-            ).aggregate(values=values, weights=weights, params={}),
+            ).aggregate(values=values, weights=weights, params=frozendict({})),
             id="quasi_arithmetic",
         ),
     ],
@@ -319,7 +321,7 @@ def test_a_negative_subnormal_weight_is_not_read_as_a_dead_node(
     [
         pytest.param(
             lambda values, weights: LinearExpectation().aggregate(
-                values=values, weights=weights, params={}
+                values=values, weights=weights, params=frozendict({})
             ),
             id="linear",
         ),
@@ -327,7 +329,7 @@ def test_a_negative_subnormal_weight_is_not_read_as_a_dead_node(
             lambda values, weights: PowerMean().aggregate(
                 values=values,
                 weights=weights,
-                params={"risk_aversion": jnp.asarray(2.0, dtype=_dtype())},
+                params=frozendict({"risk_aversion": jnp.asarray(2.0, dtype=_dtype())}),
             ),
             id="power_mean",
         ),

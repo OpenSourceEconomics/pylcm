@@ -17,7 +17,6 @@ definition, with `None` subtrees (e.g. `breakpoints`, which NNBEGM validation
 already forbids) dropping out naturally.
 """
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import jax
@@ -98,7 +97,7 @@ class OuterCandidateBank:
 def build_outer_candidate_bank(
     *,
     outer_nodes: FloatND,
-    results: Sequence[OuterCandidateResult],
+    results: tuple[OuterCandidateResult, ...],
 ) -> OuterCandidateBank:
     """Stack per-node exact solves into an `OuterCandidateBank`.
 

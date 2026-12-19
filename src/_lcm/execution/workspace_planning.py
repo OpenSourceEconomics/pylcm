@@ -7,14 +7,14 @@ candidate, and returns the first feasible candidate — the already-compiled win
 for dispatch.
 """
 
+import dataclasses
 import functools
 import itertools
 import logging
 import math
 import operator
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.execution.compiler_memory import (
@@ -23,6 +23,8 @@ from _lcm.execution.compiler_memory import (
     is_device_out_of_memory,
 )
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
+from _lcm.utils.containers import in_message_order, values_in_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import WidthSearchPolicy
 
@@ -34,7 +36,7 @@ class WorkspaceBudgetError(ExecutionPlanningError):
 _logger = logging.getLogger("lcm")
 
 # The single candidate of a program that declares no width axis.
-_NO_WIDTHS: MappingProxyType[str, int] = MappingProxyType({})
+_NO_WIDTHS: frozendict[str, int] = frozendict({})
 
 # Largest width an unbudgeted reduced axis is lowered at, and the floor no
 # unbudgeted axis is lowered below.
@@ -129,7 +131,7 @@ class CompilerMemoryReservation:
 class WorkspacePlan[Compiled]:
     """One selected width mapping and its already-compiled executable."""
 
-    widths: MappingProxyType[str, int]
+    widths: frozendict[str, int]
     peak_bytes: int | None
     compiled: Compiled
     reservation_bytes: int | None = None
@@ -139,11 +141,11 @@ class WorkspacePlan[Compiled]:
 def workspace_width_candidates(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int] = MappingProxyType({}),
+    fixed_widths: frozendict[str, int] = frozendict({}),
     budget_bytes: int | None = None,
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-    covered_axes: Collection[str] = (),
-) -> tuple[Mapping[str, int], ...]:
+    width_ceilings: frozendict[str, int] = frozendict({}),
+    covered_axes: frozenset[str] = frozenset(),
+) -> tuple[frozendict[str, int], ...]:
     """Return the candidate sequence in planner rank order without compiling it.
 
     Without a budget the sequence holds one candidate: each axis at its fixed width
@@ -182,14 +184,14 @@ def workspace_width_candidates(
 def plan_workspace[Compiled](
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int] = MappingProxyType({}),
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-    compile_candidate: Callable[[Mapping[str, int]], Compiled],
+    fixed_widths: frozendict[str, int] = frozendict({}),
+    width_ceilings: frozendict[str, int] = frozendict({}),
+    compile_candidate: Callable[[frozendict[str, int]], Compiled],
     budget_bytes: int | None = None,
     memory_for: Callable[[Compiled], CompilerMemoryReservation] | None = None,
     resident_bytes: int = 0,
     resident_bytes_for: Callable[[Compiled], int] | None = None,
-    covered_axes: Collection[str] = (),
+    covered_axes: frozenset[str] = frozenset(),
 ) -> WorkspacePlan[Compiled]:
     """Compile the width frontier widest-first and return the first candidate that fits.
 
@@ -261,12 +263,12 @@ def plan_workspace[Compiled](
     least_resident = resident
     out_of_memory: list[Exception] = []
     for widths in candidates:
-        compiled = _compile_unless_out_of_memory(
+        compiled, compile_errors = _compile_unless_out_of_memory(
             compile_candidate=compile_candidate,
             widths=widths,
             refusable=len(candidates) > 1,
-            out_of_memory=out_of_memory,
         )
+        out_of_memory.extend(compile_errors)
         if compiled is None:
             continue
         memory = _memory_for_candidate(
@@ -301,7 +303,7 @@ def plan_workspace[Compiled](
         reservation=least_reservation,
         resident=least_resident,
         peak=least_peak,
-        out_of_memory=out_of_memory,
+        out_of_memory=tuple(out_of_memory),
     )
 
 
@@ -309,7 +311,7 @@ def plan_workspace[Compiled](
 class WidthDecision:
     """One width mapping's accounting and the admission decision it earned."""
 
-    widths: MappingProxyType[str, int]
+    widths: frozendict[str, int]
     """The mapping evaluated, in axis declaration order."""
     reservation_bytes: int
     """Represented compiler requirement the report carried for this mapping."""
@@ -321,7 +323,24 @@ class WidthDecision:
     """Whether the budget admitted this mapping."""
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
+class _WidthSearchState:
+    """Where one core's bounded width search stands between two decisions."""
+
+    pending: frozendict[str, int] | None
+    """The mapping the search proposes next, or `None` when it is done."""
+    decisions: tuple[WidthDecision, ...] = ()
+    seen: frozenset[frozendict[str, int]] = frozenset()
+    last_refused: frozendict[str, int] = frozendict()
+    shrunk: tuple[str, ...] = ()
+    best: WidthDecision | None = None
+    refining: bool = False
+    refine_queue: tuple[str, ...] = ()
+    ceiling: int | None = None
+    spent: int = 0
+
+
+@dataclass(frozen=True, kw_only=True)
 class BoundedWidthSelector:
     """Propose one core's next width, decision by decision.
 
@@ -346,40 +365,34 @@ class BoundedWidthSelector:
     Memory is treated as nonmonotone in the widths throughout: a refusal at one
     width says nothing about its neighbours, which is why every width the
     selector keeps was evaluated rather than inferred.
+
+    The selector is a value: `record` returns the selector after the verdict,
+    which the caller keeps in place of the one it asked.
     """
 
     axes: tuple[ReducedAxis | TiledOutputAxis, ...]
     """The core's declared axes, in declaration order."""
-    fixed_widths: Mapping[str, int]
+    fixed_widths: frozendict[str, int]
     """Widths the caller pinned; a pinned axis is never proposed at another width."""
-    width_ceilings: Mapping[str, int] = MappingProxyType({})
+    width_ceilings: frozendict[str, int] = frozendict({})
     """Upper bound per axis name; no proposal exceeds the ceiling an axis carries."""
     policy: WidthSearchPolicy
     """Which search to run and the evaluation budget it runs under."""
-    hint: Mapping[str, int] | None = None
+    hint: frozendict[str, int] | None = None
     """A mapping to evaluate first; a declaration that refuses it logs and skips it."""
     label: str = ""
     """What the diagnostics call this core."""
-    covered_axes: Collection[str] = ()
+    covered_axes: frozenset[str] = frozenset()
     """Axes whose conservative seed is their whole extent where it is covered."""
+    state: _WidthSearchState | None = None
+    """Where the search stands; `None` starts it at the seed."""
 
     def __post_init__(self) -> None:
-        """Announce the policy and compute the seed the first proposal carries."""
-        self._declared = {axis.name: axis for axis in self.axes}
-        self._width_ceiling_by_axis = {
-            axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
-            for axis in self.axes
-        }
-        self._decisions: list[WidthDecision] = []
-        self._seen: set[tuple[tuple[str, int], ...]] = set()
-        self._last_refused: dict[str, int] = {}
-        self._shrunk: list[str] = []
-        self._best: WidthDecision | None = None
-        self._refining = False
-        self._refine_queue: list[str] = []
-        self._ceiling: int | None = None
-        self._spent = 0
-        self._pending: MappingProxyType[str, int] | None = self._seed()
+        """Start a fresh search at its seed and announce the policy."""
+        if self.state is not None:
+            return
+        seed = self._seed()
+        object.__setattr__(self, "state", _WidthSearchState(pending=seed))
         _logger.info(
             "bounded width search %s: policy %s, seed rule %r, at most %d "
             "evaluations of which %d refine; first widths %r",
@@ -388,33 +401,54 @@ class BoundedWidthSelector:
             self.policy.seed,
             self.policy.max_evaluations,
             self.policy.refinement_share,
-            dict(self._pending),
+            dict(seed),
+        )
+
+    @property
+    def _state(self) -> _WidthSearchState:
+        state = self.state
+        if state is None:
+            msg = "A width search starts at its seed when it is constructed."
+            raise ExecutionPlanningError(msg)
+        return state
+
+    @property
+    def _declared(self) -> frozendict[str, ReducedAxis | TiledOutputAxis]:
+        return frozendict({axis.name: axis for axis in self.axes})
+
+    @property
+    def _width_ceiling_by_axis(self) -> frozendict[str, int | None]:
+        return frozendict(
+            {
+                axis.name: _ceiling_for(axis=axis, width_ceilings=self.width_ceilings)
+                for axis in self.axes
+            }
         )
 
     @property
     def decisions(self) -> tuple[WidthDecision, ...]:
         """Return every decision recorded so far, in decision order."""
-        return tuple(self._decisions)
+        return self._state.decisions
 
     @property
     def selected(self) -> WidthDecision | None:
         """Return the widest admitted mapping, or `None` while none was admitted."""
-        return self._best
+        return self._state.best
 
-    def propose(self) -> MappingProxyType[str, int] | None:
+    def propose(self) -> frozendict[str, int] | None:
         """Return the next mapping to evaluate, or `None` when the search is done."""
-        return self._pending
+        return self._state.pending
 
     def record(
         self,
         *,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         reservation_bytes: int,
         resident_bytes: int,
         peak_bytes: int,
         admitted: bool,
-    ) -> None:
-        """Take one mapping's verdict and compute what the search proposes next.
+    ) -> BoundedWidthSelector:
+        """Return the selector after one mapping's verdict, proposing what is next.
 
         Args:
             widths: The mapping that was evaluated, as `propose` handed it over.
@@ -437,47 +471,56 @@ class BoundedWidthSelector:
             peak_bytes=peak_bytes,
             admitted=admitted,
         )
-        self._decisions.append(decision)
-        self._seen.add(_widths_key(widths=frozen))
+        state = dataclasses.replace(
+            self._state,
+            decisions=(*self._state.decisions, decision),
+            seen=self._state.seen | {frozen},
+        )
         _logger.info(
             "bounded width search %s: evaluation %d at %r — %d reservation plus %d "
             "resident bytes, %s",
             self.label,
-            len(self._decisions),
+            len(state.decisions),
             dict(frozen),
             reservation_bytes,
             resident_bytes,
             "admitted" if admitted else "refused",
         )
-        if self._refining:
-            self._spent += 1
-            if admitted:
-                self._best = decision
-            elif self._refine_queue:
-                self._ceiling = frozen[self._refine_queue[0]]
-            self._pending = self._next_refinement()
-            return
-        if admitted:
-            self._best = decision
-            self._refining = True
-            self._refine_queue = [
-                name
-                for name in _most_recent_first(names=self._shrunk)
-                if name in self._last_refused
-            ]
-            self._ceiling = (
-                self._last_refused[self._refine_queue[0]]
-                if self._refine_queue
-                else None
+        if state.refining:
+            state = dataclasses.replace(
+                state,
+                spent=state.spent + 1,
+                best=decision if admitted else state.best,
+                ceiling=frozen[state.refine_queue[0]]
+                if not admitted and state.refine_queue
+                else state.ceiling,
             )
-            self._pending = self._next_refinement()
-            return
-        self._pending = self._shrink_from(widths=frozen)
+            state = self._next_refinement(state=state)
+        elif admitted:
+            refine_queue = tuple(
+                name
+                for name in _most_recent_first(names=state.shrunk)
+                if name in state.last_refused
+            )
+            state = self._next_refinement(
+                state=dataclasses.replace(
+                    state,
+                    best=decision,
+                    refining=True,
+                    refine_queue=refine_queue,
+                    ceiling=state.last_refused[refine_queue[0]]
+                    if refine_queue
+                    else None,
+                )
+            )
+        else:
+            state = self._shrink_from(state=state, widths=frozen)
+        return dataclasses.replace(self, state=state)
 
     def exhaustion_message(self, *, budget: int) -> str:
         """State that the search, not the model, ran out of candidates."""
         return _search_exhausted_message(
-            budget=budget, policy=self.policy, decisions=self._decisions
+            budget=budget, policy=self.policy, decisions=self._state.decisions
         )
 
     def _admissible(self, *, axis: ReducedAxis | TiledOutputAxis, width: int) -> int:
@@ -500,36 +543,38 @@ class BoundedWidthSelector:
         return proposed_width(axis=axis, width=width, ceiling=ceiling)
 
     def _shrink_from(
-        self, *, widths: MappingProxyType[str, int]
-    ) -> MappingProxyType[str, int] | None:
-        """Record the refusal on one axis and return the narrower mapping.
+        self, *, state: _WidthSearchState, widths: frozendict[str, int]
+    ) -> _WidthSearchState:
+        """Return the state with the refusal on one axis and the narrower mapping.
 
         A covered axis refused at its whole extent is not recorded: refining back
         toward the extent would only recompile widths that leave a remainder.
         """
         shrunk = self._shrink(widths=widths)
         if shrunk is None:
-            return None
+            return dataclasses.replace(state, pending=None)
         name, narrower = shrunk
         axis = next(axis for axis in self.axes if axis.name == name)
-        if not (
-            widths[name] == axis.extent
+        state = dataclasses.replace(
+            state,
+            last_refused=state.last_refused
+            if widths[name] == axis.extent
             and _covers(axis=axis, covered_axes=self.covered_axes)
-        ):
-            self._last_refused[name] = widths[name]
-        self._shrunk.append(name)
-        if len(self._decisions) >= self.policy.max_evaluations:
-            return None
-        if _widths_key(widths=narrower) in self._seen:
+            else state.last_refused | {name: widths[name]},
+            shrunk=(*state.shrunk, name),
+        )
+        if len(state.decisions) >= self.policy.max_evaluations:
+            return dataclasses.replace(state, pending=None)
+        if narrower in state.seen:
             msg = (
                 "The bounded width search proposed the already evaluated widths "
                 f"{dict(narrower)!r} a second time. Every shrink narrows one axis "
                 "and leaves the rest, so a repeat cannot arise."
             )
             raise ExecutionPlanningError(msg)
-        return narrower
+        return dataclasses.replace(state, pending=narrower)
 
-    def _seed(self) -> MappingProxyType[str, int]:
+    def _seed(self) -> frozendict[str, int]:
         """Return the first mapping to evaluate under the policy's seed rule."""
         if self.hint is not None:
             reason = self._hint_refusal(hint=self.hint)
@@ -553,7 +598,7 @@ class BoundedWidthSelector:
             covered_axes=self.covered_axes,
         )
 
-    def _hint_refusal(self, *, hint: Mapping[str, int]) -> str | None:
+    def _hint_refusal(self, *, hint: frozendict[str, int]) -> str | None:
         """Name what makes a hint unusable, or `None` when every axis admits it."""
         undeclared = tuple(sorted(set(hint) - set(self._declared)))
         if undeclared:
@@ -579,8 +624,8 @@ class BoundedWidthSelector:
         return None
 
     def _shrink(
-        self, *, widths: Mapping[str, int]
-    ) -> tuple[str, MappingProxyType[str, int]] | None:
+        self, *, widths: frozendict[str, int]
+    ) -> tuple[str, frozendict[str, int]] | None:
         """Halve the widest-extent unfixed axis that is not already at its floor.
 
         A covered axis refused at its whole extent steps to the power-of-two
@@ -609,18 +654,18 @@ class BoundedWidthSelector:
                 )
         return None
 
-    def _next_refinement(self) -> MappingProxyType[str, int] | None:
-        """Return the next widening proposal, or `None` when none can widen."""
-        best = cast("WidthDecision", self._best)
-        while self._refine_queue:
+    def _next_refinement(self, *, state: _WidthSearchState) -> _WidthSearchState:
+        """Return the state proposing the next widening, or none when none can."""
+        best = cast("WidthDecision", state.best)
+        while state.refine_queue:
             if (
-                self._spent >= self.policy.refinement_share
-                or len(self._decisions) >= self.policy.max_evaluations
+                state.spent >= self.policy.refinement_share
+                or len(state.decisions) >= self.policy.max_evaluations
             ):
-                return None
-            name = self._refine_queue[0]
+                return dataclasses.replace(state, pending=None)
+            name = state.refine_queue[0]
             floor = best.widths[name]
-            ceiling = cast("int", self._ceiling)
+            ceiling = cast("int", state.ceiling)
             proposal = (
                 0
                 if ceiling <= floor
@@ -636,18 +681,18 @@ class BoundedWidthSelector:
                         for axis in self.axes
                     ),
                 )
-                if _widths_key(widths=widths) not in self._seen:
-                    return widths
-            self._refine_queue.pop(0)
-            self._ceiling = (
-                self._last_refused[self._refine_queue[0]]
-                if self._refine_queue
-                else None
+                if widths not in state.seen:
+                    return dataclasses.replace(state, pending=widths)
+            refine_queue = state.refine_queue[1:]
+            state = dataclasses.replace(
+                state,
+                refine_queue=refine_queue,
+                ceiling=state.last_refused[refine_queue[0]] if refine_queue else None,
             )
-        return None
+        return dataclasses.replace(state, pending=None)
 
 
-def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
+def _most_recent_first(*, names: tuple[str, ...]) -> tuple[str, ...]:
     """Return each axis name once, the most recently shrunk one first."""
     ordered: list[str] = []
     for name in reversed(names):
@@ -656,13 +701,8 @@ def _most_recent_first(*, names: list[str]) -> tuple[str, ...]:
     return tuple(ordered)
 
 
-def _widths_key(*, widths: Mapping[str, int]) -> tuple[tuple[str, int], ...]:
-    """Return the hashable identity of one width mapping."""
-    return tuple(sorted(widths.items()))
-
-
 def _search_exhausted_message(
-    *, budget: int, policy: WidthSearchPolicy, decisions: list[WidthDecision]
+    *, budget: int, policy: WidthSearchPolicy, decisions: tuple[WidthDecision, ...]
 ) -> str:
     """State that the search, not the model, ran out of candidates."""
     trail = "; ".join(
@@ -741,23 +781,22 @@ def _resident_exhausts_budget_message(*, resident: int, budget: int) -> str:
 
 def _compile_unless_out_of_memory[Compiled](
     *,
-    compile_candidate: Callable[[Mapping[str, int]], Compiled],
-    widths: Mapping[str, int],
+    compile_candidate: Callable[[frozendict[str, int]], Compiled],
+    widths: frozendict[str, int],
     refusable: bool,
-    out_of_memory: list[Exception],
-) -> Compiled | None:
-    """Compile one candidate, or record that its compile ran out of device memory.
+) -> tuple[Compiled | None, tuple[Exception, ...]]:
+    """Compile one candidate, or return the error of a compile out of device memory.
 
-    Only a `refusable` candidate is passed over, with `None`; any other compile
+    Only a `refusable` candidate is passed over, with `None` in place of the
+    compiled program and its out-of-memory error next to it; any other compile
     error propagates unchanged.
     """
     try:
-        return compile_candidate(widths)
+        return compile_candidate(widths), ()
     except Exception as error:
         if not refusable or not is_device_out_of_memory(error=error):
             raise
-        out_of_memory.append(error)
-        return None
+        return None, (error,)
 
 
 def _no_admission_error(
@@ -769,7 +808,7 @@ def _no_admission_error(
     reservation: int | None,
     resident: int,
     peak: int | None,
-    out_of_memory: list[Exception],
+    out_of_memory: tuple[Exception, ...],
 ) -> ExecutionPlanningError:
     """Say why the frontier admitted no candidate.
 
@@ -880,36 +919,53 @@ def _validate_coordinates(*, axis: ReducedAxis) -> None:
         raise ValueError(msg)
 
 
-def _validate_fixed_widths(*, fixed_widths: Mapping[str, int]) -> Mapping[str, int]:
+def _validate_fixed_widths(
+    *, fixed_widths: frozendict[str, int]
+) -> frozendict[str, int]:
     """Require exact positive widths keyed by non-empty axis names."""
-    widths = dict(fixed_widths)
-    for name, width in widths.items():
-        if type(name) is not str or not name:
-            msg = "A fixed workspace width must be keyed by a non-empty axis name."
-            raise TypeError(msg)
-        if type(width) is not int:
-            msg = f"Fixed width for workspace axis {name!r} must be an integer."
-            raise TypeError(msg)
-        if width <= 0:
-            msg = f"Fixed width for workspace axis {name!r} must be positive."
-            raise ValueError(msg)
-    return MappingProxyType(widths)
+    return _validate_axis_sizes(sizes=fixed_widths, kind="fixed workspace width")
 
 
-def _validate_width_ceilings(*, width_ceilings: Mapping[str, int]) -> Mapping[str, int]:
+def _validate_width_ceilings(
+    *, width_ceilings: frozendict[str, int]
+) -> frozendict[str, int]:
     """Require exact positive ceilings keyed by non-empty axis names."""
-    ceilings = dict(width_ceilings)
-    for name, ceiling in ceilings.items():
-        if type(name) is not str or not name:
-            msg = "A workspace width ceiling must be keyed by a non-empty axis name."
-            raise TypeError(msg)
-        if type(ceiling) is not int:
-            msg = f"Width ceiling for workspace axis {name!r} must be an integer."
-            raise TypeError(msg)
-        if ceiling <= 0:
-            msg = f"Width ceiling for workspace axis {name!r} must be positive."
-            raise ValueError(msg)
-    return MappingProxyType(ceilings)
+    return _validate_axis_sizes(sizes=width_ceilings, kind="workspace width ceiling")
+
+
+def _validate_axis_sizes(
+    *, sizes: frozendict[str, int], kind: str
+) -> frozendict[str, int]:
+    """Require exact positive sizes keyed by non-empty axis names.
+
+    Every failing axis is named: the type failures in one `TypeError`, raised
+    first, then the nonpositive sizes in one `ValueError`.
+    """
+    frozen = frozendict(sizes)
+    names = in_message_order(frozen)
+    bad_names = tuple(name for name in names if type(name) is not str or not name)
+    not_integers = tuple(name for name in names if type(frozen[name]) is not int)
+    type_errors = tuple(
+        msg
+        for failing, msg in (
+            (
+                bad_names,
+                f"A {kind} must be keyed by a non-empty axis name, not {bad_names!r}.",
+            ),
+            (
+                not_integers,
+                f"The {kind}s of workspace axes {not_integers!r} must be integers.",
+            ),
+        )
+        if failing
+    )
+    if type_errors:
+        raise TypeError(format_messages(type_errors))
+    not_positive = tuple(name for name in names if frozen[name] <= 0)
+    if not_positive:
+        msg = f"The {kind}s of workspace axes {not_positive!r} must be positive."
+        raise ValueError(msg)
+    return frozen
 
 
 def _validate_budget(*, budget_bytes: int | None) -> int | None:
@@ -956,7 +1012,7 @@ def bootstrap_width(*, extent: int, cap: int = BOOTSTRAP_WIDTH_CAP) -> int:
 
 
 def _covers(
-    *, axis: ReducedAxis | TiledOutputAxis, covered_axes: Collection[str]
+    *, axis: ReducedAxis | TiledOutputAxis, covered_axes: frozenset[str]
 ) -> bool:
     """Report whether a named axis is seeded at its whole extent.
 
@@ -989,10 +1045,10 @@ def _tiled_bootstrap_cap(*, block: int) -> int:
 def bootstrap_widths(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int] = MappingProxyType({}),
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-    covered_axes: Collection[str] = (),
-) -> MappingProxyType[str, int]:
+    fixed_widths: frozendict[str, int] = frozendict({}),
+    width_ceilings: frozendict[str, int] = frozendict({}),
+    covered_axes: frozenset[str] = frozenset(),
+) -> frozendict[str, int]:
     """Return the one width map an unbudgeted plan lowers, in declaration order.
 
     A named axis takes its fixed width.  A reduced axis takes `bootstrap_width`
@@ -1029,17 +1085,17 @@ def bootstrap_widths(
             )
         widths[axis.name] = width
         block *= width
-    return MappingProxyType(widths)
+    return frozendict(widths)
 
 
 def _workspace_width_candidates(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
     budget_bytes: int | None,
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-    covered_axes: Collection[str] = (),
-) -> tuple[MappingProxyType[str, int], ...]:
+    width_ceilings: frozendict[str, int] = frozendict({}),
+    covered_axes: frozenset[str] = frozenset(),
+) -> tuple[frozendict[str, int], ...]:
     """Enumerate one bootstrap width map or the budgeted frontier, widest first."""
     if budget_bytes is None:
         return (
@@ -1056,8 +1112,8 @@ def _workspace_width_candidates(
     # product again.
     return _budgeted_frontier(
         axes=axes,
-        fixed_widths=tuple(fixed_widths.items()),
-        width_ceilings=tuple(width_ceilings.items()),
+        fixed_widths=frozenset(fixed_widths.items()),
+        width_ceilings=frozenset(width_ceilings.items()),
     )
 
 
@@ -1065,15 +1121,15 @@ def _workspace_width_candidates(
 def _budgeted_frontier(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    fixed_widths: tuple[tuple[str, int], ...],
-    width_ceilings: tuple[tuple[str, int], ...],
-) -> tuple[MappingProxyType[str, int], ...]:
+    fixed_widths: frozenset[tuple[str, int]],
+    width_ceilings: frozenset[tuple[str, int]],
+) -> tuple[frozendict[str, int], ...]:
     """Enumerate the budgeted frontier of one axis declaration, widest first."""
     frontiers = tuple(
         _axis_frontier(
             axis=axis,
-            fixed_widths=dict(fixed_widths),
-            width_ceilings=dict(width_ceilings),
+            fixed_widths=frozendict(fixed_widths),
+            width_ceilings=frozendict(width_ceilings),
         )
         for axis in axes
     )
@@ -1081,20 +1137,29 @@ def _budgeted_frontier(
         _width_mapping(axes=axes, values=values)
         for values in itertools.product(*frontiers)
     )
-    return tuple(sorted(candidates, key=_candidate_rank, reverse=True))
+    names = tuple(axis.name for axis in axes)
+    return tuple(
+        sorted(
+            candidates,
+            key=lambda widths: _candidate_rank(widths=widths, names=names),
+            reverse=True,
+        )
+    )
 
 
-def _candidate_rank(widths: Mapping[str, int]) -> tuple[int, tuple[int, ...]]:
+def _candidate_rank(
+    *, widths: frozendict[str, int], names: tuple[str, ...]
+) -> tuple[int, tuple[int, ...]]:
     """Rank a candidate by width product, then by its width tuple in axis order."""
-    values = tuple(widths.values())
+    values = values_in_order(mapping=widths, names=names)
     return (math.prod(values), values)
 
 
 def _axis_frontier(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    fixed_widths: Mapping[str, int],
-    width_ceilings: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
+    width_ceilings: frozendict[str, int],
 ) -> tuple[int, ...]:
     """Return one fixed width, or the admissible 1/powers-of-two/full ladder."""
     ceiling = _ceiling_for(axis=axis, width_ceilings=width_ceilings)
@@ -1116,7 +1181,7 @@ def _axis_frontier(
 def _fixed_width(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    fixed_widths: Mapping[str, int],
+    fixed_widths: frozendict[str, int],
     ceiling: int | None = None,
 ) -> int:
     """Return the fixed width of one axis under the width policy it declares."""
@@ -1130,7 +1195,7 @@ def _fixed_width(
 def _ceiling_for(
     *,
     axis: ReducedAxis | TiledOutputAxis,
-    width_ceilings: Mapping[str, int],
+    width_ceilings: frozendict[str, int],
 ) -> int | None:
     """Return the declared upper bound on one axis's width, or `None`.
 
@@ -1221,9 +1286,9 @@ def _smallest_admissible_width(*, axis: ReducedAxis | TiledOutputAxis) -> int:
 
 def _width_mapping(
     *, axes: tuple[ReducedAxis | TiledOutputAxis, ...], values: tuple[int, ...]
-) -> MappingProxyType[str, int]:
+) -> frozendict[str, int]:
     """Bind a width tuple to axis names without losing declaration order."""
-    return MappingProxyType(
+    return frozendict(
         {axis.name: width for axis, width in zip(axes, values, strict=True)}
     )
 
@@ -1231,7 +1296,7 @@ def _width_mapping(
 def _memory_for_candidate[Compiled](
     *,
     compiled: Compiled,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     memory_for: Callable[[Compiled], CompilerMemoryReservation] | None,
 ) -> CompilerMemoryReservation:
     """Read complete candidate accounting directly or from its compiler cache."""
@@ -1256,7 +1321,7 @@ def _memory_for_candidate[Compiled](
 def _resident_bytes_for_candidate[Compiled](
     *,
     compiled: Compiled,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     lower_bound: int,
     resident_bytes_for: Callable[[Compiled], int] | None,
 ) -> int:
@@ -1278,7 +1343,7 @@ def _resident_bytes_for_candidate[Compiled](
 
 
 def compiler_memory_reservation[Compiled](
-    *, compiled: Compiled, widths: Mapping[str, int]
+    *, compiled: Compiled, widths: frozendict[str, int]
 ) -> CompilerMemoryReservation:
     """Reserve complete reported default-memory allocations and the raw peak.
 
@@ -1303,7 +1368,7 @@ def compiler_memory_reservation[Compiled](
 
 
 def compiler_peak_bytes[Compiled](
-    *, compiled: Compiled, widths: Mapping[str, int]
+    *, compiled: Compiled, widths: frozendict[str, int]
 ) -> int:
     """Read and strictly normalize one candidate's compiler-reported peak."""
     analysis = _compiler_memory_analysis(compiled=compiled, widths=widths)
@@ -1318,7 +1383,7 @@ def compiler_peak_bytes[Compiled](
 
 
 def _compiler_memory_analysis[Compiled](
-    *, compiled: Compiled, widths: Mapping[str, int]
+    *, compiled: Compiled, widths: frozendict[str, int]
 ) -> CompilerMemoryReport:
     """Read an executable report once without numerical dispatch."""
     try:
@@ -1359,9 +1424,9 @@ def _allocation_record(*, record: CompilerMemoryReport) -> CompilerMemoryRecord:
     )
     fields = {name: getattr(record, name) for name in names}
     try:
-        values = {
-            name: _non_negative_bytes(value=value) for name, value in fields.items()
-        }
+        values = frozendict(
+            {name: _non_negative_bytes(value=value) for name, value in fields.items()}
+        )
         _fail_if_host_allocations(values=values)
         return CompilerMemoryRecord(
             peak_bytes=values["peak_memory_in_bytes"],
@@ -1374,7 +1439,7 @@ def _allocation_record(*, record: CompilerMemoryReport) -> CompilerMemoryRecord:
         raise ValueError(f"{exc} Reported allocation fields: {fields!r}") from exc
 
 
-def _fail_if_host_allocations(*, values: Mapping[str, int]) -> None:
+def _fail_if_host_allocations(*, values: frozendict[str, int]) -> None:
     """Refuse a mixed-space peak whose default-memory share is unavailable."""
     if any(value for name, value in values.items() if name.startswith("host_")):
         raise ValueError("Mixed host/default allocation spaces are unsupported.")

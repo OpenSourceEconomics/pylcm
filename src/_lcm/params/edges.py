@@ -18,7 +18,6 @@ bind from the union of the regime's own parameters and its edges' parameters
 """
 
 from collections.abc import Iterator
-from types import MappingProxyType
 from typing import cast
 
 from dags.tree import tree_path_from_qname
@@ -38,13 +37,12 @@ FALLBACK = "fallback"
 # A predicate or route slot sits at least at `<target>__<entry>__<param>`.
 _MIN_GATED_SLOT_DEPTH = 3
 
-_EMPTY: FlatRegimeParams = MappingProxyType({})
+_EMPTY: FlatRegimeParams = frozendict({})
 
 
-# keyword-only-exempt: primary-argument=flat_params
 def edge_params(
-    flat_params: FlatParams,
     *,
+    flat_params: FlatParams,
     source: RegimeName,
 ) -> FlatRegimeParams:
     """Return the parameters of the callables `source`'s edges declare.
@@ -62,10 +60,9 @@ def edge_params(
     return edges.get(source, _EMPTY)
 
 
-# keyword-only-exempt: primary-argument=flat_params
 def regime_kernel_params(
-    flat_params: FlatParams,
     *,
+    flat_params: FlatParams,
     regime_name: RegimeName,
 ) -> FlatRegimeParams:
     """Return everything a regime's own kernels bind by name.
@@ -87,11 +84,11 @@ def regime_kernel_params(
 
     """
     own = cast("FlatRegimeParams", flat_params.get(regime_name, _EMPTY))
-    edges = edge_params(flat_params, source=regime_name)
+    edges = edge_params(flat_params=flat_params, source=regime_name)
     if not edges:
         return own
     _fail_if_own_and_edge_keys_collide(own=own, edges=edges, regime_name=regime_name)
-    return MappingProxyType({**own, **edges})
+    return frozendict({**own, **edges})
 
 
 def _fail_if_own_and_edge_keys_collide(
@@ -139,15 +136,17 @@ def flat_namespaces(
 
     Yields:
         Pairs of `(regime,)` and the regime's own flat params, and of
-        `("edges", source)` and that source's edge slots.
+        `("edges", source)` and that source's edge slots, in the order of
+        their paths: the order of the mapping is not read.
 
     """
-    for name, leaves in flat_params.items():
+    for name in sorted(flat_params):
         if name == EDGES:
-            for source, source_leaves in cast("FlatEdgeParams", leaves).items():
-                yield (EDGES, source), source_leaves
+            edges = cast("FlatEdgeParams", flat_params[name])
+            for source in sorted(edges):
+                yield (EDGES, source), edges[source]
         else:
-            yield (name,), cast("FlatRegimeParams", leaves)
+            yield (name,), cast("FlatRegimeParams", flat_params[name])
 
 
 def edge_user_path(*, source: RegimeName, key: str) -> str:

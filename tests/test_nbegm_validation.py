@@ -25,7 +25,7 @@ def smooth_oop(*, medical_expense: FloatND, coinsurance: FloatND) -> FloatND:
 
 def test_ast_gate_accepts_a_smooth_formula() -> None:
     """An arithmetic-only formula raises no AST violation."""
-    assert find_ast_violations(func=smooth_oop, mode="smooth_user") == []
+    assert find_ast_violations(func=smooth_oop, mode="smooth_user") == ()
 
 
 def test_ast_gate_rejects_a_python_if_in_a_piece() -> None:
@@ -58,7 +58,7 @@ def test_ast_gate_allows_a_comparison_in_a_boundary_predicate() -> None:
     def predicate(*, assets: FloatND, limit: FloatND) -> BoolND:
         return assets < limit
 
-    assert find_ast_violations(func=predicate, mode="boundary") == []
+    assert find_ast_violations(func=predicate, mode="boundary") == ()
 
 
 def test_ast_gate_fails_loudly_on_uninspectable_source() -> None:
@@ -80,7 +80,7 @@ def test_jaxpr_gate_catches_a_where_hidden_in_a_helper() -> None:
     violations = find_jaxpr_violations(
         func=piece, abstract_args=(jnp.array(1.0),), mode="smooth_user"
     )
-    assert violations != []
+    assert violations != ()
 
 
 def test_jaxpr_gate_walks_into_a_nested_cond() -> None:
@@ -97,7 +97,7 @@ def test_jaxpr_gate_walks_into_a_nested_cond() -> None:
     violations = find_jaxpr_violations(
         func=hidden_cond, abstract_args=(jnp.array(1.0),), mode="smooth_user"
     )
-    assert violations != []
+    assert violations != ()
 
 
 def test_jaxpr_gate_accepts_a_smooth_helper_chain() -> None:
@@ -112,7 +112,7 @@ def test_jaxpr_gate_accepts_a_smooth_helper_chain() -> None:
     violations = find_jaxpr_violations(
         func=piece, abstract_args=(jnp.array(1.0),), mode="smooth_user"
     )
-    assert violations == []
+    assert violations == ()
 
 
 def test_smooth_helper_marks_a_node_as_trusted() -> None:

@@ -2,7 +2,6 @@
 
 import logging
 import re
-from types import MappingProxyType
 from typing import Never
 
 import jax.numpy as jnp
@@ -23,7 +22,14 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import FloatND, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+    UserParams,
+)
 from tests.solution._callback_types import filled_toy_params
 
 _PHASES = (
@@ -71,12 +77,14 @@ def _next_regime(*, age: int) -> ScalarInt:
     return jnp.where(age < 2, RegimeId.acting, RegimeId.done)
 
 
-def _utility(*, consumption: float, work: ScalarInt, wealth: float) -> FloatND:
+def _utility(
+    *, consumption: ContinuousAction, work: DiscreteAction, wealth: ContinuousState
+) -> FloatND:
     """Value one action cell at one wealth node."""
     return jnp.log(consumption) - 0.1 * work + 0.01 * wealth
 
 
-def _terminal_utility(*, wealth: float) -> float:
+def _terminal_utility(*, wealth: ContinuousState) -> FloatND:
     """Value the terminal regime by its wealth."""
     return wealth
 
@@ -97,7 +105,7 @@ def get_model(*, budget_bytes: int | None = None) -> Model:
         functions={"utility": _terminal_utility},
     )
     return Model(
-        regimes={"acting": acting, "done": done},
+        regimes={"done": done, "acting": acting},
         edges={
             "acting": Transition(
                 targets={"acting": (0, 1), "done": (0, 1, 2)},
@@ -207,9 +215,7 @@ def test_a_raising_phase_ends_with_status_error(
 
     def boom(
         *,
-        regimes: MappingProxyType[
-            backward_induction.RegimeName, backward_induction.Regime
-        ],
+        regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime],
         flat_params: backward_induction.FlatParams,
         device_ids: tuple[int, ...] = (),
         process_grid_resolver: backward_induction.ProcessGridResolver | None = None,

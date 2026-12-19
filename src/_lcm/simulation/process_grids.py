@@ -6,10 +6,9 @@ top-level eager JAXPR stages through the same admitted operation boundary. Call-
 bindings, temporary arrays, and grids never enter the code cache.
 """
 
-from collections.abc import Callable, Hashable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Hashable
+from dataclasses import dataclass, field, replace
 from functools import cache, partial
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, cast
 
 import jax
@@ -30,18 +29,21 @@ from jax.typing import DTypeLike
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.processes.ar1_on_nodes import _TauchenOnNodesProcess
 from _lcm.processes.base import _ContinuousStochasticProcess
+from _lcm.simulation.agent_groups import read_only
 from _lcm.simulation.eager_stages import run_eager_stage
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     StaticArgument,
 )
 from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.output_types import mapping_of
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
     union_buffer_footprints,
 )
-from _lcm.typing import HostArray
+from _lcm.typing import HostArray, ReadOnlyHostArray, read_only_host_array
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 from lcm.processes import (
     LogNormalIIDProcess,
@@ -63,9 +65,13 @@ from lcm.typing import (
 # A numerical process operand: a runtime parameter, a fixed host scalar or array,
 # a constant captured by the traced support graph, or a completed stage's output.
 type ProcessValue = ValueND | HostArray | np.generic | int | float | complex
+# A process operand a recipe stores; a host array is a read-only view.
+type _StoredProcessValue = (
+    ValueND | ReadOnlyHostArray | np.generic | int | float | complex
+)
 
 # A support's identity: the process, sharding, operand ids or bytes and weak-type
-# flags, nested in tuples that serve as dictionary keys.
+# flags. Each set of named operands compares independently of insertion order.
 type _SupportKey = tuple[Hashable, ...]
 
 # The canonical content of one operand: dtype string, shape and raw bytes.
@@ -97,15 +103,15 @@ type _EquationSchema = tuple[
     str,
     tuple[_AtomSchema, ...],
     tuple[_AtomSchema, ...],
-    tuple[str, ...],
-    tuple[tuple[str, _NestedJaxprSchema | str], ...],
+    frozenset[str],
+    frozendict[str, _NestedJaxprSchema | str],
 ]
 
 # A graph: constant and input avals, effects, equations and outputs.
 type _JaxprSchema = tuple[
     tuple[_AvalSchema, ...],
     tuple[_AvalSchema, ...],
-    tuple[str, ...],
+    frozenset[str],
     tuple[_EquationSchema, ...],
     tuple[_AtomSchema, ...],
 ]
@@ -135,7 +141,7 @@ _STAGED_PROCESS_TYPES = (
     RouwenhorstAR1Process,
     TauchenNormalMixtureAR1Process,
 )
-_PROCESS_STAGE_ARITIES = MappingProxyType(
+_PROCESS_STAGE_ARITIES = frozendict(
     {
         "mul": 2,
         "sub": 2,
@@ -162,7 +168,7 @@ def _shared_uniform_operations() -> ProfiledSimulationOperations:
 class _GridBinding:
     """Retain immutable operands so an identity key cannot name a recycled object."""
 
-    parameters: Mapping[str, ScalarFloat]
+    parameters: frozendict[str, ScalarFloat]
     """Exact runtime operands held for this binding."""
     key: _SupportKey
     """Canonical support identity, independent of equivalent parameter copies."""
@@ -172,10 +178,16 @@ class _GridBinding:
 class _LiteralOperand:
     """One validated scalar or vector literal embedded in a traced stage."""
 
-    value: ProcessValue
+    value: _StoredProcessValue
 
 
 type _ProcessOperand = int | _LiteralOperand
+type _TemporaryRoot = ValueND | frozendict[ParameterName, ValueND]
+
+# The empty states a call's supports, bindings and temporary roots return to.
+_NO_GRIDS: frozendict[_SupportKey, Float1D] = frozendict()
+_NO_BINDINGS: frozendict[_SupportKey, _GridBinding] = frozendict()
+_NO_TEMPORARY_ROOTS: tuple[_TemporaryRoot, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -194,17 +206,19 @@ class _ProcessStage:
 class _ProcessRecipe:
     """Validated producer dataflow, detached from the mutable traced JAXPR."""
 
-    initial_values: tuple[ProcessValue, ...]
+    initial_values: tuple[_StoredProcessValue, ...]
     stages: tuple[_ProcessStage, ...]
     result: _ProcessOperand
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class SimulationProcessGrids:
-    """Keep admitted supports and exact bindings alive within one call."""
+    """The supports one call has admitted, and the operands each was bound to.
 
-    live_footprint: Callable[[], DeviceBufferFootprint]
-    """Observe all other currently owned entry buffers."""
+    A value: `with_support` returns the next one, and a call reads an admitted
+    support without changing anything.
+    """
+
     devices: tuple[jax.Device, ...]
     """Selected devices covered by the per-device budget."""
     budget_bytes: int
@@ -213,16 +227,12 @@ class SimulationProcessGrids:
         default_factory=_shared_uniform_operations
     )
     """Shared executable profiles that retain no concrete bindings."""
-    grids: dict[_SupportKey, Float1D] = field(default_factory=dict)
+    grids: frozendict[_SupportKey, Float1D] = _NO_GRIDS
     """Ready supports held through all entry, solve and forward consumers."""
-    bindings: dict[_SupportKey, _GridBinding] = field(default_factory=dict)
+    bindings: frozendict[_SupportKey, _GridBinding] = _NO_BINDINGS
     """Exact operand owners for the synchronization-free identity lookup."""
     sealed: bool = False
     """Whether every supported producer has completed entry admission."""
-    temporary_roots: list[ValueND | Mapping[ParameterName, ValueND]] = field(
-        default_factory=list
-    )
-    """Placed operands and completed stages held until support publication."""
 
     def supports(self, spec: _ContinuousStochasticProcess) -> bool:
         """Select every exact built-in runtime process support producer."""
@@ -236,180 +246,183 @@ class SimulationProcessGrids:
     @property
     def array_roots(
         self,
-    ) -> tuple[
-        tuple[Float1D, ...],
-        tuple[Mapping[str, ScalarFloat], ...],
-        tuple[ValueND | Mapping[ParameterName, ValueND], ...],
-    ]:
+    ) -> tuple[tuple[Float1D, ...], tuple[frozendict[str, ScalarFloat], ...]]:
         """Expose every support and identity-binding owner to memory accounting."""
         return (
-            tuple(self.grids.values()),
-            tuple(binding.parameters for binding in self.bindings.values()),
-            tuple(self.temporary_roots),
+            tuple(self.grids.values()),  # noqa: MOR002 - buffer roots for memory accounting
+            tuple(binding.parameters for binding in self.bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
         )
 
-    def __call__(  # noqa: C901
+    def __call__(
         self,
         *,
         spec: _ContinuousStochasticProcess,
-        parameters: Mapping[str, ScalarFloat],
+        parameters: frozendict[str, ScalarFloat],
         required: jax.sharding.Sharding,
     ) -> Float1D:
-        """Admit a support once and reuse its exact coordinates for later reads.
+        """Read the support admitted for these operands.
 
-        `parameters` contains only runtime operands. Fixed endpoint values are
-        converted on the host before their first admitted device placement.
+        Operands bound at admission are found by identity, without a host read;
+        equal operands in other arrays are found by their bytes.
         """
         if not self.supports(spec):
             raise ExecutionPlanningError(
                 "This process has no supported grid allocation profile."
             )
-        binding_key = (
-            spec,
-            required,
-            tuple((name, id(value)) for name, value in sorted(parameters.items())),
+        binding = self.bindings.get(
+            _binding_key(spec=spec, parameters=parameters, required=required)
         )
-        if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            binding_key = (binding_key, _normal_fixed_identity(spec))
-        elif type(spec) is not UniformIIDProcess:
-            binding_key = (binding_key, _process_fixed_identity(spec))
-        if type(spec) is _TauchenOnNodesProcess:
-            binding_key = (binding_key, _supplied_node_identity(spec))
-        binding = self.bindings.get(binding_key)
         if binding is not None:
             return self.grids[binding.key]
-        complete = _complete_process_parameters(spec=spec, parameters=parameters)
-        if type(spec) is UniformIIDProcess:
-            complete = _uniform_parameters(spec=spec, parameters=parameters)
-        elif type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            complete = _normal_parameters(spec=spec, parameters=parameters)
-        key = (
-            spec.n_points,
-            required,
-            tuple(
-                (name, _parameter_bytes(value))
-                for name, value in sorted(complete.items())
-            ),
-        )
-        if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
-            key = (
-                NormalIIDProcess,
-                key,
-                tuple(
-                    (
-                        name,
-                        type(value) is float or getattr(value, "weak_type", False),
-                    )
-                    for name, value in sorted(complete.items())
-                ),
-            )
-        elif type(spec) is not UniformIIDProcess:
-            key = (
-                type(spec),
-                getattr(spec, "gauss_hermite", None),
-                key,
-                tuple(
-                    (name, _staged_parameter_is_weak(value))
-                    for name, value in sorted(complete.items())
-                ),
-            )
-        if type(spec) is _TauchenOnNodesProcess:
-            key = (key, _supplied_node_identity(spec))
+        key, _ = _support_key(spec=spec, parameters=parameters, required=required)
         if key not in self.grids:
+            raise ExecutionPlanningError(
+                "Process support changed after entry admission."
+            )
+        return self.grids[key]
+
+    def with_support(
+        self,
+        *,
+        spec: _ContinuousStochasticProcess,
+        parameters: frozendict[str, ScalarFloat],
+        required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+    ) -> SimulationProcessGrids:
+        """Admit a support once and bind these operands to it.
+
+        `parameters` contains only runtime operands. Fixed endpoint values are
+        converted on the host before their first admitted device placement.
+        `live_footprint` observes all other buffers the call owns.
+        """
+        if not self.supports(spec):
+            raise ExecutionPlanningError(
+                "This process has no supported grid allocation profile."
+            )
+        binding_key = _binding_key(spec=spec, parameters=parameters, required=required)
+        if binding_key in self.bindings:
+            return self
+        key, complete = _support_key(
+            spec=spec, parameters=parameters, required=required
+        )
+        grids = self.grids
+        if key not in grids:
             if self.sealed:
                 raise ExecutionPlanningError(
                     "Process support changed after entry admission."
                 )
-            self.grids[key] = (
-                self._produce_normal(
-                    parameters=complete, n_points=spec.n_points, required=required
+            grids = grids | {
+                key: self._produce_normal(
+                    parameters=complete,
+                    n_points=spec.n_points,
+                    required=required,
+                    live_footprint=live_footprint,
                 )
                 if type(spec) is NormalIIDProcess and not spec.gauss_hermite
                 else self._produce(
-                    parameters=complete, n_points=spec.n_points, required=required
+                    parameters=complete,
+                    n_points=spec.n_points,
+                    required=required,
+                    live_footprint=live_footprint,
+                    temporary=_NO_TEMPORARY_ROOTS,
                 )
                 if type(spec) is UniformIIDProcess
                 else self._produce_staged(
-                    spec=spec, parameters=complete, required=required
+                    spec=spec,
+                    parameters=complete,
+                    required=required,
+                    live_footprint=live_footprint,
                 )
-            )
-        self.bindings[binding_key] = _GridBinding(
-            parameters=MappingProxyType(dict(parameters)), key=key
+            }
+        return replace(
+            self,
+            grids=grids,
+            bindings=self.bindings
+            | {binding_key: _GridBinding(parameters=frozendict(parameters), key=key)},
         )
-        return self.grids[key]
 
-    def seal(self) -> None:
+    def with_seal(self) -> SimulationProcessGrids:
         """Require later consumers to reuse support admitted at entry."""
-        self.sealed = True
-
-    def close(self) -> None:
-        """Release all call-owned support and identity bindings."""
-        self.grids.clear()
-        self.bindings.clear()
-        self.temporary_roots.clear()
+        return replace(self, sealed=True)
 
     def _produce_normal(
         self,
         *,
-        parameters: Mapping[ParameterName, ProcessValue],
+        parameters: frozendict[ParameterName, ProcessValue],
         n_points: int,
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
     ) -> Float1D:
         """Admit the five eager normal stages with cumulative temporary ownership."""
         execution_devices = tuple(
             device for device in self.devices if device in required.device_set
         )
-        current = self.snapshot()
+        current = self._snapshot(
+            live_footprint=live_footprint, temporary=_NO_TEMPORARY_ROOTS
+        )
         # Placement uploads every numerical operand as a device array.
-        placed = cast(
-            "Mapping[ParameterName, ValueND]",
-            place_simulation_arguments(
+        placed = mapping_of(
+            value=place_simulation_arguments(
                 arguments=parameters,
                 agent_arg_names=(),
                 value_reads=(),
                 devices=execution_devices,
                 budget_bytes=self.budget_bytes,
                 live_footprint=current,
-                budget_devices=tuple(dict.fromkeys((*self.devices, *current.spans))),
+                budget_devices=unique_in_order(
+                    (
+                        *self.devices,
+                        *current.devices,
+                    )
+                ),
             ),
+            leaf=jax.Array,
         )
-        self.temporary_roots.append(placed)
-        try:
-            endpoints: dict[ParameterName, ValueND] = {}
-            for endpoint, stage in (("start", "subtract"), ("stop", "add")):
-                offset = self._produce(
-                    parameters={"left": placed["n_std"], "right": placed["sigma"]},
-                    n_points=n_points,
-                    required=required,
-                    stage="multiply",
-                )
-                self.temporary_roots.append(offset)
-                value = self._produce(
-                    parameters={"left": placed["mu"], "right": offset},
-                    n_points=n_points,
-                    required=required,
-                    stage=cast("_GridStage", stage),
-                )
-                self.temporary_roots.append(value)
-                endpoints[endpoint] = value
-            return self._produce(
-                parameters=endpoints,
+        # Placed operands and completed stages stay charged until the support is
+        # complete.
+        temporary: tuple[_TemporaryRoot, ...] = (placed,)
+        endpoints: dict[ParameterName, ValueND] = {}
+        for endpoint, stage in (("start", "subtract"), ("stop", "add")):
+            offset = self._produce(
+                parameters=frozendict(
+                    {"left": placed["n_std"], "right": placed["sigma"]}
+                ),
                 n_points=n_points,
                 required=required,
-                stage="normal",
+                stage="multiply",
+                live_footprint=live_footprint,
+                temporary=temporary,
             )
-        finally:
-            self.temporary_roots.clear()
+            temporary = (*temporary, offset)
+            value = self._produce(
+                parameters=frozendict({"left": placed["mu"], "right": offset}),
+                n_points=n_points,
+                required=required,
+                stage=cast("_GridStage", stage),
+                live_footprint=live_footprint,
+                temporary=temporary,
+            )
+            temporary = (*temporary, value)
+            endpoints[endpoint] = value
+        return self._produce(
+            parameters=frozendict(endpoints),
+            n_points=n_points,
+            required=required,
+            stage="normal",
+            live_footprint=live_footprint,
+            temporary=temporary,
+        )
 
     def _produce_staged(
         self,
         *,
         spec: _ContinuousStochasticProcess,
-        parameters: Mapping[ParameterName, ProcessValue],
+        parameters: frozendict[ParameterName, ProcessValue],
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
     ) -> Float1D:
         """Replay exact eager primitive boundaries through admitted operations."""
-        parameter_names = tuple(sorted(parameters))
+        parameter_names = spec._param_field_names  # noqa: SLF001
         parameter_values = tuple(parameters[name] for name in parameter_names)
         closed = _trace_process_jaxpr(
             spec=spec,
@@ -421,62 +434,67 @@ class SimulationProcessGrids:
             parameter_values=parameter_values,
             n_points=spec.n_points,
         )
-        environment = list(recipe.initial_values)
-        try:
-            for stage in recipe.stages:
-                output = self._produce(
-                    parameters={
+        environment: tuple[ProcessValue, ...] = recipe.initial_values
+        # Completed stages stay charged until the support is complete.
+        temporary: tuple[_TemporaryRoot, ...] = _NO_TEMPORARY_ROOTS
+        for stage in recipe.stages:
+            output = self._produce(
+                parameters=frozendict(
+                    {
                         f"operand_{index}": _read_process_operand(
                             operand=operand, environment=environment
                         )
                         for index, operand in enumerate(stage.operands)
-                    },
-                    n_points=stage.n_points,
-                    required=required,
-                    stage=stage.operation,
-                    exponent=stage.exponent,
-                    dtype=stage.dtype,
-                    weak_type=stage.weak_type,
-                    process_stage=True,
-                )
-                environment.append(output)
-                self.temporary_roots.append(output)
-            result = _read_process_operand(
-                operand=recipe.result, environment=environment
+                    }
+                ),
+                n_points=stage.n_points,
+                required=required,
+                stage=stage.operation,
+                exponent=stage.exponent,
+                dtype=stage.dtype,
+                weak_type=stage.weak_type,
+                process_stage=True,
+                live_footprint=live_footprint,
+                temporary=temporary,
             )
-            if not isinstance(result, jax.Array):
-                # A constant-only support still needs admitted device placement.
-                result = self._produce(
-                    parameters={"operand_0": result},
-                    n_points=spec.n_points,
-                    required=required,
-                    stage="convert_element_type",
-                    dtype=str(jax.typeof(result).dtype),
-                    process_stage=True,
-                )
-            return result
-        finally:
-            self.temporary_roots.clear()
+            environment = (*environment, output)
+            temporary = (*temporary, output)
+        result = _read_process_operand(operand=recipe.result, environment=environment)
+        if not isinstance(result, jax.Array):
+            # A constant-only support still needs admitted device placement.
+            result = self._produce(
+                parameters=frozendict({"operand_0": result}),
+                n_points=spec.n_points,
+                required=required,
+                stage="convert_element_type",
+                dtype=str(jax.typeof(result).dtype),
+                process_stage=True,
+                live_footprint=live_footprint,
+                temporary=temporary,
+            )
+        return result
 
     def _produce(
         self,
         *,
-        parameters: Mapping[ParameterName, ProcessValue],
+        parameters: frozendict[ParameterName, ProcessValue],
         n_points: int,
         required: jax.sharding.Sharding,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+        temporary: tuple[_TemporaryRoot, ...],
         stage: _GridStage = "uniform",
         exponent: int = 1,
         dtype: str = "float32",
         weak_type: bool = False,
         process_stage: bool = False,
     ) -> ValueND:
-        static: MappingProxyType[ReferenceName, StaticArgument] = MappingProxyType(
+        static: frozendict[ReferenceName, StaticArgument] = frozendict(
             {"n_points": n_points}
         )
         function: Callable[..., ValueND] = _compute_uniform_grid
         if process_stage:
             function = _compute_process_stage
-            static = MappingProxyType(
+            static = frozendict(
                 {
                     "n_points": n_points,
                     "stage": stage,
@@ -487,45 +505,119 @@ class SimulationProcessGrids:
             )
         elif stage in {"multiply", "subtract", "add", "normal"}:
             function = _compute_normal_stage
-            static = MappingProxyType({"n_points": n_points, "stage": stage})
+            static = frozendict({"n_points": n_points, "stage": stage})
         return run_eager_stage(
             function=function,
-            arguments={"parameters": parameters},
+            arguments=frozendict({"parameters": parameters}),
             static_arguments=static,
             operations=self.operations,
             devices=self.devices,
             required=required,
             budget_bytes=self.budget_bytes,
-            live_footprint=self.snapshot,
+            live_footprint=partial(
+                self._snapshot, live_footprint=live_footprint, temporary=temporary
+            ),
             program_identity=function,
             layout_identity=("uniform_process_grid", required),
         )
 
-    def snapshot(self) -> DeviceBufferFootprint:
+    def _snapshot(
+        self,
+        *,
+        live_footprint: Callable[[], DeviceBufferFootprint],
+        temporary: tuple[_TemporaryRoot, ...],
+    ) -> DeviceBufferFootprint:
         """Include every supported process owner in subsequent producer admission."""
         return union_buffer_footprints(
             footprints=(
-                self.live_footprint(),
-                measure_buffer_footprint(tree=self.array_roots),
+                live_footprint(),
+                measure_buffer_footprint(tree=(self.array_roots, temporary)),
             )
         )
 
 
+def _binding_key(
+    *,
+    spec: _ContinuousStochasticProcess,
+    parameters: frozendict[str, ScalarFloat],
+    required: jax.sharding.Sharding,
+) -> _SupportKey:
+    """Name a support by the identity of its runtime operands."""
+    binding_key: _SupportKey = (
+        spec,
+        required,
+        frozenset((name, id(value)) for name, value in parameters.items()),
+    )
+    if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        binding_key = (binding_key, _normal_fixed_identity(spec))
+    elif type(spec) is not UniformIIDProcess:
+        binding_key = (binding_key, _process_fixed_identity(spec))
+    if type(spec) is _TauchenOnNodesProcess:
+        binding_key = (binding_key, _supplied_node_identity(spec))
+    return binding_key
+
+
+def _support_key(
+    *,
+    spec: _ContinuousStochasticProcess,
+    parameters: frozendict[str, ScalarFloat],
+    required: jax.sharding.Sharding,
+) -> tuple[_SupportKey, frozendict[ParameterName, ProcessValue]]:
+    """Name a support by its operands' bytes; return them completed as well."""
+    complete = _complete_process_parameters(spec=spec, parameters=parameters)
+    if type(spec) is UniformIIDProcess:
+        complete = _uniform_parameters(spec=spec, parameters=parameters)
+    elif type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        complete = _normal_parameters(spec=spec, parameters=parameters)
+    key: _SupportKey = (
+        spec.n_points,
+        required,
+        frozenset((name, _parameter_bytes(value)) for name, value in complete.items()),
+    )
+    if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
+        key = (
+            NormalIIDProcess,
+            key,
+            frozenset(
+                (
+                    name,
+                    type(value) is float or getattr(value, "weak_type", False),
+                )
+                for name, value in complete.items()
+            ),
+        )
+    elif type(spec) is not UniformIIDProcess:
+        key = (
+            type(spec),
+            getattr(spec, "gauss_hermite", None),
+            key,
+            frozenset(
+                (name, _staged_parameter_is_weak(value))
+                for name, value in complete.items()
+            ),
+        )
+    if type(spec) is _TauchenOnNodesProcess:
+        key = (key, _supplied_node_identity(spec))
+    return key, complete
+
+
 def _uniform_parameters(
-    *, spec: UniformIIDProcess, parameters: Mapping[str, ScalarFloat]
-) -> Mapping[ParameterName, ProcessValue]:
+    *, spec: UniformIIDProcess, parameters: frozendict[str, ScalarFloat]
+) -> frozendict[ParameterName, ProcessValue]:
     """Place fixed endpoints on the host at the active float precision."""
     complete: dict[ParameterName, ProcessValue] = dict(parameters)
     for name in ("start", "stop"):
         value = getattr(spec, name)
         if value is not None:
-            complete[name] = np.asarray(value, dtype=canonical_float_dtype())
-    return MappingProxyType(complete)
+            complete[name] = read_only_host_array(
+                value=value, dtype=np.dtype(canonical_float_dtype())
+            )
+    return _read_only_operands(frozendict(complete))
 
 
 def _normal_parameters(
-    *, spec: NormalIIDProcess, parameters: Mapping[str, ScalarFloat]
-) -> Mapping[ParameterName, ProcessValue]:
+    *, spec: NormalIIDProcess, parameters: frozendict[str, ScalarFloat]
+) -> frozendict[ParameterName, ProcessValue]:
     """Complete runtime operands with the fixed host floats, kept weakly typed."""
     complete: dict[ParameterName, ProcessValue] = dict(parameters)
     complete.update(
@@ -533,7 +625,7 @@ def _normal_parameters(
         for name in ("mu", "sigma", "n_std")
         if getattr(spec, name) is not None
     )
-    return MappingProxyType(complete)
+    return _read_only_operands(frozendict(complete))
 
 
 def _normal_fixed_identity(spec: NormalIIDProcess) -> _FixedIdentity:
@@ -548,15 +640,29 @@ def _normal_fixed_identity(spec: NormalIIDProcess) -> _FixedIdentity:
 def _complete_process_parameters(
     *,
     spec: _ContinuousStochasticProcess,
-    parameters: Mapping[str, ScalarFloat],
-) -> Mapping[ParameterName, ProcessValue]:
+    parameters: frozendict[str, ScalarFloat],
+) -> frozendict[ParameterName, ProcessValue]:
     """Complete runtime operands with the fixed host floats before device admission."""
     complete: dict[ParameterName, ProcessValue] = dict(parameters)
     for name in spec._param_field_names:  # noqa: SLF001
         value = getattr(spec, name)
         if value is not None:
             complete[name] = value
-    return MappingProxyType(complete)
+    return _read_only_operands(frozendict(complete))
+
+
+def _read_only_operands(
+    operands: frozendict[ParameterName, ProcessValue],
+) -> frozendict[ParameterName, ProcessValue]:
+    """Freeze the completed operands, a host array among them as a read-only copy."""
+    return frozendict(
+        {
+            name: read_only_host_array(value=value)
+            if isinstance(value, np.ndarray)
+            else value
+            for name, value in operands.items()
+        }
+    )
 
 
 def _process_fixed_identity(
@@ -684,11 +790,15 @@ def _validated_process_recipe(  # noqa: C901
             host_constant=False,
         )
 
-    initial_values = (*closed.consts, *parameter_values)
-    variables = {
-        variable: index
-        for index, variable in enumerate((*closed.constvars, *closed.invars))
-    }
+    initial_values = tuple(
+        _stored_process_value(value) for value in (*closed.consts, *parameter_values)
+    )
+    variables = frozendict(
+        {
+            variable: index
+            for index, variable in enumerate((*closed.constvars, *closed.invars))
+        }
+    )
     stages: list[_ProcessStage] = []
     for equation in closed.eqns:
         operation = equation.primitive.name
@@ -721,7 +831,9 @@ def _validated_process_recipe(  # noqa: C901
                 weak_type=cast("bool", equation.params.get("weak_type", False)),
             )
         )
-        variables[equation.outvars[0]] = len(initial_values) + len(stages) - 1
+        variables = variables | {
+            equation.outvars[0]: len(initial_values) + len(stages) - 1
+        }
 
     result = _validated_process_operand(
         atom=closed.outvars[0], variables=variables, n_points=n_points
@@ -731,6 +843,11 @@ def _validated_process_recipe(  # noqa: C901
         stages=tuple(stages),
         result=result,
     )
+
+
+def _stored_process_value(value: ProcessValue) -> _StoredProcessValue:
+    """Store a host array as a read-only view; any other operand as it is."""
+    return read_only(value) if isinstance(value, np.ndarray) else value
 
 
 def _validate_attached_process_value(
@@ -759,7 +876,10 @@ def _validate_attached_process_value(
 
 
 def _validated_process_operand(
-    *, atom: Var | JaxprLiteral, variables: Mapping[Var, int], n_points: int
+    *,
+    atom: Var | JaxprLiteral,
+    variables: frozendict[Var, int],
+    n_points: int,
 ) -> _ProcessOperand:
     """Resolve one already-declared variable or validated embedded literal."""
     if isinstance(atom, JaxprLiteral):
@@ -767,7 +887,7 @@ def _validated_process_operand(
             raise ExecutionPlanningError(
                 "Process support contains an invalid embedded constant."
             )
-        return _LiteralOperand(value=atom.val)
+        return _LiteralOperand(value=_stored_process_value(atom.val))
     if atom not in variables:
         raise ExecutionPlanningError("Process support reads an undeclared value.")
     return variables[atom]
@@ -778,7 +898,7 @@ def _validate_process_equation(  # noqa: C901
 ) -> None:
     """Check every semantic parameter consumed by the stage interpreter."""
     operation = equation.primitive.name
-    nested = [value for value in equation.params.values() if isinstance(value, Jaxpr)]
+    nested_count = sum(isinstance(value, Jaxpr) for value in equation.params.values())
     if operation == "integer_pow":
         exponent = equation.params.get("y")
         if set(equation.params) != {"y"} or type(exponent) is not int:
@@ -807,7 +927,7 @@ def _validate_process_equation(  # noqa: C901
                 "Process scalar conversion has unsupported semantics."
             )
     elif operation == "jit":
-        if equation.params.get("name") != "_linspace" or len(nested) != 1:
+        if equation.params.get("name") != "_linspace" or nested_count != 1:
             raise ExecutionPlanningError(
                 "Process support uses an unsupported nested JIT stage."
             )
@@ -815,7 +935,7 @@ def _validate_process_equation(  # noqa: C901
             equation=equation,
             n_points=n_points,
         )
-    elif nested:
+    elif nested_count:
         raise ExecutionPlanningError("Process arithmetic contains a nested graph.")
     elif operation == "mul":
         if (
@@ -862,20 +982,22 @@ def _validate_linspace_jaxpr(*, equation: JaxprEqn, n_points: int) -> None:
 
 def _jaxpr_schema(jaxpr: Jaxpr) -> _JaxprSchema:
     """Describe graph dataflow canonically, independent of variable spellings."""
-    variables = {
-        variable: index
-        for index, variable in enumerate((*jaxpr.constvars, *jaxpr.invars))
-    }
+    variables = frozendict(
+        {
+            variable: index
+            for index, variable in enumerate((*jaxpr.constvars, *jaxpr.invars))
+        }
+    )
     equations: list[_EquationSchema] = []
     for equation in jaxpr.eqns:
         for variable in equation.outvars:
             if isinstance(variable, Var):
-                variables[variable] = len(variables)
+                variables = variables | {variable: len(variables)}
         equations.append(_equation_schema(equation=equation, variables=variables))
     return (
         tuple(_aval_schema(var) for var in jaxpr.constvars),
         tuple(_aval_schema(var) for var in jaxpr.invars),
-        tuple(sorted(map(repr, jaxpr.effects))),
+        frozenset(map(repr, jaxpr.effects)),
         tuple(equations),
         tuple(
             _graph_atom_schema(atom=atom, variables=variables) for atom in jaxpr.outvars
@@ -892,11 +1014,13 @@ def _root_equation_schema(equation: JaxprEqn) -> _EquationSchema:
     for variable in equation.outvars:
         if isinstance(variable, Var):
             variables[variable] = len(variables)
-    return _equation_schema(equation=equation, variables=variables)
+    return _equation_schema(equation=equation, variables=frozendict(variables))
 
 
 def _equation_schema(
-    *, equation: JaxprEqn, variables: Mapping[Var, int]
+    *,
+    equation: JaxprEqn,
+    variables: frozendict[Var, int],
 ) -> _EquationSchema:
     """Capture one primitive's complete abstract and static contract."""
     return (
@@ -909,21 +1033,20 @@ def _equation_schema(
             _graph_atom_schema(atom=atom, variables=variables)
             for atom in equation.outvars
         ),
-        tuple(sorted(map(repr, equation.effects))),
-        tuple(
-            sorted(
-                (
-                    name,
-                    _jaxpr_schema(value) if isinstance(value, Jaxpr) else repr(value),
-                )
+        frozenset(map(repr, equation.effects)),
+        frozendict(
+            {
+                name: _jaxpr_schema(value) if isinstance(value, Jaxpr) else repr(value)
                 for name, value in equation.params.items()
-            )
+            }
         ),
     )
 
 
 def _graph_atom_schema(
-    *, atom: Var | DropVar | JaxprLiteral, variables: Mapping[Var, int]
+    *,
+    atom: Var | DropVar | JaxprLiteral,
+    variables: frozendict[Var, int],
 ) -> _AtomSchema:
     """Name graph variables by canonical binder index and literals by value."""
     if isinstance(atom, JaxprLiteral):
@@ -963,7 +1086,9 @@ def _aval_dtype(atom: Var | DropVar | JaxprLiteral) -> str:
 
 
 def _read_process_operand(
-    *, operand: _ProcessOperand, environment: list[ProcessValue]
+    *,
+    operand: _ProcessOperand,
+    environment: tuple[ProcessValue, ...],
 ) -> ProcessValue:
     """Read one validated environment slot or embedded literal."""
     return (
@@ -978,7 +1103,7 @@ def _parameter_bytes(value: ProcessValue) -> _OperandBytes:
 
 
 def _compute_uniform_grid(
-    *, parameters: Mapping[str, ScalarFloat], n_points: int
+    *, parameters: frozendict[str, ScalarFloat], n_points: int
 ) -> Float1D:
     """Compute equally spaced support with the Uniform process law."""
     return UniformIIDProcess(n_points=n_points).compute_gridpoints(**parameters)
@@ -986,7 +1111,7 @@ def _compute_uniform_grid(
 
 def _compute_normal_stage(
     *,
-    parameters: Mapping[str, ScalarFloat],
+    parameters: frozendict[str, ScalarFloat],
     n_points: int,
     stage: _GridStage,
 ) -> ValueND:
@@ -1006,7 +1131,7 @@ def _compute_normal_stage(
 
 def _compute_process_stage(  # noqa: C901, PLR0911
     *,
-    parameters: Mapping[str, ValueND],
+    parameters: frozendict[str, ValueND],
     n_points: int,
     stage: _GridStage,
     exponent: int,

@@ -1,11 +1,11 @@
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 from _lcm.regime_law import RegimeLaw
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import (
+    _DECOMPOSED_FUNCTIONS,
     ActionEntry,
     ConstraintEntry,
     FunctionEntry,
@@ -52,6 +52,9 @@ class MockRegime(UserRegime):
         solver: Solver | None = None,
     ) -> None:
         object.__setattr__(self, "n_periods", n_periods)
+        object.__setattr__(self, "state_order", tuple(states or ()))
+        object.__setattr__(self, "action_order", tuple(actions or ()))
+        object.__setattr__(self, "constraint_order", tuple(constraints or ()))
         object.__setattr__(self, "actions", actions if actions is not None else {})
         object.__setattr__(self, "states", states if states is not None else {})
         object.__setattr__(
@@ -78,18 +81,19 @@ class MockRegime(UserRegime):
             self, "solver", solver if solver is not None else GridSearch()
         )
         # Match UserRegime's defaults for fields MockRegime callers don't touch
-        object.__setattr__(self, "derived_categoricals", MappingProxyType({}))
-        object.__setattr__(self, "joint_transitions", MappingProxyType({}))
+        object.__setattr__(self, "derived_categoricals", frozendict({}))
+        object.__setattr__(self, "joint_transitions", frozendict({}))
         object.__setattr__(self, "composition_action", None)
         object.__setattr__(self, "description", "")
+        # `Regime.__post_init__` stores the decomposed view; mirror that here.
+        object.__setattr__(self, _DECOMPOSED_FUNCTIONS, self._decompose_functions())
 
-    # keyword-only-exempt: primary-argument=phase
     def get_all_functions(
         self,
-        phase: Literal["solve", "simulate"] = "solve",
         *,
+        phase: Literal["solve", "simulate"] = "solve",
         law: RegimeLaw | None = None,
-    ) -> MappingProxyType[str, UserFunction]:
+    ) -> frozendict[str, UserFunction]:
         """Delegate to the real method, tolerating the mock's loose fields.
 
         Mocks may carry `None`-valued states (partial configurations the
@@ -107,4 +111,4 @@ class MockRegime(UserRegime):
             functions=self.functions,
         )
         callable_law = law if law is not None and callable(law.transition) else None
-        return UserRegime.get_all_functions(normalized, phase, law=callable_law)
+        return UserRegime.get_all_functions(normalized, phase=phase, law=callable_law)

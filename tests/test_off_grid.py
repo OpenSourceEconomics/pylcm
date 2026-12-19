@@ -1,10 +1,10 @@
 """Grid policies distinguish value lookup from the economic state handoff."""
 
 import logging
+import re
 from collections.abc import Callable, Mapping
 from fractions import Fraction
 from functools import partial
-from types import MappingProxyType
 from typing import Literal, TypedDict, Unpack, cast
 
 import jax
@@ -17,7 +17,10 @@ from _lcm import transition_checks
 from _lcm.engine import Regime as EngineRegime
 from _lcm.engine import SimulationPhase, SolutionPhase
 from _lcm.grids.continuous import _clip_grid_value
-from _lcm.off_grid import count_off_grid
+from _lcm.off_grid import (
+    count_off_grid,
+    fail_if_endogenous_grid_reads_a_clipped_grid,
+)
 from _lcm.params.edges import regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.V import (
@@ -193,7 +196,7 @@ def _current_off_grid_model(
                     if rare_mass is None
                     else {"wealth": transition}
                 ),
-                shocks=tuple(shocks),
+                shocks=("income_risk",) if rare_mass is None else ("first", "second"),
             ),
             "terminal": Regime(
                 functions={"utility": _terminal}, states={"wealth": grid}
@@ -426,8 +429,8 @@ def test_interpolator_clips_both_sides_with_compiled_queries(
     grid = LinSpacedGrid(start=0, stop=2, n_points=3, off_grid=off_grid)
     info = VInterpolationInfo(
         state_names=("wealth",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType({"wealth": grid}),
+        discrete_states=frozendict({}),
+        continuous_states=frozendict({"wealth": grid}),
     )
     read = partial(
         get_V_interpolator(
@@ -553,8 +556,8 @@ def test_all_grid_geometries_clip_physical_values_before_mapping(
     grid = factory(off_grid="clip_lookup")
     info = VInterpolationInfo(
         state_names=("wealth",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType({"wealth": grid}),
+        discrete_states=frozendict({}),
+        continuous_states=frozendict({"wealth": grid}),
     )
     read = partial(
         get_V_interpolator(
@@ -572,8 +575,8 @@ def test_runtime_points_define_the_clipping_endpoints() -> None:
     """The supplied physical nodes, rather than declared size, set the cap."""
     info = VInterpolationInfo(
         state_names=("wealth",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({}),
+        continuous_states=frozendict(
             {"wealth": IrregSpacedGrid(n_points=3, off_grid="clip_lookup")}
         ),
     )
@@ -603,21 +606,21 @@ def test_original_raw_off_grid_count_excludes_masked_cells_and_endpoints() -> No
 def test_state_clipping_preserves_other_target_and_unselected_carriers() -> None:
     """Only the agent's actual handoff is capped, not its unused regime slots."""
     result = jax.jit(_clip_next_states)(
-        states=MappingProxyType(
+        states=frozendict(
             {
-                "alive": MappingProxyType({"wealth": jnp.array([3.0, 4.0, 5.0])}),
-                "terminal": MappingProxyType({"wealth": jnp.array([5.0, 6.0, 7.0])}),
+                "alive": frozendict({"wealth": jnp.array([3.0, 4.0, 5.0])}),
+                "terminal": frozendict({"wealth": jnp.array([5.0, 6.0, 7.0])}),
             }
         ),
-        points={
-            "alive": {"wealth": jnp.array([0.0, 2.0])},
-            "terminal": {"wealth": jnp.array([0.0, 4.0])},
-        },
+        points=frozendict(
+            {
+                "alive": frozendict({"wealth": jnp.array([0.0, 2.0])}),
+                "terminal": frozendict({"wealth": jnp.array([0.0, 4.0])}),
+            }
+        ),
         agents=jnp.array([True, True, False]),
         new_regime_ids=jnp.array([RegimeId.alive, RegimeId.terminal, RegimeId.alive]),
-        regime_ids=MappingProxyType(
-            {"alive": RegimeId.alive, "terminal": RegimeId.terminal}
-        ),
+        regime_ids=frozendict({"alive": RegimeId.alive, "terminal": RegimeId.terminal}),
     )
     np.testing.assert_array_equal(result["alive"]["wealth"], [2.0, 4.0, 5.0])
     np.testing.assert_array_equal(result["terminal"]["wealth"], [5.0, 4.0, 7.0])
@@ -1033,39 +1036,39 @@ def test_budgeted_counts_read_changed_node_operands_on_the_same_model() -> None:
         regime_id_class=RegimeId,
     )
     devices = tuple(jax.devices()[:1])
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**28,
         devices=devices,
         agent_devices=devices,
         operations=ProfiledSimulationOperations(),
-        inputs=measure_buffer_footprint(tree={}),
+        inputs=measure_buffer_footprint(tree=frozendict()),
     )
     source = model._regimes["alive"]
     target = model._regimes["terminal"]
     law = transition_checks._regime_laws_at_period(
         regime=source, regime_name="alive", period=0
     )[0][0]
-    params = model._process_params({"discount_factor": 1.0})
+    params = model._process_params(params={"discount_factor": 1.0})
     axes = target.solution.state_action_space(
-        regime_params=regime_kernel_params(params, regime_name="terminal")
+        regime_params=regime_kernel_params(flat_params=params, regime_name="terminal")
     ).states
     for node_scale, expected in ((0.1, 0), (1.0, 18)):
-        summary = transition_checks._ValidationSummary(memory=memory)
+        summary = transition_checks._ValidationSummary()
         try:
-            counts = transition_checks._off_grid_target_counts(
+            counts, _ = transition_checks._off_grid_target_counts(
                 regime=source,
                 phase=source.solution,
                 target="terminal",
                 law=law,
-                points={"wealth": grid.to_jax()},
-                target_axes=MappingProxyType(
-                    dict(axes) | {"z": node_scale * axes["z"]}
-                ),
+                points=frozendict({"wealth": grid.to_jax()}),
+                states=("wealth",),
+                target_axes=frozendict(dict(axes) | {"z": node_scale * axes["z"]}),
                 period=0,
                 flat_params=params,
                 ages=model._time,
                 summary=summary,
                 process_grid_resolver=None,
+                memory=memory,
             )
             np.testing.assert_array_equal(counts, [[expected, 0]])
         finally:
@@ -1372,7 +1375,9 @@ def test_raise_refuses_every_represented_positive_regime_mass(
         np.testing.assert_array_equal(result.values[0]["source"], 1.0)
 
 
-def _exterior_sum_point(*, x: FloatND, y: FloatND, z: FloatND, limit: float) -> IntND:
+def _exterior_sum_point(
+    *, x: ContinuousState, y: FloatND, z: ContinuousState, limit: float
+) -> IntND:
     return jnp.stack([jnp.stack([(x + y + z > limit).astype(jnp.int32), jnp.int32(0)])])
 
 
@@ -1388,12 +1393,14 @@ def test_blocked_off_grid_count_equals_the_exhaustive_count(
         "z": np.linspace(-1.0, 1.0, 5),
     }
     limit = 1.75
-    x, y, z = np.meshgrid(*axes.values(), indexing="ij")
+    x, y, z = np.meshgrid(axes["x"], axes["y"], axes["z"], indexing="ij")
     expected = int(np.count_nonzero(x + y + z > limit))
     counts = transition_checks._off_grid_counts_law(
-        grid_args={name: jnp.asarray(values) for name, values in axes.items()},
-        scalar_kwargs=MappingProxyType({"limit": limit}),
-        grid_names=tuple(axes),
+        grid_args=frozendict(
+            {name: jnp.asarray(values) for name, values in axes.items()}
+        ),
+        scalar_kwargs=frozendict({"limit": limit}),
+        grid_names=("x", "y", "z"),
         func=_exterior_sum_point,
     )
     np.testing.assert_array_equal(counts, [[expected, 0]])
@@ -1411,11 +1418,11 @@ def test_off_grid_count_workspace_is_bounded_by_one_block() -> None:
         jax.jit(
             partial(
                 transition_checks._off_grid_counts_law,
-                grid_names=tuple(axes),
+                grid_names=("x", "y", "z"),
                 func=_exterior_sum_point,
             )
         )
-        .lower(grid_args=axes, scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs=frozendict({"limit": 1.0}))
         .compile()
     )
     product_bytes = n_points * n_points * axes["x"].dtype.itemsize
@@ -1457,15 +1464,13 @@ def test_budgeted_public_solve_admits_every_off_grid_count(
     def _recording_admit(
         *,
         function: partial[IntND],
-        arguments: Mapping[str, EconFunctionArg | EconFunctionKwargs],
+        arguments: frozendict[str, EconFunctionArg | EconFunctionKwargs],
         memory: SimulationMemory,
     ) -> IntND:
         # The regime-probability law shares this admission; record the counts.
         if function.func is transition_checks._off_grid_counts_law:
             admitted.append(function.keywords["grid_names"])
-        return cast(
-            "IntND", admit(function=function, arguments=arguments, memory=memory)
-        )
+        return admit(function=function, arguments=arguments, memory=memory)
 
     monkeypatch.setattr(
         transition_checks, "_evaluate_admitted_transition_producer", _recording_admit
@@ -1558,18 +1563,18 @@ def test_off_grid_count_loop_hides_its_trip_count_from_the_compiler(
         jax.jit(
             partial(
                 transition_checks._off_grid_counts_law,
-                grid_names=tuple(axes),
+                grid_names=("x", "y"),
                 func=_exterior_sum_point_xy,
             )
         )
-        .lower(grid_args=axes, scalar_kwargs={"limit": 1.0})
+        .lower(grid_args=frozendict(axes), scalar_kwargs=frozendict({"limit": 1.0}))
         .compile()
         .as_text()
     )
     assert "known_trip_count" not in str(hlo)
 
 
-def _exterior_sum_point_xy(*, x: FloatND, y: FloatND, limit: float) -> IntND:
+def _exterior_sum_point_xy(*, x: ContinuousState, y: FloatND, limit: float) -> IntND:
     return jnp.stack([jnp.stack([(x + y > limit).astype(jnp.int32), jnp.int32(0)])])
 
 
@@ -1583,7 +1588,7 @@ def test_budgeted_off_grid_count_narrows_its_block_until_admitted(
     def _refuse_wide_blocks(
         *,
         function: partial[IntND],
-        arguments: Mapping[str, EconFunctionArg | EconFunctionKwargs],
+        arguments: frozendict[str, EconFunctionArg | EconFunctionKwargs],
         memory: SimulationMemory,
     ) -> IntND:
         # The regime-probability law shares this admission; only counts are blocked.
@@ -1592,9 +1597,7 @@ def test_budgeted_off_grid_count_narrows_its_block_until_admitted(
             tried.append(rows)
             if rows > 2 * transition_checks._OFF_GRID_BLOCK_ROWS:
                 raise ExecutionPlanningError("compiler reservation exceeds the budget")
-        return cast(
-            "IntND", admit(function=function, arguments=arguments, memory=memory)
-        )
+        return admit(function=function, arguments=arguments, memory=memory)
 
     monkeypatch.setattr(
         transition_checks, "_evaluate_admitted_transition_producer", _refuse_wide_blocks
@@ -1741,7 +1744,8 @@ def _collective_model(
                 actions={"action": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"alice": _pair_flow, "bob": _pair_flow}
+                        utilities={"bob": _pair_flow, "alice": _pair_flow},
+                        tie_order=("alice", "bob"),
                     )
                 },
                 state_transitions={"wealth": landing},
@@ -1752,9 +1756,10 @@ def _collective_model(
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "alice": _zero_terminal_wealth,
                             "bob": _zero_terminal_wealth,
-                        }
+                            "alice": _zero_terminal_wealth,
+                        },
+                        tie_order=("alice", "bob"),
                     )
                 },
             ),
@@ -2035,7 +2040,7 @@ def test_off_grid_counter_maps_only_complete_dependency_axes(
     def observe(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         result = original(function=function, arguments=arguments, memory=memory)
@@ -2116,3 +2121,24 @@ def test_off_grid_counter_maps_only_complete_dependency_axes(
                 assert point.plan.indices.shape == (1, 1)
             else:
                 assert "repeated" not in names
+
+
+@pytest.mark.parametrize("regimes", [("first", "second"), ("second", "first")])
+def test_every_endogenous_grid_regime_reading_a_clipped_grid_is_named(
+    regimes: tuple[str, str],
+) -> None:
+    """One error names every EGM regime whose own grid is clipped."""
+    solver = EGM(savings_grid=LinSpacedGrid(start=0.0, stop=0.5, n_points=2))
+    clipped = LinSpacedGrid(start=1.0, stop=2.0, n_points=2, off_grid="clip_lookup")
+    with pytest.raises(OffGridPolicyError) as info:
+        fail_if_endogenous_grid_reads_a_clipped_grid(
+            solvers=frozendict(dict.fromkeys(regimes, solver)),
+            grids=frozendict(dict.fromkeys(regimes, (("wealth", clipped),))),
+            targets_by_regime=frozendict(),
+        )
+    assert re.search(
+        r"of regime 'first' reads regime 'first'.*of regime 'second' reads "
+        r"regime 'second'",
+        str(info.value),
+        flags=re.DOTALL,
+    )

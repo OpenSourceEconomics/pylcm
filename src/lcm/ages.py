@@ -1,6 +1,5 @@
 """User-facing `AgeGrid` for lifecycle models."""
 
-import functools
 from collections.abc import Callable, Iterable
 from fractions import Fraction
 from typing import overload
@@ -62,11 +61,13 @@ class AgeGrid:
         step: AgeStep | None = None,
         exact_values: Iterable[UserAge] | None = None,
     ) -> None:
+        # Read once: a one-shot iterator would otherwise be spent by validation.
+        frozen_values = None if exact_values is None else tuple(exact_values)
         _validate_age_grid(
             start=start,
             inclusive_stop=inclusive_stop,
             step=step,
-            exact_values=exact_values,
+            exact_values=frozen_values,
         )
 
         if start is not None and inclusive_stop is not None and step is not None:
@@ -76,8 +77,8 @@ class AgeGrid:
             self._exact_values = tuple(
                 start + i * self._exact_step_size for i in range(n_steps)
             )
-        elif exact_values is not None:
-            self._exact_values = tuple(exact_values)
+        elif frozen_values is not None:
+            self._exact_values = frozen_values
             self._step_size = None
             self._exact_step_size = None
         else:
@@ -90,6 +91,12 @@ class AgeGrid:
             self._values = jnp.array(self._exact_values, dtype=jnp.int32)
         else:
             self._values = jnp.array([float(v) for v in self._exact_values])
+        self._age_to_period_map: frozendict[int | float, int] = frozendict(
+            {
+                (int(age) if self._is_integer else float(age)): period
+                for period, age in enumerate(self._exact_values)
+            }
+        )
 
     @property
     def is_integer(self) -> bool:
@@ -179,12 +186,6 @@ class AgeGrid:
             valid = sorted(self._age_to_period_map)
             msg = f"Age {age} is not a valid grid point. Valid ages: {valid}."
             raise ValueError(msg) from None
-
-    @functools.cached_property
-    def _age_to_period_map(self) -> dict[int | float, int]:
-        if self._is_integer:
-            return {int(v): i for i, v in enumerate(self._exact_values)}
-        return {float(v): i for i, v in enumerate(self._exact_values)}
 
     def get_periods_where(
         self, predicate: Callable[[int | float], bool]

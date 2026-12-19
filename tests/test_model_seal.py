@@ -21,7 +21,12 @@ from lcm import (
 )
 from lcm.exceptions import ModelSealError
 from lcm.regime import Regime
-from lcm.typing import FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 
 _UTILITY_SCALE = jnp.asarray(1.0)
 
@@ -32,15 +37,15 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _utility(consumption: FloatND) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return _UTILITY_SCALE * jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption + 1.0
 
 
-def _feasible(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _feasible(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return consumption <= wealth
 
 

@@ -1,16 +1,7 @@
-"""Public result and store constructors admit a mapping through one exact traversal.
-
-`ValueStore`, `ArtifactStore`, and `SolutionResult` accept plain mappings at the public
-boundary. A mapping can present coordinates that compare equal without being the same
-address (`1` and `True`, `0` and `False`), can emit one logical address twice, or can
-expose a key view that disagrees with its item traversal. Each raw coordinate is checked
-exactly and for uniqueness before it is inserted anywhere, from the one item traversal
-the constructor consumes, so no equality-based contraction can erase the evidence.
-"""
+"""Result constructors require immutable mappings before reading any entries."""
 
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -38,52 +29,23 @@ from lcm.typing import FloatND, RegimeName
 from tests.solution.test_solution_result import _small_grid_search_inputs
 
 _REGIME = "alive"
-# The two public `ValueStore` input forms, to type adversarial mappings.
 type _ValueEntries = (
-    Mapping[tuple[int, str], FloatND] | Mapping[int, Mapping[str, FloatND]]
+    frozendict[tuple[int, str], FloatND] | frozendict[int, frozendict[str, FloatND]]
 )
 _OTHER_REGIME = "retired"
 
 
-class _ItemStream[K, V](Mapping[K, V]):
-    """Schema-shaped mapping whose item traversal is its only authoritative view.
-
-    `keys` optionally substitutes a different key view so a test can show that the
-    constructor derives everything from the items it traverses. Passing
-    `keys=None` makes the key view raise, proving the constructor never consults it.
-    """
-
-    def __init__(
-        self,
-        *,
-        items: list[tuple[K, V]],
-        keys: list[K] | None = None,
-        max_traversals: int | None = None,
-    ) -> None:
-        self._items = tuple(items)
-        self._keys = keys
-        self._max_traversals = max_traversals
-        self.traversals = 0
+class _UnreadableMapping[K, V](Mapping[K, V]):
+    """Raise if a constructor inspects the mapping before checking its type."""
 
     def __getitem__(self, key: K) -> V:
-        for candidate, value in self._items:
-            if candidate == key:
-                return value
-        raise KeyError(key)
+        raise AssertionError("entry read")
 
     def __iter__(self) -> Iterator[K]:
-        if self._keys is None:
-            raise RuntimeError("key view consulted")
-        return iter(self._keys)
+        raise AssertionError("keys read")
 
     def __len__(self) -> int:
-        return len(self._items)
-
-    def items(self) -> list[tuple[K, V]]:  # ty: ignore[incompatible-method-override]
-        self.traversals += 1
-        if self._max_traversals is not None and self.traversals > self._max_traversals:
-            raise RuntimeError("item traversal repeated")
-        return list(self._items)
+        raise AssertionError("size read")
 
 
 def _payload(value: float) -> FloatND:
@@ -95,91 +57,64 @@ def _metadata(*, n_periods: int = 2) -> SolutionMetadata:
         retention=ResultRetention.VALUES,
         n_steps=n_periods,
         regime_names=(_REGIME, _OTHER_REGIME),
-        solver_types={_REGIME: "example.Grid", _OTHER_REGIME: "example.Grid"},
+        solver_types=frozendict(
+            {_REGIME: "example.Grid", _OTHER_REGIME: "example.Grid"}
+        ),
         model_instance_id="model-1",
         params_fingerprint="0" * 64,
-        value_schemas={
-            (period, regime): ValueArraySchema(
-                shape=(1,), dtype=str(_payload(0.0).dtype), axis_names=("wealth",)
-            )
-            for period in range(n_periods)
-            for regime in (_REGIME, _OTHER_REGIME)
-        },
+        value_schemas=frozendict(
+            {
+                (period, regime): ValueArraySchema(
+                    shape=(1,), dtype=str(_payload(0.0).dtype), axis_names=("wealth",)
+                )
+                for period in range(n_periods)
+                for regime in (_REGIME, _OTHER_REGIME)
+            }
+        ),
     )
 
 
 def test_value_store_rejects_boolean_period_alias() -> None:
     """A Boolean period alias of an equal exact integer is refused."""
-    stream = _ItemStream(
-        items=[((True, _REGIME), _payload(2.0)), ((1, _REGIME), _payload(1.0))]
-    )
-
     with pytest.raises(TypeError, match="exact ints"):
-        ValueStore(cast("_ValueEntries", stream))
+        ValueStore(frozendict({(True, _REGIME): _payload(2.0)}))
 
 
 @pytest.mark.parametrize("form", ["flat", "nested-period", "nested-regime"])
-def test_value_store_rejects_a_repeated_logical_coordinate(*, form: str) -> None:
-    """One logical address emitted twice is refused instead of silently contracted."""
-    first, second = _payload(1.0), _payload(2.0)
+def test_value_store_refuses_mutable_mapping(*, form: str) -> None:
+    """The outer and inner mappings must both be frozen."""
+    payload = _payload(1.0)
     if form == "flat":
-        stream = _ItemStream(items=[((0, _REGIME), first), ((0, _REGIME), second)])
+        entries = {(0, _REGIME): payload}
     elif form == "nested-period":
-        stream = _ItemStream(items=[(0, {_REGIME: first}), (0, {_REGIME: second})])
+        entries = {0: frozendict({_REGIME: payload})}
     else:
-        stream = _ItemStream(
-            items=[(0, _ItemStream(items=[(_REGIME, first), (_REGIME, second)]))]
-        )
+        entries = frozendict({0: {_REGIME: payload}})
 
-    with pytest.raises(ValueError, match="twice"):
-        ValueStore(cast("_ValueEntries", stream))
+    with pytest.raises(TypeError, match="frozendict"):
+        ValueStore(cast("_ValueEntries", entries))
 
 
 def test_value_store_rejects_mixed_flat_and_nested_keys() -> None:
     """A mapping is either all `(period, regime)` tuples or all periods."""
-    stream = _ItemStream(
-        items=[((0, _REGIME), _payload(1.0)), (1, {_REGIME: _payload(2.0)})]
+    entries = frozendict(
+        {(0, _REGIME): _payload(1.0), 1: frozendict({_REGIME: _payload(2.0)})}
     )
-
     with pytest.raises(TypeError, match="either"):
-        ValueStore(cast("_ValueEntries", stream))
+        ValueStore(cast("_ValueEntries", entries))
 
 
 def test_value_store_rejects_a_nested_period_whose_value_is_not_a_mapping() -> None:
-    stream = _ItemStream(items=[(0, _payload(1.0))])
-
-    with pytest.raises(TypeError, match="mapping of regime names"):
-        ValueStore(cast("_ValueEntries", stream))
+    with pytest.raises(TypeError, match="frozendict"):
+        ValueStore(cast("_ValueEntries", frozendict({0: _payload(1.0)})))
 
 
-@pytest.mark.parametrize("form", ["flat", "nested"])
-def test_value_store_reads_its_form_and_coordinates_from_the_item_traversal(
-    *, form: str
-) -> None:
-    """Flat-versus-nested classification and every coordinate come from the items;
-    a key view that disagrees, or cannot be read at all, is never consulted."""
-    payload = _payload(3.0)
-    if form == "flat":
-        stream = _ItemStream(items=[((0, _REGIME), payload)], keys=[0])
-    else:
-        stream = _ItemStream(items=[(0, {_REGIME: payload})], keys=[(0, _REGIME)])
-
-    store = ValueStore(cast("_ValueEntries", stream))
-
-    assert list(store) == [0]
-    assert list(store[0]) == [_REGIME]
-    np.testing.assert_array_equal(store[0][_REGIME], payload)
-
-
-def test_value_store_consumes_exactly_one_item_traversal() -> None:
-    stream = _ItemStream(items=[((0, _REGIME), _payload(1.0))], max_traversals=1)
-
-    store = ValueStore(cast("_ValueEntries", stream))
-
-    assert stream.traversals == 1
-    assert (0, _REGIME) in {
-        (period, regime) for period in store for regime in store[period]
-    }
+@pytest.mark.parametrize("nested", [False, True])
+def test_value_store_rejects_a_custom_mapping_before_reading(*, nested: bool) -> None:
+    supplied = _UnreadableMapping[str, FloatND]()
+    entries = frozendict({0: supplied}) if nested else supplied
+    with pytest.raises(TypeError, match="frozendict"):
+        ValueStore(cast("_ValueEntries", entries))
 
 
 @pytest.mark.parametrize("form", ["flat", "nested"])
@@ -194,15 +129,19 @@ def test_value_store_preserves_every_addressed_payload_of_a_valid_mapping(
     }
     source: _ValueEntries
     if form == "flat":
-        source = dict(expected)
+        source = frozendict(expected)
     else:
-        source = {
-            period: {
-                regime: expected[(period, regime)]
-                for regime in (_REGIME, _OTHER_REGIME)
+        source = frozendict(
+            {
+                period: frozendict(
+                    {
+                        regime: expected[(period, regime)]
+                        for regime in (_REGIME, _OTHER_REGIME)
+                    }
+                )
+                for period in range(2)
             }
-            for period in range(2)
-        }
+        )
 
     store = ValueStore(source)
 
@@ -224,17 +163,13 @@ def test_public_value_mapping_survives_save_load_and_replay(
     model, params, initial_conditions = _small_grid_search_inputs()
     solved = model.solve(params=params, log_level="off")
     materialized = cast("ValueStore", solved.values).materialize()
-    nested = {
-        period: dict(regime_to_value)
-        for period, regime_to_value in materialized.items()
-    }
     rebuilt = SolutionResult(
-        values=nested,
+        values=materialized,
         metadata=solved.metadata,
         retained_continuations=solved.retained_continuations,
         replay_artifacts=solved.replay_artifacts,
         auxiliary_artifacts=solved.auxiliary_artifacts,
-        omissions=dict(solved.omissions),
+        omissions=solved.omissions,
         diagnostics=solved.diagnostics,
     )
     object.__setattr__(rebuilt, "_artifact_authority", solved._artifact_authority)
@@ -267,67 +202,56 @@ def _ref(*, period: int, regime: RegimeName = _REGIME) -> ArtifactRef:
     return ArtifactRef(step=period, regime=regime, key=SIMULATION_POLICY)
 
 
-def test_artifact_store_rejects_a_repeated_address_at_construction() -> None:
-    stream = _ItemStream(items=[(_ref(period=0), object()), (_ref(period=0), object())])
+def test_artifact_store_rejects_a_custom_mapping_before_reading() -> None:
+    supplied = _UnreadableMapping[ArtifactRef, ArtifactPayload]()
+    with pytest.raises(TypeError, match="frozendict"):
+        ArtifactStore(cast("frozendict[ArtifactRef, ArtifactPayload]", supplied))
 
-    with pytest.raises(ValueError, match="twice"):
-        ArtifactStore(cast("Mapping[ArtifactRef, ArtifactPayload]", stream))
 
-
-def test_artifact_store_consumes_exactly_one_item_traversal() -> None:
-    stream = _ItemStream(
-        items=[(_ref(period=0), object()), (_ref(period=1), object())], max_traversals=1
+def test_artifact_store_preserves_artifact_addresses() -> None:
+    supplied = frozendict(
+        {_ref(period=0): _payload(1.0), _ref(period=1): _payload(2.0)}
     )
-
-    store = ArtifactStore(cast("Mapping[ArtifactRef, ArtifactPayload]", stream))
-
-    assert stream.traversals == 1
-    assert set(store) == {_ref(period=0), _ref(period=1)}
+    assert set(ArtifactStore(supplied)) == {_ref(period=0), _ref(period=1)}
 
 
-def test_solution_result_rejects_a_repeated_omission_address_at_construction() -> None:
-    values = ValueStore({(0, _REGIME): _payload(1.0)})
-    stream = _ItemStream(
-        items=[
-            (_ref(period=0), OmissionReason.NOT_REQUESTED),
-            (_ref(period=0), OmissionReason.NOT_PERSISTED),
-        ]
-    )
-
-    with pytest.raises(ValueError, match="twice"):
+def test_solution_result_rejects_custom_omissions_before_reading() -> None:
+    supplied = _UnreadableMapping[ArtifactRef, OmissionReason]()
+    with pytest.raises(TypeError, match="frozendict"):
         SolutionResult(
-            values=values,
+            values=ValueStore(frozendict({(0, _REGIME): _payload(1.0)})),
             metadata=_metadata(),
-            omissions=cast("Mapping[ArtifactRef, OmissionReason]", stream),
+            omissions=cast("frozendict[ArtifactRef, OmissionReason]", supplied),
         )
 
 
 def test_solution_result_rejects_a_nonexact_omission_reason_at_construction() -> None:
-    values = ValueStore({(0, _REGIME): _payload(1.0)})
+    values = ValueStore(frozendict({(0, _REGIME): _payload(1.0)}))
 
     with pytest.raises(TypeError, match="exact OmissionReason"):
         SolutionResult(
             values=values,
             metadata=_metadata(),
             omissions=cast(
-                "Mapping[ArtifactRef, OmissionReason]",
-                {_ref(period=0): OmissionReason.NOT_REQUESTED.value},
+                "frozendict[ArtifactRef, OmissionReason]",
+                frozendict({_ref(period=0): OmissionReason.NOT_REQUESTED.value}),
             ),
         )
 
 
 def test_traverse_public_mapping_items_returns_an_immutable_tuple_of_pairs() -> None:
     """The one item traversal a store constructor reads is owned as a tuple."""
-    stream = _ItemStream(items=[(0, "zero"), (1, "one")])
+    stream = frozendict({0: "zero", 1: "one"})
 
     pairs = _traverse_public_mapping_items(mapping=stream, label="Example entries")
 
-    assert pairs == ((0, "zero"), (1, "one"))
+    assert type(pairs) is tuple
+    assert set(pairs) == {(0, "zero"), (1, "one")}
 
 
-def _capture_example_domains() -> MappingProxyType[str, str]:
+def _capture_example_domains() -> frozendict[str, str]:
     return _capture_mapping_item_stream_once(
-        mapping={"health": "bad", "work": "full"},
+        mapping=frozendict({"health": "bad", "work": "full"}),
         label="Example domains",
         snapshot_key=str,
         snapshot_value=str,
@@ -336,7 +260,7 @@ def _capture_example_domains() -> MappingProxyType[str, str]:
 
 def test_capture_mapping_item_stream_once_returns_a_read_only_mapping() -> None:
     """A captured descriptor mapping is a read-only view, not a mutable dict."""
-    assert type(_capture_example_domains()) is MappingProxyType
+    assert type(_capture_example_domains()) is frozendict
 
 
 def test_captured_mapping_round_trips_through_jax_tree_utilities() -> None:
@@ -347,6 +271,6 @@ def test_captured_mapping_round_trips_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), dict(rebuilt)) == (
-        MappingProxyType,
+        frozendict,
         {"health": "bad", "work": "full"},
     )

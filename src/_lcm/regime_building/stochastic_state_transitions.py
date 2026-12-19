@@ -13,7 +13,6 @@ user-facing `Regime`.
 
 import inspect
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal, cast
 
 from _lcm.engine import _StochasticStateTransition
@@ -31,8 +30,8 @@ from lcm.typing import FloatND, Phase, StateName
 def collect_stochastic_state_transitions(
     *,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
-) -> MappingProxyType[TransitionFunctionName, _StochasticStateTransition]:
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[TransitionFunctionName, _StochasticStateTransition]:
     """Collect validation metadata for every `StochasticTransition` state transition.
 
     Walks `user_regime.state_transitions` and yields one entry per
@@ -73,8 +72,7 @@ def collect_stochastic_state_transitions(
         # malformed realized one, and one shared key would keep only the last.
         for raw, phase in _phase_variants(entry):
             if isinstance(raw, StochasticTransition):
-                _add_stochastic_entry(
-                    entries=entries,
+                entries |= _stochastic_entry(
                     key=_phase_key(base=f"next_{state_name}", phase=phase),
                     markov=raw,
                     state_name=state_name,
@@ -90,11 +88,11 @@ def collect_stochastic_state_transitions(
                     target_regime_name: RegimeName = cast(
                         "RegimeName", raw_target_regime_name
                     )
-                    _add_stochastic_entry(
-                        entries=entries,
-                        key=_phase_key(
-                            base=f"next_{state_name}__{target_regime_name}", phase=phase
-                        ),
+                    key = _phase_key(
+                        base=f"next_{state_name}__{target_regime_name}", phase=phase
+                    )
+                    entries |= _stochastic_entry(
+                        key=key,
                         markov=law,
                         state_name=state_name,
                         target_regime_name=target_regime_name,
@@ -103,7 +101,7 @@ def collect_stochastic_state_transitions(
                         user_regimes=user_regimes,
                     )
 
-    return MappingProxyType(entries)
+    return frozendict(entries)
 
 
 def _phase_key(
@@ -130,18 +128,17 @@ def _phase_variants(
     return ((entry, None),)
 
 
-def _add_stochastic_entry(
+def _stochastic_entry(
     *,
-    entries: dict[TransitionFunctionName, _StochasticStateTransition],
     key: TransitionFunctionName,
     markov: StochasticTransition,
     state_name: StateName,
     target_regime_name: RegimeName | None,
     phase: Literal["solve", "simulate"] | None,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
-) -> None:
-    """Static-check one StochasticTransition and append its metadata."""
+    user_regimes: frozendict[RegimeName, UserRegime],
+) -> frozendict[TransitionFunctionName, _StochasticStateTransition]:
+    """Static-check one StochasticTransition and return its metadata, keyed."""
     func = markov.func
 
     state_grid = _find_state_grid(
@@ -157,7 +154,7 @@ def _add_stochastic_entry(
         # metadata. The subscript-order check is skipped too — it applies
         # only to the discrete `probs_array[...]` pattern this validator
         # covers.
-        return
+        return frozendict()
 
     indexing_params = tuple(
         _get_func_indexing_params(func=func, array_param_name="probs_array")
@@ -167,20 +164,24 @@ def _add_stochastic_entry(
     )
     n_outcomes = len(state_grid.categories)
 
-    entries[key] = _StochasticStateTransition(
-        func=func,
-        state_name=state_name,
-        target_regime_name=target_regime_name,
-        n_outcomes=n_outcomes,
-        indexing_params=indexing_params,
-        phase=phase,
-        derived_categorical_codes=MappingProxyType(
-            {
-                name: grid.to_jax()
-                for name, grid in user_regime.derived_categoricals.items()
-                if name in inspect.signature(func).parameters
-            }
-        ),
+    return frozendict(
+        {
+            key: _StochasticStateTransition(
+                func=func,
+                state_name=state_name,
+                target_regime_name=target_regime_name,
+                n_outcomes=n_outcomes,
+                indexing_params=indexing_params,
+                phase=phase,
+                derived_categorical_codes=frozendict(
+                    {
+                        name: grid.to_jax()
+                        for name, grid in user_regime.derived_categoricals.items()
+                        if name in inspect.signature(func).parameters
+                    }
+                ),
+            )
+        }
     )
 
 
@@ -189,7 +190,7 @@ def _find_state_grid(
     state_name: StateName,
     target_regime_name: RegimeName | None,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
 ) -> StateEntry:
     """Look up the state's grid for outcome-axis sizing.
 

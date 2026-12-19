@@ -1,7 +1,6 @@
 """Constant simulation programs retain the selected execution devices after DCE."""
 
 from functools import partial
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -50,7 +49,7 @@ def test_constant_program_uses_selected_devices_after_all_inputs_are_dropped(
         execution=ResolvedExecution(
             device_ids=order,
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,
@@ -72,10 +71,12 @@ def test_constant_program_uses_selected_devices_after_all_inputs_are_dropped(
     layout = agent_operand_sharding(devices=devices)
     compiled = runtime.prepare_abstract(
         program=program,
-        arguments={"dead": jax.ShapeDtypeStruct((12,), np.int32, sharding=layout)},
+        arguments=frozendict(
+            {"dead": jax.ShapeDtypeStruct((12,), np.int32, sharding=layout)}
+        ),
         period=0,
         n_agents=12,
-        widths=MappingProxyType({}),
+        widths=frozendict({}),
     )
     assert isinstance(compiled.executable, jax.stages.Compiled)
     assert compiled.memory is not None
@@ -88,7 +89,7 @@ def test_constant_program_uses_selected_devices_after_all_inputs_are_dropped(
     assert compiled.executable.input_shardings[1]["dead"] is None
     source = jax.device_put(np.arange(12, dtype=np.int32), layout)
     for increment in (0, 10):
-        arguments = {"dead": source + increment}
+        arguments = frozendict({"dead": source + increment})
         residency = SimulationDispatchContext(
             live_footprint=partial(measure_buffer_footprint, tree=arguments),
             budget_devices=tuple(jax.devices()),

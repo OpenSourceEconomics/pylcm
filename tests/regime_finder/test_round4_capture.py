@@ -156,3 +156,89 @@ def test_set_identity_uses_captured_values_not_process_representation() -> None:
     assert (first) == (second)
     assert ([x["fields"]["value"] for x in first]) == ([1, 2])
     assert (json.dumps(first, sort_keys=True)) == (json.dumps(second, sort_keys=True))
+
+
+def test_executable_mapping_identity_in_nested_capture() -> None:
+    """Canonical JSON must retain insertion order inside captured Python values."""
+
+    def identity(values: dict[str, int]) -> str:
+        nested = (values,)
+
+        def read() -> dict[str, int]:
+            return nested[0]
+
+        return source_function(read)["identity_sha256"]
+
+    assert identity({"a": 1, "b": 2}) != identity({"b": 2, "a": 1})
+
+
+def test_partial_keyword_order_in_source_identity() -> None:
+    """Reversing the keyword table can change an ordinary Python call."""
+
+    def read(**values: int) -> dict[str, int]:
+        return values
+
+    forward = source_function(functools.partial(read, a=1, b=2))
+    reverse = source_function(functools.partial(read, b=2, a=1))
+    assert forward["identity_sha256"] != reverse["identity_sha256"]
+
+
+def test_mapping_order_does_not_change_incomplete_capture() -> None:
+    from _lcm_regime_finder.callable_identity import CaptureSession
+    from _lcm_regime_finder.facts import Record
+
+    def captured(*refs: str) -> Record:
+        session = CaptureSession()
+        for ref in refs:
+            session.records[ref] = {"capture_status": "INCOMPLETE", "capture_ref": ref}
+        session.records["owner"] = {
+            "capture_status": "COMPLETE",
+            "capture_ref": "owner",
+            "bindings": [
+                {"kind": "callable-reference", "capture_ref": ref} for ref in ("a", "b")
+            ],
+        }
+        session.finish()
+        return session.records["owner"]
+
+    assert captured("a", "b") == captured("b", "a")
+
+
+def _zero_with_input(*, x: float) -> float:
+    return 0.0
+
+
+class _ReadInput(functools.partial[float]):
+    def __call__(self, *, x: float) -> float:
+        return x
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_partial_subclass_cannot_prove_constant_source(*, nested: bool) -> None:
+    from _lcm_regime_finder.semantic_check import SourceProof
+
+    callback = _ReadInput(_zero_with_input)
+
+    def helper(*, x: float) -> float:
+        return callback(x=x)
+
+    target = helper if nested else callback
+    assert (target(x=-2.0), target(x=3.0)) == (-2.0, 3.0)
+    record = source_function(target)
+    proof = SourceProof(
+        {"utility": {"original": record}}, callable_records=record["callable_records"]
+    ).callback("utility")
+    assert not proof.proved
+    assert record["capture_status"] == "INCOMPLETE"
+    assert record["obligations"]
+
+
+def test_exact_partial_keeps_its_constant_source_proof() -> None:
+    from _lcm_regime_finder.semantic_check import SourceProof
+
+    record = source_function(functools.partial(_zero_with_input))
+    proof = SourceProof(
+        {"utility": {"original": record}}, callable_records=record["callable_records"]
+    ).callback("utility")
+    assert record["capture_status"] == "COMPLETE"
+    assert proof.proved and not proof.reads and proof.value == 0.0

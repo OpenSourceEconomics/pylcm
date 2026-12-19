@@ -38,12 +38,12 @@ destinations and their source-age selectors, and declares every regime transitio
 source with one destination at each source age needs nothing more: the graph is its law.
 A source with several destinations at some age is declared as
 `Transition(targets={target: source_ages, ...}, law=...)`, whose law picks one. A regime
-with no outgoing edges is terminal. Use `InitialNodes(by_age={25: "working"})` for
-explicit starting coordinates; legacy pairs and selector mappings remain accepted. There
-is no default. The solved problems are derived from these roots, see
-[Age-indexed regimes](dated_regime_graph.md). The finalized regimes are stored as
-`model.user_regimes` (plain `Regime` instances in user vocabulary); the processed
-canonical form is the engine-internal `model._regimes`.
+with no outgoing edges is terminal. Declare the starting coordinates with
+`InitialNodes(by_age={25: "working"})`, or with its short form for a model with an age
+clock, the bare mapping `{25: "working"}`. There is no default. The solved problems are
+derived from these roots, see [Age-indexed regimes](dated_regime_graph.md). The
+finalized regimes are stored as `model.user_regimes` (plain `Regime` instances in user
+vocabulary); the processed canonical form is the engine-internal `model._regimes`.
 
 ## Model-Level Regime Slots
 
@@ -106,6 +106,12 @@ absent from a non-terminal regime as readily as from a terminal one, and the pla
 moves the values that cross between the two placements. Only a state every regime prunes
 is an error, because then no axis is left to spread.
 
+## Dictionaries in model functions
+
+Use `frozendict` whenever possible. If a model function returns a dictionary, it must be
+a `frozendict`, including any dictionaries inside it. You can still pass ordinary
+dictionaries to `Model`, `Regime`, `solve`, and `simulate`.
+
 ## Output-only functions
 
 Every registered function must be read by another model computation, read by the engine
@@ -158,7 +164,8 @@ Rules:
 - Fields must be annotated as `ScalarInt` — the 0-d `jnp.int32` scalar pylcm produces
   for category codes. Other annotations raise `CategoricalDefinitionError` at decoration
   time.
-- Fields must match the keys of the `regimes` dict exactly (sorted alphabetically).
+- Fields must match the keys of `regimes` exactly. Their declaration order sets the
+  regime IDs.
 - Values are auto-assigned as consecutive `jnp.int32` scalars starting from 0.
 - Use `RegimeId.working` (class attribute access) to reference regime IDs in transition
   functions.
@@ -202,6 +209,86 @@ Use this for irregular age spacing.
 - `ages.period_to_age(period)` — convert period index to age
 - `ages.get_periods_where(predicate)` — get periods matching a condition
 
+## Annotating States and Actions
+
+A function argument that names a state or action of its regime is annotated with the
+alias for its role and grid kind from `lcm.typing`: `ContinuousState`, `DiscreteState`,
+`ContinuousAction` or `DiscreteAction`. For a `DiscreteGrid`, the discrete aliases
+accept the numbers in `values`, including floating-point values. With a
+`category_class`, the function receives int32 codes. Every other grid and every
+stochastic process is continuous. `Model(...)` refuses an argument that reads a state or
+action without its role alias and lists all such arguments at once.
+
+```python
+import jax.numpy as jnp
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+)
+
+
+def utility(
+    *,
+    consumption: ContinuousAction,  # LinSpacedGrid action
+    labor_supply: DiscreteAction,  # DiscreteGrid action
+    wealth: ContinuousState,  # LinSpacedGrid state
+    health: DiscreteState,  # DiscreteGrid state
+) -> FloatND:
+    return jnp.log(consumption) - labor_supply + 0.0 * wealth * health
+
+
+def refused_utility(
+    *, consumption: FloatND
+) -> FloatND:  # refused: not ContinuousAction
+    return jnp.log(consumption)
+```
+
+The rule covers the arguments of every function of the regime in each phase: utility,
+helper functions, constraints, state transitions, the regime transition, the outputs,
+support and probabilities of a `JointTransition`, Pareto weights, and the predicate and
+route projections of a `Gate`, which read the states of the gate's target regime. It
+does not cover return annotations, parameters, or a derived value that is no state or
+action of the regime (a role alias there is allowed). A name that is a state in one
+phase only, such as a `Phased(solve=function, simulate=grid)` state, follows the rule in
+the phase where it is a state.
+
+One function shared by two regimes in which one name has different kinds (a continuous
+process in one regime, a `DiscreteGrid` in the other) is refused: write one function per
+regime. A union such as `ContinuousState | DiscreteState` is not accepted.
+
+To annotate an existing project, run `tools/rewrite_role_annotations.py` from pylcm's
+repository, from the project's root and in its environment:
+
+```console
+pixi run python <pylcm>/tools/rewrite_role_annotations.py \
+    --root . --tests tests --records role-records --paths src tests docs
+```
+
+It builds the models the project's tests build, records every argument `Model(...)`
+refuses and rewrites those annotations; for documentation and notebooks it reads the
+`states=` and `actions=` of each `Regime(...)` and `Model(...)` call instead. Add
+`--dry-run` to list the edits without writing them. By default a test stops at its first
+model; `--thorough` goes on past a model that passes, and `--seconds N` stops a test
+that builds no model within `N` seconds (default 5). Its limits:
+
+- A model built only inside a subprocess, or by code no test runs, is not seen.
+- Within one file, a `FloatND` or `IntND` reader and the return of a name's producers
+  are changed only when the name is read under exactly one alias; arguments typed
+  `float`, `int` or `Scalar*` are changed only where a built model reports them.
+- A function argument that built models or declarations read under different aliases is
+  listed as "needs two functions or a hand decision" and left alone; run with
+  `--thorough` so every model of a test reports.
+- The summary counts the records it could not rewrite and says why (no source file, not
+  a `.py` file, outside `--root`); when models reported violations and nothing was
+  rewritten, the tool exits with status 1.
+- A deliberately unannotated helper must be passed with `--exclude`.
+
+Run the project's formatter and linter afterwards; `ruff check --fix` removes imports
+that no longer serve.
+
 ## Model Validation Rules
 
 The `Model` constructor validates:
@@ -214,6 +301,8 @@ The `Model` constructor validates:
   with `_`. `edges` is reserved: it names the root of the edge parameters, so no regime,
   function or function argument may take it.
 - `regime_id_class` fields must exactly match the `regimes` dict keys.
+- Every argument that reads a state or action carries its role alias (see
+  [Annotating States and Actions](#annotating-states-and-actions)).
 - All states and actions must be used by at least one function (utility, constraints, or
   transitions). A state a regime only carries, for example with `fixed_transition`, is
   used when a regime it can transition into keeps the state, because that regime's value
@@ -258,7 +347,12 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -273,11 +367,13 @@ class LaborSupply:
     work: ScalarInt
 
 
-def next_wealth(*, wealth, consumption, interest_rate):
+def next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, interest_rate
+):
     return (wealth - consumption) * (1 + interest_rate)
 
 
-def next_regime(*, labor_supply, age):
+def next_regime(*, labor_supply: DiscreteAction, age):
     return jnp.where(
         (age < 74) & (labor_supply == LaborSupply.work),
         RegimeId.working,
@@ -285,11 +381,13 @@ def next_regime(*, labor_supply, age):
     )
 
 
-def utility(*, consumption, labor_supply, disutility_of_work):
+def utility(
+    *, consumption: ContinuousAction, labor_supply: DiscreteAction, disutility_of_work
+):
     return jnp.log(consumption) - disutility_of_work * labor_supply
 
 
-def terminal_utility(wealth):
+def terminal_utility(wealth: ContinuousState):
     return jnp.log(wealth)
 
 

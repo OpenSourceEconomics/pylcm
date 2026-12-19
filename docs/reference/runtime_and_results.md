@@ -45,9 +45,9 @@ graph transformations, or predict their measured runtime.
 ```python
 from lcm.graphs import digraph
 
-graph = digraph(model)
-solve_graph = digraph(model, phase="solve")
-simulation_graph = digraph(model, phase="simulate")
+graph = digraph(model=model)
+solve_graph = digraph(model=model, phase="solve")
+simulation_graph = digraph(model=model, phase="simulate")
 # Equivalent discoverable Model method:
 solve_graph = model.to_networkx(phase="solve")
 ```
@@ -162,7 +162,7 @@ fresh = Model(
     ages=template.ages,
     regime_id_class=RegimeId,
     edges=template.edges,
-    initial_nodes=((template.ages.exact_values[0], "working_life"),),
+    initial_nodes={template.ages.exact_values[0]: "working_life"},
 )
 replay = fresh.replay_period(directory=directory, params=params, source_identity=source)
 assert record.completed and replay.reference_matches
@@ -580,7 +580,7 @@ and `solution.values[step][regime]` load only the requested value entry and veri
 checksum first. Whole-store numerical traversal is explicit through
 `solution.values.materialize()`; per-coordinate access preserves independent laziness.
 For ordinary array artifacts, `store[ref]` does the same. A plugin-defined PyTree
-requires `store.materialize(ref, template=...)` (as used by model replay) so its
+requires `store.materialize(ref=ref, template=...)` (as used by model replay) so its
 non-executable archive leaves can be rebuilt safely. `LoadState.UNLOADED` is storage
 state, not an omission reason.
 
@@ -822,9 +822,11 @@ period and regime. It returns a `PolicyLookup` with `actions`, a mapping from ac
 name to the chosen grid values, and `value`, the maximised value at each state, with a
 trailing member axis in member order: one entry for a regime declared with a plain
 utility function. Continuous states off the grid extrapolate as in simulate; discrete
-states and restricted `action_grids` values must lie on their grids. `Model.state_names`
-gives the order of the state axes of `solution.values[step][regime]`, which precede its
-member axis, and `Model.state_grid` gives a state's grid nodes after runtime parameters.
+states and restricted `action_grids` values must lie on their grids. Each entry in
+`action_grids` must be a nonempty one-dimensional JAX array. To fix an action, supply a
+one-element array. `Model.state_names` gives the order of the state axes of
+`solution.values[step][regime]`, which precede its member axis, and `Model.state_grid`
+gives a state's grid nodes after runtime parameters.
 
 A regime that reads a `shocks=` group on the integrated current-IID route, that is a
 group no endogenous-grid regime reads, raises `UnsupportedOperationError`: its decision
@@ -839,9 +841,10 @@ may change the Pareto weight or enter a separation destination, which an unroute
 action values `"Q"`, their feasibility `"F"`, the flow utility `"U"` and the
 certainty-equivalent continuation `"CE"`. Each kept one fills the field of that name
 over the (possibly restricted) action grid, with one leading row per state and one axis
-per action in the order of `actions`; the others stay `None`, as all four do by default.
-All come from the one kernel evaluation the decision maximizes over, and keeping them
-leaves `actions` and `value` unchanged. `Q`, `U` and `CE` end in the member axis.
+per action in `PolicyLookup.action_names` order. This tuple also gives the axis order
+when taste shocks leave `actions` unset. Unrequested intermediates stay `None`. All come
+from the one kernel evaluation the decision maximizes over, and keeping them leaves
+`actions` and `value` unchanged. `Q`, `U` and `CE` end in the member axis.
 
 `Q`, `U` and `CE` are raw: an infeasible entry holds what the action would have, so a
 `Q` entry can exceed `value`, and `value` is the max of `Q` over the entries `F` admits.
@@ -899,7 +902,17 @@ bare strings raise `InvalidAdditionalTargetsError`. `terminal_rows="all"` retain
 frozen absorbing row; the default keeps only terminal entry. Discrete columns are pandas
 Categoricals: a category class's labels, or, for a grid declared with `values`, an
 ordered Categorical over those numbers that `.astype(float)` turns into numbers.
-`use_categorical_codes=True` gives integer codes instead.
+`use_categorical_codes=True` gives integer codes instead. The columns are `agent_id`,
+`period`, `stage` (with stages), `regime_name`, `own_member` (with a collective regime),
+`value` and the `value_<member>` columns, the states in `state_names` order, the actions
+in `action_names` order, further columns such as `nested_policy_fallback` and `age`, and
+last the additional targets.
+
+`state_names` and `action_names` follow the declared order: each regime lists the
+model-level names first, then its own in `Regime.state_order` and `Regime.action_order`;
+the regimes are read in the order of their ids, and a name keeps the place of its first
+occurrence. `available_targets` is sorted by name. A result read back with `load` has
+the names it was saved with.
 
 Inspection properties include `regime_names`, `state_names`, `action_names`,
 `n_periods`, `n_agents`, `available_targets`, `raw_results`, `flat_params`, and
@@ -924,9 +937,6 @@ not part of the saved archive.
   artifact stores. Every entry is checksum verified when materialized.
 - `load_solution(path=path, verify_checksums=True)` verifies every payload without
   changing any entry from `UNLOADED` to `LOADED`.
-- `load_legacy_solution(path=path)` explicitly reads the old value-only HDF5 format for
-  migration. Legacy values have no durable model fingerprint, descriptors, omissions, or
-  checksums and are not a complete replay result.
 - `SolveSnapshot` and `SimulateSnapshot` describe diagnostic snapshots.
 - `load_snapshot(path, exclude=...)` loads a snapshot, with optional components omitted.
 

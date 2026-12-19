@@ -192,8 +192,8 @@ def build_negm_model() -> Model:
         states={"wealth": WEALTH_GRID, "illiquid": ILLIQUID_GRID},
         state_transitions={"wealth": next_wealth, "illiquid": durable_transition},
         actions={
-            "consumption": CONSUMPTION_GRID,
             "illiquid_investment": ILLIQUID_INVESTMENT_GRID,
+            "consumption": CONSUMPTION_GRID,
         },
         functions={
             "utility": utility,
@@ -223,7 +223,7 @@ def build_negm_model() -> Model:
     )
     return Model(
         edges=EDGES,
-        regimes={"alive": alive, "dead": _build_dead_regime()},
+        regimes={"dead": _build_dead_regime(), "alive": alive},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (N_PERIODS - 1) * 5, step="5Y"),
         fixed_params={"final_age_alive": FINAL_AGE_ALIVE},
@@ -285,15 +285,15 @@ def build_brute_model() -> Model:
             "illiquid": next_illiquid_brute,
         },
         actions={
-            "consumption": CONSUMPTION_GRID_BRUTE,
             "new_durable": OUTER_GRID,
+            "consumption": CONSUMPTION_GRID_BRUTE,
         },
         functions={"utility": utility_brute},
         constraints={"feasible": feasible_brute},
     )
     return Model(
         edges=EDGES,
-        regimes={"alive": alive, "dead": _build_dead_regime()},
+        regimes={"dead": _build_dead_regime(), "alive": alive},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (N_PERIODS - 1) * 5, step="5Y"),
         fixed_params={"final_age_alive": FINAL_AGE_ALIVE},

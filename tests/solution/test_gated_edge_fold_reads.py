@@ -93,6 +93,19 @@ def _aligned_transfer(*, read: ValueRead) -> ResolvedValueTransfer:
     )
 
 
+def test_fold_declarations_ignore_regime_storage_order() -> None:
+    regimes = _model()._regimes
+    names = sorted(regimes, key=lambda name: regimes[name].regime_id)
+    expected = gated_edge_fold_value_reads(
+        regimes=frozendict({name: regimes[name] for name in names}), period=_PERIOD
+    )
+    actual = gated_edge_fold_value_reads(
+        regimes=frozendict({name: regimes[name] for name in reversed(names)}),
+        period=_PERIOD,
+    )
+    assert actual == expected
+
+
 def test_a_fold_declares_a_read_of_every_regime_it_evaluates() -> None:
     """A period's folds declare a read of exactly the regimes they evaluate on.
 
@@ -123,7 +136,7 @@ def test_a_folded_value_has_the_fold_among_its_planned_consumers() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     folded = gated_edge_fold_value_reads(regimes=model._regimes, period=_PERIOD)[
@@ -140,7 +153,7 @@ def test_a_fold_dispatch_is_a_planned_dispatch_of_its_own() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
 
@@ -160,14 +173,14 @@ def test_a_folded_value_is_retained_rather_than_pinned_by_the_fold() -> None:
     model = _model()
     ledger = _build_planned_input_liveness(
         regimes=model._regimes,
-        program_metadata=_program_metadata(model=model),
+        program_metadata=frozendict(_program_metadata(model=model)),
         persistable_artifact_refs=frozenset(),
     )
     folded = gated_edge_fold_value_reads(regimes=model._regimes, period=_PERIOD)[
         0
     ].target
     for dispatch in tuple(ledger.pending_dispatches):
-        ledger.commit_successful_dispatch(dispatch=dispatch)
+        ledger, _ = ledger.with_committed(dispatch=dispatch)
     ledger.assert_solve_complete()
 
     assert (

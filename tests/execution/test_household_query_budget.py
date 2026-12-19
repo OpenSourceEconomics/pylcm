@@ -16,7 +16,7 @@ Compiler records are synthetic; unreported runtime storage remains outside this 
 import dataclasses
 import math
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Literal
 
 import jax
@@ -39,7 +39,7 @@ from lcm.execution import ExecutionConfig
 from lcm.typing import RegimeName
 from tests.execution.test_compiler_allocation_reservation import memory_stats
 
-_LOCAL_DIMENSIONS = MappingProxyType(
+_LOCAL_DIMENSIONS = frozendict(
     {
         "education_f": 5,
         "education_m": 5,
@@ -62,7 +62,7 @@ _LOCAL_DIMENSIONS = MappingProxyType(
 _NODES = math.prod((3, 3, 3, 2))
 _CHUNK_CEILING = 4096
 _HYPOTHETICAL_POOL_BYTES = 80 * 2**30
-_CHUNK_TOTALS = MappingProxyType(
+_CHUNK_TOTALS = frozendict(
     {
         (233_280_000, 4): 3_867_213_824,
         (233_280_000, 8): 7_712_972_800,
@@ -184,12 +184,12 @@ def test_full_geometry_query_owners_close_only_after_their_registered_reader() -
     """Skipping the exact Full reader prevents release and successful completion."""
     _, ledger = _inventories(cells=233_280_000, query_cells=4096, value_bytes=8)
     first = _QueryBuffer(root=0, view=0, channel="value")
-    ledger.commit_successful_dispatch(dispatch=(0, "owners"))
-    ledger.commit_successful_dispatch(dispatch=(0, "queries_0"))
+    ledger, _ = ledger.with_committed(dispatch=(0, "owners"))
+    ledger, _ = ledger.with_committed(dispatch=(0, "queries_0"))
     assert not ledger.is_release_eligible(artifact=first)
     with pytest.raises(RuntimeError, match="uncommitted"):
         ledger.assert_solve_complete()
-    released = ledger.commit_successful_dispatch(dispatch=(0, "full_0"))
+    ledger, released = ledger.with_committed(dispatch=(0, "full_0"))
     assert first in released
     assert not ledger.is_release_eligible(artifact="source")
 
@@ -234,7 +234,7 @@ def _plan(
 
     return plan_workspace(
         axes=(_axis(cells=cells),),
-        width_ceilings={"cell": ceiling},
+        width_ceilings=frozendict({"cell": ceiling}),
         compile_candidate=compile_candidate,
         budget_bytes=_budget(
             request=_HYPOTHETICAL_POOL_BYTES if budget is None else budget
@@ -261,7 +261,8 @@ def _inventories(
         name: footprint(shape=(cells, 2), item_bytes=value_bytes) for name in owners
     }
     queries: dict[int, tuple[_QueryBuffer, ...]] = {}
-    for root in range(3):
+    roots = range(3)
+    for root in roots:
         members = []
         for view in range(5):
             for channel in ("value", "action", "mask"):
@@ -309,18 +310,21 @@ def _inventories(
     if retain_all:
         unit(
             regime="all_queries",
-            produces=tuple(key for keys in queries.values() for key in keys),
+            produces=tuple(key for root in roots for key in queries[root]),
         )
-    for root, keys in queries.items():
+    for root in roots:
+        keys = queries[root]
         if not retain_all:
             unit(regime=f"queries_{root}", produces=keys)
         unit(regime=f"full_{root}", produces=(), consumes=owners + keys)
-    ledger = PlannedInputLiveness(dispatch_accesses=accesses, pinned_artifacts=owners)
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict(accesses), pinned_artifacts=owners
+    )
     inventory = plan_resident_inventory(
-        waves_by_period={0: tuple(waves)},
-        fold_dispatches={},
+        waves_by_period=frozendict({0: tuple(waves)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints=footprints,
+        footprints=frozendict(footprints),
     )
     return tuple(inventory[(0, f"full_{root}")] for root in range(3)), ledger
 
@@ -342,7 +346,9 @@ def _budget(*, request: int = _HYPOTHETICAL_POOL_BYTES) -> int:
         ),
         visible_device_ids=(jax.devices()[0].id,),
         state_names=frozenset(),
-        device_pool_limit_bytes={jax.devices()[0].id: _HYPOTHETICAL_POOL_BYTES},
+        device_pool_limit_bytes=frozendict(
+            {jax.devices()[0].id: _HYPOTHETICAL_POOL_BYTES}
+        ),
     )
     assert resolved.device_memory_bytes is not None
     return resolved.device_memory_bytes

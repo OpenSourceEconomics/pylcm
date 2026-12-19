@@ -66,7 +66,7 @@ def _carry(*, value: FloatND, marginal: FloatND) -> EGMCarry:
 
 
 def _analytic_bank() -> OuterCandidateBank:
-    results = [
+    results = tuple(
         OuterCandidateResult(
             outer_node=node,
             V_arr=_conditional_value(f=node, m=_M),
@@ -77,7 +77,7 @@ def _analytic_bank() -> OuterCandidateBank:
             sim_policy=None,
         )
         for node in _NODES
-    ]
+    )
     return build_outer_candidate_bank(outer_nodes=_NODES, results=results)
 
 
@@ -181,7 +181,7 @@ def test_degeneracies_keep_the_fold_vocabulary() -> None:
             taste_shock_scale=jnp.asarray(0.0),
         )
 
-    results = [
+    results = tuple(
         OuterCandidateResult(
             outer_node=node,
             V_arr=live,
@@ -189,7 +189,7 @@ def test_degeneracies_keep_the_fold_vocabulary() -> None:
             sim_policy=None,
         )
         for node in nodes
-    ]
+    )
     bank = build_outer_candidate_bank(outer_nodes=nodes, results=results)
     collapse = collapse_continuous_candidate_bank(
         keeper_v_arr=keeper_value,

@@ -5,8 +5,7 @@ at dispatch that the arrays handed over match that declaration.
 """
 
 import dataclasses
-from collections.abc import Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Mapping
 from typing import Literal, TypedDict, cast
 
 import jax
@@ -24,6 +23,7 @@ from _lcm.execution.core_program import (
     MaterializedCoreProgram,
     ProgramScope,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     resolve_core_program,
     select_programs,
@@ -52,8 +52,8 @@ class _ConsumerTemplates(TypedDict):
     upstream_carry: dict[str, jax.ShapeDtypeStruct]
 
 
-def _producer_function(*, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
-    return x + 1.0, {"carry": x * 2.0}
+def _producer_function(*, x: FloatND) -> tuple[FloatND, frozendict[str, FloatND]]:
+    return x + 1.0, frozendict({"carry": x * 2.0})
 
 
 def _consumer_function(
@@ -62,9 +62,9 @@ def _consumer_function(
     return x + upstream_value + upstream_carry["carry"]
 
 
-def _build_x(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_x(context: CoreBuildContext) -> frozendict[str, FloatND]:
     del context
-    return {"x": jnp.zeros((3,))}
+    return frozendict({"x": jnp.zeros((3,))})
 
 
 def _graph() -> dict[str, CoreProgram]:
@@ -73,7 +73,7 @@ def _graph() -> dict[str, CoreProgram]:
         function=_producer_function,
         argument_builder=_build_x,
         requirements=CoreExecutionRequirements(),
-        output_roles=(VALUE, {"carry": VALUE}),
+        output_roles=(VALUE, frozendict({"carry": VALUE})),
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:test",
         internal_outputs=(
@@ -86,34 +86,47 @@ def _graph() -> dict[str, CoreProgram]:
         function=_consumer_function,
         argument_builder=_build_x,
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(producer="producer", label="value"),
-                "upstream_carry": InternalInputRef(producer="producer", label="carry"),
-            }
+            internal_inputs=frozendict(
+                {
+                    "upstream_value": InternalInputRef(
+                        producer="producer", label="value"
+                    ),
+                    "upstream_carry": InternalInputRef(
+                        producer="producer", label="carry"
+                    ),
+                }
+            )
         ),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
         disposition_reason="deliberately_dense:test",
     )
-    return {"producer": producer, "consumer": consumer}
+    return {"consumer": consumer, "producer": producer}
 
 
 class _Kernel:
-    def __init__(self, *, programs: Mapping[str, CoreProgram]) -> None:
+    def __init__(
+        self,
+        *,
+        programs: Mapping[str, CoreProgram],
+        order: tuple[str, ...] = ("producer", "consumer"),
+    ) -> None:
         self._programs = programs
+        self._order = order
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
-        return self._programs
+    def core_programs(self) -> frozendict[str, CoreProgram]:
+        return frozendict(self._programs)
+
+    def core_program_order(self) -> tuple[str, ...]:
+        return self._order
 
 
 def _context() -> CoreBuildContext:
     return CoreBuildContext(
-        state_action_space=None,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
-        flat_params={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        flat_params=frozendict(),
         period=0,
-        ages=None,
     )
 
 
@@ -128,10 +141,10 @@ class _CountingProducer:
     calls: list[int]
     """One entry per call, so a shared producer's trace count is readable."""
 
-    def __call__(self, *, x: FloatND) -> tuple[FloatND, dict[str, FloatND]]:
+    def __call__(self, *, x: FloatND) -> tuple[FloatND, frozendict[str, FloatND]]:
         """Publish the producer's two labelled subtrees and record the call."""
         self.calls.append(1)
-        return x + 1.0, {"carry": x * 2.0}
+        return x + 1.0, frozendict({"carry": x * 2.0})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -151,28 +164,21 @@ class _MaxReduction:
 
 def _records(
     *, materialized: Mapping[str, MaterializedCoreProgram], names: tuple[str, ...]
-) -> dict[str, MappingProxyType[Hashable, ResolvedProducer]]:
-    """Trace the named producers once each and key them by one width candidate.
+) -> dict[str, ResolvedProducer]:
+    """Trace the named producers once each at the top-ranked width.
 
     Every producer of these fixtures reads nothing itself and streams nothing, so
     its complete invocation is its argument tree and its one candidate is empty.
     """
-    return {
-        name: MappingProxyType(_one_record(program=materialized[name]))
-        for name in names
-    }
+    return {name: _one_record(program=materialized[name]) for name in names}
 
 
-def _one_record(
-    *, program: MaterializedCoreProgram
-) -> dict[Hashable, ResolvedProducer]:
+def _one_record(*, program: MaterializedCoreProgram) -> ResolvedProducer:
     """Trace one producer that reads nothing and streams nothing."""
-    return {
-        (): resolve_producer(
-            program=resolve_core_program(program=program, tile_widths={}),
-            templates=MappingProxyType({}),
-        )
-    }
+    return resolve_producer(
+        program=resolve_core_program(program=program, tile_widths=frozendict({})),
+        templates=frozendict({}),
+    )
 
 
 def _middle_function(*, upstream: FloatND) -> FloatND:
@@ -180,10 +186,13 @@ def _middle_function(*, upstream: FloatND) -> FloatND:
     return upstream * 2.0
 
 
-def _build_nothing(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_nothing(context: CoreBuildContext) -> frozendict[str, FloatND]:
     """Return no arguments, ignoring the build context."""
     del context
-    return {}
+    return frozendict({})
+
+
+_CHAIN_ORDER = ("root", "middle", "leaf")
 
 
 def _chain_programs() -> dict[str, CoreProgram]:
@@ -194,7 +203,7 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_producer_function,
             argument_builder=_build_x,
             requirements=CoreExecutionRequirements(),
-            output_roles=(VALUE, {"carry": VALUE}),
+            output_roles=(VALUE, frozendict({"carry": VALUE})),
             disposition=CoreExecutionDisposition.DENSE,
             disposition_reason="deliberately_dense:test",
             internal_outputs=(InternalOutputSpec(label="value", path=(0,)),),
@@ -204,9 +213,9 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_middle_function,
             argument_builder=_build_nothing,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "upstream": InternalInputRef(producer="root", label="value")
-                }
+                internal_inputs=frozendict(
+                    {"upstream": InternalInputRef(producer="root", label="value")}
+                )
             ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.DENSE,
@@ -218,9 +227,9 @@ def _chain_programs() -> dict[str, CoreProgram]:
             function=_middle_function,
             argument_builder=_build_nothing,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "upstream": InternalInputRef(producer="middle", label="value")
-                }
+                internal_inputs=frozendict(
+                    {"upstream": InternalInputRef(producer="middle", label="value")}
+                )
             ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.DENSE,
@@ -237,10 +246,10 @@ def _blocking_function(
     return x + jnp.max(candidate), jnp.zeros((blocks,), dtype=x.dtype)
 
 
-def _build_candidates(context: CoreBuildContext) -> dict[str, FloatND]:
+def _build_candidates(context: CoreBuildContext) -> frozendict[str, FloatND]:
     """Return the state row and the streamed candidate coordinate."""
     del context
-    return {"x": jnp.zeros((3,)), "candidate": jnp.arange(5.0)}
+    return frozendict({"x": jnp.zeros((3,)), "candidate": jnp.arange(5.0)})
 
 
 def _streaming_program(*, label: str, path: tuple[int, ...]) -> CoreProgram:
@@ -269,27 +278,29 @@ def _streaming_program(*, label: str, path: tuple[int, ...]) -> CoreProgram:
 
 def _streaming_candidates(
     *, label: str, path: tuple[int, ...]
-) -> MappingProxyType[Hashable, ResolvedProducer]:
+) -> tuple[ResolvedProducer, ...]:
     """Trace one planned producer at two legal widths of its candidate axis."""
     materialized = materialize_core_program(
         program=_streaming_program(label=label, path=path), context=_context()
     )
-    records: dict[Hashable, ResolvedProducer] = {
-        (("candidate", width),): resolve_producer(
+    return tuple(
+        resolve_producer(
             program=resolve_core_program(
-                program=materialized, tile_widths={"candidate": width}
+                program=materialized, tile_widths=frozendict({"candidate": width})
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
         for width in (2, 4)
-    }
-    return MappingProxyType(records)
+    )
 
 
 def test_consumers_are_ordered_after_their_producers() -> None:
     """A graph is ordered so a producer is lowered before the consumer reading it."""
-    graph = core_program_graph(kernel=_Kernel(programs=_graph()))
-    assert topological_program_order(graph=graph) == ("producer", "consumer")
+    kernel = _Kernel(programs=_graph())
+    assert topological_program_order(
+        graph=core_program_graph(kernel=kernel),
+        order=core_program_order(kernel=kernel),
+    ) == ("producer", "consumer")
 
 
 def _consumer_templates() -> _ConsumerTemplates:
@@ -303,7 +314,9 @@ def _consumer_templates() -> _ConsumerTemplates:
         "_ConsumerTemplates",
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         ),
     )
 
@@ -344,7 +357,7 @@ def test_a_consumer_lowers_against_the_templates_and_runs_on_real_arrays() -> No
     }
     templates = internal_input_templates(
         program=materialized["consumer"],
-        producers=_records(materialized=materialized, names=("producer",)),
+        producers=frozendict(_records(materialized=materialized, names=("producer",))),
     )
     lowered = jax.jit(_consumer_function).lower(
         **materialized["consumer"].arguments, **templates
@@ -360,13 +373,31 @@ def test_a_consumer_lowers_against_the_templates_and_runs_on_real_arrays() -> No
 
 def test_dispatching_a_wrongly_shaped_internal_input_is_refused() -> None:
     """An array whose shape departs from its template is refused at dispatch."""
-    templates = {"upstream_value": jax.ShapeDtypeStruct((3,), jnp.float32)}
+    templates = frozendict({"upstream_value": jax.ShapeDtypeStruct((3,), jnp.float32)})
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": jnp.zeros((4,), dtype=jnp.float32)},
+            arguments=frozendict(
+                {"upstream_value": jnp.zeros((4,), dtype=jnp.float32)}
+            ),
             templates=templates,
             label="consumer",
         )
+
+
+@pytest.mark.parametrize("names", [("a_value", "b_value"), ("b_value", "a_value")])
+def test_dispatching_names_every_wrongly_shaped_internal_input(
+    names: tuple[str, str],
+) -> None:
+    """Two misshapen inputs give one error naming both, whatever the input order."""
+    templates = frozendict(
+        {name: jax.ShapeDtypeStruct((3,), jnp.float32) for name in names}
+    )
+    arguments = frozendict({name: jnp.zeros((4,), dtype=jnp.float32) for name in names})
+    with pytest.raises(ValueError, match="a_value") as error:
+        assert_internal_inputs(arguments=arguments, templates=templates, label="c")
+
+    message = str(error.value)
+    assert message.index("'a_value'") < message.index("'b_value'")
 
 
 @pytest.mark.parametrize(
@@ -383,7 +414,7 @@ def test_an_internal_input_must_name_a_declared_output(
     """Building a graph refuses a reference to an unknown producer or label."""
     programs = _graph()
     requirements = CoreExecutionRequirements(
-        internal_inputs={"upstream_value": bad_ref}
+        internal_inputs=frozendict({"upstream_value": bad_ref})
     )
     programs["consumer"] = dataclasses.replace(
         programs["consumer"], requirements=requirements
@@ -398,7 +429,9 @@ def test_a_cycle_of_internal_inputs_is_refused() -> None:
     programs["producer"] = dataclasses.replace(
         programs["producer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={"back": InternalInputRef(producer="consumer", label="out")}
+            internal_inputs=frozendict(
+                {"back": InternalInputRef(producer="consumer", label="out")}
+            )
         ),
     )
     programs["consumer"] = dataclasses.replace(
@@ -415,7 +448,9 @@ def test_an_internal_input_may_not_collide_with_a_built_argument() -> None:
     programs["consumer"] = dataclasses.replace(
         programs["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={"x": InternalInputRef(producer="producer", label="value")}
+            internal_inputs=frozendict(
+                {"x": InternalInputRef(producer="producer", label="value")}
+            )
         ),
     )
     graph = core_program_graph(kernel=_Kernel(programs=programs))
@@ -426,15 +461,19 @@ def test_an_internal_input_may_not_collide_with_a_built_argument() -> None:
     with pytest.raises(ValueError, match="'x'"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
 def _materialized_graph(
+    *,
     programs: Mapping[str, CoreProgram],
+    order: tuple[str, ...] = ("producer", "consumer"),
 ) -> dict[str, MaterializedCoreProgram]:
     """Materialize every program of a graph against the shared build context."""
-    graph = core_program_graph(kernel=_Kernel(programs=programs))
+    graph = core_program_graph(kernel=_Kernel(programs=programs, order=order))
     return {
         name: materialize_core_program(program=program, context=_context())
         for name, program in graph.items()
@@ -443,28 +482,32 @@ def _materialized_graph(
 
 def test_a_template_for_an_undeclared_label_names_the_program_and_the_label() -> None:
     """Reading a label the producer does not declare is refused by name."""
-    materialized = _materialized_graph(_graph())
+    materialized = _materialized_graph(programs=_graph())
     materialized["consumer"] = dataclasses.replace(
         materialized["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(
-                    producer="producer", label="not_declared"
-                )
-            }
+            internal_inputs=frozendict(
+                {
+                    "upstream_value": InternalInputRef(
+                        producer="producer", label="not_declared"
+                    )
+                }
+            )
         ),
     )
 
     with pytest.raises(ValueError, match=r"'consumer'.*'not_declared'.*'producer'"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
 def test_a_template_for_an_unreachable_path_names_the_path() -> None:
     """A published path the producer's abstract output does not reach is refused."""
-    materialized = _materialized_graph(_graph())
+    materialized = _materialized_graph(programs=_graph())
     materialized["producer"] = dataclasses.replace(
         materialized["producer"],
         internal_outputs=(InternalOutputSpec(label="value", path=(5,)),),
@@ -472,16 +515,18 @@ def test_a_template_for_an_unreachable_path_names_the_path() -> None:
     materialized["consumer"] = dataclasses.replace(
         materialized["consumer"],
         requirements=CoreExecutionRequirements(
-            internal_inputs={
-                "upstream_value": InternalInputRef(producer="producer", label="value")
-            }
+            internal_inputs=frozendict(
+                {"upstream_value": InternalInputRef(producer="producer", label="value")}
+            )
         ),
     )
 
     with pytest.raises(ValueError, match=r"path \(5,\)"):
         internal_input_templates(
             program=materialized["consumer"],
-            producers=_records(materialized=materialized, names=("producer",)),
+            producers=frozendict(
+                _records(materialized=materialized, names=("producer",))
+            ),
         )
 
 
@@ -494,7 +539,7 @@ def _scoped_graph() -> dict[str, CoreProgram]:
         scope=ProgramScope.REPLAY,
         replaces_program="consumer",
         retained_artifact_keys=(key,),
-        retained_artifact_payload_types={key: dict},
+        retained_artifact_payload_types=frozendict({key: dict}),
     )
     programs["consumer"] = dataclasses.replace(
         programs["consumer"], scope=ProgramScope.VALUES_ONLY
@@ -535,8 +580,8 @@ def test_a_planned_core_names_itself_when_an_internal_input_is_misshapen() -> No
     core = PlannedCore(
         compiled=_consumer_function,
         layout=layout,
-        tile_widths=MappingProxyType({}),
-        internal_input_templates=MappingProxyType(
+        tile_widths=frozendict({}),
+        internal_input_templates=frozendict(
             {"upstream_value": jax.ShapeDtypeStruct((3,), template.dtype)}
         ),
         name="consumer",
@@ -546,32 +591,30 @@ def test_a_planned_core_names_itself_when_an_internal_input_is_misshapen() -> No
         core(
             x=template,
             upstream_value=jnp.zeros((4,)),
-            upstream_carry={"carry": template},
+            upstream_carry=frozendict({"carry": template}),
         )
 
 
 def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
     """A producer that is itself a consumer reaches its consumer's template."""
     programs = _chain_programs()
-    materialized = _materialized_graph(programs)
+    materialized = _materialized_graph(programs=programs, order=_CHAIN_ORDER)
     root_records = _records(materialized=materialized, names=("root",))
     middle_templates = internal_input_templates(
-        program=materialized["middle"], producers=root_records
+        program=materialized["middle"], producers=frozendict(root_records)
     )
-    middle_record: dict[Hashable, ResolvedProducer] = {
-        (): resolve_producer(
-            program=resolve_core_program(
-                program=materialized["middle"], tile_widths={}
-            ),
-            templates=middle_templates,
-        )
-    }
+    middle_record = resolve_producer(
+        program=resolve_core_program(
+            program=materialized["middle"], tile_widths=frozendict({})
+        ),
+        templates=middle_templates,
+    )
 
     templates = cast(
         "Mapping[str, jax.ShapeDtypeStruct]",
         internal_input_templates(
             program=materialized["leaf"],
-            producers={"middle": MappingProxyType(middle_record)},
+            producers=frozendict({"middle": middle_record}),
         ),
     )
 
@@ -580,21 +623,21 @@ def test_a_producer_is_traced_with_its_own_internal_input_template() -> None:
 
 def test_a_producer_traced_without_its_upstream_template_is_refused() -> None:
     """Dropping a producer's own internal input is a missing keyword, not a guess."""
-    materialized = _materialized_graph(_chain_programs())
+    materialized = _materialized_graph(programs=_chain_programs(), order=_CHAIN_ORDER)
 
     with pytest.raises(TypeError, match="upstream"):
         resolve_producer(
             program=resolve_core_program(
-                program=materialized["middle"], tile_widths={}
+                program=materialized["middle"], tile_widths=frozendict({})
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
 
 
 def test_a_producer_traced_without_its_static_width_is_refused() -> None:
     """Dropping a planned producer's width binding is a missing keyword."""
     candidates = _streaming_candidates(label="value", path=(0,))
-    resolved = next(iter(candidates.values()))
+    resolved = candidates[0]
 
     with pytest.raises(TypeError, match="width"):
         resolve_producer(
@@ -604,9 +647,9 @@ def test_a_producer_traced_without_its_static_width_is_refused() -> None:
                         program=_streaming_program(label="value", path=(0,)),
                         context=_context(),
                     ),
-                    tile_widths={"candidate": 2},
+                    tile_widths=frozendict({"candidate": 2}),
                 ),
-                static_kwargs=MappingProxyType({}),
+                static_kwargs=frozendict({}),
             ),
             templates=resolved.internal_input_templates,
         )
@@ -616,7 +659,7 @@ def test_a_planned_producers_static_width_reaches_its_abstract_output() -> None:
     """A width the planner owns sizes the traced body, not a tracer."""
     candidates = _streaming_candidates(label="blocks", path=(1,))
 
-    narrow = next(iter(candidates.values()))
+    narrow = candidates[0]
 
     assert cast(
         "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]", narrow.abstract_output
@@ -641,7 +684,7 @@ def test_a_width_invariant_published_output_is_admitted() -> None:
 def test_an_empty_candidate_mapping_is_refused() -> None:
     """A consumed producer traced at no width is refused, not silently admitted."""
     with pytest.raises(ExecutionPlanningError, match="at least one width candidate"):
-        assert_width_invariant_internal_outputs(candidates=MappingProxyType({}))
+        assert_width_invariant_internal_outputs(candidates=())
 
 
 def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
@@ -649,10 +692,12 @@ def test_one_producer_feeding_two_consumers_is_traced_once() -> None:
     counter = _CountingProducer(calls=[])
     programs = _graph()
     programs["producer"] = dataclasses.replace(programs["producer"], function=counter)
-    materialized = _materialized_graph(programs)
+    materialized = _materialized_graph(programs=programs)
     records = _records(materialized=materialized, names=("producer",))
     for _ in range(2):
-        internal_input_templates(program=materialized["consumer"], producers=records)
+        internal_input_templates(
+            program=materialized["consumer"], producers=frozendict(records)
+        )
 
     assert counter.calls == [1]
 
@@ -661,8 +706,12 @@ def test_dispatching_a_wrongly_typed_internal_input_is_refused() -> None:
     """An array whose dtype departs from its template is refused at dispatch."""
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": jnp.zeros((3,), dtype=jnp.float32)},
-            templates={"upstream_value": jax.ShapeDtypeStruct((3,), jnp.int32)},
+            arguments=frozendict(
+                {"upstream_value": jnp.zeros((3,), dtype=jnp.float32)}
+            ),
+            templates=frozendict(
+                {"upstream_value": jax.ShapeDtypeStruct((3,), jnp.int32)}
+            ),
             label="consumer",
         )
 
@@ -690,9 +739,7 @@ class _ScalarPublisher:
         )
 
 
-def _scalar_candidates(
-    *, weak_widths: frozenset[int]
-) -> MappingProxyType[Hashable, ResolvedProducer]:
+def _scalar_candidates(*, weak_widths: frozenset[int]) -> tuple[ResolvedProducer, ...]:
     """Trace one scalar-publishing producer at two legal widths of its axis."""
     materialized = materialize_core_program(
         program=dataclasses.replace(
@@ -701,23 +748,22 @@ def _scalar_candidates(
         ),
         context=_context(),
     )
-    records: dict[Hashable, ResolvedProducer] = {
-        (("candidate", width),): resolve_producer(
+    return tuple(
+        resolve_producer(
             program=resolve_core_program(
-                program=materialized, tile_widths={"candidate": width}
+                program=materialized, tile_widths=frozendict({"candidate": width})
             ),
-            templates=MappingProxyType({}),
+            templates=frozendict({}),
         )
         for width in (2, 4)
-    }
-    return MappingProxyType(records)
+    )
 
 
 def _width_dependent_scalar_leaves() -> tuple[
     jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
 ]:
     """Return the scalar published at the narrow and at the wide width."""
-    narrow, wide = _scalar_candidates(weak_widths=frozenset({2})).values()
+    narrow, wide = _scalar_candidates(weak_widths=frozenset({2}))
     return (
         cast(
             "tuple[jax.ShapeDtypeStruct, jax.ShapeDtypeStruct]", narrow.abstract_output
@@ -775,12 +821,16 @@ def test_dispatching_a_differently_weakly_typed_internal_input_is_refused(
 
     with pytest.raises(ValueError, match="upstream_value"):
         assert_internal_inputs(
-            arguments={"upstream_value": strong if template_weak_type else weak},
-            templates={
-                "upstream_value": jax.ShapeDtypeStruct(
-                    (), weak.dtype, weak_type=template_weak_type
-                )
-            },
+            arguments=frozendict(
+                {"upstream_value": strong if template_weak_type else weak}
+            ),
+            templates=frozendict(
+                {
+                    "upstream_value": jax.ShapeDtypeStruct(
+                        (), weak.dtype, weak_type=template_weak_type
+                    )
+                }
+            ),
             label="consumer",
         )
 
@@ -795,12 +845,14 @@ def test_dispatching_an_internal_input_of_the_declared_weak_typing_is_admitted(
 
     assert (
         assert_internal_inputs(
-            arguments={"upstream_value": value},
-            templates={
-                "upstream_value": jax.ShapeDtypeStruct(
-                    (), weak.dtype, weak_type=weak_type
-                )
-            },
+            arguments=frozendict({"upstream_value": value}),
+            templates=frozendict(
+                {
+                    "upstream_value": jax.ShapeDtypeStruct(
+                        (), weak.dtype, weak_type=weak_type
+                    )
+                }
+            ),
             label="consumer",
         )
         is None

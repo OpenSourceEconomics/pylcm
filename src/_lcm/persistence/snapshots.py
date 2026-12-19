@@ -1,16 +1,7 @@
-"""Snapshot writers for solve and simulate runs.
-
-Both `Model` and `SimulationResult` cannot be imported here at module level
-without creating a circular import. They are brought in via TYPE_CHECKING for
-type checkers and rebound via `_bind_forward_refs` at runtime so the beartype
-claw can resolve the rewritten string annotations on the snapshot writers.
-
-"""
+"""Snapshot writers for solve and simulate runs."""
 
 import copy
 from pathlib import Path
-from types import MappingProxyType
-from typing import TYPE_CHECKING
 
 from _lcm.persistence.io import (
     _enforce_retention,
@@ -20,46 +11,18 @@ from _lcm.persistence.io import (
     _write_environment_files,
     _write_metadata,
 )
+from _lcm.solution.contract import SolvedValues
 from _lcm.typing import InitialConditions, PeriodToRegimeToVArr
+from lcm.model import Model
+from lcm.result import SimulationResult
 from lcm.typing import UserParams
-
-if TYPE_CHECKING:
-    from lcm.model import Model
-    from lcm.result import SimulationResult
-
-    type _ModelClass = type[Model]
-    type _SimulationResultClass = type[SimulationResult]
-else:
-    # Runtime view used by the beartype claw's annotation evaluator until
-    # `_bind_forward_refs` rebinds these names to the real classes.
-    type Model = object
-    type SimulationResult = object
-    type _ModelClass = type[object]
-    type _SimulationResultClass = type[object]
-
-
-def _bind_forward_refs(
-    *,
-    model_cls: _ModelClass,
-    simulation_result_cls: _SimulationResultClass,
-) -> None:
-    """Bind `Model` and `SimulationResult` into this module's globals.
-
-    The package claw rewrites string annotations in `_save_*_snapshot` into
-    runtime forward references resolved against this module's globals.
-    `lcm.__init__` calls this helper once both classes are loaded so the
-    refs resolve at call time without depending on an ad-hoc assignment
-    from outside the module.
-    """
-    globals()["Model"] = model_cls
-    globals()["SimulationResult"] = simulation_result_cls
 
 
 def _save_solve_snapshot(
     *,
     model: Model,
     params: UserParams,
-    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr | SolvedValues,
     log_path: Path,
     log_keep_n_latest: int,
 ) -> Path:
@@ -87,7 +50,7 @@ def _save_solve_snapshot(
         path=snap_dir / "arrays.h5", period_to_regime_to_V_arr=period_to_regime_to_V_arr
     )
     _write_metadata(
-        snap_dir=snap_dir, snapshot_type="solve", fields=["model", "params"]
+        snap_dir=snap_dir, snapshot_type="solve", fields=("model", "params")
     )
     _write_environment_files(snap_dir)
 
@@ -141,7 +104,7 @@ def _save_simulate_snapshot(
     _write_metadata(
         snap_dir=snap_dir,
         snapshot_type="simulate",
-        fields=["model", "params", "initial_conditions", "result"],
+        fields=("model", "params", "initial_conditions", "result"),
     )
     _write_environment_files(snap_dir)
 
@@ -167,7 +130,7 @@ def _strip_V_arr_from_result(
     that cannot be pickled.
     """
     stripped = copy.copy(result)
-    object.__setattr__(stripped, "_step_to_regime_to_V_arr", MappingProxyType({}))
+    object.__setattr__(stripped, "_step_to_regime_to_V_arr", frozendict({}))
     object.__setattr__(stripped, "_regimes", model._regimes)  # noqa: SLF001
     object.__setattr__(stripped, "_solution", None)
     return stripped

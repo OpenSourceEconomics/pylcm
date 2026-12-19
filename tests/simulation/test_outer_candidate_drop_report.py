@@ -24,7 +24,7 @@ def test_interpolating_a_constant_target_surface_does_not_reproduce_its_node() -
     """
     node = jnp.float32(20.0)
     surface = jnp.full((10,), node, dtype=jnp.float32)
-    coordinates = [jnp.linspace(0.0, 9.0, 100_001, dtype=jnp.float32)]
+    coordinates = (jnp.linspace(0.0, 9.0, 100_001, dtype=jnp.float32),)
 
     read = map_coordinates(input=surface, coordinates=coordinates)
 

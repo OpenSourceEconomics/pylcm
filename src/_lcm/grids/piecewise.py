@@ -5,6 +5,7 @@ this module validates and caches their segments and builds their nodes and
 coordinates.
 """
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import jax.numpy as jnp
@@ -12,7 +13,6 @@ import jax.numpy as jnp
 from _lcm.axis_boundaries import BoundaryOwner, effective_segment_bounds
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import coordinates as grid_coordinates
-from _lcm.grids.continuous import ContinuousGrid
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError
 from lcm.typing import Float1D, FloatND, Int1D, ScalarFloat
@@ -79,17 +79,31 @@ def piecewise_coordinate(
     return cumulative_offsets[segment_idx] + local_coordinate
 
 
-def _init_piecewise_grid(
+@dataclass(frozen=True, kw_only=True)
+class PiecewiseGridFields:
+    """The validated fields of a piecewise grid, which its constructor stores."""
+
+    start: float
+    stop: float
+    points_per_segment: tuple[int, ...]
+    _breakpoint_values: Float1D
+    _segment_selection_thresholds: Float1D
+    _segment_starts: Float1D
+    _segment_stops: Float1D
+    _segment_n_points: Int1D
+    _cumulative_offsets: Int1D
+
+
+def piecewise_grid_fields(
     *,
-    grid: ContinuousGrid,
     start: float,
     stop: float,
     breakpoint_values: tuple[float, ...],
     owners: tuple[BoundaryOwner, ...],
     points_per_segment: PiecewisePointCounts,
     requires_positive_bounds: bool,
-) -> None:
-    """Cast, validate, and cache one breakpoint-first grid declaration.
+) -> PiecewiseGridFields:
+    """Cast and validate one breakpoint-first grid declaration; return its fields.
 
     The public piecewise grid hands in its breakpoints split into their values and
     owners and stores the declarations itself.
@@ -124,19 +138,17 @@ def _init_piecewise_grid(
         )
     )
 
-    object.__setattr__(grid, "start", start)
-    object.__setattr__(grid, "stop", stop)
-    object.__setattr__(grid, "points_per_segment", integer_counts)
-    object.__setattr__(grid, "_breakpoint_values", breakpoint_values_jax)
-    object.__setattr__(
-        grid,
-        "_segment_selection_thresholds",
-        segment_starts[1:],
+    return PiecewiseGridFields(
+        start=start,
+        stop=stop,
+        points_per_segment=integer_counts,
+        _breakpoint_values=breakpoint_values_jax,
+        _segment_selection_thresholds=segment_starts[1:],
+        _segment_starts=segment_starts,
+        _segment_stops=segment_stops,
+        _segment_n_points=segment_n_points,
+        _cumulative_offsets=cumulative_offsets,
     )
-    object.__setattr__(grid, "_segment_starts", segment_starts)
-    object.__setattr__(grid, "_segment_stops", segment_stops)
-    object.__setattr__(grid, "_segment_n_points", segment_n_points)
-    object.__setattr__(grid, "_cumulative_offsets", cumulative_offsets)
 
 
 def _integer_point_counts(
@@ -150,7 +162,7 @@ def _integer_point_counts(
         if isinstance(value, bool) or not isinstance(value, int)
     ]
     if errors:
-        raise GridInitializationError(format_messages(errors))
+        raise GridInitializationError(format_messages(tuple(errors)))
     return tuple(points_per_segment)
 
 
@@ -175,16 +187,13 @@ def _validate_piecewise_grid(
         stop=stop,
         breakpoint_values=breakpoint_values,
         requires_positive_bounds=requires_positive_bounds,
-    )
-    errors.extend(
-        _segment_validation_errors(
-            breakpoint_values=breakpoint_values,
-            owners=owners,
-            segment_n_points=segment_n_points,
-            n_declared_point_counts=n_declared_point_counts,
-            segment_starts=segment_starts,
-            segment_stops=segment_stops,
-        )
+    ) + _segment_validation_errors(
+        breakpoint_values=breakpoint_values,
+        owners=owners,
+        segment_n_points=segment_n_points,
+        n_declared_point_counts=n_declared_point_counts,
+        segment_starts=segment_starts,
+        segment_stops=segment_stops,
     )
     if errors:
         raise GridInitializationError(format_messages(errors))
@@ -196,7 +205,7 @@ def _boundary_validation_errors(
     stop: ScalarFloat,
     breakpoint_values: Float1D,
     requires_positive_bounds: bool,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return endpoint and nominal-breakpoint validation messages."""
     errors: list[str] = []
     finite_outer = bool(jnp.isfinite(start) & jnp.isfinite(stop))
@@ -222,7 +231,7 @@ def _boundary_validation_errors(
         if not bool(jnp.all(all_bounds > 0)):
             errors.append("all log-grid boundaries must be strictly positive")
 
-    return errors
+    return tuple(errors)
 
 
 def _segment_validation_errors(
@@ -233,7 +242,7 @@ def _segment_validation_errors(
     n_declared_point_counts: int,
     segment_starts: Float1D,
     segment_stops: Float1D,
-) -> list[str]:
+) -> tuple[str, ...]:
     """Return point-count, ownership, and effective-bound validation messages."""
     errors: list[str] = []
     expected_counts = int(breakpoint_values.size) + 1
@@ -258,4 +267,4 @@ def _segment_validation_errors(
             "every segment must retain distinct representable bounds after "
             "applying breakpoint ownership"
         )
-    return errors
+    return tuple(errors)

@@ -56,7 +56,6 @@ offending piece. The rules, in the order they are checked:
 import functools
 import inspect
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -64,7 +63,10 @@ import jax.numpy as jnp
 from dags import concatenate_functions, get_ancestors
 
 from _lcm.constraints.bounds import lower_bound_declaration
-from _lcm.constraints.processed import ConstraintLike, normalize_constraints
+from _lcm.constraints.processed import (
+    normalize_constraints,
+    resolved_constraint_declarations,
+)
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.outer_search import FiniteOuterGrid
 from _lcm.egm.preferences import BoundUtilityOfAction, concatenate_felicity
@@ -86,6 +88,8 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from _lcm.user_regime_validation import inherits_shipped_form
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.functools import array_result
 from lcm.consumption_savings_regime import _DIRECT_RESOURCES_FUNCTION
 from lcm.exceptions import (
@@ -115,6 +119,7 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
+lazy from _lcm.solution.nnbegm import NNBEGM
 
 # A transition declaration as the EGM checks unpack it: a `state_transitions`
 # entry, a regime's engine-view law, or one case of an age schedule.
@@ -213,7 +218,7 @@ def validate_dcegm_regime(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability | None,
     shock_node_states: frozenset[StateName] = frozenset(),
@@ -343,10 +348,12 @@ def _fail_if_state_action_classification_invalid(
     the regime's solve functions are resolved.
     """
     continuous_states = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.states)
+        order=user_regime.state_order,
+        grids=_solve_grids(slot=frozendict(user_regime.states)),
     )
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.actions)
+        order=user_regime.action_order,
+        grids=_solve_grids(slot=frozendict(user_regime.actions)),
     )
 
     if solver.continuous_state not in continuous_states:
@@ -388,16 +395,15 @@ def _fail_if_required_functions_missing(
     a numerical inverse from `utility` (the iEGM path), so it is not required here.
     When supplied, it is validated against `jax.grad(utility)` separately.
     """
-    required: dict[FunctionName, str] = {
-        solver.post_decision_function: (
-            "the post-decision function (`liquid.post_decision_state`)"
+    required = (
+        (
+            solver.post_decision_function,
+            "the post-decision function (`liquid.post_decision_state`)",
         ),
-        solver.resources: "the resources function (`liquid.resources`)",
-    }
+        (solver.resources, "the resources function (`liquid.resources`)"),
+    )
     functions = _resolve_solve_functions(user_regime=user_regime)
-    missing = [
-        f"'{name}' — {role}" for name, role in required.items() if name not in functions
-    ]
+    missing = [f"'{name}' — {role}" for name, role in required if name not in functions]
     if missing:
         msg = (
             f"Regime '{regime_name}' uses the DCEGM solver but is missing "
@@ -409,7 +415,7 @@ def _fail_if_required_functions_missing(
 def _fail_if_post_decision_signature_invalid(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """The post-decision function consumes the action and the resources function."""
@@ -468,73 +474,84 @@ def fail_if_declared_lower_bound_disagrees_with_the_grid(
     # `None` mask is resolved at finalization, so every value here is a
     # declaration normalization accepts.
     normalized = normalize_constraints(
-        constraints=cast(
-            "Mapping[FunctionName, ConstraintLike]",
-            dict(user_regime.decomposed_constraints),
+        constraints=resolved_constraint_declarations(
+            constraints=user_regime.decomposed_constraints
         )
     )
-    for constraint_name, constraint in normalized.items():
-        bound = lower_bound_declaration(constraint=constraint)
-        if bound is None:
-            continue
-        bounded_name, declared_bound = bound
-        if bounded_name != solver.post_decision_function:
-            # A comparison against some other name is an ordinary constraint,
-            # not a claim about the savings grid. Only the convenience
-            # constructor names a margin outright, so only it can be pointed at
-            # the wrong one.
-            if isinstance(constraint.declaration, _PostDecisionLowerBound):
-                msg = (
-                    f"The declaration '{constraint_name}' of regime "
-                    f"'{regime_name}' bounds '{bounded_name}', which is not "
-                    f"the {solver_name} post-decision state "
-                    f"'{solver.post_decision_function}'. A lower bound is "
-                    "proved against the savings grid, so it can only bound the "
-                    "state that grid spans."
-                )
-                raise ModelInitializationError(msg)
-            continue
-        # Resolved only once a declaration is present: a runtime-supplied grid
-        # has no nodes to read until params arrive, and a regime that declares
-        # no bound must not be made to depend on them. Where one does, the grid
-        # is refused here rather than left to raise on the read, so the message
-        # names the grid to supply points for whatever else has run by then.
-        grid = solver.savings_grid
-        fail_if_grid_withholds_its_points(
-            grid=grid,
-            role="savings grid",
-            regime_name=regime_name,
-            solver_name=solver_name,
-        )
-        declared_start = getattr(grid, "start", None)
-        grid_low = (
-            jnp.asarray(declared_start, dtype=canonical_float_dtype())
-            if declared_start is not None
-            else grid.to_jax()[0]
-        )
-        # Put the declaration through the grid's own dtype before comparing.
-        # Both numbers are decimals the user wrote, but the grid holds its
-        # lowest node at the active precision, so widening that node to a
-        # Python float compares two representations of one decimal and refuses
-        # a faithful declaration for every decimal the dtype cannot hold —
-        # which at reduced precision is most of them.
-        disagrees = jnp.asarray(declared_bound, dtype=grid_low.dtype) != grid_low
-        if bool(disagrees):
-            msg = (
-                f"The declaration '{constraint_name}' of regime "
-                f"'{regime_name}' states a lower bound of {declared_bound} "
-                f"on '{bounded_name}', but the {solver_name} savings "
-                f"grid starts at {float(grid_low)}. The grid's lowest node is the "
-                "limit both the solve and the simulation enforce, so the two "
-                "must agree: set the grid's start to the declared bound, or "
-                "declare the bound the grid already implies."
-            )
-            raise ModelInitializationError(msg)
+    bounds = frozendict(
+        {
+            constraint_name: (constraint, bound)
+            for constraint_name in in_message_order(normalized)
+            for constraint in (normalized[constraint_name],)
+            if (bound := lower_bound_declaration(constraint=constraint)) is not None
+        }
+    )
+    # A comparison against some other name is an ordinary constraint, not a claim
+    # about the savings grid. Only the convenience constructor names a margin
+    # outright, so only it can be pointed at the wrong one.
+    misdirected = tuple(
+        f"The declaration '{constraint_name}' of regime "
+        f"'{regime_name}' bounds '{bound[0]}', which is not "
+        f"the {solver_name} post-decision state "
+        f"'{solver.post_decision_function}'. A lower bound is "
+        "proved against the savings grid, so it can only bound the "
+        "state that grid spans."
+        for constraint_name in in_message_order(bounds)
+        for constraint, bound in (bounds[constraint_name],)
+        if bound[0] != solver.post_decision_function
+        and isinstance(constraint.declaration, _PostDecisionLowerBound)
+    )
+    if misdirected:
+        raise ModelInitializationError(format_messages(misdirected))
+    on_grid = tuple(
+        (constraint_name, bounds[constraint_name][1][1])
+        for constraint_name in in_message_order(bounds)
+        if bounds[constraint_name][1][0] == solver.post_decision_function
+    )
+    if not on_grid:
+        return
+    # Resolved only once a declaration is present: a runtime-supplied grid
+    # has no nodes to read until params arrive, and a regime that declares
+    # no bound must not be made to depend on them. Where one does, the grid
+    # is refused here rather than left to raise on the read, so the message
+    # names the grid to supply points for whatever else has run by then.
+    grid = solver.savings_grid
+    fail_if_grid_withholds_its_points(
+        grid=grid,
+        role="savings grid",
+        regime_name=regime_name,
+        solver_name=solver_name,
+    )
+    declared_start = getattr(grid, "start", None)
+    grid_low = (
+        jnp.asarray(declared_start, dtype=canonical_float_dtype())
+        if declared_start is not None
+        else grid.to_jax()[0]
+    )
+    # Put the declaration through the grid's own dtype before comparing.
+    # Both numbers are decimals the user wrote, but the grid holds its
+    # lowest node at the active precision, so widening that node to a
+    # Python float compares two representations of one decimal and refuses
+    # a faithful declaration for every decimal the dtype cannot hold —
+    # which at reduced precision is most of them.
+    disagreeing = tuple(
+        f"The declaration '{constraint_name}' of regime "
+        f"'{regime_name}' states a lower bound of {declared_bound} "
+        f"on '{solver.post_decision_function}', but the {solver_name} savings "
+        f"grid starts at {float(grid_low)}. The grid's lowest node is the "
+        "limit both the solve and the simulation enforce, so the two "
+        "must agree: set the grid's start to the declared bound, or "
+        "declare the bound the grid already implies."
+        for constraint_name, declared_bound in on_grid
+        if bool(jnp.asarray(declared_bound, dtype=grid_low.dtype) != grid_low)
+    )
+    if disagreeing:
+        raise ModelInitializationError(format_messages(disagreeing))
 
 
 def fail_if_kernel_grids_withhold_their_points(
     *,
-    grids: Mapping[str, Grid],
+    grids: frozendict[str, Grid],
     regime_name: RegimeName,
     solver_name: str,
 ) -> None:
@@ -600,7 +617,7 @@ def fail_if_grid_withholds_its_points(
 def _fail_if_utility_depends_on_continuous_state(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     utility_name: FunctionName,
     solver: _BoundDCEGM,
 ) -> None:
@@ -654,7 +671,7 @@ def fail_if_off_node_process_enters_utility(
     """
     off_node_states = {
         name
-        for name, grid in _solve_grids(slot=user_regime.states).items()
+        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
         if isinstance(grid, _ContinuousStochasticProcess)
         and grid.simulated_draws != "nodes"
     }
@@ -662,16 +679,14 @@ def fail_if_off_node_process_enters_utility(
         return
     functions = _without(
         functions=_resolve_solve_functions(user_regime=user_regime),
-        names={resources},
+        names=frozenset({resources}),
     )
     readers = sorted(
         off_node_states
-        & set(
-            get_ancestors(
-                functions,
-                targets=[one_member_utility_name(members=user_regime.members)],
-                include_targets=False,
-            )
+        & get_ancestors(
+            functions,
+            targets=[one_member_utility_name(members=user_regime.members)],
+            include_targets=False,
         )
     )
     if not readers:
@@ -710,7 +725,7 @@ def fail_if_off_node_process_enters_utility(
 def _fail_if_resources_depend_on_continuous_action(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Resources are pre-decision: they must not depend on the continuous action."""
@@ -732,7 +747,7 @@ def _fail_if_passive_state_invalid(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Every non-Euler continuous state must be passive.
@@ -756,12 +771,14 @@ def _fail_if_passive_state_invalid(
     passive_names = [
         name
         for name in _continuous_non_process_names(
-            grids=_solve_grids(slot=user_regime.states)
+            order=user_regime.state_order,
+            grids=_solve_grids(slot=frozendict(user_regime.states)),
         )
         if name != solver.continuous_state
     ]
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -834,7 +851,7 @@ def _fail_if_euler_transition_bypasses_post_decision(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """The Euler transition consumes the post-decision function.
@@ -862,7 +879,8 @@ def _fail_if_euler_transition_bypasses_post_decision(
         raise ModelInitializationError(msg)
 
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -887,7 +905,7 @@ def _fail_if_savings_stage_function_depends_on_decision(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Savings-node-stage functions must not depend on the current decision.
@@ -903,7 +921,8 @@ def _fail_if_savings_stage_function_depends_on_decision(
     by `_fail_if_savings_stage_function_jumps_in_euler_state`.
     """
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     forbidden = {
         solver.continuous_action,
@@ -980,7 +999,7 @@ def _savings_stage_candidates(
                     regime_transition,
                 )
             )
-    for state_name, value in user_regime.state_transitions.items():
+    for state_name, value in sorted(user_regime.state_transitions.items()):
         if (
             state_name == solver.continuous_state
             or state_name in exclude_states
@@ -1002,7 +1021,7 @@ def _savings_stage_euler_state_readers(
     *,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> tuple[tuple[str, str, UserFunction], ...]:
     """Savings-stage function variants whose DAG ancestors include the Euler state.
@@ -1016,7 +1035,8 @@ def _savings_stage_euler_state_readers(
 
     """
     opaque_functions = _without(
-        functions=functions, names={solver.post_decision_function, solver.resources}
+        functions=functions,
+        names=frozenset({solver.post_decision_function, solver.resources}),
     )
     return tuple(
         (role, label, func)
@@ -1086,7 +1106,7 @@ def _finite_nnbegm_target_message(
 def _fail_if_target_regime_incompatible(
     *,
     regime_name: RegimeName,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     solution_reachability: PhaseReachability,
     solver: _BoundDCEGM,
@@ -1096,10 +1116,6 @@ def _fail_if_target_regime_incompatible(
     Terminal targets are always allowed, and brute-force regimes may target
     DC-EGM regimes (they only consume the target's value-function array).
     """
-    from _lcm.solution.nnbegm import (  # noqa: PLC0415 - finalized family is read after solver modules initialize
-        NNBEGM,
-    )
-
     for target_name in solution_reachability.union_targets(source=regime_name):
         target = user_regimes[target_name]
         if laws[target_name].terminal:
@@ -1140,7 +1156,7 @@ def _fail_if_numeric_spot_checks_fail(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Numeric spot checks on small grid samples, evaluated eagerly (no jit).
@@ -1158,10 +1174,9 @@ def _fail_if_numeric_spot_checks_fail(
     atol = 1e-8 if x64_enabled else 1e-4
     rtol = 1e-6 if x64_enabled else 1e-3
 
-    grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     euler_sample = _grid_sample(grid=grids[solver.continuous_state])
     action_sample = _grid_sample(grid=grids[solver.continuous_action])
     n_sample = min(euler_sample.shape[0], action_sample.shape[0])
@@ -1172,14 +1187,14 @@ def _fail_if_numeric_spot_checks_fail(
     resources_kwargs = _fixed_kwargs(
         func=resources_func,
         grids=grids,
-        varied={solver.continuous_state},
+        varied=frozenset({solver.continuous_state}),
     )
     if resources_kwargs is not None:
         resources_at = [
             _call_with_varied(
                 func=resources_func,
                 fixed=resources_kwargs,
-                varied={solver.continuous_state: w},
+                varied=frozendict({solver.continuous_state: w}),
             )
             for w in euler_items
         ]
@@ -1227,7 +1242,7 @@ def _fail_if_numeric_spot_checks_fail(
         post_kwargs = _fixed_kwargs(
             func=post_func,
             grids=grids,
-            varied={solver.continuous_state, solver.continuous_action},
+            varied=frozenset({solver.continuous_state, solver.continuous_action}),
         )
         if post_kwargs is not None:
             for w, c in zip(
@@ -1236,15 +1251,17 @@ def _fail_if_numeric_spot_checks_fail(
                 resources_value = _call_with_varied(
                     func=resources_func,
                     fixed=resources_kwargs,
-                    varied={solver.continuous_state: w},
+                    varied=frozendict({solver.continuous_state: w}),
                 )
                 post_value = _call_with_varied(
                     func=post_func,
                     fixed=post_kwargs,
-                    varied={
-                        solver.continuous_state: w,
-                        solver.continuous_action: c,
-                    },
+                    varied=frozendict(
+                        {
+                            solver.continuous_state: w,
+                            solver.continuous_action: c,
+                        }
+                    ),
                 )
                 expected = resources_value - c
                 if not _isclose(
@@ -1281,10 +1298,10 @@ def _fail_if_numeric_spot_checks_fail(
 def _fail_if_inverse_marginal_utility_inconsistent(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     utility_name: FunctionName,
     solver: _BoundDCEGM,
-    grids: dict[StateOrActionName, Grid],
+    grids: frozendict[StateOrActionName, Grid],
     action_sample: Float1D,
     rtol: float,
     atol: float,
@@ -1307,7 +1324,9 @@ def _fail_if_inverse_marginal_utility_inconsistent(
         )
         raise ModelInitializationError(msg)
 
-    utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
+    utility_func = concatenate_felicity(
+        functions=frozendict(functions), utility_name=utility_name
+    )
     if solver.continuous_action not in inspect.signature(utility_func).parameters:
         return
     # Run the concavity and round-trip checks at a few discrete-combo contexts,
@@ -1318,12 +1337,12 @@ def _fail_if_inverse_marginal_utility_inconsistent(
     utility_contexts = _combo_contexts(
         func=utility_func,
         grids=grids,
-        varied={solver.continuous_action},
+        varied=frozenset({solver.continuous_action}),
     )
     inverse_contexts = _combo_contexts(
         func=inverse_func,
         grids=grids,
-        varied={"marginal_continuation"},
+        varied=frozenset({"marginal_continuation"}),
     )
     if not utility_contexts or not inverse_contexts:
         return
@@ -1388,7 +1407,7 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundDCEGM,
 ) -> None:
     """Savings-stage reads of the Euler state must be continuous at node resolution.
@@ -1417,17 +1436,16 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
     x64_enabled = bool(jax.config.read("jax_enable_x64"))
     base_atol = 1e-8 if x64_enabled else 1e-4
 
-    grids: dict[StateOrActionName, Grid] = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     euler_points = jnp.sort(a=grids[solver.continuous_state].to_jax())
     euler_sample = _node_resolution_sample(grid_points=euler_points)
     savings_points = solver.savings_grid.to_jax()
     savings_value = savings_points[savings_points.shape[0] // 2]
 
     functions_without_post = _without(
-        functions=functions, names={solver.post_decision_function}
+        functions=functions, names=frozenset({solver.post_decision_function})
     )
     for role, label, func in _savings_stage_euler_state_readers(
         user_regime=user_regime, law=law, functions=functions, solver=solver
@@ -1437,7 +1455,7 @@ def _fail_if_savings_stage_function_jumps_in_euler_state(
             functions={**functions_without_post, target_name: func},
             targets=target_name,
         )
-        varied = {solver.continuous_state, solver.post_decision_function}
+        varied = frozenset({solver.continuous_state, solver.post_decision_function})
         for context in _combo_contexts(func=law_func, grids=grids, varied=varied):
             law_values = _law_values_on_sample(
                 law_func=law_func,
@@ -1562,7 +1580,7 @@ def _find_jump_at_node_resolution(
 def _law_values_on_sample(
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1594,7 +1612,7 @@ def _law_at_euler_state(
     state_value: ScalarFloat,
     *,
     law_func: UserFunction,
-    context: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    context: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     euler_state_name: StateName,
     post_decision_name: FunctionName,
     savings_value: ScalarFloat,
@@ -1603,10 +1621,12 @@ def _law_at_euler_state(
     return _call_with_varied(
         func=law_func,
         fixed=context,
-        varied={
-            euler_state_name: state_value,
-            post_decision_name: savings_value,
-        },
+        varied=frozendict(
+            {
+                euler_state_name: state_value,
+                post_decision_name: savings_value,
+            }
+        ),
     )
 
 
@@ -1624,10 +1644,10 @@ def _violates_monotonicity(
 def _combo_contexts(
     *,
     func: UserFunction,
-    grids: dict[StateOrActionName, Grid],
-    varied: set[str],
+    grids: frozendict[StateOrActionName, Grid],
+    varied: frozenset[str],
     n_contexts: int = 3,
-) -> tuple[MappingProxyType[ReferenceName, ScalarFloat | ScalarInt], ...]:
+) -> tuple[frozendict[ReferenceName, ScalarFloat | ScalarInt], ...]:
     """A few fixed-input contexts for every non-varied argument of `func`.
 
     Context `j` binds each non-varied argument to the `j`-th point of its
@@ -1645,7 +1665,7 @@ def _combo_contexts(
         else:
             return ()
     return tuple(
-        MappingProxyType(
+        frozendict(
             {
                 name: (sample[min(j, sample.shape[0] - 1)])
                 for name, sample in samples.items()
@@ -1657,8 +1677,8 @@ def _combo_contexts(
 
 def _solve_grids(
     *,
-    slot: Mapping[StateName, StateEntry] | Mapping[ActionName, ActionEntry],
-) -> MappingProxyType[StateOrActionName, Grid]:
+    slot: frozendict[StateName, StateEntry] | frozendict[ActionName, ActionEntry],
+) -> frozendict[StateOrActionName, Grid]:
     """Solve-phase grids of a `states` or `actions` slot.
 
     A `Phased` state is carried: derived (no grid axis) during backward
@@ -1667,21 +1687,22 @@ def _solve_grids(
     (model-level broadcast masks) carry no grid either; the effective regime
     the validation runs on has them resolved away.
     """
-    return MappingProxyType(
+    return frozendict(
         {name: grid for name, grid in slot.items() if isinstance(grid, Grid)}
     )
 
 
 def _continuous_non_process_names(
     *,
-    grids: Mapping[StateOrActionName, Grid],
+    order: tuple[StateOrActionName, ...],
+    grids: frozendict[StateOrActionName, Grid],
 ) -> tuple[StateOrActionName, ...]:
     """Names of continuous grids that are not stochastic processes."""
     return tuple(
         name
-        for name, grid in grids.items()
-        if isinstance(grid, ContinuousGrid)
-        and not isinstance(grid, _ContinuousStochasticProcess)
+        for name in order
+        if isinstance(grids.get(name), ContinuousGrid)
+        and not isinstance(grids[name], _ContinuousStochasticProcess)
     )
 
 
@@ -1731,7 +1752,7 @@ def _declared_transition_variants(
         return (("", value.func),)
     if isinstance(value, Mapping):
         variants: list[tuple[str, UserFunction]] = []
-        for target_name, target_value in value.items():
+        for target_name, target_value in sorted(value.items()):
             func = (
                 target_value.func
                 if isinstance(target_value, StochasticTransition)
@@ -1744,18 +1765,18 @@ def _declared_transition_variants(
 
 def _without(
     *,
-    functions: dict[FunctionName, UserFunction],
-    names: set[FunctionName],
-) -> MappingProxyType[FunctionName, UserFunction]:
+    functions: frozendict[FunctionName, UserFunction],
+    names: frozenset[FunctionName],
+) -> frozendict[FunctionName, UserFunction]:
     """Return `functions` with `names` removed, so they become DAG leaves."""
-    return MappingProxyType(
+    return frozendict(
         {name: func for name, func in functions.items() if name not in names}
     )
 
 
 def _dag_ancestors(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_func: UserFunction,
 ) -> frozenset[str]:
     """Ancestors (function names and leaf inputs) of a standalone callable.
@@ -1765,8 +1786,8 @@ def _dag_ancestors(
     """
     target_name = "__dcegm_validation_target__"
     mapping = {**functions, target_name: target_func}
-    return frozenset(
-        set(get_ancestors(mapping, targets=[target_name], include_targets=False))
+    return get_ancestors(
+        mapping, targets=[target_name], include_targets=False, return_immutables=True
     )
 
 
@@ -1792,9 +1813,9 @@ def _grid_sample(
 def _fixed_kwargs(
     *,
     func: UserFunction,
-    grids: dict[StateOrActionName, Grid],
-    varied: set[str],
-) -> MappingProxyType[ReferenceName, ScalarFloat | ScalarInt] | None:
+    grids: frozendict[StateOrActionName, Grid],
+    varied: frozenset[str],
+) -> frozendict[ReferenceName, ScalarFloat | ScalarInt] | None:
     """Fixed inputs (first grid point) for every non-varied argument of `func`.
 
     Returns `None` when an argument is neither varied nor a state/action —
@@ -1809,14 +1830,14 @@ def _fixed_kwargs(
             fixed[arg_name] = grids[arg_name].to_jax()[0]
         else:
             return None
-    return MappingProxyType(fixed)
+    return frozendict(fixed)
 
 
 def _call_with_varied(
     *,
     func: UserFunction,
-    fixed: Mapping[ReferenceName, ScalarFloat | ScalarInt],
-    varied: Mapping[ReferenceName, FloatND],
+    fixed: frozendict[ReferenceName, ScalarFloat | ScalarInt],
+    varied: frozendict[ReferenceName, FloatND],
 ) -> FloatND | IntND:
     """Call `func` with fixed kwargs plus the varied values it actually takes.
 

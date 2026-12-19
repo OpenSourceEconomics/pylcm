@@ -76,8 +76,8 @@ def test_constructor_export_and_public_analysis_retain_original_domain(
             model = Model(
                 regimes={
                     "original": Regime(
-                        states={"history": DiscreteGrid(Binary)},
-                        actions={"choice": DiscreteGrid(Binary)},
+                        states={"history": DiscreteGrid(category_class=Binary)},
+                        actions={"choice": DiscreteGrid(category_class=Binary)},
                         functions={"utility": function},
                         state_transitions={"history": next_history},
                     ),

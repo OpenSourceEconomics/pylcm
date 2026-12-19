@@ -4,8 +4,7 @@ import dataclasses
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
-from typing import NotRequired, TypedDict, Unpack
+from typing import TypedDict, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -13,11 +12,11 @@ import numpy as np
 import pytest
 from numpy.testing import assert_array_almost_equal
 
+import lcm.shocks as shocks_consumer
 from _lcm import shock_nodes
-from _lcm.dtypes import CanonicalArrayWriter
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -77,7 +76,14 @@ from lcm.shocks import (
     UserNodes,
 )
 from lcm.taste_shocks import ExtremeValueTasteShocks
-from lcm.typing import ContinuousState, DiscreteAction, FloatND, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 from tests.simulation._callback_types import ChunkProfileInputs
 from tests.solution import test_decoupled
@@ -182,11 +188,11 @@ class _TwoId:
     last: ScalarInt
 
 
-def _squared_shock(eps: FloatND) -> FloatND:
+def _squared_shock(eps: ContinuousState) -> FloatND:
     return eps * eps
 
 
-def _runtime_scale_model(*, fixed_params: UserParams = MappingProxyType({})) -> Model:
+def _runtime_scale_model(*, fixed_params: UserParams = frozendict({})) -> Model:
     return Model(
         regimes={
             "alive": Regime(
@@ -553,7 +559,7 @@ def test_fixed_literal_law_cannot_accept_unknown_fixed_slot() -> None:
         model.solve(params={}, log_level="off", runtime_checks=False)
 
 
-def _physical_scale(health: float) -> FloatND:
+def _physical_scale(health: DiscreteState) -> FloatND:
     return jnp.asarray(health)
 
 
@@ -646,6 +652,7 @@ def _correlated_model() -> Model:
                     "first": Normal(mu=0, sigma=1),
                     "second": Normal(mu=0, sigma=1),
                 },
+                order=("second", "first"),
                 correlation=None,
                 nodes=UserNodes(
                     nodes=np.array(
@@ -714,13 +721,13 @@ def _scalar_core(*, model: Model, params: UserParams) -> MaterializedCoreProgram
     """Materialize the same declared core and operands used by public solve."""
 
     solution = model._regimes["alive"].solution
-    flat = model._process_params(params)
-    context = CoreBuildContext(
+    flat = model._process_params(params=params)
+    context = SolveBuildContext(
         state_action_space=solution.state_action_space(
-            regime_params=regime_kernel_params(flat, regime_name="alive")
+            regime_params=regime_kernel_params(flat_params=flat, regime_name="alive")
         ),
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
         flat_params=flat,
         period=0,
         ages=model._time,
@@ -751,7 +758,6 @@ class _ResolveNodesKwargs(TypedDict):
     group_name: ShockGroupName
     age: Fraction
     coordinate_kind: str
-    array_writer: NotRequired[CanonicalArrayWriter | None]
 
 
 def test_resolved_rule_algorithm_is_part_of_native_model_identity(
@@ -766,6 +772,7 @@ def test_resolved_rule_algorithm_is_part_of_native_model_identity(
         return replace(resolve(**kwargs), fingerprint="different-resolved-algorithm")
 
     monkeypatch.setattr(shock_nodes, "resolve_nodes", changed_algorithm)
+    monkeypatch.setattr(shocks_consumer, "resolve_nodes", changed_algorithm)
     second = _runtime_scale_model()
     assert first._model_structure_fingerprint != second._model_structure_fingerprint
 
@@ -817,7 +824,8 @@ def _rare_model(*, infinite: bool = False) -> Model:
                 shocks={
                     "first": Discrete(categories=_Outcome),
                     "second": Discrete(categories=_Outcome),
-                }
+                },
+                order=("second", "first"),
             )
         },
     )
@@ -962,13 +970,13 @@ def test_rbg_physical_replay_matches_scalar_addressed_draws(
         **{
             **current_iid_arguments(
                 regime=regime,
-                flat_params={},
-                keys={"eps": keys},
-                overrides=MappingProxyType({}),
+                flat_params=frozendict({}),
+                keys=frozendict({"eps": keys}),
+                overrides=frozendict({}),
             ),
             "period": jnp.int32(0),
             "age": jnp.int32(0),
-            "next_regime_to_V_arr": {},
+            "next_regime_to_V_arr": frozendict({}),
             AGENT_WIDTH_KEYWORD: width,
         }
     )
@@ -1245,7 +1253,7 @@ def test_native_scalar_law_allows_vector_helper_inputs() -> None:
     assert np.isfinite(simulated.to_dataframe()["eps"]).all()
 
 
-def _impute_years(*, wealth: ContinuousState) -> FloatND:
+def _impute_years(*, wealth: ContinuousState) -> ContinuousState:
     return wealth * 0.0
 
 
@@ -1275,24 +1283,24 @@ def test_current_law_replay_uses_actual_carried_state(*, budgeted: bool) -> None
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _solve_scale},
+            ),
             "alive": Regime(
                 states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                     "years": Phased(
                         solve=_impute_years,
                         simulate=LinSpacedGrid(start=0, stop=10, n_points=2),
                     ),
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                 },
                 functions={
                     "utility": _squared_shock,
                     "scale_helper": Phased(solve=_solve_scale, simulate=_actual_scale),
                 },
-                state_transitions={"wealth": _fixed_wealth, "years": _fixed_years},
+                state_transitions={"years": _fixed_years, "wealth": _fixed_wealth},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _solve_scale},
             ),
         },
         n_periods=2,
@@ -1378,6 +1386,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
                     name: Normal(mu=0, sigma=0)
                     for name in ("eps", *(f"aux{i}" for i in range(15)))
                 },
+                order=("eps", *(f"aux{i}" for i in range(15))),
                 nodes=UserNodes(nodes=np.zeros((1, 16)), weights=np.ones(1)),
             )
         },
@@ -1412,7 +1421,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
     devices = tuple(profile.output_reservation)
     resident = resident_bytes_by_device(
         live=measure_buffer_footprint(tree=()),
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     full = _required_bytes(profile=profile, resident=resident, devices=devices)
@@ -1426,7 +1435,7 @@ def test_forward_inventory_reserves_physical_bank_and_actual_producers(
     )
     omitted = replace(
         profile,
-        output_reservation=MappingProxyType(
+        output_reservation=frozendict(
             {
                 device: amount - physical_bytes // len(devices)
                 for device, amount in profile.output_reservation.items()
@@ -1441,21 +1450,21 @@ def test_solve_law_reads_carried_imputation_without_a_grid_axis() -> None:
 
     model = Model(
         regimes={
+            "last": Regime(
+                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
+                functions={"utility": _solve_scale},
+            ),
             "alive": Regime(
                 states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                     "years": Phased(
                         solve=_impute_years,
                         simulate=LinSpacedGrid(start=0, stop=10, n_points=2),
                     ),
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
                 },
                 functions={"utility": _wealth_plus_shock},
-                state_transitions={"wealth": _fixed_wealth, "years": _fixed_years},
+                state_transitions={"years": _fixed_years, "wealth": _fixed_wealth},
                 shocks=("innovation",),
-            ),
-            "last": Regime(
-                states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
-                functions={"utility": _solve_scale},
             ),
         },
         n_periods=2,
@@ -1503,7 +1512,7 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
         execution_config=ExecutionConfig(device_memory_bytes=2**26),
     )
     calls: list[str] = []
-    original = SimulationEntryAllocations.__call__
+    original = SimulationEntryAllocations.with_written
 
     # keyword-only-exempt: library-callback=monkeypatch.__call__
     def record(
@@ -1512,14 +1521,14 @@ def test_runtime_correlation_mask_upload_uses_entry_admission(
         value: np.ndarray | jax.Array,
         dtype: np.dtype,
         name: str,
-    ) -> jax.Array:
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
         calls.append(name)
         if name.endswith("_lcm_corr_zero_pivots"):
             assert isinstance(value, np.ndarray)
             assert value.dtype == np.dtype(np.bool_)
         return original(self, value=value, dtype=dtype, name=name)
 
-    monkeypatch.setattr(SimulationEntryAllocations, "__call__", record)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_written", record)
     solution = (
         None
         if automatic_solve
@@ -1547,6 +1556,7 @@ def test_nonproduct_joint_rows_are_not_reconstructed_from_marginals() -> None:
     base = _correlated_model()
     group = ShockGroup(
         shocks={"first": Normal(mu=0, sigma=1), "second": Normal(mu=0, sigma=1)},
+        order=("second", "first"),
         nodes=UserNodes(
             nodes=np.array([[-1.0, -2.0], [1.0, 2.0]]), weights=np.array([0.5, 0.5])
         ),
@@ -1691,7 +1701,8 @@ def test_exact_positive_correlation_cannot_publish_a_collapsed_active_pivot(
         [[1.0, 0.5, 0.5], [0.5, 1.0, near], [0.5, near, 1.0]], dtype=np.float32
     )
     group = ShockGroup(
-        shocks={name: Normal(mu=0, sigma=1) for name in ("first", "second", "third")},
+        shocks={name: Normal(mu=0, sigma=1) for name in ("third", "second", "first")},
+        order=("first", "second", "third"),
         correlation=None if runtime else matrix,
         nodes=UserNodes(nodes=np.eye(3), weights=np.full(3, 1 / 3)),
     )
@@ -1741,7 +1752,8 @@ def test_public_group_correlation_cannot_label_a_collapsed_pivot_valid(
     )
     names = ("first", "second", "third")
     group = ShockGroup(
-        shocks={name: Normal(mu=0, sigma=1) for name in names},
+        shocks={name: Normal(mu=0, sigma=1) for name in names[::-1]},
+        order=names,
         correlation=None if runtime else matrix,
         nodes=UserNodes(nodes=np.eye(3), weights=np.full(3, 1 / 3)),
     )
@@ -1859,13 +1871,13 @@ def test_current_iid_refuses_uncomposed_action_partitions() -> None:
         Model(
             states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2)},
             regimes={
+                "last": Regime(functions={"utility": _solve_scale}),
                 "alive": Regime(
                     actions={"action": DiscreteGrid(category_class=_Action)},
                     functions={"utility": _utility},
                     state_transitions={"wealth": _next_wealth},
                     shocks=("innovation",),
                 ),
-                "last": Regime(functions={"utility": _solve_scale}),
             },
             n_periods=2,
             regime_id_class=_TwoId,
@@ -1885,7 +1897,7 @@ def test_current_iid_refuses_uncomposed_action_partitions() -> None:
         )
 
 
-def _sharded_flow(*, wealth: FloatND, eps: FloatND) -> FloatND:
+def _sharded_flow(*, wealth: ContinuousState, eps: ContinuousState) -> FloatND:
     return wealth + eps**2
 
 
@@ -1941,7 +1953,7 @@ def test_current_iid_preserves_native_state_and_agent_sharding() -> None:
     )
 
 
-def _rounded_physical_utility(*, eps: FloatND) -> FloatND:
+def _rounded_physical_utility(*, eps: ContinuousState) -> FloatND:
     return eps - 1e20
 
 

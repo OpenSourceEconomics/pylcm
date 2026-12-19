@@ -34,9 +34,11 @@ submodules load.
 ```
 lcm/
 ├── __init__.py          ← runtime perimeter + re-export façade for the public symbols
+├── additive_shock_transition.py ← AdditiveShockTransition
 ├── ages.py              ← AgeGrid
 ├── branch_aggregation.py ← outer branch-aggregation configuration (re-export façade)
 ├── case_piece.py        ← case_boundary, piece, piecewise_affine, affine_breakpoint
+├── characteristics.py   ← characteristics, category_with
 ├── certainty_equivalent.py ← certainty-equivalent classes (re-export façade)
 ├── collective.py        ← collective utility, Pareto objective and gate declarations
 ├── condition.py         ← lcm.ref and the declared-condition vocabulary
@@ -49,7 +51,8 @@ lcm/
 ├── koopmans_aggregation.py ← LinearAggregator, CESAggregator, KoopmansAggregator
 ├── model.py             ← Model
 ├── outer_search.py      ← outer-search strategy configuration (re-export façade)
-├── params.py            ← as_leaf + the MappingLeaf / SequenceLeaf re-exports
+├── params.py            ← as_leaf, UserMappingLeaf, UserSequenceLeaf + the
+│                          MappingLeaf / SequenceLeaf re-exports
 ├── persistence.py       ← SolveSnapshot, SimulateSnapshot, load_snapshot,
 │                          complete-result save/load and legacy value reader
 ├── phased.py            ← Phased
@@ -134,7 +137,7 @@ The mapping of public names to files:
 | `ages.py`                                                             | `AgeGrid`. Step parser and validators live in `_lcm/ages.py`.                                                                                                                                                                                              |
 | `grids.py`                                                            | `LinSpacedGrid`, `LogSpacedGrid`, `IrregSpacedGrid`, `DiscreteGrid`, `PiecewiseLinSpacedGrid`, `PiecewiseLogSpacedGrid`, `GridBreakpoint`, and the `@categorical` decorator                                                                                |
 | `processes.py`                                                        | The seven `*Process` classes — `UniformIIDProcess`, `NormalIIDProcess`, `LogNormalIIDProcess`, `NormalMixtureIIDProcess`, `TauchenAR1Process`, `RouwenhorstAR1Process`, `TauchenNormalMixtureAR1Process`.                                                  |
-| `persistence.py`                                                      | `SolveSnapshot`, `SimulateSnapshot`, `load_snapshot`, complete-result `save_solution` / `load_solution`, and `load_legacy_solution`. Archive and snapshot writers live in `_lcm/persistence/`.                                                             |
+| `persistence.py`                                                      | `SolveSnapshot`, `SimulateSnapshot`, `load_snapshot`, and complete-result `save_solution` / `load_solution`. Archive and snapshot writers live in `_lcm/persistence/`.                                                                                     |
 | `result.py`                                                           | `SimulationResult`. DataFrame assembly, metadata, and additional-targets computation live in `_lcm/simulation/result_*.py` and `_lcm/simulation/additional_targets.py`.                                                                                    |
 | `solver_api.py`                                                       | Lightweight versioned contracts for solver identity, kernel output, artifacts, replay, lazy solution stores, and descriptive result metadata.                                                                                                              |
 | `solvers.py`                                                          | Built-in solver configurations and the complete public re-export façade used by an out-of-tree solver.                                                                                                                                                     |
@@ -453,7 +456,7 @@ _lcm/simulation/
 ├── simulate.py         ← the forward loop over periods, regimes and agents
 ├── programs.py, program_types.py, program_arguments.py, policy_programs.py
 │                       ← the per-regime work, declared as planner-owned programs
-├── runtime.py, compile.py, unit_executor.py, agent_devices.py, agent_parallel.py
+├── runtime.py, compile.py, agent_devices.py, agent_parallel.py
 │                       ← lowering, the prepared-route probe, and device-local dispatch
 ├── chunk_*.py, memory.py, residency.py, value_reads.py, value_placement.py,
 │   entry_*.py, operand_placement.py, host_operations.py, solution_copies.py
@@ -767,20 +770,21 @@ or replay artifact does not suppress an unrelated values program.
 _lcm/params/
 ├── processing.py       ← cast_params_to_canonical_dtypes:
 │                          User-supplied dicts (with int/float/np.array
-│                          leaves) → flat MappingProxyType keyed by
+│                          leaves) → flat frozendict keyed by
 │                          qualified names with JAX-array leaves.
 ├── regime_template.py  ← per-regime template construction:
 │                          inspect Regime functions to derive what
 │                          parameters they need.
-├── mapping_leaf.py     ← UserMappingLeaf / MappingLeaf — wrapper that
-│                          carries an immutable dict through a JAX pytree
-│                          without becoming a Mapping itself.
-└── sequence_leaf.py    ← UserSequenceLeaf / SequenceLeaf — same for
-                           sequences.
+├── mapping_leaf.py     ← MappingLeaf — the canonical subclass of the public
+│                          UserMappingLeaf, built from frozen data only.
+└── sequence_leaf.py    ← SequenceLeaf — the same for sequences.
 ```
 
-The public `lcm/params.py` module exposes `as_leaf` and re-exports the four leaf
-classes; their definitions and the engine params machinery live in `_lcm/params/`.
+The public `lcm/params.py` module defines `as_leaf`, `UserMappingLeaf` and
+`UserSequenceLeaf` — wrappers that carry an immutable mapping or sequence through a JAX
+pytree without becoming a Mapping or Sequence themselves — and re-exports the canonical
+`MappingLeaf` and `SequenceLeaf`, which live with the engine params machinery in
+`_lcm/params/`.
 
 Two leaf types exist because params dicts can contain heterogeneous leaves (scalars,
 arrays, named tuples, etc.). Wrapping them in `MappingLeaf` / `SequenceLeaf` lets the
@@ -813,7 +817,7 @@ Small, dependency-light helpers grouped by topic:
   `invert_regime_ids`.
 - `dispatchers.py` — `productmap`, `vmap_1d`, `simulation_spacemap`. See
   [Dispatchers](dispatchers.ipynb).
-- `error_messages.py` — `format_messages`, which collapses a list of validation errors
+- `error_messages.py` — `format_messages`, which collapses a tuple of validation errors
   into a single string.
 - `functools.py` — `all_as_kwargs`, `get_union_of_args`.
 - `logging.py` — `get_logger`, `format_duration`, log-formatting helpers.

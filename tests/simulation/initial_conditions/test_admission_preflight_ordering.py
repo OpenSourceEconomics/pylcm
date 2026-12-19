@@ -5,7 +5,6 @@ future implementation helper serves as the expected-result oracle.
 """
 
 import dataclasses
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -102,7 +101,7 @@ def test_earlier_initial_errors_prevent_every_feasibility_build(
 
     monkeypatch.setattr(initial_module, "_get_feasibility", forbidden)
     with pytest.raises(InvalidInitialConditionsError) as caught:
-        _validate(model=model, initial=initial)
+        _validate(model=model, initial=frozendict(initial))
     assert expected in str(caught.value)
 
 
@@ -112,12 +111,14 @@ def test_name_errors_and_lengths_are_reported_in_the_existing_order() -> None:
     with pytest.raises(InvalidInitialConditionsError) as caught:
         _validate(
             model=model,
-            initial={
-                "regime_id": jnp.array([0, 0], dtype=jnp.int32),
-                "age": jnp.array([99.0, 99.0]),
-                "health": jnp.array([999], dtype=jnp.int32),
-                "extra": jnp.array([0.0]),
-            },
+            initial=frozendict(
+                {
+                    "regime_id": jnp.array([0, 0], dtype=jnp.int32),
+                    "age": jnp.array([99.0, 99.0]),
+                    "health": jnp.array([999], dtype=jnp.int32),
+                    "extra": jnp.array([0.0]),
+                }
+            ),
         )
     message = str(caught.value)
     fragments = (
@@ -141,22 +142,32 @@ def test_unused_regime_feasibility_is_neither_built_nor_traced(
     visited = []
 
     def observe(
-        *, functions: EconFunctionsMapping, constraints: ConstraintFunctionsMapping
+        *,
+        functions: EconFunctionsMapping,
+        constraints: ConstraintFunctionsMapping,
+        constraint_order: tuple[str, ...],
     ) -> ConstraintFunction:
         assert constraints is not unused, "Unused-regime constraints were composed."
         visited.append(constraints)
         return cast(
-            "ConstraintFunction", original(functions=functions, constraints=constraints)
+            "ConstraintFunction",
+            original(
+                functions=functions,
+                constraints=constraints,
+                constraint_order=constraint_order,
+            ),
         )
 
     monkeypatch.setattr(initial_module, "_get_feasibility", observe)
     _validate(
         model=model,
-        initial={
-            "regime_id": jnp.array([1], dtype=jnp.int32),
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-        },
+        initial=frozendict(
+            {
+                "regime_id": jnp.array([1], dtype=jnp.int32),
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+            }
+        ),
     )
     assert len(visited) == 1
 
@@ -166,12 +177,14 @@ def test_a_discrete_code_in_an_unrelated_cohort_is_ignored() -> None:
     model = make_asymmetric_state_model()
     _validate(
         model=model,
-        initial={
-            "regime_id": jnp.array([1], dtype=jnp.int32),
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-            "health": jnp.array([999], dtype=jnp.int32),
-        },
+        initial=frozendict(
+            {
+                "regime_id": jnp.array([1], dtype=jnp.int32),
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+                "health": jnp.array([999], dtype=jnp.int32),
+            }
+        ),
     )
 
 
@@ -184,10 +197,10 @@ def test_changed_initial_values_are_validated_again_on_the_same_model() -> None:
         "wealth": jnp.array([40.0]),
         "health": jnp.array([0], dtype=jnp.int32),
     }
-    _validate(model=model, initial=initial)
+    _validate(model=model, initial=frozendict(initial))
     changed = {**initial, "health": jnp.array([999], dtype=jnp.int32)}
     with pytest.raises(InvalidInitialConditionsError) as caught:
-        _validate(model=model, initial=changed)
+        _validate(model=model, initial=frozendict(changed))
     assert str(caught.value) == (
         "Invalid values [999] for discrete state 'health'. Valid codes are: [0, 1]"
     )
@@ -208,11 +221,11 @@ def test_changed_transition_params_are_validated_again_on_the_same_model() -> No
         probability: FloatND,
         age: float | ScalarInt | ScalarFloat,
         period: int | ScalarInt,
-    ) -> MappingProxyType[RegimeName, FloatND]:
+    ) -> frozendict[RegimeName, FloatND]:
         del age, period
-        return MappingProxyType({"terminal": probability})
+        return frozendict({"terminal": probability})
 
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             **model._regimes,
             "alive": dataclasses.replace(
@@ -226,17 +239,17 @@ def test_changed_transition_params_are_validated_again_on_the_same_model() -> No
     params = process_params(
         params={"discount_factor": 0.95}, params_template=model._params_template
     )
-    alive_params = regime_kernel_params(params, regime_name="alive")
-    valid = MappingProxyType(
+    alive_params = regime_kernel_params(flat_params=params, regime_name="alive")
+    valid = frozendict(
         {
             **params,
-            "alive": MappingProxyType({**alive_params, "probability": jnp.array(1.0)}),
+            "alive": frozendict({**alive_params, "probability": jnp.array(1.0)}),
         }
     )
-    invalid = MappingProxyType(
+    invalid = frozendict(
         {
             **params,
-            "alive": MappingProxyType({**alive_params, "probability": jnp.array(-1.0)}),
+            "alive": frozendict({**alive_params, "probability": jnp.array(-1.0)}),
         }
     )
     logger = get_logger(log_level="debug")
@@ -265,6 +278,8 @@ def test_skipping_either_validation_family_breaks_a_real_refusal(
         }
         error_type = InvalidInitialConditionsError
         target = "_collect_feasibility_errors"
+        # No error, no details, no memory.
+        bypassed: tuple[tuple[tuple[()], None], None] | None = ((), None), None
     else:
 
         def invalid_probabilities(health: DiscreteState) -> FloatND:
@@ -279,13 +294,14 @@ def test_skipping_either_validation_family_breaks_a_real_refusal(
         }
         error_type = InvalidStateTransitionProbabilitiesError
         target = "validate_transitions"
+        bypassed = None
 
     def assert_rejected() -> None:
         with pytest.raises(error_type):
-            _validate(model=model, initial=initial)
+            _validate(model=model, initial=frozendict(initial))
 
     assert_rejected()
-    monkeypatch.setattr(initial_module, target, lambda **_kwargs: None)
+    monkeypatch.setattr(initial_module, target, lambda **_kwargs: bypassed)
     with pytest.raises(pytest.fail.Exception, match="DID NOT RAISE"):
         assert_rejected()
 
@@ -319,13 +335,16 @@ def test_a_later_feasibility_typeerror_overrides_earlier_aggregated_failures() -
     def terminal_utility(wealth: ContinuousState) -> FloatND:
         return wealth
 
+    def next_wealth(wealth: ContinuousState) -> ContinuousState:
+        return wealth
+
     states = {"wealth": LinSpacedGrid(start=1, stop=3, n_points=3)}
     actions = {"consumption": LinSpacedGrid(start=2, stop=3, n_points=2)}
     regimes = {
         name: UserRegime(
             states=states,
             actions=actions,
-            state_transitions={"wealth": lambda wealth: wealth},
+            state_transitions={"wealth": next_wealth},
             functions={"utility": utility},
             constraints={"budget": constraint},
         )
@@ -349,11 +368,13 @@ def test_a_later_feasibility_typeerror_overrides_earlier_aggregated_failures() -
     with pytest.raises(InvalidInitialConditionsError) as caught:
         _validate(
             model=model,
-            initial={
-                "regime_id": jnp.array([0, 1], dtype=jnp.int32),
-                "age": jnp.array([0.0, 0.0]),
-                "wealth": jnp.array([1.0, 1.0]),
-            },
+            initial=frozendict(
+                {
+                    "regime_id": jnp.array([0, 1], dtype=jnp.int32),
+                    "age": jnp.array([0.0, 0.0]),
+                    "wealth": jnp.array([1.0, 1.0]),
+                }
+            ),
         )
     assert str(caught.value) == (
         "TypeError in feasibility check for regime 'second': later feasibility sentinel"
@@ -379,13 +400,13 @@ def test_earlier_transition_failure_precedes_a_later_python_exception(
 
     def invalid_regime_probs(
         *, age: float | ScalarInt | ScalarFloat, period: int | ScalarInt
-    ) -> MappingProxyType[RegimeName, FloatND]:
+    ) -> frozendict[RegimeName, FloatND]:
         del age, period
-        return MappingProxyType({"terminal": jnp.array(-1.0)})
+        return frozendict({"terminal": jnp.array(-1.0)})
 
     # Inject a known malformed canonical probability array at its real producer.
     # The actual validator, error classes and policy dispatch remain unchanged.
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             **model._regimes,
             "alive": dataclasses.replace(

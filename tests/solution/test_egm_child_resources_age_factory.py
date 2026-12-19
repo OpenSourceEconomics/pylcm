@@ -346,13 +346,15 @@ def _source_reads_child(
         read=read,
         child_euler_state=_ChildEulerState(
             next_state_func=read.euler_state_func,
-            combo_pool={},
+            combo_pool=frozendict({}),
             post_decision_name=plan.post_decision_name,
             next_state_key=read.next_state_key,
         ),
-        deterministic_resources_kwargs={},
-        resources_param_kwargs=child_resources_params(
-            read=read, combo_pool={"period": jnp.int32(period)}
+        deterministic_resources_kwargs=frozendict({}),
+        resources_param_kwargs=frozendict(
+            child_resources_params(
+                read=read, combo_pool=frozendict({"period": jnp.int32(period)})
+            )
         ),
         savings_value=savings_value,
     )(())

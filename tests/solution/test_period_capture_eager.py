@@ -55,7 +55,8 @@ def test_capture_records_the_eager_core_layout_block_as_absent(
     """Every core of an eager capture records `None` in place of a layout block."""
     payload = period_replay._load_capture_payload(directory=eager_capture)
 
-    assert set(payload[period_capture.LAYOUTS_KEY].cores.values()) == {None}
+    assert payload.layouts is not None
+    assert set(payload.layouts.cores.values()) == {None}
 
 
 def test_replay_period_replays_an_eager_capture_logically(
@@ -73,5 +74,5 @@ def test_replay_period_on_recorded_layout_names_the_cores_it_cannot_reinstate(
     """A layout replay of an eager capture refuses, naming the core it cannot place."""
     with pytest.raises(ValueError, match=r"no device layout for core\(s\) \['main'\]"):
         period_replay.replay_period_on_recorded_layout(
-            directory=eager_capture, devices=jax.devices()
+            directory=eager_capture, devices=tuple(jax.devices())
         )

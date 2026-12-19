@@ -7,7 +7,6 @@ read off the law the regime declares, so a term outside the conventional
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -65,12 +64,10 @@ def _law_for(
 ) -> Callable[..., tuple[Float1D, Float1D]]:
     """Build the declared-law reader for a single-target regime using `func`."""
     return build_declared_liquid_law(
-        transitions=MappingProxyType(
-            {"retired": MappingProxyType({"next_wealth": func})}
-        ),
+        transitions=frozendict({"retired": frozendict({"next_wealth": func})}),
         # `EconFunction` describes the post-processing engine signature; these
         # are plain user functions, which is what the DAG composes.
-        functions=MappingProxyType({"savings": savings}),  # ty: ignore[invalid-argument-type]
+        functions=frozendict({"savings": savings}),  # ty: ignore[invalid-argument-type]
         post_decision_name="savings",
         target="retired",
         target_state="wealth",

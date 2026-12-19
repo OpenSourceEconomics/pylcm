@@ -1,16 +1,15 @@
 """pylcm: finite-horizon discrete-continuous dynamic choice models in JAX.
 
 Importing this package is what installs the runtime perimeter: JAX's
-persistent-compilation-cache settings, the beartype claw over both `lcm` and
-the private `_lcm` package, and `MappingProxyType` as a JAX pytree. It then
-re-exports the public surface, so a user writes `from lcm import Model, Regime`.
+persistent-compilation-cache settings, and the beartype claw over both `lcm` and
+the private `_lcm` package. It then re-exports the public surface, so a user
+writes `from lcm import Model, Regime`.
 Exceptions are reached through `lcm.exceptions` rather than from here.
 """
 
 import contextlib
 import os
 from pathlib import Path
-from types import MappingProxyType
 
 from lcm._compilation_cache import compilation_cache_name
 
@@ -76,25 +75,15 @@ with contextlib.suppress(ImportError):
 # User-facing constructors stack an explicit `@beartype(conf=...)` decorator
 # that maps violations to the relevant project exception (see
 # `_lcm.beartype_conf`).
-# beartype 0.22.9 ships a stray `print(f'Detecting C-based callable {func!r}
-# isomorphism...')` at `beartype._util.func.utilfunctest:1083`. It fires once
-# per imported pseudo-callable (jaxlib PjitFunction at every pylcm import),
-# polluting every pytask / test invocation. Silence it before the claw runs.
-import beartype._util.func.utilfunctest as _beartype_utilfunctest
 from beartype.claw import beartype_package
 
 from _lcm.beartype_conf import INTERNAL_CONF, PUBLIC_CONF
 
-_beartype_utilfunctest.print = lambda *_args, **_kwargs: None  # ty: ignore[missing-attribute]
-
 beartype_package("_lcm", conf=INTERNAL_CONF)
 beartype_package("lcm", conf=PUBLIC_CONF)
 
-from _lcm.additive_shock_transition import AdditiveShockTransition  # noqa: E402
 from _lcm.logsum import EULER_GAMMA  # noqa: E402
-from _lcm.variables import (  # noqa: E402
-    _bind_forward_refs as _bind_variables_forward_refs,
-)
+from lcm.additive_shock_transition import AdditiveShockTransition  # noqa: E402
 from lcm.ages import AgeGrid  # noqa: E402
 from lcm.case_piece import (  # noqa: E402
     affine_breakpoint,
@@ -165,13 +154,9 @@ from lcm.model import Model  # noqa: E402
 from lcm.persistence import (  # noqa: E402
     SimulateSnapshot,
     SolveSnapshot,
-    load_legacy_solution,
     load_snapshot,
     load_solution,
     save_solution,
-)
-from lcm.persistence import (  # noqa: E402
-    _bind_forward_refs as _bind_persistence_forward_refs,
 )
 from lcm.phased import Phased  # noqa: E402
 from lcm.processes import (  # noqa: E402
@@ -215,11 +200,7 @@ from lcm.transition import AgeSelector as _AgeSelector  # noqa: E402
 from lcm.typing import _bind_forward_refs as _bind_typing_forward_refs  # noqa: E402
 from lcm.version import __version__  # noqa: E402
 
-# Modules with TYPE_CHECKING-only forward references expose a
-# `_bind_forward_refs` helper; calling it here makes the claw's
-# rewritten string annotations resolve at call time.
-_bind_variables_forward_refs(regime_cls=Regime)
-_bind_persistence_forward_refs(model_cls=Model, simulation_result_cls=SimulationResult)
+# Resolve the public typing aliases once all declaration classes are available.
 _bind_typing_forward_refs(
     age_selector=_AgeSelector,
     initial_nodes_cls=InitialNodes,
@@ -228,17 +209,7 @@ _bind_typing_forward_refs(
 del (
     _AgeSelector,
     _UserInitialNodes,
-    _bind_persistence_forward_refs,
     _bind_typing_forward_refs,
-    _bind_variables_forward_refs,
-)
-
-# Register MappingProxyType as a JAX pytree so it can be used in JIT-traced functions.
-# This allows regime transition probabilities to use immutable mappings.
-jax.tree_util.register_pytree_node(
-    MappingProxyType,
-    lambda mp: (tuple(mp.values()), tuple(mp.keys())),
-    lambda keys, values: MappingProxyType(dict(zip(keys, values, strict=True))),
 )
 
 from lcm import shocks  # noqa: E402
@@ -336,7 +307,6 @@ __all__ = [
     "implies",
     "liquid_law_from_resources",
     "liquid_law_from_savings",
-    "load_legacy_solution",
     "load_snapshot",
     "load_solution",
     "outer_unchanged",

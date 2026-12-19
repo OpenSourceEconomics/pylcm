@@ -244,15 +244,17 @@ def test_canonical_dc_query_retains_normal_corner_terms_from_tiny_joint_weights(
         row_gradients=jnp.ones((2, 3)),
         passive_values=(epsilon, epsilon),
         passive_grids=(jnp.asarray([0.0, 1.0]), jnp.asarray([0.0, 1.0, 2.0])),
-        pool={
-            "liquid": jnp.asarray(0.0),
-            "z": epsilon,
-            "w": epsilon,
-            "period": jnp.asarray(1),
-            "age": jnp.asarray(41.0),
-            "borrowing_lower__floor": jnp.asarray(0.0),
-            "koopmans_aggregator__discount_factor": jnp.asarray(0.5),
-        },
+        pool=frozendict(
+            {
+                "liquid": jnp.asarray(0.0),
+                "z": epsilon,
+                "w": epsilon,
+                "period": jnp.asarray(1),
+                "age": jnp.asarray(41.0),
+                "borrowing_lower__floor": jnp.asarray(0.0),
+                "koopmans_aggregator__discount_factor": jnp.asarray(0.5),
+            }
+        ),
         resource_gradient=jnp.asarray(1.0),
     )
     assert result.value.dtype == expected.dtype
@@ -296,10 +298,12 @@ def test_actual_dc_factory_retains_computed_tiny_passive_corner(
     assert missing.corner_continuation is data.corner_continuation
     changed_context: OracleContext = {
         **context,
-        "next_regime_to_continuation": {
-            **context["next_regime_to_continuation"],
-            "child": replace(child, query_data=missing),
-        },
+        "next_regime_to_continuation": frozendict(
+            {
+                **context["next_regime_to_continuation"],
+                "child": replace(child, query_data=missing),
+            }
+        ),
     }
     observed: list[tuple[np.ndarray, np.ndarray]] = []
     original = continuation_module._aggregate_child_choices

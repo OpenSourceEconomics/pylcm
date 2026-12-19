@@ -29,7 +29,13 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import DiscreteState, FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 # Leaves the power mean at exponent `1 - risk_aversion`, so `-3`.
 _RISK_AVERSION = 4.0
@@ -147,11 +153,11 @@ def _utility_of_four_draws(
     )
 
 
-def _to_lottery(plan: DiscreteState) -> FloatND:
+def _to_lottery(plan: DiscreteAction) -> FloatND:
     return jnp.where(plan == Plan.gamble, 1.0, 0.0)
 
 
-def _to_safe(plan: DiscreteState) -> FloatND:
+def _to_safe(plan: DiscreteAction) -> FloatND:
     return jnp.where(plan == Plan.gamble, 0.0, 1.0)
 
 

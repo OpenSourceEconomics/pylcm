@@ -34,6 +34,7 @@ import jax.numpy as jnp
 from _lcm.egm.upper_envelope._exact_affine.handler_symbols import (
     EXACT_AFFINE_HANDLER_SYMBOLS,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExactAffineKernelUnavailableError
 from lcm.typing import BoolND, FloatND, IntND
 
@@ -106,8 +107,9 @@ def _default_backend() -> str:
     return jax.default_backend()
 
 
-# Whether the targets have been registered with XLA in this process.
-_REGISTERED: bool = False
+# An entry once the targets are registered with XLA in this process: the one
+# registration, built under the cache's lock, so it happens exactly once.
+_REGISTRATION: SharedCache[bool, bool] = SharedCache()
 
 
 def kernel_available() -> bool:
@@ -134,6 +136,8 @@ def kernel_available_for_current_backend() -> bool:
 def _ensure_registered() -> None:
     """Register the FFI targets with XLA, once per process.
 
+    A failed registration publishes nothing, so the next request tries again.
+
     Registration is deferred to the first request for a verdict rather than run
     at import. A platform that never asks for one — and a checkout whose kernel
     has not been compiled yet — imports the upper envelope like any other
@@ -146,10 +150,11 @@ def _ensure_registered() -> None:
             library is present but cannot be loaded by this interpreter.
 
     """
-    global _REGISTERED  # noqa: PLW0603
-    if _REGISTERED:
-        return
+    _REGISTRATION.get_or_build(key=True, build=_register)
 
+
+def _register() -> bool:
+    """Check the libraries and register their targets; return `True`."""
     if not _CPU_LIBRARY.is_file():
         msg = (
             f"The exact-affine kernel is not built: {_CPU_LIBRARY} is missing. It "
@@ -187,8 +192,7 @@ def _ensure_registered() -> None:
             "it. Reinstall in this environment with `pixi reinstall pylcm`."
         )
         raise ExactAffineKernelUnavailableError(msg) from error
-
-    _REGISTERED = True
+    return True
 
 
 def certified_affine_compare(
@@ -806,7 +810,7 @@ def _with_batch_axis(
 # keyword-only-exempt: library-callback=jax.custom_batching.custom_vmap.def_vmap
 def _shared_segment_winner_vmap(
     axis_size: int,
-    in_batched: list[bool],
+    in_batched: list[bool],  # noqa: IMM001 - jax custom_vmap rule receives in_batched as a list
     left_grid: FloatND,
     right_grid: FloatND,
     left_value: FloatND,

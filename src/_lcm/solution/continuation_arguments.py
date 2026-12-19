@@ -1,15 +1,19 @@
 """Expose one independently owned marginal without duplicating its input locator."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, fields, replace
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import EGMQueryData
-from _lcm.execution.core_program import CoreArgumentBuilder, CoreBuildContext, ValueRead
-from _lcm.typing import PytreeValue, RegimeName, ShapeDtypePytree
-from lcm.typing import FloatND, ReferenceName
+from _lcm.execution.core_program import (
+    CoreArgumentBuilder,
+    CoreArguments,
+    CoreBuildContext,
+    ValueRead,
+)
+from _lcm.typing import PytreeValue, RegimeName
+from lcm.typing import FloatND
 
 # Reserved core operand containing exactly one original continuation leaf.
 MARGINAL_ARGUMENT = "__lcm_continuation_marginal__"
@@ -22,29 +26,25 @@ class MarginalLeafArguments:
     inner: CoreArgumentBuilder
     target: RegimeName
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
-        arguments = dict(self.inner(context))
-        carries = dict(
-            cast(
-                "Mapping[RegimeName, PytreeValue]",
-                arguments["next_regime_to_continuation"],
-            )
-        )
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
+        arguments = self.inner(context)
+        carries = arguments["next_regime_to_continuation"]
+        if not isinstance(carries, frozendict):
+            raise TypeError("A marginal-leaf program requires a continuation mapping.")
         carry = carries[self.target]
         if not isinstance(carry, EGMCarry):
             raise TypeError("A marginal-leaf program requires an EGMCarry input.")
-        carries[self.target] = MappingProxyType(
+        unmarginal = frozendict(
             {
                 field.name: getattr(carry, field.name)
                 for field in fields(EGMCarry)
                 if field.name != "marginal_utility"
             }
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
-        arguments[MARGINAL_ARGUMENT] = carry.marginal_utility
-        return MappingProxyType(arguments)
+        return arguments | {
+            "next_regime_to_continuation": carries | {self.target: unmarginal},
+            MARGINAL_ARGUMENT: carry.marginal_utility,
+        }
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -56,15 +56,13 @@ class MarginalLeafCore:
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
         marginal = cast("FloatND", arguments.pop(MARGINAL_ARGUMENT))
-        carries = dict(
-            cast(
-                "Mapping[RegimeName, PytreeValue]",
-                arguments["next_regime_to_continuation"],
-            )
-        )
-        residual = cast(
-            "Mapping[str, FloatND | EGMQueryData | None]", carries[self.target]
-        )
+        continuations = arguments["next_regime_to_continuation"]
+        if not isinstance(continuations, frozendict):
+            raise TypeError("A marginal-leaf core requires a continuation mapping.")
+        carries = dict(continuations)
+        residual = carries[self.target]
+        if not isinstance(residual, frozendict):
+            raise TypeError("A marginal-leaf core requires the residual carry fields.")
         carries[self.target] = EGMCarry(
             endog_grid=cast("FloatND", residual["endog_grid"]),
             value=cast("FloatND", residual["value"]),
@@ -74,7 +72,7 @@ class MarginalLeafCore:
             policy=cast("FloatND | None", residual["policy"]),
             query_data=cast("EGMQueryData | None", residual["query_data"]),
         )
-        arguments["next_regime_to_continuation"] = MappingProxyType(carries)
+        arguments["next_regime_to_continuation"] = frozendict(carries)
         return self.core(**arguments)
 
 

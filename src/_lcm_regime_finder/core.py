@@ -16,12 +16,15 @@ import json
 import math
 import time
 
-from .records import PreparedAtom, IntervalCandidate, DependencyEdge
+from .records import JSONValue, PreparedAtom, IntervalCandidate, DependencyEdge
 from .expressions import AdmissionError, evaluate, jsonable, literal, partial
 
 
 LAYERS = ('admission', 'semantic', 'numerical', 'source_adapter', 'implementation', 'efficiency')
-DEFAULT_ROLE = {'actor': 'agent', 'observations': [], 'commitments': [], 'discount_boundary': 'between_dates'}
+
+
+def _default_role() -> dict[str, JSONValue]:
+    return {'actor': 'agent', 'observations': [], 'commitments': [], 'discount_boundary': 'between_dates'}
 
 
 def canonical(obj):
@@ -105,7 +108,7 @@ def _forcing(problem, program, env, action_names):
     for index, name in enumerate(enumerable):
         choices = {canonical(row[index]): row[index] for row in possible}
         if len(choices) == 1:
-            fixed[name] = next(iter(choices.values()))
+            fixed[name] = possible[0][index]
     return fixed, {'complete': True, 'possible_tuples': len(possible), 'enumerated_axes': enumerable}
 
 
@@ -254,7 +257,7 @@ def prepare(problem):
                         'constant_states': constants, 'forced_actions': fixed,
                         'live_states': set(direct) - set(constants),
                         'free_actions': sorted(set(an) - set(fixed)), 'primitive_reads': primitive_reads,
-                        'forcing': forcing, 'role': deepcopy(program.get('role', DEFAULT_ROLE)),
+                        'forcing': forcing, 'role': deepcopy(program['role']) if 'role' in program else _default_role(),
                         'routing_owner': program.get('routing_owner'), 'terminal': bool(program.get('terminal', False)),
                         'allocation': program.get('allocation', 'per_block'),
                         'source_anchor': program.get('source_anchor'),
@@ -348,7 +351,7 @@ def prepare(problem):
     for e in edges:
         if e['offset'] == 0 and e['target'] not in successors[e['source']]:
             successors[e['source']].add(e['target']); indegree[e['target']] += 1
-    queue = [x for x, n in indegree.items() if n == 0]; visited = 0
+    queue = [x for x, n in indegree.items() if n == 0]; visited = 0  # noqa: MOR002 - only the number visited determines acyclicity
     while queue:
         x = queue.pop(); visited += 1
         for y in successors[x]:
@@ -441,7 +444,13 @@ def segment(problem, model, lane, start, stop, *, original=False):
     if type(unit) is not int or unit < 0: raise AdmissionError('boundary_unit must be a nonnegative integer')
     enumeration = len(ids)*ns*na
     boundary_rows = len(crossings)*ns*na
-    status_values=list({canonical(a['status']):a['status'] for a in atoms}.values())
+    status_values = []
+    seen_statuses = set()
+    for atom in atoms:
+        key = canonical(atom['status'])
+        if key not in seen_statuses:
+            status_values.append(atom['status'])
+            seen_statuses.add(key)
     solve_states=[x for x in state_axes if solve_axis(problem['states'][x])]
     simulation_states=[x for x in state_axes if not solve_axis(problem['states'][x])]
     return {'atoms':ids,'ages':sorted({a['age'] for a in atoms}), 'status':status_values[0] if len(status_values)==1 else None,
@@ -465,10 +474,15 @@ def total_cost(segments):
 
 def original_partition(problem, model):
     groups = defaultdict(list)
+    order = []
     for a in model['atoms']:
-        groups[(a['original_regime'],canonical(a['role']),a['routing_owner'],a['terminal'],a['allocation'])].append(a['id'])
+        key = (a['original_regime'],canonical(a['role']),a['routing_owner'],a['terminal'],a['allocation'])
+        if key not in groups:
+            order.append(key)
+        groups[key].append(a['id'])
     result = []
-    for ids in groups.values():
+    for key in order:
+        ids = groups[key]
         s,reason=segment(problem,model,ids,0,len(ids),original=True)
         if s is None: raise AdmissionError('Original grouping is not admissible: '+reason)
         result.append(s)
@@ -484,7 +498,8 @@ def original_admissibility(problem,model,original):
             reasons.append('original allocation exceeds declared new-layout limit')
     membership={x:i for i,s in enumerate(original) for x in s['atoms']}
     saving=set(problem.get('clarity',{}).get('endpoint_saving_actions',['saving','savings','assets_next','assets_end']))
-    for lane in model['lanes'].values():
+    for key in sorted(model['lanes']):
+        lane = model['lanes'][key]
         alive=[model['by_id'][x] for x in lane if not model['by_id'][x]['terminal']]
         if len(alive)<2:continue
         prev,last=alive[-2:]
@@ -516,7 +531,8 @@ def reported_transitions(model,selected):
 def _diagnostics(problem, model, chosen):
     result=[]
     atom_to_block={a:i for i,s in enumerate(chosen) for a in s['atoms']}
-    for lane in model['lanes'].values():
+    for key in sorted(model['lanes']):
+        lane = model['lanes'][key]
         for left,right in zip(lane,lane[1:]):
             a,b=model['by_id'][left],model['by_id'][right]
             before=a['original_regime']!=b['original_regime']
@@ -585,7 +601,8 @@ def find_regimes(problem, budget=None):
         max_seconds=float(budget.get('seconds',problem.get('limits',{}).get('seconds',60)))
         if max_segments<0 or max_seconds<0: raise AdmissionError('Invalid negative search budget')
         all_candidates: dict[str, list[IntervalCandidate]]={}; rejected=[]; count=0; complete=True
-        for key,lane in model['lanes'].items():
+        for key in sorted(model['lanes']):
+            lane = model['lanes'][key]
             entries: list[IntervalCandidate]=[]
             for i in range(len(lane)):
                 for j in range(i+1,len(lane)+1):
@@ -601,7 +618,8 @@ def find_regimes(problem, budget=None):
         chosen=original
         potentials={}; refined=[]; chosen_indices={}; feasible=True
         if complete:
-            for key,lane in model['lanes'].items():
+            for key in sorted(model['lanes']):
+                lane = model['lanes'][key]
                 n=len(lane); best=[None]*(n+1); best[n]=(0,0,())
                 successors=defaultdict(list)
                 for entry in all_candidates[key]: successors[entry['start']].append(entry)
@@ -642,11 +660,11 @@ def find_regimes(problem, budget=None):
                 'lower_bound':[cost['work'],cost['blocks']] if complete else [0,0],
                 'gap':0 if complete else None,'incomplete_reason':None if complete else 'candidate or wall-time budget exhausted; original feasible incumbent retained',
                 'counterfactual_segments':[{**{k:e[k] for k in ['start','stop']},'lane':key,'cost':e['segment']['cost'],
-                    'allocated_state_axes':e['segment']['allocated_state_axes'],'allocated_action_axes':e['segment']['allocated_action_axes']} for key,entries in all_candidates.items() for e in entries],
+                    'allocated_state_axes':e['segment']['allocated_state_axes'],'allocated_action_axes':e['segment']['allocated_action_axes']} for key,entries in sorted(all_candidates.items()) for e in entries],
                 'rejected_segments':rejected},
             'certificate':{'version':1,'problem_sha256':digest(problem),'analysis_sha256':digest(public),
                 'complete':complete,'branch':branch,'potentials':potentials,'chosen_segments':chosen_indices,
-                'score':[cost['work'],cost['blocks']],'family_sha256':digest({key:[{'start':e['start'],'stop':e['stop'],'cost':e['segment']['cost']} for e in entries] for key,entries in all_candidates.items()})}})
+                'score':[cost['work'],cost['blocks']],'family_sha256':digest({key:[{'start':e['start'],'stop':e['stop'],'cost':e['segment']['cost']} for e in entries] for key,entries in sorted(all_candidates.items())})}})
         report['diagnostics']=_diagnostics(problem,model,chosen)
         if not complete: report['diagnostics'].append({'kind':'UNRESOLVED','reason':'Search budget exhausted','witness':{'segments_evaluated':count},'proposed_change':'rerun with larger explicit budget','validation_status':'incumbent_only'})
         report['layers']['efficiency']={'status':'PASS' if complete else 'UNRESOLVED','checks':count,'notes':['Cost is an explicit enumeration/dispatch proxy, not measured hardware speed or peak live memory.']}

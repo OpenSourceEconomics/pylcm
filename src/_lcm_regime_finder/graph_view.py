@@ -11,8 +11,10 @@ def typed_incidence_graph(declarations):
     """
     nodes = [{'id': 'cell:' + c['id'], 'node_kind': 'decision', 'declaration': deepcopy(c)}
              for c in declarations['cells']]
-    nodes += [{'id': 'query:' + q['id'], 'node_kind': 'policy_query_owner', 'declaration': deepcopy(q)}
-              for q in declarations.get('query_owners', {}).values()]
+    owners = declarations.get('query_owners', {})
+    owner_ids = sorted(owners)
+    nodes += [{'id': 'query:' + qid, 'node_kind': 'policy_query_owner', 'declaration': deepcopy(owners[qid])}
+              for qid in owner_ids]
     edges = []
     for relation in declarations['relations']:
         rid = 'relation:' + relation['id']
@@ -30,7 +32,8 @@ def typed_incidence_graph(declarations):
     # records. Export it as typed incidence too, so graph traversal sees the
     # same closure as a reader of the payload. Keep parallel owned reads and
     # unknown targets distinct; no edge here asserts a physical transition.
-    for owner in declarations.get('query_owners', {}).values():
+    for qid in owner_ids:
+        owner = owners[qid]
         for ordinal, dependency in enumerate(owner.get('dependencies', [])):
             rid = 'query-dependency:' + owner['id'] + ':' + str(ordinal)
             nodes.append({'id': rid, 'node_kind': 'policy_query_dependency',

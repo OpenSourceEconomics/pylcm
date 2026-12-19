@@ -8,15 +8,13 @@ and sums them once. Keys come from the traced jaxprs, with the runtime parameter
 recorded: equal keys are equal tables for any params.
 """
 
-from collections.abc import Hashable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import cast
+from collections.abc import Hashable
+from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     BellmanIR,
     Factor,
@@ -25,23 +23,36 @@ from _lcm.bellman_compiler.ir.graph import (
     VarName,
     VarValues,
 )
-from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView
-from _lcm.bellman_compiler.rules.base import Decision, GraphRule, GraphTarget
+from _lcm.bellman_compiler.ir.params import (
+    FlatParamsView,
+    ParamAddress,
+    Params,
+    ParamValue,
+)
+from _lcm.bellman_compiler.rules.base import (
+    Decision,
+    GraphRule,
+    GraphTarget,
+    Rewritten,
+)
 from _lcm.typing import ArgumentTree
+from _lcm.utils.containers import unique_in_order
+from lcm.exceptions import ModelInitializationError, PyLCMError
 from lcm.typing import ScalarInt, ValueND
 
 # Renamed draws a decision lists before eliding the rest.
 _SHOWN_RENAMES = 4
 
 
-def _off(*, target: GraphTarget) -> list[Decision]:
-    del target
-    return [Decision("shared_draws", "disabled", "every target builds its own tables")]
+def _off(*, target: GraphTarget) -> Rewritten:
+    return target.ir, (
+        Decision("shared_draws", "disabled", "every target builds its own tables"),
+    )
 
 
-def _rewrite(*, target: GraphTarget) -> list[Decision]:
+def _rewrite(*, target: GraphTarget) -> Rewritten:
     ir = target.ir
-    blocks = list(ir.blocks)
+    blocks = ir.target_order
     rename: dict[VarName, VarName] = {}
     for i, b in enumerate(blocks[1:], 1):
         taken: set[VarName] = set()
@@ -67,19 +78,20 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     taken.add(d1)
                     break
     if not rename:
-        return [Decision("shared_draws", "not used", "no draws over equal grids")]
-    _rename_draws(ir=ir, rename=rename)
-    keyed = _key_factors(ir=ir, flat=target.flat)
+        return ir, (Decision("shared_draws", "not used", "no draws over equal grids"),)
+    ir, keyed = _key_factors(
+        ir=_rename_draws(ir=ir, rename=frozendict(rename)), flat=target.flat
+    )
     shared = sorted({f"{d2} = {d1}" for d2, d1 in rename.items()})
-    return [
+    return ir, (
         Decision(
             "shared_draws",
             "applied",
             f"{len(rename)} draws renamed ({'; '.join(shared[:_SHOWN_RENAMES])}"
             f"{' …' if len(shared) > _SHOWN_RENAMES else ''}); tables shared: "
             + (", ".join(keyed) if keyed else "none"),
-        )
-    ]
+        ),
+    )
 
 
 SHARED_DRAWS = GraphRule(
@@ -95,95 +107,90 @@ class _Injecting:
     """A factor function reading its own draw names, fed from the shared ones."""
 
     fn: FactorFunction
-    local: Mapping[VarName, VarName]
+    local: frozendict[VarName, VarName]
 
-    def __call__(self, *, values: VarValues, period: Period) -> ArgumentTree:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return self.fn.addresses
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
         fed = {d2: values[d1] for d2, d1 in self.local.items() if d1 in values}
-        return self.fn(values={**values, **fed}, period=period)
-
-
-# A parameter leaf, or a recording view of the level below.
-type _Recorded = ValueND | _Recording
-
-
-class _Recording(Mapping[str, _Recorded]):
-    """A read-only view of the flat parameters that records every leaf read.
-
-    A `Mapping`, as `params.runtime` requires: its parameter check refuses anything
-    else, and the refusal would leave every factor unkeyed and no table shared.
-    """
-
-    def __init__(
-        self,
-        *,
-        flat: FlatParamsView | FlatParamsLevel,
-        seen: set[tuple[str, ...]],
-        prefix: tuple[str, ...] = (),
-    ) -> None:
-        self.flat = flat
-        self.seen = seen
-        self.prefix = prefix
-
-    def __getitem__(self, key: str) -> _Recorded:
-        value = self.flat[key]
-        if hasattr(value, "keys") and not hasattr(value, "shape"):
-            level = cast("FlatParamsLevel", value)
-            return type(self)(flat=level, seen=self.seen, prefix=(*self.prefix, key))
-        self.seen.add((*self.prefix, key))
-        return cast("ValueND", value)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.flat)
-
-    def __len__(self) -> int:
-        return len(self.flat)
-
-
-def _rename_draws(*, ir: BellmanIR, rename: Mapping[VarName, VarName]) -> None:
-    def renamed(names: tuple[VarName, ...]) -> tuple[VarName, ...]:
-        return tuple(dict.fromkeys(rename.get(n, n) for n in names))
-
-    for f in ir.factors:
-        if f.block is None:
-            continue
-        local = {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
-        f.scope = renamed(f.scope)
-        f.out_var = rename.get(f.out_var, f.out_var) if f.out_var else None
-        f.read_axes = tuple(rename.get(a, a) for a in f.read_axes)
-        f.coords = tuple(
-            (c[0], _injecting(fn=c[1], local=local), renamed(c[2]), *c[3:])
-            for c in f.coords
+        return self.fn(
+            values=frozendict({**values, **fed}), period=period, params=params
         )
-        if f.fn is not None and local:
-            f.fn = _injecting(fn=f.fn, local=local)
-        if f.id in ir.exact_scopes:
-            ir.exact_scopes[f.id] = renamed(ir.exact_scopes[f.id])
-        if f.id in ir.declared_scopes:
-            ir.declared_scopes[f.id] = renamed(ir.declared_scopes[f.id])
-    ir.blocks = {b: renamed(ds) for b, ds in ir.blocks.items()}
-    for d2 in rename:
-        del ir.vars[d2]
+
+
+def _rename_draws(*, ir: BellmanIR, rename: frozendict[VarName, VarName]) -> BellmanIR:
+    """Return the IR with the draws renamed (the factors of every block, the axes)."""
+
+    def renamed(names: tuple[VarName, ...]) -> tuple[VarName, ...]:
+        return unique_in_order(tuple(rename.get(n, n) for n in names))
+
+    def renamed_factor(f: Factor) -> Factor:
+        if f.block is None:
+            return f
+        local = frozendict(
+            {d2: d1 for d2, d1 in rename.items() if ir.vars[d2].target == f.block}
+        )
+        return replace(
+            f,
+            scope=renamed(f.scope),
+            out_var=rename.get(f.out_var, f.out_var) if f.out_var else None,
+            read_axes=tuple(rename.get(a, a) for a in f.read_axes),
+            coords=tuple(
+                (c[0], _injecting(fn=c[1], local=local), renamed(c[2]), *c[3:])
+                for c in f.coords
+            ),
+            fn=_injecting(fn=f.fn, local=local) if f.fn is not None and local else f.fn,
+        )
+
+    in_blocks = frozenset(f.id for f in ir.factors if f.block is not None)
+
+    def renamed_scopes(
+        scopes: frozendict[str, tuple[VarName, ...]],
+    ) -> frozendict[str, tuple[VarName, ...]]:
+        return frozendict(
+            {k: renamed(v) if k in in_blocks else v for k, v in scopes.items()}
+        )
+
+    return replace(
+        ir,
+        factors=tuple(renamed_factor(f) for f in ir.factors),
+        exact_scopes=renamed_scopes(ir.exact_scopes),
+        declared_scopes=renamed_scopes(ir.declared_scopes),
+        axis_order=renamed(ir.axis_order),
+        blocks=frozendict({b: renamed(ds) for b, ds in ir.blocks.items()}),
+        vars=frozendict({v: var for v, var in ir.vars.items() if v not in rename}),
+    )
 
 
 def _injecting(
-    *, fn: FactorFunction, local: Mapping[VarName, VarName]
+    *, fn: FactorFunction, local: frozendict[VarName, VarName]
 ) -> FactorFunction:
     return _Injecting(fn=fn, local=local) if local else fn
 
 
-def _key_factors(*, ir: BellmanIR, flat: FlatParamsView) -> list[str]:
+def _key_factors(
+    *, ir: BellmanIR, flat: FlatParamsView
+) -> tuple[BellmanIR, tuple[str, ...]]:
+    """Return the IR with every block factor keyed, and the tables keys share."""
+    keyed = tuple(
+        f
+        if f.block is None
+        else replace(f, key=_factor_key(ir=ir, factor=f, flat=flat))
+        for f in ir.factors
+    )
     first: dict[Hashable, Factor] = {}
     shared = []
-    for f in ir.factors:
-        if f.block is None:
-            continue
-        f.key = _factor_key(ir=ir, factor=f, flat=flat)
-        if f.key is None:
+    for f in keyed:
+        if f.block is None or f.key is None:
             continue
         if f.key in first and first[f.key].block != f.block:
             shared.append(f"{f.id}={first[f.key].id}")
         first.setdefault(f.key, f)
-    return shared
+    return replace(ir, factors=keyed), tuple(shared)
 
 
 def _factor_key(
@@ -193,26 +200,58 @@ def _factor_key(
     f = factor
     if f.fn is None or f.coords or f.kind == "read":
         return None
-    # sorted, so the jaxpr's inputs come in the same order for both targets
-    scope = tuple(
-        sorted(
+    scope = ir.order(
+        frozenset(
             a
             for a in set(f.scope) | set(ir.exact_scopes.get(f.id, ()))
             if a != f.out_var
         )
     )
-    seen: set[tuple[str, ...]] = set()
     xs = [jnp.asarray(np.asarray(ir.vars[v].values)[0]) for v in scope]
     fn: FactorFunction = f.fn
 
-    def traced(period: ScalarInt, *values: ValueND) -> ArgumentTree:
-        return fn(values=dict(zip(scope, values, strict=True)), period=period)
+    addresses = fn.addresses
+
+    # keyword-only-exempt: library-callback=jax.make_jaxpr
+    def traced(
+        period: ScalarInt,
+        values: tuple[ValueND, ...],
+        runtime_values: tuple[ParamValue, ...],
+    ) -> ArgumentTree:
+        # Runtime parameters must be jaxpr inputs: their build-time zeros do not
+        # distinguish different bindings of the same parameter set. The factor
+        # reads the parameters it declares and no other: an undeclared read raises.
+        return fn(
+            values=frozendict(zip(scope, values, strict=True)),
+            period=period,
+            params=Params(
+                flat=frozendict(),
+                replaced=frozendict(zip(addresses, runtime_values, strict=True)),
+            ),
+        )
 
     try:
-        with params.runtime(_Recording(flat=flat, seen=seen)):  # ty: ignore[invalid-argument-type] - each level reads through to `flat`'s own
-            closed = jax.make_jaxpr(traced)(jnp.asarray(0, jnp.int32), *xs)
-    except Exception:  # noqa: BLE001 - an untraceable factor is simply not shared
-        return None
+        view = Params(flat=flat)
+        parameter_values = tuple(
+            view.get(regime=regime, key=key) for regime, key in addresses
+        )
+        closed = jax.make_jaxpr(traced)(
+            jnp.asarray(0, jnp.int32), tuple(xs), parameter_values
+        )
+        parameter_bindings = tuple(
+            (address, jax.tree.structure(value))
+            for address, value in zip(addresses, parameter_values, strict=True)
+        )
+    except PyLCMError:
+        raise
+    except Exception as error:
+        msg = (
+            f"Factor {f.id!r} (computing {f.out_var!r}) failed to trace on its "
+            f"build-time inputs ({type(error).__name__}: {error}). Every factor is "
+            "traced when the model is built; make the functions it calls evaluate on "
+            "one grid point of each variable they read."
+        )
+        raise ModelInitializationError(msg) from error
     consts = tuple(
         (np.shape(c), str(np.asarray(c).dtype), np.asarray(c).tobytes())
         for c in closed.consts
@@ -222,8 +261,8 @@ def _factor_key(
         f.interp,
         f.pinned,
         f.out_var,
-        tuple(sorted(scope)),
+        scope,
         str(closed.jaxpr),
         consts,
-        frozenset(seen),
+        parameter_bindings,
     )

@@ -1,8 +1,7 @@
 """A real public call cannot narrow away its complete retained CPU result bank."""
 
 import dataclasses
-from collections.abc import Mapping
-from typing import Never, Unpack
+from typing import Never
 
 import jax
 import jax.numpy as jnp
@@ -11,9 +10,10 @@ import pytest
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation.chunk_admission import _ChunkProfiler
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.memory import SimulationMemory
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError
-from tests.simulation._callback_types import ChunkResults, SimulationChunkInputs
+from tests.simulation._callback_types import ChunkResults
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
     _stateful_target_model,
@@ -37,9 +37,11 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
     full_chunks: list[int] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(**call: Unpack[SimulationChunkInputs]) -> ChunkResults:
-        full_chunks.append(call["initial_regime_ids"].shape[0])
-        return run_chunk(**call)
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
+        full_chunks.append(inputs.width)
+        return run_chunk(inputs=inputs, memory=memory)
 
     with monkeypatch.context() as capture:
         capture.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
@@ -75,7 +77,7 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
 
     # keyword-only-exempt: library-callback=_ChunkProfiler.profile_widths
     def observe_profile(
-        self: _ChunkProfiler, *, n_agents: int, widths: Mapping[str, int]
+        self: _ChunkProfiler, *, n_agents: int, widths: frozendict[str, int]
     ) -> SimulationChunkProfile:
         candidates.append(n_agents)
         return profile_widths(self, n_agents=n_agents, widths=widths)

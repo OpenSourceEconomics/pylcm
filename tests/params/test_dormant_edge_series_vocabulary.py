@@ -26,6 +26,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.exceptions import InvalidParamsError
 from lcm.typing import (
     DiscreteState,
     Float1D,
@@ -67,8 +68,8 @@ def model(*, n_periods: int, fixed_params: UserParams) -> Model:
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(functions={"utility": utility}),
             "dead": Regime(functions={"utility": utility}),
+            "alive": Regime(functions={"utility": utility}),
         },
         regime_id_class=LifeId,
         initial_nodes={0: "alive"},
@@ -166,3 +167,54 @@ def test_invalid_declared_category_still_raises_at_both_horizons(
     series = pd.Series([0.0, 1.0], index=pd.Index(["low", "missing"], name="x"))
     with pytest.raises(ValueError, match=r"Invalid labels for level 'x'.*missing"):
         solve_with_leaf(n_periods=n_periods, binding=binding, leaf=series)
+
+
+@pytest.mark.parametrize("labelled", [False, True])
+def test_fixed_cutoffs_keep_independent_values_after_model_construction(
+    *, labelled: bool
+) -> None:
+    amounts = np.array([0.0, 1.0])
+    writer = amounts.view()
+    amounts.flags.writeable = False
+    cutoffs = (
+        pd.Series(amounts, index=pd.Index(["low", "high"], name="x"), copy=False)
+        if labelled
+        else amounts
+    )
+    instance = model(
+        n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": cutoffs}}}
+    )
+    writer[0] = 9.0
+    if isinstance(cutoffs, pd.Series):
+        cutoffs.index.name = "changed"
+    edges = instance._constructor_inputs.fixed_params["edges"]
+    assert isinstance(edges, Mapping)
+    alive = edges["alive"]
+    assert isinstance(alive, Mapping)
+    stored = alive["cutoffs"]
+    assert isinstance(stored, np.ndarray | pd.Series)
+    np.testing.assert_array_equal(np.asarray(stored), [0.0, 1.0])
+    if isinstance(stored, pd.Series):
+        assert stored.index.name == "x"
+    else:
+        assert not stored.flags.writeable
+    instance._constructor_inputs.check_retained()
+
+
+@pytest.mark.parametrize("ndim", [0, 1])
+def test_fixed_params_reject_array_in_object_series(ndim: int) -> None:
+    cell = np.array(1.0) if ndim == 0 else np.array([1.0])
+    series = pd.Series(
+        [0.0, cell], index=pd.Index(["low", "high"], name="x"), dtype=object
+    )
+    with pytest.raises(
+        InvalidParamsError, match=r"params\['edges'\]\['alive'\]\['cutoffs'\].*\[1\]"
+    ):
+        model(n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": series}}})
+
+
+def test_fixed_params_accept_numeric_object_series() -> None:
+    series = pd.Series(
+        [0.0, 1.0], index=pd.Index(["low", "high"], name="x"), dtype=object
+    )
+    model(n_periods=3, fixed_params={"edges": {"alive": {"cutoffs": series}}})

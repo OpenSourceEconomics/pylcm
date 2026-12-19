@@ -13,13 +13,12 @@ equation's own nesting by swapping adjacent commuting reductions: the orders tha
 every pair of non-commuting reductions in the nesting's order (`order_conflict`).
 """
 
-from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 import jax.numpy as jnp
 
-from _lcm.bellman_compiler.ir import params
+from _lcm.bellman_compiler.ir.params import Params
 from _lcm.typing import QualifiedName
 from lcm.typing import FloatND, RegimeName
 
@@ -40,8 +39,8 @@ class Semiring:
     scale_param: tuple[RegimeName, QualifiedName] | None = None
     """The log-sum-exp temperature's parameter, when it is a runtime parameter."""
 
-    def scale_value(self) -> float | FloatND:
-        """Return the temperature, read from the current parameters if one."""
+    def scale_value(self, *, params: Params) -> float | FloatND:
+        """Return the temperature, read from `params` if it is a parameter."""
         if self.scale_param is None:
             return self.scale
         return jnp.asarray(
@@ -75,7 +74,7 @@ def commutes(*, a: Semiring, b: Semiring) -> bool:
 
 
 def order_conflict(
-    *, nesting: Sequence[tuple[str, Semiring]], order: Iterable[str]
+    *, nesting: tuple[tuple[str, Semiring], ...], order: tuple[str, ...]
 ) -> tuple[str, str] | None:
     """Return the first pair `order` reduces against the nesting, if any.
 
@@ -100,7 +99,7 @@ def order_conflict(
 
 
 def commuting_runs(
-    nesting: Sequence[tuple[str, Semiring]],
+    nesting: tuple[tuple[str, Semiring], ...],
 ) -> tuple[tuple[str, ...], ...]:
     """Return the nesting split into maximal runs of one semiring, innermost first.
 

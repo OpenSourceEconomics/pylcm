@@ -1,10 +1,10 @@
 """Explicit temporal parameter declarations, independent of the model clock."""
 
 import inspect
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import wraps
-from typing import TYPE_CHECKING, SupportsFloat, cast, no_type_check
+from typing import SupportsFloat, cast, no_type_check
 
 import jax
 import jax.numpy as jnp
@@ -12,20 +12,17 @@ import numpy as np
 from beartype import beartype
 
 from _lcm.beartype_conf import PARAMS_CONF
+from _lcm.entry_validation import check_fields_first
 from lcm.exceptions import InvalidParamsError
 from lcm.typing import AgeLabel, PeriodLabel, ValueND
-
-if TYPE_CHECKING:
-    from _lcm.typing import EconFunctionArg
-else:
-    # The engine's typing module imports `lcm.typing`, which imports this module
-    # before the engine's aliases exist; the wrapper's arguments are not checked.
-    type EconFunctionArg = object
+lazy from _lcm.typing import EconFunctionArg, frozen_host_array, read_only_host_array
+lazy from lcm.typing import Period
 
 # The static labels of a `TimeVarying`: its periods and its ages, one of them set.
 type _Labels = tuple[tuple[PeriodLabel, ...] | None, tuple[AgeLabel, ...] | None]
 
 
+@check_fields_first(fields=("periods", "ages"), error=InvalidParamsError)
 @beartype(conf=PARAMS_CONF)
 @dataclass(frozen=True, kw_only=True)
 class TimeVarying:
@@ -37,7 +34,10 @@ class TimeVarying:
     """
 
     values: ValueND | np.ndarray
-    """Numeric values whose leading dimension matches the supplied coordinates."""
+    """Numeric values whose leading dimension matches the supplied coordinates.
+
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
+    """
 
     # Coordinates are validated deterministically in preflight, including rows
     # outside the model grid; the type check samples one entry of each tuple.
@@ -48,19 +48,20 @@ class TimeVarying:
     """Finite numeric age coordinates, mutually exclusive with periods."""
 
     def __post_init__(self) -> None:
-        if (self.periods is None) == (self.ages is None):
+        if self.periods is not None and self.ages is None:
+            labels: tuple[PeriodLabel | AgeLabel, ...] = self.periods
+        elif self.ages is not None and self.periods is None:
+            labels = self.ages
+        else:
             raise ValueError(
                 "TimeVarying requires exactly one of periods and ages coordinates."
             )
-        labels = (
-            self.periods
-            if self.periods is not None
-            else cast("tuple[AgeLabel, ...]", self.ages)
-        )
         if self.values.ndim == 0 or self.values.shape[0] != len(labels):
             raise ValueError(
                 "TimeVarying leading axis length must match its coordinate labels."
             )
+        if isinstance(self.values, np.ndarray):
+            object.__setattr__(self, "values", read_only_host_array(value=self.values))
 
     @classmethod
     def from_profile[P: PeriodLabel, A: AgeLabel](
@@ -86,18 +87,22 @@ class TimeVarying:
         selected label that appears more than once in `labels`.
         """
         if period_to_label is not None and age_to_label is None:
-            kind, mapping = "period", period_to_label
+            periods = _profile_coordinates(
+                mapping=frozendict(period_to_label), kind="period"
+            )
+            ages = None
+            selected = tuple(period_to_label[period] for period in periods)
         elif age_to_label is not None and period_to_label is None:
-            kind, mapping = "age", age_to_label
+            periods = None
+            ages = _profile_coordinates(mapping=frozendict(age_to_label), kind="age")
+            selected = tuple(age_to_label[age] for age in ages)
         else:
             raise ValueError(
                 "Profile requires exactly one of period_to_label and age_to_label."
             )
-        keys = tuple(mapping)
-        _validate_time_labels(labels=keys, kind=kind, name="Profile")
         if values.ndim == 0 or values.shape[0] != len(labels):
             raise ValueError("Profile leading axis length must match its labels.")
-        required = set(mapping.values())
+        required = set(selected)
         positions: dict[Hashable, int] = {}
         for index, label in enumerate(labels):
             if label not in required:
@@ -107,19 +112,30 @@ class TimeVarying:
             positions[label] = index
         missing = required - positions.keys()
         if missing:
-            raise ValueError(f"Profile is missing mapped labels {list(missing)[:8]}.")
+            # Sorted at the message boundary; labels may mix types, hence by repr.
+            shown = sorted(missing, key=repr)[:8]  # noqa: MOR006 - message; repr order
+            raise ValueError(f"Profile is missing mapped labels {shown}.")
         indices = np.asarray(
-            [positions[label] for label in mapping.values()], dtype=np.intp
+            [positions[label] for label in selected],
+            dtype=np.intp,
         )
         # A NumPy profile keeps its dtype, so model validation sees the exact values.
+        # A fresh NumPy gather is marked read-only here, so the record stores it
+        # without a second copy.
         gathered = (
-            np.take(values, indices, axis=0)
+            frozen_host_array(np.take(values, indices, axis=0))
             if isinstance(values, np.ndarray)
             else jnp.take(values, indices, axis=0)
         )
-        if period_to_label is not None:
-            return cls(values=gathered, periods=tuple(period_to_label))
-        return cls(values=gathered, ages=keys)
+        return cls(values=gathered, periods=periods, ages=ages)
+
+
+def _profile_coordinates[T: AgeLabel](
+    *, mapping: frozendict[T, Hashable], kind: str
+) -> tuple[T, ...]:
+    """Check all coordinates before comparing them in chronological order."""
+    _validate_time_labels(labels=tuple(mapping), kind=kind, name="Profile")  # noqa: MOR002 - validation checks every coordinate before sorting
+    return tuple(sorted(mapping))
 
 
 class UnlabelledTimeParameterWarning(UserWarning):
@@ -131,8 +147,9 @@ def _flatten(value: TimeVarying) -> tuple[tuple[ValueND | np.ndarray], _Labels]:
 
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _unflatten(labels: _Labels, values: Sequence[ValueND | np.ndarray]) -> TimeVarying:
-    return TimeVarying(values=values[0], periods=labels[0], ages=labels[1])
+def _unflatten(labels: _Labels, values: Iterable[ValueND | np.ndarray]) -> TimeVarying:
+    (value,) = values
+    return TimeVarying(values=value, periods=labels[0], ages=labels[1])
 
 
 jax.tree_util.register_pytree_node(TimeVarying, _flatten, _unflatten)
@@ -143,8 +160,6 @@ class _TemporalDecorator:
     names: tuple[str, ...]
 
     def __call__[R](self, func: Callable[..., R]) -> Callable[..., R]:
-        from lcm.typing import Period  # noqa: PLC0415
-
         original = inspect.signature(func)
         if not self.names or len(set(self.names)) != len(self.names):
             raise ValueError("time_varying_params requires distinct parameter names.")
@@ -158,7 +173,7 @@ class _TemporalDecorator:
             )
         parameters = [
             p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
-            for p in original.parameters.values()
+            for p in original.parameters.values()  # noqa: MOR002 - signature order
         ]
         if "period" not in original.parameters:
             parameters.append(

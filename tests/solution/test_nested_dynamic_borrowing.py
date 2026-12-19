@@ -2,9 +2,7 @@
 
 import logging
 import math
-from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Literal, TypedDict, Unpack, cast
 
 import jax.numpy as jnp
@@ -190,7 +188,7 @@ def _model(*, family: Family, lower: float | UserFunction) -> Model:
         )
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": _LIQUID, "illiquid": _STOCK},
-        actions={"consumption": _CONSUMPTION, "investment": _INVESTMENT},
+        actions={"investment": _INVESTMENT, "consumption": _CONSUMPTION},
         state_transitions={"liquid": next_liquid, "illiquid": next_illiquid},
         functions=functions,
         constraints={
@@ -207,11 +205,11 @@ def _model(*, family: Family, lower: float | UserFunction) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": _LIQUID, "illiquid": _STOCK},
                 functions={"utility": terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20)),
         edges={"alive": {"done": (10,)}},
@@ -230,13 +228,18 @@ def _inner(
     programs = select_programs(
         graph=core_program_graph(kernel=kernel), retain_replay=True
     )
-    compiled_cores = {
-        name: partial(
-            program.function,
-            **{axis.width_keyword: axis.extent for axis in program.requirements.axes},
-        )
-        for name, program in programs.items()
-    }
+    compiled_cores = frozendict(
+        {
+            name: partial(
+                program.function,
+                **{
+                    axis.width_keyword: axis.extent
+                    for axis in program.requirements.axes
+                },
+            )
+            for name, program in programs.items()
+        }
+    )
     if prepared_source_floor is not None:
         assert type(prepared_source_floor) is BoundedResult
         assert len(prepared_source_floor.bound_status) == 1
@@ -259,7 +262,7 @@ class _ConsumeArgs(TypedDict):
     continuation_key: ArtifactKey | None
     regime_name: RegimeName
     period: int
-    artifact_authorities: Mapping[ArtifactKey, ArtifactAuthority]
+    artifact_authorities: frozendict[ArtifactKey, ArtifactAuthority]
 
 
 def _branches(
@@ -513,10 +516,10 @@ def _ces_model(*, lower: float | UserFunction) -> Model:
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": liquid, "illiquid": stock},
         actions={
+            "investment": _INVESTMENT,
             "consumption": IrregSpacedGrid(
                 points=np.array([0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0])
             ),
-            "investment": _INVESTMENT,
         },
         state_transitions={"liquid": next_liquid, "illiquid": next_illiquid},
         functions={
@@ -543,11 +546,11 @@ def _ces_model(*, lower: float | UserFunction) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": liquid, "illiquid": stock},
                 functions={"utility": _ces_terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20, 30)),
         edges={"alive": {"alive": (10,), "done": (20,)}},
@@ -591,15 +594,17 @@ def test_discount_factor_reader_selects_beta_among_ces_parameters() -> None:
         },
     )
     read = get_discount_factor_reader(
-        functions=MappingProxyType({}),
+        functions=frozendict({}),
         koopmans_aggregator=cast("EconFunction", aggregator),
     )
     beta = read(
-        {
-            "koopmans_aggregator__discount_factor": jnp.asarray(0.9),
-            "koopmans_aggregator__intertemporal_elasticity_of_substitution": (
-                jnp.asarray(0.5)
-            ),
-        }
+        frozendict(
+            {
+                "koopmans_aggregator__discount_factor": jnp.asarray(0.9),
+                "koopmans_aggregator__intertemporal_elasticity_of_substitution": (
+                    jnp.asarray(0.5)
+                ),
+            }
+        )
     )
     np.testing.assert_array_equal(beta, jnp.asarray(0.9))

@@ -97,7 +97,7 @@ def test_power_mean_aggregate_stays_finite_for_small_values_high_risk_aversion(
     aggregated = ce.aggregate(
         values=values,
         weights=weights,
-        params={"risk_aversion": jnp.asarray(10.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(10.0)}),
     )
     # Log-domain reference for (0.5·v1^-9 + 0.5·v2^-9)^(-1/9).
     exponent = 1.0 - 10.0
@@ -118,7 +118,7 @@ def test_power_mean_aggregate_matches_naive_form_on_well_scaled_values(
     weights = jnp.array([0.1, 0.2, 0.3, 0.4])
     ra = jnp.asarray(3.0)
     aggregated = ce.aggregate(
-        values=values, weights=weights, params={"risk_aversion": ra}
+        values=values, weights=weights, params=frozendict({"risk_aversion": ra})
     )
     naive = ce.inverse(
         value=jnp.sum(weights * ce.transform(value=values, risk_aversion=ra)),
@@ -135,7 +135,7 @@ def test_power_mean_aggregate_log_limit_is_geometric_mean(x64_enabled: None) -> 
     aggregated = ce.aggregate(
         values=values,
         weights=weights,
-        params={"risk_aversion": jnp.asarray(1.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(1.0)}),
     )
     geometric = np.exp(np.sum(np.asarray(weights) * np.log(np.asarray(values))))
     np.testing.assert_allclose(np.asarray(aggregated), geometric, rtol=1e-10)
@@ -249,7 +249,8 @@ def _check_probes(model: Model) -> None:
     params = cast("UserParams", _fill(model.get_params_template()))
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
+        materializer=None,
     )
 
 
@@ -1204,7 +1205,7 @@ def test_power_mean_is_stable_one_ulp_from_unit_risk_aversion(
         got = PowerMean().aggregate(
             values=values,
             weights=weights,
-            params={"risk_aversion": jnp.asarray(gamma)},
+            params=frozendict({"risk_aversion": jnp.asarray(gamma)}),
         )
         np.testing.assert_allclose(float(got), geometric, rtol=1e-8)
 
@@ -1235,7 +1236,7 @@ def test_power_mean_is_stable_near_unit_gamma_for_quadrature_roundoff_mass(
         got = PowerMean().aggregate(
             values=values,
             weights=weights,
-            params={"risk_aversion": jnp.asarray(gamma)},
+            params=frozendict({"risk_aversion": jnp.asarray(gamma)}),
         )
         np.testing.assert_allclose(float(got), geometric, rtol=1e-8)
 
@@ -1300,7 +1301,9 @@ def test_power_mean_aggregate_matches_reference_at_float64_scales(
     got = PowerMean().aggregate(
         values=jnp.asarray(values, dtype=jnp.float64),
         weights=jnp.asarray(weights, dtype=jnp.float64),
-        params={"risk_aversion": jnp.asarray(risk_aversion, dtype=jnp.float64)},
+        params=frozendict(
+            {"risk_aversion": jnp.asarray(risk_aversion, dtype=jnp.float64)}
+        ),
     )
     expected = _stable_power_mean(
         values=values, weights=weights, risk_aversion=risk_aversion
@@ -1321,7 +1324,9 @@ def test_power_mean_aggregate_matches_reference_at_float32_scales(
     got = PowerMean().aggregate(
         values=jnp.asarray(values, dtype=jnp.float32),
         weights=jnp.asarray(weights, dtype=jnp.float32),
-        params={"risk_aversion": jnp.asarray(risk_aversion, dtype=jnp.float32)},
+        params=frozendict(
+            {"risk_aversion": jnp.asarray(risk_aversion, dtype=jnp.float32)}
+        ),
     )
     expected = _stable_power_mean(
         values=values, weights=weights, risk_aversion=risk_aversion
@@ -1343,7 +1348,9 @@ def _aggregate_power_mean(
         return PowerMean().aggregate(
             values=jnp.asarray(values, dtype=dtype),
             weights=jnp.asarray(weights, dtype=dtype),
-            params={"risk_aversion": jnp.asarray(risk_aversion, dtype=dtype)},
+            params=frozendict(
+                {"risk_aversion": jnp.asarray(risk_aversion, dtype=dtype)}
+            ),
         )
 
     return float(jax.jit(call)() if execution == "jit" else call())
@@ -1468,7 +1475,7 @@ def test_power_mean_aggregate_is_geometric_mean_at_unit_risk_aversion() -> None:
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, 0.5]),
-        params={"risk_aversion": jnp.asarray(1.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(1.0)}),
     )
     np.testing.assert_allclose(float(got), 3.0, rtol=1e-6)
 
@@ -1481,7 +1488,7 @@ def test_power_mean_aggregate_is_continuous_around_unit_risk_aversion(
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, 0.5]),
-        params={"risk_aversion": jnp.asarray(risk_aversion)},
+        params=frozendict({"risk_aversion": jnp.asarray(risk_aversion)}),
     )
     np.testing.assert_allclose(float(got), 3.0, rtol=1e-5)
 
@@ -1491,7 +1498,7 @@ def test_power_mean_aggregate_is_linear_expectation_at_zero_risk_aversion() -> N
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.25, 0.75]),
-        params={"risk_aversion": jnp.asarray(0.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(0.0)}),
     )
     np.testing.assert_allclose(float(got), 7.0, rtol=1e-6)
 
@@ -1501,12 +1508,12 @@ def test_power_mean_aggregate_drops_zero_weight_entries() -> None:
     kept = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, 0.5]),
-        params={"risk_aversion": jnp.asarray(3.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(3.0)}),
     )
     padded = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0, 1e-30]),
         weights=jnp.array([0.5, 0.5, 0.0]),
-        params={"risk_aversion": jnp.asarray(3.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(3.0)}),
     )
     np.testing.assert_allclose(float(padded), float(kept), rtol=1e-12)
 
@@ -1514,7 +1521,7 @@ def test_power_mean_aggregate_drops_zero_weight_entries() -> None:
 def test_power_mean_aggregate_is_homogeneous_of_degree_one() -> None:
     """Rescaling the lottery by `k > 0` rescales the certainty equivalent by `k`."""
     weights = jnp.array([0.3, 0.7])
-    params = {"risk_aversion": jnp.asarray(6.0)}
+    params = frozendict({"risk_aversion": jnp.asarray(6.0)})
     unit = PowerMean().aggregate(
         values=jnp.array([1.0, 4.0]), weights=weights, params=params
     )
@@ -1590,7 +1597,7 @@ def test_power_mean_aggregate_is_nan_for_a_zero_mass_lottery() -> None:
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.0, 0.0]),
-        params={"risk_aversion": jnp.asarray(3.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(3.0)}),
     )
     assert jnp.isnan(got)
 
@@ -1601,7 +1608,7 @@ def test_power_mean_aggregate_propagates_a_non_finite_weight(bad_weight: float) 
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, bad_weight]),
-        params={"risk_aversion": jnp.asarray(3.0)},
+        params=frozendict({"risk_aversion": jnp.asarray(3.0)}),
     )
     assert jnp.isnan(got)
 
@@ -1622,12 +1629,14 @@ def test_power_mean_aggregate_has_finite_gradients_at_a_dead_zero_valued_node(
         return PowerMean().aggregate(
             values=values,
             weights=weights,
-            params={"risk_aversion": jnp.asarray(3.0)},
+            params=frozendict({"risk_aversion": jnp.asarray(3.0)}),
         )
 
     def aggregate_over_risk_aversion(risk_aversion: FloatND) -> FloatND:
         return PowerMean().aggregate(
-            values=values, weights=weights, params={"risk_aversion": risk_aversion}
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": risk_aversion}),
         )
 
     assert jnp.all(jnp.isfinite(jax.grad(aggregate_over_values)(values)))
@@ -1642,7 +1651,7 @@ def test_power_mean_aggregate_normalizes_a_non_unit_mass_lottery() -> None:
     Up to rounding: the scaled weights sum to a different total, so the two results
     may differ in their last bits.
     """
-    params = {"risk_aversion": jnp.asarray(3.0)}
+    params = frozendict({"risk_aversion": jnp.asarray(3.0)})
     unit = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]), weights=jnp.array([0.25, 0.75]), params=params
     )
@@ -1660,7 +1669,7 @@ def test_power_mean_aggregate_is_continuous_across_unit_risk_aversion_off_unit_m
     got = PowerMean().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, 0.5 - 1e-4]),
-        params={"risk_aversion": jnp.asarray(risk_aversion)},
+        params=frozendict({"risk_aversion": jnp.asarray(risk_aversion)}),
     )
     np.testing.assert_allclose(float(got), 3.0, rtol=1e-3)
 
@@ -1704,7 +1713,7 @@ def test_quasi_arithmetic_mean_aggregate_normalizes_a_non_unit_mass_lottery() ->
         return value / theta
 
     ce = QuasiArithmeticMean(transform=g, inverse=g_inv)
-    params = {"theta": jnp.asarray(2.0)}
+    params = frozendict({"theta": jnp.asarray(2.0)})
     unit = ce.aggregate(
         values=jnp.array([1.0, 3.0]), weights=jnp.array([0.25, 0.75]), params=params
     )
@@ -1730,7 +1739,7 @@ def test_quasi_arithmetic_mean_aggregate_is_transform_sum_inverse() -> None:
     got = QuasiArithmeticMean(transform=g, inverse=g_inv).aggregate(
         values=jnp.array([1.0, 3.0]),
         weights=jnp.array([0.25, 0.75]),
-        params={"theta": jnp.asarray(2.0), "offset": jnp.asarray(0.5)},
+        params=frozendict({"theta": jnp.asarray(2.0), "offset": jnp.asarray(0.5)}),
     )
     # g: (2, 6); Σ w g(v) = 5; g_inv(5) = 5 / 2 + 0.5
     np.testing.assert_allclose(float(got), 3.0, rtol=1e-6)
@@ -1966,7 +1975,7 @@ def test_linear_expectation_aggregate_is_the_mass_normalized_mean() -> None:
     got = LinearExpectation().aggregate(
         values=jnp.array([1.0, 9.0]),
         weights=jnp.array([0.5, 1.5]),
-        params={},
+        params=frozendict({}),
     )
     # Normalized weights are (0.25, 0.75), so the mean is 7.0.
     np.testing.assert_allclose(float(got), 7.0, rtol=1e-6)
@@ -1987,7 +1996,7 @@ def test_linear_expectation_annihilates_a_zero_weight_infinity() -> None:
     got = LinearExpectation().aggregate(
         values=jnp.asarray([2.0, -jnp.inf]),
         weights=jnp.asarray([1.0, 0.0]),
-        params={},
+        params=frozendict({}),
     )
 
     np.testing.assert_allclose(np.asarray(got), 2.0)
@@ -2035,7 +2044,7 @@ def test_power_mean_aggregate_matches_its_own_transform_and_inverse(
     """
     values = jnp.array([0.4, 1.0, 3.0, 7.5])
     weights = jnp.array([0.1, 0.2, 0.3, 0.4])
-    params = {"risk_aversion": jnp.asarray(risk_aversion)}
+    params = frozendict({"risk_aversion": jnp.asarray(risk_aversion)})
     anchored = PowerMean().aggregate(values=values, weights=weights, params=params)
     naive = QuasiArithmeticMean(
         transform=power_transform, inverse=power_inverse
@@ -2147,14 +2156,14 @@ def test_power_mean_applies_a_batched_risk_aversion_per_row(x64_enabled: None) -
     batched = PowerMean().aggregate(
         values=values,
         weights=weights,
-        params={"risk_aversion": jnp.array([0.0, 3.0])},
+        params=frozendict({"risk_aversion": jnp.array([0.0, 3.0])}),
     )
     per_row = [
         float(
             PowerMean().aggregate(
                 values=values[i],
                 weights=weights,
-                params={"risk_aversion": jnp.asarray(ra)},
+                params=frozendict({"risk_aversion": jnp.asarray(ra)}),
             )
         )
         for i, ra in enumerate((0.0, 3.0))
@@ -2171,7 +2180,7 @@ class _HalvedLinearExpectation(LinearExpectation):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return 0.5 * jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -2185,7 +2194,7 @@ class _CompleteHalvedLinearExpectation(LinearExpectation):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return 0.5 * super().aggregate(values=values, weights=weights, params=params)
 
@@ -2195,7 +2204,7 @@ class _CompleteHalvedLinearExpectation(LinearExpectation):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return 0.5 * super().aggregate_scaled(
             values=values,
@@ -2252,7 +2261,7 @@ def test_quasi_arithmetic_mean_aggregate_propagates_a_negative_weight() -> None:
     got = QuasiArithmeticMean(transform=_identity, inverse=_identity).aggregate(
         values=jnp.array([1.0, 2.0]),
         weights=jnp.array([2.0, -1.0]),
-        params={},
+        params=frozendict({}),
     )
 
     assert jnp.isnan(got)
@@ -2273,7 +2282,7 @@ def test_quasi_arithmetic_mean_gradient_is_finite_at_an_impossible_node() -> Non
 
     got = jax.grad(
         lambda weights: singular_at_one.aggregate(
-            values=jnp.array([2.0, -jnp.inf]), weights=weights, params={}
+            values=jnp.array([2.0, -jnp.inf]), weights=weights, params=frozendict({})
         )
     )(jnp.array([1.0, 0.0]))
 
@@ -2285,7 +2294,7 @@ def test_quasi_arithmetic_mean_aggregate_still_drops_an_impossible_node() -> Non
     got = QuasiArithmeticMean(transform=_identity, inverse=_identity).aggregate(
         values=jnp.array([1.0, jnp.nan, 2.0]),
         weights=jnp.array([0.5, 0.0, 0.5]),
-        params={},
+        params=frozendict({}),
     )
 
     np.testing.assert_allclose(got, 1.5, rtol=1e-6)
@@ -2308,7 +2317,7 @@ def test_unrelated_batch_rows_do_not_share_a_reduction_scale() -> None:
         values=values,
         coefficients=jnp.ones_like(values),
         shifts=jnp.asarray([[0, 0], [spread, spread]], dtype=jnp.int32),
-        params={},
+        params=frozendict({}),
     )
 
     np.testing.assert_array_equal(np.asarray(got), np.asarray([1.0, 2.0]))
@@ -2371,7 +2380,7 @@ def test_a_node_too_rare_to_flatten_still_carries_its_value(
     values = jnp.zeros((4,), dtype=dtype).at[-1].set(jnp.finfo(dtype).max)
 
     got = jax.jit(mean.aggregate_scaled)(
-        values=values, coefficients=coefficients, shifts=shifts, params={}
+        values=values, coefficients=coefficients, shifts=shifts, params=frozendict({})
     )
 
     np.testing.assert_allclose(
@@ -2390,7 +2399,7 @@ def test_scaled_reduction_does_not_overflow_before_applying_the_shift() -> None:
     values = jnp.asarray([0.0, 0.75 * jnp.finfo(dtype).max], dtype=dtype)
 
     got = jax.jit(LinearExpectation().aggregate_scaled)(
-        values=values, coefficients=coefficients, shifts=shifts, params={}
+        values=values, coefficients=coefficients, shifts=shifts, params=frozendict({})
     )
 
     expected = 1.425
@@ -2411,7 +2420,7 @@ class _OrdinaryOnlyMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -2426,7 +2435,7 @@ class _ScaledAwareMean(_OrdinaryOnlyMean):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params
@@ -2490,7 +2499,10 @@ def test_differentiating_a_scaled_lottery_fails_loudly(
 
     def reduce_lottery(values: FloatND) -> FloatND:
         return mean.aggregate_scaled(
-            values=values, coefficients=coefficients, shifts=shifts, params={}
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({}),
         )
 
     with pytest.raises(UnsupportedDifferentiationError):
@@ -2504,7 +2516,7 @@ def test_a_scaled_lottery_still_reduces_under_jit() -> None:
     values = jnp.zeros((4,), dtype=dtype).at[-1].set(1.0)
 
     got = jax.jit(LinearExpectation().aggregate_scaled)(
-        values=values, coefficients=coefficients, shifts=shifts, params={}
+        values=values, coefficients=coefficients, shifts=shifts, params=frozendict({})
     )
 
     np.testing.assert_allclose(np.asarray(got), 0.0, rtol=0, atol=tolerance)

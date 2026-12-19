@@ -296,7 +296,7 @@ def create_actions(grids: Grids) -> dict[ActionName, IrregSpacedGrid | DiscreteG
     return {
         "equity_choice": IrregSpacedGrid(points=_create_equity_choice_nodes(grids)),
         "housing_choice": IrregSpacedGrid(points=_create_house_nodes(grids)),
-        "housing_action": DiscreteGrid(HousingAction),
+        "housing_action": DiscreteGrid(category_class=HousingAction),
     }
 
 
@@ -329,6 +329,7 @@ def create_regional_lottery(
         support=region,
         probabilities=regional_probabilities,
         outputs={"equity": next_equity, "log_region": next_region},
+        output_order=("equity", "log_region"),
     )
 
 

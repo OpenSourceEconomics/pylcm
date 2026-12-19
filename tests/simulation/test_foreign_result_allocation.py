@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial, partialmethod
 from pathlib import Path
-from types import MappingProxyType
 from typing import Concatenate, Never, NotRequired, TypedDict, Unpack, cast
 from unittest.mock import Mock
 
@@ -19,6 +18,7 @@ from pandas.testing import assert_frame_equal
 
 import lcm.model as model_module
 from _lcm.persistence import solution as archive
+from _lcm.simulation import solution_copies
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -29,7 +29,7 @@ from _lcm.simulation.residency import (
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
 from _lcm.solution.result_snapshot import snapshot_artifact_store
-from _lcm.typing import ArtifactPayload, PytreeValue
+from _lcm.typing import ArtifactPayload, SolutionResultBoundary
 from lcm import ExecutionConfig, Model
 from lcm._solver_api import authority as authority_module
 from lcm._solver_api import entries
@@ -60,44 +60,22 @@ from tests.test_external_solver_conformance import (
 from tests.test_models.initial_nodes import initial_nodes_of
 
 
-class _EntryOwnerInputs(TypedDict):
-    original_inputs: SimulationEntryInputs | None
-    solution: model_module._SolutionResultBoundary | None
-    model_roots: tuple[PytreeValue, ...]
-    devices: tuple[jax.Device, ...]
-    budget_bytes: int
-    operations: NotRequired[ProfiledSimulationOperations]
-
-
 class _ForeignResolution(TypedDict):
-    solution: model_module._SolutionResultBoundary
+    solution: SolutionResultBoundary
     flat_params: model_module.FlatParams
     expected_fingerprint: str
-    array_copier: NotRequired[model_module._ArrayCopier | None]
-    native_values: NotRequired[model_module.NativeValueMaterializer | None]
     process_grid_resolver: NotRequired[model_module.ProcessGridResolver | None]
+    entry_allocations: SimulationEntryAllocations | None
 
 
 class _SolutionCopyInputs(TypedDict):
     value: entries.ArtifactPayload | entries._LazyEntry
     label: str
-    array_copier: NotRequired[entries._ArrayCopier | None]
+    array_copier: entries._ArrayCopier | None
 
 
 class _UnadmittedForeignCopyError(AssertionError):
     """A concrete copy reached the eager allocator inside foreign resolution."""
-
-
-def _capture_owner(monkeypatch: pytest.MonkeyPatch) -> list[SimulationEntryAllocations]:
-    owners: list[SimulationEntryAllocations] = []
-
-    def create(**arguments: Unpack[_EntryOwnerInputs]) -> SimulationEntryAllocations:
-        owner = SimulationEntryAllocations(**arguments)
-        owners.append(owner)
-        return owner
-
-    monkeypatch.setattr(model_module, "SimulationEntryAllocations", create)
-    return owners
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -106,19 +84,24 @@ def _guard_foreign_resolution[Result](
     *,
     original: Callable[..., Result],
     monkeypatch: pytest.MonkeyPatch,
-    owners: list[SimulationEntryAllocations],
     lower_budget: bool,
     reached: list[bool],
     **arguments: Unpack[_ForeignResolution],
 ) -> Result:
-    owner = owners[-1]
+    owner = arguments["entry_allocations"]
+    assert owner is not None
     reached.append(True)
     live = owner.snapshot()
     if lower_budget:
-        owner.budget_bytes = max(
-            sum(stop - start for start, stop in spans) for spans in live.spans.values()
+        owner = replace(
+            owner,
+            budget_bytes=max(
+                sum(stop - start for start, stop in spans)
+                for spans in live.spans.values()
+            ),
         )
         assert owner.budget_bytes > 1
+        arguments["entry_allocations"] = owner
     array = jnp.array
 
     def wrap_array[Value, **P, ArrayResult](
@@ -162,7 +145,6 @@ def test_public_foreign_snapshot_admits_before_private_copy(
     owned = model.solve(params=params, log_level="off")
     foreign = replace(owned)
     assert foreign._engine_view is None
-    owners = _capture_owner(monkeypatch)
     reached: list[bool] = []
     monkeypatch.setattr(
         Model,
@@ -171,7 +153,6 @@ def test_public_foreign_snapshot_admits_before_private_copy(
             _guard_foreign_resolution,
             original=Model._consume_foreign_solution,
             monkeypatch=monkeypatch,
-            owners=owners,
             lower_budget=lower_budget,
             reached=reached,
         ),
@@ -200,7 +181,6 @@ def test_foreign_copy_bank_is_live_before_the_next_copy(
         execution_config=ExecutionConfig(device_memory_bytes=2**28)
     )
     foreign = replace(model.solve(params=params, log_level="off"))
-    owners = _capture_owner(monkeypatch)
     copied: list[weakref.ReferenceType[jax.Array]] = []
     inspected: list[bool] = []
     original = entries._copy_solution_value
@@ -209,25 +189,28 @@ def test_foreign_copy_bank_is_live_before_the_next_copy(
         *,
         value: ArtifactPayload | entries._LazyEntry,
         label: str,
-        array_copier: entries._ArrayCopier | None = None,
-    ) -> entries._SolutionValue:
+        array_copier: entries._ArrayCopier | None,
+    ) -> tuple[entries._OwnedSolutionValue, entries._ArrayCopier | None]:
         still_live = tuple(leaf for ref in copied if (leaf := ref()) is not None)
         if still_live:
             inspected.append(True)
+            assert isinstance(array_copier, SimulationEntryAllocations)
             expected = measure_buffer_footprint(tree=still_live)
             missing = resident_bytes_by_device(
                 live=expected,
-                arguments=owners[-1].snapshot(),
+                arguments=array_copier.snapshot(),
                 devices=tuple(expected.spans),
             )
             assert not any(missing.values()), (
                 f"Live foreign copies missing before the next copy: {dict(missing)}"
             )
-        result = original(value=value, label=label, array_copier=array_copier)
+        result, array_copier = original(
+            value=value, label=label, array_copier=array_copier
+        )
         if isinstance(result, jax.Array):
             result.block_until_ready()
             copied.append(weakref.ref(result))
-        return result
+        return result, array_copier
 
     monkeypatch.setattr(entries, "_copy_solution_value", observe)
     model.simulate(
@@ -275,7 +258,7 @@ def test_generous_budget_foreign_copy_is_valid_and_preserves_originals() -> None
         check_exact=True,
     )
     assert len(foreign._consumed_views) == 1
-    resolved = next(iter(foreign._consumed_views.values()))
+    resolved = next(iter(foreign._consumed_views.entries.values()))
     assert isinstance(resolved, tuple)
     values = resolved[0]
     copied = measure_buffer_footprint(tree=values)
@@ -285,7 +268,7 @@ def test_generous_budget_foreign_copy_is_valid_and_preserves_originals() -> None
     )
     complete = resident_bytes_by_device(
         live=copied,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=tuple(copied.spans),
     )
     assert dict(exclusive) == dict(complete)
@@ -315,19 +298,22 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
         execution_config=ExecutionConfig(device_memory_bytes=2**28)
     )
     foreign = replace(model.solve(params=params, log_level="off"))
-    owners = _capture_owner(monkeypatch)
+    owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
+    operations: list[ProfiledSimulationOperations] = []
     copied: list[weakref.ReferenceType[jax.Array]] = []
-    original = SimulationEntryAllocations.copy_solution_leaf
+    original = SimulationEntryAllocations.with_copied_leaf
 
-    # keyword-only-exempt: library-callback=functools.partialmethod
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe(
         self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
-    ) -> jax.Array:
-        result = original(self, leaf=leaf, label=label)
+    ) -> tuple[jax.Array, SimulationEntryAllocations]:
+        result, owner = original(self, leaf=leaf, label=label)
         copied.append(weakref.ref(result))
-        return result
+        owners.append(weakref.ref(owner))
+        operations.append(owner.operations)
+        return result, owner
 
-    monkeypatch.setattr(SimulationEntryAllocations, "copy_solution_leaf", observe)
+    monkeypatch.setattr(SimulationEntryAllocations, "with_copied_leaf", observe)
     run = partial(
         model.simulate,
         params=params,
@@ -350,18 +336,15 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
     else:
         run()
     assert copied
-    assert owners[-1]._foreign_copies == []
-    cache = owners[-1].operations
+    cache = operations[-1]
     assert cache.cache
-    owner_ref = weakref.ref(owners[-1])
-    owners.clear()
     gc.collect()
-    assert owner_ref() is None
+    assert all(owner_ref() is None for owner_ref in owners)
     if fail_validation:
         assert not foreign._consumed_views
         assert all(ref() is None for ref in copied)
     else:
-        resolved = next(iter(foreign._consumed_views.values()))
+        resolved = next(iter(foreign._consumed_views.entries.values()))
         retained = {
             id(leaf)
             for leaf in jax.tree.leaves(resolved)
@@ -371,8 +354,8 @@ def test_foreign_copy_owners_release_and_never_enter_the_compiler_cache(
         before = len(copied)
         run()
         assert len(copied) == before
-        assert next(iter(foreign._consumed_views.values())) is resolved
-    assert not cache.in_flight
+        assert next(iter(foreign._consumed_views.entries.values())) is resolved
+    assert not cache._in_flight
 
 
 def test_growing_copy_bank_rechecks_the_same_compiled_candidate(
@@ -386,15 +369,15 @@ def test_growing_copy_bank_rechecks_the_same_compiled_candidate(
         devices=tuple(source.devices()),
         budget_bytes=2**20,
     )
-    owner.copy_solution_leaf(leaf=source, label="first")
+    _, owner = owner.with_copied_leaf(leaf=source, label="first")
     compiled = next(iter(owner.operations.cache.values()))
     external = resident_bytes_by_device(
         live=owner.snapshot(),
         arguments=measure_buffer_footprint(tree=source),
         devices=owner.devices,
     )
-    owner.budget_bytes = max(external.values()) + compiled.peak_bytes
-    owner.copy_solution_leaf(leaf=source, label="second")
+    owner = replace(owner, budget_bytes=max(external.values()) + compiled.peak_bytes)
+    _, owner = owner.with_copied_leaf(leaf=source, label="second")
     assert next(iter(owner.operations.cache.values())) is compiled
 
     def forbidden[Ignored](*args: Ignored, **kwargs: Ignored) -> Never:
@@ -403,10 +386,9 @@ def test_growing_copy_bank_rechecks_the_same_compiled_candidate(
 
     monkeypatch.setattr(jax.stages.Compiled, "__call__", forbidden)
     with pytest.raises(ExecutionPlanningError, match="budget"):
-        owner.copy_solution_leaf(leaf=source, label="third")
-    assert len(owner._foreign_copies) == 2
+        owner.with_copied_leaf(leaf=source, label="third")
+    assert len(owner.foreign_copies) == 2
     assert len(owner.operations.cache) == 1
-    owner.close()
 
 
 @pytest.mark.parametrize("preloaded", [False, True])
@@ -455,12 +437,13 @@ def test_unexpected_supplied_artifact_is_rejected_before_unprofiled_copy(
         step=0, regime="working_life", key=artifact_authority.descriptor.key
     )
     store = snapshot_artifact_store(
-        store=ArtifactStore({ref: jnp.asarray(4.0, dtype=jnp.float32)}),
-        authorities={ref: artifact_authority},
-    )
+        store=ArtifactStore(frozendict({ref: jnp.asarray(4.0, dtype=jnp.float32)})),
+        authorities=frozendict({ref: artifact_authority}),
+        array_copier=None,
+    )[0]
     foreign = replace(solution, **{channel: store})
     object.__setattr__(
-        foreign, "_artifact_authority", MappingProxyType({ref: artifact_authority})
+        foreign, "_artifact_authority", frozendict({ref: artifact_authority})
     )
     original = authority_module._copy_artifact_array_leaf
 
@@ -468,8 +451,8 @@ def test_unexpected_supplied_artifact_is_rejected_before_unprofiled_copy(
         *,
         leaf: authority_module.ArtifactLeafArray,
         label: str,
-        array_copier: authority_module._ArrayCopier | None = None,
-    ) -> jax.Array:
+        array_copier: authority_module._ArrayCopier | None,
+    ) -> tuple[jax.Array, authority_module._ArrayCopier]:
         if array_copier is None:
             raise _UnadmittedForeignCopyError(
                 "Unexpected artifact reached unprofiled copy"
@@ -565,10 +548,12 @@ def test_host_value_payload_is_rejected_before_its_unprofiled_copy(
     assert type(original_entry) is entries._CanonicalValueEntry
     host = np.asarray(original_entry.value)
     values[coordinate] = host
-    foreign = replace(owned, values=ValueStore(values))
+    foreign = replace(owned, values=ValueStore(frozendict(values)))
     original_copy = entries._copy_solution_value
 
-    def guarded_copy(**kwargs: Unpack[_SolutionCopyInputs]) -> entries._SolutionValue:
+    def guarded_copy(
+        **kwargs: Unpack[_SolutionCopyInputs],
+    ) -> tuple[entries._OwnedSolutionValue, entries._ArrayCopier | None]:
         if isinstance(kwargs["value"], np.ndarray):
             raise _UnadmittedForeignCopyError(
                 "Invalid host model value reached its copy allocator"
@@ -577,8 +562,18 @@ def test_host_value_payload_is_rejected_before_its_unprofiled_copy(
 
     monkeypatch.setattr(entries, "_copy_solution_value", guarded_copy)
     with pytest.raises(AssertionError, match="host model value"):
-        entries._copy_solution_value(value=host, label="positive control")
+        entries._copy_solution_value(
+            value=host, label="positive control", array_copier=None
+        )[0]
     with pytest.raises(InvalidSimulationInputError, match="JAX"):
         model.simulate(
             params=params, initial_conditions=initial, solution=foreign, log_level="off"
         )
+
+
+def test_the_copy_body_makes_a_buffer_that_outlives_its_source() -> None:
+    """The private copy stays readable after its source buffer is deleted."""
+    source = jnp.arange(4.0)
+    copied = solution_copies._copy_value_leaf(value=source)
+    source.delete()
+    np.testing.assert_array_equal(np.asarray(copied), [0.0, 1.0, 2.0, 3.0])

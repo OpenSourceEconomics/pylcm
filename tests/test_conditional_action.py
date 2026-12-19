@@ -9,7 +9,7 @@ models solve and simulate identically.
 import functools
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -49,7 +49,6 @@ from lcm.typing import (
     DiscreteAction,
     FloatND,
     FunctionName,
-    IntND,
     ScalarInt,
 )
 from tests.conftest import assert_agrees_to_ulp
@@ -247,8 +246,20 @@ def test_conditional_action_normalizes_codes_to_sets() -> None:
 
 @pytest.mark.parametrize(
     ("listed", "stored"),
-    [((0, 1), {0, 1}), ((0, 1.0), {0.0, 1.0}), ((jnp.int32(0), 1.5), {0.0, 1.5})],
-    ids=["ints", "int-and-float", "code-and-float"],
+    [
+        ((0, 1), {0, 1}),
+        ((1, 1.0), {1.0}),
+        ((1.0, 1), {1.0}),
+        ((0, 1.0), {0.0, 1.0}),
+        ((jnp.int32(0), 1.5), {0.0, 1.5}),
+    ],
+    ids=[
+        "ints",
+        "equal-int-first",
+        "equal-float-first",
+        "int-and-float",
+        "code-and-float",
+    ],
 )
 def test_conditional_action_stores_each_condition_in_one_numeric_kind(
     *, listed: tuple[int | float | ScalarInt, ...], stored: set[int | float]
@@ -357,14 +368,18 @@ def _shift_pin(
     return ((labor == Labor.yes) & ((shift == 8) | (shift == 12))) | (hours == 0.0)
 
 
-def _get_shift_model(*, conditional: bool) -> Model:
+def _get_shift_model(
+    *,
+    conditional: bool,
+    active_when: Mapping[ActionName, ScalarInt | tuple[int, ...]] = frozendict(
+        {"labor": Labor.yes, "shift": (8, 12)}
+    ),
+) -> Model:
     """Hours are active only when working a shift of 8 or 12 hours."""
     ages = AgeGrid(start=0, inclusive_stop=3, step="Y")
     if conditional:
         hours = ConditionalAction(
-            grid=HOURS_GRID,
-            active_when={"labor": Labor.yes, "shift": (8, 12)},
-            inactive_value=0.0,
+            grid=HOURS_GRID, active_when=active_when, inactive_value=0.0
         )
         constraints = {"borrowing": _borrowing}
     else:
@@ -392,6 +407,19 @@ def _get_shift_model(*, conditional: bool) -> Model:
     )
 
 
+def test_written_order_of_active_when_leaves_the_model_fingerprint() -> None:
+    """`active_when` is a mapping: its written order does not reach the fingerprint."""
+    declared = _get_shift_model(
+        conditional=True, active_when={"labor": Labor.yes, "shift": (8, 12)}
+    )
+    reordered = _get_shift_model(
+        conditional=True, active_when={"shift": (12, 8), "labor": Labor.yes}
+    )
+    assert (
+        reordered._model_structure_fingerprint == declared._model_structure_fingerprint
+    )
+
+
 def _assert_same_values(*, got: Model, expected: Model) -> None:
     got_solution = got.solve(params=PARAMS, log_level="off")
     expected_solution = expected.solve(params=PARAMS, log_level="off")
@@ -414,23 +442,87 @@ def test_condition_on_two_actions_and_a_value_set_solves_like_its_pin() -> None:
     )
 
 
+_FLOAT32_LIMIT = 2**24
+
+
+@categorical(ordered=False)
+class _OneRegimeId:
+    work: ScalarInt
+
+
+def _utility_rewarding_the_top_code(
+    *, shift: DiscreteAction, hours: ContinuousAction
+) -> FloatND:
+    return 2.0 * hours + (shift - jnp.int32(_FLOAT32_LIMIT))
+
+
+@pytest.mark.parametrize(
+    "listed",
+    [
+        (0, 0.0, _FLOAT32_LIMIT),
+        (0, _FLOAT32_LIMIT),
+        (0.0, 0, _FLOAT32_LIMIT),
+        (0.0, float(_FLOAT32_LIMIT)),
+        (0, float(_FLOAT32_LIMIT)),
+    ],
+    ids=["int-float-int", "ints", "float-int-int", "floats", "int-float"],
+)
+def test_condition_on_large_integer_values_admits_no_neighbour(
+    listed: tuple[int | float, ...],
+) -> None:
+    """A condition on integer values compares them as integers at any precision.
+
+    `2**24 + 1` is not listed and rounds to `2**24` in float32. The hours may be
+    positive only at the listed `2**24`, worth 2; at `2**24 + 1` they are pinned
+    to 0, worth 1.
+    """
+    shift = DiscreteGrid(
+        values=np.asarray([0, _FLOAT32_LIMIT, _FLOAT32_LIMIT + 1], dtype=np.int32)
+    )
+    hours = ConditionalAction(
+        grid=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+        active_when={"shift": listed},
+        inactive_value=0.0,
+    )
+    model = Model(
+        n_periods=1,
+        regimes={
+            "work": Regime(
+                actions={"shift": shift, "hours": hours},
+                functions={"utility": _utility_rewarding_the_top_code},
+            )
+        },
+        regime_id_class=_OneRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "work"}),
+        edges={},
+    )
+    solution = model.solve(params={}, log_level="off")
+    assert float(solution.values[0]["work"].item()) == 2.0
+
+
 def _array_annotated_utility(
-    *, consumption: FloatND, hours: FloatND, labor: IntND, disutility: FloatND
+    *,
+    consumption: ContinuousAction,
+    hours: ContinuousAction,
+    labor: DiscreteAction,
+    disutility: FloatND,
 ) -> FloatND:
     return jnp.log(consumption) - disutility * (hours / 40.0) - 0.1 * labor
 
 
-def _array_annotated_pin(*, labor: IntND, hours: FloatND) -> BoolND:
+def _array_annotated_pin(*, labor: DiscreteAction, hours: ContinuousAction) -> BoolND:
     return (labor == Labor.yes) | (hours == 0.0)
 
 
 def _array_annotated_next_wealth(
-    *, wealth: FloatND, consumption: FloatND, hours: FloatND
+    *, wealth: ContinuousState, consumption: ContinuousAction, hours: ContinuousAction
 ) -> FloatND:
     return 1.03 * (wealth - consumption) + 0.1 * hours
 
 
-def _array_annotated_borrowing(*, consumption: FloatND, wealth: FloatND) -> BoolND:
+def _array_annotated_borrowing(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -573,11 +665,13 @@ def test_saved_solution_is_accepted_only_by_the_same_declaration(
             )
 
 
-def _annotated_utility(*, labor: IntND, hours: FloatND) -> FloatND:
+def _annotated_utility(*, labor: DiscreteAction, hours: ContinuousAction) -> FloatND:
     return 100.0 * (1 - labor) + hours
 
 
-def _scaled_utility(*, labor: IntND, hours: FloatND, scale: float) -> FloatND:
+def _scaled_utility(
+    *, labor: DiscreteAction, hours: ContinuousAction, scale: float
+) -> FloatND:
     return scale * (1 - labor) + hours
 
 
@@ -603,7 +697,9 @@ class _UtilityAt:
         return _annotated_utility
 
 
-def _array_annotated_hours_pin(*, labor: IntND, hours: FloatND) -> BoolND:
+def _array_annotated_hours_pin(
+    *, labor: DiscreteAction, hours: ContinuousAction
+) -> BoolND:
     return (labor == Labor.yes) | (hours == 0.0)
 
 
@@ -728,10 +824,26 @@ def _age_specialized_outputs(
 def test_age_specialized_reader_solves_looks_up_and_simulates_like_the_pin(
     *, model_level: bool, reader: _Reader, coordinate: _Coordinate
 ) -> None:
-    """When the only reader of the actions is built per age or period, whether it
-    annotates them as plain arrays, is a partial or is unannotated, the declaration
-    matches the hand-written constraint in the value function, `lookup_policy` and
-    the simulated panel."""
+    """When the only reader of the actions is built per age or period, annotated
+    with the role aliases or a partial of such a function, the declaration matches
+    the hand-written constraint in the value function, `lookup_policy` and the
+    simulated panel. An unannotated reader is refused when the model is built."""
+    if reader == "unannotated":
+        with pytest.raises(
+            ModelInitializationError,
+            match=(
+                r"(?s)function 'utility', argument 'labor': no annotation, "
+                r"expected DiscreteAction.*argument 'hours': no annotation, "
+                r"expected ContinuousAction"
+            ),
+        ):
+            _age_specialized_model(
+                conditional=True,
+                model_level=model_level,
+                reader=reader,
+                coordinate=coordinate,
+            )
+        return
     values, actions, panel = _age_specialized_outputs(
         conditional=True, model_level=model_level, reader=reader, coordinate=coordinate
     )
@@ -764,7 +876,7 @@ class _VisitRegimeId:
 
 
 def _period_utility(period: int) -> Callable[..., FloatND]:
-    def utility(*, labor: IntND, hours: FloatND) -> FloatND:
+    def utility(*, labor: DiscreteAction, hours: ContinuousAction) -> FloatND:
         return (100.0 + period) * (1 - labor) + hours
 
     return utility
@@ -834,4 +946,20 @@ def test_simulated_reader_is_bound_where_agents_visit(
     )
     np.testing.assert_allclose(
         np.asarray(solution.values[period]["working"]), expected, rtol=1e-6
+    )
+
+
+@pytest.mark.parametrize("names", [("labor", "shift"), ("shift", "labor")])
+def test_conditional_action_names_every_condition_that_lists_no_value(
+    names: tuple[ActionName, ActionName],
+) -> None:
+    """Two empty conditions give one error naming both, whatever their order."""
+    with pytest.raises(GridInitializationError) as error:
+        ConditionalAction(
+            grid=HOURS_GRID, active_when=dict.fromkeys(names, ()), inactive_value=0.0
+        )
+
+    message = str(error.value)
+    assert message.index("'labor' lists no value") < message.index(
+        "'shift' lists no value"
     )

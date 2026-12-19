@@ -15,6 +15,7 @@ from _lcm.solution.backward_induction import _period_feasibility_counter_reserva
 from _lcm.solution.diagnostics import (
     _DiagnosticRow,
     _materialize_period_feasibility_counts,
+    row_feasibility_counts,
 )
 from _lcm.solution.feasibility import (
     CountedGridSearch,
@@ -164,13 +165,13 @@ def test_native_carrier_forwards_exact_counts_to_host_diagnostics(dtype: str) ->
         output=output, continuation_key=None, regime_name="alive", period=0
     )
     assert consumed.feasibility_counts is counts
-    rows = [
+    rows = (
         _DiagnosticRow(
             regime_name="alive", period=0, age=0.0, feasibility_counts=counts
-        )
-    ]
+        ),
+    )
 
-    _materialize_period_feasibility_counts(diagnostic_rows=rows, period=0, enabled=True)
+    rows = _materialize_period_feasibility_counts(period_rows=rows, enabled=True)
 
     host_counts = rows[0].feasibility_counts
     assert isinstance(host_counts, tuple)
@@ -197,7 +198,9 @@ def test_gridsearch_roles_and_reservations_match_counter_precision() -> None:
         assert role.state_names == ()
     reservations = _period_feasibility_counter_reservations(
         active=frozenset({"alive", "other"}),
-        device_ids_by_regime={"alive": frozenset({0}), "other": frozenset({0, 1})},
+        device_ids_by_regime=frozendict(
+            {"alive": frozenset({0}), "other": frozenset({0, 1})}
+        ),
     )
     assert dict(reservations) == dict.fromkeys((0, 1), 2 * count_dtype.itemsize * 3)
 
@@ -397,3 +400,35 @@ def test_query_index_capacity_at_exact_integer_boundaries(
         assert (
             _get_padded_query_bank_size(size=size, chunk_size=chunk_size) == bank_size
         )
+
+
+def _three_channels(*, x: FloatND) -> tuple[FloatND, BoolND, BoolND]:
+    return x, x > 0, jnp.any(x > 1)
+
+
+@pytest.mark.parametrize("current_iid", [False, True])
+def test_counting_refuses_a_reducer_with_the_wrong_channels(
+    *, current_iid: bool
+) -> None:
+    """The count reads exactly the channels its current-law flag declares."""
+    function = _three_channels if not current_iid else _two_channels
+    counted = CountedGridSearch(function=function, current_iid=current_iid)
+    with pytest.raises(TypeError, match="value and feasibility channels"):
+        counted(x=jnp.ones(3))
+
+
+def _two_channels(*, x: FloatND) -> tuple[FloatND, BoolND]:
+    return x, x > 0
+
+
+def test_row_counts_keep_empty_and_other_inf_apart_and_add_per_row() -> None:
+    """Two components of one regime-period add up, each count in its own slot."""
+    rows = tuple(
+        _DiagnosticRow(
+            regime_name="alive", period=0, age=0.0, feasibility_counts=counts
+        )
+        for counts in ((3, 1), (2, 0))
+    )
+    ((key, counts),) = row_feasibility_counts(diagnostic_rows=rows).items()
+    assert key.feasibility_counts is None
+    assert counts == (5, 1)

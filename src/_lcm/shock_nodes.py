@@ -5,16 +5,14 @@ import itertools
 import json
 import math
 from fractions import Fraction
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
 import scipy
-from jax.dtypes import canonicalize_dtype
 from scipy.special import ndtr, ndtri
 from scipy.stats import qmc
 
-from _lcm.dtypes import CanonicalArrayWriter, canonical_float_dtype
+from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.shocks import (
@@ -34,6 +32,7 @@ from lcm.shocks import (
     Uniform,
     UserNodes,
     _fingerprint,
+    _ordered_laws,
     _validate_weights,
 )
 
@@ -44,10 +43,9 @@ def resolve_nodes(
     group_name: ShockGroupName,
     age: Fraction,
     coordinate_kind: str,
-    array_writer: CanonicalArrayWriter | None = None,
 ) -> NodeSet:
     continuous = tuple(
-        name for name, law in group.shocks.items() if not isinstance(law, Discrete)
+        name for name in group.order if not isinstance(group.shocks[name], Discrete)
     )
     uniform = tuple(isinstance(group.shocks[name], Uniform) for name in continuous)
     dimension = len(continuous)
@@ -59,7 +57,7 @@ def resolve_nodes(
             )
         points, weights = np.asarray(rule.nodes), np.asarray(rule.weights)
     elif isinstance(rule, Product):
-        axes = [_scalar_rule(rule=rule.rules[name]) for name in continuous]
+        axes = tuple(_scalar_rule(rule=rule.rules[name]) for name in continuous)
         points, weights = _tensor(axes)
     elif isinstance(rule, MonteCarlo | QuasiMonteCarlo):
         encoded = json.dumps(
@@ -101,44 +99,20 @@ def resolve_nodes(
     else:
         raise ShockDeclarationError("Unsupported or missing node rule.")
     _validate_weights(weights=weights, rule=type(rule).__name__)
-    rounded_weights = (
-        jnp.asarray(weights)
-        if array_writer is None
-        else array_writer(
-            value=weights,
-            dtype=np.dtype(canonicalize_dtype(weights.dtype)),
-            name=f"{group_name}:validation_weights",
-        )
-    )
+    rounded_weights = jnp.asarray(weights)
     _validate_weights(weights=np.asarray(rounded_weights), rule=type(rule).__name__)
     del rounded_weights
     points, weights, codes = _enumerate_categories(
         group=group, points=points, weights=weights, continuous=continuous
     )
-    active_nodes = (
-        jnp.asarray(points, dtype=jnp.result_type(0.0))
-        if array_writer is None
-        else array_writer(
-            value=points,
-            dtype=np.dtype(canonical_float_dtype()),
-            name=f"{group_name}:base_nodes",
-        )
-    )
-    active_weights = (
-        jnp.asarray(weights, dtype=jnp.result_type(0.0))
-        if array_writer is None
-        else array_writer(
-            value=weights,
-            dtype=np.dtype(canonical_float_dtype()),
-            name=f"{group_name}:weights",
-        )
-    )
+    active_nodes = jnp.asarray(points, dtype=jnp.result_type(0.0))
+    active_weights = jnp.asarray(weights, dtype=jnp.result_type(0.0))
     identity = _fingerprint(
         (
             "shock-node-rule",
             1,
             group.nodes,
-            tuple(group.shocks),
+            group.order,
             group_name,
             coordinate_kind,
             (age.numerator, age.denominator),
@@ -160,17 +134,9 @@ def resolve_nodes(
     return NodeSet(
         base_nodes=active_nodes,
         weights=active_weights,
-        discrete_codes=MappingProxyType(
+        discrete_codes=frozendict(
             {
-                name: (
-                    jnp.asarray(values, dtype=jnp.int32)
-                    if array_writer is None
-                    else array_writer(
-                        value=values,
-                        dtype=np.dtype(np.int32),
-                        name=f"{group_name}:codes:{name}",
-                    )
-                )
+                name: jnp.asarray(values, dtype=jnp.int32)
                 for name, values in codes.items()
             }
         ),
@@ -195,7 +161,9 @@ def _scalar_rule(*, rule: ScalarRule) -> tuple[HostArray, HostArray]:
     raise ShockDeclarationError("Unsupported scalar rule.")
 
 
-def _tensor(axes: list[tuple[HostArray, HostArray]]) -> tuple[HostArray, HostArray]:
+def _tensor(
+    axes: tuple[tuple[HostArray, HostArray], ...],
+) -> tuple[HostArray, HostArray]:
     if not axes:
         return np.zeros((1, 0)), np.ones(1)
     nodes = np.stack(
@@ -213,22 +181,31 @@ def _enumerate_categories(
     points: HostArray,
     weights: HostArray,
     continuous: tuple[ShockName, ...],
-) -> tuple[HostArray, HostArray, dict[ShockName, HostArray]]:
+) -> tuple[HostArray, HostArray, frozendict[ShockName, HostArray]]:
     discrete = {
-        name: DiscreteGrid(law.categories).codes
-        for name, law in group.shocks.items()
+        name: DiscreteGrid(category_class=law.categories).codes
+        for name, law in _ordered_laws(group=group)
         if isinstance(law, Discrete)
     }
-    category_rows = tuple(itertools.product(*discrete.values()))
+    discrete_names = tuple(name for name in group.order if name in discrete)
+    category_rows = tuple(
+        itertools.product(
+            *values_in_order(mapping=frozendict(discrete), names=discrete_names)
+        )
+    )
     if not category_rows:
         category_rows = ((),)
     repeats = len(category_rows)
     base = np.zeros((len(points) * repeats, len(group.shocks)))
-    codes = {
-        name: np.tile(np.asarray([row[column] for row in category_rows]), len(points))
-        for column, name in enumerate(discrete)
-    }
-    for column, name in enumerate(group.shocks):
+    codes = frozendict(
+        {
+            name: np.tile(
+                np.asarray([row[column] for row in category_rows]), len(points)
+            )
+            for column, name in enumerate(discrete_names)
+        }
+    )
+    for column, name in enumerate(group.order):
         if name in continuous:
             base[:, column] = np.repeat(points[:, continuous.index(name)], repeats)
         else:

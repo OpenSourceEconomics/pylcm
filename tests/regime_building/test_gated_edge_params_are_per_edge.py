@@ -14,11 +14,11 @@ creation rather than turned into a parameter.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import pytest
 
+from _lcm.params.regime_template import create_variable_owners
 from lcm import (
     AgeGrid,
     AgeRange,
@@ -107,10 +107,10 @@ def _gate(*, x: ContinuousState, marriage_bonus: float) -> BoolND:
 def _build_model(
     *,
     with_bystander: bool,
-    replaced: Mapping[RegimeName, Regime] = MappingProxyType({}),
+    replaced: Mapping[RegimeName, Regime] = frozendict({}),
     law: Callable[..., FloatND] = _certain_target,
     projection: UserFunction = _identity_x,
-    fixed_params: UserParams = MappingProxyType({}),
+    fixed_params: UserParams = frozendict({}),
 ) -> Model:
     regimes = {
         "source": Regime(
@@ -297,6 +297,16 @@ def test_a_function_reading_another_regimes_state_is_refused(
         _build_model(
             with_bystander=True, replaced={"source": _source_reading_bonus(reader)}
         )
+
+
+def test_shared_variable_owners_follow_regime_ids() -> None:
+    """Both the state and action diagnostics follow the declared ID sequence."""
+    regime = _source_reading_bonus("function")
+    owners = create_variable_owners(
+        user_regimes=frozendict({"early": regime, "late": regime}),
+        regime_names=("late", "early"),
+    )
+    assert owners["work"] == owners["x"] == ("late", "early")
 
 
 def test_a_function_reading_another_regimes_action_is_refused() -> None:

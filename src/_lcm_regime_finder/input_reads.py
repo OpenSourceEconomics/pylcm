@@ -5,11 +5,11 @@ callbacks. After freezing, loaders can open only registered input identities.
 The single-owner contract excludes concurrent namespace mutation.
 """
 from dataclasses import dataclass
-from collections.abc import Mapping
-from .records import JSONValue
 import json
 from pathlib import Path
-from types import MappingProxyType
+from typing import Literal
+
+type ReadEdge = tuple[Path, str, Path, Literal["supplied_parent", "resolved_parent"]]
 
 
 def absolute_name(path):
@@ -43,10 +43,9 @@ class DocumentContext:
 @dataclass(frozen=True)
 class InputReads:
     identities: tuple[InputIdentity, ...]
-    paths: Mapping[Path, Path]
-    documents: Mapping[Path, JSONValue]
-    texts: Mapping[Path, str]
-    edges: tuple
+    paths: frozendict[Path, Path]
+    texts: frozendict[Path, str]
+    edges: tuple[ReadEdge, ...]
 
     def bind(self, path):
         name = absolute_name(path)
@@ -66,9 +65,8 @@ class InputReads:
         return self.bind(path).read_bytes()
 
     def document(self, path, *, fresh=False):
-        resolved = self.bind(path)
-        if fresh: return json.loads(resolved.read_text())
-        return self.documents[resolved] if resolved in self.documents else json.loads(self.read_text(path))
+        """Decode a private tree from the observed text unless a reread is requested."""
+        return json.loads(self.bind(path).read_text() if fresh else self.read_text(path))
 
     def child(self, document, label, locator, *, base, confined=False):
         path = self.context(document).child(locator, base=base, confined=confined)
@@ -78,8 +76,10 @@ class InputReads:
 
 class ReadDiscovery:
     def __init__(self):
-        self.paths, self.documents, self.texts, self.identities = {}, {}, {}, {}
-        self.edges = []
+        self.paths: dict[Path, Path] = {}
+        self.texts: dict[Path, str] = {}
+        self.identities: dict[Path, InputIdentity] = {}
+        self.edges: list[ReadEdge] = []
 
     def bind(self, path):
         name = absolute_name(path)
@@ -105,11 +105,7 @@ class ReadDiscovery:
         return self.bind(path).read_bytes()
 
     def document(self, path, *, fresh=False):
-        resolved = self.bind(path)
-        if fresh: return json.loads(resolved.read_text())
-        if resolved not in self.documents:
-            self.documents[resolved] = json.loads(self.read_text(path))
-        return self.documents[resolved]
+        return json.loads(self.bind(path).read_text() if fresh else self.read_text(path))
 
     def child(self, document, label, locator, *, base, confined=False):
         path = self.context(document).child(locator, base=base, confined=confined)
@@ -119,11 +115,13 @@ class ReadDiscovery:
             self.edges.append(edge)
         return path
 
-    def freeze(self):
-        return InputReads(tuple(self.identities.values()),
-                          MappingProxyType(dict(self.paths)),
-                          MappingProxyType(dict(self.documents)),
-                          MappingProxyType(dict(self.texts)), tuple(self.edges))
+    def freeze(self) -> InputReads:
+        return InputReads(
+            identities=tuple(self.identities[name] for name in sorted(self.identities)),
+            paths=frozendict(self.paths),
+            texts=frozendict(self.texts),
+            edges=tuple(self.edges),
+        )
 
 
 def discover_inputs(paths):

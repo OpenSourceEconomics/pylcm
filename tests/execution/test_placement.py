@@ -1,7 +1,5 @@
 """Submesh placement: which devices each regime's nodes run on."""
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import pytest
 
@@ -90,7 +88,7 @@ def test_the_devices_of_an_unplanned_regime_are_refused() -> None:
 
 def test_a_runtime_point_state_is_weighted_by_its_declared_extent() -> None:
     """A state whose points arrive with the params weighs its declared count."""
-    state_grids = MappingProxyType(
+    state_grids = frozendict(
         {
             "wealth": IrregSpacedGrid(n_points=5),
             "health": LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
@@ -218,5 +216,5 @@ def test_a_single_device_yields_device_zero_for_every_regime() -> None:
     )
 
     assert placement == SubmeshPlacement(
-        device_ids_by_regime=MappingProxyType({"a": (0,), "b": (0,)}), n_devices=1
+        device_ids_by_regime=frozendict({"a": (0,), "b": (0,)}), n_devices=1
     )

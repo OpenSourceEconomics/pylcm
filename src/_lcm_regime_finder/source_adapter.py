@@ -8,7 +8,7 @@ Only original model source and ordinary parameter/grid inputs are accepted.
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 import hashlib
 import itertools
 import json
@@ -53,41 +53,39 @@ class Declaration:
         return default
 
 
-_CONSTRUCTORS = {
+_CONSTRUCTORS = frozenset({
     "Regime", "Model", "AgeGrid", "AgeRange", "PeriodRange", "Periods",
     "DiscreteGrid", "LinSpacedGrid", "IrregSpacedGrid", "NormalIIDProcess",
     "TauchenAR1Process", "Phased", "Transition", "StochasticTransition",
     "ExtremeValueTasteShocks", "InitialNodes", "ByAge", "ByPeriod",
     "LinearAggregator", "fixed_transition",
     "ProjectedRegimeValue", "MemberRoute", "Gate",
-    # The route's spelling in sources written before it was named `MemberRoute`.
-    "StakeholderRoute",
-}
-_BINARY = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+})
+_BINARY = frozendict({ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
            ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv,
            ast.Mod: operator.mod, ast.Pow: operator.pow,
-           ast.BitOr: operator.or_, ast.BitAnd: operator.and_}
-_COMPARISON: Mapping[type[ast.cmpop], Callable[..., bool]] = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
+           ast.BitOr: operator.or_, ast.BitAnd: operator.and_})
+_COMPARISON: frozendict[type[ast.cmpop], Callable[..., bool]] = frozendict({ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt,
                ast.GtE: operator.ge, ast.Eq: operator.eq, ast.NotEq: operator.ne,
-               ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b}  # codespell:ignore
+               ast.In: lambda a, b: a in b, ast.NotIn: lambda a, b: a not in b})  # codespell:ignore
 
-_SUPPORTED_KEYWORDS = {
-    "Model": {"ages", "regimes", "edges", "initial_nodes", "fixed_params", "regime_id_class", "enable_jit", "description"},
-    "Regime": {"states", "state_transitions", "actions", "functions", "constraints", "taste_shocks", "description"},
-    "AgeGrid": {"start", "inclusive_stop", "step"},
-    "AgeRange": {"start", "exclusive_stop"},
-    "Periods": {"values"},
-    "Transition": {"targets", "law"},
-    "DiscreteGrid": {"category_class", "values"},
-    "LinSpacedGrid": {"start", "stop", "n_points"},
-    "IrregSpacedGrid": {"points", "n_points"},
-    "NormalIIDProcess": {"mu", "sigma", "n_points", "gauss_hermite"},
-    "TauchenAR1Process": {"n_points", "mean", "rho", "sigma", "width"},
-    "Phased": {"solve", "simulate"},
-    "StochasticTransition": {"func"},
-    "ExtremeValueTasteShocks": set(),
-    "fixed_transition": set(),
-}
+_SUPPORTED_KEYWORDS = frozendict({
+    "Model": frozenset({"ages", "regimes", "edges", "initial_nodes", "fixed_params", "regime_id_class", "enable_jit", "description"}),
+    "Regime": frozenset({"states", "state_transitions", "actions", "functions", "constraints", "taste_shocks", "description"}),
+    "AgeGrid": frozenset({"start", "inclusive_stop", "step"}),
+    "AgeRange": frozenset({"start", "exclusive_stop"}),
+    "Periods": frozenset({"values"}),
+    "Transition": frozenset({"targets", "law"}),
+    "DiscreteGrid": frozenset({"category_class", "values"}),
+    "LinSpacedGrid": frozenset({"start", "stop", "n_points"}),
+    "IrregSpacedGrid": frozenset({"points", "n_points"}),
+    "NormalIIDProcess": frozenset({"mu", "sigma", "n_points", "gauss_hermite"}),
+    "TauchenAR1Process": frozenset({"n_points", "mean", "rho", "sigma", "width"}),
+    "Phased": frozenset({"solve", "simulate"}),
+    "StochasticTransition": frozenset({"func"}),
+    "ExtremeValueTasteShocks": frozenset(),
+    "fixed_transition": frozenset(),
+})
 
 
 def _validate_declaration(decl):
@@ -99,7 +97,7 @@ def _validate_declaration(decl):
     actual = {kw.arg for kw in decl.node.keywords}
     if None in actual or actual-allowed:
         raise SourceAdapterError(f"Unsupported {decl.kind} keywords/consumer roots: {sorted(str(x) for x in actual-allowed)}")
-    positional = 1 if decl.kind in {"DiscreteGrid", "fixed_transition"} else 0
+    positional = 1 if decl.kind == "fixed_transition" else 0
     if len(decl.node.args) > positional:
         raise SourceAdapterError(f"Unsupported positional {decl.kind} declaration")
     if decl.kind == "fixed_transition" and len(decl.node.args) != 1:
@@ -420,8 +418,6 @@ def _grid(decl):
               "kind": decl.kind, "source_anchor": decl.scope.module.anchor(decl.node)}
     if decl.kind == "DiscreteGrid":
         cat = decl.keyword("category_class")
-        if cat is None and decl.node.args:
-            cat = decl.scope.evaluate(decl.node.args[0])
         if isinstance(cat, Category):
             result.update(values=list(range(len(cat.members))), decoded_values=list(cat.members))
         else:
@@ -578,7 +574,9 @@ class CallbackAnalysis:
             temporary.lineno = fn.node.lineno; temporary.end_lineno = fn.node.end_lineno
             # Expand the local bindings for the opaque dependency calculation.
             temporary.body = [ast.Assign(targets=[ast.Name(id=k, ctx=ast.Store())], value=v)
-                              for k, v in local.items()] + temporary.body
+                              for stmt in _body_without_docstring(fn.node) if isinstance(stmt, ast.Assign)
+                              for target in stmt.targets if target.id in local
+                              for k, v in ((target.id, local[target.id]),)] + temporary.body
             key = (str(fn.module.path), temporary.name)
             old = self.dependency_cache.pop(key, None)
             result = self.opaque(Function(fn.module, temporary))
@@ -603,13 +601,13 @@ class CallbackAnalysis:
             if isinstance(value, (int, float, bool)): return repr(value)
             raise SourceAdapterError("Nonliteral attribute")
         if isinstance(node, ast.Compare):
-            operators: Mapping[type[ast.cmpop], str]={ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=",
-                         ast.Eq:"==", ast.NotEq:"!=", ast.In:"in", ast.NotIn:"not in"}  # codespell:ignore
+            operators: frozendict[type[ast.cmpop], str]=frozendict({ast.Lt:"<", ast.LtE:"<=", ast.Gt:">", ast.GtE:">=",
+                         ast.Eq:"==", ast.NotEq:"!=", ast.In:"in", ast.NotIn:"not in"})  # codespell:ignore
             return "(" + self._scalar(fn, node.left, local, seen) + " " + " ".join(
                 operators[type(op)] + " " + self._scalar(fn, rhs, local, seen)
                 for op, rhs in zip(node.ops, node.comparators)) + ")"
         if isinstance(node, ast.BinOp) and type(node.op) in _BINARY and not isinstance(node.op, (ast.BitAnd, ast.BitOr)):
-            operators = {ast.Add:"+", ast.Sub:"-", ast.Mult:"*", ast.Div:"/", ast.FloorDiv:"//", ast.Mod:"%", ast.Pow:"**"}
+            operators = frozendict({ast.Add:"+", ast.Sub:"-", ast.Mult:"*", ast.Div:"/", ast.FloorDiv:"//", ast.Mod:"%", ast.Pow:"**"})
             return f"({self._scalar(fn,node.left,local,seen)} {operators[type(node.op)]} {self._scalar(fn,node.right,local,seen)})"
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
             return f"({'-' if isinstance(node.op,ast.USub) else '+'}{self._scalar(fn,node.operand,local,seen)})"
@@ -664,6 +662,14 @@ def _identity_law(entry, state):
     return False
 
 
+def _regime_labels(model, regimes):
+    """Return the authored category codes of the regimes."""
+    category = model.keyword("regime_id_class")
+    if not (isinstance(category, Category) and set(category.members) == regimes.keys()):
+        raise SourceAdapterError("Model requires a regime_id_class categorical whose members are the regimes keys")
+    return category.members
+
+
 def adapt_source(source_path, config=None, *, reads=None):
     """Derive one conservative finder input from original pylcm source.
 
@@ -698,9 +704,11 @@ def adapt_source(source_path, config=None, *, reads=None):
     edges = model.keyword("edges", {})
     if not isinstance(edges, dict): raise SourceAdapterError("Phase-specific routing is not in the current constructor subset")
     starts = model.keyword("initial_nodes")
-    if not isinstance(starts, (list, tuple)):
-        raise SourceAdapterError("Explicit (age, regime) initial nodes are required")
-    source_nodes = {(int(Fraction(str(age))*divisor), name) for age, name in starts}
+    if not isinstance(starts, dict):
+        raise SourceAdapterError("Initial nodes must be an explicit mapping from exact ages to regime names")
+    initial_nodes = {(int(Fraction(str(age))*divisor), name) for age, names in starts.items()
+                     for name in ((names,) if isinstance(names, str) else names)}
+    source_nodes = set(initial_nodes)
     if not source_nodes: raise SourceAdapterError("The source model declares no admitted initial nodes")
     positions = {age:i for i,age in enumerate(age_list)}
     edge_rows = {}; laws = {}
@@ -708,7 +716,7 @@ def adapt_source(source_path, config=None, *, reads=None):
         if name in edges:
             edge_rows[name], laws[name] = _edge_targets(edges[name])
         else: edge_rows[name], laws[name] = {}, None
-    todo = list(source_nodes)
+    todo = sorted(source_nodes)
     while todo:
         tick, name = todo.pop()
         if tick not in positions or name not in regimes: raise SourceAdapterError("Invalid source initial/transition node")
@@ -719,10 +727,18 @@ def adapt_source(source_path, config=None, *, reads=None):
                 nxt = (age_list[i+1], target)
                 if nxt not in source_nodes: source_nodes.add(nxt); todo.append(nxt)
     overlapping = any(sum((tick, name) in source_nodes for name in regimes)>1 for tick in age_list)
-    modes = {name:i for i,name in enumerate(regimes)} if overlapping else {}
+    regime_ids = {name: i for i, name in enumerate(_regime_labels(model, regimes))}
+    modes = regime_ids if overlapping else {}
+    admitted = {name: [] for name in regimes}
+    for tick, name in sorted(source_nodes):
+        admitted[name].append(tick)
+    schedule = sorted((ticks[0] if ticks else age_list[-1]+1, regime_ids[name], name)
+                      for name, ticks in admitted.items())
+    rank = {name: index for index, (_, _, name) in enumerate(schedule)}
     states, actions, programs = {}, {}, []
     external_parameters = {}
-    for name, declaration in regimes.items():
+    for _, _, name in schedule:
+        declaration = regimes[name]
         _validate_declaration(declaration)
         state_entries = declaration.keyword("states", {})
         action_entries = declaration.keyword("actions", {})
@@ -739,7 +755,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                     if old != new: raise SourceAdapterError(f"Different original grids for {coordinate} require per-program domains")
                 target[coordinate] = info
         analysis = CallbackAnalysis(module, functions, state_entries, action_entries, divisor)
-        ticks = sorted(t for t, n in source_nodes if n == name)
+        ticks = admitted[name]
         if not ticks: continue
         when = f"age in {ticks!r}"
         if overlapping: when += f" and source_mode == {modes[name]}"
@@ -747,9 +763,13 @@ def adapt_source(source_path, config=None, *, reads=None):
                            for c in edge_rows[name].values() for t in ticks)
         reward = analysis.opaque(functions.get("utility"))
         rows = []
-        for target, condition in edge_rows[name].items():
+        targets = edge_rows[name]
+        for _, target in sorted((rank.get(key, len(rank)), key) for key in targets):
+            condition = targets[target]
             valid = [t for t in ticks if _in_range(condition,t/divisor,age_list[0]/divisor)]
             if not valid: continue
+            if target not in regimes:
+                raise SourceAdapterError(f"Unknown source target {target}")
             updates = {}
             for coordinate in regimes[target].keyword("states", {}):
                 entry = transitions.get(coordinate)
@@ -780,7 +800,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                    "role": {"actor": "individual", "observations": ["beginning-of-stage information"],
                             "commitments": ["current action before next-state draws"], "discount_boundary": "one source period"},
                    "reward": reward, "discount": "discount_factor",
-                   "feasible": [analysis.predicate(v) for v in constraints.values()] or "True",
+                   "feasible": [analysis.predicate(constraints[key]) for key in sorted(constraints)] or "True",
                    "terminal": terminal, "terminal_payoff": reward if terminal else "0",
                    "transitions": rows, "outputs": {}, "allocation": "per_block",
                    "source_anchor": module.anchor(declaration.node)}
@@ -812,7 +832,7 @@ def adapt_source(source_path, config=None, *, reads=None):
               "external_parameters": sorted(external_parameters),
               "programs": programs, "external_report_tags": tags,
               "starts": [{"age":t,"program":n,**({"status":{"source_mode":modes[n]}} if overlapping else {})}
-                         for t,n in sorted({(int(Fraction(str(a))*divisor),n) for a,n in starts})],
+                         for t,_,n in sorted({(t,regime_ids[n],n) for t,n in initial_nodes})],
               "source_adapter": {"kind":"pylcm_ast", "status":"SUPPORTED_STATIC",
                 "execution_status":"STRUCTURAL_SOURCE_TRANSLATION_EXECUTED",
                 "native_model_execution":"NOT_RUN", "constructor":constructor,
@@ -829,7 +849,7 @@ def adapt_source(source_path, config=None, *, reads=None):
                    "Overlapping original source modes form a fixed observed status family; cross-mode coalescing is outside this adapter's class."],
                 "no_oracle_inputs":True}}
     result["source_adapter"]["unsupported"] = list(result["source_adapter"]["limitations"])
-    if overlapping: result["status_axes"] = {"source_mode":list(modes.values())}
+    if overlapping: result["status_axes"] = {"source_mode":list(range(len(modes)))}
     result["source_adapter"]["mode_labels"] = {str(v):k for k,v in modes.items()}
     return result
 
@@ -871,7 +891,7 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     result = adapt_manifest(args.manifest)
-    Path(args.output).write_text(json.dumps(result, indent=2)+"\n")
+    Path(args.output).write_text(json.dumps(result, indent=2, sort_keys=True)+"\n")
 
 
 if __name__ == "__main__":

@@ -16,8 +16,12 @@ properties anchor this:
   resolution wherever the two solves' V arrays agree.
 """
 
+import os
+import subprocess
+import sys
+import textwrap
 from dataclasses import replace
-from types import MappingProxyType
+from pathlib import Path
 
 import jax.numpy as jnp
 import numpy as np
@@ -58,6 +62,8 @@ from tests.test_models.deterministic.retirement_only import (
     RETIREMENT_LAW,
     RetirementOnlyRegimeId,
 )
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 CONSUMPTION_GRID_STEP = float(
     dcegm_variants.CONSUMPTION_GRID.to_jax()[1]
@@ -299,9 +305,9 @@ def test_dcegm_simulate_consumes_the_provided_solution() -> None:
     )
     params = _pensioned_params(n_periods=n_periods)
     solution = model.solve(params=params, log_level="debug")
-    zeroed_values = MappingProxyType(
+    zeroed_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {name: jnp.zeros_like(arr) for name, arr in regime_to_V.items()}
             )
             for period, regime_to_V in solution.values.items()
@@ -387,9 +393,9 @@ def test_dcegm_simulation_evaluates_a_phase_resolved_savings_bound() -> None:
     # smallest nodes.
     params = _pensioned_params(n_periods=n_periods, pension=2 * SMALLEST_CONSUMPTION)
     solution = model.solve(params=params, log_level="off")
-    zeroed_values = MappingProxyType(
+    zeroed_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {name: jnp.zeros_like(arr) for name, arr in regime_to_V.items()}
             )
             for period, regime_to_V in solution.values.items()
@@ -543,3 +549,117 @@ def test_dcegm_simulated_markov_health_path_matches_brute_force() -> None:
         realized["dcegm"]["health"].to_numpy(),
         realized["brute_force"]["health"].to_numpy(),
     )
+
+
+_CO_ACTIVE_DEAD_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+
+    from tests.simulation.test_simulate_dcegm import _pensioned_params
+    from tests.test_models.deterministic import dcegm_variants
+    from tests.test_models.deterministic.retirement_only import (
+        RetirementOnlyRegimeId,
+    )
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+
+    n_periods = 4
+    model = dcegm_variants.get_retirement_only_model(
+        solver="dcegm", n_periods=n_periods
+    )
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("retirement", "dead")
+    }
+    if n_devices > 1:
+        # The condition under test: the DC-EGM reader and the stateless terminal
+        # regime whose carry it reads are co-active, so they sit on different
+        # devices.
+        assert placed["retirement"] != placed["dead"], placed
+    params = _pensioned_params(n_periods=n_periods)
+    solution = model.solve(params=params, log_level="off")
+    result = model.simulate(
+        params=params,
+        solution=solution,
+        initial_conditions={
+            "wealth": jnp.array([10.0, 50.0, 150.0]),
+            "age": jnp.full(3, 40.0),
+            "regime_id": jnp.full(
+                3, RetirementOnlyRegimeId.retirement, dtype=jnp.int32
+            ),
+        },
+        seed=3,
+        log_level="off",
+    )
+    frame = result.to_dataframe(use_categorical_codes=True).reset_index()
+
+    def comparable(column):
+        return column.astype(str) if column.dtype == object else column
+
+    np.savez(
+        out,
+        **{
+            f"value/{period}/{regime}": np.asarray(value)
+            for period, by_regime in solution.values.items()
+            for regime, value in by_regime.items()
+        },
+        **{
+            f"simulated/{column}": comparable(frame[column].to_numpy())
+            for column in frame.columns
+        },
+    )
+    print("CO-ACTIVE-DEAD-OK", placed)
+    """
+)
+
+
+def _solve_and_simulate_with_co_active_dead(
+    *, n_devices: int, out: Path
+) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _CO_ACTIVE_DEAD_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=_REPO_ROOT,
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "CO-ACTIVE-DEAD-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_stateless_terminal_carry_on_another_device_matches_one_device(
+    tmp_path: Path,
+) -> None:
+    """A DC-EGM regime reads the carry of a stateless terminal regime placed apart.
+
+    On two devices the co-active `retirement` (DC-EGM) and stateless `dead`
+    regimes take different devices. `dead`'s carry template must sit on `dead`'s
+    own device, and `retirement` must receive the carry through a planned
+    transfer; the solved values and simulated outcomes are bitwise those of one
+    device.
+    """
+    reference = _solve_and_simulate_with_co_active_dead(
+        n_devices=1, out=tmp_path / "one-device.npz"
+    )
+    placed = _solve_and_simulate_with_co_active_dead(
+        n_devices=2, out=tmp_path / "two-devices.npz"
+    )
+
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)

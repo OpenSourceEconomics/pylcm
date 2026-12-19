@@ -148,6 +148,12 @@ The ACA report labels its timing measurements as follows:
 - **Warm solve + simulate** — reuses compiled code
 - **Cold solve + simulate** — first run, including compilation
 
+Each cold measurement in `_gpu_mem` starts in a new process with empty JAX and XDG cache
+directories. Its warm samples run in that process and reuse the compiled programs. The
+PR table compares these results with archived measurements from the merge base. Older
+runs could reuse compiled programs from earlier jobs. Check the cache conditions before
+attributing a change in cold time or peak host memory to the model or solver.
+
 ## Publishing Results
 
 After running benchmarks on the main branch, publish them to the dashboard:

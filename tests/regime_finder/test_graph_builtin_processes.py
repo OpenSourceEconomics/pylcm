@@ -1,5 +1,6 @@
 """Intrinsic process dependencies and query identity survive graph-only scope."""
 
+import json
 from copy import deepcopy
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
@@ -14,7 +15,11 @@ from tests.regime_finder.test_declaration_ingestion import (
     json_rows,
 )
 from _lcm_regime_finder import verify_production_result
-from tests.regime_finder.test_model_adapter import snapshot, function
+from tests.regime_finder.test_model_adapter import (
+    function,
+    snapshot,
+    with_sorted_orders,
+)
 from tests.regime_finder.test_query_owners import policy_snapshot
 
 if TYPE_CHECKING:
@@ -66,6 +71,7 @@ def test_new_iid_is_drawn_in_arrival_regime_without_a_current_value() -> None:
     source = snapshot()
     arrival = deepcopy(source["user_regimes"]["original"])
     arrival["fields"]["states"]["fresh"] = process("NormalIIDProcess")
+    arrival["fields"]["state_order"] = ["fresh", "history", "x"]
     arrival["fields"]["functions"]["utility"] = function(
         "def utility(x,fresh):\n    return x+fresh\n", ["x", "fresh"]
     )
@@ -424,7 +430,7 @@ def _conditioned_ar1_capture(
             )
         },
     )
-    return original
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize(
@@ -688,7 +694,7 @@ def _target_process_capture(
             },
         },
     )
-    return original
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize("composed", [False, True])
@@ -854,7 +860,8 @@ def source_only_draw_report() -> dict[str, JSONValue]:
         fixed_params={"discount_factor": 1.0},
         enable_jit=False,
     )
-    return find_regimes(model, facts_backend="metadata")
+    # The report is frozen; the test edits a plain copy of its declarations.
+    return json.loads(json.dumps(find_regimes(model=model, facts_backend="metadata")))
 
 
 def _create_source_only_draw_capture(*, axis: StateName) -> dict[str, JSONValue]:
@@ -876,7 +883,7 @@ def _create_source_only_draw_capture(*, axis: StateName) -> dict[str, JSONValue]
             f"def next_x(next_{axis}):\n    return next_{axis}\n", [f"next_{axis}"]
         )
     }
-    return original
+    return with_sorted_orders(original)
 
 
 def _forge_provider_report(*, analysis: dict[str, JSONValue]) -> dict[str, JSONValue]:
@@ -1100,7 +1107,7 @@ def _create_joint_draw_capture(*, axis: StateName) -> dict[str, JSONValue]:
             }
         },
     }
-    return original
+    return with_sorted_orders(original)
 
 
 @pytest.mark.parametrize("axis", ["z", "earnings_draw"])

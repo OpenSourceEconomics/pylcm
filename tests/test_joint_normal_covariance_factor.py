@@ -9,6 +9,8 @@ an intermediate product of two covariance entries leaves that range although eve
 input and every factor entry is representable.
 """
 
+import re
+from dataclasses import replace
 from fractions import Fraction
 from itertools import permutations, product
 
@@ -19,7 +21,15 @@ import pytest
 
 import lcm
 import lcm.typing
-from lcm.exceptions import GridInitializationError, InvalidInitialConditionsError
+from _lcm.processes.joint_normal_lowering import (
+    _JointNormalCoordinate,
+    validate_joint_normal_params,
+)
+from lcm.exceptions import (
+    GridInitializationError,
+    InvalidInitialConditionsError,
+    InvalidParamsError,
+)
 
 
 def _dtype_and_extreme_exponent() -> tuple[type[np.floating], int]:
@@ -461,3 +471,54 @@ def test_fixed_singular_law_refuses_an_off_support_initial_state() -> None:
             seed=521,
             log_level="off",
         )
+
+
+def _runtime_cov_grids(
+    groups: tuple[str, str],
+) -> frozendict[str, _JointNormalCoordinate]:
+    process = lcm.JointNormalIIDProcess(
+        states=("x", "y"), n_points=3, gauss_hermite=True, mean=(0.0, 0.0), cov=None
+    )
+    return frozendict(
+        {
+            f"{group}_normal_0": _JointNormalCoordinate(
+                n_points=3,
+                gauss_hermite=True,
+                mu=0.0,
+                sigma=1.0,
+                n_std=None,
+                joint=replace(process, states=(f"{group}_x", f"{group}_y")),
+                group=group,
+            )
+            for group in groups
+        }
+    )
+
+
+@pytest.mark.parametrize("groups", [("first", "second"), ("second", "first")])
+@pytest.mark.parametrize(
+    ("cov", "error", "pattern"),
+    [
+        (((1.0, 2.0), (2.0, 1.0)), InvalidParamsError, ""),
+        (((1.0, 1.0), (1.0, 1.0)), GridInitializationError, "runtime cov is singular"),
+    ],
+)
+def test_every_refused_joint_normal_process_is_named(
+    *,
+    groups: tuple[str, str],
+    cov: tuple[tuple[float, float], ...],
+    error: type[Exception],
+    pattern: str,
+) -> None:
+    """One error names every joint normal process whose runtime cov is refused."""
+    with pytest.raises(error) as info:
+        validate_joint_normal_params(
+            grids=_runtime_cov_grids(groups),
+            params=frozendict({f"{group}__cov": jnp.asarray(cov) for group in groups}),
+            regime_name="alive",
+        )
+    assert re.search(
+        rf"process 'first'.*{pattern}.*process 'second'.*{pattern}",
+        str(info.value),
+        flags=re.DOTALL,
+    )

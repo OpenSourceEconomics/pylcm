@@ -22,7 +22,7 @@ import pytest
 from jax import numpy as jnp
 
 from _lcm.params.edges import regime_kernel_params
-from _lcm.simulation.additional_targets import _compute_targets
+from _lcm.simulation.additional_targets import _compute_targets, _create_target_function
 from lcm import ExecutionConfig, Model
 from lcm.typing import BoolND, ContinuousState, FloatND, FunctionName, IntND
 from tests.conftest import DECIMAL_PRECISION
@@ -183,6 +183,20 @@ def _integer_report(*, wealth: ContinuousState) -> IntND:
     return (wealth > 1.25).astype(jnp.int32)
 
 
+def test_additional_target_dag_returns_immutable_columns() -> None:
+    """The target mapping stays immutable when JAX batches the compiled DAG."""
+    evaluate = _create_target_function(
+        functions_pool=frozendict(
+            {"positive": _positive_report, "code": _integer_report}
+        ),
+        targets=("positive", "code"),
+    )
+    columns = jax.jit(jax.vmap(evaluate))(wealth=jnp.asarray([1.0, 2.0]))
+    assert isinstance(columns, frozendict)
+    np.testing.assert_array_equal(columns["positive"], [False, True])
+    np.testing.assert_array_equal(columns["code"], [0, 1])
+
+
 def _deferred_target_model() -> Model:
     return _output_model(
         functions={
@@ -216,16 +230,19 @@ def test_deferred_targets_preserve_real_rows_and_dtypes(
     wealth = 1.0 + np.arange(n_rows, dtype=float_dtype) / 32.0
     source = wealth if leaf_kind == "numpy" else jnp.asarray(wealth)
     model = _deferred_target_model()
-    params = model._canonicalize_params(params={"offset": 0.25})
+    params = model._canonicalize_params(params={"offset": 0.25}, array_writer=None)[0]
     targets = tuple(model.user_regimes["alive"].output_only_functions)
     with jax.debug_nans(new_val=True):
         result = _compute_targets(
-            data={"period": np.zeros(n_rows, dtype=np.int32), "wealth": source},
+            data=frozendict(
+                {"period": np.zeros(n_rows, dtype=np.int32), "wealth": source}
+            ),
             targets=targets,
             regime=model._regimes["alive"],
-            regime_params=regime_kernel_params(params, regime_name="alive"),
+            regime_params=regime_kernel_params(flat_params=params, regime_name="alive"),
             agent_batch_size=capacity,
         )
+    assert isinstance(result, frozendict)
     expected = {
         "offset_report": wealth + float_dtype(0.25),
         "constant_report": np.full(n_rows, 0.5, dtype=float_dtype),
@@ -255,7 +272,10 @@ def test_deferred_targets_reuse_capacity_and_release_caller_storage(
     model = _deferred_target_model()
     params = [
         regime_kernel_params(
-            model._canonicalize_params(params={"offset": offset}), regime_name="alive"
+            flat_params=model._canonicalize_params(
+                params={"offset": offset}, array_writer=None
+            )[0],
+            regime_name="alive",
         )
         for offset in (0.25, 0.5, 0.75, 0.125)
     ]
@@ -284,10 +304,12 @@ def test_deferred_targets_reuse_capacity_and_release_caller_storage(
         ):
             events.clear()
             output = _compute_targets(
-                data={
-                    "period": np.zeros(source.shape[0], dtype=np.int32),
-                    "wealth": source,
-                },
+                data=frozendict(
+                    {
+                        "period": np.zeros(source.shape[0], dtype=np.int32),
+                        "wealth": source,
+                    }
+                ),
                 targets=("offset_report",),
                 regime=model._regimes["alive"],
                 regime_params=flat_params,

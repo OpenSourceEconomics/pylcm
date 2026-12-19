@@ -1,4 +1,3 @@
-from types import MappingProxyType
 from typing import NotRequired, Unpack
 
 import jax.numpy as jnp
@@ -17,7 +16,7 @@ from lcm_examples.mortality import get_model, get_params
 
 
 class _ValidationKwargs(TypedDict, closed=True):
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_params: FlatRegimeParams
     active_regimes_next_period: tuple[RegimeName, ...]
     regime_name: RegimeName
@@ -55,9 +54,9 @@ def test_process_params_skips_transition_validation_for_repeated_params(
     """A second call with identical params runs no per-period transition checks."""
     model = get_model(N_PERIODS)
     params = get_params(n_periods=N_PERIODS)
-    model._process_params(params)
+    model._process_params(params=params)
     n_first = len(single_calls)
-    model._process_params(get_params(n_periods=N_PERIODS))
+    model._process_params(params=get_params(n_periods=N_PERIODS))
     assert (n_first, len(single_calls)) == (n_first, n_first)
 
 
@@ -66,9 +65,9 @@ def test_process_params_revalidates_changed_params(
 ) -> None:
     """Changed params values are validated afresh."""
     model = get_model(N_PERIODS)
-    model._process_params(get_params(n_periods=N_PERIODS))
+    model._process_params(params=get_params(n_periods=N_PERIODS))
     n_first = len(single_calls)
-    model._process_params(get_params(n_periods=N_PERIODS, discount_factor=0.9))
+    model._process_params(params=get_params(n_periods=N_PERIODS, discount_factor=0.9))
     assert len(single_calls) == 2 * n_first
 
 
@@ -81,6 +80,6 @@ def test_process_params_raises_on_every_call_with_invalid_params() -> None:
     messages = []
     for _ in range(2):
         with pytest.raises(InvalidRegimeTransitionProbabilitiesError) as error:
-            model._process_params(params)
+            model._process_params(params=params)
         messages.append(str(error.value))
     assert messages[0] == messages[1]

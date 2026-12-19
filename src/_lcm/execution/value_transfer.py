@@ -9,11 +9,10 @@ operator, and fails closed on the single pair no single collective can serve.
 """
 
 import math
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from enum import StrEnum
-from types import MappingProxyType
-from typing import Protocol, TypedDict, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -29,7 +28,7 @@ from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.typing import (
     ArgumentTree,
     DataclassInstance,
-    HostArray,
+    ReadOnlyHostArray,
     RegimeName,
     StateName,
 )
@@ -79,7 +78,7 @@ class TransferOperationClass(StrEnum):
     COLLECTIVE = "collective"
 
 
-_OPERATION_CLASS_BY_KIND = MappingProxyType(
+_OPERATION_CLASS_BY_KIND = frozendict(
     {
         ValueTransferKind.ALIGNED_LOCAL: TransferOperationClass.LOCAL,
         ValueTransferKind.COPY_TO_SOURCE_LAYOUT: TransferOperationClass.DEVICE_COPY,
@@ -369,14 +368,24 @@ _select_value_view = jax.jit(
 )
 
 
-class _SelectionOperands(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class _SelectionOperands:
     """Every argument of the selection executable except the stored value."""
 
-    starts: HostArray
+    starts: ReadOnlyHostArray
+    """Start of the selected block on each selected axis, read-only."""
+
     axes: tuple[int, ...]
+    """Positions of the selected axes in the stored value."""
+
     widths: tuple[int, ...]
+    """Width of the selected block on each selected axis."""
+
     kept: tuple[bool, ...]
+    """Whether each selected axis stays in the result."""
+
     out_sharding: jax.sharding.Sharding
+    """Layout of the selected block."""
 
 
 def _selection_operands(*, transfer: ResolvedValueTransfer) -> _SelectionOperands:
@@ -385,34 +394,15 @@ def _selection_operands(*, transfer: ResolvedValueTransfer) -> _SelectionOperand
     if view is None or view.leaf is not ValueViewLeaf.SELECTED:
         msg = "Only a selected value view has a selection stage."
         raise ValueError(msg)
-    return {
-        "starts": np.asarray(
-            tuple(item.start for item in view.selections), dtype=np.int32
-        ),
-        "axes": view.selected_axes,
-        "widths": tuple(item.width for item in view.selections),
-        "kept": tuple(item.keep_axis for item in view.selections),
-        "out_sharding": _selection_sharding(view=view, layout=transfer.stored_sharding),
-    }
-
-
-@runtime_checkable
-class TransferCache(Protocol):
-    """A per-period store of transferred copies several consumers share."""
-
-    def get(self, *, transfer: ResolvedValueTransfer) -> jax.Array | None:
-        """Return the copy made for this transfer's artifact and layout, if any."""
-        ...
-
-    def put(
-        self, *, transfer: ResolvedValueTransfer, array: jax.Array, stored: jax.Array
-    ) -> None:
-        """Record the copy made for this transfer's artifact and layout.
-
-        `stored` is the pre-transfer value, so an implementation can tell a
-        genuinely new buffer from one a `device_put` returned unchanged.
-        """
-        ...
+    starts = np.asarray(tuple(item.start for item in view.selections), dtype=np.int32)
+    starts.flags.writeable = False
+    return _SelectionOperands(
+        starts=starts,
+        axes=view.selected_axes,
+        widths=tuple(item.width for item in view.selections),
+        kept=tuple(item.keep_axis for item in view.selections),
+        out_sharding=_selection_sharding(view=view, layout=transfer.stored_sharding),
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -711,6 +701,20 @@ class ResolvedValueTransfer:
         )
 
 
+@dataclass(frozen=True, kw_only=True)
+class SharedTransferCopy:
+    """A copy several consumers of one period share, made before they run."""
+
+    stored: jax.Array
+    """The stored artifact the copy was made from."""
+
+    copy: jax.Array
+    """The copy on the consumer's required layout."""
+
+
+type SharedTransferCopies = frozendict[ResolvedValueTransfer, SharedTransferCopy]
+
+
 @runtime_checkable
 class StoredValueTemplate(Protocol):
     """A stored value, or the abstract template lowering holds for it.
@@ -820,38 +824,35 @@ def apply_value_transfer(
     return copied
 
 
-def apply_value_transfer_plan(
+def apply_value_transfer_plan[T: ArgumentTree](
     *,
-    arguments: Mapping[str, ArgumentTree],
-    plan: Iterable[ResolvedValueTransfer],
-    cache: TransferCache | None = None,
+    arguments: frozendict[str, T],
+    plan: tuple[ResolvedValueTransfer, ...],
+    shared_copies: SharedTransferCopies | None = None,
     on_materialized: MaterializedTransferObserver | None = None,
-) -> MappingProxyType[str, ArgumentTree]:
+) -> frozendict[str, ArgumentTree]:
     """Apply a transfer plan to an immutable copy of a core-argument tree.
 
-    `arguments` may be the plain keyword dict an executable call receives; the
-    returned copy is frozen.
-
-    With a `cache`, a transfer marked as reused by several consumers is
-    executed once per cache lifetime and served from the cache afterwards.
+    With `shared_copies`, a transfer marked as reused by several consumers
+    that makes a copy is served the copy its owner made before the dispatch,
+    after checking that the leaf it replaces is the stored artifact that copy
+    was made from; a transfer the mapping lacks is an `ExecutionPlanningError`.
     An `ALIGNED_LOCAL` transfer without a selection returns the stored value's
-    own buffer, so the cache serves it like any other but its `put` never
-    registers it: the buffer it names already belongs to the stored artifact.
-    A selected view's block is fresh even on an aligned layout and is
-    registered like any copy.
+    own buffer and is applied as it is. Without `shared_copies` every transfer
+    is applied per call.
 
     A source locator is the read's named argument, or ``channel.value`` when it
     names none, followed by ``path``. Each locator may occur once in a plan.
-    Mappings are rebuilt in their original iteration order and frozen; tuples
+    Mappings are rebuilt by key and frozen; tuples
     remain tuples. Other containers are unsupported, so lowering and runtime
     dispatch cannot silently disagree about traversal.
     """
     if not isinstance(arguments, Mapping):
         msg = "Core arguments for a value-transfer plan must be a mapping."
         raise TypeError(msg)
-    transfers = tuple(plan)
+    transfers = plan
     seen: set[tuple[str, tuple[str | int, ...]]] = set()
-    result = MappingProxyType(dict(arguments))
+    result: frozendict[str, ArgumentTree] = frozendict(arguments)
     for transfer in transfers:
         if not isinstance(transfer, ResolvedValueTransfer):
             msg = "A value-transfer plan may contain only ResolvedValueTransfer items."
@@ -873,12 +874,12 @@ def apply_value_transfer_plan(
             path=path,
             transfer=transfer,
             traversed=(root,),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
-        updated = dict(result)
+        updated = dict[str, ArgumentTree](result)
         updated[root] = replaced
-        result = MappingProxyType(updated)
+        result = frozendict(updated)
     return result
 
 
@@ -971,13 +972,16 @@ def _replace_transfer_leaf(
     path: tuple[str | int, ...],
     transfer: ResolvedValueTransfer,
     traversed: tuple[str | int, ...],
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> ArgumentTree:
     """Rebuild one supported argument branch and replace its selected leaf."""
     if not path:
         return _transferred_leaf(
-            node=node, transfer=transfer, cache=cache, on_materialized=on_materialized
+            node=node,
+            transfer=transfer,
+            shared_copies=shared_copies,
+            on_materialized=on_materialized,
         )
     segment, *remaining = path
     rest = tuple(remaining)
@@ -991,10 +995,10 @@ def _replace_transfer_leaf(
             path=rest,
             transfer=transfer,
             traversed=(*traversed, segment),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
-        return MappingProxyType(updated)
+        return frozendict(updated)
     if isinstance(node, tuple):
         if type(segment) is not int:
             msg = (
@@ -1008,16 +1012,16 @@ def _replace_transfer_leaf(
                 f"{traversed!r}."
             )
             raise IndexError(msg)
-        updated = list(node)
-        updated[segment] = _replace_transfer_leaf(
+        elements = list(node)
+        elements[segment] = _replace_transfer_leaf(
             node=node[segment],
             path=rest,
             transfer=transfer,
             traversed=(*traversed, segment),
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
-        return tuple(updated)
+        return tuple(elements)
     if is_dataclass(node) and not isinstance(node, type):
         return _replace_dataclass_field(
             node=node,
@@ -1025,7 +1029,7 @@ def _replace_transfer_leaf(
             path=rest,
             transfer=transfer,
             traversed=traversed,
-            cache=cache,
+            shared_copies=shared_copies,
             on_materialized=on_materialized,
         )
     msg = (
@@ -1040,25 +1044,35 @@ def _transferred_leaf(
     *,
     node: ArgumentTree,
     transfer: ResolvedValueTransfer,
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> jax.Array:
-    """Apply one transfer to the selected leaf, sharing a copy where one is cached."""
-    if cache is None or not transfer.reused_by_several_consumers:
+    """Apply one transfer to the selected leaf, or serve the shared copy made for it."""
+    if (
+        shared_copies is None
+        or not transfer.reused_by_several_consumers
+        or transfer.delivers_stored_buffer
+    ):
         return apply_value_transfer(
             value=node, transfer=transfer, on_materialized=on_materialized
         )
-    cached = cache.get(transfer=transfer)
-    if cached is not None and not cached.is_deleted():
-        return cached
-    copied = apply_value_transfer(
-        value=node, transfer=transfer, on_materialized=on_materialized
-    )
-    if not isinstance(node, jax.Array):
-        msg = "A cached transfer's pre-transfer value must be a concrete JAX array."
-        raise TypeError(msg)
-    cache.put(transfer=transfer, array=copied, stored=node)
-    return copied
+    shared = shared_copies.get(transfer)
+    if shared is None:
+        msg = (
+            "No shared copy was prepared for a transfer several consumers "
+            f"share: {transfer.target!r} read by {transfer.source!r}."
+        )
+        raise ExecutionPlanningError(msg)
+    if node is not shared.stored:
+        msg = (
+            f"The value {transfer.source!r} reads is not the stored artifact "
+            f"{transfer.target!r} its shared copy was made from."
+        )
+        raise ExecutionPlanningError(msg)
+    if shared.copy.is_deleted():
+        msg = f"The shared copy of {transfer.target!r} was deleted while still read."
+        raise ExecutionPlanningError(msg)
+    return shared.copy
 
 
 def _replace_dataclass_field(
@@ -1068,7 +1082,7 @@ def _replace_dataclass_field(
     path: tuple[str | int, ...],
     transfer: ResolvedValueTransfer,
     traversed: tuple[str | int, ...],
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     on_materialized: MaterializedTransferObserver | None,
 ) -> DataclassInstance:
     """Rebuild one dataclass branch field by field around the replaced leaf.
@@ -1098,7 +1112,7 @@ def _replace_dataclass_field(
                 path=path,
                 transfer=transfer,
                 traversed=(*traversed, segment),
-                cache=cache,
+                shared_copies=shared_copies,
                 on_materialized=on_materialized,
             )
         },
@@ -1325,14 +1339,21 @@ def _select_stored_block(
     reads it, or the consumer it is passed to, has finished.
     """
     operands = _selection_operands(transfer=transfer)
-    selected = _select_value_view(value=stored, **operands)
+    selected = _select_value_view(
+        value=stored,
+        starts=operands.starts,
+        axes=operands.axes,
+        widths=operands.widths,
+        kept=operands.kept,
+        out_sharding=operands.out_sharding,
+    )
     if on_materialized is not None:
         on_materialized(transfer=transfer, array=selected)
     _assert_value_metadata(
         value=selected,
         expected_shape=transfer.consumer_shape,
         expected_dtype=transfer.expected_dtype,
-        expected_sharding=operands["out_sharding"],
+        expected_sharding=operands.out_sharding,
         label="selected",
     )
     view = transfer.view

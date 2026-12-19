@@ -12,7 +12,6 @@ target or into that member's fallback::
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -27,6 +26,7 @@ from _lcm.regime_building.processing import (
 )
 from _lcm.regime_law import RegimeLaws
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import PeriodToRegimeToSimulationPolicy, PeriodToRegimeToVArr
 from _lcm.user_regime_validation import validate_regime_law
 from _lcm.utils.logging import get_logger
@@ -60,6 +60,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
 )
+from tests.collective_fixtures import policies_not_on_disk
 from tests.conftest import bind_laws, build_prepared_structure
 from tests.regime_building.test_collective_regime_simulate import (
     _dissolution_cost_f,
@@ -223,7 +224,7 @@ def _make_consent_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_f, "m": _u_married_m}
+                utilities={"m": _u_married_m, "f": _u_married_f}, tie_order=("f", "m")
             )
         },
     )
@@ -242,9 +243,15 @@ def _solve_consent(
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
+            regime_order=(
+                "single_f",
+                "single_f_terminal",
+                "single_m_terminal",
+                "married_terminal",
+            ),
             user_regimes=finalize_regimes(
-                user_regimes=_make_consent_regimes(),
-                derived_categoricals={},
+                user_regimes=frozendict(_make_consent_regimes()),
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,
@@ -253,14 +260,14 @@ def _solve_consent(
             laws=laws,
         ),
         user_regimes=finalize_regimes(
-            user_regimes=_make_consent_regimes(),
-            derived_categoricals={},
+            user_regimes=frozendict(_make_consent_regimes()),
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
             laws=laws,
         ),
         ages=ages,
-        regime_names_to_ids=MappingProxyType(
+        regime_names_to_ids=frozendict(
             {
                 "single_f": jnp.int32(0),
                 "single_f_terminal": jnp.int32(1),
@@ -270,14 +277,14 @@ def _solve_consent(
         ),
         enable_jit=enable_jit,
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "single_f": MappingProxyType(
+            "single_f": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "single_f_terminal": MappingProxyType({}),
-            "single_m_terminal": MappingProxyType({}),
-            "married_terminal": MappingProxyType({}),
+            "single_f_terminal": frozendict(),
+            "single_m_terminal": frozendict(),
+            "married_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -288,7 +295,11 @@ def _solve_consent(
         logger=get_logger(log_level="off"),
         enable_jit=enable_jit,
     )
-    return _bi_result.value_functions, _bi_result.simulation_policies
+    values = _bi_result.value_functions
+    policies = _bi_result.simulation_policies
+    assert values_not_on_disk(values)
+    assert policies_not_on_disk(policies)
+    return values, policies
 
 
 def test_consent_routes_marriage_value_and_single_value() -> None:
@@ -357,9 +368,15 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
     with pytest.raises(NotImplementedError, match="members"):
         process_regimes(
             prepared_structure=build_prepared_structure(
+                regime_order=(
+                    "single_f",
+                    "single_f_terminal",
+                    "single_m_terminal",
+                    "married_terminal",
+                ),
                 user_regimes=finalize_regimes(
-                    user_regimes=regimes,
-                    derived_categoricals={},
+                    user_regimes=frozendict(regimes),
+                    derived_categoricals=frozendict(),
                     koopmans_aggregator=LinearAggregator(),
                     certainty_equivalent=LinearExpectation(),
                     laws=laws,
@@ -368,15 +385,25 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
                 laws=laws,
             ),
             user_regimes=finalize_regimes(
-                user_regimes=regimes,
-                derived_categoricals={},
+                user_regimes=frozendict(regimes),
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
                 laws=laws,
             ),
             ages=ages,
-            regime_names_to_ids=MappingProxyType(
-                {n: jnp.int32(i) for i, n in enumerate(regimes)}
+            regime_names_to_ids=frozendict(
+                {
+                    n: jnp.int32(i)
+                    for i, n in enumerate(
+                        (
+                            "single_f",
+                            "single_f_terminal",
+                            "single_m_terminal",
+                            "married_terminal",
+                        )
+                    )
+                }
             ),
             enable_jit=False,
         )
@@ -386,7 +413,7 @@ def test_probabilistic_gate_is_rejected() -> None:
     """A stochastic (StochasticTransition) gate is out of scope — boolean only."""
     with pytest.raises(RegimeInitializationError, match="boolean"):
         validate_regime_law(
-            Regime(
+            regime=Regime(
                 states={"wage": _WAGE},
                 state_transitions={"wage": fixed_transition("wage")},
                 actions={"work": DiscreteGrid(category_class=Work)},
@@ -516,7 +543,8 @@ def _make_full_topology_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_married_ir_f, "m": _u_married_ir_m}
+                utilities={"m": _u_married_ir_m, "f": _u_married_ir_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -525,7 +553,8 @@ def _make_full_topology_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -772,7 +801,7 @@ def _edge_with_refs(*, fallback_regime: RegimeName) -> GatedEdge:
     """
     return GatedEdge(
         gate=_always_open_gate,
-        legs=MappingProxyType(
+        legs=frozendict(
             {
                 "f": MemberRoute(
                     fallback=ProjectedRegimeValue(
@@ -792,7 +821,7 @@ def test_gated_edge_reference_uncovered_in_consumed_period_is_rejected() -> None
     a stale later-period ``Wbar``.
     """
     edge = _edge_with_refs(fallback_regime="single_m_terminal")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "single_f": (0,),  # source solved in period 0
             "married_terminal": (1,),  # target solved in period 1 -> consumed
@@ -819,7 +848,7 @@ def test_gated_edge_reference_uncovered_in_consumed_period_is_rejected() -> None
 def test_gated_edge_references_covered_in_every_consumed_period_pass() -> None:
     """A fallback covered in every consumed period passes the guard."""
     edge = _edge_with_refs(fallback_regime="single_m_terminal")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "single_f": (0,),
             "married_terminal": (1,),
@@ -850,7 +879,7 @@ def test_gated_edge_reference_uncovered_at_unconsumed_boundary_passes() -> None:
     # fallback is solved in {1, 2}, i.e. not in target-solved period 0 — but
     # period 0's Wbar is unconsumed (no source at period -1), so it is legal.
     edge = _edge_with_refs(fallback_regime="src_fallback")
-    regimes_to_active_periods = MappingProxyType(
+    regimes_to_active_periods = frozendict(
         {
             "src": (0, 1),
             "src_fallback": (1, 2),

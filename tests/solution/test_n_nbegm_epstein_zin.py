@@ -227,7 +227,7 @@ def _build_model(*, variant: str) -> Model:
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={

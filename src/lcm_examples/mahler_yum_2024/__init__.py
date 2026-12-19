@@ -327,7 +327,7 @@ def consumption(
     saving: ContinuousAction,
     gross_interest_rate: FloatND,
     min_consumption: FloatND,
-) -> FloatND:
+) -> ContinuousAction:
     """Consumption, with the government's consumption floor `c_tilde`.
 
     The floor is a *free top-up*: paired with `savings_constraint` (which only
@@ -350,7 +350,7 @@ def consumption(
 def consumption_utility(
     *,
     health: DiscreteState,
-    consumption: FloatND,
+    consumption: ContinuousAction,
     health_consumption_penalty: FloatND,
     sigma: FloatND,
     utility_constant: FloatND,
@@ -911,9 +911,13 @@ def _age_keys_to_periods(
     """Convert {"27": val, "41": val, ...} to period-indexed arrays."""
     start_age = int(ages.values[0])
     step = int(ages.values[1] - ages.values[0])
-    knot_ages = np.array([int(k) for k in age_keyed_dict])
+    knots = {int(key): value for key, value in age_keyed_dict.items()}
+    if len(knots) != len(age_keyed_dict):
+        raise ValueError("An age was provided more than once.")
+    keys = sorted(knots)
+    knot_ages = np.array(keys)
     knot_periods = (knot_ages - start_age) // step
-    values = np.array(list(age_keyed_dict.values()))
+    values = np.array([knots[key] for key in keys])
     return knot_periods, values
 
 
@@ -1204,9 +1208,8 @@ def create_inputs(
     # three draws below are then not guaranteed independent. No bias was measured
     # at this calibration, but the guarantee is what the initial distribution
     # relies on, so it has to hold by construction rather than by luck.
-    type_key, health_key, adjustment_key, shock_key = jax.random.split(
-        create_simulation_key(seed=seed), num=4
-    )
+    root_key, _ = create_simulation_key(seed=seed)
+    type_key, health_key, adjustment_key, shock_key = jax.random.split(root_key, num=4)
     type_indices = np.asarray(
         jax.random.choice(
             type_key,

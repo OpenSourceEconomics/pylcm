@@ -12,7 +12,6 @@ halving disabled:
 
 import functools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -35,8 +34,8 @@ from tests.solution.test_grid_search_cell_axis import (
 )
 from tests.test_models.initial_nodes import initial_nodes_of
 
-type _GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, backward_induction.PlannedCore]
+type _GroupedCores = frozendict[
+    tuple[RegimeName, int], frozendict[str, backward_induction.PlannedCore]
 ]
 
 
@@ -64,12 +63,12 @@ def _model(*, kind: str, enabled: bool, budget: int | None) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: Mapping[
+    cores_by_triple: frozendict[
         backward_induction._CoreTriple, backward_induction.PlannedCore
     ],
     *,
     original: Callable[
-        [Mapping[backward_induction._CoreTriple, backward_induction.PlannedCore]],
+        [frozendict[backward_induction._CoreTriple, backward_induction.PlannedCore]],
         _GroupedCores,
     ],
     sink: dict[backward_induction._CoreTriple, int],

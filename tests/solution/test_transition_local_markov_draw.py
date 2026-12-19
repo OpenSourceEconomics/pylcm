@@ -22,7 +22,6 @@ transition-local draw in every period.
 
 from collections.abc import Callable, Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -144,14 +143,16 @@ def _living(
     *,
     shock_law: StochasticTransition | Mapping[str, StochasticTransition] = (_SHOCK_LAW),
     shock_at_regime: bool = True,
-    extra_states: Mapping[str, Grid] = MappingProxyType({}),
-    extra_transitions: Mapping[str, UserFunction] = MappingProxyType({}),
+    extra_states: Mapping[str, Grid] = frozendict({}),
+    extra_transitions: Mapping[str, UserFunction] = frozendict({}),
     bequest: Callable[..., ContinuousState] = _bequest,
 ) -> Regime:
     return Regime(
         states={
             "wealth": WEALTH,
-            **({"shock": DiscreteGrid(Shock)} if shock_at_regime else {}),
+            **(
+                {"shock": DiscreteGrid(category_class=Shock)} if shock_at_regime else {}
+            ),
             **extra_states,
         },
         actions={"consumption": CONSUMPTION},
@@ -173,7 +174,7 @@ def _model(
 ) -> Model:
     dead = (
         Regime(
-            states={"wealth": DEAD_WEALTH, "shock": DiscreteGrid(Shock)},
+            states={"wealth": DEAD_WEALTH, "shock": DiscreteGrid(category_class=Shock)},
             functions={"utility": _dead_utility_carrying_shock},
         )
         if dead_carries_shock
@@ -185,7 +186,7 @@ def _model(
     return (
         partial(
             Model,
-            states={"shock": DiscreteGrid(Shock)},
+            states={"shock": DiscreteGrid(category_class=Shock)},
             state_transitions={"shock": StochasticTransition(func=_next_shock_probs)},
         )
         if declared_at == "model"
@@ -213,7 +214,7 @@ def _model(
             )
             for source in ("alive", "other")
         },
-        initial_nodes=((0, "alive"),),
+        initial_nodes={0: "alive"},
     )
 
 
@@ -334,7 +335,7 @@ def test_a_law_reading_the_next_value_of_a_state_the_target_lacks_is_refused() -
     """`dead` carries no `level` and no draw of a deterministic state is taken."""
     living = partial(
         _living,
-        extra_states={"level": DiscreteGrid(Shock)},
+        extra_states={"level": DiscreteGrid(category_class=Shock)},
         extra_transitions={"level": _keep_level},
         bequest=_bequest_reading_level,
     )

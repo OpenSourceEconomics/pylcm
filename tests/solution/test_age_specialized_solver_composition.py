@@ -178,10 +178,10 @@ def _negm_toy_with_illiquid_grid(illiquid_grid: Grid | AgeSpecializedGrid) -> Mo
     alive = negm_kinked_toy.build_alive_regime()
     return Model(
         regimes={
+            "dead": negm_kinked_toy.build_dead_regime(),
             "alive": alive.replace(
                 states={**dict(alive.states), "illiquid": illiquid_grid}
             ),
-            "dead": negm_kinked_toy.build_dead_regime(),
         },
         regime_id_class=negm_kinked_toy.RegimeId,
         ages=AgeGrid(

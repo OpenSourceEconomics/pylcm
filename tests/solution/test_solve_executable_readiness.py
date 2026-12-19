@@ -2,7 +2,6 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, Self, TypedDict, Unpack, cast
 
 import jax
@@ -39,12 +38,20 @@ from lcm.solvers import (
     InternalOutputSpec,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateActionSpace,
     StateAxesLeading,
+    solve_context,
 )
-from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ReferenceName,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 from tests.solution import test_donation_solve as counter_fixture
 from tests.test_models.initial_nodes import initial_nodes_of
@@ -53,18 +60,16 @@ from tests.test_solver_api_out_of_tree import RegimeId as CounterRegimeId
 
 
 class _BindKwargs(TypedDict):
-    cores: MappingProxyType[str, backward_induction.PlannedCore]
-    cache: backward_induction.PeriodTransferCache
+    cores: frozendict[str, backward_induction.PlannedCore]
+    shared_copies: backward_induction.SharedTransferCopies
     pending_work: NotRequired[backward_induction.PendingSolveWork | None]
 
 
 class _ExtraKernelKwargs(TypedDict):
     regime_name: NotRequired[RegimeName]
     logger: backward_induction.logging.Logger
-    next_edge_to_V_arr: NotRequired[
-        MappingProxyType[backward_induction._EdgeKey, FloatND]
-    ]
-    period_solution: NotRequired[Mapping[RegimeName, FloatND]]
+    next_edge_to_V_arr: NotRequired[frozendict[backward_induction._EdgeKey, FloatND]]
+    period_solution: NotRequired[dict[RegimeName, FloatND]]
     retain_replay: NotRequired[bool]
     selected_artifact_keys: NotRequired[frozenset[ArtifactKey]]
 
@@ -79,15 +84,15 @@ class _RegimeId:
     terminal: ScalarInt
 
 
-def _utility(*, wealth: jax.Array, work: jax.Array) -> jax.Array:
+def _utility(*, wealth: ContinuousState, work: jax.Array) -> jax.Array:
     return wealth + jnp.sum(work @ work) / work.size
 
 
-def _next_wealth(wealth: jax.Array) -> jax.Array:
+def _next_wealth(wealth: ContinuousState) -> jax.Array:
     return wealth
 
 
-def _terminal_utility(wealth: jax.Array) -> jax.Array:
+def _terminal_utility(wealth: ContinuousState) -> jax.Array:
     return wealth
 
 
@@ -101,21 +106,24 @@ def _consume(*, previous_value: jax.Array, previous_matrix: jax.Array) -> jax.Ar
 
 def _producer_arguments(
     context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
+    context = solve_context(context)
     space = context.state_action_space
     assert space is not None
     work = context.flat_params["working"]["utility__work"]
     assert isinstance(work, jax.Array)
-    return {
-        "wealth": space.states["wealth"],
-        "work": work,
-    }
+    return frozendict(
+        {
+            "wealth": space.states["wealth"],
+            "work": work,
+        }
+    )
 
 
 def _consumer_arguments(
     _context: CoreBuildContext,
-) -> Mapping[ReferenceName, PytreeValue]:
-    return {}
+) -> frozendict[ReferenceName, PytreeValue]:
+    return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -125,6 +133,9 @@ class _TwoProgramKernel:
     def core_programs(self) -> Mapping[str, CoreProgram]:
         return self.programs
 
+    def core_program_order(self) -> tuple[str, ...]:
+        return ("producer", "consumer")
+
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         del fixed_flat_params
         return self
@@ -132,16 +143,16 @@ class _TwoProgramKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         **_unused: Unpack[_ExtraKernelKwargs],
     ) -> KernelOutput:
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -199,24 +210,26 @@ class _TwoProgramSolver(Solver):
             function=_consume,
             argument_builder=_consumer_arguments,
             requirements=CoreExecutionRequirements(
-                internal_inputs={
-                    "previous_value": InternalInputRef(
-                        producer="producer", label="value"
-                    ),
-                    "previous_matrix": InternalInputRef(
-                        producer="producer", label="matrix"
-                    ),
-                }
+                internal_inputs=frozendict(
+                    {
+                        "previous_value": InternalInputRef(
+                            producer="producer", label="value"
+                        ),
+                        "previous_matrix": InternalInputRef(
+                            producer="producer", label="matrix"
+                        ),
+                    }
+                )
             ),
             output_roles=OutputRole.VALUE,
             disposition=CoreExecutionDisposition.DENSE,
             disposition_reason="fixed_matrix_fixture",
         )
         kernel = _TwoProgramKernel(
-            programs=MappingProxyType({"producer": producer, "consumer": consumer})
+            programs=frozendict({"consumer": consumer, "producer": producer})
         )
         return SolutionKernels(
-            period_kernels=dict.fromkeys(
+            period_kernels=frozendict.fromkeys(
                 context.regimes_to_active_periods[context.regime_name], kernel
             ),
             replay_route=DeclaredReplay.UNSUPPORTED,
@@ -258,7 +271,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
     host_work = np.outer(left, right)
     work = jnp.asarray(host_work).block_until_ready()
     original_call = jax.stages.Compiled.__call__
-    original_bind = backward_induction._cores_with_transfer_cache
+    original_bind = backward_induction._cores_with_shared_copies
     array_type = type(work)
     original_complete = array_type.block_until_ready
     original_complete_tree = jax.block_until_ready
@@ -284,7 +297,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
 
     def bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         cores = original_bind(**kwargs)
         names.update({id(core.compiled): name for name, core in cores.items()})
         return cores
@@ -301,7 +314,7 @@ def test_public_multicore_waits_for_pending_auxiliary_before_next_core(
             events.append("producer_return")
         return output
 
-    monkeypatch.setattr(backward_induction, "_cores_with_transfer_cache", bind)
+    monkeypatch.setattr(backward_induction, "_cores_with_shared_copies", bind)
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe)
     monkeypatch.setattr(array_type, "block_until_ready", complete)
     monkeypatch.setattr(jax, "block_until_ready", complete_tree)
@@ -353,17 +366,17 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
         initial_nodes=initial_nodes_of(model=base),
     )
     call = jax.stages.Compiled.__call__
-    bind = backward_induction._cores_with_transfer_cache
+    bind = backward_induction._cores_with_shared_copies
     donation_by_executable: dict[int, tuple[str, ...]] = {}
     dispatches: list[tuple[int, tuple[str, ...], bool]] = []
 
     def observe_bind(
         **kwargs: Unpack[_BindKwargs],
-    ) -> MappingProxyType[str, backward_induction.PlannedCore]:
+    ) -> frozendict[str, backward_induction.PlannedCore]:
         # Cached declarations never receive this solve's concrete owner.
-        assert all(core.pending_work is None for core in kwargs["cores"].values())
+        assert all(core._pending_work is None for core in kwargs["cores"].values())
         cores = bind(**kwargs)
-        assert all(core.pending_work is not None for core in cores.values())
+        assert all(core._pending_work is not None for core in cores.values())
         donation_by_executable.update(
             {id(core.compiled): core.donated_arguments for core in cores.values()}
         )
@@ -374,7 +387,9 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
     ) -> PytreeValue:
         count = kwargs.get("count")
         if isinstance(count, jax.Array):
-            kept = compiler_input_paths(compiled=executable, arguments=kwargs)
+            kept = compiler_input_paths(
+                compiled=executable, arguments=frozendict(kwargs)
+            )
             assert (jax.tree_util.DictKey("count"),) in kept
             assert not count.is_deleted()
         output = call(executable, *args, **kwargs)
@@ -388,7 +403,7 @@ def test_budgeted_real_donor_and_template_fallback_leave_no_stale_witness(
             )
         return output
 
-    monkeypatch.setattr(backward_induction, "_cores_with_transfer_cache", observe_bind)
+    monkeypatch.setattr(backward_induction, "_cores_with_shared_copies", observe_bind)
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe_call)
     try:
         result = model.solve(params={"discount_factor": 1.0}, log_level="off")

@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -26,7 +24,17 @@ from lcm.exceptions import (
     InvalidStateTransitionProbabilitiesError,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.typing import DiscreteAction, FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from lcm_examples.mortality import RegimeId as MortalityRegimeId
 from lcm_examples.mortality import get_model, get_params
 
@@ -40,7 +48,7 @@ def test_valid_probs_accept_boundary_inputs() -> None:
     accumulate. The validator must accept both.
     """
     eps = float(jnp.finfo(canonical_float_dtype()).eps)
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([1.0, 0.5 - 4 * eps]),
             "retirement": jnp.array([0.0, 0.5]),
@@ -48,6 +56,7 @@ def test_valid_probs_accept_boundary_inputs() -> None:
     )
     _validate_regime_transition_probs(
         regime_transition_probs=probs,
+        regime_order=("working_life", "retirement", "dead"),
         active_regimes_next_period=("working_life", "retirement"),
         regime_name="working_life",
         age=25.0,
@@ -61,7 +70,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
     At float32 that much excess mass is enough to flip a Bellman `argmax`,
     so it is a defect in the transition rather than accumulated rounding.
     """
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.500005]),
             "retirement": jnp.array([0.5]),
@@ -73,6 +82,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -82,7 +92,7 @@ def test_raises_for_mass_large_enough_to_reverse_an_argmax() -> None:
 
 def test_valid_probs_with_undeclared_target_at_zero() -> None:
     """A target outside the declared support with zero probability passes validation."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.7, 0.6]),
             "retirement": jnp.array([0.3, 0.4]),
@@ -91,6 +101,7 @@ def test_valid_probs_with_undeclared_target_at_zero() -> None:
     )
     _validate_regime_transition_probs(
         regime_transition_probs=probs,
+        regime_order=("working_life", "retirement", "dead"),
         active_regimes_next_period=("working_life", "retirement"),
         regime_name="working_life",
         age=25.0,
@@ -100,7 +111,7 @@ def test_valid_probs_with_undeclared_target_at_zero() -> None:
 
 def test_raises_for_probs_not_summing_to_one() -> None:
     """Per-agent probabilities that don't sum to 1 show a DataFrame summary."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.5, 0.6, 0.7]),
             "retirement": jnp.array([0.3, 0.3, 0.3]),
@@ -112,6 +123,7 @@ def test_raises_for_probs_not_summing_to_one() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -121,7 +133,7 @@ def test_raises_for_probs_not_summing_to_one() -> None:
 
 def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
     """Positive probability outside the declared targets raises an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.7, 0.6]),
             "retirement": jnp.array([0.1, 0.2]),
@@ -134,6 +146,7 @@ def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -143,7 +156,7 @@ def test_raises_for_positive_probability_outside_the_declared_targets() -> None:
 
 def test_raises_for_out_of_bounds_values() -> None:
     """Probabilities outside [0, 1] that sum to 1 raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([1.5, 0.8]),
             "retirement": jnp.array([-0.5, 0.2]),
@@ -155,6 +168,7 @@ def test_raises_for_out_of_bounds_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -164,7 +178,7 @@ def test_raises_for_out_of_bounds_values() -> None:
 
 def test_raises_for_nan_values() -> None:
     """NaN values in probabilities raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([jnp.nan, 0.5]),
             "retirement": jnp.array([jnp.nan, 0.5]),
@@ -176,6 +190,7 @@ def test_raises_for_nan_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -185,7 +200,7 @@ def test_raises_for_nan_values() -> None:
 
 def test_raises_for_inf_values() -> None:
     """Inf values in probabilities raise an error."""
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([jnp.inf, 0.5]),
             "retirement": jnp.array([0.0, 0.5]),
@@ -197,6 +212,7 @@ def test_raises_for_inf_values() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life", "retirement"),
             regime_name="working_life",
             age=25.0,
@@ -214,7 +230,7 @@ def test_format_sum_violation_with_scalar_input_and_state_action_values() -> Non
     """0-d inputs for both sum_all and state_action_values work correctly."""
     result = _format_sum_violation(
         sum_all=jnp.array(0.5),
-        state_action_values=MappingProxyType({"wealth": jnp.array(10.0)}),
+        state_action_values=frozendict({"wealth": jnp.array(10.0)}),
     )
     assert "1 of 1 probability vectors do not sum to 1.0" in result
     assert "wealth" in result
@@ -246,6 +262,24 @@ def _next_regime_only_fails_for_leave(action: DiscreteAction) -> FloatND:
     )
 
 
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _budget(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+    return consumption <= wealth
+
+
+def _active_utility(consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _terminal_utility(wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
 def _build_action_dependent_model() -> tuple[Model, UserParams]:
     """Build a minimal model whose transition bug only shows for the second action."""
     active = UserRegime(
@@ -254,13 +288,13 @@ def _build_action_dependent_model() -> tuple[Model, UserParams]:
             "consumption": LinSpacedGrid(start=1, stop=10, n_points=5),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth, consumption: wealth - consumption},
-        constraints={"budget": lambda consumption, wealth: consumption <= wealth},
-        functions={"utility": lambda consumption: jnp.log(consumption)},  # noqa: PLW0108
+        state_transitions={"wealth": _next_wealth},
+        constraints={"budget": _budget},
+        functions={"utility": _active_utility},
     )
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={"utility": lambda wealth: jnp.log(wealth)},  # noqa: PLW0108
+        functions={"utility": _terminal_utility},
     )
     model = Model(
         regimes={"active": active, "terminal": terminal},
@@ -313,13 +347,13 @@ def test_regime_transition_validation_passes_period_as_int32() -> None:
             "consumption": LinSpacedGrid(start=1, stop=10, n_points=5),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        state_transitions={"wealth": lambda wealth, consumption: wealth - consumption},
-        constraints={"budget": lambda consumption, wealth: consumption <= wealth},
-        functions={"utility": lambda consumption: jnp.log(consumption)},  # noqa: PLW0108
+        state_transitions={"wealth": _next_wealth},
+        constraints={"budget": _budget},
+        functions={"utility": _active_utility},
     )
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={"utility": lambda wealth: jnp.log(wealth)},  # noqa: PLW0108
+        functions={"utility": _terminal_utility},
     )
     model = Model(
         regimes={"active": active, "terminal": terminal},
@@ -405,7 +439,7 @@ def test_dual_invalid_regime_probs_report_sum_error_first() -> None:
     `next_regime` reports a stable, deterministic message regardless of
     which check would otherwise run first.
     """
-    probs = MappingProxyType(
+    probs = frozendict(
         {
             "working_life": jnp.array([0.5]),
             "dead": jnp.array([0.3]),
@@ -417,6 +451,7 @@ def test_dual_invalid_regime_probs_report_sum_error_first() -> None:
     ):
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life",),
             regime_name="working_life",
             age=25.0,
@@ -440,6 +475,10 @@ def _zero_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
+def _aux_is_valid(aux: DiscreteState) -> BoolND:
+    return aux >= 0
+
+
 def _malformed_aux_probs() -> FloatND:
     """Deliberately invalid: [0.5, 0.6] does not sum to 1."""
     return jnp.array([0.5, 0.6])
@@ -459,7 +498,7 @@ def test_coarse_state_transition_is_checked_with_empty_period_targets() -> None:
                 state_transitions={
                     "aux": StochasticTransition(func=_malformed_aux_probs)
                 },
-                constraints={"aux_is_valid": lambda aux: aux >= 0},
+                constraints={"aux_is_valid": _aux_is_valid},
                 functions={"utility": _zero_utility},
             ),
             "term": UserRegime(
@@ -473,7 +512,7 @@ def test_coarse_state_transition_is_checked_with_empty_period_targets() -> None:
         initial_nodes={21: "solo"},
         edges={"solo": {"term": 21}},
     )
-    flat_params = model._process_params({"discount_factor": 1.0})
+    flat_params = model._process_params(params={"discount_factor": 1.0})
     logger = get_logger(log_level="debug")
 
     assert model.ages is not None
@@ -508,10 +547,11 @@ def test_validate_transitions_sweeps_every_action_and_matches_solve() -> None:
 def test_error_names_ages_as_integers_when_whole_else_two_decimals(
     *, age: ScalarInt | ScalarFloat, next_age: ScalarInt | ScalarFloat, span: str
 ) -> None:
-    probs = MappingProxyType({"working_life": jnp.array([1.5, -0.5])})
+    probs = frozendict({"working_life": jnp.array([1.5, -0.5])})
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError) as error:
         _validate_regime_transition_probs(
             regime_transition_probs=probs,
+            regime_order=("working_life", "retirement", "dead"),
             active_regimes_next_period=("working_life",),
             regime_name="working_life",
             age=age,

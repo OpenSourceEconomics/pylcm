@@ -1,7 +1,5 @@
 """Identify dynamic operands included in a compiled executable's memory report."""
 
-from collections.abc import Mapping
-
 import jax
 
 from _lcm.params.mapping_leaf import MappingLeaf
@@ -9,23 +7,24 @@ from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.typing import ArgumentTree, DataclassInstance
 from lcm.exceptions import ExecutionPlanningError
 
-# What `Compiled.input_shardings` returns: the positional and keyword input trees
-# laid out again inside the same containers, with a sharding for each kept leaf and
-# `None` for each eliminated one.
+# One keyword tree of `Compiled.input_shardings`: the input tree laid out again
+# inside the same containers, with a sharding for each kept leaf and `None` for each
+# eliminated one.
 type _InputShardingTree = (
     jax.sharding.Sharding
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
     | tuple[_InputShardingTree, ...]
-    | list[_InputShardingTree]
-    | Mapping[str, _InputShardingTree]
+    | frozendict[str, _InputShardingTree]
     | None
 )
 
 
 def compiler_input_paths(
-    *, compiled: jax.stages.Compiled, arguments: Mapping[str, ArgumentTree]
+    *,
+    compiled: jax.stages.Compiled,
+    arguments: frozendict[str, ArgumentTree],
 ) -> frozenset[jax.tree_util.KeyPath]:
     """Return keyword-tree paths retained by the exact compiled specialization.
 
@@ -41,13 +40,21 @@ def compiler_input_paths(
         raise ExecutionPlanningError(
             "Compiler input shardings are unavailable for residency accounting."
         ) from error
-    actual_tree = jax.tree.structure(((), dict(arguments)), is_leaf=_is_none)
-    sharding_tree = jax.tree.structure(shardings, is_leaf=_is_none)
+    # JAX hands back the positional trees in a tuple and the keyword trees in a
+    # dict; the engine passes keywords only, so the dict is frozen on receipt.
+    match shardings:
+        case ((), dict() as by_keyword):
+            keyword_shardings = frozendict(by_keyword)
+        case _:
+            raise ExecutionPlanningError(
+                "Compiler input shardings do not match the dynamic argument tree."
+            )
+    actual_tree = jax.tree.structure(arguments, is_leaf=_is_none)
+    sharding_tree = jax.tree.structure(keyword_shardings, is_leaf=_is_none)
     if actual_tree != sharding_tree:
         raise ExecutionPlanningError(
             "Compiler input shardings do not match the dynamic argument tree."
         )
-    _, keyword_shardings = shardings
     with_paths, _ = jax.tree_util.tree_flatten_with_path(
         keyword_shardings, is_leaf=_is_none
     )

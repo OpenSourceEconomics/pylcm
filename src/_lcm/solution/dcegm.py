@@ -16,9 +16,8 @@ pulls in no numerical engine modules.
 import functools
 import logging
 import math
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import Annotated, cast
 
 import jax
@@ -41,15 +40,18 @@ from _lcm.egm.carry import EGMCarry, egm_carry_role_tree, egm_query_role_tree
 from _lcm.egm.published_policy import EGMSimPolicy, egm_sim_policy_role_tree
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE, OutputRoleTree, StateAxesLeading
 from _lcm.execution.reductions import WEIGHTED_EXPECTATION_REDUCTION
@@ -87,10 +89,12 @@ from _lcm.solution.feasibility import (
     BoundedResult,
     BoundInputStatus,
     ContinuationCountedKernelOutput,
+    FeasibilityCount,
     FeasibilityCounts,
     FeasibilityKernelOutput,
     QueryInputStatus,
     _unflatten_continuation_read_counts,
+    output_channels,
 )
 from _lcm.solution.member_axis import publish_member_axis
 from _lcm.time import TimeAxis
@@ -100,7 +104,6 @@ from _lcm.typing import (
     FlatParams,
     PytreeValue,
     RegimeName,
-    ShapeDtypePytree,
 )
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import (
@@ -124,9 +127,11 @@ from lcm.typing import (
     EGMReplay,
     FloatND,
     FunctionName,
-    ReferenceName,
     StateName,
 )
+lazy from _lcm.egm.step import _EGMStep, build_egm_step_functions
+lazy from _lcm.egm.upper_envelope._exact_affine import ffi
+lazy from _lcm.egm.validation import validate_dcegm_regime
 
 type _DCEGMStepOutput = (
     tuple[FloatND, EGMCarry, EGMSimPolicy]
@@ -146,8 +151,6 @@ def _fail_if_exact_affine_kernel_unavailable(
     *, regime_name: RegimeName, selection: str
 ) -> None:
     """Refuse a certified envelope selection without its native payload."""
-    from _lcm.egm.upper_envelope._exact_affine import ffi  # noqa: PLC0415
-
     if ffi.kernel_available_for_current_backend():
         return
     msg = (
@@ -419,8 +422,6 @@ class DCEGM(OneMarginSolver):
 
     def validate_model(self, *, context: SolverModelContext) -> None:
         """Validate the user-level DC-EGM contract for this regime."""
-        from _lcm.egm.validation import validate_dcegm_regime  # noqa: PLC0415
-
         validate_dcegm_regime(
             regime_name=context.regime_name,
             user_regime=context.user_regimes[context.regime_name],
@@ -531,8 +532,6 @@ class DCEGM(OneMarginSolver):
         context: SolverBuildContext,
     ) -> EGMStepBuild:
         """Prepare real numerical pieces without constructing any CoreProgram."""
-        from _lcm.egm.step import build_egm_step_functions  # noqa: PLC0415
-
         assert context.compute_regime_transition_probs is not None  # noqa: S101
         assert context.koopmans_aggregator is not None  # noqa: S101
         query_model = context.dcegm_source_query_model or (
@@ -588,30 +587,32 @@ class DCEGM(OneMarginSolver):
         build: EGMStepBuild,
     ) -> SolutionKernels:
         """Construct the unchanged original graph after its owning entry check."""
-        from _lcm.egm.step import _EGMStep  # noqa: PLC0415
-
         query_model = context.dcegm_source_query_model or (
             context.dcegm_query_models.get(context.regime_name)
             if context.dcegm_query_models is not None
             else None
         )
-        steps: Mapping[int, EGMStepFunction[_DCEGMStepOutput]] = build.steps
+        steps: frozendict[int, EGMStepFunction[_DCEGMStepOutput]] = build.steps
         argument_builder = _DCEGMArgumentBuilder(
             regime_name=context.regime_name,
             stateful_targets=build.stateful_targets,
-            transition_target_names=tuple(context.transitions),
+            transition_target_names=tuple(
+                name
+                for name in context.regime_names_by_id
+                if name in context.transitions
+            ),
         )
         # Periods sharing one numerical core share both output-specialized
         # programs. The values variant drops the optional policy inside the
         # traced body so XLA can eliminate policy assembly when no selected
         # retention authority needs it.
-        programs_by_core: dict[int, MappingProxyType[str, CoreProgram]] = {}
+        programs_by_core: dict[int, frozendict[str, CoreProgram]] = {}
         period_kernels: dict[int, PeriodKernel] = {}
         period_group_keys: dict[int, Hashable] = {}
         own_bound_specs = () if query_model is None else (query_model.authority.bound,)
         query_slots_by_period: dict[int, _DCEGMQuerySlots] = {}
         reader_capabilities: dict[
-            int, Mapping[RegimeName, ContinuationCapabilities]
+            int, frozendict[RegimeName, ContinuationCapabilities]
         ] = {}
         for period, core in steps.items():
             plan = cast("_EGMStep", core).pieces.continuation_plan
@@ -702,7 +703,7 @@ class DCEGM(OneMarginSolver):
                     replay_roles = _with_nested_feasibility_role(
                         roles=replay_roles, current_role=current_role
                     )
-                programs_by_core[id(core)] = MappingProxyType(
+                programs_by_core[id(core)] = frozendict(
                     {
                         "main": CoreProgram(
                             name="main",
@@ -746,9 +747,9 @@ class DCEGM(OneMarginSolver):
                                 else ()
                             ),
                             retained_artifact_keys=(SIMULATION_POLICY,),
-                            retained_artifact_payload_types={
-                                SIMULATION_POLICY: EGMSimPolicy
-                            },
+                            retained_artifact_payload_types=frozendict(
+                                {SIMULATION_POLICY: EGMSimPolicy}
+                            ),
                             replaces_program="main",
                         ),
                     }
@@ -759,7 +760,11 @@ class DCEGM(OneMarginSolver):
                 _core_programs=programs_by_core[id(core)],
                 regime_name=context.regime_name,
                 stateful_targets=build.stateful_targets,
-                transition_target_names=tuple(context.transitions),
+                transition_target_names=tuple(
+                    name
+                    for name in context.regime_names_by_id
+                    if name in context.transitions
+                ),
                 own_bound_specs=own_bound_specs,
                 query_input_authorities=query_slots,
                 retain_nested_feasibility=cast(  # noqa: SLF001
@@ -768,10 +773,14 @@ class DCEGM(OneMarginSolver):
                 retain_child_feasibility=retain_child_mask,
             )
         return SolutionKernels(
-            continuation_reader_capabilities=reader_capabilities or None,
-            query_input_authorities=query_slots_by_period or None,
-            period_kernels=MappingProxyType(period_kernels),
-            period_group_keys=MappingProxyType(period_group_keys),
+            continuation_reader_capabilities=(
+                frozendict(reader_capabilities) if reader_capabilities else None
+            ),
+            query_input_authorities=(
+                frozendict(query_slots_by_period) if query_slots_by_period else None
+            ),
+            period_kernels=frozendict(period_kernels),
+            period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
                 template=context.place_on_regime_devices(template=build.carry_template),
                 layout=(
@@ -837,13 +846,11 @@ EULER_POINT_AXIS = "euler_point"
 
 _STOCHASTIC_NODE_WIDTH_KEYWORD = "_lcm_stochastic_node_width"
 
-_TILED_AXIS_WIDTH_KEYWORDS = MappingProxyType(
-    {
-        CELL_AXIS: "_lcm_cell_width",
-        SAVINGS_POINT_AXIS: "_lcm_savings_point_width",
-        EULER_POINT_AXIS: "_lcm_euler_point_width",
-        ENVELOPE_CELL_AXIS: "_lcm_envelope_cell_width",
-    }
+_TILED_AXIS_WIDTH_KEYWORDS: tuple[tuple[str, str], ...] = (
+    (CELL_AXIS, "_lcm_cell_width"),
+    (SAVINGS_POINT_AXIS, "_lcm_savings_point_width"),
+    (EULER_POINT_AXIS, "_lcm_euler_point_width"),
+    (ENVELOPE_CELL_AXIS, "_lcm_envelope_cell_width"),
 )
 
 
@@ -854,11 +861,9 @@ def _dcegm_query_slots_and_capabilities(
     period: int,
     own_bound_specs: tuple[PostDecisionBoundSpec, ...],
 ) -> tuple[
-    _DCEGMQuerySlots | None, Mapping[RegimeName, ContinuationCapabilities] | None
+    _DCEGMQuerySlots | None, frozendict[RegimeName, ContinuationCapabilities] | None
 ]:
     """Describe actual installed child readers and the current query bound."""
-    from _lcm.egm.step import _EGMStep  # noqa: PLC0415
-
     plan = cast("_EGMStep", core).pieces.continuation_plan
     child_queries = {
         target: query
@@ -874,7 +879,7 @@ def _dcegm_query_slots_and_capabilities(
     own_slot = tuple((regime_name, period, bound) for bound in own_bound_specs)
     query_slots = (*child_slots, *own_slot) or None
     capabilities = (
-        MappingProxyType(
+        frozendict(
             {
                 target: child_queries[target].capabilities
                 for target in plan.query_targets
@@ -925,7 +930,7 @@ def _tiled_axes(*, build: EGMStepBuild) -> tuple[TiledOutputAxis, ...]:
             extent=extents[name],
             width_keyword=keyword,
         )
-        for name, keyword in _TILED_AXIS_WIDTH_KEYWORDS.items()
+        for name, keyword in _TILED_AXIS_WIDTH_KEYWORDS
         if extents[name] > 1
     )
 
@@ -934,7 +939,7 @@ def _tiled_axes(*, build: EGMStepBuild) -> tuple[TiledOutputAxis, ...]:
 # compile-time choice, so the solver's own jit has to hold all of them static.
 _WIDTH_KEYWORDS = (
     _STOCHASTIC_NODE_WIDTH_KEYWORD,
-    *_TILED_AXIS_WIDTH_KEYWORDS.values(),
+    *(keyword for _, keyword in _TILED_AXIS_WIDTH_KEYWORDS),
 )
 
 
@@ -980,10 +985,10 @@ def _stochastic_node_axis(
 class EGMStepBuild:
     """What one regime's DC-EGM step build hands its period kernels."""
 
-    steps: MappingProxyType[int, EGMStepFunction[_DCEGMStepOutput]]
+    steps: frozendict[int, EGMStepFunction[_DCEGMStepOutput]]
     """Per-period step function; periods sharing a configuration share one."""
 
-    step_group_keys: MappingProxyType[int, Hashable]
+    step_group_keys: frozendict[int, Hashable]
     """Per-period key of the configuration group whose step the period got.
 
     Built from continuation targets and declared signatures alone, so two
@@ -1001,9 +1006,7 @@ class EGMStepBuild:
     row_discrete_state_names: tuple[StateName, ...]
     """Discrete states leading every carry and policy row, in row order."""
 
-    stochastic_node_axes_by_period: MappingProxyType[
-        int, tuple[tuple[StateName, int], ...]
-    ]
+    stochastic_node_axes_by_period: frozendict[int, tuple[tuple[StateName, int], ...]]
     """Each period core's actual child stochastic mesh, as state names and counts."""
 
     row_passive_state_names: tuple[StateName, ...]
@@ -1183,14 +1186,12 @@ def _dcegm_values_core(
             continuation_read_counts=evaluated.continuation_read_counts,
         )
     if isinstance(evaluated, BoundedResult):
-        if len(evaluated.output) != _DCEGM_REPLAY_FIELD_COUNT:
+        channels = evaluated.output
+        if len(channels) != _DCEGM_REPLAY_FIELD_COUNT:
             raise TypeError(
                 "An ordinary DC producer must declare four bounded channels."
             )
-        value, carry, _policy, summary = cast(
-            "tuple[FloatND, EGMCarry, EGMSimPolicy, FeasibilityCounts | None]",
-            evaluated.output,
-        )
+        value, carry, _policy, summary = channels
         return BoundedResult(
             output=(value, carry, summary),
             bound_status=evaluated.bound_status,
@@ -1206,14 +1207,13 @@ def _with_nested_feasibility_role(
 ) -> BoundedResult[tuple[OutputRoleTree, ...]]:
     """Append actual per-action eligibility with canonical leading state axes."""
     if isinstance(roles, BoundedResult):
-        if type(roles.output) is not tuple:
+        bounded_output = roles.output
+        if type(bounded_output) is not tuple:
             raise TypeError("A bounded DC program must declare tuple output roles.")
-        bounded_roles = cast("BoundedResult[tuple[OutputRoleTree, ...]]", roles)
-        return replace(bounded_roles, output=(*bounded_roles.output, current_role))
-    if type(roles) is not tuple:
+        return replace(roles, output=(*bounded_output, current_role))
+    if not isinstance(roles, tuple) or type(roles) is not tuple:
         raise TypeError("A DC program must declare its numeric output tuple.")
-    tuple_roles = cast("tuple[OutputRoleTree, ...]", roles)
-    return BoundedResult(output=(*tuple_roles, None, current_role), bound_status=())
+    return BoundedResult(output=(*roles, None, current_role), bound_status=())
 
 
 def declare_dcegm_carry_reads(
@@ -1227,7 +1227,7 @@ def declare_dcegm_carry_reads(
     """
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: dcegm_kernel_with_declared_reads(
                     kernel=kernel, context=context, period=period
@@ -1280,7 +1280,7 @@ def dcegm_kernel_with_declared_reads(
             core_key="main",
         )
     )
-    programs = MappingProxyType(
+    programs = frozendict(
         {
             key: replace(
                 program,
@@ -1297,10 +1297,12 @@ def dcegm_kernel_with_declared_reads(
         kernel,
         _core_programs=with_continuation_leaf_reads(
             programs=programs,
-            reads_by_core_key={
-                "main": reads,
-                "replay": rekeyed_value_reads(reads=reads, core_key="replay"),
-            },
+            reads_by_core_key=frozendict(
+                {
+                    "main": reads,
+                    "replay": rekeyed_value_reads(reads=reads, core_key="replay"),
+                }
+            ),
         ),
     )
 
@@ -1331,17 +1333,15 @@ class _DCEGMArgumentBuilder:
     transition_target_names: tuple[RegimeName, ...]
     """Names of the regime's transition targets, whose params are unioned in."""
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        ages = cast("TimeAxis", context.ages)
+        context = solve_context(context)
+        ages = context.ages
 
-        def clock() -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
-            return {
-                "period": jnp.int32(context.period),
-                "age": ages.values[context.period],
-            }
+        def clock() -> CoreArguments:
+            return frozendict(
+                period=jnp.int32(context.period), age=ages.values[context.period]
+            )
 
         return self.with_clock(context=context, clock=clock)
 
@@ -1349,14 +1349,15 @@ class _DCEGMArgumentBuilder:
         self,
         *,
         context: CoreBuildContext,
-        clock: Callable[[], Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]],
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+        clock: Callable[[], CoreArguments],
+    ) -> CoreArguments:
         """Read original nonclock inputs before the supplied original clock stage."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
-        flat_params = cast("FlatParams", context.flat_params)
-        return MappingProxyType(
+        context = solve_context(context)
+        state_action_space = context.state_action_space
+        flat_params = context.flat_params
+        return frozendict(
             {
-                **dict(state_action_space.states),
+                **state_action_space.states,
                 "next_regime_to_continuation": _carry_subset(
                     next_regime_to_continuation=context.next_regime_to_continuation,
                     stateful_targets=self.stateful_targets,
@@ -1384,7 +1385,7 @@ class _DCEGMPeriodKernel:
     declared builder.
     """
 
-    _core_programs: Mapping[str, CoreProgram]
+    _core_programs: frozendict[str, CoreProgram]
     """The immutable values/replay program variants."""
 
     regime_name: RegimeName
@@ -1418,18 +1419,22 @@ class _DCEGMPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot the graph and require the two retention-scoped variants."""
-        programs = MappingProxyType(dict(self._core_programs))
-        if tuple(programs) != ("main", "replay"):
+        programs = frozendict(self._core_programs)
+        if programs.keys() != {"main", "replay"}:
             msg = (
                 "A DC-EGM kernel publishes exactly 'main' and 'replay'; got "
-                f"{tuple(programs)}."
+                f"{sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the values program, then its replay."""
+        return ("main", "replay")
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _DCEGMPeriodKernel:
         """Bind the regime's and its carry targets' fixed params into the program.
@@ -1448,7 +1453,7 @@ class _DCEGMPeriodKernel:
             return self
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: bind_core_program_fixed_params(
                         program=program, params=egm_fixed
@@ -1461,10 +1466,10 @@ class _DCEGMPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -1474,7 +1479,7 @@ class _DCEGMPeriodKernel:
         name = "replay" if "replay" in compiled_cores else "main"
         program = self._core_programs[name]
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,
@@ -1506,31 +1511,31 @@ class _DCEGMPeriodKernel:
                 )
             if name == "main":
                 V_arr, egm_carry, feasibility = outputs.output
-                replay = {}
+                replay = frozendict({})
             else:
                 V_arr, egm_carry, sim_policy, feasibility = outputs.output
-                replay = {SIMULATION_POLICY: sim_policy}
+                replay = frozendict({SIMULATION_POLICY: sim_policy})
             if feasibility is not None:
                 raise TypeError("Count-only DC output cannot measure feasibility.")
             return ContinuationCountedKernelOutput(
                 value=V_arr,
-                continuations={EGM_CONTINUATION: egm_carry},
+                continuations=frozendict({EGM_CONTINUATION: egm_carry}),
                 replay=replay,
                 continuation_read_counts=outputs.continuation_read_counts,
             )
         if name == "main":
-            V_arr, egm_carry = cast("tuple[FloatND, EGMCarry]", outputs)
+            V_arr, egm_carry = output_channels(evaluated=outputs, count=2)
             return KernelOutput(
-                value=V_arr,
-                continuations={EGM_CONTINUATION: egm_carry},
+                value=cast("FloatND", V_arr),
+                continuations=frozendict(
+                    {EGM_CONTINUATION: cast("EGMCarry", egm_carry)}
+                ),
             )
-        V_arr, egm_carry, sim_policy = cast(
-            "tuple[FloatND, EGMCarry, EGMSimPolicy]", outputs
-        )
+        V_arr, egm_carry, sim_policy = output_channels(evaluated=outputs, count=3)
         return KernelOutput(
-            value=V_arr,
-            continuations={EGM_CONTINUATION: egm_carry},
-            replay={SIMULATION_POLICY: sim_policy},
+            value=cast("FloatND", V_arr),
+            continuations=frozendict({EGM_CONTINUATION: cast("EGMCarry", egm_carry)}),
+            replay=frozendict({SIMULATION_POLICY: cast("EGMSimPolicy", sim_policy)}),
         )
 
 
@@ -1579,26 +1584,30 @@ def _consume_bounded_dcegm_output[Output: PytreeValue](
     fields = (
         _DCEGM_VALUES_FIELD_COUNT if variant == "main" else _DCEGM_REPLAY_FIELD_COUNT
     )
-    if type(evaluated.output) is not tuple or len(evaluated.output) != fields:
+    channels = evaluated.output
+    if (
+        not isinstance(channels, tuple)
+        or type(channels) is not tuple
+        or len(channels) != fields
+    ):
         raise TypeError("DC bounded output lacks its declared numeric channels.")
-    if evaluated.output[-1] is None:
+    if channels[-1] is None:
         raise TypeError("Mandatory DC output requires measured feasibility.")
-    if variant == "main":
-        value, carry, counts = cast(
-            "tuple[FloatND, EGMCarry, FeasibilityCounts]", evaluated.output
-        )
-        replay = {}
-    else:
-        value, carry, policy, counts = cast(
-            "tuple[FloatND, EGMCarry, EGMSimPolicy, FeasibilityCounts]",
-            evaluated.output,
-        )
-        replay = {SIMULATION_POLICY: policy}
+    value, carry = channels[0], channels[1]
+    empty_count, other_inf_count = output_channels(evaluated=channels[-1], count=2)
+    replay = (
+        frozendict({})
+        if variant == "main"
+        else frozendict({SIMULATION_POLICY: cast("EGMSimPolicy", channels[2])})
+    )
     return FeasibilityKernelOutput(
-        value=value,
-        continuations={EGM_CONTINUATION: carry},
+        value=cast("FloatND", value),
+        continuations=frozendict({EGM_CONTINUATION: cast("EGMCarry", carry)}),
         replay=replay,
-        feasibility_counts=counts,
+        feasibility_counts=(
+            cast("FeasibilityCount", empty_count),
+            cast("FeasibilityCount", other_inf_count),
+        ),
         bound_status=evaluated.bound_status,
         query_status=evaluated.query_status,
         continuation_read_counts=evaluated.continuation_read_counts,
@@ -1614,9 +1623,9 @@ def _typed_child_carry(*, payload: ContinuationPayload) -> EGMCarry:
 
 def _carry_subset(
     *,
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
     stateful_targets: frozenset[RegimeName],
-) -> MappingProxyType[RegimeName, EGMCarry]:
+) -> frozendict[RegimeName, EGMCarry]:
     """Return the carries a regime's EGM core actually reads.
 
     Each core only ever indexes `next_regime_to_continuation[target]` for its
@@ -1629,7 +1638,7 @@ def _carry_subset(
     filtered pytree structure matches between lowering and call. Membership is
     tested defensively because a target need not publish a carry in every model.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: _typed_child_carry(payload=next_regime_to_continuation[name])
             for name in next_regime_to_continuation

@@ -11,8 +11,9 @@ import pytest
 
 from _lcm.persistence import period as period_archive
 from _lcm.persistence.period import read_period_archive, write_period_archive
-from _lcm.solution import public_period_replay
-from _lcm.typing import JSONValue
+from _lcm.solution import period_replay, public_period_replay
+from _lcm.typing import FrozenJSONValue, JSONValue
+from _lcm.utils.containers import freeze_json
 from _lcm.utils.logging import LogLevel, validation_enabled
 from lcm import (
     AgeGrid,
@@ -52,12 +53,12 @@ def _model() -> Model:
     wealth = LinSpacedGrid(start=1.0, stop=2.0, n_points=2)
     return Model(
         regimes={
+            "done": Regime(states={"wealth": wealth}, functions={"utility": _utility}),
             "alive": Regime(
                 states={"wealth": wealth},
                 functions={"utility": _utility},
                 state_transitions={"wealth": fixed_transition("wealth")},
             ),
-            "done": Regime(states={"wealth": wealth}, functions={"utility": _utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
@@ -113,14 +114,16 @@ def _capture(
     return directory / f"{target[0]}@{target[1]}"
 
 
-def _replace_metadata(*, directory: Path, metadata: dict[str, JSONValue]) -> None:
+def _replace_metadata(
+    *, directory: Path, metadata: frozendict[str, FrozenJSONValue]
+) -> None:
     """Rewrite an entry and correctly rebind its completed reference checksum."""
     _, arrays, _ = read_period_archive(path=directory / "entry.h5")
     digest = write_period_archive(
         path=directory / "entry.h5", metadata=metadata, arrays=arrays
     )
     completed, references, _ = read_period_archive(path=directory / "completed.h5")
-    completed["entry_sha256"] = digest
+    completed |= {"entry_sha256": digest}
     write_period_archive(
         path=directory / "completed.h5", metadata=completed, arrays=references
     )
@@ -150,6 +153,7 @@ def test_public_replay_accepts_a_completed_unchecked_capture(
         target=target,
     )
     record = load_period_capture(directory=directory)
+    assert isinstance(record.metadata["call_policy"], frozendict)
     assert record.completed
     assert record.reference is not None
     if target == ("done", 1):
@@ -196,8 +200,8 @@ def test_public_replay_dispatch_receives_the_captured_call_policy(
     directory = _capture(
         directory=tmp_path, log_level=log_level, runtime_checks=runtime_checks
     )
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     replay = _model().replay_period(
         directory=directory, params=_params(), source_identity=_SOURCE
     )
@@ -226,10 +230,12 @@ def test_public_replay_refuses_a_fieldless_legacy_policy(
         "optimized_hlo",
         "retain_replay",
     }
-    legacy = {name: value for name, value in entry.items() if name in legacy_names}
+    legacy = frozendict(
+        {name: value for name, value in entry.items() if name in legacy_names}
+    )
     _replace_metadata(directory=directory, metadata=legacy)
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     restore_inputs = Mock(wraps=public_period_replay._restore_public_inputs)
     monkeypatch.setattr(public_period_replay, "_restore_public_inputs", restore_inputs)
     with pytest.raises(ValueError, match=r"policy|recapture"):
@@ -265,10 +271,10 @@ def test_public_replay_refuses_malformed_checksum_consistent_policy(
     """A malformed recorded policy is refused before inputs are rebuilt."""
     directory = _capture(directory=tmp_path, runtime_checks=False)
     entry, _, _ = read_period_archive(path=directory / "entry.h5")
-    entry["call_policy"] = call_policy
+    entry |= freeze_json({"call_policy": call_policy})
     _replace_metadata(directory=directory, metadata=entry)
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     restore_inputs = Mock(wraps=public_period_replay._restore_public_inputs)
     monkeypatch.setattr(public_period_replay, "_restore_public_inputs", restore_inputs)
     with pytest.raises(
@@ -287,10 +293,10 @@ def test_recorded_checked_policy_still_validates_probability_laws(
     """A recorded checked policy validates probability laws before dispatch."""
     directory = _capture(directory=tmp_path, probability_mass=0.4, runtime_checks=False)
     entry, _, _ = read_period_archive(path=directory / "entry.h5")
-    entry["call_policy"] = {"log_level": "off", "runtime_checks": True}
+    entry |= {"call_policy": frozendict({"log_level": "off", "runtime_checks": True})}
     _replace_metadata(directory=directory, metadata=entry)
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError):
         _model().replay_period(
             directory=directory,
@@ -305,8 +311,8 @@ def test_unchecked_public_replay_still_requires_identity(
 ) -> None:
     """An unchecked capture still refuses a different source identity."""
     directory = _capture(directory=tmp_path, probability_mass=0.4, runtime_checks=False)
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     with pytest.raises(ValueError, match="identity"):
         _model().replay_period(
             directory=directory,
@@ -323,8 +329,8 @@ def test_unchecked_public_replay_still_requires_archive_checksum(
     directory = _capture(directory=tmp_path, probability_mass=0.4, runtime_checks=False)
     with h5py.File(directory / "entry.h5", "r+") as archive:
         archive["manifest"].attrs["sha256"] = "0" * 64
-    run_period = Mock(wraps=public_period_replay._run_period_kernel)
-    monkeypatch.setattr(public_period_replay, "_run_period_kernel", run_period)
+    run_period = Mock(wraps=period_replay._run_period_kernel)
+    monkeypatch.setattr(period_replay, "_run_period_kernel", run_period)
     with pytest.raises(ValueError, match="checksum"):
         _model().replay_period(
             directory=directory,
@@ -340,7 +346,9 @@ def test_a_period_archive_of_the_schema_before_the_member_axis_is_refused(
     """Schema 1 archives hold values without the trailing member axis."""
     monkeypatch.setattr(period_archive, "PERIOD_ARCHIVE_SCHEMA", 1, raising=False)
     write_period_archive(
-        path=tmp_path / "entry.h5", metadata={}, arrays={"value": np.zeros(2)}
+        path=tmp_path / "entry.h5",
+        metadata=frozendict(),
+        arrays=frozendict({"value": np.zeros(2)}),
     )
     monkeypatch.undo()
 

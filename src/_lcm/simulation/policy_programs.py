@@ -2,8 +2,7 @@
 
 import dataclasses
 import inspect
-from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Callable, Iterable
 from typing import cast
 
 import jax
@@ -24,6 +23,7 @@ from _lcm.execution.value_transfer import (
     ValueConsumerAddress,
     ValueInputChannel,
 )
+from _lcm.simulation.output_types import mapping_of, tuple_of
 from _lcm.simulation.program_types import agent_axis
 from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
 from _lcm.solution.continuation_reads import rekeyed_value_reads
@@ -32,9 +32,9 @@ from _lcm.typing import (
     FlatRegimeParams,
     PytreeChild,
     PytreeValue,
-    QAndFKwargs,
     RegimeName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import SIMULATION_POLICY
 from lcm.typing import (
     ActionName,
@@ -44,6 +44,10 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
     StateName,
+)
+lazy from _lcm.simulation.simulate import (
+    _prepare_nnbegm_candidate_bank,
+    _rank_nnbegm_candidate_bank,
 )
 
 POLICY_PREPARE = "simulate_policy_prepare"
@@ -81,7 +85,8 @@ def _flatten_payload(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_payload(
-    structure: jax.tree_util.PyTreeDef, arrays: Sequence[PytreeChild]
+    structure: jax.tree_util.PyTreeDef,
+    arrays: Iterable[PytreeChild],
 ) -> ReplayPayload:
     result = object.__new__(ReplayPayload)
     object.__setattr__(result, "arrays", tuple(arrays))
@@ -126,8 +131,8 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
         value_reads = rekeyed_value_reads(
             reads=decision.requirements.value_reads, core_key=POLICY_RANK
         )
-        reference_names = tuple(
-            dict.fromkeys(
+        reference_names = unique_in_order(
+            tuple(
                 read.source.argument
                 for read in value_reads
                 if read.source.argument not in (None, "next_regime_to_V_arr")
@@ -152,7 +157,7 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
                 ),
             ),
             roles=(
-                MappingProxyType(
+                frozendict(
                     dict.fromkeys(
                         (
                             read.inner_action_name,
@@ -173,9 +178,9 @@ def declare_finite_replay_programs(regime: Regime) -> Regime:
         )
     programs = dataclasses.replace(
         previous,
-        decision=MappingProxyType(ranking),
-        policy_prepare=MappingProxyType(preparation),
-        policy_rank=MappingProxyType(ranking),
+        decision=frozendict(ranking),
+        policy_prepare=frozendict(preparation),
+        policy_rank=frozendict(ranking),
     )
     return dataclasses.replace(
         regime, simulation=dataclasses.replace(regime.simulation, programs=programs)
@@ -246,16 +251,10 @@ class _Prepare:
         self,
         *,
         payload: ReplayPayload,
-        states: Mapping[str, FloatND | IntND],
+        states: frozendict[str, FloatND | IntND],
         params: FlatRegimeParams,
         age: ScalarFloat | ScalarInt,
     ) -> PytreeValue:
-        # Imported at execution to keep declaration construction independent of
-        # the forward coordinator's import order.
-        from _lcm.simulation.simulate import (  # noqa: PLC0415
-            _prepare_nnbegm_candidate_bank,
-        )
-
         bank = _prepare_nnbegm_candidate_bank(
             regime=self.regime,
             sim_policy=payload.restore(),
@@ -291,19 +290,15 @@ class _Rank:
         )
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
-        from _lcm.simulation.simulate import (  # noqa: PLC0415
-            _rank_nnbegm_candidate_bank,
-        )
-
         payload = cast("ReplayPayload", arguments.pop("payload"))
-        bank = cast("tuple[jax.Array, ...]", arguments.pop("bank"))
+        bank = tuple_of(value=arguments.pop("bank"), leaf=jax.Array)
         states = arguments.pop("canonical_states")
         ranked = _rank_nnbegm_candidate_bank(
             candidate_inner=bank[0][:, None],
             candidate_outer=bank[1][:, None],
             candidate_value=bank[2][:, None],
             represented=bank[3][:, None],
-            optimal_actions=MappingProxyType({}),
+            optimal_actions=frozendict({}),
             regime=self.regime,
             sim_policy=payload.restore(),
             flat_params=cast("FlatRegimeParams", arguments.pop("params")),
@@ -311,18 +306,14 @@ class _Rank:
             age=cast("ScalarFloat | ScalarInt", arguments.pop("age")),
             canonical_states=jax.tree.map(lambda value: value[None], states),
             action_names=self.regime.simulation.action_names,
-            next_regime_to_V_arr=cast(
-                "MappingProxyType[RegimeName, FloatND]",
-                arguments.pop("next_regime_to_V_arr"),
+            next_regime_to_V_arr=mapping_of(
+                value=arguments.pop("next_regime_to_V_arr"), leaf=jax.Array
             ),
             # What remains after the pops are the declared reference channels.
-            referenced_value_kwargs=cast("QAndFKwargs", arguments),
+            referenced_value_kwargs=frozendict(arguments),
             bound_summary=True,
         )
-        actions, values = cast(
-            "tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND]",
-            ranked.output if type(ranked) is BoundedResult else ranked,
-        )
+        actions, values = ranked.output if isinstance(ranked, BoundedResult) else ranked
         output = (
             jax.tree.map(lambda value: value[0], actions),
             values[0],
@@ -330,8 +321,8 @@ class _Rank:
         )
         return (
             BoundedResult[
-                tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND, BoolND]
+                tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]
             ](output=output, bound_status=ranked.bound_status)
-            if type(ranked) is BoundedResult
+            if isinstance(ranked, BoundedResult)
             else output
         )

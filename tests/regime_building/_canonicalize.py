@@ -5,9 +5,6 @@ The model path (`process_regimes`) calls `normalize_all_regime_phases` and
 between the two steps.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 from _lcm.regime_building.canonicalize import canonicalize_phased_regimes
 from _lcm.regime_building.finalize import FinalizedUserRegime
 from _lcm.regime_building.phases import PhasedRegimeSpec, normalize_all_regime_phases
@@ -17,9 +14,9 @@ from lcm.typing import RegimeName
 
 def canonicalize_regimes(
     *,
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     laws: RegimeLaws,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     """Split every finalized regime into phases and canonicalize its laws.
 
     Normalizes every regime's `Phased` slots and then canonicalizes the resulting

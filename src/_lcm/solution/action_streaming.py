@@ -10,7 +10,7 @@ reads. Co-map intersections with separate reference-value channels remain dense.
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import NamedTuple, Protocol, cast, runtime_checkable
@@ -45,7 +45,11 @@ _INT32_MAX = 2_147_483_647
 _COLLECTIVE_BLOCK_NDIM = 2
 # A block is (values, feasible, ids); a collective block puts its objectives before
 # the member values.
+# The Pareto weight of each member: the mapping the regime's weights evaluate to
+# inside the trace, or plain floats.
+type _MemberWeights = frozendict[str, FloatND] | frozendict[str, float]
 type _Block = tuple[jax.Array, ...]
+
 type _BoundedBlock = BoundedResult[_Block]
 type _ActionOutput = tuple[FloatND, BoolND]
 type _BoundedActionEvaluator = Callable[..., BoundedResult[_ActionOutput]]
@@ -111,7 +115,7 @@ def build_partitioned_streaming_max_Q_over_a(
     n_partitions: int,
     axis_name: str,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> _PartitionedStreamingHardMax:
     """Build the fixed-state hard max whose actions are shared by participants.
 
@@ -214,7 +218,7 @@ def build_streaming_collective_max_Q_over_a(
     action_names: tuple[ActionName, ...],
     block_width: int,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     publishes_identity: bool,
 ) -> Callable[..., CollectiveHardMaxResult | BoundedResult[CollectiveHardMaxResult]]:
     """Build the fixed-state collective hard-max callable.
@@ -269,9 +273,9 @@ def _bounded_hard_max(
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     action_names: tuple[ActionName, ...],
     block_width: int,
-    kwargs: dict[ReferenceName, QAndFArg],
+    kwargs: frozendict[ReferenceName, QAndFArg],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
     reduction: CollectiveHardMaxReduction,
 ) -> BoundedResult[CollectiveHardMaxResult]:
     """OR actual action-window validity beside the existing hard-max accumulator."""
@@ -391,7 +395,7 @@ class _PartitionedStreamingHardMax:
     n_partitions: int
     axis_name: str
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: _MemberWeights
     reduction: CollectiveHardMaxReduction
 
     def __call__(
@@ -426,7 +430,7 @@ class _PartitionedStreamingHardMax:
         """Reduce the blocks one partition owns into an unfinalized accumulator."""
         action_grids, fixed_kwargs, action_sizes, n_actions = _prepare_action_call(
             action_names=self.action_names,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
         )
         layout = ActionPartitionLayout(
             n_actions=n_actions,
@@ -509,7 +513,7 @@ class _StreamingCollectiveHardMax:
     action_names: tuple[ActionName, ...]
     block_width: int
     members: tuple[str, ...]
-    weights: Mapping[str, FloatND | float]
+    weights: _MemberWeights
     reduction: CollectiveHardMaxReduction
 
     def __call__(
@@ -520,7 +524,7 @@ class _StreamingCollectiveHardMax:
                 Q_and_F=self.Q_and_F,
                 action_names=self.action_names,
                 block_width=self.block_width,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 members=self.members,
                 weights=self.weights,
                 reduction=self.reduction,
@@ -530,13 +534,13 @@ class _StreamingCollectiveHardMax:
                 Q_and_F=self.Q_and_F,
                 members=self.members,
                 weights=self.weights,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 reduction=self.reduction,
             )
 
         action_grids, fixed_kwargs, action_sizes, n_actions = _prepare_action_call(
             action_names=self.action_names,
-            kwargs=kwargs,
+            kwargs=frozendict(kwargs),
         )
         if self.block_width >= n_actions:
             return _reduce_collective_whole_product(
@@ -545,7 +549,7 @@ class _StreamingCollectiveHardMax:
                 n_actions=n_actions,
                 members=self.members,
                 weights=self.weights,
-                kwargs=kwargs,
+                kwargs=frozendict(kwargs),
                 reduction=self.reduction,
             )
         n_blocks = (n_actions + self.block_width - 1) // self.block_width
@@ -578,8 +582,10 @@ class _StreamingCollectiveHardMax:
 def _prepare_action_call(
     *,
     action_names: tuple[ActionName, ...],
-    kwargs: dict[ReferenceName, QAndFArg],
-) -> tuple[tuple[jax.Array, ...], dict[ReferenceName, QAndFArg], tuple[int, ...], int]:
+    kwargs: frozendict[ReferenceName, QAndFArg],
+) -> tuple[
+    tuple[jax.Array, ...], frozendict[ReferenceName, QAndFArg], tuple[int, ...], int
+]:
     """Validate grids and split them from scalar Q arguments."""
     missing = tuple(name for name in action_names if name not in kwargs)
     if missing:
@@ -592,9 +598,9 @@ def _prepare_action_call(
         if grid.shape[0] == 0:
             raise ValueError(f"Action grid '{name}' must not be empty")
 
-    fixed_kwargs = {
-        name: value for name, value in kwargs.items() if name not in action_names
-    }
+    fixed_kwargs = frozendict(
+        (name, value) for name, value in kwargs.items() if name not in action_names
+    )
     action_sizes = tuple(grid.shape[0] for grid in action_grids)
     n_actions = math.prod(action_sizes)
     if n_actions > _INT32_MAX:
@@ -611,7 +617,7 @@ def _evaluate_block(
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-    fixed_kwargs: dict[ReferenceName, QAndFArg],
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg],
     n_actions: int,
     block_width: int,
     block_offsets: jax.Array,
@@ -710,7 +716,7 @@ def _evaluate_collective_block(
     block_index: jax.Array,
     evaluate_block: Callable[..., _Block | _BoundedBlock],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> _Block | _BoundedBlock:
     """Evaluate one padded collective block and put its objective first."""
     evaluated = evaluate_block(block_index=block_index)
@@ -731,13 +737,14 @@ def _household_objectives(
     *,
     member_values: jax.Array,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
+    weights: _MemberWeights,
 ) -> jax.Array:
     """Return the collective objective of each action's trailing member values."""
     return _weighted_sum(
-        member_Q={
-            name: member_values[..., index] for index, name in enumerate(members)
-        },
+        members=members,
+        member_Q=frozendict(
+            {name: member_values[..., index] for index, name in enumerate(members)}
+        ),
         weights=weights,
     )
 
@@ -750,7 +757,7 @@ def _evaluate_one_action[Output: PytreeValue](
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-    fixed_kwargs: dict[ReferenceName, QAndFArg],
+    fixed_kwargs: frozendict[ReferenceName, QAndFArg],
 ) -> Output:
     """Evaluate ``Q_and_F`` at one global C-order action identity."""
     action_kwargs = _decode_action(
@@ -766,7 +773,7 @@ class _BlockTrace(NamedTuple):
     """One block's output types and the outer arrays its outputs read."""
 
     shapes: tuple[jax.ShapeDtypeStruct, ...]
-    read_arrays: list[jax.Array]
+    read_arrays: tuple[jax.Array, ...]
 
 
 def _trace_block(
@@ -788,13 +795,13 @@ def _trace_block(
         shapes=tuple(
             jax.ShapeDtypeStruct(aval.shape, aval.dtype) for aval in closed.out_avals
         ),
-        read_arrays=[
+        read_arrays=tuple(
             const
             for const, is_used in zip(
                 closed.consts, used[: len(closed.consts)], strict=True
             )
             if is_used and isinstance(const, jax.Array)
-        ],
+        ),
     )
 
 
@@ -852,7 +859,7 @@ def _empty_query_status(
 
 
 def _typed_like[Accumulator](
-    *, accumulator: Accumulator, arrays: list[jax.Array]
+    *, accumulator: Accumulator, arrays: tuple[jax.Array, ...]
 ) -> Accumulator:
     """Give every leaf of `accumulator` the batching and varying type of `arrays`.
 
@@ -926,8 +933,8 @@ def _reduce_collective_whole_product(
     action_names: tuple[ActionName, ...],
     n_actions: int,
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
-    kwargs: dict[ReferenceName, QAndFArg],
+    weights: _MemberWeights,
+    kwargs: frozendict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
     """Reduce a collective block covering the action product, mapping the named grids.
@@ -939,7 +946,7 @@ def _reduce_collective_whole_product(
     member_values, feasible = productmap(
         func=Q_and_F,
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
     )(**kwargs)
     member_values, feasible = (
         jnp.reshape(array, (n_actions, *array.shape[len(action_names) :]))
@@ -982,8 +989,8 @@ def _reduce_collective_no_action(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
     members: tuple[str, ...],
-    weights: Mapping[str, FloatND | float],
-    kwargs: dict[ReferenceName, QAndFArg],
+    weights: _MemberWeights,
+    kwargs: frozendict[ReferenceName, QAndFArg],
     reduction: CollectiveHardMaxReduction,
 ) -> CollectiveHardMaxResult:
     """Treat a collective empty action product as one shared identity cell."""
@@ -996,7 +1003,10 @@ def _reduce_collective_no_action(
         n_members=len(members),
     )
     objective = _weighted_sum(
-        member_Q={name: member_values[index] for index, name in enumerate(members)},
+        members=members,
+        member_Q=frozendict(
+            {name: member_values[index] for index, name in enumerate(members)}
+        ),
         weights=weights,
     )
     block = (
@@ -1015,7 +1025,7 @@ def _decode_action(
     action_names: tuple[ActionName, ...],
     action_grids: tuple[jax.Array, ...],
     action_sizes: tuple[int, ...],
-) -> dict[str, jax.Array]:
+) -> frozendict[str, jax.Array]:
     """Decode a C-order global identity without materializing the product."""
     stride = math.prod(action_sizes)
     out: dict[str, jax.Array] = {}
@@ -1023,7 +1033,7 @@ def _decode_action(
         stride //= size
         coordinate = (global_id // stride) % size
         out[name] = grid[coordinate]
-    return out
+    return frozendict(out)
 
 
 def _validate_collective_scalar_Q_and_F(

@@ -1,6 +1,7 @@
 """Joint transition preflight admits weight and support producers."""
 
 import dataclasses
+import gc
 import os
 import subprocess
 import sys
@@ -40,6 +41,7 @@ from lcm.exceptions import (
     RegimeInitializationError,
 )
 from lcm.typing import (
+    ContinuousState,
     FloatND,
     ScalarFloat,
     ScalarInt,
@@ -51,12 +53,10 @@ from lcm.typing import (
 class JointWeightsInputs(TypedDict):
     func: transition_checks.Callable[
         ...,
-        transition_checks.Mapping[
-            str, transition_checks.FloatND | transition_checks.IntND
-        ],
+        frozendict[str, transition_checks.FloatND | transition_checks.IntND],
     ]
     state_action_space: transition_checks.StateActionSpace
-    extra_grids: transition_checks.Mapping[
+    extra_grids: frozendict[
         transition_checks.StateOrActionName,
         transition_checks.FloatND | transition_checks.IntND,
     ]
@@ -87,13 +87,9 @@ class JointSupportInputs(TypedDict):
 class JointOperationInputs[T: PytreeValue](TypedDict):
     memory: operation_module.SimulationMemory | None
     function: operation_module.Callable[..., T]
-    arguments: operation_module.Mapping[
-        operation_module.ReferenceName, operation_module.PytreeValue
-    ]
+    arguments: frozendict[operation_module.ReferenceName, operation_module.PytreeValue]
     agent_arg_names: NotRequired[tuple[operation_module.ReferenceName, ...]]
-    static_arguments: NotRequired[
-        operation_module.Mapping[str, operation_module.StaticArgument]
-    ]
+    static_arguments: NotRequired[frozendict[str, operation_module.StaticArgument]]
     agent_outputs: NotRequired[bool]
 
 
@@ -110,7 +106,7 @@ def _utility() -> ScalarFloat:
     return jnp.asarray(0, dtype=_FLOAT_DTYPE)
 
 
-def _target_utility(*, wealth: ScalarFloat, income: ScalarFloat) -> ScalarFloat:
+def _target_utility(*, wealth: ContinuousState, income: ContinuousState) -> ScalarFloat:
     return wealth + income
 
 
@@ -128,46 +124,59 @@ def _costly_joint_probabilities() -> FloatND:
     return jnp.stack((probability, probability))
 
 
-def _joint_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
-        "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
-    }
+def _joint_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
+            "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE),
+        }
+    )
 
 
-def _costly_joint_support() -> Mapping[str, FloatND]:
+def _costly_joint_support() -> frozendict[str, FloatND]:
     sample = jnp.cos(jnp.arange(4096, dtype=_FLOAT_DTYPE))
     shift = _FLOAT_DTYPE(0) * jnp.sort(sample)[2048]
-    return {
-        "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
-        "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
-    }
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
+            "income": jnp.asarray([0, 1], dtype=_FLOAT_DTYPE) + shift,
+        }
+    )
 
 
-def _wrong_sized_joint_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
-        "income": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
-    }
+def _wrong_sized_joint_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
+            "income": jnp.asarray([0, 0.5, 1], dtype=_FLOAT_DTYPE),
+        }
+    )
 
 
-def _next_wealth(match: Mapping[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _next_income(match: Mapping[str, FloatND]) -> FloatND:
+def _next_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 
 def _inputs(
     *,
     probabilities: Callable[[], FloatND],
-    support: Callable[[], Mapping[str, FloatND]],
+    support: Callable[[], frozendict[str, FloatND]],
     budget: int | None,
     devices: tuple[int, ...] | None = None,
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     model = Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
+                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _utility},
                 joint_transitions={
@@ -180,16 +189,10 @@ def _inputs(
                                 "wealth": _next_wealth,
                                 "income": _next_income,
                             },
+                            output_order=("wealth", "income"),
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0, stop=1, n_points=2),
-                    "income": LinSpacedGrid(start=0, stop=1, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         regime_id_class=_RegimeId,
@@ -381,9 +384,7 @@ def test_joint_weight_workspace_refuses_before_completed_user_output(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None
@@ -511,16 +512,18 @@ def test_joint_mapping_owners_expose_all_array_leaves(
 ) -> None:
     """Weight mappings stay visible beside both support leaves."""
     observed_leaf_counts: list[int] = []
-    original_set_derived = SimulationMemory.set_derived
+    original_with_derived = SimulationMemory.with_derived
 
-    # keyword-only-exempt: library-callback=SimulationMemory.set_derived
-    def set_derived_and_record(self: SimulationMemory, tree: PytreeValue) -> None:
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def with_derived_and_record(
+        self: SimulationMemory, *, tree: PytreeValue
+    ) -> SimulationMemory:
         leaves = [leaf for leaf in jax.tree.leaves(tree) if isinstance(leaf, jax.Array)]
         if leaves:
             observed_leaf_counts.append(len(leaves))
-        original_set_derived(self, tree)
+        return original_with_derived(self, tree=tree)
 
-    monkeypatch.setattr(SimulationMemory, "set_derived", set_derived_and_record)
+    monkeypatch.setattr(SimulationMemory, "with_derived", with_derived_and_record)
     model, params, initial = _inputs(
         probabilities=_joint_probabilities,
         support=_joint_support,
@@ -574,7 +577,7 @@ def test_joint_support_is_charged_through_probability_admission(
 
     def operation_and_check[T: PytreeValue](
         **kwargs: Unpack[JointOperationInputs[T]],
-    ) -> T:
+    ) -> tuple[T, SimulationMemory | None]:
         if kwargs["function"] is transition_checks._joint_probability_flags:
             assert kwargs["memory"] is not None
             observations.append(
@@ -620,9 +623,7 @@ def test_previous_joint_weights_are_released_before_next_weight_producer(
         **kwargs: Unpack[JointWeightsInputs],
     ) -> (
         tuple[
-            transition_checks.Mapping[
-                str, transition_checks.FloatND | transition_checks.IntND
-            ],
+            frozendict[str, transition_checks.FloatND | transition_checks.IntND],
             int | None,
         ]
         | None
@@ -693,21 +694,28 @@ def test_previous_joint_support_is_released_before_next_support_producer(
 def test_joint_owner_contexts_restore_memory_after_probability_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A probability-check exception releases every scoped derived owner."""
-    memories: list[SimulationMemory] = []
-    original_set_derived = SimulationMemory.set_derived
+    """A probability-check exception releases every scoped derived owner.
 
-    # keyword-only-exempt: library-callback=SimulationMemory.set_derived
-    def set_derived_and_keep(self: SimulationMemory, tree: PytreeValue) -> None:
-        if all(self is not memory for memory in memories):
-            memories.append(self)
-        original_set_derived(self, tree)
+    Each memory that holds a derived owner is a value the failed call rebinds;
+    it goes with the exception, so none outlives the call.
+    """
+    holders: list[weakref.ReferenceType[SimulationMemory]] = []
+    original_with_derived = SimulationMemory.with_derived
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def with_derived_and_keep(
+        self: SimulationMemory, *, tree: PytreeValue
+    ) -> SimulationMemory:
+        memory = original_with_derived(self, tree=tree)
+        if jax.tree.leaves(tree):
+            holders.append(weakref.ref(memory))
+        return memory
 
     def raise_controlled_probability_error[Ignored](**kwargs: Ignored) -> None:
         del kwargs
         raise RuntimeError("controlled joint probability failure")
 
-    monkeypatch.setattr(SimulationMemory, "set_derived", set_derived_and_keep)
+    monkeypatch.setattr(SimulationMemory, "with_derived", with_derived_and_keep)
     monkeypatch.setattr(
         transition_checks,
         "_validate_joint_probabilities",
@@ -721,15 +729,20 @@ def test_joint_owner_contexts_restore_memory_after_probability_error(
     # The controlled error is intended to occur during simulation.
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
 
-    with pytest.raises(RuntimeError, match="controlled joint probability failure"):
+    with pytest.raises(
+        RuntimeError, match="controlled joint probability failure"
+    ) as failure:
         model.simulate(
             params=params,
             initial_conditions=initial,
             solution=solution,
             log_level="debug",
         )
+    # The traceback's frames are what could still hold a memory.
+    del failure
+    gc.collect()
 
-    assert (bool(memories), all(memory.derived == () for memory in memories)) == (
+    assert (bool(holders), all(holder() is None for holder in holders)) == (
         True,
         True,
     )

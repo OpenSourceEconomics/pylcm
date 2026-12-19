@@ -20,7 +20,9 @@ from collections.abc import Mapping
 
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintParamViolation
 
+from _lcm.solution.nbegm import _required_nbegm_plan
 from lcm import LinSpacedGrid, Model
 from lcm.exceptions import RegimeInitializationError
 from lcm.typing import (
@@ -270,7 +272,7 @@ def _wrapped_behavior_changing_budget(
     *, liquid: ContinuousState, subsidy: FloatND
 ) -> FloatND:
     """A wrapped declaration whose behavior differs from the supplied form."""
-    return resources(liquid, subsidy) + 1.0
+    return resources(liquid=liquid, subsidy=subsidy) + 1.0
 
 
 @pytest.mark.parametrize(
@@ -341,3 +343,9 @@ def test_a_liquid_law_naming_its_return_interest_solves_the_same_problem() -> No
         np.asarray(named_interest[0]["alive"]),
         np.asarray(named_return_liquid[0]["alive"]),
     )
+
+
+def test_reject_non_plan_for_installed_child_slots() -> None:
+    """Installed child slots require an actual continuation plan."""
+    with pytest.raises(BeartypeCallHintParamViolation, match="plan"):
+        _required_nbegm_plan(plan=object())  # ty: ignore[invalid-argument-type]

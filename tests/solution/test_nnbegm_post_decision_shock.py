@@ -19,7 +19,7 @@ import pytest
 from jax import Array
 
 from lcm import Model, NormalIIDProcess
-from lcm.typing import ContinuousState, FloatND
+from lcm.typing import ContinuousAction, ContinuousState, FloatND
 from tests.conftest import assert_agrees_to_ulp
 from tests.test_models import n_nbegm_toy as toy
 
@@ -42,7 +42,7 @@ def _resources_reading_income(
     *,
     wealth: ContinuousState,
     illiquid: ContinuousState,
-    new_illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
     income: ContinuousState,
 ) -> FloatND:
     """The toy's cash-on-hand, reading the current income at zero weight."""

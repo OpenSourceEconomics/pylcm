@@ -7,13 +7,17 @@ The tests also cover exact published rows and reuse of deferred-target work
 when parameter values change regime membership within a fixed population.
 """
 
+import gc
+import weakref
+from collections.abc import Iterator
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 
-from _lcm.simulation.result_dataframe import _reorder_columns
+from _lcm.simulation.result_dataframe import _concatenate_and_filter, _reorder_columns
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -203,7 +207,8 @@ def _make_reverse_alphabetical_collective_model() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"wife": _utility_wife, "husband": _utility_husband}
+                utilities={"husband": _utility_husband, "wife": _utility_wife},
+                tie_order=("wife", "husband"),
             )
         },
     )
@@ -212,12 +217,13 @@ def _make_reverse_alphabetical_collective_model() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"wife": _utility_wife, "husband": _utility_husband}
+                utilities={"husband": _utility_husband, "wife": _utility_wife},
+                tie_order=("wife", "husband"),
             )
         },
     )
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},
@@ -266,7 +272,8 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -275,12 +282,13 @@ def _make_collective_model_with_colliding_state() -> Model:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _colliding_utility_f, "m": _colliding_utility_m}
+                utilities={"m": _colliding_utility_m, "f": _colliding_utility_f},
+                tie_order=("f", "m"),
             )
         },
     )
     return Model(
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=AGES,
         regime_id_class=CoupleRegimeId,
         initial_nodes={0: "couple"},
@@ -302,7 +310,8 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -311,7 +320,8 @@ def _make_mixed_model_with_a_singleton_state_shadowing_a_value_column() -> Model
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_wife, "m": _utility_husband}
+                utilities={"m": _utility_husband, "f": _utility_wife},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -607,3 +617,30 @@ def test_value_only_policy_changes_reuse_publication_capacity(
     )
     assert not any(target_counts["vary"][1:]), target_counts
     assert not any(frame_counts["vary"][1:]), frame_counts
+
+
+def test_concatenation_releases_each_period_before_pulling_the_next() -> None:
+    """Only one period's device leaves are live while the frame is assembled.
+
+    The marker is the in-regime mask, which reaches the host as a copy; a CPU
+    column may stay a zero-copy view of its device leaf.
+    """
+    released: list[bool] = []
+    markers: list[weakref.ref[jax.Array]] = []
+
+    def periods() -> Iterator[frozendict[str, jax.Array]]:
+        for period in range(3):
+            marker = jnp.ones(4, dtype=bool)
+            markers.append(weakref.ref(marker))
+            if period:
+                gc.collect()
+                released.append(markers[period - 1]() is None)
+            yield frozendict(
+                {"_in_regime": marker, "value": jnp.full(4, period, dtype=jnp.float32)}
+            )
+            del marker
+
+    result = _concatenate_and_filter(period_data=periods(), layout=("value",))
+
+    assert released == [True, True]
+    np.testing.assert_array_equal(result["value"], np.repeat([0.0, 1.0, 2.0], 4))

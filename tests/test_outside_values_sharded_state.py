@@ -49,7 +49,10 @@ import pandas as pd
 import pytest
 
 import tests.conftest
+from _lcm.execution.footprint import ResidentInventory
 from _lcm.execution.output_layout import PlannedCore
+from _lcm.execution.value_transfer import ValueTransferKind
+from _lcm.solution.backward_induction import _CoreTriple
 from lcm import (
     CompositionAction,
     Destination,
@@ -63,13 +66,14 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.exceptions import RegimeInitializationError
+from lcm.exceptions import ExecutionPlanningError, RegimeInitializationError
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
     BoolND,
+    ContinuousState,
+    DiscreteAction,
     DiscreteState,
     FloatND,
-    IntND,
     RegimeName,
     ScalarInt,
     UserFunction,
@@ -115,21 +119,23 @@ class _Kind:
     high: ScalarInt
 
 
-def _source_utility(*, wealth: FloatND, kind: DiscreteState) -> FloatND:
+def _source_utility(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
     return 1.0 + wealth + 0.6 * kind
 
 
-def _blind_source_utility(*, wealth: FloatND) -> FloatND:
+def _blind_source_utility(*, wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
 def _destination_utility(
-    *, wealth: FloatND, work: IntND, kind: DiscreteState
+    *, wealth: ContinuousState, work: DiscreteAction, kind: DiscreteState
 ) -> FloatND:
     return 2.0 * wealth + work * (0.9 + 0.1 * kind) + (1 - work) * 0.6
 
 
-def _blind_destination_utility(*, wealth: FloatND, work: IntND) -> FloatND:
+def _blind_destination_utility(
+    *, wealth: ContinuousState, work: DiscreteAction
+) -> FloatND:
     return 2.0 * wealth + work * 0.9 + (1 - work) * 0.6
 
 
@@ -153,6 +159,7 @@ def build_model(
     *,
     devices: tuple[int, ...],
     sharded: tuple[str, ...] = ("kind",),
+    budget: int = _BUDGET,
     reader_law: _Law = "flip",
     destination_law: _Law | None = "flip",
     project_kind: bool = True,
@@ -173,6 +180,7 @@ def build_model(
 
     Args:
         devices: Device ids the model is planned for.
+        budget: Device budget in bytes.
         sharded: Model-level states given a device axis.
         reader_law: Law of the source's kind toward its successor.
         destination_law: Law of the destination's kind toward its successor, or
@@ -250,7 +258,7 @@ def build_model(
             devices=devices,
             sharded_states=sharded,
             simulation_sharding=simulation_sharding,
-            device_memory_bytes=_BUDGET,
+            device_memory_bytes=budget,
         ),
     )
 
@@ -303,6 +311,9 @@ class TransferRead(TypedDict):
     core: str
     target_regime: RegimeName
     kind: str
+    per_device: int
+    scratch: int
+    replicated: bool
 
 
 class SolveArm(TypedDict):
@@ -313,6 +324,8 @@ class SolveArm(TypedDict):
     tables: list[str]
     reads: list[TransferRead]
     reader_reservation: int
+    query_resident: int
+    query_scratch: list[int]
     table_bytes: int
     table_devices: list[list[int]]
     tables_replicated: list[bool]
@@ -395,6 +408,7 @@ def _solve_arm(*, stored: bool, devices: tuple[int, ...], laws: _Laws) -> SolveA
 
     cores: list[PlannedCore] = []
     reservations: list[Mapping[tuple[RegimeName, int], int]] = []
+    inventories: list[Mapping[_CoreTriple, ResidentInventory]] = []
     tables = _TableRecord()
     kernel_class = policy_queries._PolicyQueryKernel
     with pytest.MonkeyPatch.context() as patch:
@@ -416,6 +430,14 @@ def _solve_arm(*, stored: bool, devices: tuple[int, ...], laws: _Laws) -> SolveA
             ),
         )
         patch.setattr(
+            backward_induction,
+            "_resident_inventory_by_triple",
+            _after(
+                function=backward_induction._resident_inventory_by_triple,
+                then=inventories.append,
+            ),
+        )
+        patch.setattr(
             kernel_class,
             "_tables",
             _after(function=kernel_class._tables, then=tables.built),
@@ -431,6 +453,7 @@ def _solve_arm(*, stored: bool, devices: tuple[int, ...], laws: _Laws) -> SolveA
         kernel = model._regimes["source"].solution.period_kernels[0]
         assert isinstance(kernel, kernel_class)
         solution = model.solve(params=_PARAMS, log_level="off", runtime_checks=False)
+    query = inventories[-1][("source", 0, "_chunks")]
     table_programs = [
         program
         for name, program in kernel.programs.items()
@@ -460,11 +483,16 @@ def _solve_arm(*, stored: bool, devices: tuple[int, ...], laws: _Laws) -> SolveA
                 "core": transfer.source.core_key,
                 "target_regime": transfer.target.regime,
                 "kind": str(transfer.kind),
+                "per_device": transfer.cost.per_device_bytes,
+                "scratch": transfer.cost.temporary_bytes,
+                "replicated": transfer.source_sharding.is_fully_replicated,
             }
             for core in cores
             for transfer in core.input_transfer_plan
             if transfer.source.source_regime == "source"
         ],
+        "query_resident": query.resident_bytes(),
+        "query_scratch": [query.transfer_scratch_bytes.get(i, 0) for i in devices],
         "reader_reservation": int(reservations[-1][("source", 0)]),
         "table_bytes": sum(tables.nbytes),
         "table_devices": tables.devices,
@@ -483,10 +511,10 @@ def report_device_local() -> DeviceLocalReport:
     }
 
 
-def report_fixed_case(*, case: str) -> FixedCaseReport:
-    """Solve one fixed-kind case with both reads on four devices and on one."""
+def report_fixed_case(*, case: str, shared: bool = False) -> FixedCaseReport:
+    """Solve one fixed-kind case on shared or disjoint meshes and on one device."""
     laws = _FIXED_CASES[case]
-    devices = tuple(range(_N_DEVICES))
+    devices = (0, 1) if shared else tuple(range(_N_DEVICES))
     return {
         "point": _solve_arm(stored=False, devices=devices, laws=laws),
         "stored": _solve_arm(stored=True, devices=devices, laws=laws),
@@ -698,7 +726,9 @@ def _run_in_child_process(
 
 @overload
 def _run_in_child_process(
-    *, entry_point: Literal["report_fixed_reader_simulation"], arguments: str = ""
+    *,
+    entry_point: Literal["report_fixed_reader_simulation", "report_query_refusal"],
+    arguments: str = "",
 ) -> dict[str, str]: ...
 
 
@@ -1129,3 +1159,95 @@ def test_a_fixed_reader_sharded_on_four_devices_simulates_as_on_one() -> None:
         entry_point="report_fixed_reader_simulation",
         arguments=f"decimal={tests.conftest.DECIMAL_PRECISION!r}",
     ) == {"point": "", "stored": ""}
+
+
+_SHARED_CASE = "fixed reader, fixed destination, flipping projection"
+
+
+def report_query_refusal(*, stored: bool, budget: int, stale: bool) -> dict[str, str]:
+    """Exercise a tight device ceiling or inject an obsolete local delivery."""
+    from _lcm import composition_queries  # noqa: PLC0415 - child backend configured first
+    from _lcm.solution import backward_induction  # noqa: PLC0415 - patch in child only
+
+    def local(
+        *,
+        stored_sharding: jax.sharding.Sharding,
+        source_execution_sharding: jax.sharding.Sharding,
+        require_full_replica: bool,
+        gathered_axes: frozenset[str],
+        target_regime: RegimeName,
+        source_regime: RegimeName,
+    ) -> tuple[ValueTransferKind, jax.sharding.Sharding]:
+        del source_execution_sharding, require_full_replica, gathered_axes
+        del target_regime, source_regime
+        return ValueTransferKind.ALIGNED_LOCAL, stored_sharding
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(composition_queries, "_READ_STORED_OUTSIDE_VALUES", stored)
+        if stale:
+            patch.setattr(backward_induction, "_resolve_value_transfer_layout", local)
+        model = build_model(devices=(0, 1), budget=budget, **_FIXED_CASES[_SHARED_CASE])
+        try:
+            model.solve(params=_PARAMS, log_level="off", runtime_checks=False)
+        except (ExecutionPlanningError, ValueError) as error:
+            return {"reason": str(error)}
+    return {"reason": ""}
+
+
+@pytest.fixture(scope="module")
+def shared_mesh() -> FixedCaseReport:
+    """The source and destination both shard kind over the same pair of devices."""
+    return _run_in_child_process(
+        entry_point="report_fixed_case", arguments=f"case={_SHARED_CASE!r}, shared=True"
+    )
+
+
+@pytest.mark.parametrize("arm", ["stored", "point"])
+def test_same_mesh_query_charges_whole_continuation(
+    *, arm: Literal["stored", "point"], shared_mesh: FixedCaseReport
+) -> None:
+    solved = shared_mesh[arm]
+    assert solved["devices"] == {"source": [0, 1], "destination": [0, 1]}
+    _assert_agree(
+        got=_values(solved["values"]),
+        expected=_values(shared_mesh["one_device_point"]["values"]),
+    )
+    size = _values(solved["values"])["1/destination_terminal"].nbytes
+    assert [
+        r for r in solved["reads"] if r["target_regime"] == "destination_terminal"
+    ] == [
+        {
+            "core": "_outside:destination" if arm == "stored" else "_chunks",
+            "target_regime": "destination_terminal",
+            "kind": "all_gather",
+            "per_device": size,
+            "scratch": size,
+            "replicated": True,
+        }
+    ]
+    # The root and the outside query each gather one continuation.
+    assert solved["query_scratch"] == [2 * size, 2 * size]
+
+
+@pytest.mark.parametrize("arm", ["stored", "point"])
+def test_same_mesh_query_refuses_tight_budget(
+    *, arm: Literal["stored", "point"], shared_mesh: FixedCaseReport
+) -> None:
+    solved = shared_mesh[arm]
+    # Internal outputs can shrink with the workspace. Transfer scratch cannot.
+    boundary = solved["query_resident"]
+    reason = _run_in_child_process(
+        entry_point="report_query_refusal",
+        arguments=f"stored={arm == 'stored'}, budget={boundary}, stale=False",
+    )["reason"]
+    size = _values(solved["values"])["1/destination_terminal"].nbytes
+    assert f"transfer operators reserve up to {2 * size} bytes" in reason
+    assert "resident at the node's position" in reason
+
+
+def test_same_mesh_query_rejects_stale_partitioned_delivery() -> None:
+    reason = _run_in_child_process(
+        entry_point="report_query_refusal",
+        arguments=f"stored=True, budget={_BUDGET}, stale=True",
+    )["reason"]
+    assert "requires a full replica" in reason

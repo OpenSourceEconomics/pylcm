@@ -62,6 +62,16 @@
             }
           }
         },
+        "state_order": [
+          "history",
+          "x"
+        ],
+        "action_order": [
+          "choice"
+        ],
+        "constraint_order": [
+          "allowed"
+        ],
         "functions": {
           "utility": {
             "kind": "callable",
@@ -180,6 +190,16 @@
             }
           }
         },
+        "state_order": [
+          "history",
+          "x"
+        ],
+        "action_order": [
+          "choice"
+        ],
+        "constraint_order": [
+          "allowed"
+        ],
         "functions": {
           "utility": {
             "kind": "callable",

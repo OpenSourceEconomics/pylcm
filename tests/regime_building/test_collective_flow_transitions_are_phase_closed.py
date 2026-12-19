@@ -38,7 +38,14 @@ from lcm import (
     categorical,
 )
 from lcm.regime import FunctionEntry, StateTransitionEntry
-from lcm.typing import DiscreteAction, FloatND, FunctionName, ScalarInt, StateName
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    FunctionName,
+    ScalarInt,
+    StateName,
+)
 
 
 @categorical(ordered=True)
@@ -60,7 +67,7 @@ class RegimeId:
 
 
 def _service_flow(
-    *, new_stock: FloatND, move: DiscreteAction, stock: FloatND
+    *, new_stock: FloatND, move: DiscreteAction, stock: DiscreteState
 ) -> FloatND:
     """Within-period utility reading the CHOSEN stock (NEGM service flow).
 
@@ -80,7 +87,7 @@ def _carry_new_stock(new_stock: FloatND) -> FloatND:
     return new_stock
 
 
-def _flat_utility(*, stock: FloatND, move: DiscreteAction) -> FloatND:
+def _flat_utility(*, stock: DiscreteState, move: DiscreteAction) -> FloatND:
     """Terminal utility FLAT in the state, so continuation cannot drive the argmax."""
     return 0.0 * stock + 0.0 * move
 
@@ -115,7 +122,7 @@ def _simulate(
         actions={"move": DiscreteGrid(category_class=Move)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _flat_utility, "m": _flat_utility}
+                utilities={"m": _flat_utility, "f": _flat_utility}, tie_order=("f", "m")
             )
         },
     )
@@ -152,7 +159,7 @@ def test_collective_flow_reads_the_simulate_variant_of_a_phased_chosen_stock() -
     df = _simulate(
         live_functions={
             "utility": CollectiveUtility(
-                utilities={"f": _service_flow, "m": _service_flow}
+                utilities={"m": _service_flow, "f": _service_flow}, tie_order=("f", "m")
             ),
             "new_stock": Phased(solve=_new_stock_belief, simulate=_new_stock_actual),
         },
@@ -188,7 +195,7 @@ def test_collective_flow_reads_the_simulate_variant_of_a_phased_helper() -> None
     df = _simulate(
         live_functions={
             "utility": CollectiveUtility(
-                utilities={"f": _service_flow, "m": _service_flow}
+                utilities={"m": _service_flow, "f": _service_flow}, tie_order=("f", "m")
             ),
             "new_stock": new_stock,
             "stay_target": Phased(

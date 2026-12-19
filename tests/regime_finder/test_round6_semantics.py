@@ -32,7 +32,7 @@ def metadata(
         "arguments": arguments,
         "raw_arguments": arguments,
         "variadic": False,
-        "capture_contract": "inspection-only-frozen-bindings-1",
+        "capture_contract": "inspection-only-frozen-bindings-2",
         **extra,
     }
 

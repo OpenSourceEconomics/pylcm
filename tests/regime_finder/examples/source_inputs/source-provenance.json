@@ -3,9 +3,12 @@
     {
       "path": "fetter/model.py",
       "original_bundle_path": "project/examples/fetterGovernmentOldAgeSupport2018/original/src/lcm_zoo/fetterGovernmentOldAgeSupport2018/model.py",
-      "sha256": "962cd222a615f20522405289d0e44cdb6dada951238af41123e1c38c34bdbf81",
-      "bytes": 27845,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "792230c7d913466f304adb22d77c53700bbecd90db73087e1cb5f4bdc07b56e1",
+      "bytes": 27854,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "962cd222a615f20522405289d0e44cdb6dada951238af41123e1c38c34bdbf81",
+      "original_bytes": 27845,
+      "adaptation": "Spelled DiscreteGrid(X) as DiscreteGrid(category_class=X), the current keyword-only API, and the initial_nodes pairs as the mapping from ages to regime names; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "fetter/calibration.py",
@@ -17,9 +20,12 @@
     {
       "path": "adda/model.py",
       "original_bundle_path": "project/examples/addaCareerCostsChildren2017/original/src/lcm_zoo/addaCareerCostsChildren2017/model.py",
-      "sha256": "e2f3bae49059abf9913ccac086a772005e1616b52c4b1b83cbcfc9352566a0f6",
-      "bytes": 33340,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "0ed5b422812b1a8d7fd7b5a34d613cb265c6e46a7d06af4818572ec382a7e42f",
+      "bytes": 33472,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "e2f3bae49059abf9913ccac086a772005e1616b52c4b1b83cbcfc9352566a0f6",
+      "original_bytes": 33340,
+      "adaptation": "Spelled DiscreteGrid(X) as DiscreteGrid(category_class=X), the current keyword-only API, and the initial_nodes pairs as the mapping from ages to regime names; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "adda/calibration.py",
@@ -31,16 +37,25 @@
     {
       "path": "foerster/model.py",
       "original_bundle_path": "project/examples/foersterUntyingKnotHow2024/current/src/lcm_zoo/foersterUntyingKnotHow2024/model.py",
-      "sha256": "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d",
-      "bytes": 69514,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "256de36c4fb623f440818eb7d17101fbf2dabfd04cd4239c141c91e025ce6836",
+      "bytes": 69529,
+      "copy": "ADAPTED_FOR_PYTHON_315_API",
+      "original_sha256": "050a1be629e7275d16bf110d10ccfffeef0d27c4859d7d5c54934fd9b40a302d",
+      "original_bytes": 69514,
+      "adaptation": "Added tie_order=names in _collective; renamed StakeholderRoute(target_stakeholder=...) to MemberRoute(target_member=...) and ProjectedRegimeValue(stakeholder=...) to member=..., and DiscreteGrid(X) to DiscreteGrid(category_class=X), the current API spelling; all other source bytes are unchanged from original_sha256."
     },
     {
       "path": "pylcm_api/processing.py",
       "original_bundle_path": "project/pylcm-api/_lcm/regime_building/processing.py",
-      "sha256": "7ca2cd36b305e1e4d9d36f069a3b56fd4ef30bf806eb850bde20f2a641eaf012",
-      "bytes": 473565,
-      "copy": "BYTE_IDENTICAL"
+      "sha256": "c21b075628da48b5e32e61a765c1531e01ff8dea1a5ce88523975163e38c4f89",
+      "bytes": 2128,
+      "copy": "BYTE_IDENTICAL_EXCERPT",
+      "original_sha256": "7ca2cd36b305e1e4d9d36f069a3b56fd4ef30bf806eb850bde20f2a641eaf012",
+      "original_bytes": 473565,
+      "original_lines": [
+        3581,
+        3619
+      ]
     }
   ],
   "native_source_execution": "NOT_RUN"

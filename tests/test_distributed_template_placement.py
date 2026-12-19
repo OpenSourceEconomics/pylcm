@@ -57,7 +57,8 @@ class _TemplateSolver(GridSearch):
     def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         kernels = super().build_period_kernels(context=context)
         state_shape = tuple(
-            value.size for value in context.state_action_space.states.values()
+            context.state_action_space.states[name].size
+            for name in context.state_action_space.state_names
         )
         template = _Template(
             state_values=jnp.arange(math.prod(state_shape), dtype=float).reshape(

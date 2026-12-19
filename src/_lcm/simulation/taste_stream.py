@@ -1,8 +1,5 @@
 """Address destination taste draws by original agent row and period."""
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 import jax
 import numpy as np
 from jaxtyping import Key, UInt32
@@ -15,7 +12,7 @@ from _lcm.simulation.random_address import (
     encode_agent_row,
 )
 from _lcm.time import TimeAxis, step_count
-from _lcm.typing import ArrayTree, PRNGKeyND
+from _lcm.typing import ArrayTree, PRNGKeyND, read_only_host_array
 from lcm.exceptions import ExecutionPlanningError
 from lcm.grids import DiscreteGrid
 from lcm.typing import ActionName, PRNGKey, RegimeName
@@ -33,24 +30,24 @@ def create_taste_shock_key(
     seed: int | PRNGKey | None,
     memory: SimulationMemory | None,
     live_inputs: ArrayTree = (),
-) -> PRNGKeyND | None:
+) -> tuple[PRNGKeyND | None, SimulationMemory | None]:
     """Create an optional typed root, counting its caller's live inputs first."""
     if seed is None:
-        return None
+        return None, memory
     if memory is not None:
-        memory.hold(tree=live_inputs)
+        memory = memory.with_held(tree=live_inputs)
     if isinstance(seed, jax.Array):
-        if memory is not None:
-            memory.hold(tree=seed)
-        return seed
+        return seed, None if memory is None else memory.with_held(tree=seed)
     return run_simulation_operation(
         memory=memory,
         function=_create_simulation_key,
-        arguments={"seed": seed if memory is None else np.int64(seed)},
-        static_arguments={
-            "impl": "threefry2x32",
-            "seed_offset": jax.config.jax_random_seed_offset,
-        },
+        arguments=frozendict({"seed": seed if memory is None else np.int64(seed)}),
+        static_arguments=frozendict(
+            {
+                "impl": "threefry2x32",
+                "seed_offset": jax.config.jax_random_seed_offset,
+            }
+        ),
     )
 
 
@@ -64,14 +61,14 @@ def prepare_decision_taste_keys(
     original_n_agents: int | None,
     memory: SimulationMemory | None,
     period: int = 0,
-) -> tuple[PRNGKeyND, PRNGKeyND]:
+) -> tuple[PRNGKeyND, PRNGKeyND, SimulationMemory | None]:
     """Address destination taste draws without advancing the ordinary root."""
     if taste_address is None:
         raise ExecutionPlanningError(
             "Independent taste stream lacks its domain address."
         )
     real_agents = n_agents if original_n_agents is None else original_n_agents
-    taste_keys = generate_taste_shock_keys(
+    taste_keys, memory = generate_taste_shock_keys(
         key=key if taste_key is None else taste_key,
         address_words=taste_address,
         agent_slice=agent_slice,
@@ -79,7 +76,7 @@ def prepare_decision_taste_keys(
         memory=memory,
         period=period,
     )
-    return key, taste_keys
+    return key, taste_keys, memory
 
 
 def generate_taste_shock_keys(
@@ -90,20 +87,24 @@ def generate_taste_shock_keys(
     original_n_agents: int,
     memory: SimulationMemory | None,
     period: int = 0,
-) -> PRNGKeyND:
+) -> tuple[PRNGKeyND, SimulationMemory | None]:
     """Admit only this chunk's addressed keys, with dynamic age and row words."""
     start = agent_slice.start
     return run_simulation_operation(
         memory=memory,
         function=draw_taste_shock_keys,
-        arguments={
-            "key": key,
-            "address_words": np.asarray(address_words, dtype=np.uint32),
-            "agent_start": encode_agent_row(row=start),
-            "last_real_agent": encode_agent_row(row=original_n_agents - 1),
-            "period": np.uint32(period),
-        },
-        static_arguments={"agent_count": agent_slice.stop - start},
+        arguments=frozendict(
+            {
+                "key": key,
+                "address_words": read_only_host_array(
+                    value=address_words, dtype=np.uint32
+                ),
+                "agent_start": encode_agent_row(row=start),
+                "last_real_agent": encode_agent_row(row=original_n_agents - 1),
+                "period": np.uint32(period),
+            }
+        ),
+        static_arguments=frozendict({"agent_count": agent_slice.stop - start}),
         agent_outputs=True,
     )
 
@@ -111,10 +112,12 @@ def generate_taste_shock_keys(
 def build_taste_stream_addresses(
     *,
     ages: TimeAxis,
-    discrete_actions_by_regime: Mapping[RegimeName, Mapping[ActionName, DiscreteGrid]],
-) -> MappingProxyType[tuple[int, RegimeName], tuple[int, ...]]:
+    discrete_actions_by_regime: frozendict[
+        RegimeName, frozendict[ActionName, DiscreteGrid]
+    ],
+) -> frozendict[tuple[int, RegimeName], tuple[int, ...]]:
     """Name each destination's taste stream independently of mutable action grids."""
-    return MappingProxyType(
+    return frozendict(
         {
             (step, regime): RandomAddress(kind="taste", name=regime).words()
             for step in range(step_count(ages))

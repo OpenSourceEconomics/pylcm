@@ -52,6 +52,8 @@ def spec(
         "Regime",
         states={"x": grid([0, 1])},
         actions={},
+        state_order=["x"],
+        action_order=[],
         functions={"utility": function("def utility(x):\n    return x\n", ["x"])},
         constraints={},
         state_transitions={"x": function("def next_x(x):\n    return x\n", ["x"])},
@@ -265,3 +267,32 @@ def test_nested_owned_reads_are_visible_to_topological_traversal() -> None:
     assert any(
         node["node_kind"] == "unavailable_policy_query_owner" for node in view["nodes"]
     )
+
+
+@pytest.mark.parametrize("written", [("z", "a"), ("a", "z")])
+def test_nested_query_replays_destinations_in_declared_member_order(
+    written: tuple[str, str],
+) -> None:
+    raw = policy_snapshot()
+    partner = json_member(raw, "user_regimes", "query_partner", "fields")
+    partner["members"] = ["z", "a"]
+    partner["composition_action"] = composition_action_reading(
+        **{member: reference("unused_owner", "Destination") for member in written}
+    )
+    normalized, analysis, _ = _check_source(raw)
+    owners = [
+        owner
+        for owner in json_entries(normalized, "query_owners")
+        if owner["regime"] == "query_partner"
+    ]
+    assert {owner["phase"] for owner in owners} == {"solve", "simulation"}
+    for owner in owners:
+        prefix = (
+            "/user_regimes/query_partner/fields/composition_action/fields/destinations"
+        )
+        assert [row["source_path"] for row in json_rows(owner, "dependencies")] == [
+            f"{prefix}/z",
+            f"{prefix}/a",
+        ]
+    json_list(owners[0], "dependencies").reverse()
+    assert check_semantics(raw, normalized, analysis)["status"] == "FAIL"

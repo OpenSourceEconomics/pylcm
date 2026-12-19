@@ -29,7 +29,7 @@ def test_boundary_targeting_marginal_scales_with_the_cash_on_hand_slope() -> Non
     # cash-on-hand slope the test is about.
     savings_grid = jnp.linspace(0.0, 9.0, 8)
 
-    _endog, _value, policy, marginal = _boundary_targeting_coh(
+    (_endog, _value, policy, marginal), _ = _boundary_targeting_coh(
         liquid_grid=liquid_grid,
         next_liquid_grid=liquid_grid,
         coh_case_grid=coh_case_grid,

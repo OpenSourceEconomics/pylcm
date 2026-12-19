@@ -19,13 +19,15 @@ import pytest
 
 from _lcm.execution.compiler_memory import compiler_memory_bytes
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreProgramGraphAware,
     MaterializedCoreProgram,
+    SolveBuildContext,
+    _value_read_argument_leaf,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
 )
+from _lcm.execution.value_transfer import ValueTransferKind, resolve_value_transfer
 from _lcm.solution.contract import PeriodKernel
 from _lcm.typing import PytreeValue
 from lcm import ExecutionConfig, Model
@@ -79,7 +81,7 @@ def _materialize(
 ) -> MaterializedCoreProgram:
     return materialize_core_program(
         program=core_program_graph(kernel=kernel)[name],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
 
 
@@ -91,14 +93,30 @@ def _run(
     cell_width: int | None = None,
 ) -> tuple[PytreeValue, ...]:
     materialized = _materialize(kernel=kernel, context=context, name=name)
+    # One device holds every target carry: each declared read is an aligned copy.
+    transfers = tuple(
+        resolve_value_transfer(
+            target=read.target,
+            source=read.source,
+            kind=ValueTransferKind.ALIGNED_LOCAL,
+            stored_template=(
+                leaf := _value_read_argument_leaf(program=materialized, read=read)
+            ),
+            source_sharding=leaf.sharding,
+        )
+        for read in materialized.requirements.value_reads
+    )
     resolved = resolve_core_program(
         program=materialized,
-        tile_widths={
-            axis.name: min(cell_width, axis.extent)
-            if axis.name == "cell" and cell_width is not None
-            else axis.extent
-            for axis in materialized.requirements.axes
-        },
+        input_transfer_plan=transfers,
+        tile_widths=frozendict(
+            {
+                axis.name: min(cell_width, axis.extent)
+                if axis.name == "cell" and cell_width is not None
+                else axis.extent
+                for axis in materialized.requirements.axes
+            }
+        ),
     )
     return tuple(
         jax.jit(partial(resolved.function, **resolved.static_kwargs))(

@@ -3,8 +3,10 @@
 from collections.abc import Sequence
 from copy import deepcopy
 
+import pytest
+
 from _lcm_regime_finder import find_regimes, verify_certificate
-from _lcm_regime_finder.model_adapter import adapt_snapshot
+from _lcm_regime_finder.model_adapter import ModelAdapterError, adapt_snapshot
 from _lcm_regime_finder.facts import Record
 
 type PythonSource = str
@@ -22,6 +24,31 @@ def function(
         "source_sha256": "original-fixture",
         "source_line": 1,
     }
+
+
+def with_sorted_orders(graph: Record) -> Record:
+    """Give every regime of a hand-written graph complete declared orders.
+
+    The finder reads a regime's `state_order` and `action_order` as its layout and
+    its `constraint_order` as the order it evaluates constraints in, and refuses an
+    entry without a place. These graphs list some entries or none and add
+    model-level ones; each order keeps the entries it lists and appends the others
+    by name, the order earlier versions of the finder chose, so no identifier moves.
+    """
+    source = graph.get("graph_snapshot", graph)
+    regimes = source.get("user_regimes", source.get("regimes"))
+    for value in regimes.values():
+        fields = value["fields"] if "fields" in value else value
+        for kind, field in (
+            ("states", "state_order"),
+            ("actions", "action_order"),
+            ("constraints", "constraint_order"),
+        ):
+            merged = {**source.get(kind, {}), **fields.get(kind, {})}
+            axes = {axis for axis, entry in merged.items() if entry is not None}
+            listed = [axis for axis in fields.get(field, []) if axis in axes]
+            fields[field] = [*listed, *sorted(axes.difference(listed))]
+    return graph
 
 
 def grid(values: Sequence[float], codes: list[int] | None = None) -> Record:
@@ -49,6 +76,9 @@ def snapshot() -> Record:
         "fields": {
             "states": {"x": grid([0, 1]), "history": grid([0, 1])},
             "actions": {"choice": grid([0, 1])},
+            "state_order": ["history", "x"],
+            "action_order": ["choice"],
+            "constraint_order": ["allowed"],
             "functions": {"utility": source},
             "constraints": {"allowed": constraint},
             "state_transitions": {
@@ -73,6 +103,7 @@ def snapshot() -> Record:
         "n_periods": 6,
         "ages": None,
         "user_regimes": {"original": regime},
+        "regime_names_to_ids": {"original": 0},
         "reachability": reachability,
         "graph": {
             "kind": "dataclass",
@@ -211,6 +242,7 @@ def _create_alternating() -> Record:
     original["fields"]["actions"] = {}
     original["fields"]["constraints"] = {}
     source["user_regimes"] = {"A": original, "B": deepcopy(original)}
+    source["regime_names_to_ids"] = {"A": 0, "B": 1}
     nodes = [[i, "A" if i % 2 == 0 else "B"] for i in range(6)]
     phase = {
         "kind": "dataclass",
@@ -375,3 +407,57 @@ def test_value_gate_targets_and_fallback_owners_are_preserved() -> None:
         != (problem["programs"][1]["routing_owner"])
     )
     assert all("history" in atom["live_states"] for atom in result["analysis"]["atoms"])
+
+
+def test_nested_callback_indices_are_stable_across_field_order() -> None:
+    from _lcm_regime_finder.model_adapter import _callback
+    from _lcm_regime_finder.source_adapter import Function
+
+    for keys in (("x", "y"), ("y", "x")):
+        fields = {key: function(f"def {key}(): return 1", []) for key in keys}
+        entries = _callback(
+            {"kind": "object", "type": "Carrier", "fields": fields}, set(), []
+        )
+        assert isinstance(entries, dict)
+        for index, name in enumerate(("x", "y")):
+            item = entries[str(index)]
+            assert isinstance(item, Function)
+            assert item.node.name == name
+
+
+def test_mapping_order_does_not_change_effective_programs() -> None:
+    source = _create_alternating()
+    expected = adapt_snapshot(source)
+    regimes = source["user_regimes"]
+    source["user_regimes"] = {"B": regimes["B"], "A": regimes["A"]}
+    assert adapt_snapshot(source) == expected
+
+
+def test_snapshot_without_regime_ids_is_refused() -> None:
+    source = snapshot()
+    del source["regime_names_to_ids"]
+    with pytest.raises(ModelAdapterError, match="regime_names_to_ids"):
+        adapt_snapshot(source)
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_regime_ids_break_parallel_interval_ties(*, native: bool) -> None:
+    source = _create_alternating()
+    ids = {"A": 1, "B": 0}
+    source["regime_names_to_ids"] = (
+        {
+            key: {"kind": "array", "shape": [], "dtype": "int32", "values": value}
+            for key, value in ids.items()
+        }
+        if native
+        else ids
+    )
+    source["reachability"]["fields"]["nodes"] = [
+        [period, name] for period in range(6) for name in ("A", "B")
+    ]
+    source["graph"]["fields"]["initial_nodes"] = [[0, "A"], [0, "B"]]
+    result = adapt_snapshot(source)
+    assert [row["id"] for row in result["programs"]] == ["B", "A"]
+    assert {
+        row["program"]: row["status"]["graph_lane"] for row in result["starts"]
+    } == {"A": 1, "B": 0}

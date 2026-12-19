@@ -24,6 +24,7 @@ from _lcm.regime_building.Q_and_F import (
     _scalar_target_contribution,
     _sum_regime_mixture,
 )
+from _lcm.zero_safe import sum_terms_in_value_order
 
 
 @pytest.mark.parametrize("unreachable_value", [-np.inf, np.inf])
@@ -31,16 +32,20 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
     unreachable_value: float,
 ) -> None:
     """A zero-probability target adds zero, not NaN, beside a reachable one."""
-    mixture_terms, _, _, _, mass, _ = _scalar_target_contribution(
+    mixture_terms, _, _, _, probabilities, _ = _scalar_target_contribution(
         scalar_targets=("reachable", "unreachable"),
-        next_regime_to_V_arr={
-            "reachable": jnp.asarray(2.0),
-            "unreachable": jnp.asarray(unreachable_value),
-        },
-        active_regime_probs={
-            "reachable": jnp.asarray(1.0),
-            "unreachable": jnp.asarray(0.0),
-        },
+        next_regime_to_V_arr=frozendict(
+            {
+                "reachable": jnp.asarray(2.0),
+                "unreachable": jnp.asarray(unreachable_value),
+            }
+        ),
+        active_regime_probs=frozendict(
+            {
+                "reachable": jnp.asarray(1.0),
+                "unreachable": jnp.asarray(0.0),
+            }
+        ),
         as_lottery=False,
         zero=jnp.asarray(0.0),
         n_members=1,
@@ -48,21 +53,27 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
     CE = _sum_regime_mixture(mixture_terms=mixture_terms, like=jnp.asarray(0.0))
 
     np.testing.assert_allclose(np.asarray(CE), 2.0)
-    np.testing.assert_allclose(np.asarray(mass), 1.0)
+    np.testing.assert_allclose(
+        np.asarray(sum_terms_in_value_order(terms=probabilities)), 1.0
+    )
 
 
 def test_a_reachable_infeasible_target_still_propagates_its_minus_infinity() -> None:
     """A target that is genuinely reached at `-inf` keeps making the value `-inf`."""
     mixture_terms, _, _, _, _, _ = _scalar_target_contribution(
         scalar_targets=("reachable", "infeasible"),
-        next_regime_to_V_arr={
-            "reachable": jnp.asarray(2.0),
-            "infeasible": jnp.asarray(-np.inf),
-        },
-        active_regime_probs={
-            "reachable": jnp.asarray(0.5),
-            "infeasible": jnp.asarray(0.5),
-        },
+        next_regime_to_V_arr=frozendict(
+            {
+                "reachable": jnp.asarray(2.0),
+                "infeasible": jnp.asarray(-np.inf),
+            }
+        ),
+        active_regime_probs=frozendict(
+            {
+                "reachable": jnp.asarray(0.5),
+                "infeasible": jnp.asarray(0.5),
+            }
+        ),
         as_lottery=False,
         zero=jnp.asarray(0.0),
         n_members=1,

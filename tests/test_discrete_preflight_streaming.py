@@ -2,7 +2,7 @@
 
 import gc
 import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from itertools import product
 
 import jax
@@ -40,8 +40,8 @@ from lcm.typing import (
 
 def _literal_law(
     *, x: IntND, y: IntND, age: IntND, period: ScalarInt
-) -> dict[str, IntND]:
-    return {"next_kind": jnp.where((x >= 1) & (y == 2), age + period, 0)}
+) -> frozendict[str, IntND]:
+    return frozendict({"next_kind": jnp.where((x >= 1) & (y == 2), age + period, 0)})
 
 
 def _literal_feasible(*, x: IntND, y: IntND, z: IntND) -> BoolND:
@@ -54,12 +54,14 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     *, width: int, z: tuple[int, int]
 ) -> None:
     """Late blocks and feasibility-only axes retain the original first point."""
-    grids = {
-        "x": jnp.arange(3, dtype=jnp.int32),
-        "y": jnp.arange(4, dtype=jnp.int32),
-        "z": jnp.asarray(z, dtype=jnp.int32),
-    }
-    kwargs = {"age": jnp.int32(1), "period": jnp.int32(1)}
+    grids = frozendict(
+        {
+            "x": jnp.arange(3, dtype=jnp.int32),
+            "y": jnp.arange(4, dtype=jnp.int32),
+            "z": jnp.asarray(z, dtype=jnp.int32),
+        }
+    )
+    kwargs = frozendict({"age": jnp.int32(1), "period": jnp.int32(1)})
     law = checks._NamedArgumentsCall(
         func=_literal_law, names=frozenset({"x", "y", "age", "period"})
     )
@@ -73,7 +75,7 @@ def test_compact_witness_matches_literal_complete_ij_reference(
             law=law,
             feasibility=feasible,
             name="next_kind",
-            grid_names=tuple(grids),
+            grid_names=("x", "y", "z"),
             target_size=2,
             block_rows=width,
         )
@@ -90,13 +92,13 @@ def test_compact_witness_matches_literal_complete_ij_reference(
     assert bool(found) is (expected is not None)
     assert all(value.shape == () for value in point.values())
     if expected is not None:
-        assert tuple(int(point[name]) for name in grids) == expected
-    changed, _ = run(grids, {"age": jnp.int32(0), "period": jnp.int32(0)})
+        assert tuple(int(point[name]) for name in ("x", "y", "z")) == expected
+    changed, _ = run(grids, frozendict({"age": jnp.int32(0), "period": jnp.int32(0)}))
     assert not bool(changed)
 
 
-def _constant_bad() -> dict[str, ScalarInt]:
-    return {"next_kind": jnp.int32(2)}
+def _constant_bad() -> frozendict[str, ScalarInt]:
+    return frozendict({"next_kind": jnp.int32(2)})
 
 
 def test_scalar_law_and_empty_declared_axis() -> None:
@@ -106,9 +108,9 @@ def test_scalar_law_and_empty_declared_axis() -> None:
         func=checks._every_cell_feasible, names=frozenset()
     )
     found, point = checks._discrete_off_grid_search(
-        grid_args={},
+        grid_args=frozendict({}),
         grid_names=(),
-        scalar_kwargs={},
+        scalar_kwargs=frozendict({}),
         law=law,
         feasibility=feasible,
         name="next_kind",
@@ -118,9 +120,9 @@ def test_scalar_law_and_empty_declared_axis() -> None:
     assert bool(found)
     assert point == {}
     found, point = checks._discrete_off_grid_search(
-        grid_args={"x": jnp.empty((0,), dtype=jnp.int32)},
+        grid_args=frozendict({"x": jnp.empty((0,), dtype=jnp.int32)}),
         grid_names=("x",),
-        scalar_kwargs={},
+        scalar_kwargs=frozendict({}),
         law=law,
         feasibility=feasible,
         name="next_kind",
@@ -155,8 +157,8 @@ def test_law_order_precedes_global_first_row(
 def test_unaddressable_local_offsets_refuse(*, width: int) -> None:
     with pytest.raises(ExecutionPlanningError, match="int32 block offsets"):
         checks._discrete_off_grid_search(
-            grid_args={},
-            scalar_kwargs={},
+            grid_args=frozendict({}),
+            scalar_kwargs=frozendict({}),
             law=_constant_bad,
             feasibility=checks._every_cell_feasible,
             name="next_kind",
@@ -285,14 +287,14 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     monkeypatch: pytest.MonkeyPatch,
     invalid: bool,
 ) -> None:
-    """Real compact admission sees the same caller owner on invalid serial retry."""
+    """Real compact admission runs on the caller's memory, also on serial retry."""
     model = _streaming_model(invalid=invalid, budget=128 * 1024 * 1024)
     owners: list[SimulationMemory] = []
     admitted: list[SimulationMemory] = []
     original_owner = Model._transition_memory
     original_admit = checks._evaluate_admitted_transition_producer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_owner(
         self: Model,
         *,
@@ -306,7 +308,7 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         admitted.append(memory)
@@ -330,7 +332,14 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
         model.validate_transitions(params={"discount_factor": 1.0})
     assert owners
     assert admitted
-    assert all(owner is owners[0] for owner in admitted)
+    # The memory is a value threaded through the checks: every admission runs on
+    # a successor of the caller's memory, never on a fresh one.
+    assert all(
+        memory.operations is owners[0].operations
+        and memory.inputs is owners[0].inputs
+        and memory.budget_bytes == owners[0].budget_bytes
+        for memory in admitted
+    )
 
 
 def test_zero_mass_declared_support_still_checks_its_raw_code(
@@ -367,7 +376,7 @@ def test_public_compact_width_retry_precedes_dispatch(
 
     def observe_build(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         grid_names: tuple[str, ...],
@@ -386,7 +395,7 @@ def test_public_compact_width_retry_precedes_dispatch(
     def observe_admit(
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[str, PytreeValue],
+        arguments: frozendict[str, PytreeValue],
         memory: SimulationMemory,
     ) -> PytreeValue:
         width = widths_by_function.get(id(function))
@@ -424,15 +433,15 @@ def test_infeasible_wider_witness_is_released_before_next_law_admission(
 
     def observe(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: Mapping[str, FloatND | IntND],
-        scalar_kwargs: Mapping[str, EconFunctionArg],
+        grids: frozendict[str, FloatND | IntND],
+        scalar_kwargs: frozendict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         if name == "next_kind" and references:
             gc.collect()
             assert all(reference() is None for reference in references)
@@ -473,15 +482,15 @@ def test_unbudgeted_simulation_serial_retry_keeps_model_producer_owner(
 
     def observe(
         *,
-        law: Callable[..., Mapping[str, FloatND | IntND]],
+        law: Callable[..., checks._FeasibleRowsLawOutput],
         feasibility: Callable[..., BoolND],
         name: str,
         target_size: int,
-        grids: Mapping[str, FloatND | IntND],
-        scalar_kwargs: Mapping[str, EconFunctionArg],
+        grids: frozendict[str, FloatND | IntND],
+        scalar_kwargs: frozendict[str, EconFunctionArg],
         memory: SimulationMemory | None,
         owner: ProfiledSimulationOperations | None,
-    ) -> tuple[BoolND, Mapping[str, FloatND | IntND]]:
+    ) -> tuple[BoolND, frozendict[str, FloatND | IntND]]:
         assert memory is None
         assert owner is model._simulate_entry_operations
         observed.append(owner)
@@ -499,15 +508,17 @@ def test_unbudgeted_simulation_serial_retry_keeps_model_producer_owner(
     monkeypatch.setattr(checks, "_find_discrete_law_off_grid", observe)
     with pytest.raises(InvalidStateTransitionError, match="next_kind"):
         initial_checks.validate_simulation_inputs(
-            initial_conditions={
-                "age": jnp.asarray([0.0]),
-                "regime_id": jnp.asarray(
-                    [model.regime_names_to_ids["source"]], dtype=jnp.int32
-                ),
-                "irrelevant": jnp.asarray([0], dtype=jnp.int32),
-                "kind": jnp.asarray([0], dtype=jnp.int32),
-                "wealth": jnp.asarray([2.0]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.asarray([0.0]),
+                    "regime_id": jnp.asarray(
+                        [model.regime_names_to_ids["source"]], dtype=jnp.int32
+                    ),
+                    "irrelevant": jnp.asarray([0], dtype=jnp.int32),
+                    "kind": jnp.asarray([0], dtype=jnp.int32),
+                    "wealth": jnp.asarray([2.0]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=model._process_params(params={"discount_factor": 1.0}),

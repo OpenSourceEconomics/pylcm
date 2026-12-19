@@ -84,7 +84,7 @@ def inverse_marginal_utility(marginal_continuation: FloatND) -> ContinuousAction
     return 1.0 / marginal_continuation
 
 
-def marginal_utility(consumption: FloatND) -> FloatND:
+def marginal_utility(consumption: ContinuousAction) -> FloatND:
     return 1.0 / consumption
 
 

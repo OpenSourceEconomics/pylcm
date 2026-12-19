@@ -84,10 +84,15 @@ def _model(*, three_codes: bool) -> Model:
     return Model(
         regimes={
             "couple": Regime(
-                states={"z": DiscreteGrid(_Ternary if three_codes else _Binary)},
+                states={
+                    "z": DiscreteGrid(
+                        category_class=_Ternary if three_codes else _Binary
+                    )
+                },
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _stay_value, "m": _stay_value}
+                        utilities={"f": _stay_value, "m": _stay_value},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -100,11 +105,11 @@ def _model(*, three_codes: bool) -> Model:
                 ),
             ),
             "single_f": Regime(
-                states={"x": DiscreteGrid(_Binary)},
+                states={"x": DiscreteGrid(category_class=_Binary)},
                 functions={"utility": _outside_value},
             ),
             "single_m": Regime(
-                states={"x": DiscreteGrid(_Binary)},
+                states={"x": DiscreteGrid(category_class=_Binary)},
                 functions={"utility": _outside_value},
             ),
         },

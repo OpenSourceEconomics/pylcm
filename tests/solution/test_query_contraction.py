@@ -11,7 +11,6 @@ in good health only, so the query guards each lane.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -20,6 +19,7 @@ import pandas as pd
 import pytest
 from jax.core import Tracer
 
+import _lcm.policy_queries as policy_queries_consumer
 from _lcm import composition_queries
 from _lcm.outside_values import OutsideValueTable
 from _lcm.policy_queries import (
@@ -44,6 +44,7 @@ from _lcm.typing import (
     PytreeValue,
     QAndFFunction,
     QAndFKwargs,
+    QueryArguments,
     TransitionFunction,
 )
 from lcm import (
@@ -197,9 +198,10 @@ def _model(
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _wife_with_offer if observe_offer else _wife,
                     "m": _husband,
-                }
+                    "f": _wife_with_offer if observe_offer else _wife,
+                },
+                tie_order=("f", "m"),
             ),
             **(
                 {"offer_risk": _offer_risk}
@@ -539,7 +541,7 @@ def _query_tables_built_in_place(
     original = _TargetContinuation.with_contracted_draws
     original_information = InformationQueryCell.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def in_place(
         self: _TargetContinuation,
         *,
@@ -552,7 +554,7 @@ def _query_tables_built_in_place(
             self, values=values, states_actions_params=states_actions_params
         )
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def informed(
         self: InformationQueryCell,
         *,
@@ -617,13 +619,16 @@ def test_a_query_reader_without_its_table_refuses_to_build_it(
     def without_couple_tables(
         *,
         function: QAndFFunction | None,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
         skip: frozenset[str] = frozenset(),
-    ) -> Mapping[str, PytreeValue]:
+    ) -> QueryArguments:
         return original(function=function, arguments=arguments, skip=skip | {"couple"})
 
     monkeypatch.setattr(
         q_and_f_module, "prepare_contracted_values", without_couple_tables
+    )
+    monkeypatch.setattr(
+        policy_queries_consumer, "prepare_contracted_values", without_couple_tables
     )
     with pytest.raises(
         UnsupportedOperationError,
@@ -662,11 +667,13 @@ def test_every_corner_of_a_query_reads_a_table_its_continuation_prepares() -> No
 
 def test_with_the_option_off_queries_receive_their_arguments_untouched() -> None:
     """Preparation hands back the very mapping it was given, so no program changes."""
-    arguments = {
-        "next_regime_to_V_arr": MappingProxyType(
-            {name: jnp.zeros(()) for name in _Marriage.__annotations__}
-        )
-    }
+    arguments = frozendict(
+        {
+            "next_regime_to_V_arr": frozendict(
+                {name: jnp.zeros(()) for name in _Marriage.__annotations__}
+            )
+        }
+    )
     assert all(
         q_and_f_module.prepare_contracted_values(function=function, arguments=arguments)
         is arguments
@@ -689,9 +696,9 @@ def test_prepared_tables_are_built_inside_the_admitted_programs(
     def recording(
         *,
         function: QAndFFunction | None,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
         skip: frozenset[str] = frozenset(),
-    ) -> Mapping[str, PytreeValue]:
+    ) -> QueryArguments:
         prepared = original(function=function, arguments=arguments, skip=skip)
         traced.extend(
             isinstance(table, Tracer)
@@ -703,6 +710,7 @@ def test_prepared_tables_are_built_inside_the_admitted_programs(
         return prepared
 
     monkeypatch.setattr(q_and_f_module, "prepare_contracted_values", recording)
+    monkeypatch.setattr(policy_queries_consumer, "prepare_contracted_values", recording)
     _simulate(contract=True)
     assert set(traced) == {True}
 
@@ -724,8 +732,8 @@ def test_a_counting_reader_contracts_unless_its_target_counts_raise_landings(
     """A query counts landings on the nodes, so a raise-rule target keeps its axes."""
     info = VInterpolationInfo(
         state_names=("wealth", "health"),
-        discrete_states=MappingProxyType({"health": _HEALTH}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({"health": _HEALTH}),
+        continuous_states=frozendict(
             {
                 "wealth": LinSpacedGrid(
                     start=0.0, stop=1.0, n_points=3, off_grid=off_grid
@@ -737,8 +745,8 @@ def test_a_counting_reader_contracts_unless_its_target_counts_raise_landings(
         _contracts_despite_counting_or_members(
             v_interpolation_info=info,
             bundle=cast(
-                "MappingProxyType[TransitionFunctionName, TransitionFunction]",
-                MappingProxyType({"next_wealth": _income, "next_health": _health}),
+                "frozendict[TransitionFunctionName, TransitionFunction]",
+                frozendict({"next_wealth": _income, "next_health": _health}),
             ),
             co_map_state_names=(),
             count_raise_landings=count_raise_landings,

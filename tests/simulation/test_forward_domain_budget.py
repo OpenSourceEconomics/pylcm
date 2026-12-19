@@ -127,7 +127,7 @@ def _check_result(*, result: SimulationResult) -> None:
 def _cache_size(*, model: Model) -> int:
     executors = {
         id(executor): executor
-        for regimes in model._simulate_runtime_regimes.values()
+        for regimes in model._simulate_runtime_regimes.entries.values()
         for regime in regimes.values()
         for executor in (
             cast("SimulationRuntime", regime.simulation.programs.executor),

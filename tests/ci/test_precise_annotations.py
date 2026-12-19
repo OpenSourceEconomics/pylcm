@@ -1,12 +1,21 @@
 import json
+import types
 from pathlib import Path
 
 import pytest
 
+from tests.ci import precise_annotations
+from tests.ci.engine_mapping_annotations import count_source
 from tests.ci.precise_annotations import (
+    CHECKED_FROZENDICT_ALIAS,
+    CHECKED_FROZENDICT_MODULE,
     AnnotationViolation,
     find_annotation_violations,
     main,
+)
+
+(_NAMESPACE_TYPE,) = (
+    name for name, cls in vars(types).items() if cls is type(vars(type))
 )
 
 SPELLINGS = (
@@ -16,6 +25,66 @@ SPELLINGS = (
 )
 
 CONSTRUCTS = (
+    pytest.param(
+        "from typing import ParamSpec as Parameters\n"
+        "P = Parameters('P', default=[{T}])\n",
+        2,
+        "type-param",
+        id="legacy-paramspec-default",
+    ),
+    pytest.param(
+        "import typing as tp\n"
+        "Ts = tp.TypeVarTuple('Ts', default=tp.Unpack[tuple[{T}]])\n",
+        2,
+        "type-param",
+        id="legacy-typevartuple-default",
+    ),
+    pytest.param(
+        "f.__annotations__: dict[str, str] = {'return': '{T}'}\n",
+        1,
+        "generated",
+        id="annotated-annotation-dict",
+    ),
+    pytest.param(
+        "f.__annotations__['return']: str = '{T}'\n",
+        1,
+        "generated",
+        id="annotated-annotation-entry",
+    ),
+    pytest.param(
+        "f.__annotations__ = {'return': {T}}\n", 1, "generated", id="annotation-dict"
+    ),
+    pytest.param("f.replace(return_annotation={T})\n", 1, "generated", id="signature"),
+    pytest.param(
+        "f.__annotations__ = {**{'x': {T}}}\n",
+        1,
+        "generated",
+        id="annotation-dict-unpacked",
+    ),
+    pytest.param(
+        "f.__annotations__ = dict(x={T})\n", 1, "generated", id="annotation-dict-call"
+    ),
+    pytest.param(
+        "f.__annotations__.update(x={T})\n", 1, "generated", id="annotation-update"
+    ),
+    pytest.param(
+        "f.__annotations__.update({'x': {T}})\n",
+        1,
+        "generated",
+        id="annotation-update-dict",
+    ),
+    pytest.param(
+        "setattr(f, '__annotations__', {'return': {T}})\n",
+        1,
+        "generated",
+        id="annotation-setattr",
+    ),
+    pytest.param(
+        "object.__setattr__(f, '__annotations__', dict(x={T}))\n",
+        1,
+        "generated",
+        id="annotation-object-setattr",
+    ),
     pytest.param(
         "def f(*, value: {T}) -> None: ...\n", 1, "param", id="keyword-parameter"
     ),
@@ -123,10 +192,9 @@ CONSTRUCTS = (
         id="annotated-type",
     ),
     pytest.param(
-        "from jaxtyping import Float\n\n"
-        "def f(*, value: Float[{T}, 'n']) -> None: ...\n",
+        "from jaxtyping import Float\n\ntype Value = Float[{T}, 'n']\n",
         3,
-        "param",
+        "type-alias",
         id="jaxtyping-array-type",
     ),
     pytest.param("def f(*, value: type[{T}]) -> None: ...\n", 1, "param", id="type-of"),
@@ -179,6 +247,14 @@ QUALIFIED_SPELLINGS = (
 )
 
 IGNORED_POSITIONS = (
+    pytest.param(
+        "from typing import ParamSpec, TypeVarTuple, Unpack, "
+        "Annotated as Marked, Literal as Tag\n"
+        "P = ParamSpec('P', default=[Tag['object', 'Any'], "
+        "Marked[int, object, dict]])\n"
+        "Ts = TypeVarTuple('Ts', default=Unpack[tuple[Tag['object', 'Any']]])\n",
+        id="legacy-generic-default-metadata",
+    ),
     pytest.param("def f(*, value: int = object()) -> None: ...\n", id="default-value"),
     pytest.param("def f(*, value: int = dict()) -> None: ...\n", id="generic-default"),
     pytest.param("flag = isinstance(1, object)\n", id="isinstance-argument"),
@@ -195,7 +271,7 @@ IGNORED_POSITIONS = (
     ),
     pytest.param(
         "from jax import Array\nfrom jaxtyping import Float\n\n"
-        "def f(*, value: Float[Array, 'object Any dict']) -> None: ...\n",
+        "type Value = Float[Array, 'object Any dict']\n",
         id="jaxtyping-shape",
     ),
     pytest.param(
@@ -301,6 +377,12 @@ NARROWED_PARAMETERS = (
 )
 
 LABEL_NAMES = (
+    pytest.param(
+        "by_regime",
+        f"{_NAMESPACE_TYPE}[str, int]",
+        "annotate the keys of `by_regime` as `RegimeName`, not `str`",
+        id="namespace-proxy-domain-keys",
+    ),
     pytest.param(
         "regime_name",
         "str",
@@ -582,6 +664,11 @@ LABEL_NAME_POSITIONS = (
 
 BARE_GENERICS = (
     pytest.param(
+        f"from types import {_NAMESPACE_TYPE} as ReadOnly\nvalue: ReadOnly",
+        [(2, "PAN006", "variable")],
+        id="read-only-mapping",
+    ),
+    pytest.param(
         "from collections.abc import Callable\n\n"
         "def f(*, func: Callable) -> None: ...\n",
         [(3, "PAN006", "param")],
@@ -605,8 +692,8 @@ BARE_GENERICS = (
         id="qualified",
     ),
     pytest.param(
-        "from types import MappingProxyType\n\n"
-        "def f(*, table: 'MappingProxyType | None') -> None: ...\n",
+        "from types import frozendict\n\n"
+        "def f(*, table: 'frozendict | None') -> None: ...\n",
         [(3, "PAN006", "param")],
         id="string-union-arm",
     ),
@@ -858,6 +945,57 @@ BARE_NOQA_DETAIL = (
 )
 
 
+@pytest.mark.parametrize(
+    "write",
+    [
+        "f.__annotations__['{key}'] = {value}",
+        "f.__annotations__['{key}']: str = {value}",
+        "f.__annotations__.update({key}={value})",
+        "f.__annotations__ = dict({key}={value})",
+        "f.__annotations__.update([['{key}', {value}]])",
+        "f.__annotations__.update((('{key}', {value}),))",
+        "f.__annotations__ = Table([*[('{key}', {value})]])",
+        "f.__annotations__ = dict(('{key}', {value}) for _ in (1,))",
+        "f.__annotations__ = {{**{{'{key}': {value}}} for _ in (1,)}}",
+        "f.__annotations__ = {{}} | dict([('{key}', {value})])",
+        "store(f, '__annotations__', {{**{{'{key}': {value}}}}})",
+        "object.__setattr__(f, '__annotations__', Table([('{key}', {value})]))",
+    ],
+)
+@pytest.mark.parametrize(
+    ("key", "value", "codes", "lines"),
+    [
+        ("action_name", "'Text'", ("PAN003",), ()),
+        ("state_names", "tuple[str, ...]", ("PAN003",), ()),
+        ("by_regime", "'Lookup[str, int]'", ("PAN003",), (3,)),
+        ("annotation", "Lookup[int, object]", ("PAN001",), (3,)),
+        ("payload", "tuple[Any, list]", ("PAN002", "PAN006"), ()),
+        ("Any", "Annotated[int, 'Lookup[str, object]']", (), ()),
+    ],
+)
+def test_generated_annotations_preserve_field_roles_and_type_counts(
+    *,
+    tmp_path: Path,
+    write: str,
+    key: str,
+    value: str,
+    codes: tuple[str, ...],
+    lines: tuple[int, ...],
+) -> None:
+    """Every spelling of a generated field checks its name and type once."""
+    text = (
+        "from builtins import dict as Table, setattr as store, str as Text\n"
+        "from collections.abc import Mapping as Lookup\n"
+        f"{write.format(key=key, value=value)}\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert (
+        _summarize(find_annotation_violations(paths=[source])),
+        count_source(source=text).lines,
+    ) == ([(3, code, "generated") for code in codes], lines)
+
+
 def test_find_annotation_violations_fires_beside_ignored_positions(
     tmp_path: Path,
 ) -> None:
@@ -933,6 +1071,365 @@ def test_find_annotation_violations_reports_aliases_bound_to_any(
         (3, "PAN002", "type-alias"),
         (3, "PAN007", "type-alias"),
     ]
+
+
+@pytest.mark.parametrize(
+    "definition",
+    [
+        pytest.param(CHECKED_FROZENDICT_ALIAS, id="the-checked-frozendict-alias"),
+        pytest.param(
+            "LooseDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]",
+            id="another-name",
+        ),
+    ],
+)
+def test_an_assigned_alias_outside_the_engine_typing_module_is_reported(
+    *, tmp_path: Path, definition: str
+) -> None:
+    """Outside `_lcm.typing`, even the exact `CheckedFrozenDict` text is reported."""
+    text = (
+        "from collections.abc import Mapping\nfrom typing import Annotated\n"
+        f"from beartype.vale import IsInstance\n{definition}\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == [
+        (4, "PAN007", "type-alias")
+    ]
+
+
+def test_a_copy_with_a_renamed_import_is_reported(tmp_path: Path) -> None:
+    """The reviewer's witness: `MutableMapping as Mapping` in a copied alias."""
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+        "import Mapping\n", "import MutableMapping as Mapping\n"
+    )
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == [
+        (_CHECKED_FROZENDICT_LINE, "PAN007", "type-alias")
+    ]
+
+
+_CHECKED_FROZENDICT_MODULE_TEXT = (
+    "from collections.abc import Mapping\n"
+    "from typing import TYPE_CHECKING, Annotated, TypeVar\n"
+    "\n"
+    "from beartype.vale import IsInstance\n"
+    "\n"
+    "if TYPE_CHECKING:\n"
+    "    type CheckedFrozenDict[K, V] = frozendict[K, V]\n"
+    "else:\n"
+    "    _K = TypeVar('_K')\n"
+    "    _V = TypeVar('_V')\n"
+    f"    {CHECKED_FROZENDICT_ALIAS}\n"
+)
+_CHECKED_FROZENDICT_LINE = 11
+
+# Edits of the sanctioned module that each void the sanction.
+CHECKED_FROZENDICT_BREAKS = (
+    pytest.param(("TypeVar('_V')", "_K"), id="shared-parameter"),
+    pytest.param(("TypeVar('_K')", "TypeVar('_K', bound=str)"), id="bounded-key"),
+    pytest.param(
+        ("_V = TypeVar('_V')", "_V = TypeVar('_V')\n    _V = _K"),
+        id="rebound-value",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "_K = str\nif TYPE_CHECKING:"),
+        id="extra-key-binding",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "match data:\n    case {**_K}: pass\nif TYPE_CHECKING:"),
+        id="mapping-rest-key",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "type Other[_V] = tuple[_V]\nif TYPE_CHECKING:"),
+        id="local-type-parameter",
+    ),
+    pytest.param(("from typing import", "from .typing import"), id="relative-import"),
+    pytest.param(
+        ("import Mapping\n", "import MutableMapping as Mapping\n"),
+        id="mapping-imported-under-another-name",
+    ),
+    pytest.param(
+        (
+            "\nfrom beartype",
+            "\nfrom beartype.vale import Is as IsInstance\nfrom beartype",
+        ),
+        id="validator-imported-twice",
+    ),
+    pytest.param(
+        (
+            "if TYPE_CHECKING:",
+            "def helper() -> None:\n    Mapping = 0\n\n\nif TYPE_CHECKING:",
+        ),
+        id="mapping-rebound-in-a-function",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "frozendict = dict\nif TYPE_CHECKING:"),
+        id="frozendict-rebound",
+    ),
+    pytest.param(("frozendict[K, V]\n", "dict[K, V]\n"), id="another-type-statement"),
+    pytest.param(
+        (f"{CHECKED_FROZENDICT_ALIAS}\n", f"{CHECKED_FROZENDICT_ALIAS}\n    _W = 0\n"),
+        id="not-the-last-statement-of-the-branch",
+    ),
+    pytest.param(
+        ("if TYPE_CHECKING:", "if TYPE_CHECKING or True:"), id="another-guard"
+    ),
+)
+
+
+@pytest.fixture
+def checked_frozendict_module(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    """Make `<tmp_path>/typing.py` the module that may hold the definition."""
+    path = tmp_path / "typing.py"
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve()
+    )
+    return path
+
+
+def test_the_sanctioned_definition_passes_where_it_belongs(
+    checked_frozendict_module: Path,
+) -> None:
+    """The guarded runtime definition, its imports bound once, is not reported."""
+    checked_frozendict_module.write_text(_CHECKED_FROZENDICT_MODULE_TEXT)
+
+    assert find_annotation_violations(paths=[checked_frozendict_module]) == ()
+
+
+def test_parameter_order_follows_the_runtime_mapping_arguments(
+    checked_frozendict_module: Path,
+) -> None:
+    """Independent parameters may be declared in either order."""
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
+        "_K = TypeVar('_K')\n    _V = TypeVar('_V')",
+        "_V = TypeVar('_V')\n    _K = TypeVar('_K')",
+    )
+    checked_frozendict_module.write_text(text)
+
+    assert (
+        find_annotation_violations(paths=[checked_frozendict_module]),
+        count_source(source=text, path=checked_frozendict_module).lines,
+    ) == ((), ())
+
+
+@pytest.mark.parametrize("edit", CHECKED_FROZENDICT_BREAKS)
+def test_the_sanctioned_definition_is_reported_when_its_bindings_change(
+    *, checked_frozendict_module: Path, edit: tuple[str, str]
+) -> None:
+    """In its own module, any change to the guard or a binding it reads voids it."""
+    old, new = edit
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(old, new, 1)
+    checked_frozendict_module.write_text(text)
+    line = text.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+
+    assert (line, "PAN007", "type-alias") in _summarize(
+        find_annotation_violations(paths=[checked_frozendict_module])
+    )
+
+
+@pytest.mark.parametrize("edit", CHECKED_FROZENDICT_BREAKS)
+def test_engine_counts_mapping_when_the_alias_loses_its_exemption(
+    *, checked_frozendict_module: Path, edit: tuple[str, str]
+) -> None:
+    """An invalid runtime alias exposes its abstract mapping to the engine check."""
+    old, new = edit
+    text = _CHECKED_FROZENDICT_MODULE_TEXT.replace(old, new, 1)
+    line = text.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+
+    assert count_source(source=text, path=checked_frozendict_module).lines == (line,)
+
+
+def test_the_engine_typing_module_passes_only_through_the_sanction(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_lcm/typing.py` passes; sanction another module and its alias is reported."""
+    lines = CHECKED_FROZENDICT_MODULE.read_text().splitlines()
+    line = lines.index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+    assert find_annotation_violations(paths=[CHECKED_FROZENDICT_MODULE]) == ()
+
+    monkeypatch.setattr(
+        precise_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
+    )
+
+    assert _summarize(
+        find_annotation_violations(paths=[CHECKED_FROZENDICT_MODULE])
+    ) == [(line, "PAN007", "type-alias")]
+
+
+NESTED_TYPING_IMPORTS = (
+    pytest.param(
+        "def f() -> None:\n    from typing import Any\n",
+        [(2, "PAN009", "import")],
+        id="from-typing-in-a-function",
+    ),
+    pytest.param(
+        "class C:\n    from collections.abc import Mapping\n",
+        [(2, "PAN009", "import")],
+        id="from-collections-abc-in-a-class",
+    ),
+    pytest.param(
+        "def f() -> None:\n    import typing as t\n",
+        [(2, "PAN009", "import")],
+        id="renamed-typing-module-in-a-function",
+    ),
+    pytest.param(
+        "from typing import Any as Operand\n\n"
+        "def use(*, x: Operand) -> None: ...\n\n"
+        "def helper() -> None:\n    from builtins import int as Operand\n",
+        [(3, "PAN002", "param"), (6, "PAN009", "import")],
+        id="nested-import-keeps-the-module-binding",
+    ),
+    pytest.param("def f() -> None:\n    import typing\n", [], id="plain-module-import"),
+    pytest.param(
+        "def f() -> None:\n    from pathlib import Path\n", [], id="unknown-module"
+    ),
+    pytest.param(
+        "if True:\n    from typing import Any\n", [], id="conditional-module-level"
+    ),
+    pytest.param(
+        "from typing import Any\nfrom builtins import int as Any\n"
+        "def f(*, x: Any) -> None: ...\n",
+        [],
+        id="the-later-module-import-wins",
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), NESTED_TYPING_IMPORTS)
+def test_typing_imports_resolve_at_module_level_only(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A nested typing import is `PAN009` and leaves the module binding alone."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == expected
+
+
+INLINE_SHAPES = (
+    pytest.param(
+        "from jaxtyping import Float\n"
+        "if TYPE_CHECKING:\n"
+        "    from typeshed import Values\n"
+        "else:\n"
+        "    type Values = Float[Array, 'n'] | object | list\n",
+        [(5, "PAN001", "type-alias"), (5, "PAN006", "type-alias")],
+        id="runtime-alias-with-independent-findings",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="parameter",
+    ),
+    pytest.param(
+        "import jax\nfrom jaxtyping import Int\n\n"
+        "def f() -> Int[jax.Array, '...']: ...\n",
+        [(4, "PAN010", "return")],
+        id="return-with-a-qualified-array-type",
+    ),
+    pytest.param(
+        "from jax import Array\nimport jaxtyping as jt\n\n"
+        "def f(*, x: jt.Bool[Array, 'n m']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="renamed-module",
+    ),
+    pytest.param(
+        "from jax import Array\nimport jaxtyping\n\n"
+        "def f(*, x: jaxtyping.UInt8[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="plain-module",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Shaped as S\n\n"
+        "def f(*, x: S[Array, 'n']) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="renamed-dtype",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n'] | None) -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="inside-a-union",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: \"Float[Array, 'n']\") -> None: ...\n",
+        [(4, "PAN010", "param")],
+        id="string-annotation",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f() -> None:\n    y: Float[Array, 'n']\n",
+        [(5, "PAN010", "variable")],
+        id="local-variable",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "class C:\n    y: Float[Array, 'n']\n",
+        [(5, "PAN010", "attribute")],
+        id="class-attribute",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "type Values = tuple[Float[Array, 'n'], ...]\n\n"
+        "def f(*, x: Values) -> None: ...\n",
+        [],
+        id="type-statement",
+    ),
+    pytest.param(
+        "from typing import TypeAlias\nfrom jax import Array\n"
+        "from jaxtyping import Float\n\n"
+        "Values: TypeAlias = Float[Array, 'n']\n",
+        [(5, "PAN007", "type-alias")],
+        id="module-level-alias-assignment",
+    ),
+    pytest.param(
+        "from jaxtyping import PyTree\n\n"
+        "def f(*, tree: PyTree[int, 'T']) -> None: ...\n",
+        [],
+        id="pytree-structure-name",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom shapes import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+        [],
+        id="not-from-jaxtyping",
+    ),
+    pytest.param(
+        "from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...  # noqa: PAN010 - checked here\n",
+        [],
+        id="noqa-with-a-reason",
+    ),
+)
+
+
+@pytest.mark.parametrize(("text", "expected"), INLINE_SHAPES)
+def test_a_jaxtyping_shape_stands_only_in_a_type_alias(
+    *, tmp_path: Path, text: str, expected: list[tuple[int, str, str]]
+) -> None:
+    """A shaped jaxtyping type outside a type alias is `PAN010`."""
+    source = _write(tmp_path=tmp_path, text=text)
+
+    assert _summarize(find_annotation_violations(paths=[source])) == expected
+
+
+def test_an_inline_shape_says_why_it_is_refused(tmp_path: Path) -> None:
+    """The finding names ruff's unquoting and the `type` statement."""
+    source = _write(
+        tmp_path=tmp_path,
+        text="from jax import Array\nfrom jaxtyping import Float\n\n"
+        "def f(*, x: Float[Array, 'n']) -> None: ...\n",
+    )
+
+    (violation,) = find_annotation_violations(paths=[source])
+
+    assert "UP037" in violation.detail
+    assert "`type`" in violation.detail
 
 
 @pytest.mark.parametrize(("text", "expected"), QUALIFIED_SPELLINGS)
@@ -1165,6 +1662,27 @@ def test_find_annotation_violations_names_the_stale_noqa_code(tmp_path: Path) ->
     ]
 
 
+def test_notebook_shapes_use_imports_in_cell_order(tmp_path: Path) -> None:
+    """Only imports already in scope identify a notebook's inline shapes."""
+    source = _write_notebook(
+        tmp_path=tmp_path,
+        cells=(
+            ("code", "early: Vector[Array, 'n']\n"),
+            ("code", "from jaxtyping import Float as Vector\nimport jaxtyping as jt\n"),
+            ("markdown", "Notebook annotations"),
+            ("code", "type Values = Vector[Array, 'n']\nx: \"Vector[Array, 'n']\"\n"),
+            ("code", "y: jt.Int[Array, 'n']\n"),
+            ("code", "from local import Vector\nimport unrelated as jt\n"),
+            ("code", "a: Vector[Array, 'n']\nb: jt.Int[Array, 'n']\n"),
+        ),
+    )
+
+    assert [
+        (violation.cell, violation.line, violation.code)
+        for violation in find_annotation_violations(paths=[source])
+    ] == [(4, 2, "PAN010"), (5, 1, "PAN010")]
+
+
 def test_find_annotation_violations_reads_notebook_code_cells(tmp_path: Path) -> None:
     """Notebook findings carry the one-based cell number and the line in the cell."""
     source = _write_notebook(
@@ -1354,3 +1872,30 @@ def test_binding_and_call_form_invariance(
     path.write_text(source_code)
     violations = find_annotation_violations(paths=[path])
     assert tuple(violation.code for violation in violations) == expected_codes
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text("value: object\n")
+
+    exit_code = main(paths=[tmp_path / "package"])
+
+    assert exit_code == 1
+    assert "PAN001" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name])
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err

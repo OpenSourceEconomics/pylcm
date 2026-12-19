@@ -17,7 +17,6 @@ plus terms in the other states, so the chosen hours are `20` at level `0.5` and
 import functools
 from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -427,7 +426,7 @@ def _table_utility(
     return table[experience_code, level_code]
 
 
-_TABLE_REGIMES = MappingProxyType(
+_TABLE_REGIMES = frozendict(
     {
         "alive": Regime(
             states={
@@ -467,7 +466,8 @@ def _converted_table(*, sr: pd.Series, use_categorical_codes: bool) -> np.ndarra
             regime_names_to_ids=_MODEL.regime_names_to_ids,
             regime_name="alive",
             use_categorical_codes=use_categorical_codes,
-        )
+            array_writer=None,
+        )[0]
     )
 
 
@@ -538,7 +538,8 @@ def test_params_series_label_grid_keeps_string_labels() -> None:
         user_regimes=_MODEL.user_regimes,
         regime_names_to_ids=_MODEL.regime_names_to_ids,
         regime_name="alive",
-    )
+        array_writer=None,
+    )[0]
     aaae(np.asarray(got), [0.0, 0.2], DECIMAL_PRECISION)
 
 

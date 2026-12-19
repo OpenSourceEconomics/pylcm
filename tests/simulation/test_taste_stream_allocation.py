@@ -1,5 +1,6 @@
 """Addressed taste keys use admitted profiles without retaining call owners."""
 
+import dataclasses
 import gc
 import weakref
 from collections.abc import Callable
@@ -28,7 +29,7 @@ def _memory(
     operations: ProfiledSimulationOperations | None = None,
 ) -> SimulationMemory:
     devices = (jax.devices()[0],)
-    return SimulationMemory(
+    return SimulationMemory.open(
         budget_bytes=2**24,
         devices=devices,
         agent_devices=devices,
@@ -41,16 +42,17 @@ def _invoke(
     *, operation: str, key: jax.Array, memory: SimulationMemory | None
 ) -> jax.Array:
     if operation == "root":
-        created = create_taste_shock_key(seed=2**40 + 17, memory=memory)
+        created, _ = create_taste_shock_key(seed=2**40 + 17, memory=memory)
         assert isinstance(created, jax.Array)
         return created
-    return generate_taste_shock_keys(
+    keys, _ = generate_taste_shock_keys(
         key=key,
         address_words=tuple(range(8)),
         agent_slice=slice(4, 10),
         original_n_agents=8,
         memory=memory,
     )
+    return keys
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -89,12 +91,12 @@ def test_taste_allocations_use_the_profile_and_refuse_tiny_budgets_before_dispat
     assert len(calls) == 1
     profile = next(iter(memory.operations.cache.values()))
     assert profile.executable is calls[0]
-    assert profile.peak_bytes == compiler_peak_bytes(compiled=calls[0], widths={})
+    assert profile.peak_bytes == compiler_peak_bytes(
+        compiled=calls[0], widths=frozendict({})
+    )
     assert profile.peak_bytes > 0
-
-    memory.close_unit()
     del actual
-    memory.budget_bytes = 1
+    memory = dataclasses.replace(memory, budget_bytes=1)
     with pytest.raises(ExecutionPlanningError, match="budget"):
         _invoke(operation=operation, key=key, memory=memory)
     assert len(calls) == 1
@@ -113,9 +115,8 @@ def test_growing_residency_rechecks_the_cached_taste_profile(
     memory = _memory(roots=key)
     result = _invoke(operation="keys", key=key, memory=memory)
     profile = next(iter(memory.operations.cache.values()))
-    memory.close_unit()
     del result
-    memory.budget_bytes = profile.reservation_bytes + 16
+    memory = dataclasses.replace(memory, budget_bytes=profile.reservation_bytes + 16)
     calls: list[jax.stages.Compiled] = []
     monkeypatch.setattr(
         jax.stages.Compiled,
@@ -126,10 +127,9 @@ def test_growing_residency_rechecks_the_cached_taste_profile(
     )
     accepted = _invoke(operation="keys", key=key, memory=memory)
     assert calls == [profile.executable]
-    memory.close_unit()
     del accepted
     retained = jnp.ones(32, dtype=jnp.uint8)
-    memory.hold(retained)
+    memory = memory.with_held(tree=retained)
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         _invoke(operation="keys", key=key, memory=memory)
     assert calls == [profile.executable]
@@ -147,7 +147,7 @@ def test_dynamic_age_and_global_row_words_reuse_one_taste_executable() -> None:
         (tuple(range(10, 18)), 2**32 - 1, 2**32 + 3),
         (tuple(range(8)), 0, 9),
     ):
-        result = generate_taste_shock_keys(
+        result, _ = generate_taste_shock_keys(
             key=key,
             address_words=address,
             agent_slice=slice(start, start + 6),
@@ -157,7 +157,6 @@ def test_dynamic_age_and_global_row_words_reuse_one_taste_executable() -> None:
         assert len(memory.operations.cache) == 1
         compiled.append(next(iter(memory.operations.cache.values())))
         host_results.append(np.array(jax.random.key_data(result), copy=True))
-        memory.close_unit()
     assert compiled[0] is compiled[1] is compiled[2]
     np.testing.assert_array_equal(host_results[0], host_results[2])
     assert np.any(host_results[0] != host_results[1])
@@ -167,12 +166,11 @@ def test_dynamic_age_and_global_row_words_reuse_one_taste_executable() -> None:
 def test_taste_profile_cache_retains_no_root_output_or_memory_owner() -> None:
     """Closing the call releases arrays while the reusable compiler cache survives."""
     operations = ProfiledSimulationOperations()
-    memory = _memory(operations=operations)
-    key = create_taste_shock_key(seed=71, memory=memory)
+    key, memory = create_taste_shock_key(seed=71, memory=_memory(operations=operations))
     assert isinstance(key, jax.Array)
+    assert memory is not None
     result = _invoke(operation="keys", key=key, memory=memory)
     references = (weakref.ref(key), weakref.ref(result), weakref.ref(memory))
-    memory.close_unit()
     del key, result, memory
     gc.collect()
     assert len(operations.cache) == 2

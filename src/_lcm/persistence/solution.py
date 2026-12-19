@@ -21,12 +21,11 @@ import subprocess
 import tempfile
 import threading
 import weakref
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple, cast
 
 import h5py
@@ -52,13 +51,20 @@ from _lcm.solution.result_snapshot import (
 from _lcm.solution.solver_diagnostics import diagnostics_template_snapshot
 from _lcm.typing import (
     ArtifactPayload,
+    FrozenJSONValue,
     HostArray,
     JSONScalar,
     JSONValue,
+    ReadOnlyHostArray,
     SimulationPolicy,
+    SolutionResultBoundary,
+    UncheckedArtifact,
     ValueND,
 )
+from _lcm.utils.containers import freeze_json, in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.authority import _ArrayCopier
+from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import (
     IncompatibleSolutionError,
     SolutionIntegrityError,
@@ -103,24 +109,14 @@ from lcm.solver_api import (
 )
 from lcm.typing import FloatND, RegimeName
 
+type _ArtifactStores = tuple[tuple[ArtifactChannel, ArtifactStoreBoundary], ...]
+
 if TYPE_CHECKING:
-    type _SolutionResultBoundary = SolutionResult
-    type _ValueStoreBoundary = ValueStore
-    type _ArtifactStoreBoundary = ArtifactStore
-    type _OmissionsBoundary = MappingProxyType[ArtifactRef, OmissionReason]
-    type _AuthoritiesBoundary = MappingProxyType[ArtifactRef, ArtifactAuthority]
-    type _StoreTupleBoundary = tuple[
-        tuple[ArtifactChannel, _ArtifactStoreBoundary], ...
-    ]
+    type _UncheckedStores = _ArtifactStores
 else:
-    # Persistence bodies own exact-type and lazy-materialization checks. Runtime
-    # annotation traversal must not inspect caller or decoder-controlled stores first.
-    type _SolutionResultBoundary = object
-    type _ValueStoreBoundary = object
-    type _ArtifactStoreBoundary = object
-    type _OmissionsBoundary = object
-    type _AuthoritiesBoundary = object
-    type _StoreTupleBoundary = object
+    # _snapshot_solution_for_save checks each caller-supplied store before
+    # looking at its entries. A decorator must not traverse those inputs.
+    type _UncheckedStores = object
 
 
 class _Unloaded(Enum):
@@ -152,11 +148,11 @@ def _require_nonempty_exact_str(*, value: JSONValue, label: str) -> str:
     return result
 
 
-def _require_exact_list(*, value: JSONValue, label: str) -> list[JSONValue]:
-    """Return one exact JSON list."""
-    if type(value) is not list:
+def _require_exact_list(*, value: JSONValue, label: str) -> tuple[JSONValue, ...]:
+    """Return one exact JSON list, a decoded `list` or a frozen `tuple`, as a tuple."""
+    if type(value) is not list and type(value) is not tuple:
         raise SolutionIntegrityError(f"Persisted {label} is not an exact list.")
-    return cast("list[JSONValue]", value)
+    return tuple(value)
 
 
 def _require_nonnegative_exact_int(*, value: JSONValue, label: str) -> int:
@@ -192,31 +188,48 @@ def _require_exact_json_scalar(*, value: JSONValue, label: str) -> JSONScalar:
     return cast("JSONScalar", value)
 
 
-def _require_exact_dict(*, value: JSONValue, label: str) -> dict[str, JSONValue]:
-    """Return one exact JSON object with exact string keys."""
-    if type(value) is not dict or any(type(key) is not str for key in value):
+def _require_exact_dict(*, value: JSONValue, label: str) -> frozendict[str, JSONValue]:
+    """Return one exact JSON object with exact string keys as a frozendict."""
+    if (type(value) is not dict and type(value) is not frozendict) or any(
+        type(key) is not str for key in value
+    ):
         raise SolutionIntegrityError(f"Persisted {label} is not an exact object.")
-    return cast("dict[str, JSONValue]", value)
+    return frozendict(value)
 
 
-def _require_exact_str_mapping(*, value: JSONValue, label: str) -> dict[str, str]:
+def _require_exact_str_mapping(*, value: JSONValue, label: str) -> frozendict[str, str]:
     """Return one exact JSON string-to-string mapping."""
     raw = _require_exact_dict(value=value, label=label)
-    if any(type(item) is not str for item in raw.values()):
+    strings = {key: item for key, item in raw.items() if type(item) is str}
+    if len(strings) != len(raw):
         raise SolutionIntegrityError(
             f"Persisted {label} does not contain exact string values."
         )
-    return cast("dict[str, str]", raw)
+    return frozendict(strings)
+
+
+def _exact_ints(
+    *, values: tuple[JSONValue, ...], nonnegative: bool
+) -> tuple[int, ...] | None:
+    """Return `values` as exact integers, or `None` if one is not one."""
+    ints = tuple(
+        value
+        for value in values
+        if type(value) is int and (not nonnegative or value >= 0)
+    )
+    return ints if len(ints) == len(values) else None
 
 
 def _exact_shape(*, value: JSONValue, label: str) -> tuple[int, ...]:
     """Return one exact nonnegative JSON shape."""
-    raw = _require_exact_list(value=value, label=label)
-    if any(type(size) is not int or size < 0 for size in raw):
+    shape = _exact_ints(
+        values=_require_exact_list(value=value, label=label), nonnegative=True
+    )
+    if shape is None:
         raise SolutionIntegrityError(
             f"Persisted {label} is not an exact nonnegative shape."
         )
-    return tuple(cast("list[int]", raw))
+    return shape
 
 
 def _require_numeric_dtype(*, value: JSONValue, label: str) -> str:
@@ -244,15 +257,15 @@ def _require_sha256(*, value: JSONValue, label: str) -> str:
 
 
 def _json_object_without_duplicate_keys(
-    pairs: list[tuple[str, JSONValue]],
-) -> dict[str, JSONValue]:
+    pairs: list[tuple[str, JSONValue]],  # noqa: IMM001 - `json.loads` passes the pairs as a list
+) -> frozendict[str, JSONValue]:
     """Build one JSON object while rejecting duplicate names."""
     result: dict[str, JSONValue] = {}
     for key, value in pairs:
         if key in result:
             raise ValueError(f"duplicate JSON object field {key!r}")
         result[key] = value
-    return result
+    return frozendict(result)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -278,17 +291,17 @@ class _EntryCache:
 class _PreparedPayload:
     """One payload copied into a stable numerical representation before writing."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, JSONValue]
     payload_kind: str
     leaf_paths: tuple[tuple[str, ...], ...]
-    leaves: tuple[np.ndarray, ...]
+    leaves: tuple[ReadOnlyHostArray, ...]
 
 
 @dataclass(frozen=True, kw_only=True)
 class _SaveSnapshot:
     """Complete immutable-by-ownership snapshot consumed by the archive writer."""
 
-    metadata: MappingProxyType[str, JSONValue]
+    metadata: frozendict[str, FrozenJSONValue]
     values: tuple[_PreparedPayload, ...]
     artifacts: tuple[_PreparedPayload, ...]
     omissions: tuple[tuple[ArtifactRef, OmissionReason], ...]
@@ -301,10 +314,36 @@ class _SaveEnvelope:
     """Engine-owned copy of every caller field inspected during save preflight."""
 
     metadata: SolutionMetadata
-    values: _ValueStoreBoundary
-    stores: _StoreTupleBoundary
-    omissions: _OmissionsBoundary
-    authorities: _AuthoritiesBoundary
+    values: ValueStoreBoundary
+    stores: _ArtifactStores
+    omissions: frozendict[ArtifactRef, OmissionReason]
+    authorities: frozendict[ArtifactRef, ArtifactAuthority]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _LeafRecord:
+    """One payload leaf as its manifest entry describes it."""
+
+    dataset: str
+    path: tuple[str, ...]
+    shape: tuple[int, ...]
+    dtype: str
+    identity: frozendict[str, FrozenJSONValue]
+    sha256: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class _WrittenPayload:
+    """One payload this process has just written, and its manifest entry."""
+
+    address: str
+    """Payload group of the payload in the archive."""
+    channel: JSONValue
+    """The `channel` of the payload's identity; `None` for a value."""
+    leaves: tuple[_LeafRecord, ...]
+    """The payload's leaves as its manifest entry describes them."""
+    entry: frozendict[str, FrozenJSONValue]
+    """The manifest entry, serialised into the archive manifest."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -315,8 +354,8 @@ class _LazyHdf5Entry(_LazyEntry):
     address: str
     label: str
     payload_kind: str
-    identity: MappingProxyType[str, JSONValue]
-    leaves: tuple[MappingProxyType[str, JSONValue], ...]
+    identity: frozendict[str, FrozenJSONValue]
+    leaves: tuple[_LeafRecord, ...]
     standard_template_snapshot: _CanonicalArtifactTemplate | None = None
     """Reconstruction plan of a pylcm-owned payload whose layout its descriptor
     fixes completely, so it reads back without a model; `None` for every
@@ -331,56 +370,60 @@ class _LazyHdf5Entry(_LazyEntry):
         )
 
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Load through the compatibility path that accepts a template object."""
         if template is None and self.standard_template_snapshot is not None:
             return self._materialize(
                 template=None,
                 template_snapshot=self.standard_template_snapshot,
-            )
-        return self._materialize(template=template, template_snapshot=None)
+                array_copier=None,
+            )[0]
+        return self._materialize(
+            template=template, template_snapshot=None, array_copier=None
+        )[0]
 
-    def materialize_from_template_snapshot(
+    def materialize_from_template_snapshot[C: _ArrayCopier | None](
         self,
         *,
         template_snapshot: _CanonicalArtifactTemplate,
-        array_writer: CanonicalArrayWriter | None = None,
-        array_copier: _ArrayCopier | None = None,
-    ) -> ArtifactPayload:
+        array_copier: C,
+        host_uploads: bool = False,
+    ) -> tuple[ArtifactPayload, C]:
         """Load a PyTree directly from its model-authoritative cached declaration."""
         if type(template_snapshot) is not _CanonicalArtifactTemplate:
             raise TypeError("Lazy materialization requires an exact template snapshot.")
         return self._materialize(
             template=None,
             template_snapshot=template_snapshot,
-            array_writer=array_writer,
             array_copier=array_copier,
+            host_uploads=host_uploads,
         )
 
-    def _materialize(  # noqa: C901
+    def _materialize[C: _ArrayCopier | None](  # noqa: C901, PLR0912
         self,
         *,
-        template: ArtifactPayload | None,
+        template: UncheckedArtifact | None,
         template_snapshot: _CanonicalArtifactTemplate | None,
-        array_writer: CanonicalArrayWriter | None = None,
-        array_copier: _ArrayCopier | None = None,
-    ) -> ArtifactPayload:
+        array_copier: C,
+        host_uploads: bool = False,
+    ) -> tuple[ArtifactPayload, C]:
         """Cache private numerical state and return a fresh detached graph.
 
         Admission may snapshot every native cache. Hold only the separate load
         lock across callbacks, never a cache peek/publication lock, so concurrent
-        entries cannot invert observation locks. Dependencies remain call-local.
+        entries cannot invert observation locks. The owner stays call-local: with
+        `host_uploads` it admits the uploads into this entry's cache, and it
+        admits every detached copy; it comes back with the graph.
         """
-        if self.payload_kind != "array" and (
-            (
-                (array_writer is not None or array_copier is not None)
-                and template_snapshot is None
-            )
-            or ((array_writer is None) != (array_copier is None))
+        if (
+            self.payload_kind != "array"
+            and array_copier is not None
+            and (template_snapshot is None or not host_uploads)
         ):
             raise TypeError(
-                "Owned PyTree loading requires the original snapshot and paired owners."
+                "Owned PyTree loading requires the original snapshot and an owner "
+                "that admits the uploads."
             )
         if template is not None and template_snapshot is not None:
             raise TypeError("Supply a template or a template snapshot, not both.")
@@ -390,11 +433,12 @@ class _LazyHdf5Entry(_LazyEntry):
             and requested_snapshot is None
             and template is not None
         ):
-            requested_snapshot, _containers = _snapshot_artifact_template_once(
+            requested_snapshot, _containers, _ = _snapshot_artifact_template_once(
                 template=template,
                 payload_runtime_type=(
                     jax.Array if isinstance(template, jax.Array) else type(template)
                 ),
+                array_copier=None,
             )
 
         with self._cache.materialization_lock:
@@ -428,22 +472,29 @@ class _LazyHdf5Entry(_LazyEntry):
                         template_snapshot=requested_snapshot,
                         arrays=arrays,
                     )
-                private_leaves = tuple(
-                    _to_jax_without_narrowing(
-                        array=array,
-                        label=f"{self.label} leaf {index}",
-                        array_writer=array_writer,
-                    )
-                    for index, array in enumerate(arrays)
-                )
+                uploaded: list[jax.Array] = []
+                for index, array in enumerate(arrays):
+                    if host_uploads:
+                        leaf, array_copier = _to_jax_without_narrowing(
+                            array=array,
+                            label=f"{self.label} leaf {index}",
+                            array_writer=array_copier,
+                        )
+                    else:
+                        leaf, _ = _to_jax_without_narrowing(
+                            array=array,
+                            label=f"{self.label} leaf {index}",
+                            array_writer=None,
+                        )
+                    uploaded.append(leaf)
                 cached = _LoadedEntryPayload(
-                    leaves=private_leaves,
+                    leaves=tuple(uploaded),
                     template_snapshot=(
                         None if self.payload_kind == "array" else requested_snapshot
                     ),
                 )
                 with self._cache.lock:
-                    self._cache.value = cached
+                    self._cache.value = cached  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
         if type(cached) is not _LoadedEntryPayload:
             raise TypeError("Lazy payload cache contains unsupported state.")
@@ -469,17 +520,20 @@ class _LazyHdf5Entry(_LazyEntry):
             template_snapshot=reconstruction_snapshot,
             arrays=cached.leaves,
         )
-        fresh_leaves = tuple(
-            _copy_artifact_array_leaf(
+        fresh_leaves: list[jax.Array] = []
+        for index, leaf in enumerate(cached.leaves):
+            fresh, array_copier = _copy_artifact_array_leaf(
                 leaf=leaf,
                 label=f"{self.label} leaf {index}",
                 array_copier=array_copier,
             )
-            for index, leaf in enumerate(cached.leaves)
-        )
-        return _reconstruct_artifact_from_template_snapshot(
-            template_snapshot=reconstruction_snapshot,
-            leaves=fresh_leaves,
+            fresh_leaves.append(fresh)
+        return (
+            _reconstruct_artifact_from_template_snapshot(
+                template_snapshot=reconstruction_snapshot,
+                leaves=tuple(fresh_leaves),
+            ),
+            array_copier,
         )
 
     def _validate_template_snapshot(
@@ -489,9 +543,7 @@ class _LazyHdf5Entry(_LazyEntry):
         arrays: tuple[ValueND, ...] | tuple[HostArray, ...],
     ) -> None:
         """Validate one requested plan against persisted or privately cached leaves."""
-        persisted_paths = tuple(
-            cast("tuple[str, ...]", leaf["path"]) for leaf in self.leaves
-        )
+        persisted_paths = tuple(leaf.path for leaf in self.leaves)
         if template_snapshot.leaf_paths != persisted_paths:
             raise IncompatibleSolutionError(
                 f"Persisted {self.label} leaf paths differ from the installed "
@@ -526,7 +578,7 @@ class _LazyHdf5Entry(_LazyEntry):
         )
 
 
-def save_solution_archive(*, solution: _SolutionResultBoundary, path: Path) -> Path:
+def save_solution_archive(*, solution: SolutionResultBoundary, path: Path) -> Path:
     """Write a complete solution archive through an atomic sibling file."""
     if not path.parent.is_dir():
         raise FileNotFoundError(f"Parent directory does not exist: {path.parent}")
@@ -579,7 +631,7 @@ def save_solution_archive(*, solution: _SolutionResultBoundary, path: Path) -> P
 
 def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     *, path: Path, verify_checksums: bool
-) -> _SolutionResultBoundary:
+) -> SolutionResult:
     """Read archive metadata and return a lazy complete solution result."""
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -650,11 +702,12 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         raise SolutionIntegrityError(
             f"Solution archive {path} manifest is not valid JSON."
         ) from error
-    if type(manifest) is not dict:
+    if type(manifest) is not frozendict:
         raise SolutionIntegrityError(
             f"Solution archive {path} manifest must be a JSON object."
         )
-    typed_manifest = cast("dict[str, JSONValue]", manifest)
+    # The decoded manifest is frozen once here: objects and arrays alike.
+    typed_manifest = freeze_json(manifest)
     _check_archive_versions(manifest=typed_manifest)
     if set(typed_manifest) != {
         "format_version",
@@ -671,11 +724,11 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         )
 
     raw_metadata = typed_manifest.get("metadata")
-    if type(raw_metadata) is not dict:
+    if type(raw_metadata) is not frozendict:
         raise SolutionIntegrityError(
             f"Solution archive {path} metadata is not an object."
         )
-    metadata = _metadata_from_manifest(cast("dict[str, JSONValue]", raw_metadata))
+    metadata = _metadata_from_manifest(raw_metadata)
     if metadata.pylcm_version != PYLCM_VERSION:
         raise IncompatibleSolutionError(
             "Solution archive metadata uses incompatible pylcm_version="
@@ -687,9 +740,9 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     for raw_entry in _require_exact_list(
         value=typed_manifest.get("values"), label="value manifest"
     ):
-        if type(raw_entry) is not dict:
+        if type(raw_entry) is not frozendict:
             raise SolutionIntegrityError("Value manifest entry is not an object.")
-        entry = cast("dict[str, JSONValue]", raw_entry)
+        entry = raw_entry
         period = _require_nonnegative_exact_int(
             value=entry.get("step"), label="value step"
         )
@@ -705,11 +758,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
             raise SolutionIntegrityError(
                 f"Solution archive contains duplicate value coordinate {coordinate!r}."
             )
-        identity: dict[str, JSONValue] = {
-            "kind": "value",
-            "step": period,
-            "regime": regime,
-        }
+        identity = frozendict({"kind": "value", "step": period, "regime": regime})
         lazy = _lazy_entry(
             path=path,
             entry=entry,
@@ -720,8 +769,8 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         if (
             schema is None
             or lazy.payload_kind != "array"
-            or cast("tuple[int, ...]", lazy.leaves[0]["shape"]) != schema.shape
-            or cast("str", lazy.leaves[0]["dtype"]) != np.dtype(schema.dtype).str
+            or lazy.leaves[0].shape != schema.shape
+            or lazy.leaves[0].dtype != np.dtype(schema.dtype).str
         ):
             raise SolutionIntegrityError(
                 f"Persisted value at {coordinate!r} does not match its schema."
@@ -736,7 +785,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         raise SolutionIntegrityError(
             "Solution archive value entries do not match its value schemas."
         )
-    values = ValueStore(value_entries)
+    values = ValueStore(frozendict(value_entries))
 
     stores: dict[ArtifactChannel, dict[ArtifactRef, _LazyHdf5Entry]] = {
         channel: {} for channel in ArtifactChannel
@@ -745,9 +794,9 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     for raw_entry in _require_exact_list(
         value=typed_manifest.get("artifacts"), label="artifact manifest"
     ):
-        if type(raw_entry) is not dict:
+        if type(raw_entry) is not frozendict:
             raise SolutionIntegrityError("Artifact manifest entry is not an object.")
-        entry = cast("dict[str, JSONValue]", raw_entry)
+        entry = raw_entry
         ref = _artifact_ref_from_manifest(entry)
         _validate_persisted_ref(ref=ref, metadata=metadata, label="artifact")
         if ref in artifact_refs:
@@ -780,14 +829,16 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
                 f"Persisted artifact {ref!r} is present although result retention "
                 "does not select it."
             )
-        identity = {
-            "kind": "artifact",
-            "step": ref.step,
-            "regime": ref.regime,
-            "type_id": ref.key.type_id,
-            "schema_version": ref.key.schema_version,
-            "channel": channel.value,
-        }
+        identity = frozendict(
+            {
+                "kind": "artifact",
+                "step": ref.step,
+                "regime": ref.regime,
+                "type_id": ref.key.type_id,
+                "schema_version": ref.key.schema_version,
+                "channel": channel.value,
+            }
+        )
         lazy = _lazy_entry(
             path=path,
             entry=entry,
@@ -798,12 +849,7 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
             identity=identity,
         )
         actual_leaf_descriptors = tuple(
-            (
-                cast("tuple[str, ...]", leaf["path"]),
-                cast("tuple[int, ...]", leaf["shape"]),
-                np.dtype(cast("str", leaf["dtype"])),
-            )
-            for leaf in lazy.leaves
+            (leaf.path, leaf.shape, np.dtype(leaf.dtype)) for leaf in lazy.leaves
         )
         declared_leaf_descriptors = tuple(
             (leaf.path, leaf.shape, np.dtype(leaf.dtype))
@@ -826,9 +872,9 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
     for raw_entry in _require_exact_list(
         value=typed_manifest.get("omissions"), label="omission manifest"
     ):
-        if type(raw_entry) is not dict:
+        if type(raw_entry) is not frozendict:
             raise SolutionIntegrityError("Omission manifest entry is not an object.")
-        entry = cast("dict[str, JSONValue]", raw_entry)
+        entry = raw_entry
         if set(entry) != {
             "step",
             "regime",
@@ -875,20 +921,24 @@ def load_solution_archive(  # noqa: C901, PLR0912, PLR0915
         raise SolutionIntegrityError(
             "Solution archive contains an omission with no artifact descriptor."
         )
-    omissions = MappingProxyType(omission_entries)
+    omissions = frozendict(omission_entries)
     result = SolutionResult(
         values=values,
         metadata=replace(metadata, source=SolutionSource.PERSISTED),
-        retained_continuations=ArtifactStore(stores[ArtifactChannel.CONTINUATION]),
-        replay_artifacts=ArtifactStore(stores[ArtifactChannel.REPLAY]),
-        auxiliary_artifacts=ArtifactStore(stores[ArtifactChannel.AUXILIARY]),
-        diagnostics=ArtifactStore(stores[ArtifactChannel.DIAGNOSTIC]),
+        retained_continuations=ArtifactStore(
+            frozendict(stores[ArtifactChannel.CONTINUATION])
+        ),
+        replay_artifacts=ArtifactStore(frozendict(stores[ArtifactChannel.REPLAY])),
+        auxiliary_artifacts=ArtifactStore(
+            frozendict(stores[ArtifactChannel.AUXILIARY])
+        ),
+        diagnostics=ArtifactStore(frozendict(stores[ArtifactChannel.DIAGNOSTIC])),
         omissions=omissions,
     )
     _validate_archive_structure(
         path=path,
-        entries=tuple(value_entries.values())
-        + tuple(entry for store in stores.values() for entry in store.values()),
+        entries=tuple(value_entries.values())  # noqa: MOR002 - validated as a set of addresses
+        + tuple(entry for store in stores.values() for entry in store.values()),  # noqa: MOR002 - archive validation compares sets of addresses
     )
     if verify_checksums:
         _verify_result_entries(result=result)
@@ -923,11 +973,10 @@ def _with_standard_template(
 
 def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
     *,
-    solution: _SolutionResultBoundary,
-    written_values: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct] | None = None,
-    written_artifacts: Mapping[ArtifactRef, Mapping[str, JSONValue]] = (
-        MappingProxyType({})
-    ),
+    solution: SolutionResultBoundary,
+    written_values: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct]
+    | None = None,
+    written_artifacts: frozendict[ArtifactRef, _WrittenPayload] = frozendict({}),
 ) -> _SaveSnapshot:
     """Validate and copy one complete result before the archive writer runs.
 
@@ -947,12 +996,8 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
 
     _require_save_compatibility(metadata=metadata)
 
-    metadata_manifest = _metadata_to_manifest(metadata)
-    # Reuse the hostile-input parser as a strict check of the in-memory
-    # descriptive copy.  It rejects weakly typed dataclass fields before JSON
-    # encoding has a chance to coerce them.
     try:
-        _metadata_from_manifest(dict(metadata_manifest))
+        metadata_manifest = _metadata_to_manifest(metadata)
     except SolutionIntegrityError as error:
         raise IncompatibleSolutionError(
             "Solution descriptive metadata is malformed."
@@ -992,11 +1037,9 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
                 )
     for period, regime in sorted(value_coordinates if written_values is None else ()):
         schema = metadata.value_schemas[(period, regime)]
-        identity: dict[str, JSONValue] = {
-            "kind": "value",
-            "step": period,
-            "regime": regime,
-        }
+        identity: frozendict[str, JSONValue] = frozendict(
+            {"kind": "value", "step": period, "regime": regime}
+        )
         # A value its entry can assemble on the host is written from there,
         # never placed on a device first.
         raw = values._raw(step=period, regime=regime)  # noqa: SLF001
@@ -1017,7 +1060,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
             )
         prepared_values.append(prepared)
 
-    descriptors = dict(metadata.artifact_descriptors)
+    descriptors = metadata.artifact_descriptors
     if metadata.source is SolutionSource.PERSISTED:
         prepared_artifacts, persisted_omissions = _prepare_persisted_artifacts(
             metadata=metadata,
@@ -1027,7 +1070,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
             descriptors=descriptors,
         )
         return _SaveSnapshot(
-            metadata=MappingProxyType(metadata_manifest),
+            metadata=metadata_manifest,
             values=tuple(prepared_values),
             artifacts=prepared_artifacts,
             omissions=persisted_omissions,
@@ -1103,25 +1146,26 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
                 continue
             if ref in written_artifacts:
                 _check_written_artifact(
-                    entry=written_artifacts[ref], ref=ref, descriptor=descriptor
+                    written=written_artifacts[ref], ref=ref, descriptor=descriptor
                 )
                 reused_artifacts.append(ref)
                 continue
             try:
-                canonical = _canonicalize_artifact_payload_snapshot(
-                    payload=store[ref],
-                    authority=authority,
+                canonical, _ = _canonicalize_artifact_payload_snapshot(
+                    payload=store[ref], authority=authority, array_copier=None
                 )
                 prepared = _prepare_canonical_artifact_payload(
                     canonical=canonical,
-                    identity={
-                        "kind": "artifact",
-                        "step": ref.step,
-                        "regime": ref.regime,
-                        "type_id": ref.key.type_id,
-                        "schema_version": ref.key.schema_version,
-                        "channel": channel.value,
-                    },
+                    identity=frozendict(
+                        {
+                            "kind": "artifact",
+                            "step": ref.step,
+                            "regime": ref.regime,
+                            "type_id": ref.key.type_id,
+                            "schema_version": ref.key.schema_version,
+                            "channel": channel.value,
+                        }
+                    ),
                 )
             except IncompatibleSolutionError, SolutionIntegrityError:
                 raise
@@ -1164,7 +1208,7 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
         )
 
     return _SaveSnapshot(
-        metadata=MappingProxyType(metadata_manifest),
+        metadata=frozendict(metadata_manifest),
         values=tuple(prepared_values),
         artifacts=tuple(prepared_artifacts),
         omissions=tuple(sorted(omission_entries.items())),
@@ -1175,10 +1219,10 @@ def _prepare_solution_for_save(  # noqa: C901, PLR0912, PLR0915
 def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
     *,
     metadata: SolutionMetadata,
-    stores: _StoreTupleBoundary,
-    omissions: _OmissionsBoundary,
-    authorities: _AuthoritiesBoundary,
-    descriptors: dict[ArtifactRef, ArtifactDescriptor],
+    stores: _ArtifactStores,
+    omissions: frozendict[ArtifactRef, OmissionReason],
+    authorities: frozendict[ArtifactRef, ArtifactAuthority],
+    descriptors: frozendict[ArtifactRef, ArtifactDescriptor],
 ) -> tuple[
     tuple[_PreparedPayload, ...],
     tuple[tuple[ArtifactRef, OmissionReason], ...],
@@ -1266,7 +1310,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
                 "schema_version": ref.key.schema_version,
                 "channel": channel.value,
             }
-            if dict(entry.identity) != identity:
+            if entry.identity != identity:
                 raise IncompatibleSolutionError(
                     f"Artifact {ref!r} of a restored solution is filed under another "
                     "address in its archive."
@@ -1284,11 +1328,9 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
                 copy.flags.writeable = False
                 copies.append(copy)
             prepared = _PreparedPayload(
-                identity=MappingProxyType(identity),
+                identity=frozendict(identity),
                 payload_kind=entry.payload_kind,
-                leaf_paths=tuple(
-                    cast("tuple[str, ...]", leaf["path"]) for leaf in entry.leaves
-                ),
+                leaf_paths=tuple(leaf.path for leaf in entry.leaves),
                 leaves=tuple(copies),
             )
             _check_prepared_artifact(prepared=prepared, ref=ref, descriptor=descriptor)
@@ -1304,7 +1346,7 @@ def _prepare_persisted_artifacts(  # noqa: C901, PLR0912
 
 
 def _snapshot_solution_for_save(  # noqa: C901
-    *, solution: _SolutionResultBoundary
+    *, solution: SolutionResultBoundary
 ) -> _SaveEnvelope:
     """Copy the complete save envelope before any lazy entry can run user code."""
     if type(solution) is not SolutionResult:
@@ -1320,18 +1362,18 @@ def _snapshot_solution_for_save(  # noqa: C901
     if type(supplied_metadata) is not SolutionMetadata:
         raise TypeError("SolutionResult.metadata must be exact SolutionMetadata.")
     _require_save_compatibility(metadata=supplied_metadata)
-    if type(supplied_values._entries) is not MappingProxyType:  # noqa: SLF001
+    if type(supplied_values._entries) is not frozendict:  # noqa: SLF001
         raise TypeError("SolutionResult value entries must be immutable.")
     for _channel, store in supplied_stores:
         if type(store) is not ArtifactStore:
             raise TypeError(
                 "SolutionResult artifact stores must be exact ArtifactStore objects."
             )
-        if type(store._entries) is not MappingProxyType:  # noqa: SLF001
+        if type(store._entries) is not frozendict:  # noqa: SLF001
             raise TypeError("SolutionResult artifact entries must be immutable.")
-    if type(supplied_omissions) is not MappingProxyType:
+    if type(supplied_omissions) is not frozendict:
         raise TypeError("SolutionResult omissions must be an immutable exact mapping.")
-    if type(supplied_authorities) is not MappingProxyType:
+    if type(supplied_authorities) is not frozendict:
         raise TypeError(
             "SolutionResult artifact authority must be an immutable exact mapping."
         )
@@ -1342,17 +1384,21 @@ def _snapshot_solution_for_save(  # noqa: C901
         supplied_metadata.replay_routes,
         supplied_metadata.artifact_descriptors,
     )
-    if any(type(mapping) is not MappingProxyType for mapping in metadata_mappings):
+    if any(type(mapping) is not frozendict for mapping in metadata_mappings):
         raise TypeError("SolutionResult metadata mappings must be immutable and exact.")
 
     try:
         metadata = snapshot_solution_metadata(supplied_metadata)
-        authorities = snapshot_artifact_authorities(supplied_authorities)
-        values = snapshot_value_store(supplied_values)
+        authorities, _ = snapshot_artifact_authorities(
+            authorities=supplied_authorities, array_copier=None
+        )
+        values, _ = snapshot_value_store(store=supplied_values, array_copier=None)
         stores = tuple(
             (
                 channel,
-                snapshot_artifact_store(store=store, authorities=authorities),
+                snapshot_artifact_store(
+                    store=store, authorities=authorities, array_copier=None
+                )[0],
             )
             for channel, store in supplied_stores
         )
@@ -1408,12 +1454,12 @@ def _require_save_compatibility(*, metadata: SolutionMetadata) -> None:
 def _prepare_payload(
     *,
     payload: FloatND | HostArray | SimulationPolicy,
-    identity: dict[str, JSONValue],
+    identity: frozendict[str, JSONValue],
 ) -> _PreparedPayload:
     """Copy a numerical PyTree into independent contiguous NumPy arrays."""
     with_paths, tree = jax.tree_util.tree_flatten_with_path(payload)
     if not with_paths:
-        raise TypeError(f"Persisted {identity!r} contains no numerical leaves.")
+        raise TypeError(f"Persisted {dict(identity)!r} contains no numerical leaves.")
     arrays: list[np.ndarray] = []
     leaf_paths: list[tuple[str, ...]] = []
     for path, leaf in with_paths:
@@ -1424,14 +1470,14 @@ def _prepare_payload(
             or np.issubdtype(array.dtype, np.bool_)
         ):
             raise TypeError(
-                f"Persisted {identity!r} contains an object-dtype or other "
+                f"Persisted {dict(identity)!r} contains an object-dtype or other "
                 "non-numerical leaf; only numerical or Boolean arrays and scalars "
                 "are supported."
             )
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=MappingProxyType(dict(identity)),
+        identity=identity,
         payload_kind=(
             "array" if tree.num_leaves == 1 and tuple(leaf_paths) == ((),) else "pytree"
         ),
@@ -1443,11 +1489,11 @@ def _prepare_payload(
 def _prepare_canonical_artifact_payload(
     *,
     canonical: _CanonicalArtifactPayload,
-    identity: dict[str, JSONValue],
+    identity: frozendict[str, JSONValue],
 ) -> _PreparedPayload:
     """Copy exactly the leaves returned by artifact canonicalization."""
     if not canonical.leaves:
-        raise TypeError(f"Persisted {identity!r} contains no numerical leaves.")
+        raise TypeError(f"Persisted {dict(identity)!r} contains no numerical leaves.")
     if len(canonical.leaf_paths) != len(canonical.leaves):
         raise TypeError("Canonical artifact paths and leaves differ in length.")
     if canonical.payload_kind not in {"array", "pytree"}:
@@ -1461,14 +1507,14 @@ def _prepare_canonical_artifact_payload(
             or np.issubdtype(array.dtype, np.bool_)
         ):
             raise TypeError(
-                f"Persisted {identity!r} contains an object-dtype or other "
+                f"Persisted {dict(identity)!r} contains an object-dtype or other "
                 "non-numerical leaf; only numerical or Boolean arrays and scalars "
                 "are supported."
             )
         array.flags.writeable = False
         arrays.append(array)
     return _PreparedPayload(
-        identity=MappingProxyType(dict(identity)),
+        identity=identity,
         payload_kind=canonical.payload_kind,
         leaf_paths=canonical.leaf_paths,
         leaves=tuple(arrays),
@@ -1506,7 +1552,10 @@ def _check_prepared_artifact(
 
 
 def _check_written_artifact(
-    *, entry: Mapping[str, JSONValue], ref: ArtifactRef, descriptor: ArtifactDescriptor
+    *,
+    written: _WrittenPayload,
+    ref: ArtifactRef,
+    descriptor: ArtifactDescriptor,
 ) -> None:
     """Ensure an artifact written during the solve is the one its descriptor fixes.
 
@@ -1515,9 +1564,9 @@ def _check_written_artifact(
             shape or dtype differs from the descriptor.
 
     """
-    leaves = cast("list[dict[str, JSONValue]]", entry["leaves"])
+    leaves = written.leaves
     declared_leaves = descriptor.leaf_descriptors
-    if entry["channel"] != descriptor.channel.value or len(leaves) != len(
+    if written.channel != descriptor.channel.value or len(leaves) != len(
         declared_leaves
     ):
         raise IncompatibleSolutionError(
@@ -1525,9 +1574,9 @@ def _check_written_artifact(
         )
     for index, (leaf, declared) in enumerate(zip(leaves, declared_leaves, strict=True)):
         if (
-            tuple(cast("list[str]", leaf["path"])) != declared.path
-            or tuple(cast("list[int]", leaf["shape"])) != declared.shape
-            or np.dtype(cast("str", leaf["dtype"])) != np.dtype(declared.dtype)
+            leaf.path != declared.path
+            or leaf.shape != declared.shape
+            or np.dtype(leaf.dtype) != np.dtype(declared.dtype)
         ):
             raise IncompatibleSolutionError(
                 f"Written artifact {ref!r} leaf {index} differs from its descriptor."
@@ -1646,7 +1695,7 @@ def _write_archive(*, snapshot: _SaveSnapshot, path: Path) -> None:
             archive=archive,
             payloads=archive.create_group(_PAYLOAD_GROUP),
             snapshot=snapshot,
-            value_entries=[],
+            value_entries=(),
             counter=0,
         )
 
@@ -1656,58 +1705,58 @@ def _write_archive_contents(
     archive: h5py.File,
     payloads: h5py.Group,
     snapshot: _SaveSnapshot,
-    value_entries: list[JSONValue],
+    value_entries: tuple[FrozenJSONValue, ...],
     counter: int,
-    artifact_entries: list[JSONValue] | None = None,
+    artifact_entries: tuple[FrozenJSONValue, ...] = (),
 ) -> None:
     """Write a snapshot's payloads after those already written, then the manifest.
 
     `value_entries` and `artifact_entries` are the manifest entries of values and
     artifacts already in `payloads`, and `counter` the next free payload address.
     """
-    manifest: dict[str, JSONValue] = {
+    values = list(value_entries)
+    for prepared in snapshot.values:
+        address = f"{counter:08d}"
+        counter += 1
+        values.append(
+            _write_payload_entry(
+                payloads=payloads,
+                address=address,
+                prepared=prepared,
+            ).entry
+        )
+
+    artifacts = list(artifact_entries)
+    for prepared in snapshot.artifacts:
+        address = f"{counter:08d}"
+        counter += 1
+        artifacts.append(
+            _write_payload_entry(
+                payloads=payloads,
+                address=address,
+                prepared=prepared,
+            ).entry
+        )
+
+    manifest = {
         "format_version": SOLUTION_FORMAT_VERSION,
         "pylcm_version": PYLCM_VERSION,
         "solver_api_version": SOLVER_API_VERSION,
         "solution_schema_version": SOLUTION_SCHEMA_VERSION,
-        "metadata": dict(snapshot.metadata),
-        "values": value_entries,
-        "artifacts": [] if artifact_entries is None else artifact_entries,
-        "omissions": [],
+        "metadata": snapshot.metadata,
+        "values": values,
+        "artifacts": artifacts,
+        "omissions": [
+            {
+                "step": ref.step,
+                "regime": ref.regime,
+                "type_id": ref.key.type_id,
+                "schema_version": ref.key.schema_version,
+                "reason": reason.value,
+            }
+            for ref, reason in snapshot.omissions
+        ],
     }
-    for prepared in snapshot.values:
-        address = f"{counter:08d}"
-        counter += 1
-        value_entries.append(
-            _write_payload_entry(
-                payloads=payloads,
-                address=address,
-                prepared=prepared,
-            )
-        )
-
-    artifact_entries = cast("list[JSONValue]", manifest["artifacts"])
-    for prepared in snapshot.artifacts:
-        address = f"{counter:08d}"
-        counter += 1
-        artifact_entries.append(
-            _write_payload_entry(
-                payloads=payloads,
-                address=address,
-                prepared=prepared,
-            )
-        )
-
-    manifest["omissions"] = [
-        {
-            "step": ref.step,
-            "regime": ref.regime,
-            "type_id": ref.key.type_id,
-            "schema_version": ref.key.schema_version,
-            "reason": reason.value,
-        }
-        for ref, reason in snapshot.omissions
-    ]
     manifest_bytes = json.dumps(
         manifest,
         sort_keys=True,
@@ -1728,43 +1777,74 @@ def _write_payload_entry(
     payloads: h5py.Group,
     address: str,
     prepared: _PreparedPayload,
-) -> dict[str, JSONValue]:
-    """Write one preflighted payload and return its non-executable manifest entry."""
-    identity = dict(prepared.identity)
+) -> _WrittenPayload:
+    """Write one preflighted payload and return it with its manifest entry."""
     group = payloads.create_group(address)
-    leaf_entries: list[dict[str, JSONValue]] = []
+    leaves = []
     for index, array in enumerate(prepared.leaves):
         dataset_name = f"leaf_{index:04d}"
         group.create_dataset(dataset_name, data=array)
-        leaf_path = list(prepared.leaf_paths[index])
-        leaf_identity = dict(identity) | {
-            "address": address,
-            "leaf": index,
-            "path": leaf_path,
-        }
-        leaf_entries.append(
-            {
-                "dataset": f"{_PAYLOAD_GROUP}/{address}/{dataset_name}",
-                "path": leaf_path,
-                "shape": list(array.shape),
-                "dtype": array.dtype.str,
-                "identity": leaf_identity,
-                "sha256": _array_checksum(identity=leaf_identity, array=array),
-            }
+        leaf_identity = freeze_json(
+            prepared.identity
+            | {"address": address, "leaf": index, "path": prepared.leaf_paths[index]}
         )
-    return identity | {
-        "address": address,
-        "payload_kind": prepared.payload_kind,
-        "leaves": leaf_entries,
-    }
+        leaves.append(
+            _LeafRecord(
+                dataset=f"{_PAYLOAD_GROUP}/{address}/{dataset_name}",
+                path=prepared.leaf_paths[index],
+                shape=array.shape,
+                dtype=array.dtype.str,
+                identity=leaf_identity,
+                sha256=_array_checksum(identity=leaf_identity, array=array),
+            )
+        )
+    return _WrittenPayload(
+        address=address,
+        channel=prepared.identity.get("channel"),
+        leaves=tuple(leaves),
+        entry=_payload_entry(
+            identity=prepared.identity,
+            address=address,
+            payload_kind=prepared.payload_kind,
+            leaves=tuple(leaves),
+        ),
+    )
+
+
+def _payload_entry(
+    *,
+    identity: frozendict[str, JSONValue],
+    address: str,
+    payload_kind: str,
+    leaves: tuple[_LeafRecord, ...],
+) -> frozendict[str, FrozenJSONValue]:
+    """Return the manifest entry of one payload and its leaves."""
+    return freeze_json(
+        identity
+        | {
+            "address": address,
+            "payload_kind": payload_kind,
+            "leaves": [
+                {
+                    "dataset": leaf.dataset,
+                    "path": leaf.path,
+                    "shape": leaf.shape,
+                    "dtype": leaf.dtype,
+                    "identity": leaf.identity,
+                    "sha256": leaf.sha256,
+                }
+                for leaf in leaves
+            ],
+        }
+    )
 
 
 def _lazy_entry(  # noqa: C901, PLR0912
     *,
     path: Path,
-    entry: dict[str, JSONValue],
+    entry: frozendict[str, JSONValue],
     label: str,
-    identity: dict[str, JSONValue],
+    identity: frozendict[str, JSONValue],
 ) -> _LazyHdf5Entry:
     """Construct one checked lazy handle from manifest metadata."""
     try:
@@ -1792,24 +1872,24 @@ def _lazy_entry(  # noqa: C901, PLR0912
         raw_leaves = _require_exact_list(
             value=entry.get("leaves"), label=f"{label} leaves"
         )
-        leaves: list[MappingProxyType[str, JSONValue]] = []
+        leaves: list[_LeafRecord] = []
         for index, raw_leaf in enumerate(raw_leaves):
-            if type(raw_leaf) is not dict:
+            if type(raw_leaf) is not frozendict:
                 raise TypeError("leaf is not an object")
-            leaf = cast("dict[str, JSONValue]", raw_leaf)
+            leaf = raw_leaf
             leaf_path = tuple(
                 _require_nonempty_exact_str(
                     value=component, label=f"{label} leaf {index} path component"
                 )
                 for component in _require_exact_list(
-                    value=cast("dict[str, JSONValue]", raw_leaf).get("path"),
+                    value=leaf.get("path"),
                     label=f"{label} leaf {index} path",
                 )
             )
             expected_leaf_identity = identity | {
                 "address": address,
                 "leaf": index,
-                "path": list(leaf_path),
+                "path": leaf_path,
             }
             expected_dataset = f"{_PAYLOAD_GROUP}/{address}/leaf_{index:04d}"
             if set(leaf) != {
@@ -1832,10 +1912,13 @@ def _lazy_entry(  # noqa: C901, PLR0912
                 for name, expected in expected_leaf_identity.items()
             ):
                 raise ValueError("leaf identity does not match its parent")
-            shape = _require_exact_list(
-                value=leaf.get("shape"), label=f"{label} leaf {index} shape"
+            shape = _exact_ints(
+                values=_require_exact_list(
+                    value=leaf.get("shape"), label=f"{label} leaf {index} shape"
+                ),
+                nonnegative=True,
             )
-            if any(type(size) is not int or size < 0 for size in shape):
+            if shape is None:
                 raise TypeError("leaf shape is not exact")
             dtype = _require_numeric_dtype(
                 value=leaf.get("dtype"), label=f"{label} leaf {index} dtype"
@@ -1844,35 +1927,31 @@ def _lazy_entry(  # noqa: C901, PLR0912
                 value=leaf.get("sha256"), label=f"{label} leaf {index} checksum"
             )
             leaves.append(
-                MappingProxyType(
-                    {
-                        "dataset": expected_dataset,
-                        "path": leaf_path,
-                        "shape": tuple(cast("list[int]", shape)),
-                        "dtype": dtype,
-                        "identity": MappingProxyType(expected_leaf_identity),
-                        "sha256": checksum,
-                    }
+                _LeafRecord(
+                    dataset=expected_dataset,
+                    path=leaf_path,
+                    shape=shape,
+                    dtype=dtype,
+                    identity=freeze_json(expected_leaf_identity),
+                    sha256=checksum,
                 )
             )
         if not leaves:
             raise ValueError("no leaves")
-        if len({cast("tuple[str, ...]", leaf["path"]) for leaf in leaves}) != len(
-            leaves
-        ):
+        if len({leaf.path for leaf in leaves}) != len(leaves):
             raise ValueError("duplicate leaf path")
         if payload_kind == "array" and len(leaves) != 1:
             raise ValueError("array payload does not have exactly one leaf")
-        if payload_kind == "array" and leaves[0]["path"] != ():
+        if payload_kind == "array" and leaves[0].path != ():
             raise ValueError("array payload leaf is not at the root path")
-        if payload_kind == "pytree" and len(leaves) == 1 and leaves[0]["path"] == ():
+        if payload_kind == "pytree" and len(leaves) == 1 and leaves[0].path == ():
             raise ValueError("single-root-leaf payload must use array kind")
         return _LazyHdf5Entry(
             path=path,
             address=address,
             label=label,
             payload_kind=payload_kind,
-            identity=MappingProxyType(dict(identity)),
+            identity=freeze_json(identity),
             leaves=tuple(leaves),
         )
     except (KeyError, TypeError, ValueError) as error:
@@ -1886,8 +1965,8 @@ def _read_and_verify_leaves(
     path: Path,
     label: str,
     address: str,
-    identity: MappingProxyType[str, JSONValue],
-    leaves: tuple[MappingProxyType[str, JSONValue], ...],
+    identity: frozendict[str, JSONValue],
+    leaves: tuple[_LeafRecord, ...],
 ) -> tuple[np.ndarray, ...]:
     """Read and verify all leaves of one independently addressed payload."""
     arrays: list[np.ndarray] = []
@@ -1929,18 +2008,14 @@ def _read_and_verify_leaves(
                 f"Persisted {label} payload group membership is invalid."
             )
         for index, leaf in enumerate(leaves):
-            dataset_name = cast("str", leaf["dataset"])
+            dataset_name = leaf.dataset
             expected_dataset = f"{_PAYLOAD_GROUP}/{address}/leaf_{index:04d}"
-            expected_identity = dict(identity) | {
+            expected_identity = identity | {
                 "address": address,
                 "leaf": index,
-                "path": list(cast("tuple[str, ...]", leaf["path"])),
+                "path": leaf.path,
             }
-            if (
-                dataset_name != expected_dataset
-                or dict(cast("MappingProxyType[str, JSONValue]", leaf["identity"]))
-                != expected_identity
-            ):
+            if dataset_name != expected_dataset or leaf.identity != expected_identity:
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} has an invalid logical address."
                 )
@@ -1950,24 +2025,29 @@ def _read_and_verify_leaves(
                     name=f"leaf_{index:04d}",
                     label=f"{label} leaf {index}",
                 )
-                array = np.array(dataset[()], copy=True, order="C", subok=False)
+                array = np.asarray(dataset[()])
             except (KeyError, OSError, TypeError, ValueError) as error:
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} cannot be read."
                 ) from error
-            expected_shape = cast("tuple[int, ...]", leaf["shape"])
-            expected_dtype = cast("str", leaf["dtype"])
-            if array.shape != expected_shape or array.dtype.str != expected_dtype:
+            if array.shape != leaf.shape or array.dtype.str != leaf.dtype:
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} shape or dtype does not match "
                     "its manifest."
                 )
-            actual = _array_checksum_from_leaf_metadata(leaf=leaf, array=array)
-            if actual != str(leaf["sha256"]):
+            actual = _array_checksum(identity=leaf.identity, array=array)
+            if actual != leaf.sha256:
                 raise SolutionIntegrityError(
                     f"Persisted {label} leaf {index} checksum does not match."
                 )
-            arrays.append(array)
+            # Keep the verified payload on immutable storage. The upload
+            # writer can use these bytes directly even though an ordinary
+            # read-only NumPy owner could have a writable sibling.
+            arrays.append(
+                np.ndarray(
+                    array.shape, dtype=array.dtype, buffer=array.tobytes(order="C")
+                )
+            )
     return tuple(arrays)
 
 
@@ -2029,8 +2109,8 @@ def _validate_archive_structure(  # noqa: C901
                         raise TypeError("payload datasets are hard-link aliases")
                     object_addresses.add(dataset_address)
                     if (
-                        dataset.shape != cast("tuple[int, ...]", leaf["shape"])
-                        or dataset.dtype.str != cast("str", leaf["dtype"])
+                        dataset.shape != leaf.shape
+                        or dataset.dtype.str != leaf.dtype
                         or dataset.is_virtual
                         or dataset.external is not None
                     ):
@@ -2079,10 +2159,14 @@ def _hdf5_object_address(value: h5py.Group | h5py.Dataset) -> int:
     return int(h5o.get_info(value.id).addr)
 
 
-def _to_jax_without_narrowing(
-    *, array: np.ndarray, label: str, array_writer: CanonicalArrayWriter | None = None
-) -> jax.Array:
-    """Convert one restored leaf while refusing JAX's implicit x64 narrowing."""
+def _to_jax_without_narrowing[W: CanonicalArrayWriter | None](
+    *, array: np.ndarray, label: str, array_writer: W
+) -> tuple[jax.Array, W]:
+    """Convert one restored leaf while refusing JAX's implicit x64 narrowing.
+
+    The leaf comes with the owner that holds its upload.
+    """
+    owner = array_writer
     if array_writer is not None:
         target_dtype = np.dtype(jax.dtypes.canonicalize_dtype(array.dtype))
         if target_dtype != array.dtype:
@@ -2092,13 +2176,12 @@ def _to_jax_without_narrowing(
                 "matching JAX dtype configuration instead of narrowing the solution."
             )
     try:
-        result = (
-            jnp.asarray(array)
-            if array_writer is None
-            else array_writer(
+        if array_writer is None:
+            result = jnp.asarray(array)
+        else:
+            result, owner = array_writer.with_written(
                 value=array, dtype=array.dtype, name=f"native_value:{label}"
             )
-        )
     except (TypeError, ValueError) as error:
         raise IncompatibleSolutionError(
             f"Persisted {label} has dtype {array.dtype!s}, which the active JAX "
@@ -2112,10 +2195,12 @@ def _to_jax_without_narrowing(
         )
     if array_writer is not None:
         result.block_until_ready()
-    return result
+    return result, owner
 
 
-def _array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str:
+def _array_checksum(
+    *, identity: frozendict[str, FrozenJSONValue], array: np.ndarray
+) -> str:
     """Hash one array together with its logical address and representation."""
     digest = hashlib.sha256()
     framed_identity = json.dumps(
@@ -2132,15 +2217,7 @@ def _array_checksum(*, identity: dict[str, JSONValue], array: np.ndarray) -> str
     return digest.hexdigest()
 
 
-def _array_checksum_from_leaf_metadata(
-    *, leaf: MappingProxyType[str, JSONValue], array: np.ndarray
-) -> str:
-    """Recompute a leaf checksum from the identity stored in its manifest entry."""
-    identity = dict(cast("MappingProxyType[str, JSONValue]", leaf["identity"]))
-    return _array_checksum(identity=identity, array=array)
-
-
-def _solution_stores(*, solution: _SolutionResultBoundary) -> _StoreTupleBoundary:
+def _solution_stores(*, solution: SolutionResult) -> _UncheckedStores:
     """Return each public artifact store paired with its semantic channel."""
     return (
         (ArtifactChannel.CONTINUATION, solution.retained_continuations),
@@ -2150,7 +2227,7 @@ def _solution_stores(*, solution: _SolutionResultBoundary) -> _StoreTupleBoundar
     )
 
 
-def _verify_result_entries(*, result: _SolutionResultBoundary) -> None:
+def _verify_result_entries(*, result: SolutionResult) -> None:
     """Verify all lazy entries without materializing or caching any of them."""
     values = cast("ValueStore", result.values)
     for period in values:
@@ -2165,9 +2242,17 @@ def _verify_result_entries(*, result: _SolutionResultBoundary) -> None:
                 raw.verify()
 
 
-def _metadata_to_manifest(metadata: SolutionMetadata) -> dict[str, JSONValue]:
-    """Encode descriptive metadata without serializing Python implementations."""
-    return {
+def _metadata_to_manifest(
+    metadata: SolutionMetadata,
+) -> frozendict[str, FrozenJSONValue]:
+    """Encode descriptive metadata without serializing Python implementations.
+
+    Raises:
+        SolutionIntegrityError: A field is weakly typed, so the archive parser
+            would refuse it.
+
+    """
+    raw = {
         "pylcm_version": metadata.pylcm_version,
         "retention": metadata.retention.value,
         "n_steps": metadata.n_steps,
@@ -2272,6 +2357,18 @@ def _metadata_to_manifest(metadata: SolutionMetadata) -> dict[str, JSONValue]:
             for ref, descriptor in sorted(metadata.artifact_descriptors.items())
         ],
     }
+    try:
+        frozen = freeze_json(raw)
+    except TypeError as error:
+        # A weakly typed scalar field that is not iterable, a NumPy integer say.
+        raise SolutionIntegrityError(
+            "Solution archive contains malformed descriptive metadata."
+        ) from error
+    # Reuse the hostile-input parser as a strict check of the in-memory
+    # descriptive copy.  It rejects weakly typed dataclass fields before JSON
+    # encoding has a chance to coerce them.
+    _metadata_from_manifest(frozen)
+    return frozen
 
 
 def _leaf_descriptors_from_manifest(value: JSONValue) -> tuple[LeafDescriptor, ...]:
@@ -2365,47 +2462,65 @@ def _axis_descriptors_from_manifest(value: JSONValue) -> tuple[AxisDescriptor, .
 
 def _categorical_domains_from_manifest(
     value: JSONValue,
-) -> MappingProxyType[str, CategoryDomain]:
-    """Decode exact categorical labels, integer codes, and order."""
+) -> frozendict[str, CategoryDomain]:
+    """Decode exact categorical labels, integer codes, and order.
+
+    Every malformed domain is named in one error, so a corrupt manifest reads the
+    same whatever the order of its entries.
+    """
+    raw_domains = _require_exact_dict(value=value, label="artifact categorical domains")
     result: dict[str, CategoryDomain] = {}
-    for name, raw_domain in _require_exact_dict(
-        value=value, label="artifact categorical domains"
-    ).items():
-        if not name:
-            raise SolutionIntegrityError("Artifact categorical role name is empty.")
-        domain = _require_exact_dict(
-            value=raw_domain, label=f"artifact categorical domain {name!r}"
-        )
-        if set(domain) != {"labels", "codes", "ordered"}:
-            raise SolutionIntegrityError(
-                f"Artifact categorical domain {name!r} has invalid fields."
+    errors = []
+    for name in in_message_order(raw_domains):
+        try:
+            result[name] = _categorical_domain_from_manifest(
+                name=name, raw_domain=raw_domains[name]
             )
-        codes_raw = _require_exact_list(
-            value=domain.get("codes"),
-            label=f"artifact categorical domain {name!r} codes",
+        except SolutionIntegrityError as error:
+            errors.append(str(error))
+    if errors:
+        raise SolutionIntegrityError(format_messages(tuple(errors)))
+    return frozendict({name: result[name] for name in raw_domains})
+
+
+def _categorical_domain_from_manifest(
+    *, name: str, raw_domain: JSONValue
+) -> CategoryDomain:
+    if not name:
+        raise SolutionIntegrityError("Artifact categorical role name is empty.")
+    domain = _require_exact_dict(
+        value=raw_domain, label=f"artifact categorical domain {name!r}"
+    )
+    if set(domain) != {"labels", "codes", "ordered"}:
+        raise SolutionIntegrityError(
+            f"Artifact categorical domain {name!r} has invalid fields."
         )
-        if any(type(code) is not int for code in codes_raw):
-            raise SolutionIntegrityError(
-                f"Artifact categorical domain {name!r} has non-exact codes."
+    codes_raw = _require_exact_list(
+        value=domain.get("codes"),
+        label=f"artifact categorical domain {name!r} codes",
+    )
+    codes = _exact_ints(values=codes_raw, nonnegative=False)
+    if codes is None:
+        raise SolutionIntegrityError(
+            f"Artifact categorical domain {name!r} has non-exact codes."
+        )
+    return CategoryDomain(
+        labels=tuple(
+            _require_nonempty_exact_str(
+                value=label,
+                label=f"artifact categorical domain {name!r} label",
             )
-        result[name] = CategoryDomain(
-            labels=tuple(
-                _require_nonempty_exact_str(
-                    value=label,
-                    label=f"artifact categorical domain {name!r} label",
-                )
-                for label in _require_exact_list(
-                    value=domain.get("labels"),
-                    label=f"artifact categorical domain {name!r} labels",
-                )
-            ),
-            codes=tuple(cast("list[int]", codes_raw)),
-            ordered=_require_exact_bool(
-                value=domain.get("ordered"),
-                label=f"artifact categorical domain {name!r} ordering",
-            ),
-        )
-    return MappingProxyType(result)
+            for label in _require_exact_list(
+                value=domain.get("labels"),
+                label=f"artifact categorical domain {name!r} labels",
+            )
+        ),
+        codes=codes,
+        ordered=_require_exact_bool(
+            value=domain.get("ordered"),
+            label=f"artifact categorical domain {name!r} ordering",
+        ),
+    )
 
 
 def _required_routes_from_manifest(value: JSONValue) -> frozenset[ReplayRouteIdentity]:
@@ -2438,7 +2553,7 @@ def _required_routes_from_manifest(value: JSONValue) -> frozenset[ReplayRouteIde
 
 
 def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
-    raw: dict[str, JSONValue],
+    raw: frozendict[str, JSONValue],
 ) -> SolutionMetadata:
     """Decode descriptive solution metadata into exact immutable public types."""
     try:
@@ -2470,9 +2585,9 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
         for item in _require_exact_list(
             value=raw.get("value_schemas"), label="value schemas"
         ):
-            if type(item) is not dict:
+            if type(item) is not frozendict:
                 raise TypeError("value schema is not an object")
-            entry = cast("dict[str, JSONValue]", item)
+            entry = item
             if set(entry) != {
                 "step",
                 "regime",
@@ -2493,16 +2608,19 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
             )
             if coordinate in value_schemas:
                 raise ValueError("duplicate value schema")
-            shape_raw = _require_exact_list(
-                value=entry.get("shape"), label="value-schema shape"
+            shape = _exact_ints(
+                values=_require_exact_list(
+                    value=entry.get("shape"), label="value-schema shape"
+                ),
+                nonnegative=True,
             )
-            if any(type(size) is not int or size < 0 for size in shape_raw):
+            if shape is None:
                 raise TypeError("value-schema shape is not exact")
             axis_names_raw = _require_exact_list(
                 value=entry.get("axis_names"), label="value-schema axis names"
             )
             value_schemas[coordinate] = ValueArraySchema(
-                shape=tuple(cast("list[int]", shape_raw)),
+                shape=shape,
                 dtype=_require_numeric_dtype(
                     value=entry.get("dtype"), label="value-schema dtype"
                 ),
@@ -2522,9 +2640,9 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
         for item in _require_exact_list(
             value=raw.get("artifact_descriptors"), label="artifact descriptors"
         ):
-            if type(item) is not dict:
+            if type(item) is not frozendict:
                 raise TypeError("artifact descriptor is not an object")
-            entry = cast("dict[str, JSONValue]", item)
+            entry = item
             if set(entry) != {
                 "step",
                 "regime",
@@ -2674,7 +2792,7 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
                 value=raw.get("n_steps"), label="step count"
             ),
             regime_names=regimes,
-            solver_types=solver_types,
+            solver_types=frozendict(solver_types),
             model_instance_id=_require_nonempty_exact_str(
                 value=raw.get("model_instance_id"), label="model instance ID"
             ),
@@ -2684,10 +2802,10 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
             params_fingerprint=_require_sha256(
                 value=raw.get("params_fingerprint"), label="parameter fingerprint"
             ),
-            value_schemas=value_schemas,
-            solver_identities=identities,
-            replay_routes=routes,
-            artifact_descriptors=descriptors,
+            value_schemas=frozendict(value_schemas),
+            solver_identities=frozendict(identities),
+            replay_routes=frozendict(routes),
+            artifact_descriptors=frozendict(descriptors),
             source=SolutionSource.PERSISTED,
             solver_api_version=SOLVER_API_VERSION,
             solution_schema_version=SOLUTION_SCHEMA_VERSION,
@@ -2698,7 +2816,9 @@ def _metadata_from_manifest(  # noqa: C901, PLR0912, PLR0915
         ) from error
 
 
-def _artifact_ref_from_manifest(entry: dict[str, JSONValue]) -> ArtifactRef:
+def _artifact_ref_from_manifest(
+    entry: frozendict[str, JSONValue],
+) -> ArtifactRef:
     """Decode one exact artifact address from an archive manifest entry."""
     try:
         return ArtifactRef(
@@ -2787,16 +2907,16 @@ def _validate_persisted_omission_semantics(
         )
 
 
-def _check_archive_versions(*, manifest: dict[str, JSONValue]) -> None:
+def _check_archive_versions(*, manifest: frozendict[str, JSONValue]) -> None:
     """Reject unsupported archive, solver, and solution schema versions exactly."""
-    expected_ints = {
-        "format_version": SOLUTION_FORMAT_VERSION,
-        "solver_api_version": SOLVER_API_VERSION,
-        "solution_schema_version": SOLUTION_SCHEMA_VERSION,
-    }
+    expected_ints = (
+        ("format_version", SOLUTION_FORMAT_VERSION),
+        ("solver_api_version", SOLVER_API_VERSION),
+        ("solution_schema_version", SOLUTION_SCHEMA_VERSION),
+    )
     mismatches = [
         f"{name}={manifest.get(name)!r} (expected {version})"
-        for name, version in expected_ints.items()
+        for name, version in expected_ints
         if type(manifest.get(name)) is not int or manifest.get(name) != version
     ]
     if (
@@ -2837,17 +2957,17 @@ class _ArchiveFile:
         self.path = path
         self.handle: h5py.File | None = handle
         self.lock = threading.Lock()
-        self.completed_for: weakref.ref[_SolutionResultBoundary] | None = None
+        self.completed_for: weakref.ref[SolutionResult] | None = None
         self._fate = _ArchiveFate(path=path, handle=handle)
         weakref.finalize(self, _settle_archive, self._fate)
 
     def publish(self, *, path: Path, deletable: bool) -> None:
         """Record the archive's final name, and whether it goes with its readers."""
-        self.path = path
-        self.handle = None
-        self._fate.path = path
-        self._fate.handle = None
-        self._fate.delete = deletable
+        self.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.delete = deletable  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
     def read(self, *, dataset: str) -> np.ndarray:
         """Read one dataset, through the writing handle while the file is open."""
@@ -2882,7 +3002,7 @@ class DiskValueEntry(_LazyEntry):
     dataset: str
     """Path of the value's dataset in the archive."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """The identity the value's checksum covers."""
 
     sha256: str
@@ -2942,14 +3062,14 @@ class DiskValueEntry(_LazyEntry):
 
         """
         array = self.file.read(dataset=self.dataset)
-        if _array_checksum(identity=dict(self.identity), array=array) != self.sha256:
+        if _array_checksum(identity=self.identity, array=array) != self.sha256:
             raise SolutionIntegrityError(
                 f"Value {self.dataset!r} in {self.file.path} differs from what the "
                 "solve wrote."
             )
         return array
 
-    def materialize(self, *, template: ArtifactPayload | None = None) -> jax.Array:
+    def materialize(self, *, template: UncheckedArtifact | None = None) -> jax.Array:
         """Read the value onto the devices it was solved on.
 
         Raises:
@@ -2985,7 +3105,7 @@ class DiskPolicyEntry(_LazyEntry):
     tree: jax.tree_util.PyTreeDef
     """Structure of the policy, rebuilt around the leaves read back."""
 
-    leaves: tuple[MappingProxyType[str, JSONValue], ...]
+    leaves: tuple[_LeafRecord, ...]
     """Manifest entry of each leaf: its dataset, identity and checksum."""
 
     shardings: tuple[jax.sharding.Sharding, ...]
@@ -3000,7 +3120,7 @@ class DiskPolicyEntry(_LazyEntry):
         return LoadState.UNLOADED
 
     def materialize(
-        self, *, template: ArtifactPayload | None = None
+        self, *, template: UncheckedArtifact | None = None
     ) -> ArtifactPayload:
         """Read the policy and place each leaf on the devices it was solved on.
 
@@ -3018,7 +3138,7 @@ class DiskPolicyEntry(_LazyEntry):
                     array=array,
                     sharding=sharding.with_memory_kind("device"),
                     weak_type=weak_type,
-                    label=f"policy leaf {leaf['dataset']!r}",
+                    label=f"policy leaf {leaf.dataset!r}",
                 )
                 for array, sharding, weak_type, leaf in zip(
                     self._read_leaves(),
@@ -3049,7 +3169,7 @@ class DiskPolicyEntry(_LazyEntry):
                     array=array,
                     sharding=cpu,
                     weak_type=weak_type,
-                    label=f"policy leaf {leaf['dataset']!r}",
+                    label=f"policy leaf {leaf.dataset!r}",
                 )
                 for array, weak_type, leaf in zip(
                     self._read_leaves(), self.weak_types, self.leaves, strict=True
@@ -3063,8 +3183,8 @@ class DiskPolicyEntry(_LazyEntry):
             self.tree,
             [
                 jax.ShapeDtypeStruct(
-                    tuple(cast("list[int]", leaf["shape"])),
-                    np.dtype(cast("str", leaf["dtype"])),
+                    leaf.shape,
+                    np.dtype(leaf.dtype),
                     sharding=sharding.with_memory_kind("device"),
                     weak_type=weak_type,
                 )
@@ -3074,7 +3194,7 @@ class DiskPolicyEntry(_LazyEntry):
             ],
         )
 
-    def _read_leaves(self) -> list[np.ndarray]:
+    def _read_leaves(self) -> tuple[np.ndarray, ...]:
         """Read every leaf from the archive and verify it against its checksum.
 
         Raises:
@@ -3083,15 +3203,14 @@ class DiskPolicyEntry(_LazyEntry):
         """
         arrays = []
         for leaf in self.leaves:
-            array = self.file.read(dataset=cast("str", leaf["dataset"]))
-            identity = cast("dict[str, JSONValue]", leaf["identity"])
-            if _array_checksum(identity=identity, array=array) != leaf["sha256"]:
+            array = self.file.read(dataset=leaf.dataset)
+            if _array_checksum(identity=leaf.identity, array=array) != leaf.sha256:
                 raise SolutionIntegrityError(
-                    f"Policy leaf {leaf['dataset']!r} in {self.file.path} differs "
+                    f"Policy leaf {leaf.dataset!r} in {self.file.path} differs "
                     "from what the solve wrote."
                 )
             arrays.append(array)
-        return arrays
+        return tuple(arrays)
 
 
 class _SolutionArchiveFile:
@@ -3116,7 +3235,7 @@ class _SolutionArchiveFile:
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: frozendict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         """Create the file with `record`, the facts known before the solve runs.
@@ -3128,7 +3247,7 @@ class _SolutionArchiveFile:
         self._directory = directory
         self._name = name
         self._budget_bytes = budget_bytes
-        self._record = dict(record)
+        self._record = record
         path = directory / f"{name}{_PARTIAL_SUFFIX}"
         try:
             handle = h5py.File(path, "x")
@@ -3152,7 +3271,7 @@ class _SolutionArchiveFile:
     def describe(self, **fields: JSONValue) -> None:
         """Add facts about the solve to the record in the file."""
         with self._file.lock:
-            self._record.update(fields)
+            self._record = self._record | fields  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     def _write_record(self) -> None:
@@ -3178,12 +3297,10 @@ class _SolutionArchiveFile:
     def _complete(
         self,
         *,
-        solution: _SolutionResultBoundary,
-        value_entries: list[JSONValue],
-        written: Mapping[tuple[int, RegimeName], jax.ShapeDtypeStruct],
-        artifact_entries: Mapping[ArtifactRef, dict[str, JSONValue]] = (
-            MappingProxyType({})
-        ),
+        solution: SolutionResultBoundary,
+        value_entries: tuple[FrozenJSONValue, ...],
+        written: frozendict[tuple[int, RegimeName], jax.ShapeDtypeStruct],
+        artifact_entries: frozendict[ArtifactRef, _WrittenPayload] = frozendict({}),
     ) -> Path:
         """Add the result's artifacts and manifest beside written payloads; publish.
 
@@ -3191,24 +3308,24 @@ class _SolutionArchiveFile:
         """
         snapshot = _prepare_solution_for_save(
             solution=solution,
-            written_values=MappingProxyType(dict(written)),
-            written_artifacts=MappingProxyType(dict(artifact_entries)),
+            written_values=written,
+            written_artifacts=artifact_entries,
         )
         with self._file.lock:
             # A written artifact the result does not persist leaves the file, so
             # the archive holds exactly what its manifest lists.
-            for ref, entry in artifact_entries.items():
+            for ref, written_artifact in artifact_entries.items():
                 if ref not in snapshot.reused_artifacts:
-                    del self._payloads[cast("str", entry["address"])]
+                    del self._payloads[written_artifact.address]
             _write_archive_contents(
                 archive=self._handle,
                 payloads=self._payloads,
                 snapshot=snapshot,
                 value_entries=value_entries,
                 counter=self._counter,
-                artifact_entries=[
-                    artifact_entries[ref] for ref in snapshot.reused_artifacts
-                ],
+                artifact_entries=tuple(
+                    artifact_entries[ref].entry for ref in snapshot.reused_artifacts
+                ),
             )
             # The record goes only once the manifest is in, so the file always
             # holds one of the two.
@@ -3220,7 +3337,7 @@ class _SolutionArchiveFile:
             path = self._directory / f"{self._name}{_COMPLETE_SUFFIX}"
             self._file.path.replace(path)
             self._file.publish(path=path, deletable=True)
-            self._file.completed_for = weakref.ref(solution)
+            self._file.completed_for = weakref.ref(solution)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             return path
 
 
@@ -3232,19 +3349,19 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: frozendict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         super().__init__(
             directory=directory,
             name=name,
-            record={**record, "last_completed_step": None},
+            record=frozendict({**record, "last_completed_step": None}),
             budget_bytes=budget_bytes,
         )
-        self._written_periods: set[int] = set()
-        self._value_entries: list[JSONValue] = []
-        self._written: dict[tuple[int, RegimeName], jax.ShapeDtypeStruct] = {}
-        self._artifact_entries: dict[ArtifactRef, dict[str, JSONValue]] = {}
+        self._written_periods: frozenset[int] = frozenset()
+        self._value_entries: list[FrozenJSONValue] = []  # noqa: IMM001 - writer-owned, filled per value; handed out as a tuple
+        self._written: dict[tuple[int, RegimeName], jax.ShapeDtypeStruct] = {}  # noqa: IMM001 - writer-owned, filled per value; handed out as a frozendict
+        self._artifact_entries: dict[ArtifactRef, _WrittenPayload] = {}  # noqa: IMM001 - writer-owned, filled per policy; handed out as a frozendict
 
     def write_value(
         self,
@@ -3262,24 +3379,24 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         """
         prepared = _prepare_payload(
             payload=value,
-            identity={"kind": "value", "step": period, "regime": regime},
+            identity=frozendict({"kind": "value", "step": period, "regime": regime}),
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1
-            entry = _write_payload_entry(
+            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
-            self._value_entries.append(entry)
+            self._value_entries.append(written.entry)
             self._written[(period, regime)] = jax.ShapeDtypeStruct(
                 value.shape, value.dtype
             )
-        leaf = cast("list[dict[str, JSONValue]]", entry["leaves"])[0]
+        leaf = written.leaves[0]
         return DiskValueEntry(
             file=self._file,
-            dataset=cast("str", leaf["dataset"]),
-            identity=MappingProxyType(cast("dict[str, JSONValue]", leaf["identity"])),
-            sha256=cast("str", leaf["sha256"]),
+            dataset=leaf.dataset,
+            identity=leaf.identity,
+            sha256=leaf.sha256,
             sharding=sharding,
             shape=value.shape,
             dtype=value.dtype,
@@ -3294,30 +3411,29 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         ref = ArtifactRef(step=period, regime=regime, key=SIMULATION_POLICY)
         prepared = _prepare_payload(
             payload=policy,
-            identity={
-                "kind": "artifact",
-                "step": period,
-                "regime": regime,
-                "type_id": SIMULATION_POLICY.type_id,
-                "schema_version": SIMULATION_POLICY.schema_version,
-                "channel": ArtifactChannel.REPLAY.value,
-            },
+            identity=frozendict(
+                {
+                    "kind": "artifact",
+                    "step": period,
+                    "regime": regime,
+                    "type_id": SIMULATION_POLICY.type_id,
+                    "schema_version": SIMULATION_POLICY.schema_version,
+                    "channel": ArtifactChannel.REPLAY.value,
+                }
+            ),
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1
-            entry = _write_payload_entry(
+            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
-            self._artifact_entries[ref] = entry
+            self._artifact_entries[ref] = written
         leaves, tree = jax.tree_util.tree_flatten(policy)
         return DiskPolicyEntry(
             file=self._file,
             tree=tree,
-            leaves=tuple(
-                MappingProxyType(leaf)
-                for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"])
-            ),
+            leaves=written.leaves,
             shardings=tuple(leaf.sharding for leaf in leaves),
             weak_types=tuple(leaf.weak_type for leaf in leaves),
         )
@@ -3330,11 +3446,13 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_periods.add(period)
-            self._record["last_completed_step"] = min(self._written_periods)
+            self._written_periods |= {period}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+                "last_completed_step": min(self._written_periods)
+            }
             self._write_record()
 
-    def complete(self, *, solution: _SolutionResultBoundary) -> Path:
+    def complete(self, *, solution: SolutionResultBoundary) -> Path:
         """Add the result's artifacts and manifest, and publish the archive.
 
         Returns:
@@ -3343,9 +3461,9 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         """
         return self._complete(
             solution=solution,
-            value_entries=self._value_entries,
-            written=self._written,
-            artifact_entries=self._artifact_entries,
+            value_entries=tuple(self._value_entries),
+            written=frozendict(self._written),
+            artifact_entries=frozendict(self._artifact_entries),
         )
 
 
@@ -3362,22 +3480,28 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         *,
         directory: Path,
         name: str,
-        record: Mapping[str, JSONValue],
+        record: frozendict[str, JSONValue],
         budget_bytes: int | None = None,
     ) -> None:
         super().__init__(
             directory=directory,
             name=name,
-            record={**record, "last_completed_step": None, "completed_codes": []},
+            record=frozendict(
+                {**record, "last_completed_step": None, "completed_codes": ()}
+            ),
             budget_bytes=budget_bytes,
         )
         self._codes: tuple[int, ...] = ()
-        self._datasets: dict[tuple[int, RegimeName], tuple[str, int]] = {}
-        self._written_codes: list[int] = []
+        self._coordinates: tuple[tuple[int, RegimeName], ...] = ()
+        self._datasets: dict[tuple[int, RegimeName], tuple[str, int]] = {}  # noqa: IMM001 - writer-owned dataset per value, filled per block; never handed out
+        self._written_codes: tuple[int, ...] = ()
 
-    def prepare(self, *, codes: tuple[int, ...]) -> None:
-        """Record the codes in the order their blocks sit along the blocked axis."""
-        self._codes = codes
+    def prepare(
+        self, *, codes: tuple[int, ...], coordinates: tuple[tuple[int, RegimeName], ...]
+    ) -> None:
+        """Record the block axis and the time and regime layout for publication."""
+        self._codes = codes  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._coordinates = coordinates  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
 
     def write_block(
         self,
@@ -3392,7 +3516,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         with self._file.lock:
             if coordinate not in self._datasets:
                 address = f"{self._counter:08d}"
-                self._counter += 1
+                self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
                 self._payloads.create_group(address).create_dataset(
                     "leaf_0000", shape=full_shape, dtype=block.dtype
                 )
@@ -3427,8 +3551,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_codes.append(code)
-            self._record["completed_codes"] = list(self._written_codes)
+            self._written_codes = (*self._written_codes, code)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {"completed_codes": self._written_codes}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     @property
@@ -3436,49 +3560,56 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         """The file every block of this archive is read from."""
         return self._file
 
-    def complete(self, *, solution: _SolutionResultBoundary) -> Path:
+    def complete(self, *, solution: SolutionResultBoundary) -> Path:
         """Checksum every assembled value, add artifacts and manifest; publish.
 
         Returns:
             The path of the complete archive.
 
         """
-        value_entries: list[JSONValue] = []
+        value_entries: list[FrozenJSONValue] = []
         written: dict[tuple[int, RegimeName], jax.ShapeDtypeStruct] = {}
         with self._file.lock:
             handle = cast("h5py.File", self._file.handle)
-            for (period, regime), (address, _) in self._datasets.items():
+            if self._datasets.keys() != set(self._coordinates):
+                raise SolutionIntegrityError(
+                    "Blocked archive is missing solved values."
+                )
+            for period, regime in self._coordinates:
+                address, _ = self._datasets[period, regime]
                 array = np.asarray(handle[f"{_PAYLOAD_GROUP}/{address}/leaf_0000"][()])
-                identity: dict[str, JSONValue] = {
-                    "kind": "value",
-                    "step": period,
-                    "regime": regime,
-                }
-                leaf_identity = identity | {"address": address, "leaf": 0, "path": []}
+                identity: frozendict[str, JSONValue] = frozendict(
+                    {"kind": "value", "step": period, "regime": regime}
+                )
+                leaf_identity = freeze_json(
+                    identity | {"address": address, "leaf": 0, "path": ()}
+                )
                 value_entries.append(
-                    identity
-                    | {
-                        "address": address,
-                        "payload_kind": "array",
-                        "leaves": [
-                            {
-                                "dataset": f"{_PAYLOAD_GROUP}/{address}/leaf_0000",
-                                "path": [],
-                                "shape": list(array.shape),
-                                "dtype": array.dtype.str,
-                                "identity": leaf_identity,
-                                "sha256": _array_checksum(
+                    _payload_entry(
+                        identity=identity,
+                        address=address,
+                        payload_kind="array",
+                        leaves=(
+                            _LeafRecord(
+                                dataset=f"{_PAYLOAD_GROUP}/{address}/leaf_0000",
+                                path=(),
+                                shape=array.shape,
+                                dtype=array.dtype.str,
+                                identity=leaf_identity,
+                                sha256=_array_checksum(
                                     identity=leaf_identity, array=array
                                 ),
-                            }
-                        ],
-                    }
+                            ),
+                        ),
+                    )
                 )
                 written[(period, regime)] = jax.ShapeDtypeStruct(
                     array.shape, array.dtype
                 )
         return self._complete(
-            solution=solution, value_entries=value_entries, written=written
+            solution=solution,
+            value_entries=tuple(value_entries),
+            written=frozendict(written),
         )
 
     def _slice(self, *, code: int, axis: int, ndim: int) -> tuple[slice, ...]:
@@ -3566,8 +3697,8 @@ class WrittenPeriod(NamedTuple):
     """One period a writer has put in the archive, with the entries reading it."""
 
     period: int
-    values: MappingProxyType[RegimeName, DiskValueEntry]
-    policies: MappingProxyType[RegimeName, DiskPolicyEntry]
+    values: frozendict[RegimeName, DiskValueEntry]
+    policies: frozendict[RegimeName, DiskPolicyEntry]
 
 
 class PeriodValueWriter:
@@ -3594,7 +3725,7 @@ class PeriodValueWriter:
         self._executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="lcm-value-writer"
         )
-        self._pending: collections.deque[Future[WrittenPeriod]] = collections.deque()
+        self._pending: collections.deque[Future[WrittenPeriod]] = collections.deque()  # noqa: IMM001 - writer queue of in-flight periods, drained in order
         # Set by the writer thread once a period's job fails. Later periods are then
         # not written, so the written periods stay those from the end of the solve.
         self._failed = False
@@ -3603,13 +3734,13 @@ class PeriodValueWriter:
         self,
         *,
         period: int,
-        values: Mapping[RegimeName, jax.Array],
-        policies: Mapping[RegimeName, SimulationPolicy] = MappingProxyType({}),
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy] = frozendict({}),
     ) -> tuple[WrittenPeriod, ...]:
         """Queue one period's host copies; return the periods now written."""
         self._pending.append(
             self._executor.submit(
-                self._write, period=period, values=dict(values), policies=dict(policies)
+                self._write, period=period, values=values, policies=policies
             )
         )
         written = []
@@ -3633,8 +3764,8 @@ class PeriodValueWriter:
         self,
         *,
         period: int,
-        values: dict[RegimeName, jax.Array],
-        policies: dict[RegimeName, SimulationPolicy],
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy],
     ) -> WrittenPeriod:
         """Write one period, naming the value or policy and file of a failed write.
 
@@ -3649,15 +3780,15 @@ class PeriodValueWriter:
         try:
             return self._write_period(period=period, values=values, policies=policies)
         except BaseException:
-            self._failed = True
+            self._failed = True  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
             raise
 
     def _write_period(
         self,
         *,
         period: int,
-        values: dict[RegimeName, jax.Array],
-        policies: dict[RegimeName, SimulationPolicy],
+        values: frozendict[RegimeName, jax.Array],
+        policies: frozendict[RegimeName, SimulationPolicy],
     ) -> WrittenPeriod:
         """Write one period's values and policies, then record it in the file.
 
@@ -3684,8 +3815,8 @@ class PeriodValueWriter:
         self._archive.mark_period_written(period=period)
         return WrittenPeriod(
             period=period,
-            values=MappingProxyType(entries),
-            policies=MappingProxyType(policy_entries),
+            values=frozendict(entries),
+            policies=frozendict(policy_entries),
         )
 
     @contextlib.contextmanager
@@ -3733,7 +3864,7 @@ def _archive_file_of(*, entry: _LazyEntry | FloatND) -> _ArchiveFile | None:
     return archive_file if isinstance(archive_file, _ArchiveFile) else None
 
 
-def _streamed_archive_of(*, solution: _SolutionResultBoundary) -> Path | None:
+def _streamed_archive_of(*, solution: SolutionResultBoundary) -> Path | None:
     """Return the archive a solve wrote for exactly this result, if there is one.
 
     Every value of the result must read from one complete archive that was
@@ -3743,15 +3874,14 @@ def _streamed_archive_of(*, solution: _SolutionResultBoundary) -> Path | None:
     values = solution.values if type(solution) is SolutionResult else None
     if type(values) is not ValueStore:
         return None
-    files = [
-        _archive_file_of(entry=entry)
-        for entry in values._entries.values()  # noqa: SLF001
-    ]
-    if not files or any(file is None for file in files):
+    file = None
+    for entry in values._entries.values():  # noqa: SLF001
+        candidate = _archive_file_of(entry=entry)
+        if candidate is None or (file is not None and file is not candidate):
+            return None
+        file = candidate
+    if file is None:
         return None
-    if len({id(file) for file in files}) != 1:
-        return None
-    file = cast("_ArchiveFile", files[0])
     if (
         file.handle is not None
         or file.completed_for is None

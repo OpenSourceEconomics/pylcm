@@ -20,9 +20,20 @@ from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import host_operations, process_grids
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
+from _lcm.simulation.entry_inputs import EntryCallerInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
-from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
-from _lcm.typing import PytreeValue
+from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
+    measure_buffer_footprint,
+    resident_bytes_by_device,
+)
+from _lcm.typing import (
+    FlatParams,
+    InitialConditions,
+    PytreeValue,
+    RegimeName,
+    SolutionResultBoundary,
+)
 from _lcm.utils.logging import LogLevel
 from lcm import (
     AgeGrid,
@@ -41,15 +52,21 @@ from lcm import (
 from lcm.exceptions import ExecutionPlanningError
 from lcm.persistence import load_solution
 from lcm.solver_api import SolutionResult
-from lcm.typing import FloatND, UserInitialConditions, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    Intermediate,
+    PolicyActionGrids,
+    UserInitialConditions,
+    UserParams,
+)
 from tests.execution.test_compiler_allocation_reservation import synthetic_memory
 from tests.simulation.test_budget_lifecycle import _LifecycleRegimeId
 
 
 class _ProcessStage(TypedDict):
-    parameters: process_grids.Mapping[
-        process_grids.ParameterName, process_grids.ProcessValue
-    ]
+    parameters: frozendict[process_grids.ParameterName, process_grids.ProcessValue]
     n_points: int
     required: process_grids.jax.sharding.Sharding
     stage: NotRequired[process_grids._GridStage]
@@ -57,6 +74,8 @@ class _ProcessStage(TypedDict):
     dtype: NotRequired[str]
     weak_type: NotRequired[bool]
     process_stage: NotRequired[bool]
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 class _FlatSolveInputs(TypedDict):
@@ -99,12 +118,12 @@ def _isolated_grid_profile_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _utility(*, income: FloatND, saving: FloatND) -> FloatND:
+def _utility(*, income: ContinuousState, saving: ContinuousAction) -> FloatND:
     return income + saving
 
 
 def _utility_with_companion(
-    *, income: FloatND, saving: FloatND, companion: FloatND
+    *, income: ContinuousState, saving: ContinuousAction, companion: ContinuousState
 ) -> FloatND:
     return income + saving + 0 * companion
 
@@ -122,6 +141,7 @@ def _inputs(
 ) -> tuple[Model, UserParams, UserInitialConditions]:
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 states={"income": UniformIIDProcess(n_points=5, start=fixed_start)}
                 | ({} if companion is None else {"companion": companion}),
@@ -132,7 +152,6 @@ def _inputs(
                     else _utility_with_companion
                 },
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         regime_id_class=_LifecycleRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -402,13 +421,24 @@ def test_fixed_uniform_parameters_enter_through_admitted_placement(
 
 # keyword-only-exempt: library-callback=functools.partialmethod
 def _record_entry_owner(
-    self: SimulationEntryAllocations,
+    self: Model,
     *,
-    original: Callable[..., None],
+    original: Callable[..., SimulationEntryAllocations | None],
     references: list[weakref.ReferenceType],
-) -> None:
-    original(self)
-    references.append(weakref.ref(self))
+    **kwargs: Unpack[_OpenEntryInputs],
+) -> SimulationEntryAllocations | None:
+    owner = original(self, **kwargs)
+    assert owner is not None
+    references.append(weakref.ref(owner))
+    return owner
+
+
+class _OpenEntryInputs(TypedDict):
+    params: UserParams
+    inputs: EntryCallerInputs
+    solution: SolutionResult | None
+    random_roots: NotRequired[tuple[jax.Array, ...]]
+    data_roots: NotRequired[tuple[jax.Array, ...]]
 
 
 def _refuse_automatic_solve(_model: Model, **kwargs: Unpack[_FlatSolveInputs]) -> Never:
@@ -437,21 +467,108 @@ def test_process_entry_failure_releases_owners_without_cyclic_collection(
     model, params, initial = _inputs(budget=2**28)
     references: list[weakref.ReferenceType] = []
     monkeypatch.setattr(
-        SimulationEntryAllocations,
-        "__post_init__",
+        Model,
+        "_open_entry_allocations",
         partialmethod(
             _record_entry_owner,
-            original=SimulationEntryAllocations.__post_init__,
+            original=Model._open_entry_allocations,
             references=references,
         ),
     )
     monkeypatch.setattr(Model, "_solve_from_flat_params", _refuse_automatic_solve)
     enabled = gc.isenabled()
+    gc.collect()
     gc.disable()
     try:
+        before = _live_owner_ids()
         _attempt_refused_simulation(model=model, params=params, initial=initial)
         assert len(references) == 1
         assert references[0]() is None
+        assert _live_owner_ids() <= before
+    finally:
+        if enabled:
+            gc.enable()
+        gc.collect()
+
+
+def _live_owner_ids() -> frozenset[int]:
+    """Identities of every entry owner value the collector tracks right now."""
+    return frozenset(
+        id(value)
+        for value in gc.get_objects()
+        if isinstance(value, SimulationEntryAllocations)
+    )
+
+
+# keyword-only-exempt: library-callback=functools.partialmethod
+def _record_written_leaf(
+    self: SimulationEntryAllocations,
+    *,
+    original: Callable[..., tuple[jax.Array, SimulationEntryAllocations]],
+    references: list[weakref.ReferenceType],
+    value: np.ndarray | jax.Array,
+    dtype: np.dtype,
+    name: str,
+) -> tuple[jax.Array, SimulationEntryAllocations]:
+    array, owner = original(self, value=value, dtype=dtype, name=name)
+    references.append(weakref.ref(array))
+    return array, owner
+
+
+class _LookupPolicyInputs(TypedDict):
+    params: UserParams
+    solution: SolutionResultBoundary
+    period: int
+    regime_name: RegimeName
+    states: InitialConditions
+    action_grids: PolicyActionGrids | None
+    allocations: SimulationEntryAllocations | None
+    keep_intermediates: frozenset[Intermediate]
+    n_query_rows: int | None
+    processed_params: NotRequired[FlatParams | None]
+    use_categorical_codes: NotRequired[bool]
+
+
+def _refuse_lookup(_model: Model, **kwargs: Unpack[_LookupPolicyInputs]) -> Never:
+    assert kwargs["allocations"] is not None
+    raise ExecutionPlanningError("Controlled failure after lookup entry")
+
+
+def test_failed_lookup_leaves_no_owner_alive_once_the_error_is_released(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every owner value and placed leaf of a failed lookup is unreachable after it."""
+    model, params, _ = _inputs(budget=2**28)
+    solution = model.solve(params=params, log_level="off")
+    leaves: list[weakref.ReferenceType] = []
+    monkeypatch.setattr(
+        SimulationEntryAllocations,
+        "with_written",
+        partialmethod(
+            _record_written_leaf,
+            original=SimulationEntryAllocations.with_written,
+            references=leaves,
+        ),
+    )
+    monkeypatch.setattr(Model, "_lookup_policy", _refuse_lookup)
+    enabled = gc.isenabled()
+    gc.collect()
+    gc.disable()
+    try:
+        before = _live_owner_ids()
+        with pytest.raises(
+            ExecutionPlanningError, match=r"^Controlled failure after lookup entry$"
+        ):
+            model.lookup_policy(
+                params=params,
+                solution=solution,
+                period=0,
+                regime_name="alive",
+                states={"income": jnp.asarray([1.0, 2.0])},
+            )
+        assert leaves
+        assert all(reference() is None for reference in leaves)
+        assert _live_owner_ids() <= before
     finally:
         if enabled:
             gc.enable()
@@ -469,7 +586,10 @@ def _observe_cumulative_grid_ownership(
     for grid in produced:
         missing = resident_bytes_by_device(
             live=measure_buffer_footprint(tree=grid),
-            arguments=self.snapshot(),
+            arguments=self._snapshot(
+                live_footprint=kwargs["live_footprint"],
+                temporary=kwargs["temporary"],
+            ),
             devices=self.devices,
         )
         assert not any(missing.values()), (

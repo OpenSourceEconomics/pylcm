@@ -11,8 +11,7 @@ of that period and the setup of the next one, where it is read.
 """
 
 import logging
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import Literal
 
 import jax
@@ -75,11 +74,13 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     observed = []
-    original_hold = SimulationMemory.hold
+    original_hold = SimulationMemory.with_held
 
-    # keyword-only-exempt: library-callback=SimulationUnitExecutor.on_output
-    def observe_hold(self: SimulationMemory, tree: PytreeByPeriod) -> None:
-        original_hold(self, tree=tree)
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def observe_hold(
+        self: SimulationMemory, *, tree: PytreeByPeriod
+    ) -> SimulationMemory:
+        held = original_hold(self, tree=tree)
         if isinstance(tree, RerouteOutcome):
             explicit = _outcome_arrays(outcome=tree)
             jax.block_until_ready(explicit)
@@ -89,8 +90,9 @@ def test_a_held_reroute_outcome_measures_every_array_field(
                     measure_buffer_footprint(tree=explicit).spans,
                 )
             )
+        return held
 
-    monkeypatch.setattr(SimulationMemory, "hold", observe_hold)
+    monkeypatch.setattr(SimulationMemory, "with_held", observe_hold)
     model = _build_model(
         payoff_name="bowl",
         execution_config=ExecutionConfig(
@@ -111,8 +113,7 @@ def test_a_held_reroute_outcome_measures_every_array_field(
     )
     assert observed
     assert all(
-        explicit != MappingProxyType({}) and held == explicit
-        for held, explicit in observed
+        explicit != frozendict({}) and held == explicit for held, explicit in observed
     )
 
 
@@ -151,12 +152,12 @@ def _record_entry_operations(
         *,
         memory: SimulationMemory | None,
         function: Callable[..., T],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
-    ) -> T:
-        result = original_run(
+    ) -> tuple[T, SimulationMemory | None]:
+        result, memory = original_run(
             memory=memory,
             function=function,
             arguments=arguments,
@@ -167,7 +168,7 @@ def _record_entry_operations(
         if function in (empty_gated_entries, record_open_entries):
             name = "empty" if function is empty_gated_entries else "record"
             recorded.append((name, memory is not None, result))
-        return result
+        return result, memory
 
     monkeypatch.setattr(simulate, "run_simulation_operation", run_and_record)
     return recorded
@@ -207,9 +208,9 @@ def test_entry_carriers_stay_live_roots_through_diagnostics_and_next_setup(
         period_results: tuple[tuple[RegimeName, PeriodRegimeSimulationData], ...],
         memory: SimulationMemory | None = None,
         time_kind: Literal["age", "period"] = "age",
-    ) -> None:
+    ) -> SimulationMemory | None:
         observed.append(("diagnostics", is_root(memory=memory)))
-        original_validate(
+        return original_validate(
             logger=logger,
             age=age,
             age_label=age_label,
@@ -220,7 +221,7 @@ def test_entry_carriers_stay_live_roots_through_diagnostics_and_next_setup(
 
     def period_age(
         *, values: jax.Array, period: int, memory: SimulationMemory | None
-    ) -> jax.Array:
+    ) -> tuple[jax.Array, SimulationMemory | None]:
         if recorded:
             observed.append(("next_setup", is_root(memory=memory)))
         return original_period_age(values=values, period=period, memory=memory)
@@ -354,7 +355,8 @@ def _build_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _PAIR_F[payoff_name], "m": _pair_m}
+                        utilities={"m": _pair_m, "f": _PAIR_F[payoff_name]},
+                        tie_order=("f", "m"),
                     )
                 },
                 constraints={"participation_f": _PAIR_F_FEASIBLE[payoff_name]},

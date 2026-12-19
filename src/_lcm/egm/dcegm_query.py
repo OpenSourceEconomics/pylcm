@@ -5,7 +5,6 @@ import inspect
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import Literal, NamedTuple, overload
 
 import jax
@@ -47,6 +46,7 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
 )
+lazy from _lcm.egm.finite_negm_query import read_finite_outer_choices
 
 
 class DCEGMQueryResult(NamedTuple):
@@ -90,7 +90,7 @@ def build_dcegm_query(
         raise TypeError("A smooth DC query requires one model-owned corner interval.")
     finite = model.authority.finite_outer
     if finite is not None:
-        functions = MappingProxyType(
+        functions = frozendict(
             {
                 name: function
                 for name, function in functions.items()
@@ -248,10 +248,6 @@ class DCEGMQuery:
         if action_names != self.model.authority.action_names:
             raise TypeError("DC query actions differ from canonical target authority.")
         if self.model.authority.finite_outer is not None:
-            from _lcm.egm.finite_negm_query import (  # noqa: PLC0415
-                read_finite_outer_choices,
-            )
-
             return read_finite_outer_choices(
                 query=self,
                 grid=grid,
@@ -279,20 +275,23 @@ class DCEGMQuery:
                 jnp.unravel_index(index, action_shape) if action_shape else ()
             )
             positions = (slice(None),) * len(passive_grids) + action_index
-            actual = {
-                **pool,
-                **{
-                    name: values[position]
-                    for name, values, position in zip(
-                        action_names, action_values, action_index, strict=True
-                    )
-                },
-            }
+            actual = frozendict(
+                {
+                    **pool,
+                    **{
+                        name: values[position]
+                        for name, values, position in zip(
+                            action_names, action_values, action_index, strict=True
+                        )
+                    },
+                }
+            )
             state_name = self.model.authority.bound.liquid_state
 
             def resources_at(state: ScalarFloat) -> ScalarFloat:
                 return _evaluate(
-                    function=self.resources, pool={**actual, state_name: state}
+                    function=self.resources,
+                    pool=frozendict({**actual, state_name: state}),
                 )
 
             resource_slope = jax.grad(resources_at)(actual[state_name])

@@ -14,17 +14,17 @@ from _lcm.regime_building.ndimage import (
 
 def test_map_coordinates_wrong_input_dimensions() -> None:
     values = jnp.arange(2, dtype=jnp.int32)  # ndim = 1
-    coordinates = [
+    coordinates = (
         jnp.array([0], dtype=jnp.int32),
         jnp.array([1], dtype=jnp.int32),
-    ]  # len = 2
+    )  # len = 2
     with pytest.raises(ValueError, match="coordinates must be a sequence of length"):
         map_coordinates(input=values, coordinates=coordinates)
 
 
 def test_map_coordinates_extrapolation() -> None:
     x = jnp.arange(3.0)
-    c = [jnp.array([-2.0, -1.0, 5.0, 10.0])]
+    c = (jnp.array([-2.0, -1.0, 5.0, 10.0]),)
 
     got = map_coordinates(input=x, coordinates=c)
     expected = c[0]
@@ -36,7 +36,7 @@ def test_nonempty_sum() -> None:
     a = jnp.arange(3, dtype=jnp.int32)
 
     expected = a + a + a
-    got = _sum_all([a, a, a])
+    got = _sum_all((a, a, a))
 
     assert_array_equal(got, expected)
 
@@ -45,7 +45,7 @@ def test_nonempty_prod() -> None:
     a = jnp.arange(3, dtype=jnp.int32)
 
     expected = a * a * a
-    got = _multiply_all([a, a, a])
+    got = _multiply_all((a, a, a))
 
     assert_array_equal(got, expected)
 

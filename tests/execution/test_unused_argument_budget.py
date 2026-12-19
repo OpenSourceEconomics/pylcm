@@ -1,8 +1,7 @@
 """Retained shape-only inputs remain charged when compiled arithmetic drops them."""
 
 import logging
-from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -55,7 +54,7 @@ def _shape_only_simulation(*, state: jax.Array, **_static: int) -> jax.Array:
 
 
 def _shape_only_solve(
-    *, next_regime_to_V_arr: Mapping[RegimeName, jax.Array]
+    *, next_regime_to_V_arr: frozendict[RegimeName, jax.Array]
 ) -> jax.Array:
     """A real declared local value read supplies only shape and dtype."""
     value = next_regime_to_V_arr["done"]
@@ -91,7 +90,7 @@ def _simulation_runtime(*, budget: int) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(jax.devices()[0].id,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=True,
@@ -122,7 +121,7 @@ def test_simulation_refuses_a_shape_only_live_input_over_budget(
     generous = _simulation_runtime(budget=_GENEROUS_BYTES)
     output = generous.dispatch(
         program=program,
-        arguments={"state": source},
+        arguments=frozendict({"state": source}),
         period=0,
         n_agents=source.size,
         residency=context,
@@ -146,7 +145,7 @@ def test_simulation_refuses_a_shape_only_live_input_over_budget(
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         insufficient.dispatch(
             program=program,
-            arguments={"state": source},
+            arguments=frozendict({"state": source}),
             period=0,
             n_agents=source.size,
             residency=context,
@@ -175,13 +174,13 @@ def _compile_solve_read(
     resolved = ResolvedCoreProgram(
         name="main",
         function=_shape_only_solve,
-        arguments=MappingProxyType({"next_regime_to_V_arr": {"done": source}}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({"next_regime_to_V_arr": frozendict({"done": source})}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(),
     )
@@ -194,8 +193,8 @@ def _compile_solve_read(
     consumed = backward_induction._aligned_input_artifacts(metadata=metadata)
     assert consumed == (address,)
     device_ids = (jax.devices()[0].id,)
-    ledger = PlannedInputLiveness(
-        dispatch_accesses={(1, "done"): (), (0, "acting"): consumed},
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({(1, "done"): (), (0, "acting"): consumed}),
         retained_artifacts=(address,),
     )
     producer = ScheduledUnit(
@@ -215,46 +214,47 @@ def _compile_solve_read(
         output_bytes_per_device=_PAYLOAD_BYTES,
     )
     inventory = plan_resident_inventory(
-        waves_by_period={1: ((producer,),), 0: ((consumer,),)},
-        fold_dispatches={},
+        waves_by_period=frozendict({1: ((producer,),), 0: ((consumer,),)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints={address: per_device_footprint(array=source)},
+        footprints=frozendict({address: per_device_footprint(array=source)}),
     )[(0, "acting")]
     assert inventory.resident_bytes() == 0
     triple = ("acting", 0, "main")
-    candidate = (triple, ())
-    compiled: dict[Hashable, jax.stages.Compiled] = {}
+    candidate = (triple, frozendict({}))
+    cache = backward_induction.ExecutableCache()
     backward_induction._lower_and_compile_wave(
-        new_lowerings={"shape-only": candidate},
-        resolved_programs={candidate: resolved},
-        all_layouts={
-            triple: resolve_output_layout(
-                core_key="main",
-                value_template=source,
-                state_order=("wealth",),
-                output_roles=VALUE,
-            )
-        },
-        internal_templates={candidate: {}},
-        donations={candidate: ()},
+        new_lowerings=(("shape-only", candidate),),
+        resolved_programs=frozendict({candidate: resolved}),
+        all_layouts=frozendict(
+            {
+                triple: resolve_output_layout(
+                    core_key="main",
+                    value_template=source,
+                    state_order=("wealth",),
+                    output_roles=VALUE,
+                )
+            }
+        ),
+        internal_templates=frozendict({candidate: frozendict({})}),
+        donations=frozendict({candidate: ()}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering={"shape-only": 1},
+        n_triples_per_lowering=frozendict({"shape-only": 1}),
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger("unused-input-test"),
-        compiled=compiled,
-        labels={},
+        cache=cache,
     )
 
     def resident(executable: jax.stages.Compiled) -> int:
         return backward_induction._candidate_resident_bytes(
             compiled=executable,
             program=resolved,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 
-    return compiled["shape-only"], resident
+    return cache.compiled["shape-only"], resident
 
 
 def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:
@@ -271,7 +271,7 @@ def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:
         budget_bytes=_GENEROUS_BYTES,
         resident_bytes_for=resident,
     )
-    output = generous.compiled(next_regime_to_V_arr={"done": source})
+    output = generous.compiled(next_regime_to_V_arr=frozendict({"done": source}))
     _assert_exact_distinct_output(source=source, output=output)
     del output
 
@@ -285,7 +285,7 @@ def test_solve_refuses_a_declared_shape_only_read_over_budget() -> None:
             resident_bytes_for=resident,
         )
         executions.append(None)
-        insufficient.compiled(next_regime_to_V_arr={"done": source})
+        insufficient.compiled(next_regime_to_V_arr=frozendict({"done": source}))
 
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
         dispatch_if_admitted()

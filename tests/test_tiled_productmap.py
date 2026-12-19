@@ -447,7 +447,7 @@ def test_whole_coordinate_windows_do_not_move_a_single_bit(
         dispatchers.productmap(
             func=_evaluate_grouped_cell,
             variables=variables,
-            batch_sizes=dict.fromkeys(variables, 0),
+            batch_sizes=frozendict.fromkeys(variables, 0),
         ),
     )
     got = mapped(**arguments, cell_width=width)

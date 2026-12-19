@@ -15,6 +15,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.regime_building.collective import build_pareto_weights
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -78,6 +79,25 @@ def _terminal_zero() -> FloatND:
     return jnp.asarray(0.0)
 
 
+def test_pareto_parameter_order_follows_members_and_signatures() -> None:
+    def first(*, z: float, shared: float) -> FloatND:
+        return jnp.asarray(z + shared)
+
+    def second(*, a: float, shared: float) -> FloatND:
+        return jnp.asarray(a + shared)
+
+    evaluator = build_pareto_weights(
+        members=("m", "f"),
+        objective=ParetoObjective(weights={"f": second, "m": first}),
+        state_names=frozenset(),
+    )
+    assert evaluator.param_names == (
+        "pareto_objective__z",
+        "pareto_objective__shared",
+        "pareto_objective__a",
+    )
+
+
 def _weight_f(pareto_weight_f: float) -> FloatND:
     return jnp.asarray(pareto_weight_f)
 
@@ -114,20 +134,23 @@ def _build_model(
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": utility_f, "m": utility_m}, objective=objective
+                utilities={"m": utility_m, "f": utility_f},
+                tie_order=("f", "m"),
+                objective=objective,
             )
         },
     )
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
     return Model(
         edges={"couple": {"couple_terminal": 0}},
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=_AGES,
         regime_id_class=RegimeId,
         initial_nodes={0: "couple"},
@@ -437,19 +460,22 @@ def _three_member_solution(order: tuple[str, ...]) -> np.ndarray:
                 objective=ParetoObjective(
                     weights={name: weights[name] for name in order}
                 ),
+                tie_order=order,
             )
         },
     )
     household_terminal = Regime(
         functions={
-            "utility": CollectiveUtility(utilities=dict.fromkeys(order, _terminal_zero))
+            "utility": CollectiveUtility(
+                utilities=dict.fromkeys(order, _terminal_zero), tie_order=order
+            )
         },
     )
     model = Model(
         edges={"household": {"household_terminal": 0}},
         regimes={
-            "household": household,
             "household_terminal": household_terminal,
+            "household": household,
         },
         ages=_AGES,
         regime_id_class=ThreeRegimeId,
@@ -486,7 +512,7 @@ def test_declaration_order_does_not_decide_a_three_party_household(
     )
 
 
-def _impute_power() -> ScalarInt:
+def _impute_power() -> DiscreteState:
     """Backward induction assumes she holds the bargaining power."""
     return Power.high
 
@@ -496,7 +522,7 @@ def _power_signal() -> ScalarInt:
     return Power.high
 
 
-def _impute_power_from_signal(power_signal: ScalarInt) -> ScalarInt:
+def _impute_power_from_signal(power_signal: ScalarInt) -> DiscreteState:
     """Resolve the carried state through an ordinary regime-function output."""
     return power_signal
 
@@ -518,7 +544,8 @@ def _build_carried_power_model() -> Model:
         actions={"choice": DiscreteGrid(category_class=Choice)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f, "m": _utility_m},
+                utilities={"m": _utility_m, "f": _utility_f},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -528,13 +555,14 @@ def _build_carried_power_model() -> Model:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
     return Model(
         edges={"couple": {"couple_terminal": 0}},
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=_AGES,
         regime_id_class=RegimeId,
         initial_nodes={0: "couple"},
@@ -580,7 +608,8 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
         functions={
             "power_signal": _power_signal,
             "utility": CollectiveUtility(
-                utilities={"f": _utility_f, "m": _utility_m},
+                utilities={"m": _utility_m, "f": _utility_f},
+                tie_order=("f", "m"),
                 objective=ParetoObjective(
                     weights={"f": _weight_f_by_power, "m": _weight_m_by_power}
                 ),
@@ -590,13 +619,14 @@ def test_a_carried_weight_preserves_ordinary_imputation_dependencies() -> None:
     couple_terminal = Regime(
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _terminal_zero, "m": _terminal_zero}
+                utilities={"m": _terminal_zero, "f": _terminal_zero},
+                tie_order=("f", "m"),
             )
         },
     )
     model = Model(
         edges={"couple": {"couple_terminal": 0}},
-        regimes={"couple": couple, "couple_terminal": couple_terminal},
+        regimes={"couple_terminal": couple_terminal, "couple": couple},
         ages=_AGES,
         regime_id_class=RegimeId,
         initial_nodes={0: "couple"},

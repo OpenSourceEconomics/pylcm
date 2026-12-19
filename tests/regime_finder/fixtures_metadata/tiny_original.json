@@ -134,6 +134,10 @@
         "family": "family4",
         "assets": "assets_large"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "actions": {},
       "functions": {
         "children": "children",
@@ -171,6 +175,10 @@
         "family": "family4",
         "assets": "assets_large"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "actions": {},
       "functions": {
         "children": "children",
@@ -208,6 +216,10 @@
         "family": "family4",
         "assets": "assets_large"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "actions": {},
       "functions": {
         "children": "children",

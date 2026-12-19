@@ -3,7 +3,6 @@
 import functools
 import inspect
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -62,6 +61,18 @@ from tests.test_models import taste_shocks_toy
 # gated-edge folds.
 _STREAMED = ("multi_regime", "work")
 _COLLECTIVE = ("dissolution", "married")
+
+
+def test_forward_order_is_independent_of_regime_storage() -> None:
+    """Without gates, the next regime to run is the one with the lowest ID."""
+    model, _, _ = WITNESSES["multi_regime"]()
+    names = model._regime_names_by_id
+    assert len(names) > 1
+    regimes = frozendict({name: model._regimes[name] for name in reversed(names)})
+    ordered = simulation_programs.order_targets_before_fallbacks(
+        active=regimes, regimes=regimes, period=0
+    )
+    assert tuple(name for name, _ in ordered) == names
 
 
 def _programs(*, witness: str, regime: RegimeName) -> SimulationPrograms:
@@ -189,12 +200,10 @@ def test_a_simulation_program_refuses_to_bind_arguments_at_model_build() -> None
     with pytest.raises(ExecutionPlanningError, match="binds its arguments at dispatch"):
         build_arguments(
             CoreBuildContext(
-                state_action_space=None,
-                next_regime_to_V_arr={},
-                next_regime_to_continuation={},
-                flat_params={},
+                next_regime_to_V_arr=frozendict(),
+                next_regime_to_continuation=frozendict(),
+                flat_params=frozendict(),
                 period=0,
-                ages=None,
             )
         )
 
@@ -298,6 +307,8 @@ def test_transition_program_declares_the_tree_its_body_returns() -> None:
     program = model._regimes["stay"].simulation.programs.transition[0]
     body = _cell_body(program=program)
     got = body(**_cell_arguments(model=model, regime="stay", period=0, body=body))
+    assert isinstance(got, frozendict)
+    assert all(isinstance(row, frozendict) for row in got.values())
     assert jax.tree.structure(got) == jax.tree.structure(program.output_roles)
 
 
@@ -305,7 +316,7 @@ def test_a_transition_program_covers_every_target_reachable_that_period() -> Non
     """The declared tree spans every regime the period's law of motion writes."""
     model = _two_target_model()
     program = model._regimes["stay"].simulation.programs.transition[0]
-    roles = cast("Mapping[str, str]", program.output_roles)
+    roles = cast("frozendict[str, frozendict[str, str]]", program.output_roles)
     assert sorted(roles) == ["stay", "switch"]
 
 
@@ -359,12 +370,16 @@ def test_a_streamed_decision_is_refused_where_the_hard_max_is_not_the_reduction(
         taste_shocks_toy.get_model()
 
 
-def _tiled_cell(*, position: FloatND, offset: FloatND) -> dict[str, FloatND | IntND]:
+def _tiled_cell(
+    *, position: FloatND, offset: FloatND
+) -> frozendict[str, FloatND | IntND]:
     """Return one agent's shifted position and the bucket it falls in."""
-    return {
-        "shifted": position * 2.0 + offset,
-        "bucket": jnp.int32(jnp.floor(position)),
-    }
+    return frozendict(
+        {
+            "shifted": position * 2.0 + offset,
+            "bucket": jnp.int32(jnp.floor(position)),
+        }
+    )
 
 
 @pytest.mark.parametrize(
@@ -423,10 +438,10 @@ def test_a_body_with_no_per_agent_argument_is_called_once() -> None:
 
 def _toy_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return a toy action value and its feasibility at one state cell."""
     value = (
@@ -474,10 +489,10 @@ def _reducers() -> tuple[ArgmaxQOverAFunction, _StreamedArgmaxQOverA]:
 
 def _work_bonus_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy action value plus a bonus `sin(work)` that reads only `work`."""
     value, feasible = _toy_Q_and_F(
@@ -491,10 +506,10 @@ def _work_bonus_Q_and_F(
 
 def _tied_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return a value every consumption level ties on, feasible from 0.4 up to wealth.
 
@@ -508,10 +523,10 @@ def _tied_Q_and_F(
 
 def _nan_where_feasible_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy value with NaN at the feasible action `work = 1, c = 1.3`."""
     value, feasible = _toy_Q_and_F(
@@ -526,10 +541,10 @@ def _nan_where_feasible_Q_and_F(
 
 def _nan_where_infeasible_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy value with NaN at every action above wealth, all infeasible."""
     value, feasible = _toy_Q_and_F(
@@ -570,7 +585,7 @@ def _decide(
     return cast(
         "tuple[IntND, FloatND]",
         streamed(
-            next_regime_to_V_arr=MappingProxyType({"target": jnp.asarray(0.25)}),
+            next_regime_to_V_arr=frozendict({"target": jnp.asarray(0.25)}),
             wealth=jnp.asarray(wealth),
             _lcm_action_block_width=width,
             **actions,
@@ -665,10 +680,10 @@ def test_full_width_decision_publishes_the_identity_each_rule_names(
 
 def _vector_valued_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-    consumption: FloatND,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    consumption: ContinuousAction,
     work: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
 ) -> tuple[FloatND, BoolND]:
     """Return the toy action value three times over, one vector per action."""
     value, feasible = _toy_Q_and_F(
@@ -735,7 +750,7 @@ _LARGE_ACTIONS = {"first": jnp.arange(3.0), "second": jnp.arange(2000.0)}
 
 def _large_feasible_nan_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     first: FloatND,
     second: FloatND,
 ) -> tuple[FloatND, BoolND]:
@@ -747,7 +762,7 @@ def _large_feasible_nan_Q_and_F(
 
 def _large_tied_Q_and_F(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     first: FloatND,
     second: FloatND,
 ) -> tuple[FloatND, BoolND]:
@@ -785,7 +800,7 @@ def test_large_action_product_keeps_the_nan_and_tie_rules_at_every_width(
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     index, value = cast(
         "tuple[IntND, FloatND]",
         jax.jit(
@@ -808,7 +823,7 @@ def test_streamed_decision_chooses_the_dense_reducers_action(
 ) -> None:
     """Streaming the action product at any width picks the dense winner."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     dense_index, _ = dense(
         next_regime_to_V_arr=continuation, wealth=jnp.asarray(wealth), **_TOY_ACTIONS
     )
@@ -831,7 +846,7 @@ def test_streamed_decision_reports_the_dense_reducers_value(
 ) -> None:
     """Streaming the action product at any width reports the dense maximum."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     _, dense_value = dense(
         next_regime_to_V_arr=continuation, wealth=jnp.asarray(wealth), **_TOY_ACTIONS
     )
@@ -853,7 +868,7 @@ def test_streamed_decision_publishes_identity_zero_when_nothing_is_feasible(
 ) -> None:
     """An all-infeasible cell publishes the identity the dense reducer publishes."""
     dense, streamed = _reducers()
-    continuation = MappingProxyType({"target": jnp.asarray(0.25)})
+    continuation = frozendict({"target": jnp.asarray(0.25)})
     infeasible = jnp.asarray(-1.0)
     dense_index, _ = dense(
         next_regime_to_V_arr=continuation, wealth=infeasible, **_TOY_ACTIONS
@@ -877,7 +892,7 @@ def test_the_toy_decision_does_not_trivially_pick_the_first_action(
     """Every level the oracle differential runs at has a non-trivial winner."""
     dense, _ = _reducers()
     dense_index, _ = dense(
-        next_regime_to_V_arr=MappingProxyType({"target": jnp.asarray(0.25)}),
+        next_regime_to_V_arr=frozendict({"target": jnp.asarray(0.25)}),
         wealth=jnp.asarray(wealth),
         **_TOY_ACTIONS,
     )

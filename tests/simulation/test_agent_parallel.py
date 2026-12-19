@@ -3,7 +3,6 @@
 import gc
 import inspect
 import weakref
-from types import MappingProxyType
 from typing import Any, cast
 
 import jax
@@ -26,14 +25,14 @@ from _lcm.solution.feasibility import BoundedResult, summarize_bound_inputs
 from _lcm.typing import ArgumentTree, ConstraintFunction, EconFunction, PytreeValue
 from lcm import ExecutionConfig
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import BoolND, FloatND, RegimeName, ScalarInt
+from lcm.typing import BoolND, ContinuousState, FloatND, RegimeName, ScalarInt
 from tests.constraints.test_dynamic_lower_bound import TemporalRegimeId, _temporal_model
 from tests.single_member import SELF, SELF_PARETO_WEIGHTS
 from tests.solution.test_dynamic_bound_authority import _bound
 
 
 class _PartitionArguments(TypedDict, closed=True):
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     period: ScalarInt
     age: FloatND
     income: FloatND
@@ -63,21 +62,20 @@ def test_native_action_partition_replicates_active_owner_integrity(
         return -consumption >= floor
 
     kernel = get_Q_and_F_terminal_collective(
+        constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
-        functions=MappingProxyType(
+        functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
                 "floor": cast("EconFunction", floor),
             }
         ),
-        constraints=MappingProxyType(
-            {"borrowing": cast("ConstraintFunction", borrowing)}
-        ),
+        constraints=frozendict({"borrowing": cast("ConstraintFunction", borrowing)}),
         bound_specs=(_bound(),),
     )
     arguments: _PartitionArguments = {
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "period": jnp.int32(0),
         "age": jnp.asarray(0.0),
         "income": jnp.asarray(jnp.nan if invalid else -3.0),
@@ -90,7 +88,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
         n_partitions=2,
         axis_name=ACTION_PARTITION_AXIS,
         members=SELF,
-        weights={"self": 1.0},
+        weights=frozendict({"self": 1.0}),
     )
 
     def local_flags() -> tuple[jax.Array, jax.Array]:
@@ -117,7 +115,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
     np.testing.assert_array_equal(feasible, [False, not invalid])
     mapped = get_action_partitioned_max_Q_over_a(
         Q_and_F=kernel,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("consumption",),
         state_names=(),
         mesh=mesh,
@@ -144,7 +142,7 @@ def test_public_agent_sharding_keeps_callable_floor_integrity(
     """Padded public cohorts retain global validity at their later decision."""
     devices = _devices(count=2, reverse=reverse)
 
-    def floor(*, income: FloatND, period: ScalarInt) -> FloatND:
+    def floor(*, income: ContinuousState, period: ScalarInt) -> FloatND:
         return jnp.where((period == 1) & (income == 0.5), jnp.nan, 0.0)
 
     model = _temporal_model(
@@ -248,16 +246,18 @@ def test_agent_partitions_or_scalar_integrity_across_devices(
     ), "The agent sharding owner needs explicit mixed scalar output roles."
     devices = _devices(count=2, reverse=reverse)
     mesh = _mesh(devices=devices)
-    arguments = {
-        "floor": jax.device_put(
-            jnp.asarray([1.0, jnp.nan, 2.0, jnp.nan]),
-            jax.NamedSharding(mesh, jax.P("X")),
-        ),
-        "active": jax.device_put(
-            jnp.asarray([True, False, True, active_last]),
-            jax.NamedSharding(mesh, jax.P("X")),
-        ),
-    }
+    arguments = frozendict(
+        {
+            "floor": jax.device_put(
+                jnp.asarray([1.0, jnp.nan, 2.0, jnp.nan]),
+                jax.NamedSharding(mesh, jax.P("X")),
+            ),
+            "active": jax.device_put(
+                jnp.asarray([True, False, True, active_last]),
+                jax.NamedSharding(mesh, jax.P("X")),
+            ),
+        }
+    )
     tiled = _AgentTiled(
         func=_bounded_cell,
         agent_arg_names=("floor", "active"),
@@ -267,7 +267,7 @@ def test_agent_partitions_or_scalar_integrity_across_devices(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: width},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: width}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
         output_roles=(
@@ -302,13 +302,17 @@ def _mesh(*, devices: tuple[jax.Device, ...]) -> jax.sharding.Mesh:
     )
 
 
-def _cell(*, state: jax.Array, key: jax.Array, grid: jax.Array) -> dict[str, jax.Array]:
+def _cell(
+    *, state: jax.Array, key: jax.Array, grid: jax.Array
+) -> frozendict[str, jax.Array]:
     value = jnp.sum((state + grid) ** 2)
-    return {
-        "value": value,
-        "random": jax.random.bits(key, (), dtype=jnp.uint32),
-        "tie": jnp.argmax(jnp.array([value, value, value - 1])),
-    }
+    return frozendict(
+        {
+            "value": value,
+            "random": jax.random.bits(key, (), dtype=jnp.uint32),
+            "tie": jnp.argmax(jnp.array([value, value, value - 1])),
+        }
+    )
 
 
 @pytest.mark.parametrize("device_count", [1, 2, 8])
@@ -324,17 +328,19 @@ def test_local_tiles_match_vmap_and_keep_shards(
     keys = jax.random.split(jax.random.key(31), n_agents)
     # Same extent as the population is NOT a declaration of agent dependence.
     grid = np.linspace(1, 2, n_agents, dtype=np.float32)
-    arguments = {
-        "state": jax.device_put(states, jax.NamedSharding(mesh, jax.P("X"))),
-        "key": jax.device_put(keys, jax.NamedSharding(mesh, jax.P("X"))),
-        "grid": jax.device_put(grid, jax.NamedSharding(mesh, jax.P())),
-    }
+    arguments = frozendict(
+        {
+            "state": jax.device_put(states, jax.NamedSharding(mesh, jax.P("X"))),
+            "key": jax.device_put(keys, jax.NamedSharding(mesh, jax.P("X"))),
+            "grid": jax.device_put(grid, jax.NamedSharding(mesh, jax.P())),
+        }
+    )
     tiled = _AgentTiled(func=_cell, agent_arg_names=("state", "key"))
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: width},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: width}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -377,8 +383,8 @@ def test_wrapper_does_not_capture_call_owned_arrays() -> None:
     wrapper = shard_agent_function(
         function=tiled,
         agent_arg_names=("state",),
-        arguments={"state": array},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": array}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -404,8 +410,8 @@ def test_global_keys_survive_padding_and_device_partition(*, n_agents: int) -> N
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=("key",),
-        arguments={"key": placed},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"key": placed}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -421,8 +427,10 @@ def test_refuses_unaligned_or_missing_agent_axis(*, bad_shape: tuple[int, ...]) 
         shard_agent_function(
             function=tiled,
             agent_arg_names=("state",),
-            arguments={"state": jax.ShapeDtypeStruct(bad_shape, jnp.float32)},
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {"state": jax.ShapeDtypeStruct(bad_shape, jnp.float32)}
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -441,8 +449,8 @@ def test_refuses_output_that_drops_the_agent_axis() -> None:
     adapted = shard_agent_function(
         function=invalid,
         agent_arg_names=("state",),
-        arguments={"state": array},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": array}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -457,14 +465,16 @@ def test_foreign_replica_mesh_and_eliminated_inputs(*, constant: bool) -> None:
     solve_mesh = jax.make_mesh(
         (8,), ("solve_assets",), (jax.sharding.AxisType.Auto,), devices=devices
     )
-    arguments = {
-        "state": jax.device_put(
-            np.arange(56, dtype=np.float32), jax.NamedSharding(mesh, jax.P("X"))
-        ),
-        "grid": jax.device_put(
-            np.arange(8, dtype=np.float32), jax.NamedSharding(solve_mesh, jax.P())
-        ),
-    }
+    arguments = frozendict(
+        {
+            "state": jax.device_put(
+                np.arange(56, dtype=np.float32), jax.NamedSharding(mesh, jax.P("X"))
+            ),
+            "grid": jax.device_put(
+                np.arange(8, dtype=np.float32), jax.NamedSharding(solve_mesh, jax.P())
+            ),
+        }
+    )
 
     def cell(*, state: jax.Array, grid: jax.Array) -> jax.Array:
         return jnp.float32(4) if constant else jnp.sum(state + grid)
@@ -474,7 +484,7 @@ def test_foreign_replica_mesh_and_eliminated_inputs(*, constant: bool) -> None:
         function=tiled,
         agent_arg_names=("state",),
         arguments=arguments,
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -493,8 +503,8 @@ def _increment_with_optional(*, state: jax.Array, optional: PytreeValue) -> jax.
 
 @pytest.mark.parametrize(
     "empty",
-    [{}, MappingProxyType({}), (), {"nested": ({}, [], None)}, None],
-    ids=["dict", "mappingproxy", "tuple", "nested", "none"],
+    [frozendict({}), (), frozendict({"nested": (frozendict({}), (), None)}), None],
+    ids=["frozendict", "tuple", "nested", "none"],
 )
 def test_empty_agent_subtrees_keep_real_array_extent(*, empty: PytreeValue) -> None:
     """Leafless optional inputs survive device mapping and local remainder tiles."""
@@ -509,8 +519,8 @@ def test_empty_agent_subtrees_keep_real_array_extent(*, empty: PytreeValue) -> N
     adapted = shard_agent_function(
         function=tiled,
         agent_arg_names=tiled.agent_shard_arg_names,
-        arguments={"state": state, "optional": empty},
-        static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+        arguments=frozendict({"state": state, "optional": empty}),
+        static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
         devices=devices,
         agent_width_keyword=AGENT_WIDTH_KEYWORD,
     )
@@ -528,11 +538,13 @@ def test_empty_agent_subtrees_cannot_borrow_shared_array_extent() -> None:
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("optional",),
-            arguments={
-                "optional": {"nested": ({}, [], None)},
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "optional": frozendict({"nested": (frozendict(), (), None)}),
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -544,11 +556,13 @@ def test_empty_agent_subtrees_do_not_supply_missing_argument() -> None:
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("state", "optional", "missing"),
-            arguments={
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                "optional": {},
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                    "optional": frozendict(),
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )
@@ -572,11 +586,15 @@ def test_empty_agent_subtrees_do_not_hide_invalid_leaf(
         shard_agent_function(
             function=_increment_with_optional,
             agent_arg_names=("state", "optional"),
-            arguments={
-                "state": jax.ShapeDtypeStruct((16,), jnp.float32),
-                "optional": {"empty": {}, "invalid": bad_leaf},
-            },
-            static_kwargs={AGENT_WIDTH_KEYWORD: 3},
+            arguments=frozendict(
+                {
+                    "state": jax.ShapeDtypeStruct((16,), jnp.float32),
+                    "optional": frozendict(
+                        {"empty": frozendict(), "invalid": bad_leaf}
+                    ),
+                }
+            ),
+            static_kwargs=frozendict({AGENT_WIDTH_KEYWORD: 3}),
             devices=devices,
             agent_width_keyword=AGENT_WIDTH_KEYWORD,
         )

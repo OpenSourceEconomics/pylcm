@@ -8,9 +8,8 @@ interleavings.
 
 import logging
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from types import MappingProxyType
 from typing import ClassVar, Literal, TypedDict, Unpack
 
 import jax
@@ -22,6 +21,7 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
+    TiledOutputAxis,
 )
 from _lcm.execution.output_layout import (
     VALUE,
@@ -40,23 +40,25 @@ from tests.solution.test_pipelined_lowering import (
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: Mapping[Hashable, backward_induction._CoreCandidate]
-    resolved_programs: Mapping[backward_induction._CoreCandidate, ResolvedCoreProgram]
-    all_layouts: Mapping[backward_induction._CoreTriple, ResolvedOutputLayout]
-    internal_templates: Mapping[
-        backward_induction._CoreCandidate, Mapping[ReferenceName, ShapeDtypePytree]
+    new_lowerings: backward_induction._LoweringWave
+    resolved_programs: frozendict[
+        backward_induction._CoreCandidate, ResolvedCoreProgram
     ]
-    donations: Mapping[
+    all_layouts: frozendict[backward_induction._CoreTriple, ResolvedOutputLayout]
+    internal_templates: frozendict[
+        backward_induction._CoreCandidate,
+        frozendict[ReferenceName, ShapeDtypePytree],
+    ]
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: TimeAxis
-    n_triples_per_lowering: Mapping[Hashable, int]
+    n_triples_per_lowering: frozendict[Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
-    compiled: dict[Hashable, jax.stages.Compiled]
-    labels: dict[Hashable, str]
+    cache: backward_induction.ExecutableCache
 
 
 type _ArrayBits = tuple[tuple[int, ...], np.dtype, bytes]
@@ -91,45 +93,58 @@ def _wave_kwargs(
     """Arguments for one wave of programs, one per key, over `n` integer states."""
     wealth = jnp.asarray(np.arange(n) - n // 2, dtype=jnp.asarray(0.0).dtype)
     candidates: dict[Hashable, backward_induction._CoreCandidate] = {
-        key: ((key, 0, key), ()) for key in keys
+        key: ((key, 0, key), frozendict({"wealth": i + 1}))
+        for i, key in enumerate(keys)
     }
     resolved = {
-        candidate: ResolvedCoreProgram(
+        candidates[key]: ResolvedCoreProgram(
             name=str(key),
             function=_program,
-            arguments=MappingProxyType({"wealth": wealth}),
-            static_kwargs=MappingProxyType({"scale": i + 1}),
-            requirements=CoreExecutionRequirements(),
+            arguments=frozendict({"wealth": wealth}),
+            static_kwargs=frozendict({"scale": i + 1}),
+            requirements=CoreExecutionRequirements(
+                tiled_axes=(
+                    TiledOutputAxis(
+                        name="wealth",
+                        state_names=("wealth",),
+                        extent=len(keys),
+                        width_keyword="scale",
+                    ),
+                ),
+            ),
             output_roles=VALUE,
             disposition=CoreExecutionDisposition.PLANNED,
             donation_candidates=(),
-            tile_widths=MappingProxyType({}),
+            tile_widths=candidates[key][1],
             specialization_key=(),
             input_transfer_plan=(),
         )
-        for i, (key, candidate) in enumerate(candidates.items())
+        for i, key in enumerate(keys)
     }
     kwargs: _WaveKwargs = {
-        "new_lowerings": candidates,
-        "resolved_programs": resolved,
-        "all_layouts": {
-            triple: resolve_output_layout(
-                core_key=triple[2],
-                value_template=wealth,
-                state_order=("wealth",),
-                output_roles=VALUE,
-            )
-            for triple, _ in candidates.values()
-        },
-        "internal_templates": {candidate: {} for candidate in candidates.values()},
-        "donations": dict.fromkeys(candidates.values(), ()),
+        "new_lowerings": tuple((key, candidates[key]) for key in keys),
+        "resolved_programs": frozendict(resolved),
+        "all_layouts": frozendict(
+            {
+                triple: resolve_output_layout(
+                    core_key=triple[2],
+                    value_template=wealth,
+                    state_order=("wealth",),
+                    output_roles=VALUE,
+                )
+                for triple, _ in candidates.values()
+            }
+        ),
+        "internal_templates": frozendict(
+            {candidate: frozendict({}) for candidate in candidates.values()}
+        ),
+        "donations": frozendict(dict.fromkeys(candidates.values(), ())),
         "ages": AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        "n_triples_per_lowering": dict.fromkeys(keys, 1),
+        "n_triples_per_lowering": frozendict.fromkeys(keys, 1),
         "log_kernel_memory": False,
         "n_workers": n_workers,
         "logger": logging.getLogger("pipelined-lowering-contract"),
-        "compiled": {},
-        "labels": {},
+        "cache": backward_induction.ExecutableCache(),
     }
     return kwargs, wealth
 
@@ -165,7 +180,7 @@ def test_lower_and_compile_wave_executables_match_literal_oracle(
     kwargs, wealth = _wave_kwargs(n=n, n_workers=n_workers)
     backward_induction._lower_and_compile_wave(**kwargs)
     key = _KEYS[scale - 1]
-    assert _bits(kwargs["compiled"][key](wealth=wealth)) == _bits(
+    assert _bits(kwargs["cache"].compiled[key](wealth=wealth)) == _bits(
         _literal_cumsum(wealth=wealth, scale=scale)
     )
 
@@ -188,7 +203,9 @@ def test_lower_and_compile_wave_executables_match_direct_execution(
         .lower(wealth=wealth, scale=scale)
         .compile()
     )
-    assert _bits(kwargs["compiled"][key](wealth=wealth)) == _bits(direct(wealth=wealth))
+    assert _bits(kwargs["cache"].compiled[key](wealth=wealth)) == _bits(
+        direct(wealth=wealth)
+    )
 
 
 @_SHAPES_AND_WORKERS
@@ -199,7 +216,7 @@ def test_lower_and_compile_wave_publishes_every_key(
     """Executables and labels land under exactly the wave's lowering keys."""
     kwargs, _ = _wave_kwargs(n=n, n_workers=n_workers)
     backward_induction._lower_and_compile_wave(**kwargs)
-    assert set(kwargs[output]) == set(_KEYS)
+    assert set(getattr(kwargs["cache"], output)) == set(_KEYS)
 
 
 def _run_reversed_finishing(monkeypatch: pytest.MonkeyPatch) -> _ReversedObservations:
@@ -244,9 +261,13 @@ def _run_reversed_finishing(monkeypatch: pytest.MonkeyPatch) -> _ReversedObserva
     backward_induction._lower_and_compile_wave(**kwargs)
     return {
         "finished": finished,
-        "identity": all(kwargs["compiled"][key] is returned[key] for key in _KEYS),
+        "identity": all(
+            kwargs["cache"].compiled[key] is returned[key] for key in _KEYS
+        ),
         "threads": (lowered_off_caller, compiled_on_caller, first_waited),
-        "values": [_bits(kwargs["compiled"][key](wealth=wealth)) for key in _KEYS],
+        "values": [
+            _bits(kwargs["cache"].compiled[key](wealth=wealth)) for key in _KEYS
+        ],
         "expected_values": [
             _bits(_literal_cumsum(wealth=wealth, scale=i + 1))
             for i in range(len(_KEYS))
@@ -366,10 +387,10 @@ def _run_lowering_error_while_compiling(
         "queued_compile_never_started": started == ["first"],
         "no_further_lowering": len(lowered) == 3,
         "note_names_failing_program": any(
-            kwargs["labels"]["third"] in note
+            kwargs["cache"].labels["third"] in note
             for note in getattr(raised, "__notes__", [])
         ),
-        "nothing_published": kwargs["compiled"] == {},
+        "nothing_published": kwargs["cache"].compiled == {},
         "no_threads_left": not any(t.is_alive() for t in pool._threads),
         "no_futures_left": all(future.done() for future in pool.futures),
     }
@@ -487,10 +508,10 @@ def _run_failing_second_compile(
         "queued_compile_never_started": "fourth" not in started,
         "no_further_lowering": len(lowered) == 4,
         "note_names_failing_program": any(
-            note == f"while compiling {kwargs['labels']['second']}"
+            note == f"while compiling {kwargs['cache'].labels['second']}"
             for note in getattr(raised, "__notes__", [])
         ),
-        "nothing_published": kwargs["compiled"] == {},
+        "nothing_published": kwargs["cache"].compiled == {},
     }
 
 
@@ -581,4 +602,34 @@ def test_lower_and_compile_wave_worker_exception_names_its_program(
     with pytest.raises(_CompileWorkerError) as caught:
         backward_induction._lower_and_compile_wave(**kwargs)
     notes = getattr(caught.value, "__notes__", [])
-    assert any(label in note for note in notes for label in kwargs["labels"].values())
+    assert any(
+        label in note for note in notes for label in kwargs["cache"].labels.values()
+    )
+
+
+def test_closing_a_lowered_wave_publishes_each_compiled_program() -> None:
+    """`close_lowered_wave` waits for the compile and hands on the executable."""
+    published: list[jax.stages.Compiled] = []
+
+    def publish(*, executable: jax.stages.Compiled) -> None:
+        published.append(executable)
+
+    def double(x: jax.Array) -> jax.Array:
+        return 2 * x
+
+    def lower_double() -> jax.stages.Lowered:
+        return jax.jit(double).lower(jnp.arange(3.0))
+
+    with backward_induction.CompilationWave.open(
+        n_workers=1,
+        logger=logging.getLogger("close-lowered-wave"),
+        log_kernel_memory=False,
+        cache=backward_induction.ExecutableCache(),
+    ) as opened:
+        wave, _ = opened.lower(
+            lowering_key="double", label="double", lower=lower_double, publish=publish
+        )
+        backward_induction.close_lowered_wave(wave=wave)
+
+    assert len(published) == 1
+    np.testing.assert_array_equal(published[0](jnp.arange(3.0)), [0.0, 2.0, 4.0])

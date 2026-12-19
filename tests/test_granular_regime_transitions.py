@@ -32,7 +32,14 @@ from lcm.exceptions import (
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement
 from lcm.transition import AgeSelector
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserFacingRegimeParamsTemplate
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserFacingRegimeParamsTemplate,
+)
 
 
 @categorical(ordered=False)
@@ -42,11 +49,13 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _next_wealth(*, wealth: float, consumption: float) -> float:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
     return wealth - consumption
 
 
@@ -106,23 +115,23 @@ def _realized_probability(realized_mass: float) -> FloatND:
     return jnp.asarray(realized_mass)
 
 
-def _keep_wealth(wealth: float) -> float:
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 
-def _invest(investment: float) -> float:
+def _invest(investment: ContinuousAction) -> FloatND:
     return investment
 
 
-def _zero_wealth_utility(wealth: float) -> float:
+def _zero_wealth_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 
-def _wealth_utility(wealth: float) -> float:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _negative_wealth_utility(wealth: float) -> float:
+def _negative_wealth_utility(wealth: ContinuousState) -> FloatND:
     return -wealth
 
 
@@ -225,12 +234,80 @@ def test_template_has_per_target_regime_transition_keys() -> None:
     assert "hazard" in template["edges"]["work"]["work"]
 
 
+def test_template_edges_follow_the_regime_ids() -> None:
+    """Sources and targets of the `edges` branch are in regime-id order.
+
+    The ids declare `work`, `retired`, `dead`; sorted names would put `retired`
+    before `work` and `dead` before `work`.
+    """
+
+    def _prob_dead_with_param(*, age: int, hazard: float) -> ScalarFloat:
+        return jnp.clip(hazard * (1.0 + age), 0.0, 1.0)
+
+    def _prob_work_with_param(*, age: int, hazard: float) -> ScalarFloat:
+        return 1.0 - _prob_dead_with_param(age=age, hazard=hazard)
+
+    def _retired_dead_with_param(*, age: int, death_rate: float) -> ScalarFloat:
+        return jnp.clip(death_rate * (1.0 + age), 0.0, 1.0)
+
+    def _retired_stay_with_param(*, age: int, death_rate: float) -> ScalarFloat:
+        return 1.0 - _retired_dead_with_param(age=age, death_rate=death_rate)
+
+    model = Model(
+        regimes={
+            "dead": UserRegime(functions={"utility": _zero_utility}),
+            "retired": _build_regime(),
+            "work": _build_regime(),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "work"},
+        edges={
+            "work": Transition(
+                targets={"work": (0, 1), "dead": (0, 1, 2)},
+                law=ByAge(
+                    cases={
+                        (0, 1): {
+                            "work": StochasticTransition(func=_prob_work_with_param),
+                            "dead": StochasticTransition(func=_prob_dead_with_param),
+                        },
+                        2: {"dead": StochasticTransition(func=_prob_dead_with_param)},
+                    }
+                ),
+            ),
+            "retired": Transition(
+                targets={"retired": (0, 1), "dead": (0, 1, 2)},
+                law=ByAge(
+                    cases={
+                        (0, 1): {
+                            "retired": StochasticTransition(
+                                func=_retired_stay_with_param
+                            ),
+                            "dead": StochasticTransition(func=_retired_dead_with_param),
+                        },
+                        2: {
+                            "dead": StochasticTransition(func=_retired_dead_with_param)
+                        },
+                    }
+                ),
+            ),
+        },
+    )
+    edges = cast(
+        "dict[str, UserFacingRegimeParamsTemplate]", model.get_params_template()
+    )["edges"]
+
+    assert list(edges) == ["work", "retired"]
+    assert list(edges["work"]) == ["work", "dead"]
+    assert list(edges["retired"]) == ["retired", "dead"]
+
+
 def test_plain_callable_cell_is_rejected() -> None:
     """Granular cells must be `StochasticTransition`-wrapped."""
     with pytest.raises(RegimeInitializationError, match=r"StochasticTransition"):
         validate_regime_law(
-            _build_regime(),
-            law=bind_regime_law({"work": _probability_one}),
+            regime=_build_regime(),
+            law=bind_regime_law(transition=frozendict({"work": _probability_one})),
         )
 
 
@@ -240,7 +317,9 @@ def test_empty_granular_dict_is_rejected() -> None:
     with pytest.raises(
         RegimeInitializationError, match=r"without outgoing edges.*is terminal"
     ):
-        validate_regime_law(_build_regime(), law=bind_regime_law({}))
+        validate_regime_law(
+            regime=_build_regime(), law=bind_regime_law(transition=frozendict())
+        )
 
 
 def test_unknown_target_in_granular_dict_raises() -> None:
@@ -264,10 +343,14 @@ def test_disjoint_phase_targets_price_perceived_choice_and_realize_composition_a
     """Price investment using work's payoff and realize retired's opposite payoff."""
     grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
 
-    def price_handoff(*, investment: float, perceived_scale: float) -> float:
+    def price_handoff(
+        *, investment: ContinuousAction, perceived_scale: float
+    ) -> FloatND:
         return investment * perceived_scale
 
-    def realized_handoff(*, investment: float, realized_scale: float) -> float:
+    def realized_handoff(
+        *, investment: ContinuousAction, realized_scale: float
+    ) -> FloatND:
         return investment * realized_scale
 
     state_law = (
@@ -367,8 +450,8 @@ def test_fixed_zero_probability_does_not_hide_an_invalid_empty_distribution() ->
         },
     )
     assert model.reachability.solution.targets(step=0, source="work") == (
-        "dead",
         "retired",
+        "dead",
     )
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError):
         model.solve(params={"discount_factor": 1.0}, log_level="off")

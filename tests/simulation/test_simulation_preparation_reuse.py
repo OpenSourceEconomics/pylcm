@@ -5,9 +5,8 @@ import gc
 import hashlib
 import weakref
 from collections import Counter
-from collections.abc import Callable, Generator, Hashable, Mapping, Sequence
+from collections.abc import Callable, Generator, Hashable, Sequence
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import Never, TypedDict
 
 import jax
@@ -21,7 +20,7 @@ from _lcm.execution.core_program import ValueRead
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import chunk_profile_inventory, operand_placement, process_grids
 from _lcm.simulation.residency import DeviceBufferFootprint, measure_buffer_footprint
-from _lcm.typing import HostArray, PytreeValue, ShapeDtypePytree
+from _lcm.typing import HostArray, PytreeValue, ShapeDtypePytree, read_only_host_array
 from lcm import Model
 from lcm.exceptions import ExecutionPlanningError
 from lcm.result import SimulationResult
@@ -39,7 +38,7 @@ type SuppliedCase = tuple[Model, UserParams, UserInitialConditions, SolutionResu
 
 
 class _PlacementArguments(TypedDict):
-    arguments: Mapping[ReferenceName, HostArray]
+    arguments: frozendict[ReferenceName, HostArray]
     agent_arg_names: tuple[ReferenceName, ...]
     value_reads: tuple[ValueRead, ...]
     devices: tuple[jax.Device, ...]
@@ -119,7 +118,7 @@ def _observe_preparation(*, monkeypatch: pytest.MonkeyPatch) -> Generator[Counte
             counts["attached_identity_traces"] += 1
         return make_jaxpr(function, static_argnums, axis_env, return_shape)
 
-    def declared_payload(*, tree: ShapeDtypePytree) -> dict[jax.Device, int]:
+    def declared_payload(*, tree: ShapeDtypePytree) -> frozendict[jax.Device, int]:
         counts["payload_reads"] += 1
         return payload(tree=tree)
 
@@ -192,12 +191,14 @@ def test_operand_low_budget_refuses_before_placement(
     monkeypatch.setattr(operand_placement, "_place_operand_leaf", forbidden_placement)
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         operand_placement.place_simulation_arguments(
-            arguments={"state": np.ones(8, dtype=np.float64)},
+            arguments=frozendict(
+                {"state": read_only_host_array(value=np.ones(8, dtype=np.float64))}
+            ),
             agent_arg_names=("state",),
             value_reads=(),
             devices=(device,),
             budget_bytes=1,
-            live_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),
+            live_footprint=DeviceBufferFootprint(spans=frozendict({})),
             budget_devices=(device,),
         )
     assert attempts == []
@@ -316,9 +317,9 @@ def test_payload_storage_matches_materialized_shards(
         )
         expected[shard.device] = 3 * np.asarray(raw).nbytes
     with _observe_preparation(monkeypatch=monkeypatch) as counts:
-        child: list[ShapeDtypePytree] = [metadata]
+        child: tuple[ShapeDtypePytree, ...] = (metadata,)
         branch: tuple[ShapeDtypePytree, ...] = (metadata, child)
-        tree: ShapeDtypePytree = {"first": metadata, "alias": branch}
+        tree: ShapeDtypePytree = frozendict({"first": metadata, "alias": branch})
         actual = chunk_profile_inventory.payload_bytes(tree=tree)
     assert actual == expected
     assert counts["key_shape_traces"] == 0
@@ -437,7 +438,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
 ) -> None:
     """Same argument metadata is admissible first, but not with a new live owner."""
     device = jax.devices()[0]
-    value = np.arange(8, dtype=np.float64)
+    value = read_only_host_array(value=np.arange(8, dtype=np.float64))
     original = operand_placement._place_operand_leaf
     attempts = []
 
@@ -453,7 +454,7 @@ def test_operand_admission_rechecks_growing_live_inventory(
 
     monkeypatch.setattr(operand_placement, "_place_operand_leaf", observed)
     kwargs: _PlacementArguments = {
-        "arguments": {"state": value},
+        "arguments": frozendict({"state": value}),
         "agent_arg_names": ("state",),
         "value_reads": (),
         "devices": (device,),
@@ -462,12 +463,12 @@ def test_operand_admission_rechecks_growing_live_inventory(
     }
     first = operand_placement.place_simulation_arguments(
         **kwargs,
-        live_footprint=DeviceBufferFootprint(spans=MappingProxyType({})),
+        live_footprint=DeviceBufferFootprint(spans=frozendict({})),
     )
     np.testing.assert_array_equal(first["state"], value)
     assert len(attempts) == 1
     blocking = jax.device_put(np.ones(128, dtype=np.float64), device)
-    current = measure_buffer_footprint(tree={"new-owner": blocking})
+    current = measure_buffer_footprint(tree=frozendict({"new-owner": blocking}))
     with pytest.raises(ExecutionPlanningError, match="before allocation"):
         operand_placement.place_simulation_arguments(**kwargs, live_footprint=current)
     assert len(attempts) == 1
@@ -477,16 +478,16 @@ def test_operand_admission_rechecks_growing_live_inventory(
 def test_operand_admission_exact_boundary_and_occurrences(delta: int) -> None:
     """Destination plus scratch charges both future occurrences of a host leaf."""
     device = jax.devices()[0]
-    value = np.arange(3, dtype=canonical_float_dtype())
+    value = read_only_host_array(value=np.arange(3, dtype=canonical_float_dtype()))
     required = 4 * value.nbytes  # two copies, each destination plus scratch
     kwargs: _LivePlacementArguments = {
-        "arguments": {"a": value, "b": value},
+        "arguments": frozendict({"a": value, "b": value}),
         "agent_arg_names": ("a", "b"),
         "value_reads": (),
         "devices": (device,),
         "budget_bytes": required + delta,
         "budget_devices": (device,),
-        "live_footprint": DeviceBufferFootprint(spans=MappingProxyType({})),
+        "live_footprint": DeviceBufferFootprint(spans=frozendict({})),
     }
     if delta < 0:
         with pytest.raises(ExecutionPlanningError, match="before allocation"):
@@ -596,3 +597,23 @@ def test_metadata_reads_do_not_keep_concrete_owners() -> None:
     references = visit()
     gc.collect()
     assert all(reference() is None for reference in references)
+
+
+def test_completed_operands_keep_their_values_and_freeze_host_arrays() -> None:
+    """Freezing the completed process operands changes no value it hands on."""
+    host = np.array([0.25, -0.0, 3.5])
+    device = jnp.array([1.0, 2.0])
+    scalar = 0.75
+    frozen = process_grids._read_only_operands(
+        frozendict({"host": host, "device": device, "scalar": scalar})
+    )
+    assert tuple(frozen) == ("host", "device", "scalar")
+    frozen_host = frozen["host"]
+    assert isinstance(frozen_host, np.ndarray)
+    np.testing.assert_array_equal(frozen_host, host, strict=True)
+    assert np.signbit(frozen_host[1])
+    assert not frozen_host.flags.writeable
+    assert host.flags.writeable
+    assert not np.may_share_memory(frozen_host, host)
+    assert frozen["device"] is device
+    assert frozen["scalar"] is scalar

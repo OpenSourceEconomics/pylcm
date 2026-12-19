@@ -10,7 +10,7 @@ the key in the `regimes` dict passed to `Model`:
 Regime(
     states={  # Pure outcome-space grids
         "wealth": LinSpacedGrid(...),
-        "education": DiscreteGrid(EduStatus),
+        "education": DiscreteGrid(category_class=EduStatus),
     },
     state_transitions={  # How states evolve over time
         "wealth": next_wealth,  # Deterministic transition
@@ -34,7 +34,7 @@ Regime(
 
 # Target-dependent transitions (keyed by target regime name)
 Regime(
-    states={"health": DiscreteGrid(Health)},
+    states={"health": DiscreteGrid(category_class=Health)},
     state_transitions={
         "health": {
             "working": StochasticTransition(func=health_probs_working),
@@ -85,6 +85,27 @@ Model(
   and owning regimes), also when `fixed_params` supplies it. Gate predicates and route
   projections are exempt: they run on the target's grid, so such a name is an edge
   parameter there.
+- An argument that names a state or action of its regime, in that phase, is annotated
+  with the alias for its role and grid kind: `ContinuousState`, `DiscreteState`,
+  `ContinuousAction`, `DiscreteAction` (`DiscreteGrid` is discrete, any other grid or
+  process continuous). `Model(...)` refuses any other annotation, or none, in one
+  `ModelInitializationError` listing regime, function, argument, found and expected
+  (`src/lcm/_role_annotations.py`, called in `Model._init_declarations` after
+  pruning). It covers functions, constraints, state and regime
+  laws, joint-transition parts, Pareto weights, and gate predicates and route
+  projections, which are checked against the TARGET's states and actions. Return
+  annotations, parameters and derived values are not covered; a role alias on a name
+  that is no state or action is allowed. A function shared by two regimes in which one
+  name has different kinds is refused: write two functions (a union of aliases is not
+  accepted). Functions the engine builds take the same aliases from
+  `_lcm.argument_annotations.role_alias`; any other name they read takes the
+  annotation its readers agree on (`agreed_annotation`); only an unread
+  joint-transition node (`Any`) and a runtime parameter a condition reads
+  (`FloatND`) take a fixed annotation.
+  The check reads the functions the user wrote: a callable object the engine
+  defines names them in `__lcm_source__`, `__lcm_sources__` (empty for a function
+  the engine writes itself) or `__wrapped__`, and one that names none is refused
+  with `ModelInitializationError`. A new engine wrapper declares its sources.
 - Edge parameters belong to the edges: the parameter path of an edge-declared callable
   is its declaration path under `params["edges"]` — `[source][arg]` for a law over all
   targets, `[source][target][arg]` for a per-target cell (gated or not), and
@@ -192,6 +213,24 @@ the state must be retained in every regime. Grids define outcome spaces only;
 planner-owned widths live in `ExecutionConfig(axis_widths=...)` and name axes the
 model's actual core programs declare.
 
+**Model-level shock groups:**
+
+`Model(shocks={group: ShockGroup(...)})` declares current IID shocks; a regime names the
+groups it reads in `Regime(shocks=(...))`. A group with two or more shocks names their
+order in `ShockGroup.order`, a tuple of shock names, in the same shape as
+`CollectiveUtility.tie_order`. That order sets the base columns, the rows of
+`correlation` and the column order of the node rule; the order of the `shocks` keys
+means nothing. A single shock fills `order` itself. `Product` rules stay keyed by name.
+
+```python
+ShockGroup(
+    shocks={"bonus": Normal(mu=0.0, sigma=0.1), "income": Normal(mu=0.0, sigma=0.2)},
+    order=("income", "bonus"),
+    correlation=((1.0, 0.4), (0.4, 1.0)),
+    nodes=Product(income=GaussHermite(5), bonus=GaussHermite(3)),
+)
+```
+
 **Model Requirements:**
 
 - `edges` is required: `{source: {target: source_age_selector}}` for a source with one
@@ -204,8 +243,9 @@ model's actual core programs declare.
   coordinate. Terminal regimes have no outgoing edges.
 - `initial_nodes` is required with no default. Use `InitialNodes(by_age={25: "working"})`
   or `InitialNodes(by_period={0: "working"})`, matching the model's clock. Values are a
-  regime name or a nonempty sequence or set of names. Legacy exact pairs and bare
-  selector mappings remain age-only inputs. `model.initial_nodes` is a normalized
+  regime name or a nonempty sequence or set of names. For an age clock a bare mapping
+  `{25: ("single", "couple")}` is the short form of `InitialNodes(by_age=...)`; nothing
+  else is accepted. `model.initial_nodes` is a normalized
   immutable `InitialNodes`, mapping exact coordinates to sorted, unique regime tuples;
   `model.graph.initial_nodes` contains expanded pairs. Overlapping initial selectors
   union. Solve demand includes realized visits and their perceived value dependencies.
@@ -270,7 +310,7 @@ function or constraint may be named `<name>_code` for a discrete `<name>`.
 ### Derived Categoricals
 
 When parameters are indexed by a DAG function output (not a model state/action), declare
-`derived_categoricals={"name": DiscreteGrid(CategoryClass)}` on the `Regime` that uses
+`derived_categoricals={"name": DiscreteGrid(category_class=CategoryClass)}` on the `Regime` that uses
 it. For convenience, model-level `derived_categoricals` on `Model(...)` are broadcast to
 all regimes under the exactly-one-level rule — a name is declared at model level or
 regime level, never both (ambiguity errors, also when the grids match). Functions used
@@ -281,14 +321,19 @@ booleans as array indices inside JIT. Use `jnp.int32(...)` to cast.
 
 Every regime has **members**: `Regime.members` is `("self",)` for a regime declared
 with a plain utility function, and the `utilities` keys of a `CollectiveUtility`, in
-insertion order, for a household; those fix the trailing axis of `V` and of every
-published array. A household may not name a member `"self"`. Everything is declared in a
+the order its `tie_order` names (required with two or more members), for a household;
+that order fixes the trailing axis of `V` and of every published array and breaks ties
+in the joint choice. The order of the `utilities` mapping means nothing. A household may not name a member `"self"`. Everything is declared in a
 slot that already exists: the regime's utility, its `composition_action`, and the `Transition` on its
 `Model(edges=...)` entry:
 
 ```python
 Regime(
-    functions={"utility": CollectiveUtility(utilities={"f": u_f, "m": u_m})},
+    functions={
+        "utility": CollectiveUtility(
+            utilities={"f": u_f, "m": u_m}, tie_order=("f", "m")
+        )
+    },
 )
 
 # The gate lives on the source's edges, beside the law, keyed by TARGET
@@ -467,12 +512,12 @@ df = result.to_dataframe(use_categorical_codes=True)
 df = result.to_dataframe(terminal_rows="all")
 
 # Access metadata
-result.regime_names  # list[str]
-result.state_names  # list[str]
-result.action_names  # list[str]
+result.regime_names  # tuple[str, ...], in the order of the regime ids
+result.state_names  # tuple[str, ...], declared order, first occurrence by regime id
+result.action_names  # tuple[str, ...], declared order, first occurrence by regime id
 result.n_periods  # int
 result.n_agents  # int
-result.available_targets  # list[str] - computable additional targets
+result.available_targets  # tuple[str, ...], sorted - computable additional targets
 
 # Access raw data for advanced users
 result.raw_results  # dict[RegimeName, dict[int, PeriodRegimeSimulationData]]

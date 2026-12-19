@@ -3,7 +3,6 @@
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack, cast
 
 import jax
@@ -12,12 +11,13 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 
+import _lcm.solution.egm as egm_consumer
 from _lcm.egm import one_asset_egm_step as step_module
 from _lcm.egm.one_asset_egm_step import RetiredEGMResult
 from _lcm.egm.preferences import Preferences
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreArguments, CoreBuildContext
 from _lcm.solution.egm import _EGMArgumentBuilder, _EGMPeriodKernel
-from _lcm.typing import PytreeValue, QualifiedName, ReferenceName, ShapeDtypePytree
+from _lcm.typing import PytreeValue, QualifiedName, ReferenceName
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
@@ -182,7 +182,7 @@ def _snapshot_call(
     *,
     builder: _EGMArgumentBuilder,
     context: CoreBuildContext,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
 ) -> _ObservedCall:
     """Copy observed numeric leaves before returning their original owners."""
     copied: dict[ReferenceName, NDArray[np.generic] | None] = {}
@@ -195,9 +195,9 @@ def _snapshot_call(
     return _ObservedCall(
         builder=builder,
         context=context,
-        arguments=MappingProxyType(copied),
+        arguments=frozendict(copied),
         savings=np.array(builder.savings_grid, copy=True),
-        bound_params=MappingProxyType(
+        bound_params=frozendict(
             {
                 name: np.array(builder.bound_params[name], copy=True)
                 for name in (
@@ -288,11 +288,12 @@ def _observe_installed_step(
 
     monkeypatch.setattr(step_module, "interp_on_regular_grid", observe_read)
     monkeypatch.setattr(step_module, "egm_one_asset_step", observe_step)
+    monkeypatch.setattr(egm_consumer, "egm_one_asset_step", observe_step)
     return reads, steps
 
 
 class _KernelInputs(OracleContext):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     logger: logging.Logger
 
 
@@ -330,9 +331,7 @@ def test_plain_literal_dc_transport_binds_target_resources_time_and_params(
     original = _EGMArgumentBuilder.__call__
 
     # keyword-only-exempt: library-callback=_EGMArgumentBuilder.__call__
-    def observe(
-        self: _EGMArgumentBuilder, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def observe(self: _EGMArgumentBuilder, context: CoreBuildContext) -> CoreArguments:
         arguments = original(self, context)
         if (
             self.regime_name == "parent"
@@ -469,9 +468,7 @@ def test_public_plain_parent_uses_last_live_literal_dc_candidate(
     original = _EGMArgumentBuilder.__call__
 
     # keyword-only-exempt: library-callback=_EGMArgumentBuilder.__call__
-    def observe(
-        self: _EGMArgumentBuilder, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def observe(self: _EGMArgumentBuilder, context: CoreBuildContext) -> CoreArguments:
         arguments = original(self, context)
         grid = arguments.get("next_liquid_grid")
         if self.regime_name == "parent" and isinstance(grid, jax.Array):

@@ -2,7 +2,6 @@
 
 import dataclasses
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Never, Unpack, cast
 
 import jax
@@ -30,10 +29,10 @@ from _lcm.simulation.replay_inputs import place_replay_payload, replay_payload_r
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.solution.artifacts import OwnedSolutionView
-from _lcm.typing import PytreeValue
+from _lcm.typing import PytreeValue, frozen_host_array
 from lcm import AgeGrid, CollectiveUtility, ExecutionConfig, Model
 from lcm.solver_api import SIMULATION_POLICY, ResultRetention
-from lcm.typing import DiscreteAction, FloatND
+from lcm.typing import ContinuousState, DiscreteAction, FloatND
 from tests.conftest import DECIMAL_PRECISION, ApplyValueTransferKwargs
 
 try:
@@ -122,21 +121,21 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
 
         guard.setattr(jax, "device_put", forbid)
         reservation = _period_copy_reservation(
-            regimes={"alive": regime},
+            regimes=frozendict({"alive": regime}),
             values=values,
             period=0,
             devices=devices,
-            policies={0: {"alive": policy}},
+            policies=frozendict({0: frozendict({"alive": policy})}),
         )
     assert reservation == {
         source_device: logical_bytes,
         devices[0]: 2 * logical_bytes,
         devices[1]: 2 * logical_bytes,
     }
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=devices,
-        reads_by_unit={"alive": reads},
+        reads_by_unit=frozendict({"alive": reads}),
         release_enabled=True,
     )
     actual_transfer = value_reads.apply_value_transfer
@@ -150,7 +149,7 @@ def test_finite_profile_reserves_addressed_policy_copies_once_on_ordered_submesh
     copies = {}
     for read in reads:
         source = sources[read.target]
-        placed = owner.read(unit="alive", read=read, value=source)
+        placed, owner = owner.read(unit="alive", read=read, value=source)
         if read.target in copies:
             assert placed is copies[read.target]
         copies[read.target] = placed
@@ -191,11 +190,11 @@ def test_finite_profile_keeps_host_policy_scratch_outside_the_device_ceiling(
         raising=False,
     )
     reservation = _period_copy_reservation(
-        regimes={"alive": regime},
+        regimes=frozendict({"alive": regime}),
         values=values,
         period=0,
         devices=devices,
-        policies={0: {"alive": policy}},
+        policies=frozendict({0: frozendict({"alive": policy})}),
     )
     assert set(reservation) == set(devices)
 
@@ -208,7 +207,7 @@ def _close_finite_copy_owner(
 ) -> None:
     """Compare real sources after the period releases every addressed destination."""
     expected_sources = {target: np.asarray(leaf) for target, leaf in sources.items()}
-    owner.commit(unit="alive", outputs=())
+    owner = owner.commit(unit="alive", outputs=())
     owner.finish()
     assert all(leaf.is_deleted() for leaf in copies.values())
     for target, source in sources.items():
@@ -260,8 +259,10 @@ def test_finite_policy_transfer_refuses_before_its_ordered_copy_allocates(
                     measure_buffer_footprint(tree=live_values),
                 )
             ),
-            destination_bytes=dict.fromkeys(destination, source.nbytes),
-            scratch_bytes=dict.fromkeys(destination | source.devices(), source.nbytes),
+            destination_bytes=frozendict.fromkeys(destination, source.nbytes),
+            scratch_bytes=frozendict.fromkeys(
+                destination | source.devices(), source.nbytes
+            ),
             budget_bytes=2 * source.nbytes - 1,
             devices=tuple(jax.devices()),
         )
@@ -269,16 +270,17 @@ def test_finite_policy_transfer_refuses_before_its_ordered_copy_allocates(
     def forbid_copy(**_call: Unpack[ApplyValueTransferKwargs]) -> jax.Array:
         raise AssertionError("The refused policy transfer allocated")
 
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
-        before_transfer=before_transfer,
     )
     monkeypatch.setattr(value_reads, "apply_value_transfer", forbid_copy)
     with pytest.raises(ExecutionPlanningError):
-        owner.read(unit="alive", read=read, value=source)
+        owner.read(
+            unit="alive", read=read, value=source, before_transfer=before_transfer
+        )
     assert len(observed) == 1
     assert tuple(observed[0].source_sharding.mesh.devices.flat) == (
         jax.devices()[3],
@@ -299,13 +301,16 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
 ) -> None:
     """A NumPy artifact moves directly to the requested ordered destination."""
     dtype = np.float64 if jax.config.x64_enabled else np.float32
-    original = np.array([2.0, 5.0, 9.0], dtype=dtype)
+    original = frozen_host_array(np.array([2.0, 5.0, 9.0], dtype=dtype))
     reads = replay_payload_reads(
         payload=original, key=SIMULATION_POLICY, period=0, regime="alive", core="replay"
     )
     devices = tuple(jax.devices()[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
-        period=0, devices=devices, reads_by_unit={"alive": reads}, release_enabled=True
+    owner = PeriodSimulationReads.open(
+        period=0,
+        devices=devices,
+        reads_by_unit=frozendict({"alive": reads}),
+        release_enabled=True,
     )
     allocations: list[tuple[int, ...]] = []
     actual_put = jax.device_put
@@ -324,17 +329,16 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
         return observe
 
     monkeypatch.setattr(jax, "device_put", observe_put(actual_put))
-    placed = cast(
-        "jax.Array",
-        place_replay_payload(
-            payload=original,
-            key=SIMULATION_POLICY,
-            period=0,
-            regime="alive",
-            core="replay",
-            owner=owner,
-        ),
+    placed, owner, _ = place_replay_payload(
+        payload=original,
+        key=SIMULATION_POLICY,
+        period=0,
+        regime="alive",
+        core="replay",
+        owner=owner,
+        memory=None,
     )
+    placed = cast("jax.Array", placed)
     request.node.user_properties.append(("allocation_stages", repr(allocations)))
     assert allocations == [agent_ids]
     if isinstance(placed.sharding, jax.NamedSharding):
@@ -344,7 +348,7 @@ def test_host_replay_has_no_allocation_on_an_excluded_default_device(
     else:
         assert tuple(device.id for device in placed.devices()) == agent_ids
     np.testing.assert_array_equal(placed, [2.0, 5.0, 9.0])
-    owner.commit(unit="alive", outputs=placed + 1)
+    owner = owner.commit(unit="alive", outputs=placed + 1)
     owner.finish()
     assert placed.is_deleted()
     np.testing.assert_array_equal(original, [2.0, 5.0, 9.0])
@@ -358,16 +362,18 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
     model = _model(solver=ReferenceSolver())
     solution = _solve(model=model)
     prepared = model._resolve_solution_result(
-        solution=solution, flat_params=model._process_params(_PARAMS)
-    )[2][0]["active"]
+        solution=solution,
+        flat_params=model._process_params(params=_PARAMS),
+        entry_allocations=None,
+    )[0][2][0]["active"]
     devices = tuple(jax.devices()[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=devices,
-        reads_by_unit={"active": prepared.reads()},
+        reads_by_unit=frozendict({"active": prepared.reads()}),
         release_enabled=True,
     )
-    reader = prepared.build(owner=owner, devices=devices)
+    reader, owner, _ = prepared.build(owner=owner, devices=devices, memory=None)
     assert callable(reader)
     route = prepared.route
     assert isinstance(route, ReferenceReplayRoute)
@@ -390,7 +396,7 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
         (prepared.context.state_nodes, context.state_nodes),
         (prepared.context.action_nodes, context.action_nodes),
     ):
-        assert tuple(old_nodes) == tuple(new_nodes)
+        assert set(old_nodes) == set(new_nodes)
         for name, value in new_nodes.items():
             np.testing.assert_array_equal(value, old_nodes[name])
             assert value.dtype == old_nodes[name].dtype
@@ -400,13 +406,13 @@ def test_external_reader_consumes_the_exact_validated_placed_cell(
                 else tuple(device.id for device in value.devices())
             )
             assert actual == agent_ids
-    owner.commit(unit="active", outputs=())
+    owner = owner.commit(unit="active", outputs=())
     owner.finish()
 
 
 def test_repeated_host_replay_occurrences_reuse_the_same_addressed_copy() -> None:
     """Distinct core reads of one NumPy leaf share one period-owned conversion."""
-    original = np.array([True, False, True])
+    original = frozen_host_array(np.array([True, False, True]))
     reads = tuple(
         read
         for core in ("replay", "transition")
@@ -414,33 +420,33 @@ def test_repeated_host_replay_occurrences_reuse_the_same_addressed_copy() -> Non
             payload=original, key=SIMULATION_POLICY, period=0, regime="alive", core=core
         )
     )
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(jax.devices()[3], jax.devices()[1]),
-        reads_by_unit={"alive": reads},
+        reads_by_unit=frozendict({"alive": reads}),
         release_enabled=True,
     )
-    copied = cast(
-        "jax.Array",
-        place_replay_payload(
-            payload=original,
-            key=SIMULATION_POLICY,
-            period=0,
-            regime="alive",
-            core="replay",
-            owner=owner,
-        ),
+    copied, owner, _ = place_replay_payload(
+        payload=original,
+        key=SIMULATION_POLICY,
+        period=0,
+        regime="alive",
+        core="replay",
+        owner=owner,
+        memory=None,
     )
-    again = place_replay_payload(
+    copied = cast("jax.Array", copied)
+    again, owner, _ = place_replay_payload(
         payload=original,
         key=SIMULATION_POLICY,
         period=0,
         regime="alive",
         core="transition",
         owner=owner,
+        memory=None,
     )
     assert again is copied
-    owner.commit(unit="alive", outputs=~copied)
+    owner = owner.commit(unit="alive", outputs=~copied)
     owner.finish()
     assert copied.is_deleted()
     np.testing.assert_array_equal(original, [True, False, True])
@@ -458,21 +464,22 @@ def test_a_physical_copy_uses_the_ordered_agent_devices_and_last_regime_lifetime
     first = _read(unit="first")
     second = _read(unit="second")
     agent_devices = tuple(devices[index] for index in agent_ids)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=agent_devices,
-        reads_by_unit={"first": (first,), "second": (second,)},
+        reads_by_unit=frozendict({"first": (first,), "second": (second,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="first", read=first, value=stored)
+    copied, owner = owner.read(unit="first", read=first, value=stored)
     assert isinstance(copied.sharding, jax.NamedSharding)
     assert tuple(copied.sharding.mesh.devices.flat) == agent_devices
     assert not shares_a_buffer(first=copied, second=stored)
     np.testing.assert_array_equal(copied, np.arange(8))
-    owner.commit(unit="first", outputs=copied + 1)
+    owner = owner.commit(unit="first", outputs=copied + 1)
     assert not copied.is_deleted()
-    assert owner.read(unit="second", read=second, value=stored) is copied
-    owner.commit(unit="second", outputs=copied + 2)
+    placed, owner = owner.read(unit="second", read=second, value=stored)
+    assert placed is copied
+    owner = owner.commit(unit="second", outputs=copied + 2)
     owner.finish()
 
     assert copied.is_deleted()
@@ -486,35 +493,35 @@ def test_a_copy_that_reuses_an_original_shard_is_never_explicitly_deleted() -> N
         jnp.arange(8), jax.sharding.make_single_device_sharding(devices[1])
     )
     read = _read(unit="alive")
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=0,
         devices=(devices[3], devices[1], devices[2], devices[0]),
-        reads_by_unit={"alive": (read,)},
+        reads_by_unit=frozendict({"alive": (read,)}),
         release_enabled=True,
     )
-    copied = owner.read(unit="alive", read=read, value=stored)
+    copied, owner = owner.read(unit="alive", read=read, value=stored)
     assert copied is not stored
     assert len(copied.addressable_shards) == 4
     assert shares_a_buffer(first=copied, second=stored)
-    owner.commit(unit="alive", outputs=copied + 1)
+    owner = owner.commit(unit="alive", outputs=copied + 1)
     owner.finish()
 
     np.testing.assert_array_equal(copied, np.arange(8))
     np.testing.assert_array_equal(stored, np.arange(8))
 
 
-def _query_copy_terminal_wage(*, wage: FloatND) -> FloatND:
+def _query_copy_terminal_wage(*, wage: ContinuousState) -> FloatND:
     return wage
 
 
 def _query_copy_collective_terminal_wage(
-    *, wage: FloatND, work: DiscreteAction
+    *, wage: ContinuousState, work: DiscreteAction
 ) -> FloatND:
     return wage + 0.0 * work
 
 
 def _query_copy_leaf(
-    *, arguments: Mapping[str, PytreeValue], path: tuple[str | int, ...]
+    *, arguments: frozendict[str, PytreeValue], path: tuple[str | int, ...]
 ) -> FloatND:
     node: PytreeValue = arguments
     for step in path:
@@ -534,9 +541,10 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _query_copy_collective_terminal_wage,
                     "m": _query_copy_collective_terminal_wage,
-                }
+                    "f": _query_copy_collective_terminal_wage,
+                },
+                tie_order=("f", "m"),
             )
         }
     )
@@ -564,13 +572,17 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     assert isinstance(owned, OwnedSolutionView)
     devices = jax.devices()
     agent_devices = (devices[3], devices[1])
-    originals = {
-        period: {
-            target: jax.device_put(value, devices[2])
-            for target, value in values.items()
+    originals = frozendict(
+        {
+            period: frozendict(
+                {
+                    target: jax.device_put(value, devices[2])
+                    for target, value in values.items()
+                }
+            )
+            for period, values in owned.values.items()
         }
-        for period, values in owned.values.items()
-    }
+    )
     before = jax.tree.map(np.asarray, originals)
     regime = model._regimes["married_ir"]
     plan = regime.simulation.composition_queries[1]
@@ -612,10 +624,10 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     assert reads
     assert all(read.target.kind is ValueArtifactKind.REGIME_VALUE for read in reads)
     assert all(read.target.period == 2 for read in reads)
-    owner = PeriodSimulationReads(
+    owner = PeriodSimulationReads.open(
         period=1,
         devices=agent_devices,
-        reads_by_unit={"married_ir": reads},
+        reads_by_unit=frozendict({"married_ir": reads}),
         release_enabled=True,
     )
     native_transfer = value_reads.apply_value_transfer
@@ -630,22 +642,32 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         execution=ResolvedExecution(
             device_ids=(3, 1),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=None,
         ),
         enable_jit=True,
         agent_devices=agent_devices,
     )
-    states = {"wage": jnp.asarray([1.0, 2.0, 3.0, 1.0])}
-    params = model._process_params(_DISSOLUTION_PARAMS)
+    states = frozendict({"wage": jnp.asarray([1.0, 2.0, 3.0, 1.0])})
+    params = model._process_params(params=_DISSOLUTION_PARAMS)
     family, queries, program = families[0]
     missing = next(
         read.target
         for read in program.requirements.value_reads
         if read.target in shared_targets
     )
-    incomplete = {period: dict(values) for period, values in originals.items()}
-    del incomplete[missing.period][missing.regime]
+    incomplete = frozendict(
+        {
+            period: frozendict(
+                {
+                    target: value
+                    for target, value in values.items()
+                    if (period, target) != (missing.period, missing.regime)
+                }
+            )
+            for period, values in originals.items()
+        }
+    )
     with pytest.raises(KeyError) as error:
         _query_arguments(
             plan=plan,
@@ -656,6 +678,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             ages=model._time,
             values=incomplete,
             owner=owner,
+            memory=None,
             unit="married_ir",
             family=family,
             regime=regime,
@@ -665,7 +688,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
     copies = {}
     outputs = []
     for family, queries, program in families:
-        query_arguments = _query_arguments(
+        query_arguments, owner, _ = _query_arguments(
             plan=plan,
             queries=queries,
             states=states,
@@ -674,6 +697,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             ages=model._time,
             values=originals,
             owner=owner,
+            memory=None,
             unit="married_ir",
             family=family,
             regime=regime,
@@ -692,17 +716,17 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
             copies[read.target] = copied
         arguments = {
             "states": states,
-            "keys": {},
-            "group_params": {},
+            "keys": frozendict(),
+            "group_params": frozendict(),
             "query_arguments": query_arguments,
             "_holders": jnp.ones(4, dtype=bool),
-            "taste_keys": {},
-            "overrides": {},
+            "taste_keys": frozendict(),
+            "overrides": frozendict(),
         }
         if family == "exit_participating":
-            arguments.update(held_bases={}, produced={})
+            arguments.update(held_bases=frozendict(), produced=frozendict())
         output = runtime.dispatch(
-            program=program, arguments=arguments, period=1, n_agents=4
+            program=program, arguments=frozendict(arguments), period=1, n_agents=4
         )
         jax.block_until_ready(output)
         answer = cast(
@@ -735,7 +759,7 @@ def test_collective_queries_share_original_value_copies_on_an_ordered_submesh(  
         assert all(not copied.is_deleted() for copied in copies.values())
     assert len(transferred) == len(copies)
     assert set(transferred) == set(copies)
-    owner.commit(unit="married_ir", outputs=tuple(outputs))
+    owner = owner.commit(unit="married_ir", outputs=tuple(outputs))
     owner.finish()
     assert all(copied.is_deleted() for copied in copies.values())
     for period, values in originals.items():

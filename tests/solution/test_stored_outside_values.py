@@ -34,14 +34,18 @@ from _lcm.current_iid import (
     NodeOperands,
 )
 from _lcm.engine import StateActionSpace
-from _lcm.execution.core_program import CoreBuildContext
+from _lcm.execution.core_program import CoreBuildContext, SolveBuildContext
 from _lcm.outside_values import outside_value_program
 from _lcm.policy_queries import PolicyAnswer, QueryKind
 from _lcm.query_information import InformationQueryCell, QueryArguments
 from _lcm.regime_building.Q_and_F import EvaluatedQAndF
 from _lcm.solution.contract import ContinuationPayload
 from _lcm.time import TimeAxis
-from _lcm.typing import FlatParams, PytreeValue, QAndFKwargs
+from _lcm.typing import (
+    AvailableOperands,
+    FlatParams,
+    PytreeValue,
+)
 from lcm import (
     CollectiveUtility,
     CompositionAction,
@@ -68,7 +72,15 @@ from lcm.shocks import (
     ShockName,
 )
 from lcm.solver_api import KernelOutput
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.solution.test_formation_read_classes import _model as _formation_model
 from tests.solution.test_formation_read_classes import _solve
@@ -86,13 +98,13 @@ def _group_physical(
     _, binding, nodes = next(entry for entry in plan.bindings if entry[0] == group)
     site = CurrentIIDPlan(bindings=((group, binding, nodes),), indices=codes[:, None])
     frame, _ = site.realise_information_nodes(
-        arguments=cast("QAndFKwargs", fixed),
-        group_params={
-            group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[group]
-        },
-        node_operands={
-            group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[group]
-        },
+        arguments=fixed,
+        group_params=frozendict(
+            {group: cast("AdmittedGroupParams", fixed[CURRENT_IID_ARGUMENT])[group]}
+        ),
+        node_operands=frozendict(
+            {group: cast("NodeOperands", fixed[CURRENT_IID_NODES_ARGUMENT])[group]}
+        ),
         indices=site.indices,
     )
     return frame.physical
@@ -191,22 +203,23 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
     realise = InformationQueryCell._realise
     own = InformationQueryCell._own
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def checked_realise(
         self: InformationQueryCell,
         *,
-        node: query_information.QueryNode,
+        key: str,
         fixed: QueryArguments,
         source: query_information.SourceStates,
         frames: query_information.Frames,
         guard: BoolND,
     ) -> tuple[CurrentIIDDrawFrame, FloatND, Mapping[ShockGroupName, IntND]]:
+        node = self.definitions[key]
         frame, factors, codes = realise(
-            self, node=node, fixed=fixed, source=source, frames=frames, guard=guard
+            self, key=key, fixed=fixed, source=source, frames=frames, guard=guard
         )
         _check_codes(
             cell=self,
-            key=next(name for name, other in self.definitions.items() if other is node),
+            key=key,
             frame=frame,
             codes=codes,
             previous=frames[node.ancestors[-1]] if node.ancestors else None,
@@ -214,7 +227,7 @@ def _record_frame_codes(*, monkeypatch: pytest.MonkeyPatch) -> _Tally:
         )
         return frame, factors, codes
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def checked_own(
         self: InformationQueryCell,
         *,
@@ -316,37 +329,41 @@ def _gauss(*, name: str, n: int, sigma: float) -> ShockGroup:
     )
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return 0.5 + 0 * wealth
 
 
-def _keep_wealth(wealth: FloatND) -> FloatND:
+def _keep_wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _source_utility(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _source_utility(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * seen
 
 
-def _plain_source_utility(wealth: FloatND) -> FloatND:
+def _plain_source_utility(wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
-def _earnings(*, wealth: FloatND, work: IntND, unseen: FloatND) -> FloatND:
+def _earnings(
+    *, wealth: ContinuousState, work: DiscreteAction, unseen: FloatND
+) -> FloatND:
     return wealth + work * (0.8 + unseen) + (1 - work) * 0.6 + unseen**2
 
 
 def _seen_earnings(
-    *, wealth: FloatND, work: IntND, seen: FloatND, unseen: FloatND
+    *, wealth: ContinuousState, work: DiscreteAction, seen: FloatND, unseen: FloatND
 ) -> FloatND:
     return wealth + work * (1.0 + seen) + (1 - work) * 0.5 + unseen**2
 
 
-def _fragile_earnings(*, wealth: FloatND, work: IntND, unseen: FloatND) -> FloatND:
+def _fragile_earnings(
+    *, wealth: ContinuousState, work: DiscreteAction, unseen: FloatND
+) -> FloatND:
     return jnp.sqrt(wealth - 0.25) + work * 0.3 + unseen**2
 
 
@@ -459,7 +476,7 @@ def _tabulate(
     )
     assert read.outside_value is not None
     definitions, key = composition_queries.bind_composition_query_graph(
-        contexts={target: read.context},
+        contexts=frozendict({target: read.context}),
         canonical_regimes=model._regimes,
         root=target,
         period=kernel.period,
@@ -503,22 +520,22 @@ def _solve_with_table(
     tables = []
     original = policy_queries._PolicyQueryKernel.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def tabulating(
         self: policy_queries._PolicyQueryKernel,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         if self.root_context.regime_name == reader and self.period == 0:
-            context = CoreBuildContext(
+            context = SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,
@@ -687,7 +704,7 @@ def _solve_arm(
         node: policy_queries.QueryNode,
         table: tuple[FloatND, BoolND],
         live: BoolND,
-        available: Mapping[str, PytreeValue],
+        available: AvailableOperands,
         codes: query_information.FrameCodes,
     ) -> PolicyAnswer:
         arm.gathers.append(node.read.target)
@@ -703,7 +720,7 @@ def _solve_arm(
         *,
         node: policy_queries.QueryNode,
         period: int,
-        arguments: Mapping[str, PytreeValue],
+        arguments: QueryArguments,
     ) -> EvaluatedQAndF:
         arm.evaluated.add(node.read.target)
         if node.outside_value is not None:
@@ -717,6 +734,8 @@ def _solve_arm(
     with monkeypatch.context() as patch:
         patch.setattr(composition_queries, "_READ_STORED_OUTSIDE_VALUES", stored)
         patch.setattr(outside_values, "read_outside_value", gathered)
+        patch.setattr(policy_queries, "read_outside_value", gathered)
+        patch.setattr(query_information, "read_outside_value", gathered)
         patch.setattr(policy_queries, "_evaluate_query_action", evaluated)
         if chunk is not None:
             patch.setattr(composition_queries, "default_chunk_size", chunk_size)
@@ -792,22 +811,29 @@ class _Luck:
     good: ScalarInt
 
 
-def _offer_source_utility(*, wealth: FloatND, offer: IntND) -> FloatND:
+def _offer_source_utility(*, wealth: ContinuousState, offer: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * offer
 
 
 def _offer_earnings(
-    *, wealth: FloatND, work: IntND, offer: IntND, unseen: FloatND
+    *, wealth: ContinuousState, work: DiscreteAction, offer: IntND, unseen: FloatND
 ) -> FloatND:
     return wealth + work * (0.3 + 0.4 * offer) + (1 - work) * 0.5 + unseen**2
 
 
-def _luck_source_utility(*, wealth: FloatND, luck: IntND, seen: FloatND) -> FloatND:
+def _luck_source_utility(
+    *, wealth: ContinuousState, luck: IntND, seen: FloatND
+) -> FloatND:
     return 1.0 + wealth + 0.1 * luck + 0.1 * seen
 
 
 def _luck_earnings(
-    *, wealth: FloatND, work: IntND, luck: IntND, seen: FloatND, unseen: FloatND
+    *,
+    wealth: ContinuousState,
+    work: DiscreteAction,
+    luck: IntND,
+    seen: FloatND,
+    unseen: FloatND,
 ) -> FloatND:
     return wealth + work * (0.7 + 0.3 * luck + seen) + (1 - work) * 0.5 + unseen**2
 
@@ -824,6 +850,7 @@ def _categorical_pair(*, mixed: bool) -> Model:
                 "luck": Discrete(categories=_Luck, probs=(0.3, 0.7)),
                 "seen": Normal(mu=0.0, sigma=_SEEN_SIGMA),
             },
+            order=("seen", "luck"),
             nodes=Product(seen=GaussHermite(n=3)),
         )
         if mixed
@@ -838,8 +865,8 @@ def _categorical_pair(*, mixed: bool) -> Model:
         destination_shocks=("kept", "unseen"),
         observes=shocks,
         shocks={
-            "kept": group,
             "unseen": _gauss(name="unseen", n=2, sigma=_UNSEEN_SIGMA),
+            "kept": group,
         },
     )
 
@@ -874,7 +901,8 @@ _AGREEMENT_CASES: dict[str, tuple[Callable[[], Model], Mapping[str, float]]] = {
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_stored_reads_agree_with_point_reads(
     *,
@@ -906,7 +934,8 @@ def test_stored_reads_agree_with_point_reads(
 
 
 @pytest.mark.parametrize(
-    ("model", "params"), list(_AGREEMENT_CASES.values()), ids=list(_AGREEMENT_CASES)
+    ("model", "params"),
+    [pytest.param(*case, id=label) for label, case in _AGREEMENT_CASES.items()],
 )
 def test_point_reads_agree_with_themselves_across_chunk_widths(
     *,
@@ -991,33 +1020,37 @@ def _signed(code: IntND) -> FloatND:
     return 2.0 * code - 1.0
 
 
-def _seen_source_utility_codes(*, wealth: FloatND, seen: IntND) -> FloatND:
+def _seen_source_utility_codes(*, wealth: ContinuousState, seen: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * _signed(seen)
 
 
 def _two_seen_source_utility(
-    *, wealth: FloatND, seen: FloatND, other: FloatND
+    *, wealth: ContinuousState, seen: FloatND, other: FloatND
 ) -> FloatND:
     return 1.0 + wealth + 0.1 * seen + 0.05 * other
 
 
-def _root_payoff(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _root_payoff(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen)
 
 
-def _root_payoff_codes(*, wealth: FloatND, seen: IntND) -> FloatND:
+def _root_payoff_codes(*, wealth: ContinuousState, seen: IntND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(_signed(seen))
 
 
-def _two_root_payoff(*, wealth: FloatND, seen: FloatND, other: FloatND) -> FloatND:
+def _two_root_payoff(
+    *, wealth: ContinuousState, seen: FloatND, other: FloatND
+) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen) + 0.2 * other
 
 
-def _hidden_root_payoff(*, wealth: FloatND, seen: FloatND, unseen: FloatND) -> FloatND:
+def _hidden_root_payoff(
+    *, wealth: ContinuousState, seen: FloatND, unseen: FloatND
+) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(seen) + unseen**2
 
 
-def _absolute_root_payoff(*, wealth: FloatND, seen: FloatND) -> FloatND:
+def _absolute_root_payoff(*, wealth: ContinuousState, seen: FloatND) -> FloatND:
     return 2.0 + wealth + jnp.sqrt(jnp.abs(seen))
 
 
@@ -1130,8 +1163,7 @@ _KEPT_NODE_CASES: dict[str, tuple[Callable[[], Model], bool, float]] = {
 
 @pytest.mark.parametrize(
     ("model", "runtime_checks", "intercept"),
-    list(_KEPT_NODE_CASES.values()),
-    ids=list(_KEPT_NODE_CASES),
+    [pytest.param(*case, id=label) for label, case in _KEPT_NODE_CASES.items()],
 )
 def test_a_failed_kept_node_fails_no_read_of_another_node(
     *,
@@ -1188,8 +1220,8 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     *, case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The destination's table is NaN at `seen = -1` and its problem's value
-    `3 + wealth + 0.2 * other` at `seen = +1`; `other` and `seen` are the table's
-    kept axes in that order.
+    `3 + wealth + 0.2 * other` at `seen = +1`. The table follows the destination
+    declaration, with `seen` after wealth and then `other` when present.
     """
     values, support, _ = _solve_with_table(
         model=_kept_pair(case=case),
@@ -1200,7 +1232,7 @@ def test_a_table_marks_only_the_failed_kept_node_nan(
     wealth = np.linspace(0, 1, 3)
     other = np.asarray([-1.0, 1.0]) if case == "two kept" else np.zeros(())
     expected = np.stack(
-        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=-1
+        np.broadcast_arrays(np.nan, 3.0 + np.add.outer(wealth, 0.2 * other)), axis=1
     )
     assert support.all()
     np.testing.assert_array_almost_equal(
@@ -1214,7 +1246,7 @@ def test_a_failed_law_fails_every_kept_node(monkeypatch: pytest.MonkeyPatch) -> 
     """
     kept_answer = InformationQueryCell._kept_answer
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def failed_law(
         self: InformationQueryCell,
         *,
@@ -1250,19 +1282,19 @@ class _Leaving:
     elsewhere_terminal: ScalarInt
 
 
-def _past_the_top(wealth: FloatND) -> FloatND:
+def _past_the_top(wealth: ContinuousState) -> FloatND:
     return jnp.where(wealth > 0.75, 1.5, wealth)
 
 
-def _poor_at_the_top(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return 2.0 + wealth + 0.1 * work - 10.0 * (wealth > 0.75)
 
 
-def _poor_at_the_top_f(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top_f(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return _poor_at_the_top(wealth=wealth, work=work)
 
 
-def _poor_at_the_top_m(*, wealth: FloatND, work: IntND) -> FloatND:
+def _poor_at_the_top_m(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return 1.0 + 0.5 * _poor_at_the_top(wealth=wealth, work=work)
 
 
@@ -1279,7 +1311,8 @@ def _leaving_destination(
         actions={"work": _work()},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _poor_at_the_top_f, "m": _poor_at_the_top_m}
+                utilities={"m": _poor_at_the_top_m, "f": _poor_at_the_top_f},
+                tie_order=("f", "m"),
             )
             if collective
             else _poor_at_the_top
@@ -1404,7 +1437,7 @@ def test_the_leaving_destination_on_the_grid_solves_both_modes_alike(
     _assert_agree(got=stored.values, expected=point.values)
 
 
-def _positive_wealth(wealth: FloatND) -> BoolND:
+def _positive_wealth(wealth: ContinuousState) -> BoolND:
     return wealth > 0
 
 
@@ -1416,20 +1449,26 @@ def _read_supports(
     original = policy_queries._QueryCore.__call__
 
     # keyword-only-exempt: library-callback=jax.debug.callback
-    def record(wealth: FloatND, live: BoolND, support: BoolND) -> None:
+    def record(wealth: ContinuousState, live: BoolND, support: BoolND) -> None:
         records.append((np.asarray(wealth), np.asarray(live), np.asarray(support)))
 
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def recorded(
-        self: policy_queries._QueryCore, **arguments: PytreeValue
+        self: policy_queries._QueryCore,
+        *,
+        _lcm_query_source: frozendict[str, FloatND | IntND],
+        **arguments: PytreeValue,
     ) -> PolicyAnswer:
-        answer = original(self, **arguments)
+        answer = original(self, _lcm_query_source=_lcm_query_source, **arguments)
         if (
             self.node.read.kind is QueryKind.RAW
             and self.node.read.target == "destination"
         ):
-            source = cast("Mapping[str, FloatND]", arguments[policy_queries._SOURCE])
             jax.debug.callback(
-                record, source["wealth"], arguments[policy_queries._LIVE], answer[2]
+                record,
+                _lcm_query_source["wealth"],
+                arguments[policy_queries._LIVE],
+                answer[2],
             )
         return answer
 

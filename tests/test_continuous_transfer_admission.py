@@ -10,7 +10,6 @@ import dataclasses
 import gc
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -29,7 +28,6 @@ from _lcm.execution.footprint import ResidentInventory, concrete_device_bytes
 from _lcm.execution.output_layout import VALUE, PlannedCore, resolve_output_layout
 from _lcm.execution.pending_work import PendingSolveWork
 from _lcm.execution.scheduler import (
-    BufferRegistry,
     PeriodTransferCache,
     shares_a_buffer,
 )
@@ -47,6 +45,7 @@ from _lcm.execution.workspace_planning import (
     plan_workspace,
 )
 from _lcm.solution import backward_induction
+from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.typing import PytreeValue
 from lcm.exceptions import ExecutionPlanningError
 from tests.conftest import ApplyValueTransferKwargs
@@ -119,7 +118,7 @@ def _case(*, shared: bool) -> _Case:
         for name in ("first", "second")
     )
     abstract = jax.ShapeDtypeStruct(source.shape, source.dtype, sharding=required)
-    arguments = {"values": MappingProxyType({"first": abstract, "second": abstract})}
+    arguments = {"values": frozendict({"first": abstract, "second": abstract})}
     executable = jax.jit(_shape_only, out_shardings=stored).lower(**arguments).compile()
     assert all(
         leaf is None for leaf in executable.input_shardings[1]["values"].values()
@@ -127,8 +126,8 @@ def _case(*, shared: bool) -> _Case:
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only,
-        arguments=MappingProxyType(dict(arguments)),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict(arguments),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(
                 ValueRead(target=address, source=transfer.source)
@@ -138,7 +137,7 @@ def _case(*, shared: bool) -> _Case:
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=transfers,
     )
@@ -150,10 +149,12 @@ def _case(*, shared: bool) -> _Case:
             input_transfer_plan=transfers,
         )
     }
-    copies = backward_induction._period_copy_reservations(period=0, metadata=metadata)
+    copies = backward_induction._period_copy_reservations(
+        period=0, metadata=frozendict(metadata)
+    )
     scratch = backward_induction._period_transfer_scratch_reservations(
         period=0,
-        metadata=metadata,
+        metadata=frozendict(metadata),
         device_ids=ids,
     )
     # Independent byte oracle: two distinct local 27-element owners; every
@@ -166,8 +167,8 @@ def _case(*, shared: bool) -> _Case:
     assert dict(scratch) == dict.fromkeys(ids, copy_count * full_bytes)
     inventory = ResidentInventory(
         device_ids=ids,
-        live={},
-        peer_bytes=dict.fromkeys(ids, 0),
+        live=frozendict({}),
+        peer_bytes=frozendict.fromkeys(ids, 0),
         declared_inputs=(),
         fixed_bytes=owners,
         shared_copies=copies,
@@ -182,7 +183,7 @@ def _case(*, shared: bool) -> _Case:
         inventory=inventory,
         transfers=transfers,
         compiler_bytes=compiler_memory_reservation(
-            compiled=executable, widths={}
+            compiled=executable, widths=frozendict({})
         ).reservation_bytes,
         owner_bytes=owner_bytes,
         replica_bytes=copy_count * full_bytes,
@@ -205,26 +206,17 @@ def _resident(*, case: _Case, inventory: ResidentInventory) -> int:
     return backward_induction._candidate_resident_bytes(
         compiled=case.executable,
         program=case.program,
-        internal_arguments={},
+        internal_arguments=frozendict({}),
         inventory=inventory,
     )
 
 
 def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
-    transfer = case.transfers[0]
-    cache = (
-        PeriodTransferCache(
-            registry=BufferRegistry(),
-            consumer_counts={(transfer.target, transfer.source_sharding): 1},
-            before_delete=owner.before_delete,
-        )
-        if shared
-        else None
-    )
-    return PlannedCore(
+    """The core, with its shared copy made the way the solve loop makes it."""
+    core = PlannedCore(
         compiled=case.executable,
         name="main",
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         layout=resolve_output_layout(
             core_key="main",
             value_template=case.source,
@@ -232,9 +224,28 @@ def _core(*, case: _Case, owner: PendingSolveWork, shared: bool) -> PlannedCore:
             output_roles=VALUE,
         ),
         input_transfer_plan=case.transfers,
-        transfer_cache=cache,
+        _pending_work=owner,
+    )
+    if not shared:
+        return core
+    transfer = case.transfers[0]
+    prepared = backward_induction._prepare_shared_transfer_copies(
+        cores=frozendict({"main": core}),
+        program_order=("main",),
+        cache=PeriodTransferCache(
+            consumer_counts=frozendict(
+                {(transfer.target, transfer.source_sharding): 1}
+            ),
+            before_delete=owner.before_delete,
+        ),
+        inputs=SolveInputMappings(
+            next_regime_to_V_arr=frozendict({"done": case.source}),
+            next_regime_to_continuation=frozendict({}),
+            next_edge_to_V_arr=frozendict({}),
+        ),
         pending_work=owner,
     )
+    return dataclasses.replace(core, shared_copies=prepared.shared_copies)
 
 
 @pytest.mark.parametrize("shared", [False, True])
@@ -299,26 +310,28 @@ def test_pruned_full_replicas_and_scratch_have_an_exact_admission_threshold(
     assert admitted.compiled is case.executable
     # Negative control: the SAME just-below ceiling wrongly admits when only
     # operator scratch is omitted. No rejected/mutated candidate is dispatched.
-    omitted = dataclasses.replace(
-        case.inventory, transfer_scratch_bytes=MappingProxyType({})
-    )
+    omitted = dataclasses.replace(case.inventory, transfer_scratch_bytes=frozendict({}))
     assert plan(budget=ceiling - 1, inventory=omitted).compiled is case.executable
     assert copies == []
     assert dispatches == []
     owner = PendingSolveWork()
     try:
-        # Each consumer reads its own owner: a backend is free to back two
-        # replicas of one source with a single physical allocation, which the
-        # byte oracle then unions into one charge by construction.
+        # Unshared, each consumer reads its own owner: a backend is free to
+        # back two replicas of one source with a single physical allocation,
+        # which the byte oracle then unions into one charge by construction.
+        # Shared, both consumers read the one stored artifact the copy was
+        # made from.
         result = _core(case=case, owner=owner, shared=shared)(
-            values={"first": case.source, "second": case.extra}
+            values=frozendict(
+                {"first": case.source, "second": case.source if shared else case.extra}
+            )
         )
         jax.block_until_ready((result, copies))
         assert dispatches == [True]
         assert len(copies) == (1 if shared else 2)
         assert shared or not shares_a_buffer(first=copies[0], second=copies[1])
         full_bytes = case.source.size * case.source.dtype.itemsize
-        assert dict(concrete_device_bytes(tree=copies)) == dict.fromkeys(
+        assert dict(concrete_device_bytes(tree=tuple(copies))) == dict.fromkeys(
             range(8), len(copies) * full_bytes
         )
         np.testing.assert_array_equal(result, np.arange(216).reshape(3, 3, 24))
@@ -364,7 +377,7 @@ def test_interrupted_all_gather_materialization_keeps_copy_until_owner_close(
         with pytest.raises(
             ValueError, match="Duplicate value-transfer consumer path"
         ) as caught:
-            core(values={"first": case.source, "second": case.source})
+            core(values=frozendict({"first": case.source, "second": case.source}))
         caught.value.__traceback__ = None
         del caught
         assert len(references) == 1

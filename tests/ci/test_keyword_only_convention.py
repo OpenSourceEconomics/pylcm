@@ -113,10 +113,11 @@ def test_audits_library_callback_exemptions(tmp_path: Path) -> None:
 
 
 def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
-    source = tmp_path / "loaders.py"
+    source = tmp_path / "src" / "lcm" / "persistence.py"
+    source.parent.mkdir(parents=True)
     source.write_text(
         "# keyword-only-exempt: primary-argument=path\n"
-        "def load(path, *, exclude=()):\n"
+        "def load_snapshot(path, *, exclude=()):\n"
         "    return path, exclude\n"
         "\n"
         "# keyword-only-exempt: primary-argument=source\n"
@@ -128,7 +129,7 @@ def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
         "    return path\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [
         (violation.line, violation.qualified_name, violation.code)
@@ -137,6 +138,67 @@ def test_audits_primary_argument_exemptions(tmp_path: Path) -> None:
         (5, "mismatched", "KWO002"),
         (9, "stale", "KWO003"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("parts", "text"),
+    [
+        pytest.param(
+            ("src", "_lcm", "simulation", "output_types.py"),
+            "def tuple_of(value, *, kind):\n    return value\n",
+            id="internal-validator",
+        ),
+        pytest.param(
+            ("src", "lcm", "persistence.py"),
+            "def load_other(path, *, exclude=()):\n    return path\n",
+            id="unreviewed-function-in-the-loader-module",
+        ),
+        pytest.param(
+            ("src", "lcm", "graphs.py"),
+            "def load_snapshot(path, *, exclude=()):\n    return path\n",
+            id="loader-name-in-another-module",
+        ),
+        pytest.param(
+            ("tests", "test_loader.py"),
+            "def fake(path, *, exclude=()):\n    return path\n",
+            id="test-double",
+        ),
+        pytest.param(
+            ("src", "lcm", "persistence.py"),
+            "class Store:\n"
+            "    # keyword-only-exempt: primary-argument=path\n"
+            "    def load_snapshot(self, path, *, exclude=()):\n"
+            "        return path\n",
+            id="method-of-the-loader-name",
+        ),
+    ],
+)
+def test_primary_argument_exemption_is_for_reviewed_public_loaders_only(
+    *, tmp_path: Path, parts: tuple[str, ...], text: str
+) -> None:
+    """The reviewer's witness and its relatives: a marker elsewhere is `KWO005`."""
+    source = tmp_path.joinpath(*parts)
+    source.parent.mkdir(parents=True)
+    marker = "# keyword-only-exempt: primary-argument=path\n"
+    body = text if text.startswith("class") else marker + text
+    source.write_text(body.replace("(value,", "(path,"))
+
+    assert [
+        violation.code
+        for violation in find_keyword_only_violations(
+            paths=[source], repository_root=tmp_path
+        )
+    ] == ["KWO005"]
+
+
+def test_the_reviewed_loader_is_the_marked_public_loader() -> None:
+    """The one reviewed loader exists and is exempt; its marker stays valid."""
+    source = Path(__file__).parents[2] / "src" / "lcm" / "persistence.py"
+
+    assert find_keyword_only_violations(paths=[source]) == ()
+    assert "# keyword-only-exempt: primary-argument=path\ndef load_snapshot(" in (
+        source.read_text()
+    )
 
 
 def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> None:
@@ -148,7 +210,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         "    return left + right\n"
     )
 
-    assert find_keyword_only_violations(paths=[source]) == ()
+    assert find_keyword_only_violations(paths=[source], repository_root=tmp_path) == ()
 
     source.write_text(
         source.read_text()
@@ -156,7 +218,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         + "    return left + right\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [(violation.qualified_name, violation.code) for violation in violations] == [
         ("unrelated_helper", "KWO004")
@@ -168,7 +230,7 @@ def test_limits_arithmetic_exemption_to_declared_operators(tmp_path: Path) -> No
         "    return left + right\n"
     )
 
-    violations = find_keyword_only_violations(paths=[source])
+    violations = find_keyword_only_violations(paths=[source], repository_root=tmp_path)
 
     assert [(violation.qualified_name, violation.code) for violation in violations] == [
         ("<module>", "KWO003")
@@ -297,3 +359,95 @@ def test_cli_reports_violations_for_pre_commit(
         f"{source}:1: KWO001 noncompliant: "
         "make positional parameters keyword-only: left, right\n"
     )
+
+
+def test_main_walks_a_directory_for_its_sources(
+    *, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A directory argument checks every source below it, never passes unread."""
+    package = tmp_path / "package" / "nested"
+    package.mkdir(parents=True)
+    (package / "module.py").write_text(
+        "def noncompliant(left, right):\n    return left + right\n"
+    )
+
+    exit_code = main(paths=[tmp_path / "package"])
+
+    assert exit_code == 1
+    assert "KWO001" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", ["empty", "missing"])
+def test_main_refuses_an_argument_that_names_no_source(
+    *, tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty directory or a missing path is a usage error, not a clean run."""
+    (tmp_path / "empty").mkdir()
+
+    exit_code = main(paths=[tmp_path / name])
+
+    assert exit_code == 2
+    assert name in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("module", "contents", "expected"),
+    [
+        (
+            "tests/copy/src/lcm/persistence.py",
+            (
+                "# keyword-only-exempt: primary-argument=path\n"
+                "def load_snapshot(path, *, exclude=()): return path\n"
+            ),
+            [(1, "KWO005")],
+        ),
+        (
+            "tests/copy/src/_lcm/egm/upper_envelope/double_double.py",
+            (
+                '"Keyword-only exemption: arithmetic-only module."\n'
+                "def two_sum(left, right): return left + right\n"
+            ),
+            [(2, "KWO001")],
+        ),
+        (
+            "utility.py",
+            (
+                "# keyword-only-exempt: library-callback=dags.concatenate_functions\n"
+                "def utility(left, right): return left + right\n"
+            ),
+            [(1, "KWO002")],
+        ),
+    ],
+)
+def test_only_the_reviewed_caller_can_claim_an_exemption(
+    *, tmp_path: Path, module: str, contents: str, expected: list[tuple[int, str]]
+) -> None:
+    path = tmp_path / module
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents, encoding="utf-8")
+    findings = find_keyword_only_violations(paths=[path], repository_root=tmp_path)
+    assert [(item.line, item.code) for item in findings] == expected
+
+
+def test_arithmetic_operators_cannot_hide_markers_or_methods(tmp_path: Path) -> None:
+    path = tmp_path / "src/_lcm/egm/upper_envelope/double_double.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '"Keyword-only exemption: arithmetic-only module."\n'
+        "# keyword-only-exempt: primary-argument=left\n"
+        "def two_sum(left, *, right): return left + right\n"
+        "# keyword-only-exempt: library-callback=jax.vmap\n"
+        "def two_prod(left, right): return left * right\n"
+        "# keyword-only-exempt: invalid\n"
+        "def dd_add(left, right): return left + right\n"
+        "class Extra:\n"
+        "    def two_sum(self, left, right): return left + right\n",
+        encoding="utf-8",
+    )
+    findings = find_keyword_only_violations(paths=[path], repository_root=tmp_path)
+    assert [(item.line, item.code) for item in findings] == [
+        (2, "KWO005"),
+        (4, "KWO003"),
+        (6, "KWO002"),
+        (9, "KWO004"),
+    ]

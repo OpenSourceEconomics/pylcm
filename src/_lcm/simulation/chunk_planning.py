@@ -6,9 +6,7 @@ They may conservatively overlap a stage's reported input/output storage. Consequ
 selection means widest fitting this bound, not a measured allocator optimum.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from types import MappingProxyType
 
 import jax
 
@@ -69,14 +67,12 @@ class SimulationChunkProfile:
     n_agents: int
     padded_population: int
     stages: tuple[SimulationStageProfile, ...]
-    fixed_reservation: MappingProxyType[jax.Device, int]
-    output_reservation: MappingProxyType[jax.Device, int]
-    axis_widths: MappingProxyType[str, int] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    fixed_reservation: frozendict[jax.Device, int]
+    output_reservation: frozendict[jax.Device, int]
+    axis_widths: frozendict[str, int] = field(default_factory=lambda: frozendict({}))
     """Common inner specialization, clamped to each declared program's extent."""
-    setup_reservation: MappingProxyType[jax.Device, int] = field(
-        default_factory=lambda: MappingProxyType({})
+    setup_reservation: frozendict[jax.Device, int] = field(
+        default_factory=lambda: frozendict({})
     )
     """Part of fixed storage fulfilled by additional padding and population metadata."""
     host_stages: tuple[SimulationStageProfile, ...] = ()
@@ -139,7 +135,7 @@ class ChunkCandidateReceipt:
     n_agents: int
     padded_population: int
     chunk_count: int
-    axis_widths: tuple[tuple[str, int], ...]
+    axis_widths: frozendict[str, int]
     admitted: bool
     devices: tuple[ChunkDeviceReceipt, ...]
     profile_seconds: float
@@ -162,7 +158,7 @@ class IndependentChunkReceipt:
     candidates: tuple[int, ...]
     attempts: tuple[ChunkCandidateReceipt, ...]
     selected_agents: int
-    axis_widths: tuple[tuple[str, int], ...]
+    axis_widths: frozendict[str, int]
     stopping_reason: str
     anchor_map_reason: str
     planning_seconds: float
@@ -180,16 +176,16 @@ class SimulationChunkPlan:
     """Selected code and per-device required bytes; feasibility is call-local."""
 
     profile: SimulationChunkProfile
-    required_bytes: MappingProxyType[jax.Device, int]
+    required_bytes: frozendict[jax.Device, int]
     receipt: IndependentChunkReceipt | None = None
 
 
 def _required_bytes(
     *,
     profile: SimulationChunkProfile,
-    resident: Mapping[jax.Device, int],
+    resident: frozendict[jax.Device, int],
     devices: tuple[jax.Device, ...],
-) -> MappingProxyType[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Sum device owners before comparing each stage's compiler reservation."""
     selected = set(devices)
     if profile.host_stages and (
@@ -214,7 +210,7 @@ def _required_bytes(
         raise ExecutionPlanningError(
             "A simulation chunk reservation names an unbudgeted device."
         )
-    return MappingProxyType(
+    return frozendict(
         {
             device: resident[device]
             + profile.fixed_reservation.get(device, 0)

@@ -1,7 +1,6 @@
 """Prewarming uses declared abstract operands without allocating a population."""
 
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import Never, Unpack, cast
 
 import jax
@@ -12,7 +11,11 @@ import pytest
 
 import _lcm.policy_queries as query_module
 import lcm.model as model_module
-from _lcm.execution.core_program import CoreBuildContext, MaterializedCoreProgram
+from _lcm.execution.core_program import (
+    CoreArguments,
+    CoreBuildContext,
+    MaterializedCoreProgram,
+)
 from _lcm.execution.workspace_planning import compiler_peak_bytes
 from _lcm.simulation.chunk_profile_inventory import abstract_tree
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -23,10 +26,9 @@ from _lcm.simulation.runtime import (
     _simulation_lowering_key,
 )
 from _lcm.simulation.simulate import _lookup_values_from_indices
-from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
+from _lcm.typing import ArgumentTree, PytreeValue
 from lcm import ExecutionConfig, LinSpacedGrid
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import ReferenceName
 from lcm_examples import collective_household as household
 from tests.simulation._callback_types import (
     ChunkPreparation,
@@ -64,7 +66,8 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
         consumption_grid=LinSpacedGrid(start=1, stop=3, n_points=3),
         # The unbudgeted dispatch is the reference the abstract compile reproduces.
         execution_config=ExecutionConfig(
-            axis_widths={"agent": 3, "action_product": 2}, device_memory_bytes=None
+            axis_widths=frozendict({"agent": 3, "action_product": 2}),
+            device_memory_bytes=None,
         ),
     )
     params = get_params(n_periods=2)
@@ -119,7 +122,7 @@ def test_an_actual_decision_compiles_from_abstract_arguments_without_allocation(
             arguments=abstract_arguments,
             period=call["period"],
             n_agents=call["n_agents"],
-            widths={"action_product": 2, "agent": 3},
+            widths=frozendict({"action_product": 2, "agent": 3}),
         )
     assert isinstance(compiled.executable, jax.stages.Compiled)
     assert compiler_peak_bytes(compiled=compiled.executable, widths=compiled.widths) > 0
@@ -143,7 +146,7 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
     """Action decoding shares its actual dispatch executable with abstract planning."""
     arguments = {
         "flat_indices": jnp.asarray([0, 2, 1], dtype=jnp.int32),
-        "grids": MappingProxyType({"consumption": jnp.asarray([1.0, 3.0, 7.0])}),
+        "grids": (jnp.asarray([1.0, 3.0, 7.0]),),
     }
     expected = _lookup_values_from_indices(**arguments)
     operations = ProfiledSimulationOperations()
@@ -157,27 +160,27 @@ def test_an_actual_host_operation_profiles_without_allocating_its_arguments(
             jnp.zeros(3)
         profile = prepare(
             function=_lookup_values_from_indices,
-            arguments=jax.tree.map(_abstract, arguments),
+            arguments=frozendict(jax.tree.map(_abstract, arguments)),
             agent_arg_names=("flat_indices",),
             devices=devices,
         )
     assert profile.peak_bytes == compiler_peak_bytes(
-        compiled=profile.executable, widths={}
+        compiled=profile.executable, widths=frozendict({})
     )
     assert profile.peak_bytes > 0
     actual = operations.dispatch(
         function=_lookup_values_from_indices,
-        arguments=arguments,
+        arguments=frozendict(arguments),
         agent_arg_names=("flat_indices",),
         devices=devices,
-        live_footprint=lambda: measure_buffer_footprint(tree=arguments),
+        live_footprint=lambda: measure_buffer_footprint(tree=frozendict(arguments)),
         budget_devices=devices,
         budget_bytes=1_000_000,
     )
     assert len(operations.cache) == 1
     assert next(iter(operations.cache.values())) is profile
-    assert isinstance(actual, dict | MappingProxyType)
-    np.testing.assert_array_equal(actual["consumption"], expected["consumption"])
+    assert isinstance(actual, tuple)
+    np.testing.assert_array_equal(actual[0], expected[0])
 
 
 @pytest.mark.parametrize("invalid", ["concrete", "missing_layout", "wrong_layout"])
@@ -209,16 +212,14 @@ def test_abstract_host_operands_cannot_bypass_placement_guards(
         with pytest.raises(ExecutionPlanningError, match="Abstract operation"):
             operations.prepare_abstract(
                 function=_lookup_values_from_indices,
-                arguments={
-                    "flat_indices": value,
-                    "grids": MappingProxyType(
-                        {
-                            "consumption": jax.ShapeDtypeStruct(
-                                (3,), jnp.float32, sharding=sharding
-                            )
-                        }
-                    ),
-                },
+                arguments=frozendict(
+                    {
+                        "flat_indices": value,
+                        "grids": (
+                            jax.ShapeDtypeStruct((3,), jnp.float32, sharding=sharding),
+                        ),
+                    }
+                ),
                 agent_arg_names=("flat_indices",),
                 devices=(device,),
             )
@@ -250,7 +251,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
         wealth_n_points=3,
         consumption_n_points=2,
         execution_config=ExecutionConfig(
-            axis_widths={"query_cell": 1, "agent": 4},
+            axis_widths=frozendict({"query_cell": 1, "agent": 4}),
             device_memory_bytes=2**31,
         ),
     )
@@ -262,7 +263,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
     initial = household.get_initial_conditions(n_agents=4, model=model)
     solution = model.solve(params=params, log_level="off", max_compilation_workers=1)
     profiles: dict[
-        tuple[int, int, tuple[tuple[str, int], ...]],
+        tuple[int, int, frozendict[str, int]],
         tuple[tuple[Hashable, ...], CompiledSimulationProgram, Hashable],
     ] = {}
     planning = [False]
@@ -276,15 +277,13 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
     # keyword-only-exempt: library-callback=_QueryArguments.__call__
     def observed_arguments(
         self: query_module._QueryArguments, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> CoreArguments:
         arguments = produce_arguments(self, context)
         information = arguments.get("_lcm_query_information")
         if information is not None:
-            assert isinstance(information, MappingProxyType)
+            assert isinstance(information, frozendict)
             assert information
-            assert all(
-                isinstance(row, MappingProxyType) for row in information.values()
-            )
+            assert all(isinstance(row, frozendict) for row in information.values())
             assert jax.tree.leaves(information)
             abstract = abstract_tree(
                 tree=information,
@@ -322,7 +321,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
             assert compiled.memory.records
             keys = [key for key, entry in self.cache.items() if entry is compiled]
             assert len(keys) == 1
-            identity = id(self), id(program.function), tuple(call["widths"].items())
+            identity = id(self), id(program.function), frozendict(call["widths"])
             record = (
                 cast("tuple[Hashable, ...]", keys[0]),
                 compiled,
@@ -338,12 +337,12 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
         *,
         program: MaterializedCoreProgram,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         abstract_inputs: bool = False,
     ) -> CompiledSimulationProgram:
         if not planning[0] and not checked and program.name == "simulate_exit_full":
             assert profiles
-            identity = id(self), id(program.function), tuple(widths.items())
+            identity = id(self), id(program.function), widths
             assert identity in profiles, (
                 "Real exit needs its same-runtime/function/width profile"
             )

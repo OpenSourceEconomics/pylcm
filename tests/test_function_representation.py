@@ -1,6 +1,5 @@
 from dataclasses import make_dataclass
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -44,8 +43,8 @@ def test_function_evaluator_with_one_continuous_variable() -> None:
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("wealth",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({}),
+        continuous_states=frozendict(
             {
                 "wealth": wealth_grid,
             }
@@ -77,8 +76,8 @@ def test_function_evaluator_with_one_discrete_variable(
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("working",),
-        discrete_states=MappingProxyType({"working": binary_discrete_grid}),
-        continuous_states=MappingProxyType({}),
+        discrete_states=frozendict({"working": binary_discrete_grid}),
+        continuous_states=frozendict({}),
     )
 
     # create the evaluator
@@ -118,7 +117,7 @@ def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
     cont_func = productmap(
         func=lambda x, y: x + y,
         variables=("x", "y"),
-        batch_sizes=dict.fromkeys(("x", "y"), 0),
+        batch_sizes=frozendict.fromkeys(("x", "y"), 0),
     )
     cont_part = cont_func(x=jnp.linspace(100, 1100, 6), y=jnp.linspace(-3, 3, 7))
 
@@ -141,8 +140,8 @@ def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
 
     v_interpolation_info = VInterpolationInfo(
         state_names=var_names,
-        discrete_states=MappingProxyType(discrete_vars),
-        continuous_states=MappingProxyType(continuous_vars),
+        discrete_states=frozendict(discrete_vars),
+        continuous_states=frozendict(continuous_vars),
     )
 
     # create the evaluator
@@ -165,7 +164,7 @@ def test_function_evaluator(binary_discrete_grid: DiscreteGrid) -> None:
 
 def test_get_lookup_function() -> None:
     array = jnp.arange(6).reshape(3, 2)
-    func = _get_lookup_function(array_name="my_array", axis_names=["a", "b"])
+    func = _get_lookup_function(array_name="my_array", axis_names=("a", "b"))
 
     pure_lookup_func = partial(func, my_array=array)
     calculated = pure_lookup_func(a=2, b=0)
@@ -185,7 +184,7 @@ def test_get_coordinate_finder() -> None:
 def test_get_interpolator() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="vf",
-        axis_names=["wealth", "working"],
+        axis_names=("wealth", "working"),
     )
 
     def _utility(*, wealth: ContinuousState, working: DiscreteState) -> FloatND:
@@ -194,7 +193,7 @@ def test_get_interpolator() -> None:
     prod_utility = productmap(
         func=_utility,
         variables=("wealth", "working"),
-        batch_sizes=dict.fromkeys(("wealth", "working"), 0),
+        batch_sizes=frozendict.fromkeys(("wealth", "working"), 0),
     )
 
     values = prod_utility(
@@ -213,8 +212,8 @@ def test_get_function_evaluator_illustrative() -> None:
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("a",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({}),
+        continuous_states=frozendict(
             {
                 "a": a_grid,
             }
@@ -242,7 +241,7 @@ def test_get_function_evaluator_illustrative() -> None:
 @pytest.mark.illustrative
 def test_get_lookup_function_illustrative() -> None:
     values = jnp.array([0, 1, 4])
-    func = _get_lookup_function(array_name="xyz", axis_names=["a"])
+    func = _get_lookup_function(array_name="xyz", axis_names=("a",))
     pure_lookup_func = partial(func, xyz=values)
 
     assert pure_lookup_func(a=2) == 4
@@ -264,14 +263,14 @@ def test_get_coordinate_finder_illustrative() -> None:
 def test_get_interpolator_illustrative() -> None:
     interpolate = _get_interpolator(
         name_of_values_on_grid="test_name",
-        axis_names=["a", "b"],
+        axis_names=("a", "b"),
     )
 
     def f(*, a: FloatND, b: FloatND) -> FloatND:
         return a - b
 
     prod_f = productmap(
-        func=f, variables=("a", "b"), batch_sizes=dict.fromkeys(("a", "b"), 0)
+        func=f, variables=("a", "b"), batch_sizes=frozendict.fromkeys(("a", "b"), 0)
     )
 
     values = prod_f(a=jnp.arange(2, dtype=float), b=jnp.arange(3, dtype=float))
@@ -290,12 +289,12 @@ def test_fail_if_interpolation_axes_are_not_last_illustrative(
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("a", "b"),
-        continuous_states=MappingProxyType(
+        continuous_states=frozendict(
             {
                 "c": dummy_continuous_grid,
             }
         ),
-        discrete_states=MappingProxyType({}),
+        discrete_states=frozendict({}),
     )
 
     _fail_if_interpolation_axes_are_not_last(v_interpolation_info)  # does not fail
@@ -304,14 +303,14 @@ def test_fail_if_interpolation_axes_are_not_last_illustrative(
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("a", "b", "c"),
-        continuous_states=MappingProxyType(
+        continuous_states=frozendict(
             {
                 "b": dummy_continuous_grid,
                 "c": dummy_continuous_grid,
                 "d": dummy_continuous_grid,
             }
         ),
-        discrete_states=MappingProxyType({}),
+        discrete_states=frozendict({}),
     )
 
     _fail_if_interpolation_axes_are_not_last(v_interpolation_info)  # does not fail
@@ -320,14 +319,14 @@ def test_fail_if_interpolation_axes_are_not_last_illustrative(
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("b", "c", "a"),  # "b", "c" are not last anymore
-        continuous_states=MappingProxyType(
+        continuous_states=frozendict(
             {
                 "b": dummy_continuous_grid,
                 "c": dummy_continuous_grid,
                 "d": dummy_continuous_grid,
             }
         ),
-        discrete_states=MappingProxyType({}),
+        discrete_states=frozendict({}),
     )
 
     with pytest.raises(ValueError, match="Continuous variables need to be the last"):
@@ -339,8 +338,8 @@ def test_function_evaluator_performs_linear_extrapolation() -> None:
 
     v_interpolation_info = VInterpolationInfo(
         state_names=("wealth",),
-        discrete_states=MappingProxyType({}),
-        continuous_states=MappingProxyType(
+        discrete_states=frozendict({}),
+        continuous_states=frozendict(
             {
                 "wealth": wealth_grid,
             }

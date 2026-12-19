@@ -101,8 +101,8 @@ def _model(
 def model(*, status_matters: bool = True) -> Model:
     return _model(
         {
-            "employment": DiscreteGrid(Employment),
-            "experience": DiscreteGrid(Experience),
+            "employment": DiscreteGrid(category_class=Employment),
+            "experience": DiscreteGrid(category_class=Experience),
         },
         wage if status_matters else _always_experience,
         {
@@ -115,9 +115,9 @@ def model(*, status_matters: bool = True) -> Model:
 def joint_model() -> Model:
     return _model(
         {
-            "employment": DiscreteGrid(Employment),
-            "health": DiscreteGrid(Health),
-            "experience": DiscreteGrid(Experience),
+            "employment": DiscreteGrid(category_class=Employment),
+            "health": DiscreteGrid(category_class=Health),
+            "experience": DiscreteGrid(category_class=Experience),
         },
         joint_wage,
         {

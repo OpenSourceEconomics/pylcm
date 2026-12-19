@@ -227,9 +227,11 @@ def test_model_with_process(distribution_type: DistributionType) -> None:
                 )
 
     # Compare simulation (use tolerance to match solution comparison precision)
+    # The stored frame is compared by column name; its column order is not pinned.
+    assert set(got_simulate.columns) == set(expected_simulate.columns)
     assert_frame_equal(
         got_simulate,
-        expected_simulate,
+        expected_simulate[list(got_simulate.columns)],
         check_dtype=False,
         atol=1e-5,
         check_column_type=False,
@@ -2043,7 +2045,9 @@ def test_tauchen_on_nodes_conditioned_transition_rule(
     operation = _get_weights_func_for_process(
         name="income",
         grid=process,
-        grids={"income": process, "risk": DiscreteGrid(category_class=_QuadratureRisk)},
+        grids=frozendict(
+            {"income": process, "risk": DiscreteGrid(category_class=_QuadratureRisk)}
+        ),
     )
     expected = _reference_on_nodes_rule(
         nodes=nodes, rho=1.0, sigma=sigma, mu=0.2, rule=rule

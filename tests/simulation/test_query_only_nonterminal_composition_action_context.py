@@ -20,7 +20,11 @@ from lcm import (
     categorical,
 )
 from lcm.composition_actions import PCOnActions
-from lcm.typing import FloatND, IntND, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    FloatND,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -37,7 +41,7 @@ def _source_flow() -> float:
     return 1.0
 
 
-def _incoming_flow(*, work: IntND) -> FloatND:
+def _incoming_flow(*, work: DiscreteAction) -> FloatND:
     return 3.0 - work
 
 
@@ -83,7 +87,8 @@ def test_query_only_nonterminal_raw_reads_keep_continuation() -> None:
             "formation": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _female_flow, "m": _male_flow}
+                        utilities={"m": _male_flow, "f": _female_flow},
+                        tie_order=("f", "m"),
                     )
                 },
                 composition_action=CompositionAction(
@@ -104,7 +109,8 @@ def test_query_only_nonterminal_raw_reads_keep_continuation() -> None:
             "couple_done": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _female_terminal, "m": _male_terminal}
+                        utilities={"m": _male_terminal, "f": _female_terminal},
+                        tie_order=("f", "m"),
                     )
                 }
             ),

@@ -47,9 +47,10 @@ def test_canonicalize_initial_conditions_casts_user_float64_to_canonical(
         "wealth": np.asarray([20.0, 50.0], dtype=np.float64),
         "age": np.asarray([18.0, 18.0], dtype=np.float64),
     }
-    canonical = canonicalize_initial_conditions(
+    canonical, _ = canonicalize_initial_conditions(
         initial_conditions=initial_conditions,
         regimes=model._regimes,
+        array_writer=None,
     )
     assert canonical["wealth"].dtype == canonical_float_dtype()
 
@@ -57,11 +58,13 @@ def test_canonicalize_initial_conditions_casts_user_float64_to_canonical(
 def test_build_initial_states_casts_user_int_to_canonical(x64_disabled: None) -> None:
     """A continuous initial state given as int32 lands at `canonical_float_dtype()`."""
     model = get_model(n_periods=3)
-    initial_states = {
-        "wealth": jnp.asarray([20, 50], dtype=jnp.int32),
-        "age": jnp.asarray([18, 18], dtype=jnp.int32),
-    }
-    states_per_regime = build_initial_states(
+    initial_states = frozendict(
+        {
+            "wealth": jnp.asarray([20, 50], dtype=jnp.int32),
+            "age": jnp.asarray([18, 18], dtype=jnp.int32),
+        }
+    )
+    states_per_regime, _ = build_initial_states(
         initial_states=initial_states,
         regimes=model._regimes,
     )
@@ -74,8 +77,8 @@ def test_build_initial_states_missing_continuous_fallback_dtype_is_canonical(
     """A missing continuous state falls back to a canonical-dtype array."""
     model = get_model(n_periods=3)
     # Supply a placeholder state to set n_agents without touching `wealth`.
-    states_per_regime = build_initial_states(
-        initial_states={"placeholder": jnp.asarray([0.0, 0.0])},
+    states_per_regime, _ = build_initial_states(
+        initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )
     assert states_per_regime["working_life"]["wealth"].dtype == canonical_float_dtype()
@@ -90,8 +93,8 @@ def test_build_initial_states_missing_continuous_fallback_values_are_nan(
     with zeros (or anything else representable) pass; assert the values.
     """
     model = get_model(n_periods=3)
-    states_per_regime = build_initial_states(
-        initial_states={"placeholder": jnp.asarray([0.0, 0.0])},
+    states_per_regime, _ = build_initial_states(
+        initial_states=frozendict({"placeholder": jnp.asarray([0.0, 0.0])}),
         regimes=model._regimes,
     )
     assert bool(jnp.all(jnp.isnan(states_per_regime["working_life"]["wealth"])))
@@ -279,10 +282,12 @@ def test_process_params_casts_float_array_inside_mapping_leaf_to_canonical(
         "regime_a": {
             "fun": {
                 "sched": MappingLeaf(
-                    {
-                        "low": np.asarray([0.1, 0.2], dtype=np.float64),
-                        "high": np.asarray([0.5, 0.7], dtype=np.float64),
-                    }
+                    frozendict(
+                        {
+                            "low": np.asarray([0.1, 0.2], dtype=np.float64),
+                            "high": np.asarray([0.5, 0.7], dtype=np.float64),
+                        }
+                    )
                 )
             }
         }
@@ -307,10 +312,10 @@ def test_process_params_casts_float_array_inside_sequence_leaf_to_canonical(
         "regime_a": {
             "fun": {
                 "sched": SequenceLeaf(
-                    [
+                    (
                         np.asarray([0.1, 0.2], dtype=np.float64),
                         np.asarray([0.5, 0.7], dtype=np.float64),
-                    ]
+                    )
                 )
             }
         }

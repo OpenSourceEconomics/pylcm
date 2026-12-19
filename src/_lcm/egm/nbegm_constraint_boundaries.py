@@ -1,9 +1,10 @@
 """Compile declarative liquid-state constraints into NBEGM boundary surfaces."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+import jax
 from dags.tree import qname_from_tree_path
 
 from _lcm.axis_boundaries import (
@@ -18,7 +19,7 @@ from _lcm.constraints.dispositions import (
 )
 from _lcm.constraints.ir import Compare, Const
 from _lcm.constraints.routes import BoundaryCompiler, BoundConstraint
-from _lcm.typing import FunctionName, QualifiedName
+from _lcm.typing import EconFunctionKwargs, FunctionName, QualifiedName
 from lcm.condition import Ref
 from lcm.typing import (
     BoolND,
@@ -204,41 +205,47 @@ def _compile_surface(
     )
 
 
-def bind_feasibility_surfaces(
+def bind_feasibility_surfaces[O](
     *,
     program: NBEGMFeasibilityBoundaryProgram,
-    bind_literal: Callable[[float], ScalarFloat],
-) -> tuple[BoundFeasibilitySurface, ...]:
+    bind_literal: Callable[..., tuple[ScalarFloat, O]],
+    owner: O,
+) -> tuple[tuple[BoundFeasibilitySurface, ...], O]:
     """Bind every literal threshold of one program while its kernel is built.
 
-    `bind_literal` materializes a literal, a flag read as `0.0` or `1.0`, at the
-    precision of the kernel being bound, so no Python number reaches the traced
-    boundary resolution.
+    `bind_literal(value=..., owner=...)` materializes a literal, a flag read as
+    `0.0` or `1.0`, at the precision of the kernel being bound, so no Python
+    number reaches the traced boundary resolution; it returns the literal with
+    the owner that holds it. The surfaces come with that owner.
     """
-    return tuple(
-        BoundFeasibilitySurface(
-            threshold=(
-                bind_literal(float(surface.threshold.value))
-                if isinstance(surface.threshold, Const)
-                else surface.threshold
-            ),
-            feasible_side=surface.feasible_side,
-            includes_boundary=surface.includes_boundary,
+    bound: list[BoundFeasibilitySurface] = []
+    for surface in program.surfaces:
+        if isinstance(surface.threshold, Const):
+            threshold, owner = bind_literal(
+                value=float(surface.threshold.value), owner=owner
+            )
+        else:
+            threshold = surface.threshold
+        bound.append(
+            BoundFeasibilitySurface(
+                threshold=threshold,
+                feasible_side=surface.feasible_side,
+                includes_boundary=surface.includes_boundary,
+            )
         )
-        for surface in program.surfaces
-    )
+    return tuple(bound), owner
 
 
 def feasibility_axis_boundaries(
     *,
     surfaces: tuple[BoundFeasibilitySurface, ...],
-    params: Mapping[str, FloatND | IntND | BoolND],
+    params: EconFunctionKwargs,
 ) -> tuple[AxisBoundary, ...]:
     """Resolve bound literal and flat-parameter thresholds into axis sources."""
     return tuple(
         AxisBoundary(
             value=(
-                params[surface.threshold.name]
+                _threshold_param(params=params, name=surface.threshold.name)
                 if isinstance(surface.threshold, Ref)
                 else surface.threshold
             ),
@@ -250,6 +257,20 @@ def feasibility_axis_boundaries(
         )
         for surface in surfaces
     )
+
+
+def _threshold_param(
+    *, params: EconFunctionKwargs, name: ReferenceName
+) -> FloatND | IntND | BoolND:
+    """Return the flat parameter a threshold names; it must be a JAX array."""
+    value = params[name]
+    if not isinstance(value, jax.Array):
+        msg = (
+            f"The feasibility threshold parameter {name!r} is not an array: "
+            f"{type(value).__name__}."
+        )
+        raise TypeError(msg)
+    return value
 
 
 def _reject(

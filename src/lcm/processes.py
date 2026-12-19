@@ -24,8 +24,7 @@ in `_lcm.processes`.
 import math
 from dataclasses import dataclass, field, fields
 from math import comb
-from types import MappingProxyType
-from typing import Literal, Self
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -34,6 +33,7 @@ from beartype import beartype
 from jax.scipy.stats.norm import cdf
 
 from _lcm.beartype_conf import GRID_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.processes.ar1 import (
     TransitionRule,
@@ -41,14 +41,13 @@ from _lcm.processes.ar1 import (
     _prepare_innovation_quadrature,
 )
 from _lcm.processes.base import (
-    SIMULATE_DRAWS_RENAMED,
     _gauss_hermite_normal,
     _mixture_cdf,
     _validate_gauss_hermite_grid,
     sealed,
     standard_normal,
 )
-from _lcm.processes.iid import FOLD_REMOVED, _IIDProcess
+from _lcm.processes.iid import _IIDProcess
 from _lcm.processes.joint_normal import (
     HostNormalArray,
     NormalCovariance,
@@ -69,6 +68,7 @@ from lcm.typing import (
     ScalarFloat,
     StateName,
 )
+lazy from _lcm.processes.ar1_on_nodes import _TauchenOnNodesProcess
 
 __all__ = [
     "JointNormalIIDProcess",
@@ -109,7 +109,7 @@ class UniformIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=1 / n_points)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return jax.random.uniform(
             key=key, minval=params["start"], maxval=params["stop"]
@@ -191,7 +191,7 @@ class NormalIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=P)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return params["mu"] + sealed(params["sigma"] * standard_normal(key))
 
@@ -263,7 +263,7 @@ class LogNormalIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=P)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         return jnp.exp(params["mu"] + sealed(params["sigma"] * standard_normal(key)))
 
@@ -346,7 +346,7 @@ class NormalMixtureIIDProcess(_IIDProcess):
         return jnp.full((n_points, n_points), fill_value=w)
 
     def draw_shock(
-        self, *, params: MappingProxyType[str, ScalarFloat], key: PRNGKeyND
+        self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
     ) -> ScalarFloat:
         key1, key2 = jax.random.split(key=key)
         component = jax.random.bernoulli(key1, params["p1"])
@@ -407,7 +407,6 @@ class TauchenAR1Process(_AR1Process):
         n_quadrature: int | None = None,
         innovation_nodes: UserVector | None = None,
         innovation_weights: UserVector | None = None,
-        **removed: object,  # noqa: PAN001 - refuses the renamed keyword
     ) -> TauchenAR1Process:
         """Bin an AR(1) law on finite increasing physical nodes.
 
@@ -426,11 +425,6 @@ class TauchenAR1Process(_AR1Process):
         `nodes` is a one-dimensional NumPy or JAX array of integer or floating
         dtype; lists and tuples are refused.
         """
-        if "simulate_draws" in removed:
-            raise TypeError(SIMULATE_DRAWS_RENAMED)
-        if removed:
-            msg = f"Unexpected keyword arguments: {sorted(removed)}."
-            raise TypeError(msg)
         fail_if_not_a_numeric_vector(
             value=nodes,
             argument="nodes",
@@ -442,10 +436,6 @@ class TauchenAR1Process(_AR1Process):
             innovation_nodes=innovation_nodes,
             innovation_weights=innovation_weights,
         )
-        from _lcm.processes.ar1_on_nodes import (  # noqa: PLC0415 - subclasses this class
-            _TauchenOnNodesProcess,
-        )
-
         return _TauchenOnNodesProcess(
             transition_rule=transition_rule,
             innovation_nodes=quadrature_nodes,
@@ -535,7 +525,7 @@ class TauchenAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:
@@ -607,7 +597,7 @@ class RouwenhorstAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:
@@ -738,7 +728,7 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],
+        params: frozendict[str, ScalarFloat],
         key: PRNGKeyND,
         current_value: ScalarFloat,
     ) -> ScalarFloat:
@@ -753,6 +743,7 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
         return params["mu"] + sealed(params["rho"] * current_value) + eps
 
 
+@check_fields_first(fields=("states", "n_points"), error=GridInitializationError)
 @beartype(conf=GRID_CONF)
 @dataclass(frozen=True, kw_only=True)
 class JointNormalIIDProcess:
@@ -789,17 +780,8 @@ class JointNormalIIDProcess:
 
     `None` where the rounded covariance is not positive semidefinite."""
 
-    def __new__(
-        cls,
-        *args: object,  # noqa: ARG004, PAN001 - refuses removed keywords first
-        **kwargs: object,  # noqa: PAN001 - refuses removed keywords before any check
-    ) -> Self:
-        if "fold" in kwargs:
-            raise TypeError(FOLD_REMOVED)
-        return super().__new__(cls)
-
     def __post_init__(self) -> None:
-        self._store_law_values_as_floats()
+        self._init_law_values_as_floats()
         if not self.states or len(set(self.states)) != len(self.states):
             raise GridInitializationError(
                 "Joint normal states must be nonempty and unique."
@@ -845,7 +827,7 @@ class JointNormalIIDProcess:
                 ),
             )
 
-    def _store_law_values_as_floats(self) -> None:
+    def _init_law_values_as_floats(self) -> None:
         """Store `mean`, `cov` and `n_std` as Python floats before validating them.
 
         A Boolean entry names no number and is refused.

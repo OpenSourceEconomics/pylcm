@@ -6,11 +6,10 @@ with that key; the EGM family publishes the concrete `EGMContinuationSpec`, whic
 adds every layout property a reading parent needs.
 """
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass, fields
 from dataclasses import field as dataclass_field
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal
 
 import jax.numpy as jnp
 from dags import get_ancestors
@@ -26,9 +25,8 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
-
-if TYPE_CHECKING:
-    from _lcm.execution.value_transfer import ValueArtifactAddress
+lazy from _lcm.egm.query_data import EGMQueryData
+lazy from _lcm.execution.value_transfer import ValueArtifactAddress
 
 # Backward induction stores and forwards this channel without reading its fields.
 type ContinuationPayload = ContinuationArtifact
@@ -246,8 +244,7 @@ def _same_bound_identity(*, left: Hashable, right: Hashable) -> bool:
     """Compare inert keys recursively and executable dependencies by identity."""
     if type(left) is not type(right):
         return False
-    if type(left) is tuple:
-        right = cast("tuple[Hashable, ...]", right)
+    if type(left) is tuple and type(right) is tuple:
         return len(left) == len(right) and all(
             _same_bound_identity(left=a, right=b)
             for a, b in zip(left, right, strict=True)
@@ -316,9 +313,9 @@ def build_query_model_authority(
     interval_ids: tuple[int, ...],
     interval_side_ids: tuple[int, ...],
     evaluator_targets: tuple[tuple[FunctionName, FunctionName], ...],
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_periods: tuple[int, ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
     outer_mode: Literal["none", "finite_max"] = "none",
     outer_capacity: int = 0,
@@ -390,9 +387,9 @@ def _query_bound_evaluator_targets(
 
 def _query_evaluator_contract(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     targets: tuple[tuple[FunctionName, FunctionName], ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
 ) -> tuple[
     tuple[tuple[FunctionName, tuple[ReferenceName, ...]], ...],
@@ -431,9 +428,9 @@ def _query_evaluator_contract(
 def validate_query_evaluator_authority(
     *,
     spec: EGMQuerySpec,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_periods: tuple[int, ...],
-    functions_by_period: Mapping[int, Mapping[FunctionName, UserFunction]]
+    functions_by_period: frozendict[int, frozendict[FunctionName, UserFunction]]
     | None = None,
 ) -> None:
     """Authenticate canonical phase dependencies and exact target-time binding."""
@@ -483,8 +480,8 @@ class ContinuationSpec:
     artifact_key: ArtifactKey
     """Versioned identity under which the kernel publishes this payload."""
 
-    templates_by_period: Mapping[int, ContinuationArtifact] = dataclass_field(
-        default_factory=lambda: MappingProxyType({})
+    templates_by_period: frozendict[int, ContinuationArtifact] = dataclass_field(
+        default_factory=lambda: frozendict({})
     )
     """Actual producer-date schemas when demanded operand trees vary by date."""
 
@@ -495,7 +492,7 @@ class ContinuationSpec:
                 f"not the declared {self.artifact_key}."
             )
             raise ValueError(msg)
-        templates = dict(self.templates_by_period)
+        templates = frozendict(self.templates_by_period)
         for period, template in templates.items():
             if type(period) is not int or period < 0:
                 raise ValueError("A continuation schema needs a nonnegative step.")
@@ -504,7 +501,7 @@ class ContinuationSpec:
                     f"The continuation template at step {period} carries key "
                     f"{template.artifact_key}, not {self.artifact_key}."
                 )
-        object.__setattr__(self, "templates_by_period", MappingProxyType(templates))
+        object.__setattr__(self, "templates_by_period", templates)
 
     def template_at(self, *, period: int) -> ContinuationArtifact:
         """Return the schema of this exact producer, without borrowing a date."""
@@ -516,9 +513,9 @@ class ContinuationSpec:
 
     def stored_value_aliases(
         self,
-    ) -> Mapping[ValueArtifactAddress, ValueArtifactAddress]:
+    ) -> frozendict[ValueArtifactAddress, ValueArtifactAddress]:
         """Declare transported leaves that retain another stored artifact's buffer."""
-        return MappingProxyType({})
+        return frozendict({})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -559,8 +556,6 @@ def validate_query_template(  # noqa: C901, PLR0912
     query = template.query_data
     if query is None:
         raise TypeError("Query authority requires numeric query data.")
-    from _lcm.egm.query_data import EGMQueryData  # noqa: PLC0415
-
     if type(query) is not EGMQueryData:
         raise TypeError("Query data must be an exact numeric record.")
     EGMQueryData.__post_init__(query)

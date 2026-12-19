@@ -7,7 +7,7 @@ each term spans only the variables it reads.
 
 import functools
 import operator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import jax.numpy as jnp
 
@@ -21,11 +21,13 @@ from _lcm.bellman_compiler.ir.graph import (
     VarName,
     VarValues,
 )
+from _lcm.bellman_compiler.ir.params import ParamAddress, Params, joined
 from _lcm.bellman_compiler.rules.base import (
     Condition,
     Decision,
     GraphRule,
     GraphTarget,
+    Rewritten,
     hooks_of,
 )
 from _lcm.bellman_compiler.rules.graph.scopes import declared_draws
@@ -57,29 +59,38 @@ def _a_sum(*, target: GraphTarget) -> str:
     return ""
 
 
-def _off(*, target: GraphTarget) -> list[Decision]:
+def _off(*, target: GraphTarget) -> Rewritten:
     target.ir.factor("u0")  # the utility term must exist
-    return [Decision("additive_split", "disabled", "utility stays one term")]
+    return target.ir, (
+        Decision("additive_split", "disabled", "utility stays one term"),
+    )
 
 
-def _rewrite(*, target: GraphTarget) -> list[Decision]:
+def _rewrite(*, target: GraphTarget) -> Rewritten:
     ir = target.ir
     hooks = hooks_of(ir)
     utility = hooks.utility
     pieces = _expand(ir=ir, name=utility, sign=1)
     # merge pieces over the same scope
     groups: dict[frozenset[VarName], list[_Piece]] = {}
+    scopes: list[frozenset[VarName]] = []
     for p in pieces:
-        groups.setdefault(_piece_scope(ir=ir, piece=p), []).append(p)
+        scope = _piece_scope(ir=ir, piece=p)
+        if scope not in groups:
+            scopes.append(scope)
+            groups[scope] = []
+        groups[scope].append(p)
     new_factors: list[Factor] = []
+    new_scopes: dict[str, tuple[VarName, ...]] = {}
     labels: list[str] = []
     counts: dict[FunctionName, int] = {}
-    for i, (scope, group) in enumerate(groups.items()):
+    for i, scope in enumerate(scopes):
+        group = groups[scope]
         functions: list[tuple[FactorFunction, int]] = []
         names = []
         for p in group:
             if p.term is None:
-                fn = hooks.compose(target=p.function)
+                fn = hooks.compose(vars=ir.vars, target=p.function)
                 label = p.function
             else:
                 k = counts[p.function] = counts.get(p.function, -1) + 1
@@ -89,12 +100,14 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                     out_ref=_traced_ref(term=p.term, label=label),
                     coefs=p.term.coefs,
                 )
-                fn = hooks.compose(target=label, extra={label: piece})
+                fn = hooks.compose(
+                    vars=ir.vars, target=label, extra=frozendict({label: piece})
+                )
             functions.append((fn, p.sign))
             names.append(("- " if p.sign < 0 else "+ ") + label)
         labels += names
         fid = f"u{i}"
-        described: list[str] = []
+        described: tuple[str, ...] = ()
         select = None
         if len(group) == 1 and group[0].term is None:
             body = ir.bodies[group[0].function]
@@ -108,22 +121,26 @@ def _rewrite(*, target: GraphTarget) -> list[Decision]:
                 " ".join(names).lstrip("+ "),
                 ir.order(scope),
                 fn=SignedSum(functions=tuple(functions)),
-                facts=tuple(described),
+                facts=described,
                 select=select,
                 bodies=tuple(p.function for p in group),
             )
         )
-        ir.exact_scopes[fid] = tuple(scope)
-        ir.declared_scopes[fid] = tuple(scope)
-    ir.factors[:] = new_factors + [f for f in ir.factors if f.id != "u0"]
+        new_scopes[fid] = ir.order(scope)
+    split = replace(
+        ir,
+        factors=(*new_factors, *(f for f in ir.factors if f.id != "u0")),
+        exact_scopes=ir.exact_scopes | new_scopes,
+        declared_scopes=ir.declared_scopes | new_scopes,
+    )
     expr = " ".join(labels).lstrip("+ ")
-    return [
+    return split, (
         Decision(
             "additive_split",
             "applied",
             f"utility = {expr}  ->  {len(new_factors)} terms",
-        )
-    ]
+        ),
+    )
 
 
 ADDITIVE_SPLIT = GraphRule(
@@ -165,26 +182,30 @@ class SignedSum:
 
     functions: tuple[tuple[FactorFunction, int], ...]
 
-    def __call__(self, *, values: VarValues, period: Period) -> ValueND:
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return joined(*(fn.addresses for fn, _ in self.functions))
+
+    def __call__(self, *, values: VarValues, period: Period, params: Params) -> ValueND:
         signed = []
         for fn, sign in self.functions:
-            value = jnp.asarray(fn(values=values, period=period))
+            value = jnp.asarray(fn(values=values, period=period, params=params))
             signed.append(value if sign > 0 else -value)
         return functools.reduce(operator.add, signed)
 
 
-def _expand(*, ir: BellmanIR, name: FunctionName, sign: int) -> list[_Piece]:
+def _expand(*, ir: BellmanIR, name: FunctionName, sign: int) -> tuple[_Piece, ...]:
     facts = ir.bodies[name]
     funcs = hooks_of(ir).funcs
     if facts.opaque or facts.terms is None or len(facts.terms) <= 1:
-        return [_Piece(name, None, sign)]
+        return (_Piece(name, None, sign),)
     out = []
     for t in facts.terms:
         if t.origin is not None and t.origin in funcs and not t.coefs:
             out += _expand(ir=ir, name=t.origin, sign=sign * t.sign)
         else:
             out.append(_Piece(name, t, sign * t.sign))
-    return out
+    return tuple(out)
 
 
 def _piece_scope(*, ir: BellmanIR, piece: _Piece) -> frozenset[VarName]:
@@ -231,7 +252,9 @@ def _select_candidate(
     value_scope = _inputs_scope(ir=ir, deps=value_deps)
     label = f"{piece.function}.value"
     value = hooks.compose(
-        target=label, extra={label: piece_function(facts=facts, out_ref=value_ref)}
+        vars=ir.vars,
+        target=label,
+        extra=frozendict({label: piece_function(facts=facts, out_ref=value_ref)}),
     )
     return StaySwitch(
         a=lhs,

@@ -6,7 +6,6 @@ Active NEGM runtime-floor admission remains an explicitly separate frontier.
 
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, cast
 
 import jax.numpy as jnp
@@ -145,10 +144,10 @@ def test_actual_runtime_and_child_status_survive_empty_publication(
     )
     changed_context: OracleContext = {
         **context,
-        "flat_params": MappingProxyType(
+        "flat_params": frozendict(
             {
                 **context["flat_params"],
-                "parent": MappingProxyType({**actual, key: invalid}),
+                "parent": frozendict({**actual, key: invalid}),
             }
         ),
     }

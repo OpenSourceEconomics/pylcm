@@ -6,21 +6,22 @@ interval union. Argument-placement reservations deliberately overlap compiler
 input bytes and retained originals. This is a conservative admission bound.
 """
 
+import dataclasses
 import math
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 
 import jax
 
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.simulation.chunk_planning import SimulationStageProfile
 from _lcm.simulation.host_operations import StaticArgument
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.value_placement import simulation_value_sharding
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import ArgumentTree, PytreeValue, ShapeDtypePytree
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
@@ -43,13 +44,13 @@ def _abstract_leaf(
 
 
 def abstract_tree(
-    *, tree: PytreeValue | ShapeDtypePytree, sharding: jax.sharding.Sharding
+    *, tree: ArgumentTree, sharding: jax.sharding.Sharding
 ) -> ShapeDtypePytree:
     """Copy only shape/dtype metadata onto the required ordered layout."""
     return jax.tree.map(partial(_abstract_leaf, sharding=sharding), tree)
 
 
-def payload_bytes(*, tree: ShapeDtypePytree) -> dict[jax.Device, int]:
+def payload_bytes(*, tree: ShapeDtypePytree) -> frozendict[jax.Device, int]:
     """Size declared shard payloads, including extended PRNG-key dtypes."""
     result: dict[jax.Device, int] = {}
     for leaf in jax.tree.leaves(tree):
@@ -63,54 +64,64 @@ def payload_bytes(*, tree: ShapeDtypePytree) -> dict[jax.Device, int]:
         per_device = math.prod(leaf.sharding.shard_shape(leaf.shape)) * item_bytes
         for device in leaf.sharding.device_set:
             result[device] = result.get(device, 0) + per_device
-    return result
+    return frozendict(result)
 
 
 def add_bytes(
-    *, target: dict[jax.Device, int], source: Mapping[jax.Device, int]
-) -> None:
+    *, target: frozendict[jax.Device, int], source: frozendict[jax.Device, int]
+) -> frozendict[jax.Device, int]:
     """Sum distinct declared storage slots per actual backend device."""
-    for device, count in source.items():
-        target[device] = target.get(device, 0) + count
+    return target | {
+        device: target.get(device, 0) + count for device, count in source.items()
+    }
 
 
 def maximum_bytes(
-    *, target: dict[jax.Device, int], source: Mapping[jax.Device, int]
-) -> None:
+    *, target: frozendict[jax.Device, int], source: frozendict[jax.Device, int]
+) -> frozendict[jax.Device, int]:
     """Combine phases that cannot execute concurrently."""
-    for device, count in source.items():
-        target[device] = max(target.get(device, 0), count)
+    return target | {
+        device: max(target.get(device, 0), count) for device, count in source.items()
+    }
 
 
-@dataclass(kw_only=True)
+@dataclass(frozen=True, kw_only=True)
 class ChunkProfileInventory:
-    """Compile actual pure operations while accumulating only future metadata."""
+    """Compile actual pure operations while accumulating only future metadata.
+
+    A value: `operation`, `compiled`, `close_unit` and `with_published` return the
+    next inventory and leave this one as it was. The profiling walk is its one
+    owner and rebinds a local.
+    """
 
     runtime: SimulationRuntime
-    stages: list[SimulationStageProfile] = field(default_factory=list)
-    unit: dict[jax.Device, int] = field(default_factory=dict)
-    maximum_unit: dict[jax.Device, int] = field(default_factory=dict)
+    unit: frozendict[jax.Device, int] = frozendict()
+    maximum_unit: frozendict[jax.Device, int] = frozendict()
+    stages: tuple[SimulationStageProfile, ...] = ()
+    """The stages profiled so far, in call order."""
 
     def operation(
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...] = (),
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
         devices: tuple[jax.Device, ...] | None = None,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         """Use the same argument placement, compiler and numerical body as dispatch."""
         devices = self.runtime.agent_devices if devices is None else devices
         agent = agent_operand_sharding(devices=devices)
         shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
-        placed = {
-            name: abstract_tree(
-                tree=value, sharding=agent if name in agent_arg_names else shared
-            )
-            for name, value in arguments.items()
-        }
+        placed = frozendict(
+            {
+                name: abstract_tree(
+                    tree=value, sharding=agent if name in agent_arg_names else shared
+                )
+                for name, value in arguments.items()
+            }
+        )
         compiled = self.runtime.operations.prepare_abstract(
             function=function,
             arguments=placed,
@@ -133,25 +144,38 @@ class ChunkProfileInventory:
         name: str,
         executable: jax.stages.Compiled,
         memory: CompilerMemoryReservation,
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...] | None = None,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
         """Adopt the caller's already-read compiler report; never reread it here."""
-        self.stages.append(
-            SimulationStageProfile(
-                name=name,
-                executable=executable,
-                memory=memory,
-                devices=self.runtime.agent_devices if devices is None else devices,
-            )
+        stage = SimulationStageProfile(
+            name=name,
+            executable=executable,
+            memory=memory,
+            devices=self.runtime.agent_devices if devices is None else devices,
         )
         # An operation may copy every argument and keep every returned leaf alive
         # through the unit. DCE and abstract pointer equality cannot erase owners.
-        add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
-        add_bytes(target=self.unit, source=payload_bytes(tree=executable.out_info))
-        return executable.out_info
+        unit = add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
+        outputs = payload_bytes(tree=executable.out_info)
+        return executable.out_info, dataclasses.replace(
+            self,
+            stages=(*self.stages, stage),
+            unit=add_bytes(target=unit, source=outputs),
+        )
 
-    def close_unit(self) -> None:
+    def close_unit(self) -> ChunkProfileInventory:
         """Bound sequential units by their largest temporary inventory."""
-        maximum_bytes(target=self.maximum_unit, source=self.unit)
-        self.unit.clear()
+        return dataclasses.replace(
+            self,
+            maximum_unit=maximum_bytes(target=self.maximum_unit, source=self.unit),
+            unit=frozendict(),
+        )
+
+    def with_published(
+        self, *, published: frozendict[jax.Device, int]
+    ) -> ChunkProfileInventory:
+        """Charge published records that outlive every sequential unit."""
+        return dataclasses.replace(
+            self, maximum_unit=add_bytes(target=self.maximum_unit, source=published)
+        )

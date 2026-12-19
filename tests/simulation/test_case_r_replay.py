@@ -23,11 +23,11 @@ def test_grid_policy_lookup_retains_the_resolved_solution_schema() -> None:
     """An authenticated ordinary solution still selects its literal grid optimum."""
     model = Model(
         regimes={
+            "done": UserRegime(functions={"utility": _terminal}),
             "alive": UserRegime(
                 actions={"consumption": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 functions={"utility": _flow},
             ),
-            "done": UserRegime(functions={"utility": _terminal}),
         },
         states={"wealth": LinSpacedGrid(start=1, stop=2, n_points=2)},
         state_transitions={"wealth": _terminal},

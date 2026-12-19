@@ -53,29 +53,33 @@ class _SolveObservation:
     frontier_lengths: Mapping[tuple[str, int, str], int]
     resolutions: int
     argument_keys: int
-    selected_widths: dict[tuple[str, int], tuple[tuple[str, int], ...]]
+    selected_widths: dict[tuple[str, int], frozendict[str, int]]
     axes_by_triple: dict[
         tuple[str, int, str], tuple[ReducedAxis | TiledOutputAxis, ...]
     ]
     values: ValueStore | Mapping[int, Mapping[RegimeName, FloatND]]
 
 
-# keyword-only-exempt: primary-argument=frontier
+# keyword-only-exempt: library-callback=Python.descriptor_binding
 def _bind_whole_frontier(
     frontier: backward_induction._LazyCandidateFrontier,
     /,
     *,
     triple: backward_induction._CoreTriple,
     position: int,
-) -> tuple[tuple[str, int, str], tuple[tuple[str, int], ...]]:
+) -> tuple[
+    backward_induction._LazyCandidateFrontier, backward_induction._CoreCandidate
+]:
     """Bind every candidate of a core before admission sees the first one.
 
     The replacement candidate method receives its frontier instance positionally.
     """
-    bound = frontier.candidates_by_triple[triple]
-    while len(bound) < frontier.frontier_lengths[triple]:
-        frontier._bind_next(triple=triple)
-    return bound[position]
+    while (
+        len(frontier.bound_candidates(triple=triple))
+        < frontier.frontier_lengths[triple]
+    ):
+        frontier = frontier._with_next_bound(triple=triple)
+    return frontier, frontier.bound_candidates(triple=triple)[position]
 
 
 def _observe_solve(
@@ -93,6 +97,28 @@ def _observe_solve(
     original_candidates = backward_induction.resolve_core_program_candidates
     original_argument_key = backward_induction._abstract_arguments_key
     original_compile = backward_induction._compile_all_functions
+    bind = (
+        _bind_whole_frontier
+        if bind_whole_frontier
+        else backward_induction._LazyCandidateFrontier.candidate
+    )
+    # The frontier is a value the waves rebind: the last one a binding returned
+    # holds every candidate the solve bound.
+    bound_frontiers: list[backward_induction._LazyCandidateFrontier] = []
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def recording_candidate(
+        frontier: backward_induction._LazyCandidateFrontier,
+        /,
+        *,
+        triple: backward_induction._CoreTriple,
+        position: int,
+    ) -> tuple[
+        backward_induction._LazyCandidateFrontier, backward_induction._CoreCandidate
+    ]:
+        bound, candidate = bind(frontier, triple=triple, position=position)
+        bound_frontiers.append(bound)
+        return bound, candidate
 
     def capture_compiled(
         **kwargs: Unpack[CompileFunctionsKwargs],
@@ -131,12 +157,9 @@ def _observe_solve(
         backward_induction, "_abstract_arguments_key", count_argument_keys
     )
     monkeypatch.setattr(backward_induction, "_compile_all_functions", capture_compiled)
-    if bind_whole_frontier:
-        monkeypatch.setattr(
-            backward_induction._LazyCandidateFrontier,
-            "candidate",
-            _bind_whole_frontier,
-        )
+    monkeypatch.setattr(
+        backward_induction._LazyCandidateFrontier, "candidate", recording_candidate
+    )
 
     model = _build_model(
         execution_config=ExecutionConfig(device_memory_bytes=budget_bytes)
@@ -160,21 +183,24 @@ def _observe_solve(
     solution = model.solve(params=params, log_level="off", runtime_checks=False)
     (frontier,) = frontiers
     (programs,) = compiled
+    final = bound_frontiers[-1]
     return _SolveObservation(
         bound_per_triple={
-            triple: len(bound)
-            for triple, bound in frontier.candidates_by_triple.items()
+            triple: len(final.bound_candidates(triple=triple))
+            for triple in frontier.order
         },
         frontier_lengths=frontier.frontier_lengths,
         resolutions=resolutions,
         argument_keys=argument_keys,
         selected_widths={
-            cell: tuple(cores["main"].tile_widths.items())
+            cell: cores["main"].tile_widths
             for cell, cores in programs.executables.items()
         },
         axes_by_triple={
-            triple: frontier.resolved_programs[bound[0]].requirements.axes
-            for triple, bound in frontier.candidates_by_triple.items()
+            triple: frontier.bound(
+                frontier.bound_candidates(triple=triple)[0]
+            ).resolved.requirements.axes
+            for triple in frontier.order
         },
         values=solution.values,
     )
@@ -226,7 +252,7 @@ def test_the_bound_candidate_count_is_the_selected_rank(
             axes=observed.axes_by_triple[triple],
             budget_bytes=_NARROWING_BUDGET,
         )
-        rank = [tuple(candidate.items()) for candidate in frontier].index(widths)
+        rank = frontier.index(widths)
         assert observed.bound_per_triple[triple] == rank + 1
 
 
@@ -292,6 +318,6 @@ def test_the_width_product_of_the_selection_is_unchanged(
     observed = _observe_solve(monkeypatch=monkeypatch, budget_bytes=_GENEROUS_BUDGET)
 
     assert (
-        math.prod(dict(observed.selected_widths[("acting", 2)]).values())
+        math.prod(observed.selected_widths[("acting", 2)].values())
         == _FULL_WIDTH_PRODUCT
     )

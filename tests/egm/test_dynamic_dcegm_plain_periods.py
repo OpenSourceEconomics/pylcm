@@ -194,7 +194,7 @@ def test_plain_parent_groups_only_matching_actual_child_evaluators(
         )
         if specialization == "discount":
             np.testing.assert_array_equal(
-                query.read_discount_factor({}), 0.5 + 0.25 * period
+                query.read_discount_factor(frozendict({})), 0.5 + 0.25 * period
             )
 
 

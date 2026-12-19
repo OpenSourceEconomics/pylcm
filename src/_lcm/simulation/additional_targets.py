@@ -1,9 +1,7 @@
 """Optional `additional_targets` computation for `SimulationResult.to_dataframe`."""
 
 import inspect
-from collections.abc import Callable, Mapping, Sequence
-from types import MappingProxyType
-from typing import Literal
+from collections.abc import Callable
 
 import jax.numpy as jnp
 import numpy as np
@@ -26,13 +24,14 @@ from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
 
 def _resolve_targets(
     *,
-    additional_targets: Sequence[FunctionName] | Literal["all"] | None,
+    additional_targets: tuple[FunctionName, ...] | str | None,
     available_targets: tuple[FunctionName, ...],
 ) -> tuple[FunctionName, ...] | None:
     """Resolve and validate additional targets.
 
     Args:
-        additional_targets: User-provided targets specification.
+        additional_targets: User-provided targets specification, a sequence frozen
+            to a tuple at the public entry; a string is `"all"` or refused.
         available_targets: Tuple of all available target names.
 
     Returns:
@@ -56,7 +55,7 @@ def _resolve_targets(
     invalid = set(resolved_targets) - set(available_targets)
     if invalid:
         raise InvalidAdditionalTargetsError(
-            f"Targets {invalid} not found in any regime. "
+            f"Targets {sorted(invalid)} not found in any regime. "
             f"Available targets: {available_targets}"
         )
 
@@ -64,7 +63,7 @@ def _resolve_targets(
 
 
 def _collect_all_available_targets(
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
 ) -> frozenset[str]:
     """Collect all available target names across all regimes."""
     all_targets: set[FunctionName] = set()
@@ -108,13 +107,13 @@ def _get_available_targets_for_regime(regime: Regime) -> frozenset[str]:
     candidates = {name for name in sim.functions if name not in excluded} | {
         name for name in sim.constraints if name not in excluded
     }
-    return frozenset(
-        candidates - _decision_only_target_names(regime=regime, candidates=candidates)
+    return frozenset(candidates) - _decision_only_target_names(
+        regime=regime, candidates=frozenset(candidates)
     )
 
 
 def _decision_only_target_names(
-    *, regime: Regime, candidates: set[str]
+    *, regime: Regime, candidates: frozenset[str]
 ) -> frozenset[str]:
     """Names whose realized recomputation would not be the decision's quantity.
 
@@ -155,7 +154,7 @@ def _decision_only_target_names(
     # once per regime; rebuilding it separately for every candidate dominates
     # SimulationResult construction in function-rich models.
     reached = set(unpublishable) & set(dag)
-    pending = list(reached)
+    pending = list(reached)  # noqa: MOR006 - worklist of a closure; the result is a set
     while pending:
         node = pending.pop()
         for dependent in dag.successors(node):
@@ -199,9 +198,7 @@ def _phase_split_transition_names(regime: Regime) -> frozenset[str]:
 
 def _laws_by_target(
     transitions: TransitionFunctionsMapping,
-) -> MappingProxyType[
-    TransitionFunctionName, MappingProxyType[RegimeName, UserFunction]
-]:
+) -> frozendict[TransitionFunctionName, frozendict[RegimeName, UserFunction]]:
     """Map each transition name to its unwrapped law per target regime."""
     laws: dict[TransitionFunctionName, dict[RegimeName, UserFunction]] = {}
     for target_regime_name, bundle in transitions.items():
@@ -209,9 +206,7 @@ def _laws_by_target(
             laws.setdefault(transition_name, {})[target_regime_name] = inspect.unwrap(
                 law
             )
-    return MappingProxyType(
-        {name: MappingProxyType(by_target) for name, by_target in laws.items()}
-    )
+    return frozendict({name: frozendict(by_target) for name, by_target in laws.items()})
 
 
 def _get_stochastic_weight_function_names(regime: Regime) -> frozenset[str]:
@@ -243,12 +238,12 @@ def _filter_targets_for_regime(
 
 def _compute_targets(
     *,
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
-    targets: Sequence[FunctionName],
+    data: frozendict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]],
+    targets: tuple[FunctionName, ...],
     regime: Regime,
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None = None,
-) -> dict[str, FloatND | IntND | BoolND | np.ndarray]:
+) -> frozendict[str, FloatND | IntND | BoolND | np.ndarray]:
     """Compute additional targets for a regime.
 
     The target DAG is vmapped over independent in-regime agent-period rows.
@@ -279,14 +274,14 @@ def _compute_targets(
     if not agent_batch_size or n_rows == 0:
         kwargs = {k: jnp.asarray(v) for k, v in inputs.items()}
         result = vectorized_func(**all_params, **kwargs)
-        return {
-            k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()
-        }
+        return frozendict(
+            {k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()}
+        )
 
     # Slice the (host-resident) inputs and move only one chunk to the device at a
     # time, so the fused DAG's workspace is bounded by the chunk.
     host_inputs = {name: np.asarray(values) for name, values in inputs.items()}
-    chunk_outputs: list[dict[str, np.ndarray]] = []
+    chunk_outputs: list[frozendict[str, np.ndarray]] = []
     for start in range(0, n_rows, agent_batch_size):
         stop = min(start + agent_batch_size, n_rows)
         chunk_kwargs = {}
@@ -304,18 +299,19 @@ def _compute_targets(
             chunk_kwargs[name] = jnp.asarray(chunk)
         chunk_result = vectorized_func(**all_params, **chunk_kwargs)
         chunk_outputs.append(
-            {
-                k: np.asarray(_one_value_per_row(values=v, n_rows=agent_batch_size))[
-                    : stop - start
-                ]
-                for k, v in chunk_result.items()
-            }
+            frozendict(
+                {
+                    k: np.asarray(
+                        _one_value_per_row(values=v, n_rows=agent_batch_size)
+                    )[: stop - start]
+                    for k, v in chunk_result.items()
+                }
+            )
         )
 
-    return {
-        name: np.concatenate([out[name] for out in chunk_outputs])
-        for name in chunk_outputs[0]
-    }
+    return frozendict(
+        {name: np.concatenate([out[name] for out in chunk_outputs]) for name in targets}
+    )
 
 
 def _one_value_per_row(
@@ -338,8 +334,8 @@ def _one_value_per_row(
 
 def _fail_if_targets_depend_on_age_specialized(
     *,
-    targets: Sequence[FunctionName],
-    functions_pool: Mapping[str, UserFunction],
+    targets: tuple[FunctionName, ...],
+    functions_pool: frozendict[str, UserFunction],
     regime: Regime,
 ) -> None:
     """Reject targets whose DAG reads a policy-specialized function.
@@ -354,7 +350,7 @@ def _fail_if_targets_depend_on_age_specialized(
     if not specialized:
         return
     consumed = (
-        set(get_ancestors(functions_pool, targets=targets, include_targets=True))
+        get_ancestors(functions_pool, targets=targets, include_targets=True)
         & specialized
     )
     if consumed:
@@ -368,25 +364,26 @@ def _fail_if_targets_depend_on_age_specialized(
         )
 
 
-def _build_functions_pool(regime: Regime) -> MappingProxyType[str, UserFunction]:
+def _build_functions_pool(regime: Regime) -> frozendict[str, UserFunction]:
     """Build pool of available functions for target computation."""
     sim = regime.simulation
     pool: dict[str, UserFunction] = {**sim.functions, **sim.constraints}
     if sim.compute_regime_transition_probs is not None:
         pool["regime_transition_probs"] = sim.compute_regime_transition_probs
-    return MappingProxyType(pool)
+    return frozendict(pool)
 
 
 def _create_target_function(
     *,
-    functions_pool: Mapping[str, UserFunction],
-    targets: Sequence[FunctionName],
-) -> Callable[..., Mapping[FunctionName, FloatND | IntND | BoolND]]:
+    functions_pool: frozendict[str, UserFunction],
+    targets: tuple[FunctionName, ...],
+) -> Callable[..., frozendict[FunctionName, FloatND | IntND | BoolND]]:
     """Create combined function for computing targets, keyed by target name."""
     return concatenate_functions(
         functions=functions_pool,
         targets=targets,
         return_type="dict",
+        return_immutables=True,
         set_annotations=True,
     )
 

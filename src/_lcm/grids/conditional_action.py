@@ -4,29 +4,22 @@ A conditional action is a continuous action that is active only under some value
 discrete actions; these helpers normalize its conditions and locate its inactive node.
 """
 
-from collections.abc import Mapping, Sequence
-from collections.abc import Set as AbstractSet
-from types import MappingProxyType
-
 import numpy as np
 
 from _lcm.grids.continuous import ContinuousGrid
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError
 from lcm.typing import ActionName, DiscreteGridValue, ScalarFloat, ScalarInt
 
 # A discrete-action value as a user writes it, e.g. the category code `Labor.yes`.
 type UserDiscreteValue = DiscreteGridValue | ScalarInt | ScalarFloat
 
-# One `active_when` entry: a single value, or several in a tuple, list or set.
-type UserDiscreteValues = (
-    UserDiscreteValue | Sequence[UserDiscreteValue] | AbstractSet[UserDiscreteValue]
-)
-
 
 def normalize_conditions(
     *,
-    active_when: Mapping[ActionName, UserDiscreteValues],
-) -> MappingProxyType[ActionName, frozenset[DiscreteGridValue]]:
+    active_when: frozendict[ActionName, tuple[UserDiscreteValue, ...]],
+) -> frozendict[ActionName, frozenset[DiscreteGridValue]]:
     """Return each condition's admitted values as a frozenset of Python numbers.
 
     The values of one condition share one kind: all floats when any listed value
@@ -37,19 +30,32 @@ def normalize_conditions(
             "The `active_when` of a ConditionalAction names no discrete action; an "
             "action without conditions is an ordinary grid."
         )
+    names = in_message_order(active_when)
+    errors = (
+        *(
+            f"A condition lists {value!r}, which is not a number or category code."
+            for name in names
+            for value in active_when[name]
+            if not isinstance(np.asarray(value).item(), int | float)
+        ),
+        *(
+            f"The condition on {name!r} lists no value, so the action would "
+            "never be active."
+            for name in names
+            if not active_when[name]
+        ),
+    )
+    if errors:
+        raise GridInitializationError(format_messages(errors))
     conditions: dict[ActionName, frozenset[DiscreteGridValue]] = {}
     for name, values in active_when.items():
-        listed = values if isinstance(values, Sequence | AbstractSet) else (values,)
-        normalized = frozenset(_as_python_number(value) for value in listed)
-        if any(isinstance(value, float) for value in normalized):
-            normalized = frozenset(float(value) for value in normalized)
-        if not normalized:
-            raise GridInitializationError(
-                f"The condition on {name!r} lists no value, so the action would "
-                "never be active."
-            )
-        conditions[name] = normalized
-    return MappingProxyType(conditions)
+        numbers = tuple(_as_python_number(value) for value in values)
+        conditions[name] = (
+            frozenset(float(value) for value in numbers)
+            if any(isinstance(value, float) for value in numbers)
+            else frozenset(numbers)
+        )
+    return frozendict(conditions)
 
 
 def _as_python_number(value: UserDiscreteValue) -> DiscreteGridValue:

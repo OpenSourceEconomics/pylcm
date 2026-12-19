@@ -21,7 +21,11 @@ import lcm
 import lcm.typing
 from lcm.exceptions import InvalidInitialConditionsError, RegimeInitializationError
 from lcm.solver_api import SolutionResult
-from lcm.typing import UserFunction
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    UserFunction,
+)
 
 
 @lcm.categorical(ordered=False)
@@ -115,11 +119,14 @@ def test_runtime_joint_mean_is_not_captured_by_an_ordinary_mean_state() -> None:
 
 
 def _polynomial(
-    *, physical_names: tuple[str, str], extra_name: str | None
+    *,
+    physical_names: tuple[str, str],
+    extra_name: str | None,
+    extra_annotation: str = "FloatND",
 ) -> UserFunction:
     arguments = dict.fromkeys(physical_names, "ContinuousState")
     if extra_name is not None:
-        arguments[extra_name] = "FloatND"
+        arguments[extra_name] = extra_annotation
 
     @no_type_check
     @with_signature(args=arguments, return_annotation="FloatND")
@@ -182,7 +189,12 @@ def _owner_model(
     )
     states: dict[str, lcm.JointNormalIIDProcess | lcm.LinSpacedGrid] = {group: process}
     functions = {
-        "utility": _polynomial(physical_names=physical_names, extra_name=collision_name)
+        "utility": _polynomial(
+            physical_names=physical_names,
+            extra_name=collision_name,
+            # A colliding state is read with its role alias.
+            extra_annotation="ContinuousState" if owner_kind == "state" else "FloatND",
+        )
     }
     carried_name = None
     if owner_kind == "state":
@@ -346,9 +358,7 @@ def _joint_utility(
     return x + y
 
 
-def _ordinary_utility(
-    *, wages_normal_0: lcm.typing.ContinuousState
-) -> lcm.typing.FloatND:
+def _ordinary_utility(*, wages_normal_0: ContinuousState) -> lcm.typing.FloatND:
     return wages_normal_0
 
 
@@ -756,9 +766,7 @@ def test_integer_shared_coordinate_column_keeps_joint_initial_shocks(
     )
 
 
-def _discrete_utility(
-    *, wages_normal_0: lcm.typing.DiscreteState
-) -> lcm.typing.FloatND:
+def _discrete_utility(*, wages_normal_0: DiscreteState) -> lcm.typing.FloatND:
     return wages_normal_0 * 1.0
 
 
@@ -789,7 +797,7 @@ def test_coordinate_spelling_of_a_discrete_state_is_rejected_at_model_build() ->
                     functions={"utility": _joint_utility},
                 ),
                 "B": lcm.Regime(
-                    states={"wages_normal_0": lcm.DiscreteGrid(_Level)},
+                    states={"wages_normal_0": lcm.DiscreteGrid(category_class=_Level)},
                     functions={"utility": _discrete_utility},
                 ),
             },

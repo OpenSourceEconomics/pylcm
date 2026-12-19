@@ -15,7 +15,11 @@ from numpy.testing import assert_array_almost_equal as aaae
 from numpy.testing import assert_array_equal
 
 from _lcm import logsum
-from _lcm.regime_building.max_Q_over_a import draw_taste_shock_noise
+from _lcm.model_processing import fail_if_nonpositive_taste_shock_scale
+from _lcm.regime_building.max_Q_over_a import (
+    TASTE_SHOCK_SCALE_PARAM,
+    draw_taste_shock_noise,
+)
 from lcm import (
     EULER_GAMMA,
     AgeGrid,
@@ -508,7 +512,7 @@ def _doomed_utility(
     )
 
 
-def _savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def _savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -547,10 +551,10 @@ def _doom_model(*, solver: str) -> Model:
     worth minus infinity at every consumption."""
     states = {
         "wealth": LinSpacedGrid(start=0.5, stop=5.0, n_points=10),
-        "doomed": DiscreteGrid(_Doomed),
+        "doomed": DiscreteGrid(category_class=_Doomed),
     }
     actions = {
-        "work": DiscreteGrid(_Work),
+        "work": DiscreteGrid(category_class=_Work),
         "consumption": LinSpacedGrid(start=0.1, stop=5.0, n_points=50),
     }
     decide = (
@@ -595,7 +599,7 @@ def _doom_model(*, solver: str) -> Model:
             "done": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=0.0, stop=10.0, n_points=20),
-                    "doomed": DiscreteGrid(_Doomed),
+                    "doomed": DiscreteGrid(category_class=_Doomed),
                 },
                 functions={"utility": _terminal_wealth},
             ),
@@ -661,3 +665,21 @@ def test_policy_lookup_has_no_choice_probabilities_at_a_minus_infinity_cell() ->
     assert np.isneginf(value[1])
     assert np.isneginf(np.asarray(lookup.Qc)[1]).all()
     assert_array_equal(probabilities[1], [0.0, 0.0])
+
+
+@pytest.mark.parametrize("names", [("retired", "working"), ("working", "retired")])
+def test_every_nonpositive_taste_shock_scale_is_named_in_one_error(
+    names: tuple[str, str],
+) -> None:
+    """Two bad scales give one error naming both regimes, whatever their order."""
+    flat_params = frozendict(
+        {
+            name: frozendict({TASTE_SHOCK_SCALE_PARAM: jnp.asarray(0.0)})
+            for name in names
+        }
+    )
+    with pytest.raises(InvalidParamsError) as error:
+        fail_if_nonpositive_taste_shock_scale(flat_params)
+
+    message = str(error.value)
+    assert message.index("'retired'") < message.index("'working'")

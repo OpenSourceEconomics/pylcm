@@ -1,8 +1,6 @@
 """Own exact shared inputs once, then place only each chunk's narrow operands."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax
 
@@ -11,7 +9,11 @@ from _lcm.params.edges import regime_kernel_params
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.simulation.agent_devices import simulation_agent_devices
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_array,
+    placed_flat_params,
+)
 from _lcm.typing import FlatParams, RegimeName, StateName, StateOrActionName
 from lcm.typing import (
     ActionName,
@@ -31,7 +33,7 @@ class SimulationCallInputs:
 
     devices: tuple[jax.Device, ...]
     flat_params: FlatParams
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
 
     @property
     def array_roots(
@@ -40,8 +42,8 @@ class SimulationCallInputs:
         FlatParams,
         tuple[
             tuple[
-                MappingProxyType[StateName, ContinuousState | DiscreteState],
-                MappingProxyType[ActionName, DiscreteAction | ContinuousAction],
+                frozendict[StateName, ContinuousState | DiscreteState],
+                frozendict[ActionName, DiscreteAction | ContinuousAction],
             ],
             ...,
         ],
@@ -51,7 +53,7 @@ class SimulationCallInputs:
             self.flat_params,
             tuple(
                 (space.states, space.actions)
-                for space in self.base_state_action_spaces.values()
+                for space in self.base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
             ),
         )
 
@@ -59,20 +61,21 @@ class SimulationCallInputs:
 def prepare_simulation_call_inputs(
     *,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> SimulationCallInputs:
+) -> tuple[SimulationCallInputs, SimulationMemory | None]:
     """Complete spaces once and keep their real arrays for the entire call.
 
     Parameter placement is admitted. Parameter-dependent user/grid evaluation
     remains the existing eager entry boundary; its outputs are charged immediately,
     without claiming those computations were pre-admitted by a compiler profile.
+    Also returns the memory holding them.
     """
     devices = simulation_agent_devices(regimes=regimes, device_ids=device_ids)
     shared = place_simulation_arguments(
-        arguments={"params": flat_params},
+        arguments=frozendict({"params": flat_params}),
         agent_arg_names=(),
         value_reads=(),
         devices=devices,
@@ -80,24 +83,26 @@ def prepare_simulation_call_inputs(
         live_footprint=None if memory is None else memory.snapshot(),
         budget_devices=() if memory is None else memory.devices,
     )
-    flat_params = shared["params"]
+    flat_params = placed_flat_params(shared["params"])
     if memory is not None:
-        memory.hold(tree=flat_params)
+        memory = memory.with_held(tree=flat_params)
     spaces = {}
     for name, regime in regimes.items():
         space = regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=name
+            ),
             process_grid_resolver=process_grid_resolver,
         )
         spaces[name] = space
         if memory is not None:
-            memory.hold(tree=(space.states, space.actions))
+            memory = memory.with_held(tree=(space.states, space.actions))
             memory.check_resident()
     return SimulationCallInputs(
         devices=devices,
         flat_params=flat_params,
-        base_state_action_spaces=MappingProxyType(spaces),
-    )
+        base_state_action_spaces=frozendict(spaces),
+    ), memory
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -114,33 +119,38 @@ class SimulationChunkInputs:
     """Seeded member roles in agent layout."""
     starting_periods: Int1D
     """Entry periods in agent layout."""
-    base_state_action_spaces: Mapping[RegimeName, StateActionSpace]
+    base_state_action_spaces: frozendict[RegimeName, StateActionSpace]
     """Parameters-completed spaces shared across the chunk's periods."""
 
 
 def prepare_simulation_chunk_inputs(
     *,
-    initial_states: Mapping[StateOrActionName, Float1D | IntND],
+    initial_states: frozendict[StateOrActionName, Float1D | IntND],
     initial_regime_ids: Int1D,
     initial_own_member: Int1D,
     starting_periods: Int1D,
     flat_params: FlatParams,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     memory: SimulationMemory | None,
     call_inputs: SimulationCallInputs | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> SimulationChunkInputs:
-    """Place narrow initial operands while reusing the call's completed spaces."""
+) -> tuple[SimulationChunkInputs, SimulationMemory | None]:
+    """Place narrow initial operands while reusing the call's completed spaces.
+
+    Also returns the memory owning them.
+    """
     if memory is not None:
-        memory.unit_inputs = (
-            initial_states,
-            initial_regime_ids,
-            initial_own_member,
-            starting_periods,
+        memory = memory.with_unit_inputs(
+            tree=(
+                initial_states,
+                initial_regime_ids,
+                initial_own_member,
+                starting_periods,
+            )
         )
     if call_inputs is None:
-        call_inputs = prepare_simulation_call_inputs(
+        call_inputs, memory = prepare_simulation_call_inputs(
             flat_params=flat_params,
             regimes=regimes,
             device_ids=device_ids,
@@ -150,13 +160,15 @@ def prepare_simulation_chunk_inputs(
     devices = call_inputs.devices
     flat_params = call_inputs.flat_params
     if memory is not None:
-        memory.hold(tree=flat_params)
+        memory = memory.with_held(tree=flat_params)
     agent_inputs = place_simulation_arguments(
-        arguments={
-            "regime_ids": initial_regime_ids,
-            "roles": initial_own_member,
-            "starting_periods": starting_periods,
-        },
+        arguments=frozendict(
+            {
+                "regime_ids": initial_regime_ids,
+                "roles": initial_own_member,
+                "starting_periods": starting_periods,
+            }
+        ),
         agent_arg_names=("regime_ids", "roles", "starting_periods"),
         value_reads=(),
         devices=devices,
@@ -164,17 +176,17 @@ def prepare_simulation_chunk_inputs(
         live_footprint=None if memory is None else memory.snapshot(),
         budget_devices=() if memory is None else memory.devices,
     )
-    initial_regime_ids = agent_inputs["regime_ids"]
-    initial_own_member = agent_inputs["roles"]
-    starting_periods = agent_inputs["starting_periods"]
+    initial_regime_ids = placed_array(agent_inputs["regime_ids"])
+    initial_own_member = placed_array(agent_inputs["roles"])
+    starting_periods = placed_array(agent_inputs["starting_periods"])
     base_state_action_spaces = call_inputs.base_state_action_spaces
     if memory is not None:
-        memory.set_chunk_inputs(
+        memory = memory.with_chunk_inputs(
             tree=(
                 flat_params,
                 tuple(
                     (space.states, space.actions)
-                    for space in base_state_action_spaces.values()
+                    for space in base_state_action_spaces.values()  # noqa: MOR002 - residency counts buffers by identity
                 ),
                 initial_states,
                 initial_regime_ids,
@@ -190,4 +202,4 @@ def prepare_simulation_chunk_inputs(
         initial_own_member=initial_own_member,
         starting_periods=starting_periods,
         base_state_action_spaces=base_state_action_spaces,
-    )
+    ), memory

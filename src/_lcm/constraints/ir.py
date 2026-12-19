@@ -27,7 +27,6 @@ its own grid is the boundary compiler's job, not the tree's.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -208,7 +207,7 @@ def conjuncts(expression: BoolExpr) -> tuple[Compare, ...] | None:
 def evaluate_expression(
     *,
     expression: BoolExpr,
-    values: Mapping[str, ValueND],
+    values: frozendict[str, ValueND],
 ) -> BoolND:
     """Evaluate the expression against named values.
 
@@ -220,6 +219,10 @@ def evaluate_expression(
         The elementwise truth of the expression.
 
     """
+    return _evaluate(expression=expression, values=values)
+
+
+def _evaluate(*, expression: BoolExpr, values: frozendict[str, ValueND]) -> BoolND:
     match expression:
         case Compare(left=left, op=op, right=right):
             return _apply_comparison(
@@ -229,22 +232,20 @@ def evaluate_expression(
             )
         case And(left=left, right=right):
             return jnp.logical_and(
-                evaluate_expression(expression=left, values=values),
-                evaluate_expression(expression=right, values=values),
+                _evaluate(expression=left, values=values),
+                _evaluate(expression=right, values=values),
             )
         case Or(left=left, right=right):
             return jnp.logical_or(
-                evaluate_expression(expression=left, values=values),
-                evaluate_expression(expression=right, values=values),
+                _evaluate(expression=left, values=values),
+                _evaluate(expression=right, values=values),
             )
         case Not(operand=operand):
-            return jnp.logical_not(
-                evaluate_expression(expression=operand, values=values)
-            )
+            return jnp.logical_not(_evaluate(expression=operand, values=values))
         case Implies(premise=premise, consequent=consequent):
             return jnp.logical_or(
-                jnp.logical_not(evaluate_expression(expression=premise, values=values)),
-                evaluate_expression(expression=consequent, values=values),
+                jnp.logical_not(_evaluate(expression=premise, values=values)),
+                _evaluate(expression=consequent, values=values),
             )
         case Opaque(func=func):
             names = signature_names(func)
@@ -329,7 +330,7 @@ def _apply_comparison(
 def _operand_value(
     *,
     operand: Operand,
-    values: Mapping[str, ValueND],
+    values: frozendict[str, ValueND],
 ) -> OperandValue:
     if isinstance(operand, Const):
         return operand.value
@@ -342,7 +343,7 @@ def _operand_value(
 def _fail_if_names_are_missing(
     *,
     names: tuple[str, ...],
-    values: Mapping[str, ValueND],
+    values: frozendict[str, ValueND],
 ) -> None:
     missing = [name for name in names if name not in values]
     if missing:
@@ -354,7 +355,7 @@ def _fail_if_names_are_missing(
 
 def annotations_of_signature(
     signature: inspect.Signature,
-) -> dict[str, AnnotationForm]:
+) -> dict[str, AnnotationForm]:  # noqa: IMM001 - becomes the callable's `__annotations__`, a dict by Python
     """Return a signature's annotations as the plain dict a callable carries."""
     # It becomes the callable's `__annotations__`, which `annotationlib` reads only
     # as a plain dict.

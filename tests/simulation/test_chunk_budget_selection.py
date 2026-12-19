@@ -6,11 +6,10 @@ import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
-from _lcm.engine import PeriodRegimeSimulationData
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
 from lcm import ExecutionConfig, Model
-from lcm.typing import RegimeName
-from tests.simulation._callback_types import RuntimePreparation, SimulationChunkInputs
+from tests.simulation._callback_types import RuntimePreparation
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
     _stateful_target_model,
@@ -47,13 +46,15 @@ def test_budgeted_public_chunks_prepare_without_real_prewarm_templates(
         return prepare(self, **call)
 
     def observe_chunk(
-        **call: Unpack[SimulationChunkInputs],
-    ) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+        *,
+        inputs: simulation.AgentChunkInputs,
+        memory: SimulationMemory | None,
+    ) -> simulation.ChunkOutcome:
         assert abstract_preparations, (
             "The whole chunk was dispatched before abstract admission"
         )
-        chunk_sizes.append(len(call["initial_regime_ids"]))
-        return run_chunk(**call)
+        chunk_sizes.append(inputs.width)
+        return run_chunk(inputs=inputs, memory=memory)
 
     def forbid_real_templates[Ignored](*_args: Ignored, **_kwargs: Ignored) -> Never:
         raise AssertionError("Budgeted chunk planning entered real-template prewarm")

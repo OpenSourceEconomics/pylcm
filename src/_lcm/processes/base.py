@@ -10,7 +10,6 @@ another state.
 import math
 from abc import abstractmethod
 from dataclasses import dataclass, field, fields, replace
-from types import MappingProxyType
 from typing import ClassVar, Literal, Self
 
 import jax
@@ -67,12 +66,6 @@ def _gauss_hermite_normal(
     return nodes, weights
 
 
-SIMULATE_DRAWS_RENAMED = (
-    "The `simulate_draws=` argument was renamed. Pass `simulated_draws=` instead, "
-    'with the same values "continuous" or "nodes".'
-)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _ContinuousStochasticProcess(ContinuousGrid):
     """Base class for discretized continuous stochastic processes.
@@ -81,15 +74,6 @@ class _ContinuousStochasticProcess(ContinuousGrid):
     Parameters set to `None` must be supplied at runtime via `params`.
 
     """
-
-    def __new__(
-        cls,
-        *args: object,  # noqa: ARG004, PAN001 - refuses removed keywords first
-        **kwargs: object,  # noqa: PAN001 - refuses removed keywords before any check
-    ) -> Self:
-        if "simulate_draws" in kwargs:
-            raise TypeError(SIMULATE_DRAWS_RENAMED)
-        return super().__new__(cls)
 
     n_points: int
     """The number of points for the discretization of the process."""
@@ -166,8 +150,8 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             msg = "simulated_draws must be 'continuous' or 'nodes'."
             raise GridInitializationError(msg)
         _validate_off_grid(self.off_grid)
-        self._store_law_values_as_floats()
-        self._resolve_conditioned_params()
+        self._init_law_values_as_floats()
+        self._init_conditioned_params()
 
     def has_same_law_as(self, other: _ContinuousStochasticProcess) -> bool:
         """Return whether `other` declares this law, whatever its draw mode.
@@ -179,7 +163,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             other, simulated_draws="continuous"
         )
 
-    def _store_law_values_as_floats(self) -> None:
+    def _init_law_values_as_floats(self) -> None:
         """Store every fixed law value as a Python `float`, however it was written.
 
         A law written with `1` describes the law written with `1.0`, so both store
@@ -202,7 +186,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
                 raise GridInitializationError(msg)
             object.__setattr__(self, name, float(value))
 
-    def _resolve_conditioned_params(self) -> None:
+    def _init_conditioned_params(self) -> None:
         """List every conditioned parameter's declaration in `conditioned_params`.
 
         Every category's law is then built on its own, which applies the checks a
@@ -267,7 +251,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
         )
 
     @property
-    def params(self) -> MappingProxyType[str, ScalarFloat]:
+    def params(self) -> frozendict[str, ScalarFloat]:
         """Fixed distribution parameters as 0-d JAX floats of the active precision.
 
         Every fixed law value is a Python `float`, so each consumer downstream —
@@ -276,7 +260,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
         no single value and is left out; `law_of` gives one category's parameters.
 
         """
-        return MappingProxyType(
+        return frozendict(
             {
                 name: jnp.asarray(value)
                 for name in self._param_field_names

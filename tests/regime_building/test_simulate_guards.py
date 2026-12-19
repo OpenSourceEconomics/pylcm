@@ -29,8 +29,6 @@ matching-leg routing) is already carried by
 file focuses on the five guards themselves plus their negative controls.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -43,13 +41,13 @@ from _lcm.regime_building.Q_and_F import ResolvedProjectedRegimeValue
 from _lcm.regime_building.transition_support import (
     _SupportedDeterministicTransition,
 )
-from _lcm.regime_law import RegimeLawDeclaration
 from _lcm.simulation.gated_routing import (
     _per_row_leg_outcomes,
     substitute_gated_edge_continuations,
 )
 from _lcm.simulation.simulate import simulate
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
 from _lcm.typing import FlatRegimeParams, PeriodToRegimeToVArr, RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
@@ -70,7 +68,7 @@ from lcm import (
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import ModelInitializationError
-from lcm.transition import StochasticTransition
+from lcm.transition import StochasticTransition, TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousState,
@@ -85,7 +83,10 @@ from tests.regime_building.test_collective_regime_simulate import (
     _solve_and_process,
     _solve_dissolution,
 )
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 _BETA = 0.95
 
@@ -114,9 +115,9 @@ def test_target_absent_at_next_period_is_still_a_legitimate_no_op() -> None:
         regime_name="married",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
-        period_to_regime_to_V_arr=MappingProxyType({}),  # period+1 wholly absent
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
+        period_to_regime_to_V_arr=frozendict(),  # period+1 wholly absent
         flat_params=flat_params,
     )
     assert dict(gate_arrays) == {}
@@ -167,7 +168,8 @@ def _make_shared_fallback_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -176,7 +178,8 @@ def _make_shared_fallback_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_effort_collective, "m": _u_effort_collective}
+                utilities={"m": _u_effort_collective, "f": _u_effort_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -191,7 +194,7 @@ def _make_shared_fallback_regimes() -> dict[str, Regime]:
     }
 
 
-def _shared_fallback_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _shared_fallback_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """The regimes' laws, as `Model(edges=...)` would bind them."""
     return {
         "married": Transition(
@@ -245,7 +248,7 @@ def test_two_legs_sharing_a_fallback_regime_is_rejected_at_construction() -> Non
             regimes_dict=regimes_dict,
             laws=_shared_fallback_laws(),
             ages=ages,
-            regime_names=list(regimes_dict),
+            regime_names=("married", "married_ir", "single_shared"),
         )
 
 
@@ -253,9 +256,9 @@ def test_two_legs_sharing_a_fallback_regime_is_rejected_at_construction() -> Non
 # read per row from the role the row carries.
 
 
-_ROLE_IDS = MappingProxyType({"f": 0, "m": 1})
+_ROLE_IDS = frozendict({"f": 0, "m": 1})
 
-_REGIME_IDS = MappingProxyType(
+_REGIME_IDS = frozendict(
     {
         "single_f": jnp.int32(0),
         "single_m": jnp.int32(1),
@@ -274,7 +277,7 @@ def _leg(source_member: str) -> ResolvedMemberRoute:
         target_member=source_member,
         fallback=ResolvedProjectedRegimeValue(
             regime=f"single_{source_member}",
-            projection={},
+            projection=frozendict(),
             member_index=0,
         ),
     )
@@ -373,20 +376,24 @@ def _make_all_collective_regimes() -> dict[str, Regime]:
         state_transitions={"wage": _next_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_couple_f, "m": _u_couple_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_couple_m, "f": _u_couple_f}, tie_order=("f", "m")
+            )
         },
     )
     couple_terminal = Regime(
         states={"wage": _WAGE_GRID_2},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_couple_f, "m": _u_couple_m})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_couple_m, "f": _u_couple_f}, tie_order=("f", "m")
+            )
         },
     )
     return {"couple": couple, "couple_terminal": couple_terminal}
 
 
-def _all_collective_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _all_collective_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """The regimes' laws, as `Model(edges=...)` would bind them."""
     return {
         "couple": ByAge(
@@ -402,9 +409,9 @@ def _all_collective_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition
 
 def _solve_all_collective() -> tuple[
     AgeGrid,
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, FlatRegimeParams],
+    frozendict[RegimeName, FlatRegimeParams],
     PeriodToRegimeToVArr,
 ]:
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
@@ -413,14 +420,14 @@ def _solve_all_collective() -> tuple[
         regimes_dict=regimes_dict,
         laws=_all_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("couple", "couple_terminal"),
     )
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "couple": MappingProxyType(
+            "couple": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "couple_terminal": MappingProxyType({}),
+            "couple_terminal": frozendict(),
         }
     )
     _bi_result = solve(
@@ -432,6 +439,7 @@ def _solve_all_collective() -> tuple[
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     return ages, regimes, regime_names_to_ids, flat_params, solution
 
@@ -444,7 +452,7 @@ def test_to_dataframe_all_collective_result_has_no_scalar_value_column() -> None
     `to_dataframe()` returns `value_f`/`value_m` and no `value`.
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_all_collective()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -462,7 +470,9 @@ def test_to_dataframe_all_collective_result_has_no_scalar_value_column() -> None
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     df = result.to_dataframe()
@@ -490,14 +500,15 @@ def _make_stateless_collective_regime() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _u_stateless_f, "m": _u_stateless_m}
+                utilities={"m": _u_stateless_m, "f": _u_stateless_f},
+                tie_order=("f", "m"),
             )
         },
     )
     return {"stateless_couple": regime}
 
 
-def _stateless_collective_laws() -> dict[RegimeName, RegimeLawDeclaration | Transition]:
+def _stateless_collective_laws() -> dict[RegimeName, TransitionLaw | Transition | None]:
     """The regimes' laws, as `Model(edges=...)` would bind them."""
     return {
         "stateless_couple": None,
@@ -518,9 +529,9 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         regimes_dict=regimes_dict,
         laws=_stateless_collective_laws(),
         ages=ages,
-        regime_names=list(regimes_dict),
+        regime_names=("stateless_couple",),
     )
-    flat_params = MappingProxyType({"stateless_couple": MappingProxyType({})})
+    flat_params = frozendict({"stateless_couple": frozendict()})
     _bi_result = solve(
         program_fingerprint="test_simulate_guards",
         flat_params=flat_params,
@@ -530,11 +541,12 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         enable_jit=False,
     )
     solution = _bi_result.value_functions
+    assert values_not_on_disk(solution)
     _sim_policies = _bi_result.simulation_policies
     assert solution[0]["stateless_couple"].shape == (2,)  # solve: no agent axis
 
     n_agents = 3
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "age": jnp.zeros(n_agents),
             "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
@@ -553,7 +565,9 @@ def test_stateless_collective_regime_simulate_carries_agent_axis() -> None:
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     period_0 = result.raw_results["stateless_couple"][0]
@@ -575,19 +589,22 @@ def test_stateless_collective_without_any_action_finalizes() -> None:
     placeholder discrete action.
     """
     finalized = finalize_regimes(
-        user_regimes={
-            "couple": Regime(
-                functions={
-                    "utility": CollectiveUtility(
-                        utilities={
-                            "f": lambda: jnp.asarray(3.0),
-                            "m": lambda: jnp.asarray(7.0),
-                        }
-                    )
-                },
-            )
-        },
-        derived_categoricals={},
+        user_regimes=frozendict(
+            {
+                "couple": Regime(
+                    functions={
+                        "utility": CollectiveUtility(
+                            utilities={
+                                "m": lambda: jnp.asarray(7.0),
+                                "f": lambda: jnp.asarray(3.0),
+                            },
+                            tie_order=("f", "m"),
+                        )
+                    },
+                )
+            }
+        ),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=bind_laws({"couple": None}),
@@ -603,7 +620,7 @@ def test_stateful_collective_regime_simulate_shape_is_byte_identical() -> None:
     leaves it alone. Reuses `_make_all_collective_regimes` (has a `wage` state).
     """
     ages, regimes, regime_names_to_ids, flat_params, solution = _solve_all_collective()
-    initial_conditions = MappingProxyType(
+    initial_conditions = frozendict(
         {
             "wage": jnp.array([8.0, 40.0]),
             "age": jnp.array([0.0, 0.0]),
@@ -621,7 +638,9 @@ def test_stateful_collective_regime_simulate_shape_is_byte_identical() -> None:
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     )
     period_0 = result.raw_results["couple"][0]

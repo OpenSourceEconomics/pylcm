@@ -1,6 +1,7 @@
 """Given paths replace realisations without replacing agents' expectations."""
 
 import dataclasses
+import re
 from fractions import Fraction
 
 import jax
@@ -36,6 +37,7 @@ from lcm import (
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.typing import (
+    ContinuousAction,
     ContinuousState,
     DiscreteState,
     FloatND,
@@ -57,7 +59,7 @@ class RegimeId:
     dead: ScalarInt
 
 
-def _utility(*, shock: ContinuousState, choice: ScalarFloat) -> ScalarFloat:
+def _utility(*, shock: ContinuousState, choice: ContinuousAction) -> ScalarFloat:
     return -((choice - shock) ** 2)
 
 
@@ -72,6 +74,7 @@ def _model(*, execution: ExecutionConfig | None = None) -> Model:
         execution_config=ExecutionConfig() if execution is None else execution,
         initial_nodes={(20, 21): "alive"},
         regimes={
+            "dead": Regime(functions={"utility": _zero}),
             "alive": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -81,7 +84,6 @@ def _model(*, execution: ExecutionConfig | None = None) -> Model:
                 actions={"choice": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
                 functions={"utility": _utility},
             ),
-            "dead": Regime(functions={"utility": _zero}),
         },
         edges={"alive": {"alive": (20, 21), "dead": (22,)}},
     )
@@ -203,11 +205,11 @@ def test_discrete_paths_reject_non_codes(health_model: Model) -> None:
         )
 
 
-def _wealth_utility(wealth: ScalarFloat) -> ScalarFloat:
+def _wealth_utility(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _next_wealth(*, wealth: ScalarFloat, next_cost: ContinuousState) -> ScalarFloat:
+def _next_wealth(*, wealth: ContinuousState, next_cost: ContinuousState) -> ScalarFloat:
     return wealth - next_cost
 
 
@@ -225,7 +227,7 @@ def test_post_decision_shock_uses_given_destination_period_draw(
     """A post-decision cost enters terminal wealth without becoming a stored state."""
     model = Model(
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
-        stages={"early": ("alive", "dead"), "late": ("idle",)} if staged else None,
+        stages=(("early", ("alive", "dead")), ("late", ("idle",))) if staged else None,
         regime_id_class=StagedRegimeId if staged else RegimeId,
         initial_nodes={20: "alive"},
         regimes={
@@ -322,6 +324,10 @@ def test_given_paths_preserve_dated_transition_bindings(
             axis_widths={"agent": 3}, device_memory_bytes=budget
         ),
         regimes={
+            "dead": Regime(
+                states={"wealth": LinSpacedGrid(start=-5.0, stop=8.0, n_points=5)},
+                functions={"utility": _wealth_utility},
+            ),
             "alive": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=-5.0, stop=8.0, n_points=5),
@@ -340,10 +346,6 @@ def test_given_paths_preserve_dated_transition_bindings(
                     ),
                 },
                 state_transitions={"wealth": _next_wealth_with_bonus},
-            ),
-            "dead": Regime(
-                states={"wealth": LinSpacedGrid(start=-5.0, stop=8.0, n_points=5)},
-                functions={"utility": _wealth_utility},
             ),
         },
         edges={"alive": {"alive": (20, 21), "dead": (22,)}},
@@ -445,7 +447,7 @@ def test_unknown_path_is_rejected() -> None:
 
 
 def _utility_with_noise(
-    *, shock: ContinuousState, noise: ContinuousState, choice: ScalarFloat
+    *, shock: ContinuousState, noise: ContinuousState, choice: ContinuousAction
 ) -> ScalarFloat:
     return _utility(shock=shock, choice=choice) + noise
 
@@ -459,8 +461,10 @@ def test_supplied_shock_keeps_unnamed_seeded_draws() -> None:
         initial_nodes={(20, 21): "alive"},
         edges=base.edges,
         regimes={
+            "dead": base.user_regimes["dead"],
             "alive": dataclasses.replace(
                 alive,
+                state_order=(*alive.state_order, "noise"),
                 states=dict(alive.states)
                 | {
                     "noise": NormalIIDProcess(
@@ -469,7 +473,6 @@ def test_supplied_shock_keeps_unnamed_seeded_draws() -> None:
                 },
                 functions={"utility": _utility_with_noise},
             ),
-            "dead": base.user_regimes["dead"],
         },
     )
     initial = _initial() | {"noise": jnp.zeros(2)}
@@ -510,10 +513,10 @@ def test_continuous_support_rejects_inadmissible_values(
         initial_nodes={(20, 21): "alive"},
         edges=base.edges,
         regimes={
+            "dead": base.user_regimes["dead"],
             "alive": dataclasses.replace(
                 base.user_regimes["alive"], states={"shock": process}
             ),
-            "dead": base.user_regimes["dead"],
         },
     )
     with pytest.raises(InvalidSimulationInputError, match=r"shock.*period 1"):
@@ -533,6 +536,7 @@ def test_ar1_accepts_realized_off_node_path_without_recursing_it() -> None:
         initial_nodes={(20, 21): "alive"},
         edges=base.edges,
         regimes={
+            "dead": base.user_regimes["dead"],
             "alive": dataclasses.replace(
                 base.user_regimes["alive"],
                 states={
@@ -541,7 +545,6 @@ def test_ar1_accepts_realized_off_node_path_without_recursing_it() -> None:
                     )
                 },
             ),
-            "dead": base.user_regimes["dead"],
         },
     )
     path = jnp.array([0.37, -0.81, 0.19])
@@ -599,6 +602,7 @@ def _fractional_entry_model(
         enable_jit=enable_jit,
         execution_config=execution,
         regimes={
+            "dead": Regime(functions={"utility": _zero}),
             "alive": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -608,7 +612,6 @@ def _fractional_entry_model(
                 actions={"choice": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
                 functions={"utility": _utility},
             ),
-            "dead": Regime(functions={"utility": _zero}),
         },
         edges={"alive": {"alive": ages[:2], "dead": (ages[2],)}},
     )
@@ -805,15 +808,15 @@ def _phased_model(
         regime_id_class=PhasedRegimeId,
         initial_nodes={20: "alive"},
         regimes={
+            "dead": Regime(functions={"utility": _zero}),
+            "believed": Regime(functions={"utility": _zero})
+            if believed is None
+            else believed,
             "alive": Regime(
                 states={"shock": _normal_shock()},
                 actions={"choice": LinSpacedGrid(start=-2.0, stop=2.0, n_points=5)},
                 functions={"utility": _utility},
             ),
-            "believed": Regime(functions={"utility": _zero})
-            if believed is None
-            else believed,
-            "dead": Regime(functions={"utility": _zero}),
         },
         edges=edges,
         enable_jit=enable_jit,
@@ -998,17 +1001,17 @@ def test_phased_local_draw_is_dated_at_the_destination_period(
         regime_id_class=PhasedRegimeId,
         initial_nodes={20: "alive"},
         regimes={
+            "dead": Regime(
+                states={"wealth": wealth_grid}, functions={"utility": _wealth_utility}
+            ),
+            "believed": Regime(
+                states={"wealth": wealth_grid}, functions={"utility": _wealth_utility}
+            ),
             "alive": Regime(
                 states={"wealth": wealth_grid},
                 state_transitions={"wealth": _next_wealth},
                 functions={"utility": _wealth_utility},
                 shocks=("cost_shock",),
-            ),
-            "believed": Regime(
-                states={"wealth": wealth_grid}, functions={"utility": _wealth_utility}
-            ),
-            "dead": Regime(
-                states={"wealth": wealth_grid}, functions={"utility": _wealth_utility}
             ),
         },
         edges=Phased(
@@ -1047,11 +1050,11 @@ def test_visited_terminal_regime_accepts_and_seeds_a_history() -> None:
         regime_id_class=PhasedRegimeId,
         initial_nodes={20: "dead"},
         regimes={
-            "alive": Regime(functions={"utility": _zero}),
-            "believed": Regime(functions={"utility": _zero}),
             "dead": Regime(
                 states={"shock": _normal_shock()}, functions={"utility": _shock_utility}
             ),
+            "believed": Regime(functions={"utility": _zero}),
+            "alive": Regime(functions={"utility": _zero}),
         },
         edges={},
     )
@@ -1085,7 +1088,7 @@ def _pair_model(*, a: Regime, b: Regime) -> Model:
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
         regime_id_class=PairRegimeId,
         initial_nodes={20: ("a", "b")},
-        regimes={"a": a, "b": b, "dead": Regime(functions={"utility": _zero})},
+        regimes={"dead": Regime(functions={"utility": _zero}), "b": b, "a": a},
         edges={
             "a": {"a": (20,), "dead": (21,)},
             "b": {"b": (20,), "dead": (21,)},
@@ -1235,7 +1238,7 @@ def test_missing_entry_column_reports_the_same_error_with_and_without_paths(
 
 def _runtime_cache_sizes(model: Model) -> tuple[int, ...]:
     sizes = []
-    for regimes in model._simulate_runtime_regimes.values():
+    for regimes in model._simulate_runtime_regimes.entries.values():
         executor = next(iter(regimes.values())).simulation.programs.executor
         assert isinstance(executor, SimulationRuntime)
         sizes.append(len(executor.cache))
@@ -1430,9 +1433,13 @@ def _health_utility(health: DiscreteState) -> ScalarFloat:
 @pytest.fixture
 def staged_health_model() -> Model:
     """Draw health only when the alive regime acts, once per economic period."""
-    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    health = DiscreteGrid(category_class=test_law_reading_a_realized_draw.Health)
     return Model(
         regimes={
+            "idle": Regime(functions={"utility": _zero}),
+            "dead": Regime(
+                states={"health": health}, functions={"utility": _health_utility}
+            ),
             "alive": Regime(
                 states={"health": health},
                 state_transitions={
@@ -1442,12 +1449,8 @@ def staged_health_model() -> Model:
                 },
                 functions={"utility": _health_utility},
             ),
-            "dead": Regime(
-                states={"health": health}, functions={"utility": _health_utility}
-            ),
-            "idle": Regime(functions={"utility": _zero}),
         },
-        stages={"early": ("idle",), "late": ("alive", "dead")},
+        stages=(("early", ("idle",)), ("late", ("alive", "dead"))),
         regime_id_class=StagedRegimeId,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={
@@ -1498,10 +1501,12 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
     *, budget: int | None
 ) -> None:
     """Two targets of one transition read different steps of the same path."""
-    health = DiscreteGrid(test_law_reading_a_realized_draw.Health)
+    health = DiscreteGrid(category_class=test_law_reading_a_realized_draw.Health)
     terminal = Regime(states={"health": health}, functions={"utility": _health_utility})
     model = Model(
         regimes={
+            "idle": terminal,
+            "dead": terminal,
             "alive": Regime(
                 states={"health": health},
                 state_transitions={
@@ -1511,10 +1516,8 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
                 },
                 functions={"utility": _health_utility},
             ),
-            "dead": terminal,
-            "idle": terminal,
         },
-        stages={"early": ("alive",), "middle": ("dead",), "late": ("idle",)},
+        stages=(("early", ("alive",)), ("middle", ("dead",)), ("late", ("idle",))),
         regime_id_class=StagedRegimeId,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
         edges={
@@ -1539,3 +1542,24 @@ def test_staged_shock_path_supplies_each_target_its_own_column(
     assert frame.loc[frame["regime_name"] != "alive"].set_index("regime_name")[
         "health"
     ].to_dict() == {"dead": 1, "idle": 0}
+
+
+@pytest.mark.parametrize(
+    "names", [("unknown_a", "unknown_b"), ("unknown_b", "unknown_a")]
+)
+def test_every_path_that_is_not_a_simulation_shock_is_named(
+    names: tuple[str, str],
+) -> None:
+    """One error names every supplied path that is not a simulation shock."""
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _model().simulate(
+            params={"discount_factor": 0.9},
+            initial_conditions=_initial(),
+            shock_paths={name: np.zeros(3) for name in names},
+            log_level="off",
+        )
+    assert re.search(
+        r"'unknown_a' is not a simulation shock.*'unknown_b' is not a simulation",
+        str(info.value),
+        flags=re.DOTALL,
+    )

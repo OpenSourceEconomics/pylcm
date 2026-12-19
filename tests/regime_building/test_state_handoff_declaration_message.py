@@ -10,7 +10,7 @@ Only the model's state slot establishes the model-level origin: a model action
 of the same name, masked on the target, leaves a regime-local state local.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 import jax.numpy as jnp
 import pytest
@@ -34,6 +34,7 @@ from lcm.typing import (
     ActionName,
     ContinuousAction,
     ContinuousState,
+    DiscreteState,
     FloatND,
     ScalarInt,
 )
@@ -56,7 +57,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _retired_utility(*, wealth: ContinuousState, pension_group: ScalarInt) -> FloatND:
+def _retired_utility(
+    *, wealth: ContinuousState, pension_group: DiscreteState
+) -> FloatND:
     return wealth + pension_group
 
 
@@ -146,7 +149,7 @@ def _build_model(
     )
 
 
-_PENSION_GROUP = DiscreteGrid(PensionGroup)
+_PENSION_GROUP = DiscreteGrid(category_class=PensionGroup)
 
 
 @pytest.mark.parametrize(
@@ -233,7 +236,7 @@ def _build_provenance_model(
     carried: bool,
     action_name: ActionName,
     duplicate_state: bool = False,
-    stages: Mapping[str, Sequence[str]] | None = None,
+    stages: tuple[tuple[str, tuple[str, ...]], ...] | None = None,
 ) -> Model:
     """Reach a target-local state 'x' from a source that has no state 'x'.
 
@@ -255,17 +258,17 @@ def _build_provenance_model(
     )
     return Model(
         regimes={
-            "source": Regime(functions={"utility": source_utility}),
+            "terminal": Regime(
+                actions={action_name: None},
+                functions={"utility": _provenance_terminal_utility},
+            ),
             "target": Regime(
                 states={"x": declaration},
                 actions={action_name: None},
                 state_transitions={"x": fixed_transition("x")},
                 functions={"utility": _provenance_state_utility},
             ),
-            "terminal": Regime(
-                actions={action_name: None},
-                functions={"utility": _provenance_terminal_utility},
-            ),
+            "source": Regime(functions={"utility": source_utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=ProvenanceRegimeId,
@@ -331,7 +334,7 @@ def test_handoff_error_in_a_staged_model_names_the_period_of_each_end() -> None:
         _build_provenance_model(
             carried=False,
             action_name="choice",
-            stages={"move": ("source",), "transfer": ("target", "terminal")},
+            stages=(("move", ("source",)), ("transfer", ("target", "terminal"))),
         )
     assert "period 0 (age 0.0), source 'source' -> period 0 (age 0.0)" in str(
         captured.value

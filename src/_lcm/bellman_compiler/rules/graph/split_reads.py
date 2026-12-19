@@ -11,8 +11,6 @@ costs both. Under a nonlinear certainty equivalent no draw may be summed before 
 transform, which needs V' at every node, so each target is read jointly.
 """
 
-from collections.abc import Sequence
-
 from _lcm.bellman_compiler.ir.graph import Factor
 from _lcm.bellman_compiler.rules.base import (
     Condition,
@@ -45,19 +43,19 @@ def refusal(certainty_equivalent: CertaintyEquivalent | None) -> str:
 
 
 def alternatives(
-    *, enabled: set[RuleName], certainty_equivalent: CertaintyEquivalent | None
-) -> list[bool]:
+    *, enabled: frozenset[RuleName], certainty_equivalent: CertaintyEquivalent | None
+) -> tuple[bool, ...]:
     """Return the lowerings the search costs: split reads first, then joint ones."""
     if NAME in enabled and not refusal(certainty_equivalent):
-        return [True, False]
-    return [False]
+        return (True, False)
+    return (False,)
 
 
 def decide(
     *,
-    reads: Sequence[Factor],
+    reads: tuple[Factor, ...],
     split: bool,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     certainty_equivalent: CertaintyEquivalent | None,
 ) -> Decision:
     """Return the rule's decision for one lowering of a regime with off-grid reads."""

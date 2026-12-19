@@ -1,8 +1,8 @@
 """The primitive registry: per step kind, one rule per concern.
 
 As JAX keeps per-primitive rule tables (`def_abstract_eval`, `def_impl`,
-`primitive_jvps`, `primitive_batchers`), each step kind of a plan registers its rules
-here:
+`primitive_jvps`, `primitive_batchers`), each step kind of a plan declares its rules
+in one `Primitive`, and the package collects them by kind:
 
 - `abstract_eval`: the axes of the step's table, from its inputs' (the planner builds
   steps by it, before any data exists); by default the inputs' axes less those it
@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
+from _lcm.bellman_compiler.ir.params import Params
 from _lcm.bellman_compiler.ir.steps import Schedule, Step, StepKind
 from _lcm.bellman_compiler.primitives.env import (
     Blocks,
@@ -51,6 +52,8 @@ class EvalContext:
     period: Period
     v_next: ValueInputs
     schedule: Schedule
+    params: Params
+    """The program's parameters, as the factors' functions read them."""
 
 
 @runtime_checkable
@@ -87,10 +90,18 @@ class TableBytesRule(Protocol):
 
 @runtime_checkable
 class TempBytesRule(Protocol):
-    """The bytes a step needs while it runs, beyond its inputs and output (whole)."""
+    """The bytes a step needs while it runs, beyond its inputs and output (whole).
+
+    `workspace`: the step's chunk workspace as the plan measured it, or None.
+    """
 
     def __call__(
-        self, *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]
+        self,
+        *,
+        ir: BellmanIR,
+        step: Step,
+        inputs: tuple[Step, ...],
+        workspace: int | None,
     ) -> int: ...
 
 
@@ -105,7 +116,7 @@ def entries(*, ir: BellmanIR, step: Step) -> int:
 
 def joint_axes(*, ir: BellmanIR, inputs: tuple[Step, ...]) -> tuple[VarName, ...]:
     """Return the union of the inputs' axes, in the IR's order."""
-    return ir.order(set[VarName]().union(*(s.axes for s in inputs)))
+    return ir.order(frozenset[VarName]().union(*(s.axes for s in inputs)))
 
 
 def reduced_axes(
@@ -131,10 +142,12 @@ def masked_table_bytes(*, ir: BellmanIR, step: Step) -> int:
     return ir.size(step.axes) * 9
 
 
-def result_temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def result_temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """Elementwise, or an add fused into its reduction: XLA materializes the result
     only (once more while it is finalized)."""
-    del inputs
+    del inputs, workspace
     return ir.size(step.axes) * 8
 
 
@@ -153,21 +166,25 @@ class Primitive:
     doc: str = field(default="", repr=False)
 
 
-PRIMITIVES: dict[StepKind, Primitive] = {}
+def by_kind(*, primitives: tuple[Primitive, ...]) -> frozendict[StepKind, Primitive]:
+    """Return the primitives by step kind; each kind is registered once."""
+    kinds = tuple(primitive.kind for primitive in primitives)
+    for kind in kinds:
+        if kinds.count(kind) > 1:
+            msg = f"the step kind {kind!r} is registered twice"
+            raise ValueError(msg)
+    return frozendict({primitive.kind: primitive for primitive in primitives})
 
 
-def register(primitive: Primitive) -> Primitive:
-    """Register a step kind's rules; each kind is registered once."""
-    if primitive.kind in PRIMITIVES:
-        msg = f"the step kind {primitive.kind!r} is registered twice"
-        raise ValueError(msg)
-    PRIMITIVES[primitive.kind] = primitive
-    return primitive
-
-
-def infer(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> Step:
+def infer(
+    *,
+    primitives: frozendict[StepKind, Primitive],
+    ir: BellmanIR,
+    step: Step,
+    inputs: tuple[Step, ...],
+) -> Step:
     """Return the step with its axes and work, by its primitive's rules."""
-    primitive = PRIMITIVES[step.kind]
+    primitive = primitives[step.kind]
     step = dataclasses.replace(
         step, axes=primitive.abstract_eval(ir=ir, step=step, inputs=inputs)
     )
@@ -176,9 +193,15 @@ def infer(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> Step:
     )
 
 
-def run_step(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
+def run_step(
+    *,
+    primitives: frozendict[StepKind, Primitive],
+    ctx: EvalContext,
+    step: Step,
+    env: Env,
+) -> EnvTable:
     """Evaluate one step by the rule its mode needs; return its table."""
-    primitive = PRIMITIVES.get(step.kind)
+    primitive = primitives.get(step.kind)
     if primitive is None:
         msg = f"no primitive is registered for the step kind {step.kind!r}"
         raise NotImplementedError(msg)

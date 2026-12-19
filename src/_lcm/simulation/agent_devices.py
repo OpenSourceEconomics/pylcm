@@ -1,6 +1,5 @@
 """One forward-device selection shared by compilation, profiles and carriers."""
 
-from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -8,6 +7,7 @@ import jax
 from _lcm.engine import Regime, placed_devices_for_ids
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import values_by_position
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -23,7 +23,7 @@ class _AgentDeviceExecutor(Protocol):
 
 def simulation_agent_devices(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     execution: ResolvedExecution | None = None,
 ) -> tuple[jax.Device, ...]:
@@ -41,7 +41,10 @@ def simulation_agent_devices(
             return devices
     else:
         executors = tuple(
-            regime.simulation.programs.executor for regime in regimes.values()
+            regime.simulation.programs.executor
+            for regime in values_by_position(
+                mapping=regimes, position=lambda item: item.regime_id
+            )
         )
         bound = tuple(
             item for item in executors if isinstance(item, _AgentDeviceExecutor)

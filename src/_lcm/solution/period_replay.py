@@ -17,23 +17,26 @@ and reports `layout`.
 
 import dataclasses
 import logging
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
-from typing import Literal, NotRequired, TypedDict, TypeGuard, cast
+from typing import Literal, cast
 
 import cloudpickle
 import jax
 import numpy as np
 
 from _lcm.engine import Regime, StateActionSpace, _RegimeSharding
-from _lcm.execution.abstract_program_inputs import abstract_program_inputs
+from _lcm.execution.abstract_program_inputs import (
+    abstract_program_inputs,
+    planned_for_moving_reads,
+)
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
     MaterializedCoreProgram,
+    SolveBuildContext,
     _value_read_argument_leaf,
     core_program_graph,
+    core_program_order,
     materialize_core_program,
     select_programs,
 )
@@ -56,8 +59,8 @@ from _lcm.solution.backward_induction import (
     _attach_resolved_output_layout,
     _edge_kwargs,
     _resolve_program_for_execution,
+    _resolve_value_input_transfer_plan,
     _run_period_kernel,
-    _width_key,
 )
 from _lcm.solution.period_capture import (
     _PAYLOAD_NAME,
@@ -77,6 +80,8 @@ from _lcm.solution.period_capture import (
 )
 from _lcm.time import TimeAxis, age_at
 from _lcm.typing import RegimeName, ValueND
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey, KernelOutput
 from lcm.typing import ContinuousState, DiscreteState
@@ -106,7 +111,14 @@ type _KernelKwargsLeaf = (
 )
 
 
-class PeriodCapturePayload(TypedDict):
+# Width per execution axis of every core.
+type CoreTileWidths = frozendict[str, frozendict[str, int]]
+
+type _Unpickled = object  # noqa: PAN001 - an unpickled capture entry holds any object until the reader narrows it
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class PeriodCapturePayload:
     """What a period capture records, as replay reads it back."""
 
     regime: Regime
@@ -116,16 +128,17 @@ class PeriodCapturePayload(TypedDict):
     """Index of the captured period in the model horizon."""
 
     kernel_kwargs: PeriodKernelKwargs
-    """The arguments the period adapter was called with."""
+    """The arguments the period adapter was called with.
 
-    core_tile_widths: Mapping[str, Mapping[str, int]]
+    Every regime's next-period value is present: one the capture did not hold
+    is its template.
+    """
+
+    core_tile_widths: frozendict[str, frozendict[str, int]]
     """Width per execution axis of every core, keyed by core name."""
 
-    layouts: NotRequired[PeriodLayouts]
+    layouts: PeriodLayouts | None = None
     """The device layout the period ran on, when the capture recorded one."""
-
-    next_value_templates: NotRequired[Mapping[RegimeName, jax.ShapeDtypeStruct]]
-    """Each regime's value shape and dtype, when the inputs hold only computed ones."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -167,28 +180,53 @@ def replay_period(*, directory: Path) -> PeriodReplay:
     """
     payload = _load_capture_payload(directory=directory)
 
-    regime = payload["regime"]
-    period = payload["period"]
-    kernel_kwargs = payload["kernel_kwargs"]
-    core_tile_widths = payload["core_tile_widths"]
+    regime = payload.regime
+    period = payload.period
+    kernel_kwargs = payload.kernel_kwargs
+    core_tile_widths = payload.core_tile_widths
 
-    output = _run_period_kernel(
+    output = run_recorded_period(
         regime=regime,
-        capture_target=None,
         compiled_cores=_compile_cores_for_one_period(
             regime=regime,
             period=period,
             kernel_kwargs=kernel_kwargs,
             core_tile_widths=core_tile_widths,
         ),
-        **kernel_kwargs,
+        kernel_kwargs=kernel_kwargs,
     )
     return PeriodReplay(
-        regime_name=kernel_kwargs["regime_name"],
+        regime_name=kernel_kwargs.regime_name,
         period=period,
-        age=age_at(ages=kernel_kwargs["ages"], step=period),
+        age=age_at(ages=kernel_kwargs.ages, step=period),
         output=output,
         scope="logical",
+    )
+
+
+def run_recorded_period(
+    *,
+    regime: Regime,
+    compiled_cores: frozendict[str, PlannedCore],
+    kernel_kwargs: PeriodKernelKwargs,
+) -> KernelOutput:
+    """Dispatch one recorded regime-period through the solve's own funnel."""
+    return _run_period_kernel(
+        regime=regime,
+        regime_name=kernel_kwargs.regime_name,
+        period=kernel_kwargs.period,
+        compiled_cores=compiled_cores,
+        capture_target=None,
+        state_action_space=kernel_kwargs.state_action_space,
+        flat_params=kernel_kwargs.flat_params,
+        ages=kernel_kwargs.ages,
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
+        next_regime_to_continuation=kernel_kwargs.next_regime_to_continuation,
+        logger=kernel_kwargs.logger,
+        next_edge_to_V_arr=kernel_kwargs.next_edge_to_V_arr,
+        period_solution=kernel_kwargs.period_solution,
+        retain_replay=kernel_kwargs.retain_replay,
+        selected_artifact_keys=kernel_kwargs.selected_artifact_keys,
     )
 
 
@@ -211,22 +249,20 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
         raise ValueError(msg)
     with (directory / _PAYLOAD_NAME).open("rb") as stream:
         payload = cloudpickle.load(stream)
-    if not _is_period_capture_payload(payload):
+    if not isinstance(payload, dict):
         msg = "A period capture payload must be a dictionary."
         raise TypeError(msg)
-    loaded = payload.copy()
-    loaded["core_tile_widths"] = _normalize_core_tile_widths(
-        raw=payload["core_tile_widths"]
-    )
+    _fail_if_capture_entries_are_malformed(payload)
+    raw = payload["kernel_kwargs"]
+    held = raw["next_regime_to_V_arr"]
+    core_tile_widths = _normalize_core_tile_widths(raw=payload["core_tile_widths"])
     if "next_value_templates" in payload:
         # The capture held only the values the solve had computed. Every other
         # regime keeps its place as a template on the default device, where
         # every unpickled array lands; no program reads it, and nothing is
         # allocated for it.
-        kernel_kwargs = payload["kernel_kwargs"].copy()
-        held = kernel_kwargs["next_regime_to_V_arr"]
         default = jax.sharding.make_single_device_sharding(jax.devices()[0])
-        kernel_kwargs["next_regime_to_V_arr"] = MappingProxyType(
+        held = frozendict(
             {
                 name: held[name]
                 if name in held
@@ -236,23 +272,34 @@ def _load_capture_payload(*, directory: Path) -> PeriodCapturePayload:
                 for name, template in payload["next_value_templates"].items()
             }
         )
-        loaded["kernel_kwargs"] = kernel_kwargs
-    return loaded
+    kernel_kwargs = PeriodKernelKwargs(
+        **raw
+        | {
+            "next_regime_to_V_arr": held,
+            "period_solution": frozendict(raw["period_solution"]),
+        }
+    )
+    layouts = payload.get(LAYOUTS_KEY)
+    if layouts is not None and not isinstance(layouts, PeriodLayouts):
+        msg = f"A capture's {LAYOUTS_KEY!r} block must be a PeriodLayouts."
+        raise TypeError(msg)
+    return PeriodCapturePayload(
+        regime=payload["regime"],
+        period=payload["period"],
+        kernel_kwargs=kernel_kwargs,
+        core_tile_widths=core_tile_widths,
+        layouts=layouts,
+    )
 
 
-def _is_period_capture_payload(
-    obj: object,  # noqa: PAN001 - an unpickled payload is any object until narrowed
+def _fail_if_capture_entries_are_malformed(
+    obj: dict[str, object],  # noqa: PAN001, IMM001 - pickle: an unpickled payload holds any object until narrowed
     /,
-) -> TypeGuard[PeriodCapturePayload]:
-    """Whether `obj` is a dictionary holding every required capture entry.
+) -> None:
+    """Refuse a capture lacking a required entry or holding one at the wrong type.
 
-    Returns `False` for anything but a dictionary. A dictionary that lacks a
-    required entry, or holds one at the wrong top-level type, is refused naming
-    that entry. The optional `layouts` block is checked where it is read, by
-    `_require_period_layouts`.
+    The error names that entry.
     """
-    if not isinstance(obj, dict):
-        return False
     for key in ("regime", "period", "kernel_kwargs", "core_tile_widths"):
         if key not in obj:
             msg = f"Period capture is missing required {key!r}."
@@ -269,59 +316,73 @@ def _is_period_capture_payload(
                 f"({type(obj[key]).__name__})."
             )
             raise TypeError(msg)
-    return True
 
 
-def _normalize_core_tile_widths(
-    *, raw: Mapping[str, Mapping[str, int]]
-) -> MappingProxyType[str, MappingProxyType[str, int]]:
+def _normalize_core_tile_widths(*, raw: _Unpickled) -> CoreTileWidths:
     """Validate and freeze the portable width map stored in a capture."""
     if not isinstance(raw, Mapping):
         msg = "Period capture 'core_tile_widths' must be a mapping."
         raise TypeError(msg)
 
-    normalized: dict[str, MappingProxyType[str, int]] = {}
-    for core_name, raw_widths in raw.items():
-        if not isinstance(core_name, str) or not core_name:
-            msg = "Captured core names must be non-empty strings."
-            raise TypeError(msg)
-        if not isinstance(raw_widths, Mapping):
-            msg = f"Captured tile widths for core {core_name!r} must be a mapping."
-            raise TypeError(msg)
+    # Every failure is named: the type failures in one `TypeError`, raised first,
+    # then the nonpositive widths in one `ValueError`.
+    found = tuple(
+        _core_tile_width_errors(core_name=core_name, raw_widths=raw[core_name])
+        for core_name in in_message_order(frozenset(raw))
+    )
+    type_errors = tuple(error for errors, _ in found for error in errors)
+    if type_errors:
+        raise TypeError(format_messages(type_errors))
+    value_errors = tuple(error for _, errors in found for error in errors)
+    if value_errors:
+        raise ValueError(format_messages(value_errors))
+    return frozendict(
+        {core_name: frozendict(raw_widths) for core_name, raw_widths in raw.items()}
+    )
 
-        widths: dict[str, int] = {}
-        for axis_name, width in raw_widths.items():
-            if not isinstance(axis_name, str) or not axis_name:
-                msg = (
-                    f"Captured tile-width names for core {core_name!r} must be "
-                    "non-empty strings."
-                )
-                raise TypeError(msg)
-            if type(width) is not int:
-                msg = (
-                    f"Captured tile width for {core_name!r}/{axis_name!r} must be "
-                    "an exact integer."
-                )
-                raise TypeError(msg)
-            if width <= 0:
-                msg = (
-                    f"Captured tile width for {core_name!r}/{axis_name!r} must be "
-                    "positive."
-                )
-                raise ValueError(msg)
-            widths[axis_name] = width
-        normalized[core_name] = MappingProxyType(widths)
-    return MappingProxyType(normalized)
+
+def _core_tile_width_errors(
+    *, core_name: _Unpickled, raw_widths: _Unpickled
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Name what is malformed in one core's captured widths: type, value errors."""
+    if not isinstance(core_name, str) or not core_name:
+        return (
+            f"Captured core names must be non-empty strings, not {core_name!r}.",
+        ), ()
+    if not isinstance(raw_widths, Mapping):
+        return (
+            (f"Captured tile widths for core {core_name!r} must be a mapping.",),
+            (),
+        )
+    type_errors = []
+    value_errors = []
+    for axis_name in in_message_order(frozenset(raw_widths)):
+        width = raw_widths[axis_name]
+        if not isinstance(axis_name, str) or not axis_name:
+            type_errors.append(
+                f"Captured tile-width names for core {core_name!r} must be "
+                f"non-empty strings, not {axis_name!r}."
+            )
+        elif type(width) is not int:
+            type_errors.append(
+                f"Captured tile width for {core_name!r}/{axis_name!r} must be "
+                "an exact integer."
+            )
+        elif width <= 0:
+            value_errors.append(
+                f"Captured tile width for {core_name!r}/{axis_name!r} must be positive."
+            )
+    return tuple(type_errors), tuple(value_errors)
 
 
 def _require_exact_core_tile_widths(
     *,
-    raw: Mapping[str, Mapping[str, int]],
-    core_names: tuple[str, ...],
-) -> MappingProxyType[str, MappingProxyType[str, int]]:
+    raw: CoreTileWidths,
+    core_names: frozenset[str],
+) -> frozendict[str, frozendict[str, int]]:
     """Require one captured width map for every selected replay core."""
     widths = _normalize_core_tile_widths(raw=raw)
-    expected = frozenset(core_names)
+    expected = core_names
     actual = frozenset(widths)
     if actual != expected:
         missing = sorted(expected - actual)
@@ -339,11 +400,11 @@ def _compile_cores_for_one_period(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodCompileInputs,
-    core_tile_widths: Mapping[str, Mapping[str, int]],
-    core_donations: Mapping[str, tuple[str, ...]] = MappingProxyType({}),
-    recorded_core_layouts: Mapping[str, CoreLayoutDescriptor] | None = None,
-    replay_devices_by_id: Mapping[int, jax.Device] = MappingProxyType({}),
-) -> MappingProxyType[str, PlannedCore]:
+    core_tile_widths: CoreTileWidths,
+    core_donations: frozendict[str, tuple[str, ...]] = frozendict({}),
+    recorded_core_layouts: frozendict[str, CoreLayoutDescriptor] | None = None,
+    replay_devices_by_id: frozendict[int, jax.Device] = frozendict({}),
+) -> frozendict[str, PlannedCore]:
     """Lower and compile the cores of a single period.
 
     The solve loop compiles every regime-period up front and deduplicates
@@ -373,38 +434,66 @@ def _compile_cores_for_one_period(
     )
     graph = select_programs(
         graph=core_program_graph(kernel=period_kernel),
-        retain_replay=kernel_kwargs["retain_replay"],
-        selected_artifact_keys=kernel_kwargs["selected_artifact_keys"],
+        retain_replay=kernel_kwargs.retain_replay,
+        selected_artifact_keys=kernel_kwargs.selected_artifact_keys,
     )
     if any(program.invariant_binding is not None for program in graph.values()):
         msg = (
-            f"Regime {kernel_kwargs['regime_name']!r} is solved one invariant code "
+            f"Regime {kernel_kwargs.regime_name!r} is solved one invariant code "
             f"at a time in period {period}, and such a period cannot be replayed."
         )
         raise ExecutionPlanningError(msg)
     captured_widths = _require_exact_core_tile_widths(
         raw=core_tile_widths,
-        core_names=tuple(graph),
+        core_names=frozenset(graph),
     )
+
     compiled: dict[str, PlannedCore] = {}
-    producers: dict[str, MappingProxyType[Hashable, ResolvedProducer]] = {}
+    producers: dict[str, ResolvedProducer] = {}
     consumed = consumed_producer_names(graph=graph)
-    for core_name in topological_program_order(graph=graph):
+    declared = core_program_order(kernel=period_kernel)
+    for core_name in topological_program_order(
+        graph=graph, order=tuple(name for name in declared if name in graph)
+    ):
         declaration = graph[core_name]
         materialized = materialize_core_program(program=declaration, context=context)
-        templates = internal_input_templates(program=materialized, producers=producers)
+        templates = internal_input_templates(
+            program=materialized, producers=frozendict(producers)
+        )
         widths = captured_widths[core_name]
-        source_value_template = kernel_kwargs["next_regime_to_V_arr"][
-            kernel_kwargs["regime_name"]
+        source_value_template = kernel_kwargs.next_regime_to_V_arr[
+            kernel_kwargs.regime_name
         ]
+        # The solve planned this program when one of its reads moves its value,
+        # and recorded a plan only then; the replay restores that plan and plans
+        # the program for it alike. Without a record, the reads are resolved
+        # as the logical replay's own planned program would take them.
+        recorded = (
+            None if recorded_core_layouts is None else recorded_core_layouts[core_name]
+        )
         input_transfer_plan = (
-            _restore_input_transfer_plan(
-                program=materialized,
-                recorded=recorded_core_layouts[core_name],
+            None
+            if recorded is None
+            else _restore_input_transfer_plan(
+                program=dataclasses.replace(
+                    materialized, disposition=CoreExecutionDisposition.PLANNED
+                )
+                if recorded.input_transfer_plan
+                else materialized,
+                recorded=recorded,
                 devices_by_id=replay_devices_by_id,
             )
-            if recorded_core_layouts is not None
-            else None
+        )
+        materialized = planned_for_moving_reads(
+            program=materialized,
+            transfers=_resolve_value_input_transfer_plan(
+                program=materialized,
+                source_value_template=source_value_template,
+                source=(kernel_kwargs.regime_name, period, core_name),
+            )
+            if input_transfer_plan is None
+            else input_transfer_plan,
+            consumer=(kernel_kwargs.regime_name, period, core_name),
         )
         if input_transfer_plan is not None:
             # Lower against the operand descriptors the solve lowers against: an
@@ -416,36 +505,34 @@ def _compile_cores_for_one_period(
                 program=materialized,
                 transfers=input_transfer_plan,
                 execution_sharding=source_value_template.sharding,
+                consumer=(kernel_kwargs.regime_name, period, core_name),
             )
         resolved = _resolve_program_for_execution(
             program=materialized,
             tile_widths=widths,
             source_value_template=source_value_template,
-            source=(kernel_kwargs["regime_name"], period, core_name),
+            source=(kernel_kwargs.regime_name, period, core_name),
             input_transfer_plan=input_transfer_plan,
             abstract_inputs=input_transfer_plan is not None,
         )
         if core_name in consumed:
-            records: dict[Hashable, ResolvedProducer] = {
-                _width_key(widths=resolved.tile_widths): resolve_producer(
-                    program=resolved, templates=templates
-                )
-            }
-            candidates = MappingProxyType(records)
-            assert_width_invariant_internal_outputs(candidates=candidates)
-            producers[core_name] = candidates
-        state_action_space = cast("StateActionSpace", context.state_action_space)
-        state_order = tuple(state_action_space.states)
+            producer = resolve_producer(program=resolved, templates=templates)
+            assert_width_invariant_internal_outputs(candidates=(producer,))
+            producers[core_name] = producer
+        state_action_space = context.state_action_space
+        state_order = state_action_space.state_names
         layout = resolve_output_layout(
             core_key=core_name,
-            value_template=context.next_regime_to_V_arr[kernel_kwargs["regime_name"]],
+            value_template=context.next_regime_to_V_arr[kernel_kwargs.regime_name],
             state_order=state_order,
             output_roles=resolved.output_roles,
         )
         donated = tuple(core_donations.get(core_name, ()))
         jitted = jax.jit(
             resolved.function,
-            static_argnames=tuple(resolved.static_kwargs),
+            static_argnames=tuple(
+                axis.width_keyword for axis in resolved.requirements.axes
+            ),
             out_shardings=layout.out_shardings,
             donate_argnames=donated or None,
         )
@@ -456,9 +543,7 @@ def _compile_cores_for_one_period(
             lowered=lowered,
             output_roles=resolved.output_roles,
             layout=layout,
-            label=(
-                f"{kernel_kwargs['regime_name']} {core_name} (replay period {period})"
-            ),
+            label=(f"{kernel_kwargs.regime_name} {core_name} (replay period {period})"),
         )
         executable = lowered.compile()
         compiled[core_name] = _attach_resolved_output_layout(
@@ -470,7 +555,7 @@ def _compile_cores_for_one_period(
             donated_arguments=donated,
             name=core_name,
         )
-    return MappingProxyType(compiled)
+    return frozendict(compiled)
 
 
 def _core_build_context_for_one_period(
@@ -478,7 +563,7 @@ def _core_build_context_for_one_period(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodCompileInputs,
-) -> CoreBuildContext:
+) -> SolveBuildContext:
     """Build the immutable program context shared by replay and memory analysis."""
     # A source declaring gated edges reads its targets' folded continuation in
     # place of their raw V, so the kernel is compiled against a pytree the raw
@@ -489,16 +574,16 @@ def _core_build_context_for_one_period(
     # builder neither reads nor asserts it.
     edge_kwargs = _edge_kwargs(
         regime=regime,
-        regime_name=kernel_kwargs["regime_name"],
-        next_edge_to_V_arr=kernel_kwargs["next_edge_to_V_arr"],
+        regime_name=kernel_kwargs.regime_name,
+        next_edge_to_V_arr=kernel_kwargs.next_edge_to_V_arr,
     )
-    return CoreBuildContext(
-        state_action_space=kernel_kwargs["state_action_space"],
-        next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
-        next_regime_to_continuation=kernel_kwargs["next_regime_to_continuation"],
-        flat_params=kernel_kwargs["flat_params"],
+    return SolveBuildContext(
+        state_action_space=kernel_kwargs.state_action_space,
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
+        next_regime_to_continuation=kernel_kwargs.next_regime_to_continuation,
+        flat_params=kernel_kwargs.flat_params,
         period=period,
-        ages=kernel_kwargs["ages"],
+        ages=kernel_kwargs.ages,
         edge_regime_to_V_arr=edge_kwargs.get("edge_regime_to_V_arr"),
     )
 
@@ -509,7 +594,9 @@ _SUPPORTED_LAYOUT_ROUTES = frozenset(
 
 
 def replay_period_on_recorded_layout(
-    *, directory: Path, devices: Sequence[jax.Device]
+    *,
+    directory: Path,
+    devices: tuple[jax.Device, ...],
 ) -> PeriodReplay:
     """Re-run a captured regime-period on the device layout it was solved on.
 
@@ -553,24 +640,26 @@ def replay_period_on_recorded_layout(
     kernel_kwargs, compiled_cores = prepare_recorded_period(
         payload=payload, directory=directory, devices=devices
     )
-    output = _run_period_kernel(
-        regime=payload["regime"],
-        capture_target=None,
+    output = run_recorded_period(
+        regime=payload.regime,
         compiled_cores=compiled_cores,
-        **kernel_kwargs,
+        kernel_kwargs=kernel_kwargs,
     )
     return PeriodReplay(
-        regime_name=kernel_kwargs["regime_name"],
-        period=payload["period"],
-        age=age_at(ages=kernel_kwargs["ages"], step=payload["period"]),
+        regime_name=kernel_kwargs.regime_name,
+        period=payload.period,
+        age=age_at(ages=kernel_kwargs.ages, step=payload.period),
         output=output,
         scope="layout",
     )
 
 
 def prepare_recorded_period(
-    *, payload: PeriodCapturePayload, directory: Path, devices: Sequence[jax.Device]
-) -> tuple[PeriodKernelKwargs, MappingProxyType[str, PlannedCore]]:
+    *,
+    payload: PeriodCapturePayload,
+    directory: Path,
+    devices: tuple[jax.Device, ...],
+) -> tuple[PeriodKernelKwargs, frozendict[str, PlannedCore]]:
     """Restore and check the recorded layout without executing the period."""
     layouts = _require_period_layouts(payload=payload, directory=directory)
     recorded_cores = _require_recorded_cores(layouts=layouts, directory=directory)
@@ -578,7 +667,7 @@ def prepare_recorded_period(
     device_by_recorded_id = _device_substitution(
         recorded_ids=layouts.device_ids, devices=devices
     )
-    recorded_cores = MappingProxyType(
+    recorded_cores = frozendict(
         {
             name: _substitute_core_layout(
                 core=core, device_by_recorded_id=device_by_recorded_id
@@ -586,10 +675,10 @@ def prepare_recorded_period(
             for name, core in recorded_cores.items()
         }
     )
-    regime = payload["regime"]
-    period = payload["period"]
+    regime = payload.regime
+    period = payload.period
     kernel_kwargs = _restore_recorded_layout(
-        kernel_kwargs=payload["kernel_kwargs"],
+        kernel_kwargs=payload.kernel_kwargs,
         leaves=layouts.leaves,
         device_by_recorded_id=device_by_recorded_id,
     )
@@ -599,12 +688,10 @@ def prepare_recorded_period(
         regime=regime,
         period=period,
         kernel_kwargs=kernel_kwargs,
-        core_tile_widths=payload["core_tile_widths"],
+        core_tile_widths=payload.core_tile_widths,
         recorded_core_layouts=recorded_cores,
-        replay_devices_by_id=MappingProxyType(
-            {int(device.id): device for device in devices}
-        ),
-        core_donations=MappingProxyType(
+        replay_devices_by_id=frozendict({int(device.id): device for device in devices}),
+        core_donations=frozendict(
             {
                 core_name: core.donated_arguments
                 for core_name, core in recorded_cores.items()
@@ -622,7 +709,7 @@ def _require_period_layouts(
     *, payload: PeriodCapturePayload, directory: Path
 ) -> PeriodLayouts:
     """Return the capture's layout block, refusing a capture that has none."""
-    layouts = payload.get(LAYOUTS_KEY)
+    layouts = payload.layouts
     if layouts is None:
         msg = (
             f"The capture in {directory} records no {LAYOUTS_KEY!r} block, so its "
@@ -630,9 +717,6 @@ def _require_period_layouts(
             "which reports scope 'logical'."
         )
         raise ValueError(msg)
-    if not isinstance(layouts, PeriodLayouts):
-        msg = f"A capture's {LAYOUTS_KEY!r} block must be a PeriodLayouts."
-        raise TypeError(msg)
     if layouts.route not in _SUPPORTED_LAYOUT_ROUTES:
         msg = (
             f"replay_period_on_recorded_layout supports route(s) "
@@ -645,7 +729,7 @@ def _require_period_layouts(
 
 def _require_recorded_cores(
     *, layouts: PeriodLayouts, directory: Path
-) -> MappingProxyType[str, CoreLayoutDescriptor]:
+) -> frozendict[str, CoreLayoutDescriptor]:
     """Return the recorded core layouts, refusing a capture missing any of them.
 
     A core whose executable published no input or output shardings — the eager
@@ -663,7 +747,7 @@ def _require_recorded_cores(
             "replay_period, which reports scope 'logical'."
         )
         raise ValueError(msg)
-    return MappingProxyType(
+    return frozendict(
         {
             core_name: core
             for core_name, core in layouts.cores.items()
@@ -673,24 +757,23 @@ def _require_recorded_cores(
 
 
 def _device_substitution(
-    *, recorded_ids: tuple[int, ...], devices: Sequence[jax.Device]
-) -> MappingProxyType[int, jax.Device]:
+    *, recorded_ids: tuple[int, ...], devices: tuple[jax.Device, ...]
+) -> frozendict[int, jax.Device]:
     """Pair each recorded device id with the device standing in for it."""
-    given = tuple(devices)
-    if len(given) != len(recorded_ids):
+    if len(devices) != len(recorded_ids):
         msg = (
             "A layout-faithful replay needs one device per recorded device: "
-            f"recorded {len(recorded_ids)} ({recorded_ids!r}), given {len(given)} "
-            f"({tuple(device.id for device in given)!r})."
+            f"recorded {len(recorded_ids)} ({recorded_ids!r}), given {len(devices)} "
+            f"({tuple(device.id for device in devices)!r})."
         )
         raise ValueError(msg)
-    return MappingProxyType(dict(zip(recorded_ids, given, strict=True)))
+    return frozendict(zip(recorded_ids, devices, strict=True))
 
 
 def _substitute_sharding(
     *,
     descriptor: ShardingDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> ShardingDescriptor:
     """Translate physical ids, preserving mesh order, axes and partition semantics."""
     return dataclasses.replace(
@@ -705,7 +788,7 @@ def _substitute_sharding(
 def _substitute_core_layout(
     *,
     core: CoreLayoutDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> CoreLayoutDescriptor:
     """Move every expected executable/transfer placement into the replay namespace."""
 
@@ -738,7 +821,7 @@ def _restore_input_transfer_plan(
     *,
     program: MaterializedCoreProgram,
     recorded: CoreLayoutDescriptor,
-    devices_by_id: Mapping[int, jax.Device],
+    devices_by_id: frozendict[int, jax.Device],
 ) -> tuple[ResolvedValueTransfer, ...]:
     """Reinstate captured transfer intent using the materialized logical addresses.
 
@@ -792,7 +875,7 @@ def _restore_recorded_layout(
     *,
     kernel_kwargs: PeriodKernelKwargs,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> PeriodKernelKwargs:
     """Place every array leaf back on its recorded sharding and check it landed.
 
@@ -806,7 +889,7 @@ def _restore_recorded_layout(
     outright. Its placement is checked all the same, so a backend whose default
     differs from the recorded one is caught rather than silently accepted.
     """
-    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs)
+    flat, treedef = jax.tree_util.tree_flatten_with_path(kernel_kwargs.arguments())
     by_path = {descriptor.tree_path: descriptor for descriptor in leaves}
     restored: list[_KernelKwargsLeaf] = []
     for path, leaf in flat:
@@ -850,7 +933,7 @@ def _restore_recorded_layout(
             label=f"restored input {key}",
         )
         restored.append(placed)
-    return cast("PeriodKernelKwargs", jax.tree.unflatten(treedef, restored))
+    return PeriodKernelKwargs(**jax.tree.unflatten(treedef, restored))
 
 
 def _restore_state_action_space_layout(
@@ -876,9 +959,9 @@ def _restore_state_action_space_layout(
         ValueError: A runtime-points parameter disagrees with the captured grid.
 
     """
-    regime_name = kernel_kwargs["regime_name"]
-    regime_params = kernel_kwargs["flat_params"][regime_name]
-    template_sharding = kernel_kwargs["next_regime_to_V_arr"][regime_name].sharding
+    regime_name = kernel_kwargs.regime_name
+    regime_params = kernel_kwargs.flat_params[regime_name]
+    template_sharding = kernel_kwargs.next_regime_to_V_arr[regime_name].sharding
     plan = (
         _RegimeSharding(
             mesh=template_sharding.mesh,
@@ -905,30 +988,30 @@ def _restore_state_action_space_layout(
             return jax.device_put(grid, plan.state_sharding(name))
         return grid
 
-    space: StateActionSpace = kernel_kwargs["state_action_space"]
-    return {
-        **kernel_kwargs,
-        "state_action_space": space.replace(
-            states=MappingProxyType(
+    space: StateActionSpace = kernel_kwargs.state_action_space
+    return dataclasses.replace(
+        kernel_kwargs,
+        state_action_space=space.replace(
+            states=frozendict(
                 {
                     name: placed(name=name, grid=grid)
                     for name, grid in space.states.items()
                 }
             ),
-            continuous_actions=MappingProxyType(
+            continuous_actions=frozendict(
                 {
                     name: placed(name=name, grid=grid)
                     for name, grid in space.continuous_actions.items()
                 }
             ),
         ),
-    }
+    )
 
 
 def _assert_cores_match_recorded_layout(
     *,
-    compiled_cores: Mapping[str, PlannedCore],
-    recorded: Mapping[str, CoreLayoutDescriptor],
+    compiled_cores: frozendict[str, PlannedCore],
+    recorded: frozendict[str, CoreLayoutDescriptor],
 ) -> None:
     """Check every replayed core against the placement the capture recorded.
 
@@ -942,84 +1025,105 @@ def _assert_cores_match_recorded_layout(
             f"replayed={sorted(compiled_cores)!r}, recorded={sorted(recorded)!r}."
         )
         raise ValueError(msg)
-    for core_name, core in compiled_cores.items():
-        observed = describe_core(name=core_name, core=core)
+    errors = []
+    for core_name in in_message_order(compiled_cores):
+        observed = describe_core(name=core_name, core=compiled_cores[core_name])
         expectation = recorded[core_name]
         if observed is None:
-            msg = (
+            errors.append(
                 f"The executable replayed for core {core_name!r} publishes no "
                 "input or output shardings, so it cannot be checked against the "
                 "recorded placement."
             )
-            raise ValueError(msg)
-        _assert_shardings_match(
-            actual=observed.lowered_out_shardings,
-            recorded=expectation.lowered_out_shardings,
-            label=f"core {core_name!r} lowered out_shardings",
-        )
-        _assert_named_shardings_match(
-            actual=observed.compiled_input_shardings,
-            recorded=expectation.compiled_input_shardings,
-            label=f"core {core_name!r} compiled input",
-        )
-        _assert_named_shardings_match(
-            actual=observed.compiled_output_shardings,
-            recorded=expectation.compiled_output_shardings,
-            label=f"core {core_name!r} compiled output",
+            continue
+        errors.extend(
+            (
+                *_shardings_mismatches(
+                    actual=observed.lowered_out_shardings,
+                    recorded=expectation.lowered_out_shardings,
+                    label=f"core {core_name!r} lowered out_shardings",
+                ),
+                *_named_shardings_mismatches(
+                    actual=observed.compiled_input_shardings,
+                    recorded=expectation.compiled_input_shardings,
+                    label=f"core {core_name!r} compiled input",
+                ),
+                *_named_shardings_mismatches(
+                    actual=observed.compiled_output_shardings,
+                    recorded=expectation.compiled_output_shardings,
+                    label=f"core {core_name!r} compiled output",
+                ),
+            )
         )
         if observed.input_transfer_plan != expectation.input_transfer_plan:
-            msg = (
+            errors.append(
                 f"core {core_name!r} resolved a different value-transfer plan than "
                 f"the capture recorded: expected {expectation.input_transfer_plan!r}, "
                 f"got {observed.input_transfer_plan!r}."
             )
-            raise ValueError(msg)
         if observed.variant != expectation.variant:
-            msg = (
+            errors.append(
                 f"core {core_name!r} was lowered as the {observed.variant!r} variant, "
                 f"but the capture recorded {expectation.variant!r} "
                 f"(donated {expectation.donated_arguments!r})."
             )
-            raise ValueError(msg)
+    if errors:
+        raise ValueError(format_messages(tuple(errors)))
 
 
-def _assert_shardings_match(
+def _shardings_mismatches(
     *,
     actual: tuple[ShardingDescriptor, ...],
     recorded: tuple[ShardingDescriptor, ...],
     label: str,
-) -> None:
-    """Compare two positional placement lists, naming the first difference."""
+) -> tuple[str, ...]:
+    """Compare two positional placement lists, naming every difference."""
     if len(actual) != len(recorded):
-        msg = (
-            f"{label} has {len(actual)} leaves, but the capture recorded "
-            f"{len(recorded)}."
+        return (
+            (
+                f"{label} has {len(actual)} leaves, but the capture recorded "
+                f"{len(recorded)}."
+            ),
         )
-        raise ValueError(msg)
-    for index, (observed, expectation) in enumerate(zip(actual, recorded, strict=True)):
-        _assert_recorded_sharding(
-            actual=observed, recorded=expectation, label=f"{label} leaf {index}"
+    return tuple(
+        mismatch
+        for index, (observed, expectation) in enumerate(
+            zip(actual, recorded, strict=True)
         )
+        if (
+            mismatch := _recorded_sharding_mismatch(
+                actual=observed, recorded=expectation, label=f"{label} leaf {index}"
+            )
+        )
+        is not None
+    )
 
 
-def _assert_named_shardings_match(
+def _named_shardings_mismatches(
     *,
     actual: tuple[tuple[str, ShardingDescriptor], ...],
     recorded: tuple[tuple[str, ShardingDescriptor], ...],
     label: str,
-) -> None:
-    """Compare two path-keyed placement lists, naming the first difference."""
+) -> tuple[str, ...]:
+    """Compare two path-keyed placement lists, naming every difference."""
     if tuple(name for name, _ in actual) != tuple(name for name, _ in recorded):
-        msg = (
-            f"{label} shardings name different arguments: "
-            f"expected {tuple(name for name, _ in recorded)!r}, "
-            f"got {tuple(name for name, _ in actual)!r}."
+        return (
+            (
+                f"{label} shardings name different arguments: "
+                f"expected {tuple(name for name, _ in recorded)!r}, "
+                f"got {tuple(name for name, _ in actual)!r}."
+            ),
         )
-        raise ValueError(msg)
-    for (name, observed), (_, expectation) in zip(actual, recorded, strict=True):
-        _assert_recorded_sharding(
-            actual=observed, recorded=expectation, label=f"{label} {name}"
+    return tuple(
+        mismatch
+        for (name, observed), (_, expectation) in zip(actual, recorded, strict=True)
+        if (
+            mismatch := _recorded_sharding_mismatch(
+                actual=observed, recorded=expectation, label=f"{label} {name}"
+            )
         )
+        is not None
+    )
 
 
 def _assert_recorded_sharding(
@@ -1029,14 +1133,28 @@ def _assert_recorded_sharding(
     label: str,
 ) -> None:
     """Refuse a placement that differs from the recorded descriptor."""
+    mismatch = _recorded_sharding_mismatch(
+        actual=actual, recorded=recorded, label=label
+    )
+    if mismatch is not None:
+        raise ValueError(mismatch)
+
+
+def _recorded_sharding_mismatch(
+    *,
+    actual: jax.sharding.Sharding | ShardingDescriptor,
+    recorded: ShardingDescriptor,
+    label: str,
+) -> str | None:
+    """Name how a placement differs from the recorded descriptor, if it does."""
     observed = (
         actual
         if isinstance(actual, ShardingDescriptor)
         else describe_sharding(sharding=actual)
     )
-    if observed != recorded:
-        msg = (
-            f"{label} does not match the recorded layout: "
-            f"expected {recorded!r}, got {observed!r}."
-        )
-        raise ValueError(msg)
+    if observed == recorded:
+        return None
+    return (
+        f"{label} does not match the recorded layout: "
+        f"expected {recorded!r}, got {observed!r}."
+    )

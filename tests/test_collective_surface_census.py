@@ -40,6 +40,7 @@ _ENGINE_LEVEL_MODULES = frozenset(
         "tests/regime_building/test_decomposed_views.py",
         "tests/regime_building/test_gate_reads_value_error.py",
         "tests/regime_building/test_gated_edge_arg_provenance.py",
+        "tests/regime_building/test_refusals_name_every_failure.py",
         "tests/regime_building/test_simulate_gate_param_and_leg_selection.py",
         "tests/regime_building/test_simulate_guards.py",
         "tests/regime_building/test_terminal_collective_solve.py",
@@ -62,8 +63,22 @@ def _calls(*, source: PythonSource, name: str) -> bool:
 
 
 def _reaches_public_model(*, source: PythonSource) -> bool:
-    """Recognize a call to `Model`, plain or as an attribute."""
-    return _calls(source=source, name="Model")
+    """Recognize a call to `Model`, plain, as an attribute or bound by `partial`."""
+    if _calls(source=source, name="Model"):
+        return True
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Call)
+            and (getattr(node.func, "id", None) or getattr(node.func, "attr", None))
+            == "partial"
+            and node.args
+            and (
+                getattr(node.args[0], "id", None) or getattr(node.args[0], "attr", None)
+            )
+            == "Model"
+        ):
+            return True
+    return False
 
 
 #: What a module writes when it exercises the collective / gated-edge surface.
@@ -183,6 +198,9 @@ def test_the_census_reads_syntax_not_text(
         ("Model(regimes={})", True),
         ("lcm.Model(regimes={})", True),
         ("build_model(regimes={})", False),
+        ("partial(Model, regimes={})", True),
+        ("functools.partial(lcm.Model, regimes={})", True),
+        ("partial(build_model, regimes={})", False),
         ('"""Builds no Model, only mentions one."""', False),
     ],
 )
@@ -234,9 +252,14 @@ def _writes_a_decomposed_name(source: PythonSource) -> list[str]:
 
 
 #: Callables that take a decomposed name legitimately: the engine helpers a
-#: unit test drives directly.
+#: unit test drives directly, and the composite-state check whose `members` are
+#: a `CompositeState`'s own.
 _ENGINE_CONSTRUCTORS = frozenset(
     {
+        "_fail_if_members_are_unsupported",
+        "_weighted_sum",
+        "collective_readout",
+        "collective_argmax_and_readout",
         "MockRegime",
         "_MockRegime",
         "_StreamedArgmaxQOverA",

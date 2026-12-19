@@ -458,6 +458,10 @@ def test_export_model_keeps_original_graph_and_hash_bound_receipt() -> None:
         assert (saved["user_regimes"]["original"]["states"]["history"]["n_points"]) == (
             10**18
         )
+        # A non-native object has no pylcm declarations: no construction or grid
+        # record is invented for it.
+        assert "construction_authorities" not in saved
+        assert "native_grid_metadata" not in saved
         assert validate_callable_records(saved["callable_records"])
         checkpoint = json.loads(path.with_name("model.original-graph.json").read_text())
         assert (checkpoint["stage"]) == ("original_graph")

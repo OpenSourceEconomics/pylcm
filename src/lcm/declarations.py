@@ -4,7 +4,6 @@ import dataclasses
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.composition_actions import CompositionActionFunctionDemand
@@ -41,7 +40,7 @@ class FunctionDeclaration:
             for parameter in self.signature.parameters.values()
         ):
             return None
-        return tuple(self.signature.parameters)
+        return tuple(self.signature.parameters)  # noqa: MOR002 - explicit signature order
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -55,9 +54,9 @@ class ModelDeclarations:
 
     graph: ModelGraph
     """The model's declared and effective phase graphs, with bound laws."""
-    regimes_by_step: MappingProxyType[int, MappingProxyType[RegimeName, Regime]]
+    regimes_by_step: frozendict[int, frozendict[RegimeName, Regime]]
     """Finalized regimes of each step, with age/period factories resolved."""
-    phases: MappingProxyType[tuple[int, RegimeName, Phase], RegimePhaseSpec]
+    phases: frozendict[tuple[int, RegimeName, Phase], RegimePhaseSpec]
     """Resolved phase slices keyed by step, regime and phase; grids stay full-sized.
 
     Phase-invariant actions and ownership declarations remain in
@@ -66,11 +65,11 @@ class ModelDeclarations:
     """
     functions: tuple[FunctionDeclaration, ...]
     """Unique callable identities and the input signatures construction accepts."""
-    original_steps_by_regime: Mapping[RegimeName, tuple[int, ...]]
+    original_steps_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Steps of the physical entry cohorts before same-period composition actions."""
-    value_steps_by_regime: Mapping[RegimeName, tuple[int, ...]] | None
+    value_steps_by_regime: frozendict[RegimeName, tuple[int, ...]] | None
     """Steps with stored full values, or `None` when not separately recorded."""
-    query_steps_by_phase: Mapping[str, Mapping[RegimeName, tuple[int, ...]]]
+    query_steps_by_phase: frozendict[str, frozendict[RegimeName, tuple[int, ...]]]
     """Query-only decisions keyed by `solution` and `simulation`, with compositions."""
     composition_action_function_demand: CompositionActionFunctionDemand | None
     """Declared callback paths demanded by same-period composition actions."""
@@ -83,9 +82,9 @@ def _get_model_declarations(
     structure: PreparedModelStructure,
     graph: ModelGraph,
     n_steps: int,
-    declared_regimes: Mapping[RegimeName, Regime],
+    declared_regimes: frozendict[RegimeName, Regime],
 ) -> ModelDeclarations:
-    regimes = MappingProxyType(
+    regimes = frozendict(
         {
             step: (
                 structure.period_regimes.by_period.get(
@@ -131,7 +130,7 @@ def _get_model_declarations(
                     )
                     resolved = dataclasses.replace(
                         resolved,
-                        grid_states=MappingProxyType(
+                        grid_states=frozendict(
                             {
                                 name: grids[name].grid if name in grids else grid
                                 for name, grid in resolved.grid_states.items()
@@ -142,7 +141,7 @@ def _get_model_declarations(
     return ModelDeclarations(
         graph=graph,
         regimes_by_step=regimes,
-        phases=MappingProxyType(phases),
+        phases=frozendict(phases),
         functions=_get_function_declarations(
             roots=(declared_regimes, regimes, phases, graph.laws)
         ),
@@ -196,12 +195,14 @@ def _resolve_value[T](*, value: T, period: int) -> T:
             return value
         return cast(
             "T",
-            normalize_constraints(constraints={value.name: declaration})[value.name],
+            normalize_constraints(constraints=frozendict({value.name: declaration}))[
+                value.name
+            ],
         )
     if isinstance(value, Mapping):
         return cast(
             "T",
-            MappingProxyType(
+            frozendict(
                 {
                     name: _resolve_value(value=item, period=period)
                     for name, item in value.items()

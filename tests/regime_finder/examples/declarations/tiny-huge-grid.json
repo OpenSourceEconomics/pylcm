@@ -131,6 +131,10 @@
         "assets": "assets_large",
         "family": "family4"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "terminal": false
     },
     {
@@ -168,6 +172,10 @@
         "assets": "assets_large",
         "family": "family4"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "terminal": false
     },
     {
@@ -205,6 +213,10 @@
         "assets": "assets_large",
         "family": "family4"
       },
+      "state_order": [
+        "assets",
+        "family"
+      ],
       "terminal": true
     }
   ],

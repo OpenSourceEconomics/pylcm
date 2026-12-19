@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from _lcm.simulation import random as simulation_random
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.random import generate_simulation_keys
 from _lcm.simulation.random_address import (
     KeyBank,
@@ -65,12 +65,14 @@ def test_domains_and_periods_are_distinct_but_binding_aliases_are_not_identity()
         ("first__next_wage", "state", 2),
         ("first__next_wage", "shock", 3),
     ):
-        _, keys = generate_simulation_keys(
+        _, keys, _ = generate_simulation_keys(
             key=root,
-            names=[binding],
+            names=(binding,),
             n_initial_states=3,
             period=period,
-            addresses={binding: RandomAddress(kind=kind, name=address.name)},
+            addresses=frozendict(
+                {binding: RandomAddress(kind=kind, name=address.name)}
+            ),
         )
         outputs.append(np.asarray(jax.random.key_data(keys[f"key_{binding}"])))
     np.testing.assert_array_equal(outputs[0], outputs[1])
@@ -82,19 +84,19 @@ def test_grouped_keys_follow_original_rows_on_both_sides_of_uint32() -> None:
     """Grouping preserves original uint64 rows without constructing a full bank."""
     root = jax.random.key(41)
     start = 2**32 - 2
-    _, contiguous = generate_simulation_keys(
+    _, contiguous, _ = generate_simulation_keys(
         key=root,
-        names=["wage"],
+        names=("wage",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 4),
         period=2,
     )
-    _, grouped = generate_simulation_keys(
+    _, grouped, _ = generate_simulation_keys(
         key=root,
-        names=["wage"],
+        names=("wage",),
         n_initial_states=start + 4,
         agent_slice=AgentRows(
-            rows=np.asarray([start + 3, start, start + 2], dtype=np.uint64)
+            rows=read_only(np.asarray([start + 3, start, start + 2], dtype=np.uint64))
         ),
         period=2,
     )
@@ -167,11 +169,11 @@ def test_named_keys_survive_inserting_and_permuting_other_names() -> None:
         .is_relative_to(Path(__file__).resolve().parents[1] / "src")
     )
     key = jax.random.key(41)
-    _, original = generate_simulation_keys(
-        key=key, names=["health", "wage"], n_initial_states=3
+    _, original, _ = generate_simulation_keys(
+        key=key, names=("health", "wage"), n_initial_states=3
     )
-    _, altered = generate_simulation_keys(
-        key=key, names=["new", "wage", "health"], n_initial_states=3
+    _, altered, _ = generate_simulation_keys(
+        key=key, names=("new", "wage", "health"), n_initial_states=3
     )
     for name in ("health", "wage"):
         np.testing.assert_array_equal(
@@ -185,11 +187,11 @@ def test_named_draws_preserve_the_root_and_existing_rows_when_population_grows()
 ):
     """Appending agents cannot change another agent's base innovations."""
     key = jax.random.key(41)
-    small_root, small = generate_simulation_keys(
-        key=key, names=["health"], n_initial_states=3
+    small_root, small, _ = generate_simulation_keys(
+        key=key, names=("health",), n_initial_states=3
     )
-    large_root, large = generate_simulation_keys(
-        key=key, names=["health"], n_initial_states=5
+    large_root, large, _ = generate_simulation_keys(
+        key=key, names=("health",), n_initial_states=5
     )
     for returned in (small_root, large_root):
         np.testing.assert_array_equal(
@@ -206,23 +208,23 @@ def test_addressed_chunks_use_uint64_original_rows(period: int) -> None:
     """A chunk can address high original rows without building its population."""
     key = jax.random.key(41)
     start = 2**32 - 1
-    _, combined = generate_simulation_keys(
+    _, combined, _ = generate_simulation_keys(
         key=key,
-        names=["health"],
+        names=("health",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 4),
         period=period,
     )
-    _, first = generate_simulation_keys(
+    _, first, _ = generate_simulation_keys(
         key=key,
-        names=["health"],
+        names=("health",),
         n_initial_states=start + 4,
         agent_slice=slice(start, start + 2),
         period=period,
     )
-    _, second = generate_simulation_keys(
+    _, second, _ = generate_simulation_keys(
         key=key,
-        names=["health"],
+        names=("health",),
         n_initial_states=start + 4,
         agent_slice=slice(start + 2, start + 4),
         period=period,
@@ -242,7 +244,7 @@ def test_addressed_chunks_use_uint64_original_rows(period: int) -> None:
 def test_generate_simulation_keys() -> None:
     """Each per-name key stream split from a seed key is mutually distinct."""
     key = jax.random.key(0)
-    stochastic_next_functions = ["a", "b"]
+    stochastic_next_functions = ("a", "b")
     got = generate_simulation_keys(
         key=key, names=stochastic_next_functions, n_initial_states=1
     )
@@ -267,9 +269,9 @@ def test_generate_simulation_keys_pads_with_last_real_key() -> None:
     agent's key.
     """
     key = jax.random.key(0)
-    real = generate_simulation_keys(key=key, names=["a"], n_initial_states=3)
+    real = generate_simulation_keys(key=key, names=("a",), n_initial_states=3)
     padded = generate_simulation_keys(
-        key=key, names=["a"], n_initial_states=5, original_n_agents=3
+        key=key, names=("a",), n_initial_states=5, original_n_agents=3
     )
 
     real_data = jax.random.key_data(real[1]["key_a"])
@@ -285,11 +287,11 @@ def test_generate_simulation_keys_slice_selects_chunk_from_padded_stream() -> No
     """`agent_slice` extracts a chunk's keys from the padded full population."""
     key = jax.random.key(0)
     full = generate_simulation_keys(
-        key=key, names=["a"], n_initial_states=5, original_n_agents=3
+        key=key, names=("a",), n_initial_states=5, original_n_agents=3
     )
     chunk = generate_simulation_keys(
         key=key,
-        names=["a"],
+        names=("a",),
         n_initial_states=5,
         original_n_agents=3,
         agent_slice=slice(2, 4),

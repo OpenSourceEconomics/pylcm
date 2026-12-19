@@ -10,7 +10,7 @@ new exact node solve must publish its child status and counts exactly once.
 """
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NotRequired, Unpack
@@ -84,10 +84,10 @@ pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_R
 
 
 class _KernelArguments(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis
@@ -106,10 +106,10 @@ class _InnerKernelArguments(_KernelArguments, closed=True):
 
 class _AdjusterNodeArguments(TypedDict, closed=True):
     node: FloatND
-    adjuster_cores: Mapping[str, Callable[..., PytreeValue]]
+    adjuster_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis
@@ -145,14 +145,14 @@ def make_literal_parent_model(
         "inverse_marginal_utility": fixture.inverse_marginal_utility,
     }
     parent = NestedConsumptionSavingsRegime(
-        states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+        states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
         actions={
-            "consumption": fixture._CONSUMPTION,
             "investment": fixture._INVESTMENT,
+            "consumption": fixture._CONSUMPTION,
         },
         state_transitions={
-            "liquid": fixture.next_liquid,
             "stock": fixture.next_parent_stock,
+            "liquid": fixture.next_liquid,
         },
         functions={
             **common,
@@ -176,11 +176,11 @@ def make_literal_parent_model(
     child = ConsumptionSavingsRegime(
         koopmans_aggregator=parent.koopmans_aggregator,
         certainty_equivalent=parent.certainty_equivalent,
-        states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+        states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
         actions={"consumption": fixture._CONSUMPTION},
         state_transitions={
-            "liquid": fixture.next_liquid,
             "stock": fixture.next_child_stock,
+            "liquid": fixture.next_liquid,
         },
         functions={**common, "resources": resources},
         constraints={
@@ -194,7 +194,7 @@ def make_literal_parent_model(
             "parent": parent,
             "child": child,
             "done": Regime(
-                states={"liquid": fixture._LIQUID, "stock": fixture._STOCK},
+                states={"stock": fixture._STOCK, "liquid": fixture._LIQUID},
                 functions={"utility": fixture.terminal},
             ),
         },

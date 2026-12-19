@@ -12,10 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
-from dags import concatenate_functions, get_annotations, with_signature
-from dags.annotations import ensure_annotations_are_strings
+from dags import concatenate_functions, with_signature
 from dags.tree import qname_from_tree_path
 
+from _lcm.argument_annotations import replacement_annotation
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.params.regime_template import create_regime_params_template
 from _lcm.processes import _ContinuousStochasticProcess
@@ -36,6 +36,10 @@ from lcm.typing import (
     StateOrActionName,
     UserFunction,
 )
+lazy from _lcm.regime_building import processing as _proc
+lazy from _lcm.solution.egm import _BoundEGM
+lazy from _lcm.solution.nbegm import _BoundNBEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 
 
 def _as_dcegm(user_regime: UserRegime) -> _BoundDCEGM | None:
@@ -79,8 +83,8 @@ def _get_passive_state_names(
     """
     return tuple(
         name
-        for name in v_interpolation_info.continuous_states
-        if name != euler_state_name
+        for name in v_interpolation_info.state_names
+        if name in v_interpolation_info.continuous_states and name != euler_state_name
     )
 
 
@@ -91,44 +95,71 @@ def _get_process_state_names(
     """Names of a regime's process states (node-valued discrete dimensions)."""
     return tuple(
         name
-        for name, grid in v_interpolation_info.discrete_states.items()
-        if isinstance(grid, _ContinuousStochasticProcess)
+        for name in v_interpolation_info.state_names
+        if isinstance(
+            v_interpolation_info.discrete_states.get(name), _ContinuousStochasticProcess
+        )
     )
 
 
-def _get_child_state_name(*, user_regime: UserRegime) -> StateName:
-    """Name of a carry target's continuous (Euler) state.
+def _get_source_euler_state_name(*, user_regime: UserRegime) -> StateName | None:
+    """Name of the liquid (Euler) state an endogenous-grid source solves over.
 
-    For a DC-EGM or NEGM target this is its configured (inner) Euler state; for a
-    terminal target it is the first non-process continuous state, matching the
-    carry's Euler axis (passive continuous states, e.g. a ride-along wage, follow
-    it). A model-level distributed state (e.g. a permanent type sharded across
-    devices) is broadcast into the terminal regime as an extra discrete axis, so
-    the Euler state is the first continuous state, never an int-coded discrete
-    state that happens to iterate first.
+    `None` for a solver without one liquid Euler state.
     """
     dcegm = _as_dcegm(user_regime)
     if dcegm is not None:
         return dcegm.continuous_state
+    solver = user_regime.solver
+    if isinstance(solver, _BoundEGM | _BoundNBEGM):
+        return solver.continuous_state
+    if isinstance(solver, _BoundNNBEGM):
+        return solver.inner.continuous_state
+    return None
+
+
+def _get_child_state_name(
+    *, user_regime: UserRegime, source_euler_state_name: StateName
+) -> StateName:
+    """Name of a carry target's continuous (Euler) state.
+
+    For an endogenous-grid target (DC-EGM, NEGM, NBEGM) this is its configured
+    (inner) Euler state. A target without its own Euler state (a terminal or a
+    brute regime) carries the source's Euler state by name: that state is the
+    carry's Euler axis, and any further continuous states are passive margins.
+    A target with exactly one grid-backed continuous state may spell it
+    differently; the correspondence is then unambiguous. The name, not the
+    target's declaration order, identifies the axis.
+
+    Raises:
+        ValueError: If such a target has no grid-backed continuous state of the
+            source's Euler-state name and not exactly one such state.
+    """
+    own_euler_state_name = _get_source_euler_state_name(user_regime=user_regime)
+    if own_euler_state_name is not None:
+        return own_euler_state_name
     grids = get_grids(user_regime=user_regime)
     # A carried state (imputed in solve, seeded in simulate) has no solve grid, so
-    # it never appears in `grids` and is not the Euler axis; skip it. The Euler axis
-    # is a genuine grid-backed continuous state.
-    continuous = tuple(
+    # it never appears in `grids` and is not the Euler axis. The Euler axis is a
+    # genuine grid-backed continuous state.
+    continuous = frozenset(
         name
         for name in user_regime.states
-        if name in grids
-        and isinstance(grids[name], ContinuousGrid)
-        and not isinstance(grids[name], _ContinuousStochasticProcess)
+        if isinstance(grids.get(name), ContinuousGrid)
+        and not isinstance(grids.get(name), _ContinuousStochasticProcess)
     )
-    if not continuous:
-        msg = (
-            f"A terminal carry target must have at least one continuous (Euler) "
-            f"state; regime states {tuple(user_regime.states)} resolve to no "
-            f"continuous states."
-        )
-        raise ValueError(msg)
-    return continuous[0]
+    if source_euler_state_name in continuous:
+        return source_euler_state_name
+    if len(continuous) == 1:
+        (only,) = continuous
+        return only
+    msg = (
+        f"A carry target without its own Euler state must carry the source's "
+        f"Euler state '{source_euler_state_name}' as a grid-backed continuous "
+        f"state, or have exactly one such state; its states are "
+        f"{user_regime.state_order}."
+    )
+    raise ValueError(msg)
 
 
 def _get_child_discrete_actions(
@@ -147,7 +178,11 @@ def _get_child_discrete_actions(
 
 
 def _get_child_resources(
-    *, regime_name: RegimeName, user_regime: UserRegime, law: RegimeLaw
+    *,
+    regime_name: RegimeName,
+    user_regime: UserRegime,
+    law: RegimeLaw,
+    source_euler_state_name: StateName,
 ) -> tuple[Callable[..., ScalarFloat], frozenset[StateOrActionName]]:
     """Build the closed-over resources map of one carry target and its arguments.
 
@@ -163,9 +198,11 @@ def _get_child_resources(
         resources = _concatenate_child_resources(
             regime_name=regime_name, user_regime=user_regime, law=law
         )
-        return resources, frozenset(get_union_of_args([resources]))
+        return resources, frozenset(get_union_of_args(resources))
 
-    state_name = _get_child_state_name(user_regime=user_regime)
+    state_name = _get_child_state_name(
+        user_regime=user_regime, source_euler_state_name=source_euler_state_name
+    )
     return _IdentityResources(state_name=state_name), frozenset({state_name})
 
 
@@ -203,10 +240,6 @@ def _concatenate_child_resources(
     and the parent's query axis matches the axis the stacked candidates are
     lifted onto.
     """
-    # Imported lazily: `regime_building.processing` imports the solver
-    # registry, which imports this module, so a top-level import would cycle.
-    from _lcm.regime_building import processing as _proc  # noqa: PLC0415
-
     dcegm = cast("_BoundDCEGM", _as_dcegm(user_regime))
     regime_params_template = create_regime_params_template(
         user_regime=user_regime, law=law
@@ -222,7 +255,7 @@ def _concatenate_child_resources(
     for name, value in user_regime.states.items():
         if isinstance(value, Phased) and name not in resolved:
             resolved[name] = cast("UserFunction", value.solve)
-    resolved = user_regime._augment_phase_functions(resolved)  # noqa: SLF001
+    resolved = dict(user_regime._augment_phase_functions(frozendict(resolved)))  # noqa: SLF001
     if isinstance(user_regime.solver, NEGM):
         negm = cast("_BoundNEGM", user_regime.solver)
         no_adjustment_name = negm.outer_no_adjustment_candidate
@@ -232,7 +265,7 @@ def _concatenate_child_resources(
             no_adjustment_func=(
                 resolved[no_adjustment_name] if no_adjustment_name is not None else None
             ),
-            functions=resolved,
+            functions=frozendict(resolved),
         )
     qnamed = {
         name: _proc._rename_params_to_qnames(  # noqa: SLF001
@@ -256,20 +289,22 @@ def _keeper_no_adjustment_function(
     durable_state: StateName,
     outer_post_decision: FunctionName,
     no_adjustment_func: UserFunction | None,
-    functions: dict[str, UserFunction],
+    functions: frozendict[str, UserFunction],
 ) -> UserFunction:
     """Build the keeper map `next_<durable>(durable) = keep(durable)`.
 
     `keep` is the regime's no-adjustment candidate (e.g. the depreciated stock
     `durable (1 - delta)`); with none declared it is the identity. The injected
-    function declares the durable state as its single argument and copies its
-    annotation off the first regime function that declares it, so the DAG's
-    annotation-consistency check (which requires every consumer of a leaf to
-    agree) stays satisfied.
+    function reads the durable, a continuous state, and returns the annotation
+    the readers of the outer post-decision agree on.
     """
-    annotation = _annotation_of_arg(functions=functions, arg_name=durable_state)
+    # The keeper replaces the outer post-decision's producer; the durable is a
+    # continuous state.
+    outer_annotation = replacement_annotation(
+        name=outer_post_decision, functions=functions
+    )
     keep_outer_post_decision = with_signature(
-        args={durable_state: annotation}, return_annotation=annotation
+        args={durable_state: "ContinuousState"}, return_annotation=outer_annotation
     )(
         _KeeperNoAdjustment(
             durable_state=durable_state, no_adjustment_func=no_adjustment_func
@@ -293,18 +328,3 @@ class _KeeperNoAdjustment:
         if self.no_adjustment_func is None:
             return kwargs[self.durable_state]
         return array_result(self.no_adjustment_func(kwargs[self.durable_state]))
-
-
-def _annotation_of_arg(
-    *, functions: dict[str, UserFunction], arg_name: StateName
-) -> str:
-    """Return the annotation the regime's functions use for one argument.
-
-    Falls back to `"FloatND"` when no function annotates it.
-    """
-    for func in functions.values():
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        annotation = annotations.get(arg_name, "no_annotation_found")
-        if annotation != "no_annotation_found":
-            return annotation
-    return "FloatND"

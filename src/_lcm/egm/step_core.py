@@ -10,9 +10,8 @@ nothing about asset-row mode, the multi-target machinery itself, or the kernel
 orchestration that maps it over the discrete-combo product.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -55,7 +54,6 @@ from _lcm.solution.feasibility import (
 )
 from _lcm.typing import (
     ActionName,
-    EconFunctionArg,
     EconFunctionKwargs,
     RegimeName,
     StateName,
@@ -68,7 +66,6 @@ from lcm.typing import (
     FloatND,
     Int1D,
     IntND,
-    ReferenceName,
     ScalarBool,
     ScalarFloat,
     ScalarInt,
@@ -159,7 +156,7 @@ class _EgmKernelPieces:
     feasibility_func: Callable[..., ScalarBool] | None
     """Current predicate evaluated with the state names bound at its route site."""
 
-    build_W_kwargs: Callable[[EconFunctionKwargs], dict[ReferenceName, EconFunctionArg]]
+    build_W_kwargs: Callable[[EconFunctionKwargs], EconFunctionKwargs]
     """Closure assembling the Bellman aggregator's keyword arguments."""
 
     refine: Callable[
@@ -259,12 +256,12 @@ def _get_solve_one_combo(
     pieces: _EgmKernelPieces,
     pool: EconFunctionKwargs,
     state_grid: Float1D,
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     euler_point_width: int | None,
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _ComboRows | BoundedResult[_ConditionalComboRows],
@@ -282,7 +279,7 @@ def _get_solve_one_combo(
     del euler_point_width
     return _SolveOneCombo(
         pieces=pieces,
-        pool=pool,
+        pool=frozendict(pool),
         state_grid=state_grid,
         next_regime_to_continuation=next_regime_to_continuation,
         savings_point_width=savings_point_width,
@@ -332,7 +329,7 @@ class _SolveOneCombo:
     state_grid: Float1D
     """The regime's exogenous Euler-state grid."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry]
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry]
     """The next period's EGM carries."""
 
     savings_point_width: int | None
@@ -344,7 +341,7 @@ class _SolveOneCombo:
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
 
-    resolved_process_grids: Mapping[StateName, FloatND]
+    resolved_process_grids: frozendict[StateName, FloatND]
     """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
@@ -511,14 +508,16 @@ class _SolveOneCombo:
         """Run the shared candidate producer before publication chooses coordinates."""
         pieces = self.pieces
         dtype = self.state_grid.dtype
-        combo_pool = {
-            **self.pool,
-            **dict(zip(pieces.combo_names, combo_values, strict=True)),
-        }
+        combo_pool = frozendict(
+            {
+                **self.pool,
+                **dict(zip(pieces.combo_names, combo_values, strict=True)),
+            }
+        )
         pieces = bind_cell_floor(pieces=pieces, pool=combo_pool)
         # Validation pins the default Bellman aggregator, whose single
         # non-(utility, CE) parameter is the discount factor.
-        (discount_factor_arg,) = tuple(pieces.build_W_kwargs(combo_pool).values())
+        (discount_factor_arg,) = pieces.build_W_kwargs(combo_pool).values()
         discount_factor = cast("ScalarFloat", discount_factor_arg)
         utility_of_action = BoundUtilityOfAction(
             utility_func=pieces.utility_func,
@@ -713,7 +712,9 @@ def current_node_feasibility(
     """Evaluate predicates on the actual publication grid after inversion."""
     if pieces.feasibility_func is None:
         return jnp.ones(state_grid.shape, dtype=jnp.bool_)
-    return jax.vmap(_CurrentNodeFeasibility(pieces=pieces, pool=pool))(state_grid)
+    return jax.vmap(_CurrentNodeFeasibility(pieces=pieces, pool=frozendict(pool)))(
+        state_grid
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1038,10 +1039,10 @@ def _get_compute_node(
     combo_pool: EconFunctionKwargs,
     discount_factor: ScalarFloat,
     utility_of_action: Callable[[ScalarFloat], ScalarFloat],
-    next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+    next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = MappingProxyType({}),
+    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]
@@ -1066,7 +1067,7 @@ def _get_compute_node(
     inverse_marginal_utility: Callable[[ScalarFloat], ScalarFloat]
     if analytic_inverse is not None:
         inverse_marginal_utility = AnalyticInverseMarginalUtility(
-            analytic_inverse=analytic_inverse, bound=combo_pool
+            analytic_inverse=analytic_inverse, bound=frozendict(combo_pool)
         )
     else:
         # iEGM: no analytic inverse supplied, so invert `u'` numerically. The
@@ -1126,10 +1127,7 @@ class _ComputeNode:
         savings_value: ScalarFloat,
     ) -> _NodeOutput | BoundedResult[_NodeOutput]:
         continuation = self.continuation(savings_value)
-        if type(continuation) is BoundedResult:
-            continuation = cast(
-                "BoundedResult[tuple[ScalarFloat, ScalarFloat]]", continuation
-            )
+        if isinstance(continuation, BoundedResult):
             if continuation.bound_status or (
                 continuation.query_status is None
                 and (
@@ -1142,9 +1140,7 @@ class _ComputeNode:
                 )
             expected_value, expected_marginal = continuation.output
         else:
-            expected_value, expected_marginal = cast(
-                "tuple[ScalarFloat, ScalarFloat]", continuation
-            )
+            expected_value, expected_marginal = continuation
         action = invert_euler(
             expected_marginal_continuation=expected_marginal,
             discount_factor=self.discount_factor,
@@ -1153,7 +1149,7 @@ class _ComputeNode:
         endog_point = savings_value + action
         value = self.utility_of_action(action) + self.discount_factor * expected_value
         output: _NodeOutput = (action, endog_point, value, expected_value)
-        if type(continuation) is BoundedResult:
+        if isinstance(continuation, BoundedResult):
             return BoundedResult[_NodeOutput](
                 output=output,
                 bound_status=(),

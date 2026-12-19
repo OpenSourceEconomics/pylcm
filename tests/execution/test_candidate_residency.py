@@ -1,8 +1,7 @@
 """Candidate-specific exclusions from one immutable schedule inventory."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -30,14 +29,16 @@ def test_candidates_query_only_their_own_live_alias_groups(
     *, consumes: tuple[Hashable, ...], expected: int
 ) -> None:
     """An independent two-device allocation sum includes concurrent output."""
-    ledger = PlannedInputLiveness(
-        dispatch_accesses={
-            (1, "producer"): (),
-            (0, "active"): ("a", "b"),
-            (0, "peer"): (),
-        },
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict(
+            {
+                (1, "producer"): (),
+                (0, "active"): ("a", "b"),
+                (0, "peer"): (),
+            }
+        ),
         retained_artifacts=("a", "alias_a", "b"),
-        aliases={"alias_a": "a"},
+        aliases=frozendict({"alias_a": "a"}),
     )
     producer = ScheduledUnit(
         period=1,
@@ -64,14 +65,16 @@ def test_candidates_query_only_their_own_live_alias_groups(
         output_bytes_per_device=7,
     )
     inventory = footprint.plan_resident_inventory(
-        waves_by_period={1: ((producer,),), 0: ((active, peer),)},
-        fold_dispatches={},
+        waves_by_period=frozendict({1: ((producer,),), 0: ((active, peer),)}),
+        fold_dispatches=frozendict({}),
         ledger=ledger,
-        footprints={
-            "a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
-            "alias_a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
-            "b": ArtifactFootprint(bytes_per_device=10, device_ids=(1,)),
-        },
+        footprints=frozendict(
+            {
+                "a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
+                "alias_a": ArtifactFootprint(bytes_per_device=20, device_ids=(0, 1)),
+                "b": ArtifactFootprint(bytes_per_device=10, device_ids=(1,)),
+            }
+        ),
     )[(0, "active")]
     # Device 0 carries A=20. Device 1 carries A=20, B=10, peer output=7.
     # Candidate input buffers are excluded once; aliases never charge twice.
@@ -98,23 +101,25 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
     """Disjoint per-device burdens do not become a false sum of maxima."""
     inventory = footprint.ResidentInventory(
         device_ids=(0, 1),
-        live={},
-        peer_bytes={0: 3, 1: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({0: 3, 1: 0}),
         declared_inputs=(),
-        fixed_bytes=MappingProxyType({0: 100, 1: 20}),
+        fixed_bytes=frozendict({0: 100, 1: 20}),
         internal_bytes=11,
-        shared_copies=MappingProxyType(
+        shared_copies=frozendict(
             {"shared": ArtifactFootprint(bytes_per_device=80, device_ids=(1,))}
         ),
     )
     assert inventory.resident_bytes(consumes=()) == 114  # max(100+3+11,20+80+11)
-    assert inventory.resident_bytes(consumes=(), temporary_bytes={1: 9}) == 120
+    assert (
+        inventory.resident_bytes(consumes=(), temporary_bytes=frozendict({1: 9})) == 120
+    )
     # A compiler-live shared copy is excluded only from its reserved destination.
     assert (
         inventory.resident_bytes(consumes=(), consumed_copies=frozenset({"shared"}))
         == 114
     )
-    smaller_fixed = replace(inventory, fixed_bytes=MappingProxyType({0: 0, 1: 20}))
+    smaller_fixed = replace(inventory, fixed_bytes=frozendict({0: 0, 1: 20}))
     assert smaller_fixed.resident_bytes(consumes=()) == 111
     assert (
         smaller_fixed.resident_bytes(consumes=(), consumed_copies=frozenset({"shared"}))
@@ -127,10 +132,10 @@ def _inventory_with_fixed_only_device() -> footprint.ResidentInventory:
     """Workspace on device 1, a fixed owner on device 0, nothing on device 2."""
     return footprint.ResidentInventory(
         device_ids=(1,),
-        live={},
-        peer_bytes={1: 3},
+        live=frozendict({}),
+        peer_bytes=frozendict({1: 3}),
         declared_inputs=(),
-        fixed_bytes=MappingProxyType({0: 500, 1: 20, 2: 0}),
+        fixed_bytes=frozendict({0: 500, 1: 20, 2: 0}),
         internal_bytes=11,
     )
 
@@ -144,7 +149,7 @@ def test_fixed_only_device_is_charged_its_owners_without_peer_or_internal() -> N
     """The fixed-only device carries 500 bytes; the workspace carries 20+3+11."""
     inventory = _inventory_with_fixed_only_device()
     assert inventory.resident_bytes(consumes=()) == 500
-    smaller = replace(inventory, fixed_bytes=MappingProxyType({0: 30, 1: 20}))
+    smaller = replace(inventory, fixed_bytes=frozendict({0: 30, 1: 20}))
     assert smaller.resident_bytes(consumes=()) == 34
 
 
@@ -155,43 +160,48 @@ def _internal_pair(*, first: PytreeValue, second: PytreeValue) -> PytreeValue:
 def test_internal_reservation_uses_producer_identity_and_candidate_maximum() -> None:
     """Abstract identity does not decide the number of future allocations."""
     requirements = CoreExecutionRequirements(
-        internal_inputs={
-            "first": InternalInputRef(producer="producer", label="first"),
-            "second": InternalInputRef(producer="producer", label="second"),
-        }
+        internal_inputs=frozendict(
+            {
+                "first": InternalInputRef(producer="producer", label="first"),
+                "second": InternalInputRef(producer="producer", label="second"),
+            }
+        )
     )
     program = ResolvedCoreProgram(
         name="consumer",
         function=_internal_pair,
-        arguments=MappingProxyType({}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({}),
+        static_kwargs=frozendict({}),
         requirements=requirements,
         output_roles=("internal", "internal"),
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=(),
     )
-    narrow = (("acting", 0, "consumer"), (("width", 1),))
-    wide = (("acting", 0, "consumer"), (("width", 2),))
-    duplicate = (("acting", 0, "other_consumer"), ())
+    narrow = (("acting", 0, "consumer"), frozendict({"width": 1}))
+    wide = (("acting", 0, "consumer"), frozendict({"width": 2}))
+    duplicate = (("acting", 0, "other_consumer"), frozendict({}))
     small = jax.ShapeDtypeStruct((4,), jnp.int32)
     large = jax.ShapeDtypeStruct((8,), jnp.int32)
     # Identical representative object under two labels sizes two future outputs.
     # Another consumer of those same labels adds no third allocation.
     templates: dict[
-        backward_induction._CoreCandidate, Mapping[str, jax.ShapeDtypeStruct]
+        backward_induction._CoreCandidate,
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ] = {
-        narrow: {"first": small, "second": small},
-        wide: {"first": large, "second": small},
-        duplicate: {"first": large, "second": small},
+        narrow: frozendict({"first": small, "second": small}),
+        wide: frozendict({"first": large, "second": small}),
+        duplicate: frozendict({"first": large, "second": small}),
     }
     actual = backward_induction._internal_reservations_by_cell(
-        programs={narrow: program, wide: program, duplicate: program},
-        templates=templates,
-        value_templates={},
-        value_axis_names={},
+        programs=frozendict({narrow: program, wide: program, duplicate: program}),
+        templates=frozendict(templates),
+        value_templates=frozendict({}),
+        value_axis_names=frozendict({}),
     )
     assert actual == {("acting", 0): (8 + 4) * 4}
     assert footprint.concrete_device_bytes(tree=tuple(templates.values())) == {}

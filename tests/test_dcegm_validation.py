@@ -40,6 +40,7 @@ from lcm.transition import TransitionLaw
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
+    DiscreteState,
     FloatND,
     Period,
     RegimeName,
@@ -162,7 +163,9 @@ class _ShardedKind:
     b: ScalarInt
 
 
-def _utility_reading_kind(*, consumption: ContinuousAction, kind: ScalarInt) -> FloatND:
+def _utility_reading_kind(
+    *, consumption: ContinuousAction, kind: DiscreteState
+) -> FloatND:
     return jnp.log(consumption) + 0.0 * kind
 
 
@@ -201,6 +204,10 @@ def _build_with_model_level_sharded_used() -> Model:
     )
 
 
+def _sharded_terminal_utility(*, wealth: float, kind: DiscreteState) -> FloatND:
+    return wealth + 0.0 * kind
+
+
 def _build_with_regime_level_sharded_terminal() -> Model:
     """A distributed state is declared regime-level on the terminal target."""
     ages = AgeGrid(start=40, inclusive_stop=40 + (N_PERIODS - 1) * 10, step="10Y")
@@ -212,7 +219,7 @@ def _build_with_regime_level_sharded_terminal() -> Model:
                     **dict(dead.states),
                     "kind": DiscreteGrid(category_class=_ShardedKind),
                 },
-                functions={"utility": lambda wealth, kind: wealth + 0.0 * kind},
+                functions={"utility": _sharded_terminal_utility},
             ),
         },
         ages=ages,

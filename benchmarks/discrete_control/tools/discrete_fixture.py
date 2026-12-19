@@ -14,7 +14,11 @@ from lcm import (
 from lcm.execution import ExecutionConfig
 from lcm.regime import Regime as UserRegime
 from lcm.solvers import GridSearch, Solver
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -34,7 +38,9 @@ class _Type:
     high: ScalarInt
 
 
-def _constant_retired_value(*, wealth: jax.Array, type1: jax.Array) -> jax.Array:
+def _constant_retired_value(
+    *, wealth: ContinuousState, type1: DiscreteState
+) -> jax.Array:
     """Declare both state axes without reading either in the numerical body."""
     del wealth, type1
     return jnp.asarray(2.0)

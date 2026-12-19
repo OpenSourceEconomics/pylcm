@@ -3,6 +3,8 @@ import json
 from fractions import Fraction
 from pathlib import Path
 
+from .core import LAYERS
+
 
 def _label(text):
     return str(text).replace('"', "'").replace('\n',' ').replace('`','').replace('<','(').replace('>',')')
@@ -27,7 +29,7 @@ def graph(report, problem=None):
         global_steps = {b-a for a,b in zip(problem.get('ages', []), problem.get('ages', [])[1:])}
         local_steps = {b-a for a,b in zip(ages,ages[1:])}
         if len(ages)>1 and local_steps and local_steps != global_steps:
-            age_text += f', step {next(iter(local_steps))}' if len(local_steps)==1 else ', explicit date mask'
+            age_text += f', step {min(local_steps)}' if len(local_steps)==1 else ', explicit date mask'
         statuses=r.get('status_admission',[])
         status_text='; '.join(', '.join(f'{k}={v}' for k,v in s.items()) for s in statuses if s)
         live=sorted(set(coordinate(x) for s in r['semantic_interfaces'].values() for x in s['states']))
@@ -79,7 +81,11 @@ def markdown(problem,report):
         if d['kind']=='RETAIN' and d.get('proposed_change')=='specialize function signatures and project boundary state':continue
         lines.append(f"- **{d['kind']}** at tick {d.get('at_age','n/a')}: {d.get('reason','')}. Proposed change: {d.get('proposed_change','')}.")
     lines += ['', 'Full per-atom liveness, retained-history witnesses, and specialized argument lists are in report.json.','', '## Claims and limits','']
-    for name,layer in report['layers'].items():
+    layers = report['layers']
+    for name in (*LAYERS, *sorted(layers.keys() - set(LAYERS))):
+        if name not in layers:
+            continue
+        layer = layers[name]
         lines.append(f"- **{name}: {layer['status']}** — {' '.join(layer.get('notes',[]))}")
     transport=report.get('generated_transport')
     if transport:lines += ['',f"Generated finite transport verification: **{transport['status']}**. See transport-check.json for the exact materialization scope."]

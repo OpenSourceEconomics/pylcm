@@ -1,8 +1,6 @@
 """Bind call-local runtime executors to the declared simulation programs."""
 
 import dataclasses
-from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 
@@ -15,10 +13,10 @@ from _lcm.typing import RegimeName
 
 def bind_simulation_runtime(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
-) -> MappingProxyType[RegimeName, Regime]:
+) -> frozendict[RegimeName, Regime]:
     """Attach one shared executor to a call-local copy of the program bundles."""
     executor = SimulationRuntime(
         execution=execution,
@@ -27,7 +25,7 @@ def bind_simulation_runtime(
             regimes=regimes, device_ids=execution.device_ids, execution=execution
         ),
     )
-    return MappingProxyType(
+    return frozendict(
         {
             name: dataclasses.replace(
                 regime,
@@ -45,7 +43,7 @@ def bind_simulation_runtime(
 
 def _agent_devices(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     device_ids: tuple[int, ...],
     execution: ResolvedExecution | None = None,
 ) -> tuple[jax.Device, ...]:

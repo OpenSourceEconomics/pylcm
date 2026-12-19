@@ -16,7 +16,7 @@ adapter or automatic migration across versions is not implied.
 A solver derives from `Solver` and implements the `capabilities` property and
 `build_period_kernels` method. The shipped solvers are frozen dataclasses because they
 carry numerical configuration; a solver with no configuration needs no fields. Solver
-API version 5 requires both declarations. Between them, a solver and its kernels answer
+API version 6 requires both declarations. Between them, a solver and its kernels answer
 the following questions.
 
 - **What can this configuration execute?** `capabilities` returns frozen
@@ -66,7 +66,11 @@ the following questions.
   a grouping solver builds once and hands every period in the group the object it built.
 
 - **What does one period publish?** Each kernel declares a native core-program graph
-  through `core_programs()` and returns a `KernelOutput` from its call.
+  through `core_programs()` and returns a `KernelOutput` from its call. A kernel with
+  several programs also implements `core_program_order()`, returning the tuple of their
+  names, each once; programs that do not read each other's internal outputs are planned
+  and dispatched in that order. The order in which the `core_programs()` keys are
+  written means nothing. A kernel with one program may omit `core_program_order()`.
 
 - **How is my decision replayed?** `SolutionKernels.replay_route` names how simulation
   obtains the solved decision: an `ExecutableReplayRoute`, or one of the two
@@ -78,12 +82,25 @@ the following questions.
 The solver below publishes one dense program whose value is the regime's own wealth
 grid, for its one member `"self"`. It is the shape every custom solver starts from:
 declare the program, build its arguments from the build context, return a
-`KernelOutput`.
+`KernelOutput`. A period kernel hands its programs a `SolveBuildContext`, which carries
+the regime's state-action space and the age axis; an argument builder receives the
+general `CoreBuildContext` and reads those two through `solve_context`, which refuses a
+context that is not a solve's. Use `frozendict` for every mapping a solver hands to the
+engine, including constructor arguments. This applies to `SolutionKernels`,
+`core_programs()`, argument builders, `retained_artifact_payload_types`, and all four
+artifact channels of `KernelOutput`. For example, publish a continuation with
+`continuations=frozendict({key: carry})` and return a replay decision with
+`ActionOutput(actions=frozendict({"consumption": values}))`. Use tuples for ordered axis
+names and frozensets for unordered artifact requirements.
+
+Return a floating-point JAX array for `KernelOutput.value` and a JAX array for each
+action in `ActionOutput.actions`. For a constant action, use a zero-dimensional array
+such as `jax.numpy.asarray(0.5)`. If your solver uses NumPy, convert its results with
+`jax.numpy.array(result, copy=True)`. PyLCM rejects even a read-only NumPy array because
+another view can still change its contents.
 
 ```python
 import dataclasses
-from collections.abc import Mapping
-from types import MappingProxyType
 
 from lcm.solvers import (
     CoreBuildContext,
@@ -94,10 +111,12 @@ from lcm.solvers import (
     KernelOutput,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     SolverExecutionCapabilities,
     SolverIdentity,
+    solve_context,
 )
 from lcm.typing import Float1D, Float2D
 
@@ -107,18 +126,19 @@ def wealth_value(*, wealth: Float1D) -> Float2D:
     return wealth[:, None]
 
 
-def wealth_arguments(build: object) -> dict[str, object]:
-    """Bind the regime's wealth grid from the build context."""
-    return {"wealth": build.state_action_space.states["wealth"]}
+def wealth_arguments(build: CoreBuildContext) -> frozendict[str, object]:
+    """Bind the regime's wealth grid from the solve context."""
+    space = solve_context(build).state_action_space
+    return frozendict({"wealth": space.states["wealth"]})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class WealthKernel:
     """A period kernel that dispatches its single declared program."""
 
-    programs: Mapping[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: object) -> "WealthKernel":
@@ -127,16 +147,16 @@ class WealthKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, object],
+        compiled_cores: frozendict[str, object],
         state_action_space: object,
-        next_regime_to_V_arr: Mapping[str, object],
-        next_regime_to_continuation: Mapping[str, object],
-        flat_params: Mapping[str, object],
+        next_regime_to_V_arr: frozendict[str, object],
+        next_regime_to_continuation: frozendict[str, object],
+        flat_params: frozendict[str, object],
         period: int,
         ages: object,
         **_unused: object,
     ) -> KernelOutput:
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -179,9 +199,9 @@ class WealthSolver(Solver):
             disposition_reason="one_row_per_state_node",
         )
         return SolutionKernels(
-            period_kernels=MappingProxyType(
+            period_kernels=frozendict(
                 {
-                    period: WealthKernel(programs=MappingProxyType({"main": program}))
+                    period: WealthKernel(programs=frozendict({"main": program}))
                     for period in context.regimes_to_active_periods[context.regime_name]
                 }
             ),
@@ -428,6 +448,15 @@ copy onto the required placement, whether the stored value was sharded or not. A
 that agrees on mesh and axes while differing in some other attribute takes the
 conservative reading — a recorded representation change, not a silent no-op.
 
+The engine plans these operators whatever the program's disposition. With several
+devices, regimes active in the same period may run on different devices, and a read of a
+value stored on devices other than the reading program's is then one of the copies
+above. A `DENSE` program that makes such a read is executed as a `PLANNED` program
+without axes: the same body at its one full width, with its reads transferred, so a
+solver declares its reads and nothing more. A `HOST_DRIVEN` program's loop dispatches it
+repeatedly, so its read across devices is refused while the period is planned, with an
+`ExecutionPlanningError` that names the regime, the core, the read and both device sets.
+
 The table is total over the layout pairs the planner produces, so a declared read always
 has exactly one operator. The last row is the one pair no single collective serves: two
 meshes sharing devices while neither contains the other are refused while the period is
@@ -456,11 +485,11 @@ conformance fixture's `TargetValueSolver` is the reference shape.
 
 ## Publishing a continuation
 
-A solver whose parents invert an Euler equation publishes a continuation artifact. The
-artifact is any type satisfying the `ContinuationArtifact` protocol, which asks for one
-property: `artifact_key`, the versioned identity under which the payload is published.
-The engine stores and rolls the artifact without reading its fields, so a solver family
-can carry whatever its own parents need.
+A solver whose parents invert an Euler equation publishes a continuation artifact. Use a
+frozen dataclass registered as a JAX PyTree. It satisfies the `ContinuationArtifact`
+protocol by providing the `artifact_key` property, which names its versioned schema. The
+engine passes this record to the parent solver. A solver family chooses the fields its
+parents need.
 
 Before publishing a template, call `context.place_on_regime_devices(template=template)`.
 Array leaves whose leading shape matches the regime's stored-value state axes are
@@ -480,8 +509,9 @@ surfaces as early as it can be seen.
 - Every parent that reads the continuation declares that same `key` in
   `required_continuation_keys`. A reachable target that publishes another key, or none,
   is refused while the model builds, with both regimes and the demanded version named.
-- The child kernel returns `KernelOutput(value=..., continuations={key: payload})`. A
-  missing required continuation, a payload under a key other than the child's declared
+- The child kernel returns
+  `KernelOutput(value=..., continuations=frozendict({key: payload}))`. A missing
+  required continuation, a payload under a key other than the child's declared
   `ContinuationSpec.artifact_key`, or a payload that is not a `ContinuationArtifact` is
   refused during the solve, with the regime and period named.
 
@@ -504,7 +534,7 @@ class ContinuationReader(Protocol):
     def capabilities(self) -> ContinuationCapabilities: ...
     def value_at(self, *, query: FloatND) -> FloatND: ...
     def marginal_at(self, *, query: FloatND, state: StateName) -> FloatND: ...
-    def leaves(self) -> Mapping[tuple[str, ...], FloatND]: ...
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]: ...
 ```
 
 `capabilities` is the payload's own statement of what it can answer:
@@ -651,12 +681,12 @@ The reader receives only this public `SimulationBuildContext` and the validated
 `ReplayRouteSnapshot`. Its call has this shape:
 
 ```text
-reader(states={...}, fallback_actions={...})
-    -> ActionOutput(actions={"consumption": ...})
+reader(states=frozendict({...}), fallback_actions=frozendict({...}))
+    -> ActionOutput(actions=frozendict({"consumption": ...}))
 ```
 
-It must be pure and JAX-transformable. Every declared action is returned by name as a
-scalar or an array broadcastable to one entry per agent; it must not invoke Python I/O
+The reader must be pure and JAX-transformable. Return each declared action by name as a
+JAX array that broadcasts to one entry per agent. The reader must not invoke Python I/O
 or inspect an engine-private object.
 
 ## Persistence

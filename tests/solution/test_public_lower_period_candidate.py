@@ -14,7 +14,7 @@ import sys
 from collections.abc import Callable, Hashable, Mapping
 from importlib.metadata import distribution
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import Literal, Never, Protocol, TypedDict, Unpack, overload
 
 import jax
@@ -46,17 +46,17 @@ class _ContextResolver(Protocol):
     def __call__(
         self,
         *,
-        all_programs: Mapping[engine._CoreTriple, engine.CoreProgram],
-        regimes: MappingProxyType[engine.RegimeName, engine.Regime],
+        all_programs: frozendict[engine._CoreTriple, engine.CoreProgram],
+        regimes: frozendict[engine.RegimeName, engine.Regime],
         program_fingerprint: str,
         flat_params: engine.FlatParams,
-        solve_parameter_views: Mapping[engine.RegimeName, engine.FlatParams] = ...,
+        solve_parameter_views: frozendict[engine.RegimeName, engine.FlatParams] = ...,
         ages: engine.TimeAxis,
-        next_regime_to_V_arr: MappingProxyType[engine.RegimeName, engine.FloatND],
-        next_regime_to_continuation: MappingProxyType[
+        next_regime_to_V_arr: frozendict[engine.RegimeName, engine.FloatND],
+        next_regime_to_continuation: frozendict[
             engine.RegimeName, engine.ContinuationPayload
         ],
-        next_edge_to_V_arr: MappingProxyType[engine._EdgeKey, engine.FloatND],
+        next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
         budget_bytes: int | None,
         execution_widths: engine.ResolvedExecution,
         enable_jit: bool,
@@ -68,7 +68,7 @@ class _ContextResolver(Protocol):
             engine._StructuralBlueprint
         ]
         | None = ...,
-        base_state_action_spaces: Mapping[engine.RegimeName, engine.StateActionSpace]
+        base_state_action_spaces: frozendict[engine.RegimeName, engine.StateActionSpace]
         | None = ...,
         logger: logging.Logger | None = ...,
     ) -> _ResolvedContexts: ...
@@ -85,7 +85,7 @@ class _PublicLowerCallback(Protocol):
     ) -> lcm.LoweredPeriodCandidate: ...
 
 
-type _Manifest = MappingProxyType[str, LoweringDescriptor | JSONValue]
+type _Manifest = frozendict[str, LoweringDescriptor | JSONValue]
 type _Authority = dict[str, LoweringDescriptor | JSONValue]
 type _Contexts = dict[engine._CoreCandidate, _Manifest]
 type _Active = list[_Manifest | None]
@@ -99,7 +99,7 @@ class _LowerKwargs(TypedDict):
     resolved: engine.ResolvedCoreProgram
     layout: engine.ResolvedOutputLayout
     donated: tuple[str, ...]
-    internal_templates: Mapping[engine.ReferenceName, engine.ShapeDtypePytree]
+    internal_templates: frozendict[engine.ReferenceName, engine.ShapeDtypePytree]
     label: str
 
 
@@ -110,7 +110,7 @@ class _LowerCallback(Protocol):
         resolved: engine.ResolvedCoreProgram,
         layout: engine.ResolvedOutputLayout,
         donated: tuple[str, ...],
-        internal_templates: Mapping[engine.ReferenceName, engine.ShapeDtypePytree],
+        internal_templates: frozendict[engine.ReferenceName, engine.ShapeDtypePytree],
         label: str,
     ) -> jax.stages.Lowered: ...
 
@@ -119,22 +119,25 @@ class _WaveCallback(Protocol):
     def __call__(
         self,
         *,
-        new_lowerings: Mapping[Hashable, engine._CoreCandidate],
-        resolved_programs: Mapping[engine._CoreCandidate, engine.ResolvedCoreProgram],
-        all_layouts: Mapping[engine._CoreTriple, engine.ResolvedOutputLayout],
-        internal_templates: Mapping[
-            engine._CoreCandidate,
-            Mapping[engine.ReferenceName, engine.ShapeDtypePytree],
+        new_lowerings: engine._LoweringWave,
+        resolved_programs: frozendict[
+            engine._CoreCandidate, engine.ResolvedCoreProgram
         ],
-        donations: Mapping[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]],
+        all_layouts: frozendict[engine._CoreTriple, engine.ResolvedOutputLayout],
+        internal_templates: frozendict[
+            engine._CoreCandidate,
+            frozendict[engine.ReferenceName, engine.ShapeDtypePytree],
+        ],
+        donations: frozendict[
+            engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]
+        ],
         ages: engine.TimeAxis,
-        n_triples_per_lowering: Mapping[Hashable, int],
+        n_triples_per_lowering: frozendict[Hashable, int],
         log_kernel_memory: bool,
         n_workers: int,
         logger: logging.Logger,
-        compiled: dict[Hashable, jax.stages.Compiled],
-        labels: dict[Hashable, str],
-    ) -> None: ...
+        cache: engine.ExecutableCache,
+    ) -> frozendict[Hashable, BaseException]: ...
 
 
 class _DispatchCallback(Protocol):
@@ -144,22 +147,22 @@ class _DispatchCallback(Protocol):
         regime: engine.Regime,
         regime_name: engine.RegimeName,
         period: int,
-        compiled_cores: MappingProxyType[str, engine.PlannedCore],
+        compiled_cores: frozendict[str, engine.PlannedCore],
         capture_target: engine.PeriodCaptureTarget | None,
         state_action_space: engine.StateActionSpace,
         flat_params: engine.FlatParams,
         ages: engine.TimeAxis,
-        next_regime_to_V_arr: MappingProxyType[engine.RegimeName, engine.FloatND],
-        next_regime_to_continuation: MappingProxyType[
+        next_regime_to_V_arr: frozendict[engine.RegimeName, engine.FloatND],
+        next_regime_to_continuation: frozendict[
             engine.RegimeName, engine.ContinuationPayload
         ],
         logger: logging.Logger,
-        next_edge_to_V_arr: MappingProxyType[engine._EdgeKey, engine.FloatND],
-        period_solution: Mapping[engine.RegimeName, engine.FloatND],
+        next_edge_to_V_arr: frozendict[engine._EdgeKey, engine.FloatND],
+        period_solution: frozendict[engine.RegimeName, engine.FloatND],
         retain_replay: bool,
         selected_artifact_keys: frozenset[engine.ArtifactKey],
         period_capture: engine.CaptureContext | None = ...,
-        captured_admission: Mapping[str, Mapping[str, int | None]] = ...,
+        captured_admission: frozendict[str, frozendict[str, int | None]] = ...,
     ) -> engine.KernelOutput: ...
 
 
@@ -200,12 +203,17 @@ class _CandidateKwargs(TypedDict):
     regime: RegimeName
     step: int
     core: str
-    widths: dict[str, int]
+    widths: frozendict[str, int]
 
 
 def _candidate_kwargs(manifest: _Manifest) -> _CandidateKwargs:
     regime, period, core, widths, _donated = _candidate_address(manifest=manifest)
-    return {"regime": regime, "step": period, "core": core, "widths": dict(widths)}
+    return {
+        "regime": regime,
+        "step": period,
+        "core": core,
+        "widths": frozendict(widths),
+    }
 
 
 def _manifest_text(*, manifest: _Manifest, key: str) -> str:
@@ -220,12 +228,7 @@ class _PrepareKwargs(TypedDict):
     retention: ResultRetention
     process_grid_resolver: engine.ProcessGridResolver | None
     call_id: engine.CallId | None
-
-
-class _FallbackKwargs(TypedDict):
-    fallback_keys: dict[engine._CoreCandidate, Hashable]
-    fallback_donations: dict[engine._CoreCandidate, tuple[engine.ResolvedDonation, ...]]
-    argument_keys: dict[engine._CoreTriple, Hashable]
+    validation_materializer: None
 
 
 pytestmark = [
@@ -327,7 +330,7 @@ def _describe_tree(
     ):
         return _describe_jax(value)
     if isinstance(value, Mapping):
-        return MappingProxyType({_describe(k): _describe(v) for k, v in value.items()})
+        return frozendict({_describe(k): _describe(v) for k, v in value.items()})
     if dataclasses.is_dataclass(value):
         return (
             type(value).__module__,
@@ -376,13 +379,12 @@ def test_public_lower_period_candidate_matches_solve(
     observed: _Observed = []
     dispatched: set[_DispatchAddress] = set()
     prepare = lcm.Model._prepare_solution
-    bind_fallbacks = engine._LazyCandidateFrontier.bind_fallbacks
     identities = _capture_source_runtime_identity()
 
     def observe_prepare(
         self: lcm.Model, **kwargs: Unpack[_PrepareKwargs]
-    ) -> _SolutionPreparation:
-        result = prepare(self, **kwargs)
+    ) -> tuple[_SolutionPreparation, None]:
+        result, owner = prepare(self, **kwargs)
         authority.update(
             model_identity=result.model_fingerprint,
             program_identity=result.program_fingerprint,
@@ -391,21 +393,14 @@ def test_public_lower_period_candidate_matches_solve(
             ),
             artifact_refs=_describe(result.persistable_artifact_refs),
         )
-        return result
+        return result, owner
 
     observe_context = functools.partial(
         _observe_context,
         resolve=engine._resolve_output_layouts_and_lowering_keys,
         contexts=contexts,
+        fallback_contexts=fallback_contexts,
     )
-
-    def observe_fallbacks(
-        self: engine._LazyCandidateFrontier, **kwargs: Unpack[_FallbackKwargs]
-    ) -> None:
-        result = bind_fallbacks(self, **kwargs)
-        for candidate, key in kwargs["fallback_keys"].items():
-            fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
-        return result
 
     observe_wave = functools.partial(
         _observe_wave,
@@ -433,9 +428,6 @@ def test_public_lower_period_candidate_matches_solve(
         reference.setattr(lcm.Model, "_prepare_solution", observe_prepare)
         reference.setattr(
             engine, "_resolve_output_layouts_and_lowering_keys", observe_context
-        )
-        reference.setattr(
-            engine._LazyCandidateFrontier, "bind_fallbacks", observe_fallbacks
         )
         reference.setattr(engine, "_lower_and_compile_wave", observe_wave)
         reference.setattr(engine, "_lower_resolved_candidate", observe_lower)
@@ -483,7 +475,7 @@ def _assert_immutable_result[Value](value: Value) -> None:
     """Accept only immutable descriptor trees; never coerce live objects away."""
     if value is None or type(value) in (str, bool, int, bytes):
         return
-    if isinstance(value, MappingProxyType):
+    if isinstance(value, frozendict):
         for key, child in value.items():
             _assert_immutable_result(key)
             _assert_immutable_result(child)
@@ -557,7 +549,7 @@ def _capture_source_runtime_identity() -> Mapping[str, JSONValue]:
     )
     assert devices
     assert all(device[2] == "cpu" for device in devices)
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),
@@ -578,12 +570,18 @@ def _capture_source_runtime_identity() -> Mapping[str, JSONValue]:
 
 
 def _observe_context(
-    *, resolve: _ContextResolver, contexts: _Contexts, **kwargs: Unpack[_ContextKwargs]
+    *,
+    resolve: _ContextResolver,
+    contexts: _Contexts,
+    fallback_contexts: dict[engine._CoreCandidate, str],
+    **kwargs: Unpack[_ContextKwargs],
 ) -> _ResolvedContexts:
     result = resolve(**kwargs)
     _layouts, keys, programs, _internal, _liveness, donations, _metadata, frontier = (
         result
     )
+    for candidate, key in frontier.fallback_keys().items():
+        fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
     # The initial tracer chooses an actually dispatched top-ranked candidate.
     # It does not hold frontier/program/layout objects after this call returns.
     for candidate, resolved in programs.items():
@@ -602,7 +600,7 @@ def _observe_context(
             "step": period,
             "core": core,
             "widths": _describe(resolved.tile_widths),
-            "rank": frontier.candidates_by_triple[triple].index(candidate),
+            "rank": frontier.bound_candidates(triple=triple).index(candidate),
             "primary_donated": engine._donated_arguments(
                 donations=donations[candidate]
             ),
@@ -615,7 +613,7 @@ def _observe_context(
             "trace_settings": _describe(engine._trace_settings_key()),
             "execution": _describe(kwargs["execution_widths"]),
         }
-        contexts[candidate] = MappingProxyType(context)
+        contexts[candidate] = frozendict(context)
     return result
 
 
@@ -626,9 +624,9 @@ def _observe_wave(
     fallback_contexts: dict[engine._CoreCandidate, str],
     active: _Active,
     **kwargs: Unpack[_WaveKwargs],
-) -> None:
+) -> frozendict[Hashable, BaseException]:
     assert not active
-    for key, candidate in kwargs["new_lowerings"].items():
+    for key, candidate in kwargs["new_lowerings"]:
         context = contexts.get(candidate)
         if context is None:
             active.append(None)
@@ -638,7 +636,7 @@ def _observe_wave(
         assert fallback_key is None or fallback_key != context["primary_key"]
         assert token in (context["primary_key"], fallback_key)
         active.append(
-            MappingProxyType(
+            frozendict(
                 {
                     **context,
                     "variant": "primary"
@@ -675,7 +673,7 @@ def _observe_lower(
     assert kwargs["donated"] == context["primary_donated"]
     resolved = kwargs["resolved"]
     raw_ir = str(result.compiler_ir(dialect="stablehlo")).encode("utf-8")
-    manifest = MappingProxyType(
+    manifest = frozendict(
         {
             **authority,
             **context,
@@ -768,11 +766,11 @@ def test_public_lower_period_candidate_rejects_absent_members_before_lowering(
     )
     assert candidates, "No genuine donated continuation candidate reached dispatch"
     regime, period, core, width_items, _donated = candidates[0]
-    widths = dict(width_items)
+    widths = frozendict(width_items)
     assert widths, "The reference must expose execution-axis membership"
     absent_core = "__absent_core__"
     assert all(entry[2] != absent_core for entry in dispatched)
-    incomplete_widths = dict(width_items[1:])
+    incomplete_widths = frozendict(width_items[1:])
     assert set(incomplete_widths) < set(widths)
     requests = (
         (

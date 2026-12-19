@@ -4,7 +4,8 @@ import hashlib
 import json
 import struct
 import sys
-from collections.abc import MutableMapping
+
+from .structural_files import FilePayloads
 
 
 def canonical(value):
@@ -42,7 +43,7 @@ class Writer:
         self.check = check or (lambda: None)
         self.array_type = logical_array_type
         self.records, self.rows, self.memo = [], {}, {}
-        self.payloads: MutableMapping[str, bytes] = {}
+        self.payloads: dict[str, bytes] | FilePayloads = {}
         self.blobs, self.content = {}, {}
         self.watchers, self.active = [], set()
 
@@ -68,8 +69,8 @@ class Writer:
 
     def stamp(self, value):
         kind = type(value)
-        if kind is dict: return [(self.token(k), self.token(v)) for k, v in value.items()]
-        if kind in (list, tuple): return [self.token(v) for v in value]
+        if kind is dict: return [(self.token(k), self.token(v)) for k, v in value.items()]  # noqa: MOR002 - capture source entries at the serialization boundary
+        if kind in (list, tuple): return [self.token(v) for v in value]  # noqa: MOR002 - branch accepts only sequences
         if kind in (set, frozenset): return [self.token(v) for v in ordered_members(value)]
         if kind is bytearray: return hashlib.sha256(value).digest()
         if kind is self.array_type:
@@ -104,7 +105,7 @@ class Writer:
         before = self.stamp(value)
         self.watchers.append((value, before))
         if kind is dict:
-            body = ['dict', [[self.visit(k), self.visit(v)] for k, v in value.items()]]
+            body = ['dict', [[self.visit(k), self.visit(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
         elif kind in (list, tuple, set, frozenset):
             values = ordered_members(value) if kind in (set, frozenset) else value
             if values and all(type(v) is tuple and len(v) == len(values[0]) and all(type(x) is int for x in v) for v in values):

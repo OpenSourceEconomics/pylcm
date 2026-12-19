@@ -40,25 +40,25 @@ from tests.test_models.deterministic.retirement_only import (
 
 
 class _LoweringKeysKwargs(TypedDict):
-    resolved_programs: Mapping[
+    resolved_programs: frozendict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    internal_templates: Mapping[
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ]
-    layouts: Mapping[
+    layouts: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    donations: Mapping[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
-    regimes: backward_induction.MappingProxyType[
-        backward_induction.RegimeName, backward_induction.Regime
-    ]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
-    argument_keys: NotRequired[dict[backward_induction._CoreTriple, Hashable] | None]
+    argument_keys: NotRequired[frozendict[backward_induction._CoreTriple, Hashable]]
 
 
 def _law_reading_current_wealth(
@@ -243,21 +243,23 @@ def test_fues_compiler_option_reaches_actual_lowering_keys(
 
     def observe(
         **kwargs: Unpack[_LoweringKeysKwargs],
-    ) -> dict[backward_induction._CoreCandidate, Hashable]:
+    ) -> frozendict[backward_induction._CoreCandidate, Hashable]:
         keys = original(**kwargs)
         programs = kwargs["resolved_programs"]
         # Change only options on the actual resolved programs; all remaining
         # identity, argument, placement, layout and donation inputs stay fixed.
         alternatives: dict[
             tuple[tuple[str, int], ...],
-            dict[backward_induction._CoreCandidate, Hashable],
+            frozendict[backward_induction._CoreCandidate, Hashable],
         ] = {}
         for options in ((("scan_unroll", 1),), (("scan_unroll", 2),), ()):
             alternative_kwargs: _LoweringKeysKwargs = {**kwargs}
-            alternative_kwargs["resolved_programs"] = {
-                candidate: dataclasses.replace(program, compiler_options=options)
-                for candidate, program in programs.items()
-            }
+            alternative_kwargs["resolved_programs"] = frozendict(
+                {
+                    candidate: dataclasses.replace(program, compiler_options=options)
+                    for candidate, program in programs.items()
+                }
+            )
             alternatives[options] = original(**alternative_kwargs)
         for candidate, program in programs.items():
             if program.compiler_options == (("scan_unroll", 1),):

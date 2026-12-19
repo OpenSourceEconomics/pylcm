@@ -1,7 +1,5 @@
 """Use the real runtime, including abstract compilation and live admission."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -59,7 +57,7 @@ def _runtime(
         execution=ResolvedExecution(
             device_ids=tuple(device.id for device in devices),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({"agent": 3}),
+            axis_widths=frozendict({"agent": 3}),
             device_memory_bytes=budget,
             simulation_sharding="agents",
         ),
@@ -76,15 +74,20 @@ def test_real_runtime_abstract_profile_and_repeated_dispatch() -> None:
     program = _program()
     runtime.prepare_abstract(
         program=program,
-        arguments={"state": jax.ShapeDtypeStruct((16,), jnp.float32, sharding=layout)},
+        arguments=frozendict(
+            {"state": jax.ShapeDtypeStruct((16,), jnp.float32, sharding=layout)}
+        ),
         period=0,
         n_agents=16,
-        widths={"agent": 3},
+        widths=frozendict({"agent": 3}),
     )
     for offset in (0, 10):
         source = jax.device_put(np.arange(16, dtype=np.float32) + offset, layout)
         result = runtime.dispatch(
-            program=program, arguments={"state": source}, period=0, n_agents=16
+            program=program,
+            arguments=frozendict({"state": source}),
+            period=0,
+            n_agents=16,
         )
         assert isinstance(result, jax.Array)
         np.testing.assert_array_equal(result, np.arange(16) + offset + 1)
@@ -113,7 +116,7 @@ def test_last_device_retained_owner_refuses_before_numerical_dispatch(
     with pytest.raises(ExecutionPlanningError):
         runtime.dispatch(
             program=_program(),
-            arguments={"state": source},
+            arguments=frozendict({"state": source}),
             period=0,
             n_agents=16,
             residency=SimulationDispatchContext(
@@ -121,7 +124,7 @@ def test_last_device_retained_owner_refuses_before_numerical_dispatch(
                     tree=(retained, source)
                 ),
                 budget_devices=devices,
-                axis_widths=MappingProxyType({"agent": 3}),
+                axis_widths=frozendict({"agent": 3}),
             ),
         )
     assert calls == []

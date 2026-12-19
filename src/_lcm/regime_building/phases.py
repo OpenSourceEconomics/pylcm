@@ -13,8 +13,7 @@ slices; everything downstream consumes the slices.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from _lcm.coarse_transition import _CoarseTransitionCell
 from _lcm.composition_actions import composition_action_for_phase
@@ -40,33 +39,24 @@ from lcm.transition import (
     _literal_joint_support_schema,
 )
 from lcm.typing import UserFunction
-
-if TYPE_CHECKING:
-    from lcm.regime import Regime
-else:
-    # `lcm.regime` imports this module, so `Regime` is not importable here at
-    # runtime; a regime's own constructor checks its fields.
-    type Regime = object
+lazy from lcm.regime import Regime
 
 type _PhaseStateTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, UserFunction | StochasticTransition]
+    | frozendict[RegimeName, UserFunction | StochasticTransition]
     | None
 )
 type _PhaseRegimeTransition = (
     UserFunction
     | StochasticTransition
-    | Mapping[RegimeName, StochasticTransition | _CoarseTransitionCell]
+    | frozendict[RegimeName, StochasticTransition | _CoarseTransitionCell]
     | None
 )
-type _PhaseJointTransitions = MappingProxyType[
-    RegimeName, MappingProxyType[str, JointTransition]
-]
+type _PhaseJointTransitions = frozendict[RegimeName, frozendict[str, JointTransition]]
 
 
-# keyword-only-exempt: primary-argument=user_regime
-def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedRegimeSpec:
+def normalize_regime_phases(*, user_regime: Regime, law: RegimeLaw) -> PhasedRegimeSpec:
     """Expand a user regime's slots into per-phase specifications.
 
     Every phase-variant slot is split via one rule — `Phased` assigns each
@@ -151,19 +141,21 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
     )
 
     errors = (
-        list(slots.errors)
-        + transition_errors
-        + terminal_errors
-        + ([] if terminal else aggregator_errors)
+        *slots.errors,
+        *transition_errors,
+        *terminal_errors,
+        *(() if terminal else aggregator_errors),
     )
     if errors:
         raise RegimeInitializationError(format_messages(errors))
 
-    constraints = {
-        name: cast("ConstraintLike", declaration)
-        for name, declaration in user_regime.decomposed_constraints.items()
-        if declaration is not None
-    }
+    constraints = frozendict(
+        {
+            name: cast("ConstraintLike", declaration)
+            for name, declaration in user_regime.decomposed_constraints.items()
+            if declaration is not None
+        }
+    )
 
     return PhasedRegimeSpec(
         solution=_build_phase_spec(
@@ -173,9 +165,7 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             state_transitions=solve_state_transitions,
             joint_transitions=solve_joint_transitions,
             regime_transition=solve_transition,
-            koopmans_aggregator=cast(
-                "UserFunction | Mapping[str, UserFunction] | None", solve_aggregator
-            ),
+            koopmans_aggregator=solve_aggregator,
             objective_aggregator=user_regime.get_objective_aggregator(),
         ),
         simulation=_build_phase_spec(
@@ -185,9 +175,7 @@ def normalize_regime_phases(user_regime: Regime, *, law: RegimeLaw) -> PhasedReg
             state_transitions=simulate_state_transitions,
             joint_transitions=simulate_joint_transitions,
             regime_transition=simulate_transition,
-            koopmans_aggregator=cast(
-                "UserFunction | Mapping[str, UserFunction] | None", simulate_aggregator
-            ),
+            koopmans_aggregator=simulate_aggregator,
             objective_aggregator=user_regime.get_objective_aggregator(phase="simulate"),
         ),
     )
@@ -207,7 +195,7 @@ def validate_law_free_phase_grammar(user_regime: Regime) -> None:
     """
     errors = _resolve_law_free_slots(user_regime=user_regime).errors
     if errors:
-        raise RegimeInitializationError(format_messages(list(errors)))
+        raise RegimeInitializationError(format_messages(tuple(errors)))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -217,10 +205,10 @@ class _LawFreeSlots:
     pools: _PhaseFunctionPools
     """Each phase's function pool and grid states."""
 
-    solve_state_transitions: MappingProxyType[StateName, _PhaseStateTransition]
+    solve_state_transitions: frozendict[StateName, _PhaseStateTransition]
     """Solve-phase state transitions, without carried-only states."""
 
-    simulate_state_transitions: MappingProxyType[StateName, _PhaseStateTransition]
+    simulate_state_transitions: frozendict[StateName, _PhaseStateTransition]
     """Simulate-phase state transitions."""
 
     solve_joint_transitions: _PhaseJointTransitions
@@ -257,14 +245,14 @@ def _resolve_law_free_slots(*, user_regime: Regime) -> _LawFreeSlots:
     ]
     return _LawFreeSlots(
         pools=pools,
-        solve_state_transitions=MappingProxyType(
+        solve_state_transitions=frozendict(
             {
                 name: law
                 for name, law in solve_state_transitions.items()
                 if name not in carried_only
             }
         ),
-        simulate_state_transitions=MappingProxyType(simulate_state_transitions),
+        simulate_state_transitions=frozendict(simulate_state_transitions),
         solve_joint_transitions=solve_joint_transitions,
         simulate_joint_transitions=simulate_joint_transitions,
         carried_only=carried_only,
@@ -274,9 +262,9 @@ def _resolve_law_free_slots(*, user_regime: Regime) -> _LawFreeSlots:
 
 def normalize_all_regime_phases(
     *,
-    user_regimes: Mapping[RegimeName, Regime],
+    user_regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
-) -> MappingProxyType[RegimeName, PhasedRegimeSpec]:
+) -> frozendict[RegimeName, PhasedRegimeSpec]:
     """Normalize every regime's `Phased` slots into per-phase specs.
 
     Model-level convenience wrapper over `normalize_regime_phases`: it applies
@@ -296,9 +284,11 @@ def normalize_all_regime_phases(
             grammar (propagated from `normalize_regime_phases`).
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
+            regime_name: normalize_regime_phases(
+                user_regime=user_regime, law=laws[regime_name]
+            )
             for regime_name, user_regime in user_regimes.items()
         }
     )
@@ -306,25 +296,25 @@ def normalize_all_regime_phases(
 
 def _build_phase_spec(
     *,
-    constraints: dict[str, ConstraintLike],
-    functions: dict[FunctionName, UserFunction],
-    grid_states: dict[StateName, Grid | AgeSpecializedGrid],
-    state_transitions: Mapping[StateName, _PhaseStateTransition],
+    constraints: frozendict[str, ConstraintLike],
+    functions: frozendict[FunctionName, UserFunction],
+    grid_states: frozendict[StateName, Grid | AgeSpecializedGrid],
+    state_transitions: frozendict[StateName, _PhaseStateTransition],
     joint_transitions: _PhaseJointTransitions,
     regime_transition: _PhaseRegimeTransition,
-    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None,
+    koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None,
     objective_aggregator: UserFunction | None,
 ) -> RegimePhaseSpec:
     """Assemble one phase's slice from its resolved slot values."""
     return RegimePhaseSpec(
-        functions=MappingProxyType(functions),
+        functions=functions,
         # Constraints are phase-invariant by the slot grammar (phase-variant
         # containers are rejected by the resolver), so both slices normalize the
         # same declarations. A `None` entry is a model-level broadcast mask: it
         # has no local constraint to normalize and is removed during merge.
         constraints=normalize_constraints(constraints=constraints),
-        grid_states=MappingProxyType(grid_states),
-        state_transitions=MappingProxyType(state_transitions),
+        grid_states=grid_states,
+        state_transitions=frozendict(state_transitions),
         joint_transitions=joint_transitions,
         koopmans_aggregator=koopmans_aggregator,
         objective_aggregator=objective_aggregator,
@@ -340,7 +330,7 @@ def _build_phase_spec(
 def _resolve_solve_functions(
     *,
     user_regime: Regime,
-) -> dict[FunctionName, UserFunction]:
+) -> frozendict[FunctionName, UserFunction]:
     """Return the single normalized solve-phase declaration pool.
 
     Every EGM-family validator that reasons about callable ancestry or solver
@@ -352,26 +342,26 @@ def _resolve_solve_functions(
     pools = _phase_function_pools(user_regime=user_regime)
     if pools.errors:
         raise RegimeInitializationError(format_messages(pools.errors))
-    return dict(pools.solve)
+    return pools.solve
 
 
 @dataclass(frozen=True, kw_only=True)
 class _PhaseFunctionPools:
     """Each phase's function pool and grid states, with their grammar errors."""
 
-    solve: dict[FunctionName, UserFunction]
+    solve: frozendict[FunctionName, UserFunction]
     """Solve-phase functions, augmented and with carried-state imputations."""
 
-    simulate: dict[FunctionName, UserFunction]
+    simulate: frozendict[FunctionName, UserFunction]
     """Simulate-phase functions, augmented."""
 
-    solve_grid_states: dict[StateName, Grid | AgeSpecializedGrid]
+    solve_grid_states: frozendict[StateName, Grid | AgeSpecializedGrid]
     """States on the solve-phase grid."""
 
-    simulate_grid_states: dict[StateName, Grid | AgeSpecializedGrid]
+    simulate_grid_states: frozendict[StateName, Grid | AgeSpecializedGrid]
     """States on the simulate-phase grid."""
 
-    errors: list[str]
+    errors: tuple[str, ...]
     """Function, state and carried-state collision errors, in that order."""
 
 
@@ -401,11 +391,11 @@ def _phase_function_pools(*, user_regime: Regime) -> _PhaseFunctionPools:
         if name in user_regime.decomposed_functions
     ]
     return _PhaseFunctionPools(
-        solve={**solve_functions, **carried_imputations},
-        simulate=simulate_functions,
-        solve_grid_states=solve_grid_states,
-        simulate_grid_states=simulate_grid_states,
-        errors=function_errors + state_errors + collision_errors,
+        solve=frozendict({**solve_functions, **carried_imputations}),
+        simulate=frozendict(simulate_functions),
+        solve_grid_states=frozendict(solve_grid_states),
+        simulate_grid_states=frozendict(simulate_grid_states),
+        errors=(*function_errors, *state_errors, *collision_errors),
     )
 
 
@@ -478,17 +468,23 @@ def _composition_action_phase_variation_paths(
     declaration = user_regime.composition_action
     if declaration is None:
         return ()
-    projections = {
-        f"composition_action.destinations[{role!r}].projection": target.projection
-        for role, target in declaration.destinations.items()
-    }
+    projections = [
+        (
+            f"composition_action.destinations[{role!r}].projection",
+            declaration.destinations[role].projection,
+        )
+        for role in sorted(declaration.destinations)
+    ]
     if isinstance(declaration.rule, Consent):
-        projections["composition_action.counterparty.projection"] = (
-            declaration.rule.counterparty.projection
+        projections.append(
+            (
+                "composition_action.counterparty.projection",
+                declaration.rule.counterparty.projection,
+            )
         )
     return tuple(
         path
-        for path, projection in projections.items()
+        for path, projection in projections
         if isinstance(projection, Phased)
         and projection.solve is not projection.simulate
     )
@@ -514,7 +510,7 @@ def project_onto_solve_phase(user_regime: Regime) -> Regime:
         for name, spec in user_regime.states.items()
         if isinstance(spec, Phased) and callable(spec.solve)
     }
-    return user_regime.replace(
+    return user_regime.rebuild(
         composition_action=composition_action_for_phase(
             declaration=user_regime.composition_action, phase="solve"
         ),
@@ -547,14 +543,14 @@ def project_onto_solve_phase(user_regime: Regime) -> Regime:
 
 def _project_koopmans_onto_solve(
     *, declaration: KoopmansDeclaration
-) -> UserFunction | Decoupled | MappingProxyType[str, UserFunction] | None:
+) -> UserFunction | Decoupled | frozendict[str, UserFunction] | None:
     """Keep the solve variant of a Koopmans declaration, objective included."""
     if isinstance(declaration, Decoupled):
         return Decoupled(
             objective=_solve_variant(declaration.objective), value=declaration.value
         )
     if isinstance(declaration, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 member: cast("UserFunction", _solve_variant(value))
                 for member, value in declaration.items()
@@ -605,7 +601,7 @@ class PhasedRegimeSpec:
 class RegimePhaseSpec:
     """One phase's slice of a regime specification."""
 
-    functions: MappingProxyType[FunctionName, UserFunction]
+    functions: frozendict[FunctionName, UserFunction]
     """Phase-resolved regime functions. The solution slice additionally holds
     each carried state's imputation as a derived function under the state's
     name; the simulation slice does not — there, the name is a genuine state."""
@@ -613,17 +609,17 @@ class RegimePhaseSpec:
     constraints: ProcessedConstraintsMapping
     """Normalized constraints (phase-invariant by the slot grammar)."""
 
-    grid_states: MappingProxyType[StateName, Grid | AgeSpecializedGrid]
+    grid_states: frozendict[StateName, Grid | AgeSpecializedGrid]
     """States that are genuine grid states in this phase."""
 
-    state_transitions: MappingProxyType[StateName, _PhaseStateTransition]
+    state_transitions: frozendict[StateName, _PhaseStateTransition]
     """Phase-resolved laws of motion, restricted to this phase's grid states
     plus target-only entries."""
 
     joint_transitions: _PhaseJointTransitions
     """Phase-resolved joint kernels, explicitly scoped by target and node name."""
 
-    koopmans_aggregator: UserFunction | Mapping[str, UserFunction] | None
+    koopmans_aggregator: UserFunction | frozendict[str, UserFunction] | None
     """Phase-resolved Bellman aggregator, each member's by member name when the
     declaration is keyed by member; `None` for terminal regimes. With a
     `Decoupled` declaration it is the value aggregator."""
@@ -644,9 +640,7 @@ class RegimePhaseSpec:
     `StochasticTransition` or a per-target dict (whose cells are
     `StochasticTransition`-wrapped probability functions)."""
 
-    markov_draw_laws: MappingProxyType[StateName, StochasticTransition] = (
-        MappingProxyType({})
-    )
+    markov_draw_laws: frozendict[StateName, StochasticTransition] = frozendict({})
     """Markov laws declared once for every target, by state. A law toward a
     target that does not carry the state may read its draw `next_<state>`, which
     is then taken from this law inside the transition. Set by
@@ -656,7 +650,9 @@ class RegimePhaseSpec:
 def _split_functions(
     *, user_regime: Regime
 ) -> tuple[
-    dict[FunctionName, UserFunction], dict[FunctionName, UserFunction], list[str]
+    frozendict[FunctionName, UserFunction],
+    frozendict[FunctionName, UserFunction],
+    tuple[str, ...],
 ]:
     """Split `functions` into per-phase mappings, validating each variant.
 
@@ -665,7 +661,7 @@ def _split_functions(
     """
     solve_functions: dict[FunctionName, UserFunction] = {}
     simulate_functions: dict[FunctionName, UserFunction] = {}
-    errors: list[str] = []
+    errors: set[str] = set()
     for name, value in user_regime.decomposed_functions.items():
         if isinstance(value, Phased):
             variants = (
@@ -676,7 +672,7 @@ def _split_functions(
                 if callable(variant):
                     target[name] = cast("UserFunction", variant)
                 else:
-                    errors.append(
+                    errors.add(
                         f"functions['{name}'] {phase_label} variant must be a "
                         f"callable, got {variant!r}."
                     )
@@ -685,17 +681,21 @@ def _split_functions(
             simulate_functions[name] = value
         elif value is not None:
             # `None` masks a model-level entry; bound at model build.
-            errors.append(f"functions['{name}'] must be a callable, got {value!r}.")
-    return solve_functions, simulate_functions, errors
+            errors.add(f"functions['{name}'] must be a callable, got {value!r}.")
+    return (
+        frozendict(solve_functions),
+        frozendict(simulate_functions),
+        tuple(sorted(errors)),
+    )
 
 
 def _split_states(
     *, user_regime: Regime
 ) -> tuple[
-    dict[StateName, Grid | AgeSpecializedGrid],
-    dict[StateName, Grid | AgeSpecializedGrid],
-    dict[StateName, UserFunction],
-    list[str],
+    frozendict[StateName, Grid | AgeSpecializedGrid],
+    frozendict[StateName, Grid | AgeSpecializedGrid],
+    frozendict[StateName, UserFunction],
+    tuple[str, ...],
 ]:
     """Split `states` into per-phase grids plus carried-state imputations.
 
@@ -707,7 +707,7 @@ def _split_states(
     solve_grid_states: dict[StateName, Grid | AgeSpecializedGrid] = {}
     simulate_grid_states: dict[StateName, Grid | AgeSpecializedGrid] = {}
     carried_imputations: dict[StateName, UserFunction] = {}
-    errors: list[str] = []
+    errors: set[str] = set()
     for name, spec in user_regime.states.items():
         if (
             isinstance(spec, Phased)
@@ -716,7 +716,7 @@ def _split_states(
         ):
             distinct = not spec.solve.has_same_law_as(spec.simulate)
             if distinct and spec.simulate.simulated_draws == "nodes":
-                errors.append(
+                errors.add(
                     f"states['{name}']: the solve and simulate laws differ, but "
                     "simulated_draws='nodes' draws from the solve nodes; use "
                     "continuous draws for a distinct simulation law."
@@ -728,7 +728,7 @@ def _split_states(
             imputation, carried_grid, state_errors = _normalize_phased_state(
                 name=name, phased=spec
             )
-            errors += state_errors
+            errors.update(state_errors)
             if imputation is not None and carried_grid is not None:
                 carried_imputations[name] = imputation
                 simulate_grid_states[name] = carried_grid
@@ -741,15 +741,20 @@ def _split_states(
             simulate_grid_states[name] = spec
         elif spec is not None:
             # `None` masks a model-level entry; bound at model build.
-            errors.append(
+            errors.add(
                 f"states['{name}'] must be an LCM grid or `Phased`, got {spec!r}."
             )
-    return solve_grid_states, simulate_grid_states, carried_imputations, errors
+    return (
+        frozendict(solve_grid_states),
+        frozendict(simulate_grid_states),
+        frozendict(carried_imputations),
+        tuple(sorted(errors)),
+    )
 
 
 def _normalize_phased_state(
     *, name: StateName, phased: Phased
-) -> tuple[UserFunction | None, Grid | None, list[str]]:
+) -> tuple[UserFunction | None, Grid | None, tuple[str, ...]]:
     """Apply the states matrix to one `Phased` state declaration.
 
     The only valid cell is `Phased(solve=callable, simulate=Grid)` — the
@@ -778,12 +783,12 @@ def _normalize_phased_state(
         return (
             None,
             None,
-            [
+            (
                 (
                     f"states['{name}']: stochastic-process grids have intrinsic "
                     f"transitions and must be paired with another process."
-                )
-            ],
+                ),
+            ),
         )
     marker_sides = [
         phase_label
@@ -794,7 +799,7 @@ def _normalize_phased_state(
         return (
             None,
             None,
-            [
+            (
                 (
                     f"states['{name}']: `AgeSpecializedGrid` is not supported "
                     f"inside `Phased` (here: {', '.join(marker_sides)}). Declare "
@@ -802,8 +807,8 @@ def _normalize_phased_state(
                     f"resolves the marker to each period's concrete grid there "
                     f"and nowhere else, so a nested one would reach the kernels "
                     f"unresolved."
-                )
-            ],
+                ),
+            ),
         )
     solve_is_grid = isinstance(solve_side, Grid)
     simulate_is_grid = isinstance(simulate_side, Grid)
@@ -820,7 +825,7 @@ def _normalize_phased_state(
         )
     elif callable(solve_side) and simulate_is_grid:
         grid = cast("Grid", simulate_side)
-        return cast("UserFunction", solve_side), grid, []
+        return cast("UserFunction", solve_side), grid, ()
     elif callable(solve_side) and callable(simulate_side):
         message = (
             f"states['{name}']: a function derived in both phases belongs in "
@@ -832,38 +837,42 @@ def _normalize_phased_state(
             f"(solve) and an LCM grid (simulate), got solve={solve_side!r}, "
             f"simulate={simulate_side!r}."
         )
-    return None, None, [message]
+    return None, None, (message,)
 
 
 def _split_state_transitions(
     *, user_regime: Regime
 ) -> tuple[
-    dict[StateName, _PhaseStateTransition], dict[StateName, _PhaseStateTransition]
+    frozendict[StateName, _PhaseStateTransition],
+    frozendict[StateName, _PhaseStateTransition],
 ]:
     """Split `state_transitions` into per-phase mappings."""
     solve_state_transitions: dict[StateName, _PhaseStateTransition] = {}
     simulate_state_transitions: dict[StateName, _PhaseStateTransition] = {}
     for name, value in user_regime.state_transitions.items():
-        if isinstance(value, Phased):
-            solve_state_transitions[name] = cast("_PhaseStateTransition", value.solve)
-            simulate_state_transitions[name] = cast(
-                "_PhaseStateTransition", value.simulate
-            )
-        else:
-            # `Phased` inside a per-target dict is rejected by validation, so
-            # the bare value is phase-invariant.
-            solve_state_transitions[name] = cast("_PhaseStateTransition", value)
-            simulate_state_transitions[name] = cast("_PhaseStateTransition", value)
-    return solve_state_transitions, simulate_state_transitions
+        solve, simulate = (
+            (value.solve, value.simulate)
+            if isinstance(value, Phased)
+            else (value, value)
+        )
+        solve_state_transitions[name] = cast(
+            "_PhaseStateTransition",
+            frozendict(solve) if isinstance(solve, Mapping) else solve,
+        )
+        simulate_state_transitions[name] = cast(
+            "_PhaseStateTransition",
+            frozendict(simulate) if isinstance(simulate, Mapping) else simulate,
+        )
+    return frozendict(solve_state_transitions), frozendict(simulate_state_transitions)
 
 
 def _split_joint_transitions(
     *, user_regime: Regime
-) -> tuple[_PhaseJointTransitions, _PhaseJointTransitions, list[str]]:
+) -> tuple[_PhaseJointTransitions, _PhaseJointTransitions, tuple[str, ...]]:
     """Resolve whole-kernel phase variants and validate their static schema."""
-    solve: dict[RegimeName, MappingProxyType[str, JointTransition]] = {}
-    simulate: dict[RegimeName, MappingProxyType[str, JointTransition]] = {}
-    errors: list[str] = []
+    solve: dict[RegimeName, frozendict[str, JointTransition]] = {}
+    simulate: dict[RegimeName, frozendict[str, JointTransition]] = {}
+    errors: set[str] = set()
 
     for target_name, kernels in user_regime.joint_transitions.items():
         solve_kernels: dict[str, JointTransition] = {}
@@ -874,12 +883,12 @@ def _split_joint_transitions(
                 if not isinstance(raw.solve, JointTransition) or not isinstance(
                     raw.simulate, JointTransition
                 ):
-                    errors.append(
+                    errors.add(
                         f"{prefix}: both `Phased` variants must be "
                         "`JointTransition` declarations."
                     )
                     continue
-                errors.extend(
+                errors.update(
                     _joint_transition_phase_compatibility_errors(
                         prefix=prefix, solve=raw.solve, simulate=raw.simulate
                     )
@@ -890,19 +899,19 @@ def _split_joint_transitions(
                 solve_kernels[kernel_name] = raw
                 simulate_kernels[kernel_name] = raw
             else:
-                errors.append(
+                errors.add(
                     f"{prefix} must be a `JointTransition`, or `Phased` wrapping "
                     "one for each phase."
                 )
-        solve[target_name] = MappingProxyType(solve_kernels)
-        simulate[target_name] = MappingProxyType(simulate_kernels)
+        solve[target_name] = frozendict(solve_kernels)
+        simulate[target_name] = frozendict(simulate_kernels)
 
-    return MappingProxyType(solve), MappingProxyType(simulate), errors
+    return frozendict(solve), frozendict(simulate), tuple(sorted(errors))
 
 
 def _joint_transition_phase_compatibility_errors(
     *, prefix: str, solve: JointTransition, simulate: JointTransition
-) -> list[str]:
+) -> tuple[str, ...]:
     """Check the compile-time contract shared by two phase variants."""
     errors: list[str] = []
     if set(solve.outputs) != set(simulate.outputs):
@@ -941,10 +950,12 @@ def _joint_transition_phase_compatibility_errors(
                 f"{prefix}: solve and simulate literal support leaves must have "
                 "identical dtype values."
             )
-    return errors
+    return tuple(errors)
 
 
-def _carried_law_errors(*, name: StateName, law: _PhaseStateTransition) -> list[str]:
+def _carried_law_errors(
+    *, name: StateName, law: _PhaseStateTransition
+) -> tuple[str, ...]:
     """Validate the law of motion of a carried state declared via `Phased`.
 
     A carried state is a genuine simulate-phase state, so it needs a
@@ -953,26 +964,26 @@ def _carried_law_errors(*, name: StateName, law: _PhaseStateTransition) -> list[
     a plain deterministic callable, including `fixed_transition` identities.
     """
     if isinstance(law, StochasticTransition):
-        return [
+        return (
             (
                 f"State '{name}' is carried only in the simulate phase; a "
                 f"stochastic (`StochasticTransition`) law of motion for it is not "
                 f"yet supported."
-            )
-        ]
+            ),
+        )
     if isinstance(law, Mapping):
-        return [
+        return (
             (
                 f"State '{name}' is carried only in the simulate phase; a "
                 f"per-target dict law of motion for it is not yet supported."
-            )
-        ]
-    return []
+            ),
+        )
+    return ()
 
 
 def _split_regime_transition(
     *, law: RegimeLaw
-) -> tuple[_PhaseRegimeTransition, _PhaseRegimeTransition, list[str]]:
+) -> tuple[_PhaseRegimeTransition, _PhaseRegimeTransition, tuple[str, ...]]:
     """Split a regime's law into per-phase variants.
 
     Returns the solve-phase variant, the simulate-phase variant, and the
@@ -981,9 +992,15 @@ def _split_regime_transition(
     raw = law.decomposed_transition
     if not isinstance(raw, Phased):
         return (
-            cast("_PhaseRegimeTransition", raw),
-            cast("_PhaseRegimeTransition", raw),
-            [],
+            cast(
+                "_PhaseRegimeTransition",
+                frozendict(raw) if isinstance(raw, Mapping) else raw,
+            ),
+            cast(
+                "_PhaseRegimeTransition",
+                frozendict(raw) if isinstance(raw, Mapping) else raw,
+            ),
+            (),
         )
     errors: list[str] = []
     sides = (("solve", raw.solve), ("simulate", raw.simulate))
@@ -1011,7 +1028,15 @@ def _split_regime_transition(
                 "coarse with matching stochasticity, or both per-target dicts."
             )
     return (
-        cast("_PhaseRegimeTransition", raw.solve),
-        cast("_PhaseRegimeTransition", raw.simulate),
-        errors,
+        cast(
+            "_PhaseRegimeTransition",
+            frozendict(raw.solve) if isinstance(raw.solve, Mapping) else raw.solve,
+        ),
+        cast(
+            "_PhaseRegimeTransition",
+            frozendict(raw.simulate)
+            if isinstance(raw.simulate, Mapping)
+            else raw.simulate,
+        ),
+        tuple(errors),
     )

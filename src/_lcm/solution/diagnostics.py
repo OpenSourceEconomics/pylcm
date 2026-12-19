@@ -1,7 +1,7 @@
 """Failure-path and logging diagnostics for backward induction.
 
 The hot loop folds two async NaN/Inf reductions (plus, at debug, a
-min/max/mean trio) into the accumulators initialized here and keeps each row's
+min/max/mean trio) into running flags and returns each row with its
 own pair of flags, which become host booleans at the period barrier. At the
 first period with a NaN row, the enriched `validate_V` breakdown runs right
 there, while that period's values and the next-period values it read are still
@@ -12,19 +12,17 @@ value back, wherever the solve stores them.
 
 import dataclasses
 import logging
-from collections.abc import Generator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
 
 from _lcm.engine import Regime, StateActionSpace
 from _lcm.params.edges import regime_kernel_params
+from _lcm.persistence.solution import DiskValueEntry
 from _lcm.processes.grid_resolution import ProcessGridResolver
+from _lcm.solution.contract import values_not_on_disk
+from _lcm.solution.diagnostic_rows import _DiagnosticRow
 from _lcm.solution.feasibility import ContinuationReadCounts, FeasibilityCounts
 from _lcm.solution.host_values import device_read_view
 from _lcm.solution.validate_V import validate_V
@@ -32,65 +30,17 @@ from _lcm.time import TimeAxis, coordinate_kind
 from _lcm.transition_plans import InterpolationBasisInfo
 from _lcm.typing import FlatParams, PeriodToRegimeToVArr, RegimeName
 from _lcm.utils.logging import v_array_has_inf, v_array_has_nan
-from lcm._solver_api.entries import _LazyEntry
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.typing import BoolND, FloatND, IntND, StateName
 
 
-@dataclass(frozen=True)
-class _DiagnosticRow:
-    """Metadata captured during the backward-induction loop.
-
-    Native scalar counters and the NaN/Inf flags become host metadata at the
-    period barrier, so completed rows retain no device buffers. State-action
-    space, regime params and the `compute_intermediates` closure are
-    reconstructed on the failure path from `regimes` and `flat_params`, at the
-    barrier of the first period with a NaN row.
-    """
-
-    regime_name: RegimeName
-    """Name of the regime whose V-array this row summarises."""
-    period: int
-    """Period index in the backward-induction loop."""
-    age: float
-    """Internal time coordinate, read from exact host values."""
-    time_kind: Literal["age", "period"] = "age"
-    """Meaning of the coordinate in reports."""
-
-    feasibility_counts: FeasibilityCounts | tuple[int, int] | None = None
-    """Native counts, moved to host metadata at the period's existing barrier."""
-    continuation_read_counts: ContinuationReadCounts | tuple[int, int] | None = None
-    """One paired-read summary, copied once at the period barrier."""
-    has_nan: BoolND | bool | None = None
-    """Whether the row's V holds a NaN; a host bool once the barrier has passed."""
-    has_inf: BoolND | bool | None = None
-    """Whether the row's V holds an Inf; a host bool once the barrier has passed."""
-
-
-type FeasibilityWarnings = dict[_DiagnosticRow, tuple[int, int]]
-
-_component_feasibility_warnings: ContextVar[FeasibilityWarnings | None] = ContextVar(
-    "component_feasibility_warnings", default=None
-)
-
-
-@contextmanager
-def collect_component_feasibility_warnings(
-    *,
-    counts: FeasibilityWarnings,
-) -> Generator[None]:
-    """Combine host counts over a block-major schedule without retaining values."""
-    token = _component_feasibility_warnings.set(counts)
-    try:
-        yield
-    finally:
-        _component_feasibility_warnings.reset(token)
-
-
 def emit_component_feasibility_warnings(
-    *, logger: logging.Logger, counts: FeasibilityWarnings, scope: str = ""
+    *,
+    logger: logging.Logger,
+    counts: frozendict[_DiagnosticRow, tuple[int, int]],
+    scope: str = "",
 ) -> None:
-    """Report each completed regime-period once, then release host metadata.
+    """Report each completed regime-period once.
 
     A non-empty `scope` is appended to every message to name the part of the
     model the counts cover.
@@ -98,36 +48,30 @@ def emit_component_feasibility_warnings(
     if logger.isEnabledFor(logging.WARNING):
         _warn_inf_rows(
             logger=logger,
-            diagnostic_rows=[
+            # Printed, so in a canonical order: the solve's direction, then by name.
+            diagnostic_rows=tuple(
                 dataclasses.replace(row, feasibility_counts=value)
-                for row, value in counts.items()
-            ],
+                for row, value in sorted(
+                    counts.items(),  # noqa: MOR002 - one diagnostic per regime and period
+                    key=lambda item: (-item[0].period, item[0].regime_name),
+                )
+            ),
             scope=scope,
         )
-    counts.clear()
 
 
-def _init_diagnostic_accumulators() -> tuple[
-    list[_DiagnosticRow],
-    list[FloatND],
-    list[FloatND],
-    list[FloatND],
-    BoolND,
-    BoolND,
-]:
-    """Initialize the per-period async diagnostics accumulators.
+@dataclass(frozen=True, kw_only=True)
+class _DiagnosticFold:
+    """What one regime-period adds to the diagnostics of the solve."""
 
-    Returns the empty diagnostic-row, min, max, and mean lists, and the two
-    running NaN/Inf flag scalars (folded into across the backward-induction
-    loop). The two flags share the same immutable zero scalar initially; each
-    is reassigned independently inside the loop.
-    """
-    zero: BoolND = jnp.zeros((), dtype=bool)
-    rows: list[_DiagnosticRow] = []
-    mins: list[FloatND] = []
-    maxs: list[FloatND] = []
-    means: list[FloatND] = []
-    return rows, mins, maxs, means, zero, zero
+    row: _DiagnosticRow | None
+    """The period's row; `None` when neither checks nor debug output are on."""
+    stats: tuple[FloatND, FloatND, FloatND] | None
+    """The V min, max and mean at debug output, else `None`."""
+    running_any_nan: BoolND
+    """The running NaN flag, with this regime-period folded in."""
+    running_any_inf: BoolND
+    """The running Inf flag, with this regime-period folded in."""
 
 
 def _fold_period_diagnostics(
@@ -138,16 +82,12 @@ def _fold_period_diagnostics(
     ages: TimeAxis,
     diagnostics_enabled: bool,
     stats_enabled: bool,
-    diagnostic_rows: list[_DiagnosticRow],
-    diagnostic_min: list[FloatND],
-    diagnostic_max: list[FloatND],
-    diagnostic_mean: list[FloatND],
     running_any_nan: BoolND,
     running_any_inf: BoolND,
     feasibility_counts: FeasibilityCounts | None = None,
     continuation_read_counts: ContinuationReadCounts | None = None,
-) -> tuple[BoolND, BoolND]:
-    """Fold one regime-period's V array into the diagnostics accumulators.
+) -> _DiagnosticFold:
+    """Fold one regime-period's V array into the running diagnostics.
 
     Runtime checks fold NaN/Inf reductions into the running scalars. Debug
     output independently adds the min/max/mean reductions. Each extra full-V
@@ -158,46 +98,58 @@ def _fold_period_diagnostics(
     behind the period's dispatch, charged to the host loop.
 
     Returns:
-        Tuple of the updated running NaN and Inf flag scalars.
+        The row, the debug stats and the updated running NaN and Inf flags.
 
     """
     if not diagnostics_enabled and not stats_enabled:
-        return running_any_nan, running_any_inf
-    if stats_enabled:
-        diagnostic_min.append(
-            _place_like(scalar=jnp.min(V_arr), running=running_any_nan)
+        return _DiagnosticFold(
+            row=None,
+            stats=None,
+            running_any_nan=running_any_nan,
+            running_any_inf=running_any_inf,
         )
-        diagnostic_max.append(
-            _place_like(scalar=jnp.max(V_arr), running=running_any_nan)
+    stats = (
+        (
+            _place_like(scalar=jnp.min(V_arr), running=running_any_nan),
+            _place_like(scalar=jnp.max(V_arr), running=running_any_nan),
+            _place_like(scalar=jnp.mean(V_arr), running=running_any_nan),
         )
-        diagnostic_mean.append(
-            _place_like(scalar=jnp.mean(V_arr), running=running_any_nan)
-        )
+        if stats_enabled
+        else None
+    )
     has_nan = has_inf = None
     if diagnostics_enabled:
         has_nan = _place_like(scalar=v_array_has_nan(V_arr), running=running_any_nan)
         has_inf = _place_like(scalar=v_array_has_inf(V_arr), running=running_any_inf)
-    diagnostic_rows.append(
-        _DiagnosticRow(
-            regime_name=regime_name,
-            period=period,
-            age=float(ages.exact_values[period]),
-            time_kind=coordinate_kind(ages),
-            feasibility_counts=feasibility_counts,
-            continuation_read_counts=continuation_read_counts,
-            has_nan=has_nan,
-            has_inf=has_inf,
-        )
+    row = _DiagnosticRow(
+        regime_name=regime_name,
+        period=period,
+        age=float(ages.exact_values[period]),
+        time_kind=coordinate_kind(ages),
+        feasibility_counts=feasibility_counts,
+        continuation_read_counts=continuation_read_counts,
+        has_nan=has_nan,
+        has_inf=has_inf,
     )
     if has_nan is None or has_inf is None:
-        return running_any_nan, running_any_inf
+        return _DiagnosticFold(
+            row=row,
+            stats=stats,
+            running_any_nan=running_any_nan,
+            running_any_inf=running_any_inf,
+        )
     observed_inf = has_inf
     if feasibility_counts is not None:
         # Collective dissolution can produce finite fallback values.
         observed_inf = _fold_flag(
             running=observed_inf, observed=feasibility_counts[0] > 0
         )
-    return running_any_nan | has_nan, running_any_inf | observed_inf
+    return _DiagnosticFold(
+        row=row,
+        stats=stats,
+        running_any_nan=running_any_nan | has_nan,
+        running_any_inf=running_any_inf | observed_inf,
+    )
 
 
 def _fold_flag(*, running: BoolND, observed: BoolND) -> BoolND:
@@ -214,18 +166,13 @@ def _fold_flag(*, running: BoolND, observed: BoolND) -> BoolND:
 
 
 def _materialize_period_feasibility_counts(
-    *, diagnostic_rows: list[_DiagnosticRow], period: int, enabled: bool
-) -> None:
-    """Move a period's counters and NaN/Inf flags to host metadata.
+    *, period_rows: tuple[_DiagnosticRow, ...], enabled: bool
+) -> tuple[_DiagnosticRow, ...]:
+    """Return a period's rows with their counters and NaN/Inf flags on the host.
 
     Every row of the period crosses to the host in one transfer. Releases the
     native counter roots before another period starts.
     """
-    indices = []
-    for index in range(len(diagnostic_rows) - 1, -1, -1):
-        if diagnostic_rows[index].period != period:
-            break
-        indices.append(index)
     on_device = [
         (
             row.feasibility_counts
@@ -236,12 +183,12 @@ def _materialize_period_feasibility_counts(
             if row.has_nan is None or row.has_inf is None
             else (row.has_nan, row.has_inf),
         )
-        for row in (diagnostic_rows[index] for index in indices)
+        for row in period_rows
     ]
     on_host = jax.device_get(on_device) if jax.tree.leaves(on_device) else on_device
-    for index, (counts, reads, flags) in zip(indices, on_host, strict=True):
-        diagnostic_rows[index] = dataclasses.replace(
-            diagnostic_rows[index],
+    return tuple(
+        dataclasses.replace(
+            row,
             feasibility_counts=None
             if counts is None
             else (int(counts[0]), int(counts[1])),
@@ -251,6 +198,8 @@ def _materialize_period_feasibility_counts(
             has_nan=None if flags is None else bool(flags[0]),
             has_inf=None if flags is None else bool(flags[1]),
         )
+        for row, (counts, reads, flags) in zip(period_rows, on_host, strict=True)
+    )
 
 
 def _place_like(*, scalar: FloatND | BoolND, running: BoolND) -> FloatND | BoolND:
@@ -267,18 +216,21 @@ def _place_like(*, scalar: FloatND | BoolND, running: BoolND) -> FloatND | BoolN
 def _emit_post_loop_diagnostics(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
+    diagnostic_rows: tuple[_DiagnosticRow, ...],
     nan_error: InvalidValueFunctionError | None,
     running_any_inf: BoolND,
-    diagnostic_min: list[FloatND] | None,
-    diagnostic_max: list[FloatND] | None,
-    diagnostic_mean: list[FloatND] | None,
-) -> None:
+    diagnostic_stats: tuple[tuple[FloatND, FloatND, FloatND], ...] | None,
+    defer_feasibility_warnings: bool,
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
     """Flush async diagnostics: raise on NaN, warn on Inf, log debug stats.
 
     The NaN error was built at the barrier of its period. Inf warnings are only
     entered when the running Inf accumulator is set, and read the row flags, so
     a healthy solve incurs no host-side scalar materialisation here.
+
+    With `defer_feasibility_warnings` the empty-set and other-Inf counts are not
+    logged but returned, keyed by their row, for a block-major schedule to
+    combine over its components; otherwise the result is empty.
 
     Raises:
         InvalidValueFunctionError: `nan_error`, when the solve found a NaN.
@@ -299,28 +251,42 @@ def _emit_post_loop_diagnostics(
                         below,
                         eligible,
                     )
+    deferred: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
     if running_any_inf.item() and logger.isEnabledFor(logging.WARNING):
-        _warn_inf_rows(logger=logger, diagnostic_rows=diagnostic_rows)
-    if diagnostic_min is not None and diagnostic_max is not None and diagnostic_mean:
+        if defer_feasibility_warnings:
+            deferred = row_feasibility_counts(diagnostic_rows=diagnostic_rows)
+        _warn_inf_rows(
+            logger=logger,
+            diagnostic_rows=tuple(
+                row
+                for row in diagnostic_rows
+                if not (
+                    defer_feasibility_warnings and row.feasibility_counts is not None
+                )
+            ),
+        )
+    if diagnostic_stats:
+        mins, maxs, means = zip(*diagnostic_stats, strict=True)
         _log_per_period_stats(
             logger=logger,
             diagnostic_rows=diagnostic_rows,
-            mins=jnp.stack(diagnostic_min),
-            maxs=jnp.stack(diagnostic_max),
-            means=jnp.stack(diagnostic_mean),
+            mins=jnp.stack(mins),
+            maxs=jnp.stack(maxs),
+            means=jnp.stack(means),
         )
+    return deferred
 
 
 def period_nan_error(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
+    period_rows: tuple[_DiagnosticRow, ...],
     period: int,
-    period_values: MappingProxyType[RegimeName, FloatND],
-    next_values: MappingProxyType[RegimeName, FloatND],
-    stored_values: Mapping[int, Mapping[RegimeName, FloatND | _LazyEntry]],
+    period_values: frozendict[RegimeName, FloatND],
+    next_values: frozendict[RegimeName, FloatND],
+    stored_values: frozendict[int, frozendict[RegimeName, FloatND | DiskValueEntry]],
     store_on_host: bool,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> InvalidValueFunctionError | None:
@@ -331,25 +297,19 @@ def period_nan_error(
     on the device. The error's partial solution is the values solved so far,
     read back from value storage only if someone reads it.
     """
-    rows = []
-    # The period's rows are the last ones; walk back only through them.
-    for row in reversed(diagnostic_rows):
-        if row.period != period:
-            break
-        if row.has_nan:
-            rows.insert(0, row)
+    rows = tuple(row for row in period_rows if row.has_nan)
     if not rows:
         return None
-    partial = {**stored_values, period: period_values}
+    partial = frozendict({**stored_values, period: period_values})
     try:
         _raise_first_nan_row(
             logger=logger,
             diagnostic_rows=rows,
-            solution=MappingProxyType({period: period_values, period + 1: next_values}),
+            solution=frozendict({period: period_values, period + 1: next_values}),
             partial_solution=(
-                device_read_view(values=partial)
-                if store_on_host
-                else cast("PeriodToRegimeToVArr", MappingProxyType(partial))
+                partial
+                if not store_on_host and values_not_on_disk(partial)
+                else device_read_view(values=partial)
             ),
             regimes=regimes,
             flat_params=flat_params,
@@ -363,10 +323,10 @@ def period_nan_error(
 def _raise_first_nan_row(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    diagnostic_rows: tuple[_DiagnosticRow, ...],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
@@ -392,22 +352,24 @@ def _raise_at(
     *,
     logger: logging.Logger,
     row: _DiagnosticRow,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    partial_solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-    regimes: MappingProxyType[RegimeName, Regime],
+    solution: PeriodToRegimeToVArr,
+    partial_solution: PeriodToRegimeToVArr,
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     process_grid_resolver: ProcessGridResolver | None = None,
 ) -> None:
     """Run the enriched NaN diagnostic on a single offending row and raise."""
     regime = regimes[row.regime_name]
-    regime_params = regime_kernel_params(flat_params, regime_name=row.regime_name)
+    regime_params = regime_kernel_params(
+        flat_params=flat_params, regime_name=row.regime_name
+    )
     # `compute_intermediates` was built from the regime's full `flat_param_names`
     # (per-iteration params + fixed params); the live solve loop merges
     # `resolved_fixed_params` into `regime_params` implicitly via the partialled
     # closures, but we have to do it by hand here to call the diagnostic
     # directly. Same merge order as `engine.state_action_space` and
     # `simulation.result`.
-    effective_regime_params = MappingProxyType(
+    effective_regime_params = frozendict(
         {**regime.resolved_fixed_params, **regime_params}
     )
     state_action_space = regime.solution.state_action_space(
@@ -418,14 +380,10 @@ def _raise_at(
     # values the failing solve never saw.
     state_action_space = dataclasses.replace(
         state_action_space,
-        states=MappingProxyType(
-            dict(
-                _states_for_period(
-                    regime=regime,
-                    state_action_space=state_action_space,
-                    period=row.period,
-                )
-            )
+        states=_states_for_period(
+            regime=regime,
+            state_action_space=state_action_space,
+            period=row.period,
         ),
     )
     next_regime_to_V_arr = _reconstruct_next_regime_to_V_arr(
@@ -457,7 +415,7 @@ def _raise_at(
         flat_params=effective_regime_params,
         period=row.period,
         time_kind=row.time_kind,
-        entered_process_names=tuple(
+        entered_process_names=frozenset(
             law.next_state_name.removeprefix("next_")
             for plan in regime.solution.transition_plans.values()
             for law in plan.outputs.values()
@@ -468,7 +426,7 @@ def _raise_at(
 
 def _states_for_period(
     *, regime: Regime, state_action_space: StateActionSpace, period: int
-) -> Mapping[StateName, FloatND | IntND]:
+) -> frozendict[StateName, FloatND | IntND]:
     """Current-period state axes, overriding age-varying states with period-t nodes.
 
     For a regime with `AgeSpecializedGrid` states, replace the representative base
@@ -480,28 +438,64 @@ def _states_for_period(
     # getattr (not direct access) so a duck-typed mock regime without the field works.
     axes = getattr(regime.solution, "period_state_axes", None)
     if axes is not None and period in axes:
-        return {**state_action_space.states, **axes[period]}
+        return frozendict({**state_action_space.states, **axes[period]})
     return state_action_space.states
 
 
 def _reconstruct_next_regime_to_V_arr(
     *,
     period: int,
-    solution: MappingProxyType[int, MappingProxyType[RegimeName, FloatND]],
-) -> MappingProxyType[RegimeName, FloatND]:
+    solution: PeriodToRegimeToVArr,
+) -> frozendict[RegimeName, FloatND]:
     """Recreate the rolling `next_regime_to_V_arr` that was used at `period`.
 
     The solve hands a period's programs the values of the regimes solved at
     `period + 1`, which are the only ones those programs read; the last period
     reads none.
     """
-    return MappingProxyType(dict(solution.get(period + 1, {})))
+    return frozendict(solution.get(period + 1, {}))
+
+
+def row_feasibility_counts(
+    *, diagnostic_rows: tuple[_DiagnosticRow, ...]
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
+    """Return each counted row's empty-set and other-Inf counts, keyed by its row.
+
+    The key drops the counts and the NaN/Inf flags, so the counts of one
+    regime-period from several components add up under one key.
+    """
+    counts: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
+    for row in diagnostic_rows:
+        if row.feasibility_counts is not None:
+            empty, other = (int(count) for count in row.feasibility_counts)
+            key = dataclasses.replace(
+                row, feasibility_counts=None, has_nan=None, has_inf=None
+            )
+            counts = add_feasibility_counts(
+                left=counts, right=frozendict({key: (empty, other)})
+            )
+    return counts
+
+
+def add_feasibility_counts(
+    *,
+    left: frozendict[_DiagnosticRow, tuple[int, int]],
+    right: frozendict[_DiagnosticRow, tuple[int, int]],
+) -> frozendict[_DiagnosticRow, tuple[int, int]]:
+    """Return the counts of `left` and `right` added per row."""
+    return left | {
+        row: (
+            left.get(row, (0, 0))[0] + empty,
+            left.get(row, (0, 0))[1] + other,
+        )
+        for row, (empty, other) in right.items()
+    }
 
 
 def _warn_inf_rows(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
+    diagnostic_rows: tuple[_DiagnosticRow, ...],
     scope: str = "",
 ) -> None:
     """Emit a warning per (regime, period) with Inf values.
@@ -514,14 +508,6 @@ def _warn_inf_rows(
             empty_count, other_inf_count = (
                 int(count) for count in row.feasibility_counts
             )
-            collected = _component_feasibility_warnings.get()
-            if collected is not None:
-                key = dataclasses.replace(
-                    row, feasibility_counts=None, has_nan=None, has_inf=None
-                )
-                empty, other = collected.get(key, (0, 0))
-                collected[key] = empty + empty_count, other + other_inf_count
-                continue
             if empty_count:
                 logger.warning(
                     "%s state(s) with no feasible action for regime '%s', "
@@ -557,7 +543,7 @@ def _warn_inf_rows(
 def _log_per_period_stats(
     *,
     logger: logging.Logger,
-    diagnostic_rows: list[_DiagnosticRow],
+    diagnostic_rows: tuple[_DiagnosticRow, ...],
     mins: FloatND,
     maxs: FloatND,
     means: FloatND,

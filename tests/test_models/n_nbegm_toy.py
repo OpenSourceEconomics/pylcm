@@ -84,7 +84,7 @@ class RegimeId:
 
 def new_illiquid(
     *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
-) -> ContinuousState:
+) -> ContinuousAction:
     """The durable stock chosen this period, `s' = Z + Iz`.
 
     The outer post-decision margin: an ordinary function of this period's state
@@ -94,7 +94,7 @@ def new_illiquid(
     return illiquid + illiquid_investment
 
 
-def credited(*, illiquid: ContinuousState, new_illiquid: ContinuousState) -> FloatND:
+def credited(*, illiquid: ContinuousState, new_illiquid: ContinuousAction) -> FloatND:
     """Net liquid cost of moving the durable to `new_illiquid` — one-for-one."""
     return new_illiquid - illiquid
 
@@ -103,7 +103,7 @@ def resources(
     *,
     wealth: ContinuousState,
     illiquid: ContinuousState,
-    new_illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
 ) -> FloatND:
     """Liquid resources consumption is paid out of, given the fixed outer node."""
     return (
@@ -132,7 +132,7 @@ def next_wealth(liquid_savings: FloatND) -> ContinuousState:
     return (1.0 + LIQUID_RATE) * liquid_savings
 
 
-def durable_transition(new_illiquid: ContinuousState) -> ContinuousState:
+def durable_transition(new_illiquid: ContinuousAction) -> ContinuousState:
     """Durable law of motion: the stock chosen this period is next period's."""
     return new_illiquid
 
@@ -443,7 +443,7 @@ def build_model(
     )
     stays = {"alive": AgeRange(exclusive_stop=final_age_alive)} if n_periods > 2 else {}
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (n_periods - 1) * 5, step="5Y"),
         fixed_params=(

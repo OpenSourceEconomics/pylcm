@@ -10,36 +10,54 @@ all import it without an import cycle.
 """
 
 import dataclasses
+import inspect
 import math
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from fractions import Fraction
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NoReturn, Self, cast, overload
 
 import jax
 import numpy as np
+import numpy.typing as npt
 from beartype import beartype
 from jax.tree_util import PyTreeDef
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.dtypes import as_canonical_float, name_of
+from _lcm.entry_validation import check_fields_first, checked_first, mistyped_entries
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.identity_transition import _IdentityTransition
+from _lcm.params.mapping_leaf import MappingLeaf
+from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, step_count
-from _lcm.typing import EconFunctionArg, PytreeValue, StateName
+from _lcm.typing import (
+    EconFunctionArg,
+    PytreeValue,
+    StateName,
+    read_only_host_array,
+)
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.collective import Gate
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
 from lcm.typing import (
     AgeLabel,
+    DataclassInstance,
     FloatND,
     RegimeName,
     UserAge,
     UserFunction,
     UserFunctionResult,
 )
+lazy from lcm._solver_api.authority import _artifact_dataclass_field_values
+lazy from lcm._solver_api.contract import (
+    _same_inert_pytree_metadata,
+    _snapshot_inert_pytree_metadata,
+)
+lazy from lcm._solver_api.identity import ArtifactValue
 
 
 def fixed_transition(state_name: StateName) -> UserFunction:
@@ -175,7 +193,7 @@ else:
 
 # A value a declaration snapshot copies: a law or an edges declaration, or a part
 # of one.
-type _Snapshottable = (
+type _Snapshottable = (  # noqa: IMM002 - what `snapshot_transition_containers` takes and returns; every mapping it returns is a `frozendict`
     _DeclaredTransitionLaw
     | ModelEdges
     | Transition
@@ -186,6 +204,45 @@ type _Snapshottable = (
 )
 
 
+def _fail_if_the_law_marks_a_terminal(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Refuse `None` as a `Transition` law, or as one side of a `Phased` law.
+
+    Runs before the entry check, which would name only the type: this refusal
+    says what `None` means there.
+    """
+    del signature  # only the law is read
+    law = arguments.get("law")
+    if law is None and "law" in arguments:
+        raise RegimeInitializationError(
+            "`Transition.law` cannot be `None`. A regime with no outgoing "
+            "edges is terminal; leave it out of `Model(edges=...)`."
+        )
+    if isinstance(law, Phased):
+        for side in ("solve", "simulate"):
+            if getattr(law, side) is None:
+                raise RegimeInitializationError(
+                    f"`Transition.law.{side}` is `None`. A regime is terminal in "
+                    "both phases or in none: a regime with no outgoing edges is "
+                    "left out of `Model(edges=...)`, and every phase of a "
+                    "`Transition` names the regimes it continues into."
+                )
+
+
+def _refuse_a_terminal_law_first[C: type[DataclassInstance]](cls: C) -> C:
+    """Run `_fail_if_the_law_marks_a_terminal` before the entry check."""
+    # ty reads the decorated `__init__` as a plain callable of the same signature.
+    cls.__init__ = checked_first(_fail_if_the_law_marks_a_terminal)(cls.__init__)  # ty: ignore[invalid-assignment]
+    return cls
+
+
+@_refuse_a_terminal_law_first
+@check_fields_first(
+    fields=("targets", "law", "gates", "roles"), error=RegimeInitializationError
+)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Transition:
@@ -246,14 +303,10 @@ class Transition:
     law: _DeclaredTransitionLaw
     """The numerical law choosing among the destinations."""
 
-    gates: Mapping[RegimeName, Gate] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    gates: Mapping[RegimeName, Gate] = field(default_factory=lambda: frozendict({}))
     """One `Gate` per gated destination, keyed by that destination."""
 
-    roles: Mapping[RegimeName, str] = field(
-        default_factory=lambda: MappingProxyType({})
-    )
+    roles: Mapping[RegimeName, str] = field(default_factory=lambda: frozendict({}))
     """The member a row continues as, per collective target of a singleton source.
 
     `roles={"couple": "f"}` declares that a row moving from this singleton source
@@ -268,11 +321,6 @@ class Transition:
     """
 
     def __post_init__(self) -> None:
-        if self.law is None:
-            raise RegimeInitializationError(
-                "`Transition.law` cannot be `None`. A regime with no outgoing "
-                "edges is terminal; leave it out of `Model(edges=...)`."
-            )
         if self.targets is None:
             if not law_names_its_targets(self.law):
                 raise RegimeInitializationError(
@@ -288,10 +336,10 @@ class Transition:
                 f"regimes to source-age selectors; got {self.targets!r}."
             )
         else:
-            object.__setattr__(self, "targets", MappingProxyType(dict(self.targets)))
+            object.__setattr__(self, "targets", frozendict(self.targets))
         object.__setattr__(self, "law", snapshot_transition_containers(self.law))
-        object.__setattr__(self, "gates", MappingProxyType(dict(self.gates)))
-        object.__setattr__(self, "roles", MappingProxyType(dict(self.roles)))
+        object.__setattr__(self, "gates", frozendict(self.gates))
+        object.__setattr__(self, "roles", frozendict(self.roles))
 
 
 @overload
@@ -301,11 +349,16 @@ def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable: ...
 def snapshot_transition_containers(value: _Snapshottable) -> _Snapshottable:
     """Copy edge and law mappings, including phase variants, preserving callables.
 
-    A mapping proxy may still view a caller-owned dictionary, so it also needs
-    a copy. Transition and ByAge declarations own their containers at construction.
+    Even read-only views can reflect later changes to caller-owned data.
+    Transition and ByAge declarations own their containers at construction.
     """
     if isinstance(value, Mapping):
-        return MappingProxyType(
+        if callable(value):
+            raise RegimeInitializationError(
+                "A callable mapping is ambiguous in a transition declaration. "
+                "Pass a plain mapping or a separate function."
+            )
+        return frozendict(
             {key: snapshot_transition_containers(item) for key, item in value.items()}
         )
     if isinstance(value, Phased):
@@ -333,6 +386,7 @@ def law_names_its_targets(law: _DeclaredTransitionLaw) -> bool:
     return isinstance(law, Mapping | str)
 
 
+@check_fields_first(fields=("fixed_component",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class StochasticTransition:
@@ -464,19 +518,117 @@ def stochastic_transition(
     return decorate
 
 
-def _freeze_joint_support(value: PytreeValue) -> PytreeValue:
-    """Freeze the container structure of a literal joint-support pytree."""
+# A literal joint support as a user writes it: a JAX pytree whose mapping and
+# list nodes `JointTransition` freezes on construction.
+type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user writes it, lists and writable arrays included; `JointTransition` freezes it
+    PytreeValue
+    | npt.NDArray[np.generic]
+    | Mapping[str, LiteralJointSupport]
+    | list[LiteralJointSupport]
+    | tuple[LiteralJointSupport, ...]
+)
+
+
+def _joint_record_fields(
+    value: DataclassInstance | tuple[LiteralJointSupport, ...],
+) -> tuple[ArtifactValue, ...]:
+    """Include fields omitted from the JAX children, even in a custom pytree."""
+    if isinstance(value, tuple):
+        if hasattr(value, "__dict__"):
+            raise TypeError("Named support records cannot carry extra state.")
+        return tuple(tuple.__iter__(value))
+    return tuple(item for _, _, item in _artifact_dataclass_field_values(value))
+
+
+def _joint_record_children(
+    value: LiteralJointSupport,
+) -> tuple[tuple[LiteralJointSupport, ...], PyTreeDef]:
+    """Stop at immediate children so each nested record can be checked in turn."""
+
+    def below_record(item: LiteralJointSupport) -> bool:
+        return item is not value
+
+    children, tree = jax.tree_util.tree_flatten(value, is_leaf=below_record)
+    return tuple(children), tree
+
+
+def _freeze_joint_record(
+    value: DataclassInstance | tuple[LiteralJointSupport, ...],
+) -> PytreeValue:
+    """Rebuild one record and check both its stored fields and its JAX view."""
+    fields = _joint_record_fields(value)
+    children, tree = _joint_record_children(value)
+    node = tree.node_data()
+    if node is None:
+        raise TypeError("Unregistered support record.")
+    metadata = _snapshot_inert_pytree_metadata(value=node[1])
+    owned = tuple(freeze_joint_support(child) for child in children)
+    rebuilt = tree.unflatten(owned)
+    if type(rebuilt) is not type(value):
+        raise TypeError("Reconstruction changed the support type.")
+    actual, actual_tree = _joint_record_children(rebuilt)
+    actual_node = actual_tree.node_data()
+    if actual_node is None:
+        raise TypeError("Reconstruction lost the support node.")
+    labels = actual_node[1]
+    if not _same_inert_pytree_metadata(actual=labels, expected=metadata) or any(
+        item is not expected for item, expected in zip(actual, owned, strict=True)
+    ):
+        raise TypeError("Reconstruction changed the support children or metadata.")
+    for before, after in zip(fields, _joint_record_fields(rebuilt), strict=True):
+        if any(
+            before is child and after is saved
+            for child, saved in zip(children, owned, strict=True)
+        ):
+            continue
+        if not _same_inert_pytree_metadata(
+            actual=after, expected=_snapshot_inert_pytree_metadata(value=before)
+        ):
+            raise TypeError("Reconstruction changed a static support field.")
+    return rebuilt
+
+
+def freeze_joint_support(value: LiteralJointSupport) -> PytreeValue:
+    """Freeze a literal joint-support pytree: its containers and its NumPy leaves.
+
+    A NumPy leaf is stored as `read_only_host_array` stores it, so a caller's later
+    write cannot reach it. Idempotent: a frozen support comes back as an equal
+    frozen tree.
+    """
     if isinstance(value, Mapping):
-        return MappingProxyType(
-            {key: _freeze_joint_support(item) for key, item in value.items()}
+        return frozendict(
+            {key: freeze_joint_support(item) for key, item in value.items()}
         )
+    if isinstance(value, DataclassInstance) or (
+        isinstance(value, tuple) and hasattr(value, "_fields")
+    ):
+        try:
+            return _freeze_joint_record(value)
+        except Exception as error:
+            raise RegimeInitializationError(
+                "Literal `JointTransition.support` records must be named tuples or "
+                "frozen dataclasses registered with JAX, with immutable metadata. "
+                "Reconstruction must preserve their fields and frozen children."
+            ) from error
     if isinstance(value, list | tuple):
-        return tuple(_freeze_joint_support(item) for item in value)
+        return tuple(freeze_joint_support(item) for item in value)
+    if isinstance(value, np.ndarray):
+        return read_only_host_array(value=value)
+    if type(value) in (MappingLeaf, SequenceLeaf):
+        children, tree = _joint_record_children(value)
+        return tree.unflatten(tuple(freeze_joint_support(child) for child in children))
+    if value is not None and not isinstance(
+        value, jax.Array | np.generic | int | float
+    ):
+        raise RegimeInitializationError(
+            "Unsupported literal `JointTransition.support` node. Use an array, "
+            "mapping, sequence, named tuple or registered frozen dataclass."
+        )
     return value
 
 
 def _literal_joint_support_schema(
-    support: PytreeValue | Callable[..., PytreeValue],
+    support: LiteralJointSupport | UserFunction,
 ) -> tuple[PyTreeDef, tuple[tuple[tuple[int, ...], np.dtype], ...]] | None:
     """Return a literal support's pytree and leaf event-shape/dtype schema."""
     if callable(support):
@@ -490,6 +642,7 @@ def _literal_joint_support_schema(
     return tree, schema
 
 
+@check_fields_first(fields=("output_order",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class JointTransition:
@@ -497,8 +650,11 @@ class JointTransition:
 
     A source regime owns joint transitions on an explicitly named target edge.
     ``support`` is either a literal JAX pytree whose leaves have leading axis
-    ``support_size``, or a callable returning such a pytree. ``probabilities``
-    returns the matching probability vector. Each entry of ``outputs`` is a
+    ``support_size``, or a callable returning such a pytree. Every mapping returned
+    by a callable must be a ``frozendict``. Use named tuples or JAX-registered
+    frozen dataclasses with immutable metadata for literal records.
+    ``probabilities`` returns the matching
+    probability vector. Each entry of ``outputs`` is a
     target-state law; its function can read the sampled support node through the
     joint-transition mapping key declared on :class:`lcm.Regime`.
 
@@ -519,6 +675,7 @@ class JointTransition:
                     support={"wage": wages, "health": health_codes},
                     probabilities=match_probabilities,
                     outputs={"wage": next_wage, "health": next_health},
+                    output_order=("wage", "health"),
                 )
             }
         }
@@ -537,7 +694,7 @@ class JointTransition:
     support_size: int
     """Number of nodes on the joint finite support."""
 
-    support: PytreeValue | Callable[..., PytreeValue]
+    support: LiteralJointSupport | UserFunction
     """Literal support pytree, or callable returning one."""
 
     probabilities: Callable[..., FloatND]
@@ -545,6 +702,9 @@ class JointTransition:
 
     outputs: Mapping[StateName, UserFunction]
     """Target-state laws sharing the sampled support node."""
+
+    output_order: tuple[StateName, ...] = ()
+    """Explicit output sequence. A single output may omit it."""
 
     def __post_init__(self) -> None:
         if self.support_size < 1:
@@ -556,20 +716,24 @@ class JointTransition:
                 "`JointTransition.outputs` must contain at least one target-state "
                 "output law."
             )
-        invalid_outputs = [
+        invalid_outputs = {
             name
             for name, output in self.outputs.items()
             if not isinstance(name, str) or not callable(output)
-        ]
+        }
         if invalid_outputs:
+            # Shown in a message: sorted at the message boundary, by repr as an
+            # invalid name need not be a string.
+            shown_outputs = sorted(invalid_outputs, key=repr)  # noqa: MOR006 - message; repr order
             raise RegimeInitializationError(
                 "Every `JointTransition.outputs` key must be a state-name string "
                 "and every value must be callable; invalid output(s): "
-                f"{invalid_outputs}."
+                f"{shown_outputs}."
             )
 
         if not callable(self.support):
-            leaves, _ = jax.tree_util.tree_flatten(self.support)
+            snapshot = freeze_joint_support(self.support)
+            leaves, _ = jax.tree_util.tree_flatten(snapshot)
             if not leaves:
                 raise RegimeInitializationError(
                     "`JointTransition.support` must contain at least one support leaf."
@@ -601,9 +765,23 @@ class JointTransition:
                     "only finite numeric or boolean values; nonfinite or "
                     f"unsupported leaf index(es): {nonfinite_leaves}."
                 )
-            object.__setattr__(self, "support", _freeze_joint_support(self.support))
+            object.__setattr__(self, "support", snapshot)
 
-        object.__setattr__(self, "outputs", MappingProxyType(dict(self.outputs)))
+        object.__setattr__(self, "outputs", frozendict(self.outputs))
+        self._init_output_order()
+
+    def _init_output_order(self) -> None:
+        """Infer the unique singleton order or check the supplied permutation."""
+        if len(self.outputs) == 1 and not self.output_order:
+            (only,) = self.outputs
+            object.__setattr__(self, "output_order", (only,))
+        elif (
+            len(self.output_order) != len(self.outputs)
+            or set(self.output_order) != self.outputs.keys()
+        ):
+            raise RegimeInitializationError(
+                "`JointTransition.output_order` must name every output exactly once."
+            )
 
 
 @dataclass(frozen=True)
@@ -805,6 +983,47 @@ class _Missing(Enum):
     MISSING = auto()
 
 
+def _check_schedule_entries(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - the supplied arguments before type checking
+    signature: inspect.Signature | None = None,
+) -> None:
+    """Check all schedule laws before beartype samples a target.
+
+    Mapped branches call this directly before rebuilding the schedule.
+    """
+    del signature
+    cases = arguments.get("cases")
+    named = frozendict(
+        {
+            name: arguments[name]
+            for name in ("default", "law", "then")
+            if name in arguments
+        }
+    )
+    # A missing phase marks terminality. Explain that before checking its type.
+    for law in (
+        *(cases.values() if isinstance(cases, Mapping) else ()),
+        *named.values(),
+    ):
+        if isinstance(law, Phased) and (law.solve is None or law.simulate is None):
+            _fail_if_not_a_nonterminal_law(law)
+    errors = (
+        mistyped_entries(
+            label=f"{type(arguments['self']).__name__}(cases=...)",
+            value=cases,
+            hint=Mapping[_DeclaredSelector, _DeclaredCaseLaw],
+        )
+        if "cases" in arguments
+        else ()
+    )
+    errors += mistyped_entries(
+        label="schedule", value=named, hint=Mapping[str, _DeclaredCaseLaw]
+    )
+    if errors:
+        raise RegimeInitializationError(format_messages(errors))
+
+
 class ByAge:
     """A nonterminal regime transition that depends on the source age.
 
@@ -833,31 +1052,42 @@ class ByAge:
     without outgoing edges in `Model(edges=...)`.
     """
 
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
     def __init__[K: AgeSelector | PeriodSelector](
         self,
         *,
         cases: Mapping[K, _DeclaredCaseLaw],
         default: _DeclaredCaseLaw | Literal[_Missing.MISSING] = _Missing.MISSING,
     ) -> None:
-        if not cases and default is _Missing.MISSING:
-            raise RegimeInitializationError("`ByAge` needs at least one case.")
         for law in (
             *cases.values(),
             *(() if default is _Missing.MISSING else (default,)),
         ):
             _fail_if_not_a_nonterminal_law(law)
-        for selector in cases:
-            if isinstance(self, ByPeriod):
-                _fail_if_invalid_period_selector(selector)
-            elif isinstance(selector, PeriodRange | Periods):
-                raise RegimeInitializationError(
-                    "ByAge requires age selectors, not period selectors."
+        if not cases and default is _Missing.MISSING:
+            raise RegimeInitializationError("`ByAge` needs at least one case.")
+        errors = tuple(
+            error
+            for selector in in_message_order(frozenset(cases))
+            if (
+                error := _schedule_selector_error(
+                    selector=selector, by_period=isinstance(self, ByPeriod)
                 )
-            _fail_if_invalid_age_selector(selector)
+            )
+            is not None
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        indexed = {_selector_order(selector): selector for selector in cases}
+        if len(indexed) != len(cases):
+            raise RegimeInitializationError(
+                "Distinct schedule selectors must have distinct ordering keys."
+            )
         self._cases: tuple[tuple[AgeSelector | PeriodSelector, AgeCaseLaw], ...] = (
             tuple(
-                (selector, snapshot_transition_containers(law))
-                for selector, law in cases.items()
+                (indexed[key], snapshot_transition_containers(cases[indexed[key]]))
+                for key in sorted(indexed)
             )
         )
         # Stored as `None` rather than the signature sentinel, so the model
@@ -885,6 +1115,8 @@ class ByAge:
         return schedule
 
     @classmethod
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
     def until(
         cls,
         *,
@@ -892,7 +1124,7 @@ class ByAge:
         law: _DeclaredCaseLaw,
         then: _DeclaredCaseLaw,
         start_age_inclusive: UserAge | float | None = None,
-    ) -> ByAge:
+    ) -> "ByAge":  # noqa: UP037 - checked_first reads the signature before the class exists
         """Supply `law` on `[start_age_inclusive, stop_age_exclusive)`, then exit.
 
         Both bounds are exact source grid ages. `then` is selected at the last
@@ -925,6 +1157,9 @@ class ByAge:
             return self
         if self._until is not None:
             law, then = mapped
+            _check_schedule_entries(arguments=frozendict({"law": law, "then": then}))
+            _fail_if_not_a_nonterminal_law(law)
+            _fail_if_not_a_nonterminal_law(then)
             return type(self)._from_until(  # noqa: SLF001
                 until=dataclasses.replace(self._until, law=law, then=then)
             )
@@ -941,7 +1176,7 @@ class ByAge:
 
     @property
     def laws(self) -> tuple[AgeCaseLaw, ...]:
-        """Every law the schedule may select, in declaration order."""
+        """Laws by selector start, then the default if present."""
         if self._until is not None:
             return (self._until.law, self._until.then)
         return (
@@ -960,7 +1195,7 @@ class ByAge:
             by_period = ByAge.resolve(self, ages.economic).law_by_period
             return ResolvedSchedule(
                 ages=ages,
-                law_by_period=MappingProxyType(
+                law_by_period=frozendict(
                     {
                         step * ages.n_stages + stage: law
                         for step, law in by_period.items()
@@ -970,8 +1205,10 @@ class ByAge:
             )
         period_by_age = _period_by_age(ages)
         if self._until is not None:
-            law_by_period = _resolve_until(
-                until=self._until, ages=ages, period_by_age=period_by_age
+            law_by_period: dict[int, AgeCaseLaw] = dict(
+                _resolve_until(
+                    until=self._until, ages=ages, period_by_age=period_by_age
+                )
             )
         else:
             law_by_period = {}
@@ -995,7 +1232,7 @@ class ByAge:
                     law_by_period.setdefault(step, self._default)
         return ResolvedSchedule(
             ages=ages,
-            law_by_period=MappingProxyType(dict(sorted(law_by_period.items()))),
+            law_by_period=frozendict(sorted(law_by_period.items())),
         )
 
 
@@ -1008,14 +1245,16 @@ class ByPeriod(ByAge):
 
     @classmethod
     # The explicit period vocabulary deliberately differs from ByAge's keywords.
-    def until(  # ty: ignore[incompatible-method-override]
+    @checked_first(_check_schedule_entries)
+    @beartype(conf=REGIME_CONF)
+    def until(
         cls,
         *,
         stop_period_exclusive: int,
         law: _DeclaredCaseLaw,
         then: _DeclaredCaseLaw,
         start_period_inclusive: int | None = None,
-    ) -> ByPeriod:
+    ) -> "ByPeriod":  # noqa: UP037 - checked_first reads the signature before the class exists
         """Use `law` before the predecessor of the stop and `then` on it."""
         for value in (stop_period_exclusive, start_period_inclusive):
             if value is not None:
@@ -1064,7 +1303,7 @@ class ResolvedSchedule:
     ages: TimeAxis
     """The grid the schedule was resolved against."""
 
-    law_by_period: MappingProxyType[int, AgeCaseLaw]
+    law_by_period: frozendict[int, AgeCaseLaw]
     """The selected law at each covered period."""
 
     @property
@@ -1072,12 +1311,12 @@ class ResolvedSchedule:
         """The exact ages the schedule covers, ascending."""
         if coordinate_kind(self.ages) == "period":
             raise AttributeError("A period schedule has no covered_ages; use periods.")
-        return tuple(self.ages.exact_values[period] for period in self.law_by_period)
+        return tuple(self.ages.exact_values[period] for period in self.periods)
 
     @property
     def periods(self) -> tuple[int, ...]:
         """The covered period indices, ascending."""
-        return tuple(self.law_by_period)
+        return tuple(sorted(self.law_by_period))
 
     def at(self, age: UserAge | float) -> AgeCaseLaw:
         """Return the law selected at `age`; raise `KeyError` if it is uncovered.
@@ -1156,6 +1395,43 @@ def _fail_if_not_a_nonterminal_law(law: _DeclaredCaseLaw) -> None:
             )
 
 
+def _selector_order(
+    selector: AgeSelector | PeriodSelector,
+) -> tuple[UserAge | float, str, tuple[UserAge | float, ...]]:
+    """Order laws by earliest coordinate, then by selector form and contents.
+
+    Equal starts imply overlap or an empty case on any grid. The tie break
+    keeps the public laws and overlap diagnostics stable before resolution.
+    """
+    if isinstance(selector, AgeRange | PeriodRange):
+        start = -math.inf if selector.start is None else selector.start
+        stop = math.inf if selector.exclusive_stop is None else selector.exclusive_stop
+        return start, "interval", (stop,)
+    if isinstance(selector, Periods):
+        return min(selector.values, default=math.inf), "periods", selector.values
+    if isinstance(selector, range):
+        first = min(selector[0], selector[-1]) if selector else math.inf
+        return first, "range", (selector.start, selector.stop, selector.step)
+    if isinstance(selector, tuple):
+        return min(selector, default=math.inf), "tuple", selector
+    return selector, "scalar", ()
+
+
+def _schedule_selector_error(
+    *, selector: _DeclaredSelector, by_period: bool
+) -> str | None:
+    """Return the refusal of one `ByAge` or `ByPeriod` selector, if any."""
+    if not by_period and isinstance(selector, PeriodRange | Periods):
+        return f"ByAge requires age selectors, not the period selector {selector!r}."
+    try:
+        if by_period:
+            _fail_if_invalid_period_selector(selector)
+        _fail_if_invalid_age_selector(selector)
+    except RegimeInitializationError as error:
+        return str(error)
+    return None
+
+
 def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
     """Reject selectors whose values can never be grid ages."""
     values = selector if isinstance(selector, tuple | range) else (selector,)
@@ -1186,19 +1462,19 @@ def _fail_if_invalid_age_selector(selector: _DeclaredSelector) -> None:
         )
 
 
-def _period_by_age(ages: TimeAxis) -> Mapping[AgeLabel, int]:
+def _period_by_age(ages: TimeAxis) -> frozendict[AgeLabel, int]:
     """Map each exact coordinate of `ages` to its first step."""
     period_by_age: dict[AgeLabel, int] = {}
     for period, age in enumerate(ages.exact_values):
         period_by_age.setdefault(age, period)
-    return MappingProxyType(period_by_age)
+    return frozendict(period_by_age)
 
 
 def _select_periods(
     *,
     selector: _DeclaredSelector,
     ages: TimeAxis,
-    period_by_age: Mapping[AgeLabel, int],
+    period_by_age: frozendict[AgeLabel, int],
 ) -> tuple[int, ...]:
     """Return the periods an exact selector names; off-grid points raise."""
     if isinstance(selector, AgeRange | PeriodRange):
@@ -1232,8 +1508,8 @@ def _resolve_until(
     *,
     until: _Until,
     ages: TimeAxis,
-    period_by_age: Mapping[AgeLabel, int],
-) -> dict[int, AgeCaseLaw]:
+    period_by_age: frozendict[AgeLabel, int],
+) -> frozendict[int, AgeCaseLaw]:
     """Resolve `ByAge.until` into per-period laws."""
     boundary, start = until.stop_age_exclusive, until.start_age_inclusive
     for name, value in (
@@ -1257,4 +1533,6 @@ def _resolve_until(
             f"`ByAge.until` start_age_inclusive {start} is not before "
             f"stop_age_exclusive {boundary}."
         )
-    return dict.fromkeys(range(first, stop - 1), until.law) | {stop - 1: until.then}
+    return frozendict(
+        dict.fromkeys(range(first, stop - 1), until.law) | {stop - 1: until.then}
+    )

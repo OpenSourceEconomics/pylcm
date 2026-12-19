@@ -14,7 +14,6 @@ period — because without it the rule collapses into the naive "every reference
 must always be solved", which rejects a model that is legal and solves.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 import pytest
@@ -26,12 +25,50 @@ from _lcm.regime_building.gated_edges import (
     edge_may_fold_at_period,
     source_reads_folded_wbar,
 )
+from _lcm.regime_building.processing import _merge_deterministic_transitions
 from _lcm.regime_building.Q_and_F import ResolvedProjectedRegimeValue
-from _lcm.typing import ConstraintFunction
+from _lcm.transition_plans import TargetTransitionPlan
+from _lcm.typing import ConstraintFunction, EconFunctionArg, TransitionFunctionsMapping
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import BoolND, FloatND, RegimeName
 
 _BETA = 0.95
+
+
+def test_gate_transition_representative_follows_regime_ids() -> None:
+    """The first planned bundle wins even if stored last."""
+
+    def first(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        raise AssertionError
+
+    def second(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        raise AssertionError
+
+    transitions: TransitionFunctionsMapping = frozendict(
+        {
+            "a": frozendict({"next_x": second}),
+            "z": frozendict({"next_x": first}),
+        }
+    )
+    order = ("z", "a")
+    plans = frozendict(
+        {
+            name: TargetTransitionPlan(
+                source="source",
+                target=name,
+                phase="solve",
+                lotteries=frozendict(),
+                outputs=frozendict(),
+                output_order=(),
+                lottery_order=(),
+            )
+            for name in order
+        }
+    )
+    merged = _merge_deterministic_transitions(
+        transitions=transitions, transition_plans=plans, target_order=order
+    )
+    assert merged["next_x"] is first
 
 
 def _gate(x: FloatND) -> BoolND:
@@ -61,7 +98,7 @@ def _edge(
                 source_member="self",
                 target_component_index=0,
                 fallback=ResolvedProjectedRegimeValue(
-                    regime=fallback, projection={}, member_index=0
+                    regime=fallback, projection=frozendict(), member_index=0
                 ),
             )
             for index, fallback in enumerate(fallbacks)
@@ -69,7 +106,7 @@ def _edge(
         reference_regimes=tuple(
             name for name in dict.fromkeys(fallbacks) if name != target
         ),
-        folds_by_period=MappingProxyType(
+        folds_by_period=frozendict(
             dict.fromkeys(fold_periods, cast("CompiledEdgeFold", None))
         ),
     )

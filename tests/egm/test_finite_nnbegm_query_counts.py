@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 from _lcm.solution.feasibility import ContinuationReadCounts
-from _lcm.typing import EconFunctionKwargs
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.egm.test_finite_nnbegm_query import _bank, _FiniteResult, _query
 
@@ -43,15 +42,14 @@ def test_checked_outer_winners_count_original_passive_rows(
             passive_grids=(jnp.asarray((0.0, 1.0)),),
             action_names=(),
             action_values=(),
-            pool=cast(
-                "EconFunctionKwargs",
+            pool=frozendict(
                 {
                     "liquid": jnp.asarray(1.0),
                     "stock": jnp.asarray(passive),
                     "floor_scale": jnp.asarray(0.0),
                     "bonus": jnp.asarray(-10.0),
                     "discount_factor": jnp.asarray(0.0),
-                },
+                }
             ),
             euler_gradient=jnp.asarray(1.0),
             collect_continuation_read_counts=True,

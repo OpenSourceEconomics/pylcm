@@ -1,7 +1,5 @@
 """Target scope and state-cell ownership for joint transitions."""
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import pytest
 
@@ -29,7 +27,7 @@ def _joint_probabilities() -> FloatND:
     return jnp.asarray([0.4, 0.6])
 
 
-def _next_wealth(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
@@ -46,7 +44,7 @@ def _specs(
     *,
     joint_transitions: dict[str, dict[str, JointTransition]],
     state_transitions: dict[StateName, StateTransitionEntry] | None = None,
-) -> MappingProxyType[str, PhasedRegimeSpec]:
+) -> frozendict[str, PhasedRegimeSpec]:
     source = Regime(
         functions={"utility": lambda: jnp.asarray(0.0)},
         state_transitions=state_transitions or {},
@@ -60,9 +58,9 @@ def _specs(
         {"source": {"target": StochasticTransition(func=_probability)}, "target": None}
     )
     finalized = finalize_regimes(
-        user_regimes={"source": source, "target": target},
+        user_regimes=frozendict({"source": source, "target": target}),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )

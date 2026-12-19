@@ -1,7 +1,5 @@
 """Concrete raw operands and selected replay occurrences in one regime unit."""
 
-from collections.abc import Mapping
-
 import jax.numpy as jnp
 import pytest
 from jax import Array
@@ -33,7 +31,7 @@ def test_selected_external_reader_omits_unused_legacy_policy_occurrences(
     _, regimes, _, _, values = dissolution
 
     def reader(
-        *, states: Mapping[str, Array], fallback_actions: Mapping[str, Array]
+        *, states: frozendict[str, Array], fallback_actions: frozendict[str, Array]
     ) -> ActionOutput:
         del states
         return ActionOutput(actions=fallback_actions)

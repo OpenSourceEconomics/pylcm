@@ -106,7 +106,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_reading_xi(*, consumption: ContinuousAction, xi: FloatND) -> FloatND:
+def _utility_reading_xi(
+    *, consumption: ContinuousAction, xi: ContinuousState
+) -> FloatND:
     return jnp.log(consumption) + 0.1 * xi
 
 
@@ -115,12 +117,12 @@ def _utility_reading_cost(*, consumption: ContinuousAction, cost: FloatND) -> Fl
 
 
 def _utility_reading_next_xi(
-    *, consumption: ContinuousAction, next_xi: FloatND
+    *, consumption: ContinuousAction, next_xi: ContinuousState
 ) -> FloatND:
     return jnp.log(consumption) - next_xi
 
 
-def _cost_is_affordable(*, wealth: ContinuousState, next_xi: FloatND) -> BoolND:
+def _cost_is_affordable(*, wealth: ContinuousState, next_xi: ContinuousState) -> BoolND:
     return wealth >= 0.4 * jnp.exp(0.5 * next_xi)
 
 
@@ -160,7 +162,7 @@ def _model(
         functions={"utility": _bequest},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         edges={
             "alive": Transition(
                 targets={"alive": (0, 1), "dead": (0, 1, 2)},
@@ -446,17 +448,6 @@ def test_a_constraint_reading_the_draw_is_refused(*, as_state: bool) -> None:
         InvalidNameError, match=r"(?s)'affordable' reads 'next_xi'.*'next_' prefix"
     ):
         _model(as_state=as_state, constraints={"affordable": _cost_is_affordable})
-
-
-def test_fold_is_refused_with_the_inference_rule() -> None:
-    with pytest.raises(TypeError, match=r"(?s)fold.*removed.*next_"):
-        NormalIIDProcess(
-            n_points=N_XI,
-            gauss_hermite=True,
-            mu=0.0,
-            sigma=1.0,
-            fold=True,  # ty: ignore[unknown-argument]
-        )
 
 
 def test_a_post_decision_group_on_an_egm_regime_is_integrated_out() -> None:

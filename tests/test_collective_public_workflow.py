@@ -13,7 +13,6 @@ every routed agent.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -119,9 +118,9 @@ def _filled_template(model: Model) -> UserParams:
     return cast("UserParams", template)
 
 
-def _initial_conditions(model: Model) -> MappingProxyType[str, FloatND | IntND]:
+def _initial_conditions(model: Model) -> frozendict[str, FloatND | IntND]:
     """A married cohort of `_N_AGENTS`, one on each side of the dissolution."""
-    return MappingProxyType(
+    return frozendict(
         {
             "wage": jnp.array([1.0, 2.0, 3.0]),
             "age": jnp.array([0.0, 0.0, 0.0]),

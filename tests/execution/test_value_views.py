@@ -8,7 +8,6 @@ declared as such. Neither is ever inferred from matching array lengths.
 
 import math
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -36,6 +35,7 @@ from _lcm.execution.scheduler import BufferRegistry, PeriodTransferCache
 from _lcm.execution.value_transfer import (
     CoordinateSelection,
     ResolvedValueTransfer,
+    SharedTransferCopy,
     TransferStageKind,
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -581,8 +581,7 @@ def _cache(
     generation: Hashable = None,
 ) -> PeriodTransferCache:
     return PeriodTransferCache(
-        registry=BufferRegistry(),
-        consumer_counts=MappingProxyType(
+        consumer_counts=frozendict(
             {
                 transfer_result_key(transfer=transfer, generation=generation): count
                 for transfer, count in zip(transfers, counts, strict=True)
@@ -592,10 +591,8 @@ def _cache(
     )
 
 
-def _arguments(*, stored: jax.Array) -> MappingProxyType[str, ArgumentTree]:
-    return MappingProxyType(
-        {"next_regime_to_V_arr": MappingProxyType({"retired": stored})}
-    )
+def _arguments(*, stored: jax.Array) -> frozendict[str, ArgumentTree]:
+    return frozendict({"next_regime_to_V_arr": frozendict({"retired": stored})})
 
 
 def _delivered(*, arguments: Mapping[str, ArgumentTree]) -> np.ndarray:
@@ -615,11 +612,21 @@ def test_a_shared_cache_serves_each_type_its_own_block() -> None:
         for code in (0, 1)
     )
     cache = _cache(transfers=(first, second), counts=(1, 1))
+    cache, first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
+    cache, second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
+    shared = frozendict(
+        {
+            first: SharedTransferCopy(stored=stored, copy=first_copy),
+            second: SharedTransferCopy(stored=stored, copy=second_copy),
+        }
+    )
 
     delivered = tuple(
         _delivered(
             arguments=apply_value_transfer_plan(
-                arguments=_arguments(stored=stored), plan=(transfer,), cache=cache
+                arguments=_arguments(stored=stored),
+                plan=(transfer,),
+                shared_copies=shared,
             )
         ).tobytes()
         for transfer in (first, second)
@@ -635,20 +642,19 @@ def test_a_parameter_change_is_never_served_a_stale_block() -> None:
     old = _stored(values=old_values, sharding=_single())
     new = _stored(values=new_values, sharding=_single())
     transfer = _selected_transfer(stored=old, code=1, copy=True, reused=True)
-    apply_value_transfer_plan(
-        arguments=_arguments(stored=old),
-        plan=(transfer,),
+    _single_copy(
         cache=_cache(transfers=(transfer,), counts=(1,), generation="old"),
+        transfer=transfer,
+        stored=old,
     )
     compiled_before = _compiled_selections()
 
-    delivered = _delivered(
-        arguments=apply_value_transfer_plan(
-            arguments=_arguments(stored=new),
-            plan=(transfer,),
-            cache=_cache(transfers=(transfer,), counts=(1,), generation="new"),
-        )
+    _cache_after, copied = _single_copy(
+        cache=_cache(transfers=(transfer,), counts=(1,), generation="new"),
+        transfer=transfer,
+        stored=new,
     )
+    delivered = np.asarray(copied)
 
     assert (delivered.tobytes(), _compiled_selections()) == (
         new_values[1].tobytes(),
@@ -662,11 +668,19 @@ def test_a_selected_copy_is_released_only_after_its_last_consumer() -> None:
     transfer = _selected_transfer(stored=stored, code=1, copy=True, reused=True)
     key = transfer_result_key(transfer=transfer)
     cache = _cache(transfers=(transfer,), counts=(2,))
-    copied = _single_copy(cache=cache, transfer=transfer, stored=stored)
+    cache, copied = _single_copy(cache=cache, transfer=transfer, stored=stored)
 
-    cache.commit_consumer(key=key)
+    cache = cache.with_committed_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    ).cache
     alive_after_first = not copied.is_deleted()
-    cache.commit_consumer(key=key)
+    cache.with_committed_consumer(
+        key=key,
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert (alive_after_first, copied.is_deleted()) == (True, True)
 
@@ -681,10 +695,14 @@ def test_type_copies_are_released_on_their_own_schedules() -> None:
         for code in (0, 1)
     )
     cache = _cache(transfers=(first, second), counts=(2, 1))
-    first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
-    second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
+    cache, first_copy = _single_copy(cache=cache, transfer=first, stored=stored)
+    cache, second_copy = _single_copy(cache=cache, transfer=second, stored=stored)
 
-    cache.commit_consumer(key=transfer_result_key(transfer=second))
+    cache.with_committed_consumer(
+        key=transfer_result_key(transfer=second),
+        pending_outputs=(),
+        registry=cache.registered_into(registry=BufferRegistry()),
+    )
 
     assert (first_copy.is_deleted(), second_copy.is_deleted()) == (False, True)
 
@@ -694,16 +712,11 @@ def _single_copy(
     cache: PeriodTransferCache,
     transfer: ResolvedValueTransfer,
     stored: jax.Array,
-) -> jax.Array:
-    arguments = apply_value_transfer_plan(
-        arguments=_arguments(stored=stored), plan=(transfer,), cache=cache
-    )
-    branch = arguments["next_regime_to_V_arr"]
-    assert isinstance(branch, Mapping)
-    copied = branch["retired"]
-    assert isinstance(copied, jax.Array)
+) -> tuple[PeriodTransferCache, jax.Array]:
+    """Make one shared copy the way the solve loop does, and hold it in `cache`."""
+    copied = apply_value_transfer(value=stored, transfer=transfer)
     assert copied is not stored
-    return copied
+    return cache.with_copy(transfer=transfer, array=copied, stored=stored), copied
 
 
 def test_the_selection_and_the_copy_are_both_handed_to_the_completion_owner() -> None:
@@ -802,7 +815,7 @@ def _program_reading(
     return MaterializedCoreProgram(
         name="main",
         function=_consume,
-        arguments=MappingProxyType({"next_regime_to_V_arr": argument_branch}),
+        arguments=frozendict({"next_regime_to_V_arr": argument_branch}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
@@ -810,9 +823,7 @@ def _program_reading(
     )
 
 
-def _consume(
-    *, next_regime_to_V_arr: MappingProxyType[RegimeName, jax.Array]
-) -> jax.Array:
+def _consume(*, next_regime_to_V_arr: frozendict[RegimeName, jax.Array]) -> jax.Array:
     return next_regime_to_V_arr["retired"] + 1.0
 
 
@@ -825,7 +836,7 @@ def test_a_resolved_program_receives_the_selected_block() -> None:
 
     resolved = resolve_core_program(
         program=_program_reading(
-            stored=stored, read=read, argument_branch={"retired": stored}
+            stored=stored, read=read, argument_branch=frozendict({"retired": stored})
         ),
         input_transfer_plan=(transfer,),
     )
@@ -847,7 +858,9 @@ def test_a_read_and_its_transfer_must_declare_the_same_view() -> None:
     with pytest.raises(ValueError, match="view"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stored}
+                stored=stored,
+                read=read,
+                argument_branch=frozendict({"retired": stored}),
             ),
             input_transfer_plan=(_selected_transfer(stored=stored, code=1),),
         )
@@ -861,7 +874,9 @@ def test_a_plain_read_cannot_be_planned_with_a_view() -> None:
     with pytest.raises(ValueError, match="view"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stored}
+                stored=stored,
+                read=read,
+                argument_branch=frozendict({"retired": stored}),
             ),
             input_transfer_plan=(_selected_transfer(stored=stored, code=1),),
         )
@@ -895,10 +910,11 @@ def test_an_abstract_view_input_has_the_consumer_shape() -> None:
 
     described = abstract_program_inputs(
         program=_program_reading(
-            stored=stored, read=read, argument_branch={"retired": stored}
+            stored=stored, read=read, argument_branch=frozendict({"retired": stored})
         ),
         transfers=(transfer,),
         execution_sharding=_single(),
+        consumer=("working", 3, "main"),
     )
 
     branch = described.arguments["next_regime_to_V_arr"]
@@ -918,7 +934,7 @@ def test_an_abstract_view_input_with_the_stored_shape_is_refused() -> None:
     with pytest.raises(ValueError, match="shape mismatch"):
         resolve_core_program(
             program=_program_reading(
-                stored=stored, read=read, argument_branch={"retired": stale}
+                stored=stored, read=read, argument_branch=frozendict({"retired": stale})
             ),
             input_transfer_plan=(transfer,),
             abstract_inputs=True,
@@ -931,13 +947,13 @@ def _resolved_program(
     return ResolvedCoreProgram(
         name=read.source.core_key,
         function=_consume,
-        arguments=MappingProxyType({argument: jnp.zeros(3)}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({argument: jnp.zeros(3)}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=(read,)),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,
         donation_candidates=(argument,),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=("test",),
         input_transfer_plan=(transfer,),
         disposition_reason="test",
@@ -971,7 +987,9 @@ def _direct_transfer(
 
 
 def _sole_reader_ledger() -> PlannedInputLiveness:
-    return PlannedInputLiveness(dispatch_accesses={(3, "working"): (_ARTIFACT,)})
+    return PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict({(3, "working"): (_ARTIFACT,)})
+    )
 
 
 def test_a_selected_view_never_donates_its_owner() -> None:
@@ -1037,12 +1055,12 @@ def test_an_owner_read_through_two_views_outlives_the_first_reader() -> None:
         )
         for code in (0, 1)
     )
-    ledger = PlannedInputLiveness(
-        dispatch_accesses={
-            (3, read.source.core_key): (read.target,) for read in view_reads
-        }
+    ledger = PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict(
+            {(3, read.source.core_key): (read.target,) for read in view_reads}
+        )
     )
 
-    ledger.commit_successful_dispatch(dispatch=(3, "type_0"))
+    ledger, _ = ledger.with_committed(dispatch=(3, "type_0"))
 
     assert ledger.is_release_eligible(artifact=_ARTIFACT) is False

@@ -4,7 +4,7 @@ import gc
 import json
 import sys
 import weakref
-from types import MappingProxyType
+from dataclasses import replace
 from typing import NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -27,10 +27,10 @@ from tests.simulation.test_independent_outer_cohorts import _model
 class _HostCompilation(TypedDict):
     key: host_operations.Hashable
     function: host_operations.Callable[..., host_operations.PytreeValue]
-    arguments: host_operations.Mapping[
+    arguments: frozendict[
         host_operations.ReferenceName, host_operations.ShapeDtypePytree
     ]
-    static_arguments: host_operations.Mapping[
+    static_arguments: frozendict[
         host_operations.ReferenceName, host_operations.StaticArgument
     ]
     output_sharding: NotRequired[host_operations.jax.sharding.Sharding | None]
@@ -138,7 +138,7 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
     model = _model(devices=(0,), width=2)
     operations = model._simulate_entry_operations
     source = jax.device_put(np.array([1.0, 2.0, 3.0], dtype=np.float32))
-    initial = MappingProxyType({"wealth": source})
+    initial = frozendict({"wealth": source})
     owner = SimulationEntryAllocations(
         original_inputs=SimulationEntryInputs(arrays=(source,)),
         solution=None,
@@ -147,14 +147,13 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
         budget_bytes=2**20,
         operations=operations,
     )
-    padded, _ = owner.pad(initial_conditions=initial, multiple=4)
+    padded, _, owner = owner.with_padded(initial_conditions=initial, multiple=4)
     profile = next(iter(operations.cache.values()))
     references = (
         weakref.ref(source),
         weakref.ref(padded["wealth"]),
         weakref.ref(owner),
     )
-    owner.close()
     del source, initial, padded, owner
     gc.collect()
     assert all(reference() is None for reference in references)
@@ -169,16 +168,15 @@ def test_shared_entry_code_releases_owners_and_rechecks_each_budget() -> None:
         budget_bytes=profile.reservation_bytes - 1,
         operations=operations,
     )
-    current = MappingProxyType({"wealth": changed})
+    current = frozendict({"wealth": changed})
     with count_compile_requests() as counts:
         with pytest.raises(ExecutionPlanningError, match="workspace"):
-            fresh.pad(initial_conditions=current, multiple=4)
-        fresh.budget_bytes = 2**20
-        recovered, _ = fresh.pad(initial_conditions=current, multiple=4)
+            fresh.with_padded(initial_conditions=current, multiple=4)
+        fresh = replace(fresh, budget_bytes=2**20)
+        recovered, _, fresh = fresh.with_padded(initial_conditions=current, multiple=4)
     assert counts.compile_requests == 0
     np.testing.assert_array_equal(recovered["wealth"], [7.0, 8.0, 9.0, 9.0])
     assert len(operations.cache) == 1
-    fresh.close()
 
 
 def test_model_pickle_resets_entry_executables() -> None:
@@ -193,7 +191,7 @@ def test_model_pickle_resets_entry_executables() -> None:
     restored = cloudpickle.loads(cloudpickle.dumps(model))
     assert restored._simulate_entry_operations is not model._simulate_entry_operations
     assert restored._simulate_entry_operations.cache == {}
-    assert restored._simulate_runtime_regimes == {}
+    assert not restored._simulate_runtime_regimes.entries
     with count_compile_requests() as counts:
         result = restored.simulate(
             params=params, initial_conditions=initial, log_level="off"

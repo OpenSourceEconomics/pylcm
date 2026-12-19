@@ -12,25 +12,23 @@ Both are pinned: their counts stay finite, and zero is never permission to
 release them.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
-
 from _lcm.continuation import ContinuationSpec
 from _lcm.engine import Regime
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.solution.continuation_reads import published_continuation_template
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import unique_in_order
 from lcm.solver_api import EGM_CONTINUATION, ArtifactKey
 
 # Leaf paths a shipped argument builder reads on the host, by artifact key.
-HOST_READ_CONTINUATION_LEAVES: MappingProxyType[
-    ArtifactKey, tuple[tuple[str, ...], ...]
-] = MappingProxyType({EGM_CONTINUATION: (("breakpoints",),)})
+HOST_READ_CONTINUATION_LEAVES: frozendict[ArtifactKey, tuple[tuple[str, ...], ...]] = (
+    frozendict({EGM_CONTINUATION: (("breakpoints",),)})
+)
 
 
 def undeclared_read_pins(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     regime_name: RegimeName,
     period: int,
     declares_no_reads: bool,
@@ -46,7 +44,7 @@ def undeclared_read_pins(
     artifacts: list[ValueArtifactAddress] = []
     reachability = regime.solution.reachability
     if period >= reachability.n_steps - 1:
-        return tuple(dict.fromkeys(artifacts))
+        return unique_in_order(tuple(artifacts))
     continuation_specs = _continuation_specs(regimes=regimes)
     for target in reachability.targets(step=period, source=regime_name):
         if declares_no_reads:
@@ -66,14 +64,14 @@ def undeclared_read_pins(
                 every_leaf=declares_no_reads,
             )
         )
-    return tuple(dict.fromkeys(artifacts))
+    return unique_in_order(tuple(artifacts))
 
 
 def _continuation_specs(
-    *, regimes: Mapping[RegimeName, Regime]
-) -> MappingProxyType[RegimeName, ContinuationSpec]:
+    *, regimes: frozendict[RegimeName, Regime]
+) -> frozendict[RegimeName, ContinuationSpec]:
     """Return the continuation spec of every regime that publishes one."""
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: regime.solution.continuation_spec
             for regime_name, regime in regimes.items()
@@ -113,7 +111,7 @@ def _next_period_value_reads(
 
 def _continuation_leaf_pins(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target_name: RegimeName,
     period: int,
     every_leaf: bool,

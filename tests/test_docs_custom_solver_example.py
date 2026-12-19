@@ -27,7 +27,12 @@ from lcm import (
     categorical,
 )
 from lcm.solvers import Solver
-from lcm.typing import Float1D, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    Float1D,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _PAGE = Path(__file__).parents[1] / "docs" / "reference" / "custom_solvers.md"
 _FENCE = re.compile(r"```python\n(.*?)```", re.DOTALL)
@@ -62,11 +67,11 @@ def documented() -> DocumentationNamespace:
     return namespace
 
 
-def _utility(*, wealth: Float1D) -> Float1D:
+def _utility(*, wealth: ContinuousState) -> Float1D:
     return wealth
 
 
-def _next_wealth(*, wealth: Float1D) -> Float1D:
+def _next_wealth(*, wealth: ContinuousState) -> Float1D:
     return wealth
 
 
@@ -75,7 +80,7 @@ def _next_regime(age: ScalarFloat) -> ScalarInt:
     return jnp.where(age >= _N_PERIODS - 2, RegimeId.dead, RegimeId.alive)
 
 
-def _terminal_utility(*, wealth: Float1D) -> Float1D:
+def _terminal_utility(*, wealth: ContinuousState) -> Float1D:
     return 0.0 * wealth
 
 

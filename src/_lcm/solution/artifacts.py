@@ -1,13 +1,19 @@
 """Built-in artifact identities and the adapter to public ``SolutionResult``."""
 
 import hashlib
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Protocol,
+    TypeGuard,
+    cast,
+    runtime_checkable,
+)
 
 import jax
 import numpy as np
+from beartype.vale import Is
 
 from _lcm.engine import Regime
 from _lcm.execution.core_program import ProgramScope, core_program_graph
@@ -16,9 +22,14 @@ from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.finalize import FinalizedUserRegime
-from _lcm.solution.contract import BackwardInductionResult
-from _lcm.solution.generation import CanonicalModelGeneration
+from _lcm.solution.contract import (
+    BackwardInductionResult,
+    SolvedPolicies,
+    SolvedValues,
+)
+from _lcm.solution.generation import CanonicalModelGeneration, SolutionAuthority
 from _lcm.solution.host_values import (
+    _LazyReadMapping,
     device_read_view,
     is_host_value,
     lazy_read_view,
@@ -28,11 +39,13 @@ from _lcm.solution.result_snapshot import own_artifact_store, own_value_store
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
+    FloatND,
     HostArray,
     ParamsLeaf,
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     RegimeName,
+    SimulationPolicy,
 )
 from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.entries import _LazyEntry
@@ -58,16 +71,13 @@ from lcm.solver_api import (
 
 if TYPE_CHECKING:
     from _lcm.solution.block_major import RetainedComponentValues
-    from _lcm.solution.model_authority import SolutionAuthority
 else:
-    # The block-major retention imports the solve engine, which imports this
-    # module; the runtime check of this private bridge accepts any owner.
-    type RetainedComponentValues = object
-    # The beartype import claw resolves annotations at runtime. Importing the
-    # concrete type here would close the artifacts -> authority -> artifacts cycle;
-    # static checking keeps the precise type above while runtime checks the rest of
-    # this private bridge's fully concrete signature.
-    type SolutionAuthority = object
+    lazy from _lcm.solution import block_major
+
+    # Block retention imports this module. Check the class after both modules load.
+    type RetainedComponentValues = Annotated[
+        object, Is[lambda owner: isinstance(owner, block_major.RetainedComponentValues)]
+    ]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -90,7 +100,10 @@ class OwnedSolutionView:
     """The solve's value arrays, by reference."""
     simulation_policies: PeriodToRegimeToSimulationPolicy
     """The published replay policies consumed by a declared route."""
-    replay_artifacts: MappingProxyType[ArtifactRef, ArtifactPayload]
+    replay_artifacts: (
+        frozendict[ArtifactRef, ArtifactPayload]
+        | _LazyReadMapping[ArtifactRef, ArtifactPayload]
+    )
     """Every retained replay-channel payload, by reference, for plugin routes."""
     authority: SolutionAuthority
     """The solution authority bound to this solve."""
@@ -106,7 +119,7 @@ class OwnedSolutionView:
 
 def selected_persistable_artifact_refs(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     authority: SolutionAuthority,
     retention: ResultRetention,
 ) -> frozenset[ArtifactRef]:
@@ -136,12 +149,13 @@ def selected_persistable_artifact_refs(
     return frozenset(required)
 
 
-def build_solution_result(  # noqa: C901, PLR0912, PLR0915
+def build_solution_result[C: _ArrayCopier | None](  # noqa: C901, PLR0912, PLR0915
     *,
     internal_result: BackwardInductionResult,
     retention: ResultRetention,
-    regimes: Mapping[RegimeName, Regime],
-    user_regimes: Mapping[RegimeName, FinalizedUserRegime],
+    regimes: frozendict[RegimeName, Regime],
+    regime_names: tuple[RegimeName, ...],
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
     n_steps: int,
     model_instance_id: str,
     params_fingerprint: str,
@@ -153,37 +167,45 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     process_grid_resolver: ProcessGridResolver | None = None,
     component_values: RetainedComponentValues | None = None,
     device_memory_bytes: int | None = None,
-    array_copier: _ArrayCopier | None = None,
-) -> SolutionResult:
+    array_copier: C,
+) -> tuple[SolutionResult, C]:
     """Label existing engine outputs without changing their numerical meaning.
+
+    The result comes with the owner that holds the template copies its stores
+    were validated against.
 
     A block-major solve passes its host retention as `component_values`; its
     values then come from there, one lazy entry per solved coordinate, and the
     engine outputs carry no value array. A host-storage solve's values carry
     `device_memory_bytes`, its per-device budget, so that placing all of them on
-    the devices at once is admitted against it.
+    the devices at once is admitted against it. `regime_names` lists the regimes
+    in the order of their ids, which the metadata records.
     """
     value_coordinates = (
         tuple(
             (period, regime_name)
-            for period, regime_to_value in internal_result.value_functions.items()
-            for regime_name in regime_to_value
+            for period in range(n_steps)
+            if period in internal_result.value_functions
+            for regime_name in regime_names
+            if regime_name in internal_result.value_functions[period]
         )
         if component_values is None
         else component_values.coordinates
     )
-    replay: dict[ArtifactRef, ArtifactPayload] = dict(internal_result.replay_artifacts)
+    # A policy a solve wrote to disk is a lazy entry that reads it back.
+    replay: dict[ArtifactRef, ArtifactPayload | _LazyEntry] = dict(
+        internal_result.replay_artifacts
+    )
     retained_continuations: dict[ArtifactRef, ArtifactPayload] = dict(
         internal_result.retained_continuations
     )
     auxiliary: dict[ArtifactRef, ArtifactPayload] = dict(
         internal_result.auxiliary_artifacts
     )
-    diagnostics: dict[ArtifactRef, ArtifactPayload] = {}
     omissions: dict[ArtifactRef, OmissionReason] = {}
-    declared_replay_policies: PeriodToRegimeToSimulationPolicy = MappingProxyType(
+    declared_replay_policies: SolvedPolicies = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {
                     regime_name: payload
                     for regime_name, payload in regime_to_payload.items()
@@ -197,10 +219,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
     )
 
     if retention.retains_replay:
-        _add_nested_artifacts(
-            target=replay,
-            nested=declared_replay_policies,
-            key=SIMULATION_POLICY,
+        replay.update(
+            _nested_artifacts(nested=declared_replay_policies, key=SIMULATION_POLICY)
         )
 
     if retention is ResultRetention.ALL_PERSISTABLE_ARTIFACTS:
@@ -215,10 +235,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     del store[ref]
                     omissions[ref] = OmissionReason.NOT_PERSISTED
 
-    _add_nested_artifacts(
-        target=diagnostics,
-        nested=internal_result.diagnostics,
-        key=SOLVER_DIAGNOSTICS,
+    diagnostics = _nested_artifacts(
+        nested=internal_result.diagnostics, key=SOLVER_DIAGNOSTICS
     )
 
     for period, regime_name in value_coordinates:
@@ -294,35 +312,45 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
         else:
             omissions[ref] = OmissionReason.UNSUPPORTED
 
-    result = SolutionResult(
+    frozen_replay = frozendict(replay)
+    retained_store, array_copier = own_artifact_store(
+        entries=frozendict(retained_continuations),
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    replay_store, array_copier = own_artifact_store(
+        entries=frozen_replay,
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    auxiliary_store, array_copier = own_artifact_store(
+        entries=frozendict(auxiliary),
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    diagnostics_store, array_copier = own_artifact_store(
+        entries=diagnostics,
+        authorities=authority.artifacts,
+        array_copier=array_copier,
+    )
+    result = SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
         values=(
             own_value_store(
-                internal_result.value_functions,
+                values=internal_result.value_functions,
+                coordinates=value_coordinates,
                 host_budget_bytes=device_memory_bytes,
             )
             if component_values is None
             else component_values.value_store()
         ),
-        retained_continuations=own_artifact_store(
-            entries=retained_continuations,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
-        replay_artifacts=own_artifact_store(
-            entries=replay,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
-        auxiliary_artifacts=own_artifact_store(
-            entries=auxiliary,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
+        retained_continuations=retained_store,
+        replay_artifacts=replay_store,
+        auxiliary_artifacts=auxiliary_store,
         metadata=SolutionMetadata(
             retention=retention,
             n_steps=n_steps,
-            regime_names=tuple(regimes),
-            solver_types=MappingProxyType(
+            regime_names=regime_names,
+            solver_types=frozendict(
                 {
                     regime_name: (
                         f"{type(user_regime.solver).__module__}."
@@ -335,13 +363,13 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
             params_fingerprint=params_fingerprint,
             model_fingerprint=model_fingerprint,
             durable_identity=durable_identity,
-            solver_identities=MappingProxyType(
+            solver_identities=frozendict(
                 {
                     regime_name: user_regime.solver.identity
                     for regime_name, user_regime in user_regimes.items()
                 }
             ),
-            replay_routes=MappingProxyType(
+            replay_routes=frozendict(
                 {
                     regime_name: _replay_route_identity(
                         regimes[regime_name].simulation.replay_route
@@ -349,8 +377,8 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                     for regime_name in regimes
                 }
             ),
-            artifact_descriptors=MappingProxyType(dict(authority.artifact_descriptors)),
-            value_schemas=MappingProxyType(
+            artifact_descriptors=frozendict(authority.artifact_descriptors),
+            value_schemas=frozendict(
                 {
                     (period, regime_name): ValueArraySchema(
                         shape=authority.values[(period, regime_name)].shape,
@@ -365,95 +393,98 @@ def build_solution_result(  # noqa: C901, PLR0912, PLR0915
                             flat_params=flat_params,
                             process_grid_resolver=process_grid_resolver,
                         ),
-                        categorical_domains={
-                            name: CategoryDomain(
-                                labels=grid.categories,
-                                codes=grid.codes,
-                                ordered=grid.ordered,
-                            )
-                            for name, grid in regimes[
-                                regime_name
-                            ].solution.grids.items()
-                            if isinstance(grid, DiscreteGrid)
-                            and name in regimes[regime_name].solution.state_names
-                            and name
-                            in authority.values[(period, regime_name)].axis_names
-                        },
+                        categorical_domains=frozendict(
+                            {
+                                name: CategoryDomain(
+                                    labels=grid.categories,
+                                    codes=grid.codes,
+                                    ordered=grid.ordered,
+                                )
+                                for name, grid in regimes[
+                                    regime_name
+                                ].solution.grids.items()
+                                if isinstance(grid, DiscreteGrid)
+                                and name in regimes[regime_name].solution.state_names
+                                and name
+                                in authority.values[(period, regime_name)].axis_names
+                            }
+                        ),
                     )
                     for period, regime_name in value_coordinates
                 }
             ),
         ),
-        omissions=MappingProxyType(omissions),
-        diagnostics=own_artifact_store(
-            entries=diagnostics,
-            authorities=authority.artifacts,
-            array_copier=array_copier,
-        ),
-    )
-    object.__setattr__(
-        result,
-        "_artifact_authority",
-        MappingProxyType(dict(authority.artifacts)),
-    )
-    object.__setattr__(
-        result,
-        "_engine_view",
-        OwnedSolutionView(
+        omissions=frozendict(omissions),
+        diagnostics=diagnostics_store,
+        artifact_authority=frozendict(authority.artifacts),
+        engine_view=OwnedSolutionView(
             model_instance_id=model_instance_id,
             params_fingerprint=params_fingerprint,
             values=(
-                device_read_view(values=internal_result.value_functions)
-                if _holds_host_arrays(nested=internal_result.value_functions)
-                else internal_result.value_functions
+                internal_result.value_functions
+                if _values_on_device(internal_result.value_functions)
+                else device_read_view(values=internal_result.value_functions)
             ),
             simulation_policies=(
                 (
-                    policy_read_view(policies=declared_replay_policies)
-                    if _stored_off_device(nested=declared_replay_policies)
-                    else declared_replay_policies
+                    declared_replay_policies
+                    if _policies_on_device(declared_replay_policies)
+                    else policy_read_view(policies=declared_replay_policies)
                 )
                 if retention.retains_replay
-                else MappingProxyType({})
+                else frozendict({})
             ),
             replay_artifacts=(
-                lazy_read_view(entries=replay)
-                if any(isinstance(entry, _LazyEntry) for entry in replay.values())
-                else MappingProxyType(replay)
+                frozen_replay
+                if _holds_no_lazy_entry(frozen_replay)
+                else lazy_read_view(entries=frozen_replay)
             ),
             authority=authority,
             component_values=component_values,
             generation=generation,
         ),
     )
-    return result
+    return result, array_copier
 
 
-def _stored_off_device(*, nested: PeriodToRegimeToSimulationPolicy) -> bool:
-    """Whether a solve stored these policies in host memory or on disk."""
-    return any(
+def _holds_no_lazy_entry(
+    entries: frozendict[ArtifactRef, ArtifactPayload | _LazyEntry],
+) -> TypeGuard[frozendict[ArtifactRef, ArtifactPayload]]:
+    """Whether every artifact is its payload itself, none a lazy entry."""
+    return not any(isinstance(entry, _LazyEntry) for entry in entries.values())
+
+
+def _policies_on_device(
+    policies: SolvedPolicies,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, SimulationPolicy]]]:
+    """Whether a solve kept these policies on the device.
+
+    A policy in pinned host memory or written to disk is read back through a
+    device view.
+    """
+    return not any(
         isinstance(policy, _LazyEntry)
         or any(
             is_host_value(leaf)
             for leaf in jax.tree.leaves(policy)
             if isinstance(leaf, jax.Array)
         )
-        for regime_to_policy in nested.values()
+        for regime_to_policy in policies.values()
         for policy in regime_to_policy.values()
     )
 
 
-def _holds_host_arrays(
-    *, nested: Mapping[int, Mapping[RegimeName, jax.Array | _LazyEntry]]
-) -> bool:
-    """Whether a solve stored these per-period arrays off the device.
+def _values_on_device(
+    values: SolvedValues,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Whether a solve kept these per-period arrays on the device.
 
     A value in pinned host memory or written to disk is read back through a
     device view.
     """
-    return any(
+    return not any(
         isinstance(array, _LazyEntry) or is_host_value(array)
-        for regime_to_array in nested.values()
+        for regime_to_array in values.values()
         for array in regime_to_array.values()
     )
 
@@ -545,7 +576,9 @@ def _value_axes(
 ) -> tuple[AxisDescriptor, ...]:
     """Snapshot the solve's resolved nodes without retaining device buffers."""
     states = regime.solution.state_action_space(
-        regime_params=regime_kernel_params(flat_params, regime_name=regime.name),
+        regime_params=regime_kernel_params(
+            flat_params=flat_params, regime_name=regime.name
+        ),
         process_grid_resolver=process_grid_resolver,
     ).states
     period_axes = regime.solution.period_state_axes
@@ -575,16 +608,17 @@ def _graph_publishes_replay(*, regime: Regime, period: int) -> bool:
     return any(program.scope is ProgramScope.REPLAY for program in graph.values())
 
 
-def _add_nested_artifacts[Payload](
+def _nested_artifacts[Payload](
     *,
-    target: dict[ArtifactRef, Payload],
-    nested: Mapping[int, Mapping[RegimeName, Payload]],
+    nested: frozendict[int, frozendict[RegimeName, Payload]],
     key: ArtifactKey,
-) -> None:
+) -> frozendict[ArtifactRef, Payload]:
     """Flatten one existing period/regime mapping into addressed artifacts."""
-    for period, regime_to_payload in nested.items():
-        for regime, payload in regime_to_payload.items():
-            target[ArtifactRef(step=period, regime=regime, key=key)] = payload
+    return frozendict(
+        (ArtifactRef(step=period, regime=regime, key=key), payload)
+        for period, regime_to_payload in nested.items()
+        for regime, payload in regime_to_payload.items()
+    )
 
 
 __all__ = [

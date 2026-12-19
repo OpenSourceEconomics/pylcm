@@ -17,8 +17,6 @@ every criterion evaluation is the dominant cost of the solve. NB-EGM exposes tha
 choice as `NBEGM.probe_schedule`.
 """
 
-from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -32,15 +30,18 @@ from _lcm.time import TimeAxis, coordinate_at
 from _lcm.typing import FlatParams, FlatRegimeParams, RegimeName
 from lcm.exceptions import InvalidParamsError
 from lcm.typing import FloatND
+lazy from _lcm.solution.nbegm import _DeferredProbe
 
 
-def check_solver_params(
+def check_solver_params[M: DatedGenerationMaterializer | None](
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
-    materializer: DatedGenerationMaterializer | None = None,
-) -> None:
+    materializer: M,
+) -> M:
     """Run every regime solver's parameter-dependent preconditions.
+
+    Returns the materializer, which holds what the deferred probes placed.
 
     Each check receives the regime's *complete* parameter vector — the params
     supplied to `solve` overlaid on the ones fixed at model construction. A
@@ -58,12 +59,12 @@ def check_solver_params(
             error type and message.
 
     """
-    complete = MappingProxyType(
+    complete = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {
                     **regime.resolved_fixed_params,
-                    **regime_kernel_params(flat_params, regime_name=name),
+                    **regime_kernel_params(flat_params=flat_params, regime_name=name),
                 }
             )
             for name, regime in regimes.items()
@@ -74,19 +75,18 @@ def check_solver_params(
             if materializer is None:
                 check(flat_params=complete)
                 continue
-            from _lcm.solution.nbegm import (  # noqa: PLC0415 - original host check, acquired only for an owned draw
-                _DeferredProbe,
-            )
-
             if type(check) is _DeferredProbe:
-                check.evaluate(flat_params=complete, materializer=materializer)
+                materializer = check.evaluate(
+                    flat_params=complete, materializer=materializer
+                )
             else:
                 check(flat_params=complete)
+    return materializer
 
 
 def check_pareto_weights(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     ages: TimeAxis,
     process_grid_resolver: ProcessGridResolver | None = None,
@@ -115,10 +115,12 @@ def check_pareto_weights(
         weights = regime.solution.pareto_weights
         if weights is None:
             continue
-        regime_params = MappingProxyType(
+        regime_params = frozendict(
             {
                 **regime.solution.resolved_fixed_params,
-                **regime_kernel_params(flat_params, regime_name=regime_name),
+                **regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
             }
         )
         _check_one_regimes_weights(
@@ -182,7 +184,7 @@ def _check_one_regimes_weights(
 def _fail_if_not_a_pareto_weighting(
     *,
     regime_name: RegimeName,
-    declared: Mapping[str, FloatND],
+    declared: frozendict[str, FloatND],
     period: int,
 ) -> None:
     """Judge one period's declared weights.
@@ -226,7 +228,7 @@ def _fail_if_not_a_pareto_weighting(
 def _fail_if_not_one_decider(
     *,
     regime_name: RegimeName,
-    declared: Mapping[str, FloatND],
+    declared: frozendict[str, FloatND],
     period: int,
 ) -> None:
     """Require one positive Pareto weight per cell of a collective taste-shock regime.

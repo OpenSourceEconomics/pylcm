@@ -124,7 +124,7 @@ def utility_consumption_only(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -253,7 +253,7 @@ def _get_model(*, solver: str, shock_type: str) -> Model:
             functions=shared_functions,
         )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=ages,
         edges={
             "alive": Transition(

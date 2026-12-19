@@ -9,7 +9,6 @@ import re
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, TypedDict, Unpack, cast
 
 import jax
@@ -21,7 +20,7 @@ import lcm
 from _lcm import policy_queries as queries
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
-    CoreBuildContext,
+    SolveBuildContext,
     ValueRead,
 )
 from _lcm.execution.footprint import ResidentBreakdown
@@ -38,7 +37,7 @@ from _lcm.policy_queries import (
 from _lcm.query_information import InformationQueryCell
 from _lcm.solution import backward_induction as backward
 from _lcm.solution.contract import SolutionKernels, SolverBuildContext
-from _lcm.typing import PytreeValue
+from _lcm.typing import PytreeValue, QueryArguments, QueryKey
 from lcm import (
     CollectiveUtility,
     ConsumptionSavingsRegime,
@@ -53,7 +52,16 @@ from lcm import (
 )
 from lcm.shocks import Normal, ShockGroup, UserNodes
 from lcm.solvers import EGM, GridSearch
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.collective_fixtures import SHARE_GRID_POINTS, make_tied_shares_model
 from tests.conftest import DECIMAL_PRECISION
 from tests.simulation._callback_types import WorkspacePlanning
@@ -61,10 +69,10 @@ from tests.solution._callback_types import CompileFunctionsKwargs
 
 
 class _KernelCallKwargs(TypedDict):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: backward.StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, backward.ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, backward.ContinuationPayload]
     flat_params: backward.FlatParams
     period: int
     ages: backward.TimeAxis
@@ -74,7 +82,7 @@ class _KernelCallKwargs(TypedDict):
 class _LowerCandidateKwargs(TypedDict):
     layout: backward.ResolvedOutputLayout
     donated: tuple[str, ...]
-    internal_templates: Mapping[backward.ReferenceName, backward.ShapeDtypePytree]
+    internal_templates: frozendict[backward.ReferenceName, backward.ShapeDtypePytree]
 
 
 class _CorePlanRecordKwargs(TypedDict):
@@ -82,7 +90,7 @@ class _CorePlanRecordKwargs(TypedDict):
     regime: backward.Regime
     program: backward.ResolvedCoreProgram
     layout: backward.ResolvedOutputLayout
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
     executable: jax.stages.Compiled
     memory: backward.CompilerMemoryReservation | None
     inventory: backward.ResidentInventory | None
@@ -100,11 +108,11 @@ class _CompileAndLogKwargs(TypedDict):
 
 
 class _NarrowClosureKwargs(TypedDict):
-    regimes: MappingProxyType[RegimeName, backward.Regime]
+    regimes: frozendict[RegimeName, backward.Regime]
     error: backward._CellBudgetError
 
 
-def _identity(wealth: FloatND) -> FloatND:
+def _identity(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -113,13 +121,47 @@ def _read(*, kind: QueryKind, target: RegimeName, view: str = "own") -> QueryRea
         kind=kind,
         target=target,
         phase="solve",
-        projection={"wealth": _identity},
+        projection=frozendict({"wealth": _identity}),
         state_inputs=frozenset({"wealth"}),
         physical_inputs=frozenset(),
-        operand_paths={"wealth": (view, "wealth")},
+        operand_paths=frozendict({"wealth": (view, "wealth")}),
         policy_information=frozenset(),
         price_information=frozenset(),
     )
+
+
+def _income(income: FloatND) -> FloatND:
+    return income
+
+
+def test_a_query_identity_ignores_the_written_order_of_its_mappings() -> None:
+    """Helpers and operand paths are named, so their written order is no identity."""
+    written = (
+        (
+            {"wealth": _identity, "income": _income},
+            {"wealth": ("own", "wealth"), "income": ("own", "income")},
+        ),
+        (
+            {"income": _income, "wealth": _identity},
+            {"income": ("own", "income"), "wealth": ("own", "wealth")},
+        ),
+    )
+    reads = [
+        QueryRead(
+            kind=QueryKind.RAW,
+            target="single",
+            phase="solve",
+            projection=frozendict(projection),
+            state_inputs=frozenset({"wealth", "income"}),
+            physical_inputs=frozenset(),
+            operand_paths=frozendict(operand_paths),
+            policy_information=frozenset(),
+            price_information=frozenset(),
+        )
+        for projection, operand_paths in written
+    ]
+
+    assert reads[0].identity == reads[1].identity
 
 
 def test_typed_query_order_allows_reciprocal_regime_reads() -> None:
@@ -137,7 +179,9 @@ def test_typed_query_order_allows_reciprocal_regime_reads() -> None:
         "couple_full": ("single_raw", "couple_participating"),
     }
     assert demanded_query_order(
-        reads=reads, dependencies=dependencies, roots=("single_full", "couple_full")
+        reads=frozendict(reads),
+        dependencies=frozendict(dependencies),
+        roots=("single_full", "couple_full"),
     ) == ("single_raw", "couple_participating", "single_full", "couple_full")
 
 
@@ -149,12 +193,16 @@ def test_query_cycles_and_foreign_full_reads_refuse() -> None:
     }
     with pytest.raises(ValueError, match="cycle"):
         demanded_query_order(
-            reads=reads, dependencies={"a": ("b",), "b": ("a",)}, roots=("a",)
+            reads=frozendict(reads),
+            dependencies=frozendict({"a": ("b",), "b": ("a",)}),
+            roots=("a",),
         )
     with pytest.raises(ValueError, match="Full"):
         demanded_query_order(
-            reads={"a": reads["a"], "b": replace(reads["b"], kind=QueryKind.FULL)},
-            dependencies={"a": ("b",), "b": ()},
+            reads=frozendict(
+                {"a": reads["a"], "b": replace(reads["b"], kind=QueryKind.FULL)}
+            ),
+            dependencies=frozendict({"a": ("b",), "b": ()}),
             roots=("a",),
         )
 
@@ -168,12 +216,14 @@ def test_participating_query_reading_a_participating_query_refuses() -> None:
     }
     with pytest.raises(ValueError, match="Participating query 'single_participating'"):
         demanded_query_order(
-            reads=reads,
-            dependencies={
-                "couple_participating": ("single_participating",),
-                "single_participating": ("single_raw",),
-                "single_raw": (),
-            },
+            reads=frozendict(reads),
+            dependencies=frozendict(
+                {
+                    "couple_participating": ("single_participating",),
+                    "single_participating": ("single_raw",),
+                    "single_raw": (),
+                }
+            ),
             roots=("couple_participating",),
         )
 
@@ -184,12 +234,12 @@ def test_context_identity_preserves_roles_information_and_operand_paths() -> Non
     variants = (
         replace(read, kind=QueryKind.PARTICIPATING),
         replace(read, phase="simulate"),
-        replace(read, operand_paths={"wealth": ("partner", "wealth")}),
+        replace(read, operand_paths=frozendict({"wealth": ("partner", "wealth")})),
         replace(read, policy_information=frozenset({"job"})),
         replace(read, price_information=frozenset({"job"})),
     )
     assert all(read.identity != other.identity for other in variants)
-    assert isinstance(read.projection, MappingProxyType)
+    assert isinstance(read.projection, frozendict)
 
 
 def test_transient_query_layout_has_its_own_chunk_prototype() -> None:
@@ -253,27 +303,31 @@ class _CaptureGridSearch(GridSearch):
         return super().build_period_kernels(context=context)
 
 
-def _target_f(*, wealth: FloatND, action: IntND) -> FloatND:
+def _target_f(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return 4 * (1 - action) * (1 - wealth) + action * wealth
 
 
-def _target_m(*, wealth: FloatND, action: IntND) -> FloatND:
+def _target_m(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return (1 - action) * (1 - wealth) + 4 * action * wealth
 
 
-def _root_f(*, wealth: FloatND, action: IntND) -> FloatND:
+def _root_f(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return wealth + 2 * (1 - action)
 
 
-def _root_m(*, wealth: FloatND, action: IntND) -> FloatND:
+def _root_m(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
     return wealth + 0.5 * (1 - action) + 3 * action
 
 
-def _root_f_gain(*, wealth: FloatND, action: IntND, gain: FloatND) -> FloatND:
+def _root_f_gain(
+    *, wealth: ContinuousState, action: DiscreteAction, gain: FloatND
+) -> FloatND:
     return _root_f(wealth=wealth, action=action) + gain
 
 
-def _root_m_gain(*, wealth: FloatND, action: IntND, gain: FloatND) -> FloatND:
+def _root_m_gain(
+    *, wealth: ContinuousState, action: DiscreteAction, gain: FloatND
+) -> FloatND:
     return _root_m(wealth=wealth, action=action) + gain
 
 
@@ -283,19 +337,19 @@ class _TargetWealth:
     high: ScalarInt
 
 
-def _target_code_f(*, wealth_code: IntND, action: IntND) -> FloatND:
+def _target_code_f(*, wealth_code: IntND, action: DiscreteAction) -> FloatND:
     return _target_f(wealth=jnp.where(wealth_code == 0, 0.0, 1.0), action=action)
 
 
-def _target_code_m(*, wealth_code: IntND, action: IntND) -> FloatND:
+def _target_code_m(*, wealth_code: IntND, action: DiscreteAction) -> FloatND:
     return _target_m(wealth=jnp.where(wealth_code == 0, 0.0, 1.0), action=action)
 
 
-def _invalid_code(wealth: FloatND) -> IntND:
+def _invalid_code(wealth: ContinuousState) -> IntND:
     return jnp.int32(99) + jnp.int32(0) * wealth.astype(jnp.int32)
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return jnp.asarray(0.5) + 0 * wealth
 
 
@@ -347,7 +401,14 @@ def _native_model(
         regimes[name] = Regime(
             states={"wealth": grid},
             actions={"action": DiscreteGrid(values=jnp.asarray([0, 1]))},
-            functions={"utility": CollectiveUtility(utilities=selected_utilities)},
+            functions={
+                "utility": CollectiveUtility(
+                    utilities=selected_utilities,
+                    tie_order=tuple(f"person_{index}" for index in range(target_roles))
+                    if name == "target" and target_roles != 2
+                    else ("f", "m"),
+                )
+            },
             solver=_CaptureGridSearch(),
         )
     model = Model(
@@ -369,27 +430,34 @@ def _native_model(
     )
     target = replace(
         _read(kind=QueryKind.PARTICIPATING, target="target"),
-        projection={"wealth": _invalid_code if invalid_mapped_code else _half},
+        projection=frozendict(
+            {"wealth": _invalid_code if invalid_mapped_code else _half}
+        ),
     )
     root = _read(kind=QueryKind.FULL, target="root")
     kernel = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions={
-            "target": QueryNode(read=target, context=_CONTEXTS["target"]),
-            "root": QueryNode(
-                read=root,
-                context=_CONTEXTS["root"],
-                inputs={"outside": "target"},
-                participation=_keep,
-            ),
-        },
+        definitions=frozendict(
+            {
+                "target": QueryNode(
+                    ordinal=0, read=target, context=_CONTEXTS["target"]
+                ),
+                "root": QueryNode(
+                    ordinal=1,
+                    read=root,
+                    context=_CONTEXTS["root"],
+                    inputs=frozendict({"outside": "target"}),
+                    participation=_keep,
+                ),
+            }
+        ),
         root="root",
         chunk_size=chunk_size,
     )
     canonical = model._regimes["root"]
     kernel = kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
                 name: regime.solution.resolved_fixed_params
                 for name, regime in model._regimes.items()
@@ -399,13 +467,13 @@ def _native_model(
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     canonical,
                     solution=replace(
-                        canonical.solution, period_kernels=MappingProxyType({0: kernel})
+                        canonical.solution, period_kernels=frozendict({0: kernel})
                     ),
                 )
             }
@@ -437,17 +505,19 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     model = _native_model(enable_jit=True)
     context = _CONTEXTS["target"]
     node = QueryNode(
-        read=_read(kind=QueryKind.PARTICIPATING, target="target"), context=context
+        ordinal=0,
+        read=_read(kind=QueryKind.PARTICIPATING, target="target"),
+        context=context,
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions={"target": node}, root="target", period=0
+        definitions=frozendict({"target": node}), root="target", period=0
     )
     arguments = scalar.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=model._time,
         )
@@ -455,7 +525,7 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     native = jax.jit(queries._QueryCore(node=node, period=0))(
         **{
             **arguments["target"],
-            queries._SOURCE: {"wealth": jnp.asarray([0.0, 1.0])},
+            "_lcm_query_source": frozendict({"wealth": jnp.asarray([0.0, 1.0])}),
             queries._LIVE: jnp.ones((2,), dtype=jnp.bool_),
         }
     )
@@ -463,8 +533,8 @@ def test_noninformation_native_and_scalar_queries_keep_action_ids() -> None:
     np.testing.assert_array_equal(native[1], [0, 1])
     for wealth in (0, 1):
         answer = scalar(
-            states={"wealth": jnp.asarray(float(wealth))},
-            arguments=cast("Mapping[str, Mapping[str, PytreeValue]]", arguments),
+            states=frozendict({"wealth": jnp.asarray(float(wealth))}),
+            arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
         )
         np.testing.assert_array_equal(answer[0], native[0][wealth])
         assert int(answer[1]) == wealth
@@ -482,31 +552,36 @@ def test_one_raw_answer_feeds_both_readers_in_one_loop() -> None:
     assert isinstance(initial, queries._PolicyQueryKernel)
     target = initial.definitions["target"]
     raw = replace(target, read=replace(target.read, kind=QueryKind.RAW))
-    left = replace(target, inputs={"outside": "raw"}, participation=_keep)
-    right = replace(left, read=replace(left.read, role="counterparty"))
+    left = replace(
+        target, ordinal=1, inputs=frozendict({"outside": "raw"}), participation=_keep
+    )
+    right = replace(left, ordinal=2, read=replace(left.read, role="counterparty"))
     root = replace(
         initial.definitions["root"],
-        inputs={"left": "left", "right": "right"},
+        ordinal=3,
+        inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
     kernel = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions={"raw": raw, "left": left, "right": right, "root": root},
+        definitions=frozendict(
+            {"raw": raw, "left": left, "right": right, "root": root}
+        ),
         root="root",
         chunk_size=2,
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: kernel}),
+                        period_kernels=frozendict({0: kernel}),
                     ),
                 )
             }
@@ -549,12 +624,14 @@ def test_native_query_bank_is_owned_and_published_by_native_programs(
         self: queries._PolicyQueryKernel, **arguments: Unpack[_KernelCallKwargs]
     ) -> queries.KernelOutput:
         cores = arguments["compiled_cores"]
-        arguments["compiled_cores"] = {
-            name: lambda _name=name, _compiled=compiled, **kwargs: record(
-                name=_name, compiled=_compiled, arguments=kwargs
-            )
-            for name, compiled in cores.items()
-        }
+        arguments["compiled_cores"] = frozendict(
+            {
+                name: lambda _name=name, _compiled=compiled, **kwargs: record(
+                    name=_name, compiled=_compiled, arguments=kwargs
+                )
+                for name, compiled in cores.items()
+            }
+        )
         return invoke(self, **arguments)
 
     monkeypatch.setattr(type(kernel), "__call__", observe)
@@ -607,12 +684,14 @@ def _solve_counting_dispatches(*, model: Model) -> tuple[list[str], FloatND]:
         self: queries._PolicyQueryKernel, **arguments: Unpack[_KernelCallKwargs]
     ) -> queries.KernelOutput:
         cores = arguments["compiled_cores"]
-        arguments["compiled_cores"] = {
-            name: lambda _name=name, _compiled=compiled, **kwargs: record(
-                name=_name, compiled=_compiled, arguments=kwargs
-            )
-            for name, compiled in cores.items()
-        }
+        arguments["compiled_cores"] = frozendict(
+            {
+                name: lambda _name=name, _compiled=compiled, **kwargs: record(
+                    name=_name, compiled=_compiled, arguments=kwargs
+                )
+                for name, compiled in cores.items()
+            }
+        )
         return invoke(self, **arguments)
 
     with pytest.MonkeyPatch.context() as patch:
@@ -729,7 +808,9 @@ def test_failed_query_chunks_never_publish_and_drain(
             del kwargs
             pytest.fail("A failed reader must never publish.")
 
-        arguments["compiled_cores"] = {**cores, "_chunks": reject, "_finish": publish}
+        arguments["compiled_cores"] = frozendict(
+            {**cores, "_chunks": reject, "_finish": publish}
+        )
         return invoke(self, **arguments)
 
     monkeypatch.setattr(queries.PendingSolveWork, "close", drain)
@@ -898,21 +979,21 @@ def test_query_kept_set_requires_one_scalar_per_action() -> None:
     selected = build_policy_query_kernel(
         root_context=_CONTEXTS["root"],
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root="root",
         chunk_size=2,
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: selected}),
+                        period_kernels=frozendict({0: selected}),
                     ),
                 ),
             }
@@ -944,7 +1025,9 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
                 states={},
                 actions={},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _unit, "m": _two})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _two, "f": _unit}, tie_order=("f", "m")
+                    )
                 },
                 solver=_CaptureGridSearch(),
             )
@@ -958,9 +1041,9 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
     )
     read = replace(
         _read(kind=QueryKind.RAW, target="root"),
-        projection={},
+        projection=frozendict({}),
         state_inputs=frozenset(),
-        operand_paths={},
+        operand_paths=frozendict({}),
     )
     context = _CONTEXTS["root"]
     kernel = build_policy_query_kernel(
@@ -968,26 +1051,29 @@ def test_stateless_action_free_query_has_one_native_cell(*, enable_jit: bool) ->
         period=0,
         root="root",
         chunk_size=3,
-        definitions={
-            "raw": QueryNode(read=read, context=context),
-            "root": QueryNode(
-                read=replace(read, kind=QueryKind.FULL),
-                context=context,
-                inputs={"outside": "raw"},
-                participation=_keep,
-            ),
-        },
+        definitions=frozendict(
+            {
+                "raw": QueryNode(ordinal=0, read=read, context=context),
+                "root": QueryNode(
+                    ordinal=1,
+                    read=replace(read, kind=QueryKind.FULL),
+                    context=context,
+                    inputs=frozendict({"outside": "raw"}),
+                    participation=_keep,
+                ),
+            }
+        ),
     )
     original = model._regimes["root"]
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: kernel})
+                        original.solution, period_kernels=frozendict({0: kernel})
                     ),
                 )
             }
@@ -1012,29 +1098,31 @@ def test_tied_household_query_follows_the_members_not_the_grid(
     context = _CONTEXTS["couple"]
     read = replace(
         _read(kind=QueryKind.RAW, target="couple"),
-        projection={},
+        projection=frozendict({}),
         state_inputs=frozenset(),
-        operand_paths={},
+        operand_paths=frozendict({}),
     )
     scalar = queries.ScalarPolicyQueries(
-        definitions={"couple": QueryNode(read=read, context=context)},
+        definitions=frozendict(
+            {"couple": QueryNode(ordinal=0, read=read, context=context)}
+        ),
         root="couple",
         period=0,
     )
     arguments = scalar.arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=context.ages,
         )
     )
 
     answer = scalar(
-        states={},
-        arguments=cast("Mapping[str, Mapping[str, PytreeValue]]", arguments),
+        states=frozendict({}),
+        arguments=cast("frozendict[QueryKey, QueryArguments]", arguments),
     )
 
     shares = np.asarray(SHARE_GRID_POINTS)
@@ -1057,14 +1145,16 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
     target = initial.definitions["target"]
     raw = replace(target, read=replace(target.read, kind=QueryKind.RAW))
     cheap = QueryNode(
+        ordinal=2,
         read=_read(kind=QueryKind.PARTICIPATING, target="root"),
         context=_CONTEXTS["root"],
-        inputs={"outside": "raw_a"},
+        inputs=frozendict({"outside": "raw_a"}),
         participation=_finite_heavy_outside,
     )
     root = replace(
         initial.definitions["root"],
-        inputs={"left": "left", "right": "right"},
+        ordinal=4,
+        inputs=frozendict({"left": "left", "right": "right"}),
         participation=_keep_both,
     )
     kernel = build_policy_query_kernel(
@@ -1072,24 +1162,28 @@ def _fanout_kernel(*, model: Model, chunk_size: int = 2) -> queries._PolicyQuery
         period=0,
         root="root",
         chunk_size=chunk_size,
-        definitions={
-            "raw_a": raw,
-            "raw_b": replace(raw, read=replace(raw.read, role="other")),
-            "left": cheap,
-            "right": replace(cheap, inputs={"outside": "raw_b"}),
-            "root": root,
-        },
+        definitions=frozendict(
+            {
+                "raw_a": raw,
+                "raw_b": replace(raw, ordinal=1, read=replace(raw.read, role="other")),
+                "left": cheap,
+                "right": replace(
+                    cheap, ordinal=3, inputs=frozendict({"outside": "raw_b"})
+                ),
+                "root": root,
+            }
+        ),
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: kernel})
+                        original.solution, period_kernels=frozendict({0: kernel})
                     ),
                 ),
             }
@@ -1161,9 +1255,9 @@ def test_one_planning_pass_narrows_every_refused_cell(
 
     def keep_kernel(
         *,
-        regimes: MappingProxyType[RegimeName, backward.Regime],
+        regimes: frozendict[RegimeName, backward.Regime],
         error: backward._CellBudgetError,
-    ) -> MappingProxyType[RegimeName, backward.Regime]:
+    ) -> frozendict[RegimeName, backward.Regime]:
         narrowed.append(error.triple[:2])
         return regimes
 
@@ -1175,7 +1269,7 @@ def test_one_planning_pass_narrows_every_refused_cell(
     assert (narrowed, len(passes)) == ([("root", 0)], 2)
 
 
-def _vector_projection(wealth: FloatND) -> FloatND:
+def _vector_projection(wealth: ContinuousState) -> FloatND:
     return jnp.stack((wealth, wealth))
 
 
@@ -1191,25 +1285,30 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
         period=0,
         root="root",
         chunk_size=2,
-        definitions={
-            **kernel.definitions,
-            "target": replace(
-                target,
-                read=replace(target.read, projection={"wealth": _vector_projection}),
-            ),
-        },
+        definitions=frozendict(
+            {
+                **kernel.definitions,
+                "target": replace(
+                    target,
+                    read=replace(
+                        target.read,
+                        projection=frozendict({"wealth": _vector_projection}),
+                    ),
+                ),
+            }
+        ),
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             {
                 **model._regimes,
                 "root": replace(
                     original,
                     solution=replace(
                         original.solution,
-                        period_kernels=MappingProxyType({0: selected}),
+                        period_kernels=frozendict({0: selected}),
                     ),
                 ),
             }
@@ -1219,11 +1318,11 @@ def test_query_projection_cannot_add_an_undeclared_axis() -> None:
         model.solve(params={}, log_level="off", runtime_checks=False)
 
 
-def _log_consumption(consumption: FloatND) -> FloatND:
+def _log_consumption(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _savings(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
@@ -1248,7 +1347,7 @@ def test_query_refuses_a_declared_endogenous_grid_owner(owner: RegimeName) -> No
     )
     context = replace(
         _CONTEXTS[owner],
-        user_regimes=MappingProxyType(
+        user_regimes=frozendict(
             {
                 **_CONTEXTS[owner].user_regimes,
                 owner: declaration,
@@ -1261,7 +1360,7 @@ def test_query_refuses_a_declared_endogenous_grid_owner(owner: RegimeName) -> No
         build_policy_query_kernel(
             root_context=context if owner == "root" else _CONTEXTS["root"],
             period=0,
-            definitions=definitions,
+            definitions=frozendict(definitions),
             root="root",
             chunk_size=2,
         )
@@ -1275,7 +1374,11 @@ def test_participation_callback_reads_mapped_state_and_current_params() -> None:
     assert isinstance(kernel, queries._PolicyQueryKernel)
 
     def adjusted_keep(
-        *, q: FloatND, outside: PolicyAnswer, wealth: FloatND, utility_f__gain: FloatND
+        *,
+        q: FloatND,
+        outside: PolicyAnswer,
+        wealth: ContinuousState,
+        utility_f__gain: FloatND,
     ) -> jax.Array:
         return jnp.all(q >= outside[0] + wealth * utility_f__gain)
 
@@ -1283,20 +1386,20 @@ def test_participation_callback_reads_mapped_state_and_current_params() -> None:
     updated = build_policy_query_kernel(
         root_context=kernel.root_context,
         period=0,
-        definitions={**kernel.definitions, "root": root},
+        definitions=frozendict({**kernel.definitions, "root": root}),
         root="root",
         chunk_size=kernel.chunk_size,
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: updated})
+                        original.solution, period_kernels=frozendict({0: updated})
                     ),
                 )
             }
@@ -1324,25 +1427,30 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
     updated = build_policy_query_kernel(
         root_context=kernel.root_context,
         period=0,
-        definitions={
-            **kernel.definitions,
-            "target": replace(
-                target, read=replace(target.read, projection={"wealth": constant})
-            ),
-        },
+        definitions=frozendict(
+            {
+                **kernel.definitions,
+                "target": replace(
+                    target,
+                    read=replace(
+                        target.read, projection=frozendict({"wealth": constant})
+                    ),
+                ),
+            }
+        ),
         root="root",
         chunk_size=kernel.chunk_size,
     )
     object.__setattr__(
         model,
         "_regimes",
-        MappingProxyType(
+        frozendict(
             dict(model._regimes)
             | {
                 "root": replace(
                     original,
                     solution=replace(
-                        original.solution, period_kernels=MappingProxyType({0: updated})
+                        original.solution, period_kernels=frozendict({0: updated})
                     ),
                 )
             }
@@ -1354,27 +1462,27 @@ def test_mapped_query_accepts_a_python_scalar_constant() -> None:
 
 def _information_mesh_inputs(
     *, guarded: bool, events: dict[str, list[float]]
-) -> tuple[Model, QueryNode, Mapping[str, PytreeValue]]:
+) -> tuple[Model, QueryNode, QueryArguments]:
     """Bind a real terminal GridSearch reader and a state-dependent Normal law."""
     _CONTEXTS.clear()
 
-    def mean(wealth: FloatND) -> FloatND:
+    def mean(wealth: ContinuousState) -> FloatND:
         return wealth
 
-    def observed_mean(wealth: FloatND) -> FloatND:
+    def observed_mean(wealth: ContinuousState) -> FloatND:
         jax.debug.callback(lambda value: events["law"].append(float(value)), wealth)
         return mean(wealth)
 
-    def transfer(wealth: FloatND) -> FloatND:
+    def transfer(wealth: ContinuousState) -> FloatND:
         jax.debug.callback(
             lambda value: events["projection"].append(float(value)), wealth
         )
         return jnp.sqrt(wealth)
 
-    def utility(*, wealth: FloatND, eps: FloatND) -> FloatND:
+    def utility(*, wealth: ContinuousState, eps: FloatND) -> FloatND:
         return wealth + eps
 
-    def available(wealth: FloatND) -> BoolND:
+    def available(wealth: ContinuousState) -> BoolND:
         return wealth >= 0
 
     model = Model(
@@ -1415,32 +1523,33 @@ def _information_mesh_inputs(
     )
     context = replace(
         context,
-        current_iid_plans=MappingProxyType(
+        current_iid_plans=frozendict(
             {0: replace(plan, bindings=((group, observed_binding, nodes),))}
         ),
     )
     node = QueryNode(
+        ordinal=0,
         read=replace(
             _read(kind=QueryKind.PARTICIPATING, target="target"),
-            projection={"wealth": transfer},
-            operand_paths={},
+            projection=frozendict({"wealth": transfer}),
+            operand_paths=frozendict({}),
         ),
         context=context,
         available=available if guarded else None,
     )
     arguments = queries.ScalarPolicyQueries(
-        definitions={"target": node}, root="target", period=0
+        definitions=frozendict({"target": node}), root="target", period=0
     ).arguments(
-        context=CoreBuildContext(
+        context=SolveBuildContext(
             state_action_space=context.state_action_space,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
             ages=model._time,
         )
     )
-    return model, node, cast("Mapping[str, PytreeValue]", arguments["target"])
+    return model, node, cast("QueryArguments", arguments["target"])
 
 
 def _information_native_keep(*, q: FloatND, outside: PolicyAnswer) -> BoolND:
@@ -1473,11 +1582,12 @@ def test_information_native_output_omits_hidden_policy_axes(
     parent = replace(
         original,
         read=replace(read, kind=QueryKind.FULL),
-        inputs={"outside": "child"},
+        inputs=frozendict({"outside": "child"}),
         participation=_information_native_keep,
     )
     child = replace(
         original,
+        ordinal=1,
         read=replace(read, kind=kind, price_information=frozenset({"eps"})),
         ancestors=("parent",),
     )
@@ -1485,33 +1595,37 @@ def test_information_native_output_omits_hidden_policy_axes(
     kernel = build_policy_query_kernel(
         root_context=parent.context,
         period=0,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         root="parent",
         chunk_size=2,
     )
     wealth = jnp.asarray([1.0, 4.0] if gate == "plain" else [-1.0, 1.0])
     live = jnp.asarray([gate != "live", True])
-    source = {"wealth": wealth}
-    information = {"parent": fixed}
+    source = frozendict({"wealth": wealth})
+    information = frozendict({"parent": fixed})
     cell = InformationQueryCell(
         name="child",
         node=child,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
-        projection_operands={},
+        projection_operands=frozendict({}),
         information_arguments=information,
     )
 
     def scalar_child(index: IntND) -> PolicyAnswer:
-        return cell(live=live[index], source={"wealth": wealth[index]}, dependencies={})
+        return cell(
+            live=live[index],
+            source=frozendict({"wealth": wealth[index]}),
+            dependencies=frozendict({}),
+        )
 
     expected = jax.block_until_ready(
         jax.jit(lambda: jax.lax.map(scalar_child, jnp.arange(2)))()
     )
     arguments = {
         **fixed,
-        queries._SOURCE: source,
+        "_lcm_query_source": source,
         queries._LIVE: live,
         queries._INFORMATION: information,
     }
@@ -1529,26 +1643,28 @@ def test_information_native_output_omits_hidden_policy_axes(
     parent_cell = InformationQueryCell(
         name="parent",
         node=parent,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={},
+        projection_operands=frozendict({}),
+        information_arguments=frozendict({}),
     )
 
     def scalar_parent(index: IntND) -> PolicyAnswer:
         return parent_cell(
             live=live[index],
-            source={"wealth": wealth[index]},
-            dependencies={
-                "outside": (
-                    expected[0][index],
-                    expected[1][index],
-                    expected[2][index],
-                    jnp.all(expected[3]),
-                    queries._query_landing_totals(counts=expected[4][index]),
-                )
-            },
+            source=frozendict({"wealth": wealth[index]}),
+            dependencies=frozendict(
+                {
+                    "outside": (
+                        expected[0][index],
+                        expected[1][index],
+                        expected[2][index],
+                        jnp.all(expected[3]),
+                        queries._query_landing_totals(counts=expected[4][index]),
+                    )
+                }
+            ),
         )
 
     expected_parent = jax.block_until_ready(
@@ -1580,24 +1696,30 @@ def test_information_mesh_neutral_branch_keeps_axes_and_runtime_guard(
         guarded=gate == "availability", events=events
     )
     definitions = {"target": node}
-    own = replace(node, ancestors=("parent",), available=None) if ancestor else node
+    own = (
+        replace(node, ordinal=1, ancestors=("parent",), available=None)
+        if ancestor
+        else node
+    )
     if ancestor:
         definitions = {"parent": node, "target": own}
     cell = InformationQueryCell(
         name="target",
         node=own,
-        definitions=definitions,
+        definitions=frozendict(definitions),
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={"parent": fixed} if ancestor else {},
+        projection_operands=frozendict({}),
+        information_arguments=(
+            frozendict({"parent": fixed}) if ancestor else frozendict({})
+        ),
     )
 
     def local(arguments: Mapping[str, FloatND | BoolND]) -> PolicyAnswer:
         answer = cell(
             live=arguments["live"][0],
-            source={"wealth": arguments["wealth"][0]},
-            dependencies={},
+            source=frozendict({"wealth": arguments["wealth"][0]}),
+            dependencies=frozendict({}),
         )
         for name, leaf in zip(
             ("value", "action", "support", "valid", "landing_count"),
@@ -1693,21 +1815,21 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
     _model, producer, fixed = _information_mesh_inputs(guarded=guarded, events=events)
     observer = replace(
         producer,
-        observation_sources={"innovation": "producer"},
-        observation_aliases={"innovation": ("producer",)},
-        observation_counts=(2,),
+        observation_sources=frozendict({"innovation": "producer"}),
+        observation_aliases=frozendict({"innovation": ("producer",)}),
+        observation_axes=(("innovation", 2),),
     )
     cell = InformationQueryCell(
         name="observer",
         node=observer,
-        definitions={"observer": observer, "producer": producer},
+        definitions=frozendict({"observer": observer, "producer": producer}),
         period=0,
         fixed=fixed,
-        projection_operands={},
-        information_arguments={"producer": fixed},
+        projection_operands=frozendict({}),
+        information_arguments=frozendict({"producer": fixed}),
     )
 
-    def local(wealth: FloatND) -> tuple[FloatND, BoolND, FloatND]:
+    def local(wealth: ContinuousState) -> tuple[FloatND, BoolND, FloatND]:
         frame, weights, _ = cell._observer_row(
             observer=observer,
             target=producer,
@@ -1715,8 +1837,8 @@ def test_information_mesh_unavailable_observation_keeps_producer_unexecuted(
             fixed=fixed,
             row=jnp.int32(0),
             observed=frozenset({"eps"}),
-            source={"wealth": wealth[0]},
-            frames={},
+            source=frozendict({"wealth": wealth[0]}),
+            frames=frozendict({}),
         )
         return frame.physical["eps"][None], frame.valid[None], weights[None]
 
@@ -1789,7 +1911,7 @@ def test_budget_narrowing_retries_reuse_executables_already_compiled(
 
     def observe(
         **kwargs: Unpack[_NarrowClosureKwargs],
-    ) -> MappingProxyType[RegimeName, backward.Regime]:
+    ) -> frozendict[RegimeName, backward.Regime]:
         narrowings.append(kwargs["error"].triple)
         return narrow(**kwargs)
 
@@ -1858,7 +1980,7 @@ def test_resident_split_aggregates_owners_and_bounds_the_listing(
     }
     breakdown = ResidentBreakdown(
         device_id=0,
-        live=MappingProxyType({**values, frozenset({"scratch"}): 1}),
+        live=frozendict({**values, frozenset({"scratch"}): 1}),
         peer_bytes=2,
         internal_bytes=3,
         fixed_bytes=4,
@@ -1881,16 +2003,50 @@ def test_resident_split_aggregates_owners_and_bounds_the_listing(
     )
 
 
+def test_resident_split_names_a_shared_buffer_by_its_first_address_in_repr_order(
+    *, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A group two stored values name is listed under one of them by a fixed rule."""
+    groups: dict[frozenset[Hashable], int] = {
+        frozenset(
+            ValueArtifactAddress(
+                kind=ValueArtifactKind.REGIME_VALUE, period=period, regime=name
+            )
+            for name in (f"{period}-later", f"{period}-earlier")
+        ): 1
+        for period in range(12)
+    }
+    breakdown = ResidentBreakdown(
+        device_id=0,
+        live=frozendict(groups),
+        peer_bytes=0,
+        internal_bytes=0,
+        fixed_bytes=0,
+        transfer_scratch_bytes=0,
+    )
+    with caplog.at_level(logging.WARNING, logger="lcm"):
+        backward._log_resident_split(
+            logger=logging.getLogger("lcm"),
+            triple=("root", 0, "core"),
+            breakdown=breakdown,
+        )
+    message = caplog.records[-1].getMessage()
+    assert "later" not in message
+    assert message.count("-earlier]=1") == 8
+    assert "live[remainder of 4 owners]=4" in message
+
+
 def test_query_core_repr_is_bounded_by_its_name() -> None:
     """A jitted query core renders in a few hundred characters, whatever its graph."""
     _native_model(enable_jit=False)
     node = QueryNode(
+        ordinal=0,
         read=_read(kind=QueryKind.PARTICIPATING, target="target"),
         context=_CONTEXTS["target"],
     )
     definitions = {f"target_{i}": node for i in range(100)}
     core = queries._QueryCore(
-        node=node, period=0, name="target_0", definitions=definitions
+        node=node, period=0, name="target_0", definitions=frozendict(definitions)
     )
     assert len(repr(core)) < 300
 
@@ -1901,11 +2057,9 @@ def test_value_reads_walk_each_query_node_once(
     """Every core key reuses one walk of the graph's continuation operands."""
     _native_model(enable_jit=False)
     node = QueryNode(
+        ordinal=0,
         read=_read(kind=QueryKind.PARTICIPATING, target="target"),
         context=_CONTEXTS["target"],
-    )
-    scalar = queries.ScalarPolicyQueries(
-        definitions={"first": node, "second": node}, root="first", period=0
     )
     walked = []
     node_inputs = queries._node_inputs
@@ -1917,8 +2071,14 @@ def test_value_reads_walk_each_query_node_once(
         return node_inputs(node=node, period=period)
 
     monkeypatch.setattr(queries, "_node_inputs", counted)
+    scalar = queries.ScalarPolicyQueries(
+        definitions=frozendict({"second": replace(node, ordinal=1), "first": node}),
+        root="first",
+        period=0,
+    )
     reads = {key: scalar.value_reads(core_key=key) for key in ("a", "b", "a")}
     assert len(walked) == 2
+    assert walked[0] is node
     assert {read.source.core_key for read in reads["a"]} <= {"a"}
     assert [
         replace(read, source=replace(read.source, core_key="a")) for read in reads["b"]

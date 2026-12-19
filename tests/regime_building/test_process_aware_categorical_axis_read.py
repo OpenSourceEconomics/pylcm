@@ -19,7 +19,6 @@ read.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -59,8 +58,8 @@ def _reader(
 ) -> Callable[..., FloatND]:
     info = VInterpolationInfo(
         state_names=tuple(state_names),
-        discrete_states=MappingProxyType(discrete_states),
-        continuous_states=MappingProxyType(continuous_states),
+        discrete_states=frozendict(discrete_states),
+        continuous_states=frozendict(continuous_states),
     )
     return get_V_interpolator(
         v_interpolation_info=info,
@@ -94,10 +93,10 @@ def test_process_aware_scalar_read_matches_ordinary_lookup(
     """A stored scalar has no interpolation coordinates, including after co-map."""
     info = VInterpolationInfo(
         state_names=("cat",) if co_mapped else (),
-        discrete_states=MappingProxyType(
+        discrete_states=frozendict(
             {"cat": DiscreteGrid(category_class=Two)} if co_mapped else {}
         ),
-        continuous_states=MappingProxyType({}),
+        continuous_states=frozendict({}),
     )
     readers = [
         get_V_interpolator(
@@ -159,10 +158,10 @@ def test_read_off_grid_equals_interpolating_the_selected_categorical_slice() -> 
     # the two remaining axes with the same kernel every reader shares.
     expected = map_coordinates(
         input=V_arr[codes[0], codes[1], codes[2]],
-        coordinates=[
+        coordinates=(
             jnp.asarray(_SHOCK.get_coordinate(jnp.asarray(-0.7))),
             jnp.asarray(_WEALTH.get_coordinate(jnp.asarray(2.25))),
-        ],
+        ),
     )
     assert float(result) == float(expected)
 
@@ -229,10 +228,10 @@ def test_no_categorical_axis_leaves_the_process_and_continuous_read_intact() -> 
     )
     expected = map_coordinates(
         input=V_arr,
-        coordinates=[
+        coordinates=(
             jnp.asarray(_SHOCK.get_coordinate(jnp.asarray(-0.25))),
             jnp.asarray(_WEALTH.get_coordinate(jnp.asarray(3.75))),
-        ],
+        ),
     )
     assert float(result) == float(expected)
 
@@ -344,13 +343,13 @@ def test_pinning_an_axis_at_an_integral_coordinate_leaves_the_kernel_read_unchan
 ) -> None:
     """Kernel level: a pinned axis drops only corners of weight exactly zero."""
     V_arr = _V_arr((3, 2, 3, 5, 5)).at[0, 1].set(-jnp.inf)
-    coordinates = [
+    coordinates = (
         jnp.asarray(float(codes[0])),
         jnp.asarray(float(codes[1])),
         jnp.asarray(float(codes[2])),
         jnp.asarray(1.4),
         jnp.asarray(3.2),
-    ]
+    )
     unpinned = map_coordinates(input=V_arr, coordinates=coordinates)
     pinned = map_coordinates(
         input=V_arr, coordinates=coordinates, pinned_axes=(0, 1, 2)
@@ -361,7 +360,7 @@ def test_pinning_an_axis_at_an_integral_coordinate_leaves_the_kernel_read_unchan
 def test_pinning_no_axis_leaves_the_kernel_read_unchanged() -> None:
     """The default keeps every axis interpolated, so nothing moves."""
     V_arr = _V_arr((4, 6))
-    coordinates = [jnp.asarray(1.25), jnp.asarray(4.75)]
+    coordinates = (jnp.asarray(1.25), jnp.asarray(4.75))
     assert float(
         map_coordinates(input=V_arr, coordinates=coordinates, pinned_axes=())
     ) == float(map_coordinates(input=V_arr, coordinates=coordinates))
@@ -374,7 +373,7 @@ def test_pinned_kernel_gradient_matches_the_unpinned_gradient() -> None:
     def read(*, wealth: FloatND, pinned_axes: tuple[int, ...]) -> FloatND | IntND:
         return map_coordinates(
             input=V_arr,
-            coordinates=[jnp.asarray(1.0), wealth],
+            coordinates=(jnp.asarray(1.0), wealth),
             pinned_axes=pinned_axes,
         )
 

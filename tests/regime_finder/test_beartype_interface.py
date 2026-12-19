@@ -5,13 +5,15 @@ import functools
 import inspect
 from pathlib import Path
 import tempfile
-from types import MappingProxyType
 from typing import Literal, cast
 
 from beartype import beartype, BeartypeConf, BeartypeStrategy
 import pytest
 from lcm.declarations import FunctionDeclaration
-from lcm.typing import UserFunction
+from lcm.typing import (
+    DiscreteState,
+    UserFunction,
+)
 from _lcm_regime_finder import find_regimes, verify_production_result
 from _lcm_regime_finder.callable_identity import (
     _beartype_interface,
@@ -24,7 +26,7 @@ from _lcm_regime_finder.semantic_check import SourceProof
 from tests.regime_finder.test_metadata_independent import captured_snapshot
 
 
-def typed_history(history: int) -> int:
+def typed_history(history: DiscreteState) -> int:
     raise AssertionError("Export must never evaluate an economic callback")
 
 
@@ -39,7 +41,7 @@ def _declared_capture(
     function: UserFunction,
 ) -> tuple[dict[str, JSONValue], dict[str, JSONValue]]:
     with capture_session() as session:
-        session.declaration_interfaces = MappingProxyType(
+        session.declaration_interfaces = frozendict(
             {
                 id(function): FunctionDeclaration(
                     function=function, signature=inspect.signature(function)
@@ -69,13 +71,13 @@ def test_native_model_export_keeps_beartyped_utility_and_default_aggregator() ->
     def terminal() -> float:
         return 0.0
 
-    def next_history(history: int) -> int:
+    def next_history(history: DiscreteState) -> DiscreteState:
         return history
 
     model = Model(
         regimes={
             "alive": Regime(
-                states={"history": DiscreteGrid(Binary)},
+                states={"history": DiscreteGrid(category_class=Binary)},
                 functions={"utility": beartype(conf=CONF)(typed_history)},
                 state_transitions={"history": next_history},
             ),
@@ -241,3 +243,24 @@ def test_a_beartype_wrapper_identity_holds_no_memory_address() -> None:
     text = json.dumps(session.records, default=str)
     for address in (*addresses, match.group(1)):
         assert address not in text
+
+
+def test_tower_authenticates_keys_and_union_arguments_independently_of_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from beartype._util.kind.maplike.utilmapfrozen import FrozenDict
+    from _lcm_regime_finder.callable_identity import _beartype_input_config
+
+    original = _beartype_input_config(CONF)
+    assert original is not None
+    assert original["hint_overrides"] is not None
+    reversed_table = FrozenDict({complex: complex | float | int, float: float | int})
+    monkeypatch.setattr(
+        BeartypeConf, "hint_overrides", property(lambda _: reversed_table)
+    )
+    assert _beartype_input_config(CONF) == original
+    swapped = FrozenDict({complex: float | int, float: complex | float | int})
+    monkeypatch.setattr(BeartypeConf, "hint_overrides", property(lambda _: swapped))
+    invalid = _beartype_input_config(CONF)
+    assert invalid is not None
+    assert invalid["hint_overrides"] is None

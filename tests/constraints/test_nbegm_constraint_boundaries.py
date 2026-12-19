@@ -1,6 +1,5 @@
 """NBEGM compiles only conjunctive liquid-state feasibility boundaries."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -32,10 +31,12 @@ def _compile(
     declaration: ConstraintLike,
     param_names: frozenset[ParameterName] = frozenset({"limit"}),
 ) -> CompileBoundary | Reject:
-    constraints = normalize_constraints(constraints={"eligible": declaration})
+    constraints = normalize_constraints(
+        constraints=frozendict({"eligible": declaration})
+    )
     site = ConstraintSite(
         stage="savings_stage",
-        function_pool=MappingProxyType({}),
+        function_pool=frozendict(),
         available_names=frozenset(),
     )
     compiler = build_nbegm_feasibility_boundary_compiler(liquid_state="liquid")
@@ -48,7 +49,7 @@ def _compile(
         context=ConstraintContext(
             regime_name="working",
             phase="solve",
-            grids=MappingProxyType({}),
+            grids=frozendict(),
             function_names=frozenset({"computed_limit"}),
             param_names=param_names,
         ),
@@ -133,15 +134,17 @@ def test_compiled_surfaces_resolve_runtime_thresholds_inside_jit() -> None:
     program = disposition.program.payload
     assert isinstance(program, NBEGMFeasibilityBoundaryProgram)
 
-    surfaces = bind_feasibility_surfaces(
-        program=program,
-        bind_literal=lambda value: jnp.asarray(value, dtype=jnp.float32),
+    def bind_literal(*, value: float, owner: None) -> tuple[FloatND, None]:
+        return jnp.asarray(value, dtype=jnp.float32), owner
+
+    surfaces, _ = bind_feasibility_surfaces(
+        program=program, bind_literal=bind_literal, owner=None
     )
 
     def resolve_values(limit: FloatND) -> tuple[FloatND, BoolND]:
         boundaries = feasibility_axis_boundaries(
             surfaces=surfaces,
-            params={"eligible__limit": limit},
+            params=frozendict({"eligible__limit": limit}),
         )
         partition = resolve_axis_partition(
             start=jnp.float32(0.0),

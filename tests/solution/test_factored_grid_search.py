@@ -8,10 +8,15 @@ regime that declares `GridSearch` switched to `FactoredGridSearch`. Both are sol
 import contextlib
 import dataclasses
 import functools
+import itertools
+import math
+import os
 import pickle
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+import subprocess
+import sys
+import textwrap
+from collections.abc import Callable, Generator, Hashable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Concatenate, Literal, cast
 
 import cloudpickle
@@ -21,16 +26,20 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import pytest
+from beartype.roar import BeartypeCallHintParamViolation
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.backend.planner import BellmanPlan, Schedule, StepId
+from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
+from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
-from _lcm.bellman_compiler.ir import params as ir_params
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
-from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
 from _lcm.bellman_compiler.primitives import tables
+from _lcm.bellman_compiler.rules.graph import split_reads
+from _lcm.bellman_compiler.rules.plan import elimination_order
 from _lcm.bellman_compiler.solver import (
     adapter,
     admission,
@@ -42,32 +51,126 @@ from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
     PlanOptions,
 )
+from _lcm.certainty_equivalent import aggregates_nonlinearly
 from _lcm.grids import Grid
+from _lcm.regime_building.age_normalization import PeriodizedEconFunction
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import ModelTime
-from _lcm.typing import ArgumentTree
-from lcm import ExecutionConfig, LinSpacedGrid, Model, Regime
+from _lcm.typing import ArgumentTree, EconFunctionArg
+from _lcm.zero_safe import scaled_lottery_mean
+from lcm import (
+    AgeGrid,
+    DiscreteGrid,
+    ExecutionConfig,
+    InitialNodes,
+    JointTransition,
+    LinearExpectation,
+    LinSpacedGrid,
+    Model,
+    NormalIIDProcess,
+    Periods,
+    Phased,
+    PowerMean,
+    Regime,
+    StochasticTransition,
+    Transition,
+    categorical,
+)
 from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
     CompositionAction,
+    Consent,
     MutualConsent,
     PCOnWeight,
     Transfer,
 )
 from lcm.exceptions import (
     InvalidRegimeTransitionProbabilitiesError,
+    ModelInitializationError,
+    RegimeInitializationError,
     ShockDeclarationError,
     UnsupportedModelError,
 )
+from lcm.koopmans_aggregation import CESAggregator
 from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import FactoredGridSearch, GridSearch
-from lcm.typing import ContinuousAction, FloatND, RegimeName, UserParams, ValueND
+from lcm.taste_shocks import ExtremeValueTasteShocks
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+    UserParamsNode,
+    ValueND,
+)
 from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
+from tests.test_models import processes
 
 type ModelAndParams = tuple[Model, UserParams]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("transition", [False, True])
+def test_foreign_parameter_requires_a_unique_owner(
+    *, reverse: bool, transition: bool
+) -> None:
+    def probability(*, weight: FloatND) -> frozendict[str, FloatND]:
+        return frozendict({"destination": weight})
+
+    owners = (("z", 0.3), ("a", 0.7))
+    flat: FlatParamsView = frozendict(
+        {
+            name: frozendict({"weight": jnp.asarray(value)})
+            for name, value in (owners[::-1] if reverse else owners)
+        }
+    )
+    ctx = ModelContext(
+        regime="source",
+        user=Regime(),
+        functions=frozendict(),
+        constraints=frozendict(),
+        lottery_order=frozendict(),
+        transitions=frozendict(),
+        regime_transition_probs=probability,
+        current_plan=None,
+        state_names=(),
+        action_names=(),
+        grids=frozendict(),
+        fixed=frozendict(),
+        terminal=False,
+        targets=frozendict(),
+        flat=flat,
+        ages=jnp.arange(2),
+        aggregator=None,
+        certainty_equivalent=None,
+    )
+
+    def resolve(context: ModelContext) -> tuple[str, str]:
+        selected = (
+            regime_probabilities(context)["destination"].probabilities
+            if transition
+            else bind(
+                fn=probability,
+                name="probability",
+                ctx=context,
+                dag_names=frozenset(),
+            )
+        )
+        return selected.runtime["weight"]
+
+    with pytest.raises(NotRepresentable, match="weight"):
+        resolve(ctx)
+    assert resolve(dataclasses.replace(ctx, regime="z")) == ("z", "weight")
+    unique = dataclasses.replace(ctx, flat=frozendict({"a": flat["a"]}))
+    assert resolve(unique) == ("a", "weight")
 
 
 def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
@@ -471,7 +574,6 @@ def test_every_candidate_plan_agrees_with_grid_search(
 
 def _process_grid_from_params_models() -> dict[str, Callable[[], ModelAndParams]]:
     from lcm_examples import precautionary_savings  # noqa: PLC0415
-    from tests.test_models import processes  # noqa: PLC0415
 
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "precautionary_savings": lambda: (
@@ -561,7 +663,6 @@ def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditionin
     programs to about 1e-5 of the values; the bound is set by that conditioning, not
     by the solvers.
     """
-    from tests.test_models import processes  # noqa: PLC0415
 
     def build() -> ModelAndParams:
         if n_regimes == 2:
@@ -603,12 +704,16 @@ def test_an_ar1_read_far_off_the_grid_agrees_with_grid_search_to_its_conditionin
                         name="share",
                         candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
                         default=fm.half,
+                        increasing_favours="her",
                     )
                 )
             },
             "MutualConsent",
         ),
-        ({"rule": PCOnWeight(state="weight")}, "Pareto-weight state"),
+        (
+            {"rule": PCOnWeight(state="weight", increasing_favours="her")},
+            "Pareto-weight state",
+        ),
         ({"nodes": MonteCarlo(n=4, seed=0)}, "`nodes`"),
     ],
 )
@@ -625,10 +730,32 @@ def test_a_composition_action_beyond_the_lowered_rules_is_refused(
         composition_action=dataclasses.replace(declaration, **change),
     )
     reason = composition.unsupported_composition(
-        regime="couple", user_regimes=regimes, ages=ModelTime(n_steps=4)
+        regime="couple", user_regimes=frozendict(regimes), ages=ModelTime(n_steps=4)
     )
     assert reason is not None
     assert match in reason
+
+
+def _sum_of_actions(*, first: FloatND, second: FloatND) -> FloatND:
+    return first + second
+
+
+@pytest.mark.parametrize("names", [("first", "second"), ("second", "first")])
+def test_the_refusal_names_every_unsupported_action(
+    names: tuple[str, str],
+) -> None:
+    """Every unsupported grid is named, whatever the order the regime declares."""
+    regime = Regime(
+        actions={
+            name: LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise")
+            for name in names
+        },
+        functions={"utility": _sum_of_actions},
+    )
+    assert unsupported(regime) == (
+        "'first' declares off_grid='raise' (needs GridSearch's landing counts); "
+        "'second' declares off_grid='raise' (needs GridSearch's landing counts)"
+    )
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:
@@ -712,6 +839,63 @@ def test_on_cpu_an_unbudgeted_model_takes_the_first_plan(
     )
 
 
+def _two_period_kernels_of_one_group() -> tuple[
+    Model, UserParams, adapter._Kernel, adapter._Kernel, RegimeName
+]:
+    """Return a factored model and two period kernels sharing one group's program."""
+    with _factored_regimes():
+        model, params = CASES["mortality"]()
+    for name, regime in model._regimes.items():
+        by_key: dict[Hashable, list[adapter._Kernel]] = {}
+        for kernel in regime.solution.period_kernels.values():
+            if isinstance(kernel, adapter._Kernel):
+                by_key.setdefault(kernel.period_group_key, []).append(kernel)
+        for kernels in by_key.values():
+            if len(kernels) > 1:
+                return model, params, kernels[0], kernels[1], name
+    raise AssertionError("no group with two periods")
+
+
+def test_binding_fixed_params_returns_the_groups_one_bound_program() -> None:
+    """A bound kernel carries a bound program; the kernel it came from is unchanged.
+
+    pylcm requires the periods of one group to reach one callable object, so two
+    periods bound with one parameters object share the bound program.
+    """
+    _, _, a, b, name = _two_period_kernels_of_one_group()
+    assert a.lazy is b.lazy
+    fixed_before = a.lazy.fixed_flat_params
+    fixed = frozendict({name: frozendict({})})
+
+    bound_a = a.with_fixed_params(fixed_flat_params=fixed)
+    bound_b = b.with_fixed_params(fixed_flat_params=fixed)
+
+    assert bound_a is not a
+    assert bound_a.lazy is bound_b.lazy
+    assert bound_a.lazy is not a.lazy
+    assert bound_a.lazy.fixed_flat_params is fixed
+    assert a.lazy.fixed_flat_params is fixed_before
+    assert bound_a.programs[program.CORE].function is bound_a.lazy
+    assert bound_a.period_group_key == a.period_group_key
+    other = a.with_fixed_params(fixed_flat_params=frozendict({name: frozendict({})}))
+    assert other.lazy is not bound_a.lazy
+
+
+def test_a_solve_leaves_a_groups_program_object_as_it_was_built() -> None:
+    """Compiling a group binds no attribute of its program object."""
+    model, params, kernel, _, _ = _two_period_kernels_of_one_group()
+    lazy = kernel.lazy
+    before = dict(vars(lazy))
+    assert lazy.compiled is None
+
+    model.solve(params=params, log_level="off")
+
+    assert lazy.compiled is not None
+    after = vars(lazy)
+    assert after.keys() == before.keys()
+    assert all(after[key] is before[key] for key in before)
+
+
 def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -724,17 +908,17 @@ def test_a_group_lowered_under_a_jit_inside_a_jit_solves_as_grid_search(
     called = program.LazyGroupProgram.__call__
     lowered_nested: list[bool] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def nested(
         self: program.LazyGroupProgram,
         *,
         period: Period,
         age: ValueND,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         flat_params: FlatParamsView,
         **grids: ValueND,
     ) -> FloatND:
-        lowered_nested.append(self.group is None and self.composition is None)
+        lowered_nested.append(self.compiled is None)
         return jax.jit(
             jax.jit(
                 lambda: called(
@@ -831,18 +1015,44 @@ def _captured_builds(
     return seen
 
 
+def test_period_signature_is_keyed_by_function_name() -> None:
+    build = _captured_builds(lambda: fm.divorce_model("actions_stay"))["couple"]
+
+    def zero(*_args: EconFunctionArg, **_kwargs: EconFunctionArg) -> FloatND:
+        return jnp.asarray(0.0)
+
+    def at(label: str) -> PeriodizedEconFunction:
+        return PeriodizedEconFunction(
+            representative=zero,
+            function_by_signature=frozendict({label: zero}),
+            signature_by_period=frozendict({0: label}),
+        )
+
+    def signature(*pairs: tuple[str, str]) -> Hashable:
+        return model_context.period_signature(
+            build=dataclasses.replace(
+                build, functions=frozendict({key: at(value) for key, value in pairs})
+            ),
+            period=0,
+        )
+
+    first = signature(("z", "first"), ("a", "second"))
+    assert first == signature(("a", "second"), ("z", "first"))
+    assert first != signature(("a", "first"), ("z", "second"))
+
+
 def _shared_shock(build: SolverBuildContext) -> SolverBuildContext:
     regimes = dict(build.user_regimes)
     for name in ("couple", "single_her"):
         regimes[name] = dataclasses.replace(regimes[name], shocks=("risk",))
-    return dataclasses.replace(build, user_regimes=MappingProxyType(regimes))
+    return dataclasses.replace(build, user_regimes=frozendict(regimes))
 
 
 def _gated_destination(build: SolverBuildContext) -> SolverBuildContext:
     gated = _captured_builds(fm.gated_edge_model)["alive"].laws["alive"]
     assert gated.gated_edges
     laws = {**build.laws, "single_her": gated}
-    return dataclasses.replace(build, laws=MappingProxyType(laws))
+    return dataclasses.replace(build, laws=frozendict(laws))
 
 
 @pytest.mark.parametrize(
@@ -873,6 +1083,461 @@ def test_declaration_refusals_need_no_second_device(
     assert match in reason
 
 
+def _off_grid_raise() -> ModelAndParams:
+    """A wealth grid that raises off the grid, which needs `GridSearch`'s counts."""
+    wealth = LinSpacedGrid(start=1.0, stop=10.0, n_points=8, off_grid="raise")
+    return fm._model(alive=fm._alive(wealth=wealth)), fm._interest_params()
+
+
+def _target_solved_by_dcegm() -> ModelAndParams:
+    """Grid-search working life whose retirement target is solved by DC-EGM."""
+    from lcm_examples import iskhakov_et_al_2017 as isk  # noqa: PLC0415
+
+    ages = AgeGrid(start=40, inclusive_stop=90, step="10Y")
+    model = Model(
+        edges=isk.get_edges(ages=ages),
+        regimes={
+            "working_life": isk.working_life,
+            "retirement": isk.dcegm_retirement,
+            "dead": isk.dead,
+        },
+        ages=ages,
+        regime_id_class=isk.RegimeId,
+        initial_nodes={40: "working_life"},
+    )
+    return model, isk.get_params(n_periods=6)
+
+
+def _expected_utility_aggregator(
+    *, utility: FloatND, CE: FloatND, discount_factor: FloatND
+) -> FloatND:
+    return utility + discount_factor * CE
+
+
+def _custom_aggregator() -> ModelAndParams:
+    """A user's own Koopmans aggregator, though it is the expected-utility one."""
+    alive = dataclasses.replace(
+        fm._alive(), koopmans_aggregator=_expected_utility_aggregator
+    )
+    return fm._model(alive=alive), fm._interest_params()
+
+
+def _current_and_post_decision_shocks() -> ModelAndParams:
+    """A birth lottery (a post-decision shock) and a current income shock."""
+    model, params = fm.joint_transition_model("literal")
+    group, law = fm._shock_groups()["lognormal"]
+    alive = dataclasses.replace(
+        model.user_regimes["alive"],
+        shocks=("risk",),
+        state_transitions={"wealth": law},
+    )
+    return fm._model(alive=alive, shocks={"risk": group}), params
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (_off_grid_raise, "off_grid='raise'"),
+        (_target_solved_by_dcegm, "reads retirement, solved by"),
+        (_current_and_post_decision_shocks, "current-period and post-decision shocks"),
+        (_custom_aggregator, "a custom Koopmans aggregator"),
+    ],
+    ids=[
+        "off_grid_raise",
+        "target_solved_by_dcegm",
+        "current_and_post_decision",
+        "custom_aggregator",
+    ],
+)
+def test_a_declaration_the_solver_does_not_lower_is_refused_when_the_model_is_built(
+    *, build: Callable[[], ModelAndParams], match: str
+) -> None:
+    """`Model(...)` raises `UnsupportedModelError` naming the construct."""
+    with _factored_regimes(), pytest.raises(UnsupportedModelError, match=match):
+        build()
+
+
+def _household_with_taste_shocks() -> ModelAndParams:
+    """The taste-shock toy as a household of two in which one member decides."""
+    from tests.test_models import taste_shocks_toy  # noqa: PLC0415
+
+    return (
+        taste_shocks_toy.get_household_model(weights={"x": 1.0, "y": 0.0}),
+        taste_shocks_toy.get_household_params(scale=0.5),
+    )
+
+
+def _couple_with_ces_aggregator() -> ModelAndParams:
+    """The couple combining utility and continuation by a CES aggregator."""
+    model, params = fm.couple_model(weights={"her": 0.6, "him": 0.4})
+    regimes = dict(model.user_regimes)
+    regimes["couple"] = dataclasses.replace(
+        regimes["couple"], koopmans_aggregator=CESAggregator()
+    )
+    model = Model(
+        regimes=regimes,
+        ages=fm.AGES,
+        regime_id_class=fm.CoupleRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+    couple = cast("Mapping[str, UserParamsNode]", params["couple"])
+    aggregator = {"intertemporal_elasticity_of_substitution": 0.5}
+    return model, {**params, "couple": {**couple, "koopmans_aggregator": aggregator}}
+
+
+def _taste_shocks_with_ces_aggregator() -> ModelAndParams:
+    """The taste-shock toy combining utility and continuation by a CES aggregator."""
+    from tests.test_models import taste_shocks_toy as toy  # noqa: PLC0415
+
+    model = Model(
+        edges={"alive": {"done": 40}},
+        regimes={
+            "alive": dataclasses.replace(
+                toy.alive, koopmans_aggregator=CESAggregator()
+            ),
+            "done": toy.done,
+        },
+        ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
+        regime_id_class=toy.ToyRegimeId,
+        initial_nodes={40: "alive"},
+    )
+    params = toy.get_params(scale=0.5)
+    alive = cast("Mapping[str, UserParamsNode]", params["alive"])
+    aggregator = {"intertemporal_elasticity_of_substitution": 0.5}
+    return model, {**params, "alive": {**alive, "koopmans_aggregator": aggregator}}
+
+
+@pytest.mark.parametrize(
+    ("build", "match"),
+    [
+        (_household_with_taste_shocks, "taste shocks in a regime with several members"),
+        (_couple_with_ces_aggregator, "certainty equivalent in a regime with several"),
+        (_taste_shocks_with_ces_aggregator, "with current shocks or taste shocks"),
+    ],
+    ids=["household_taste_shocks", "household_ces", "taste_shocks_ces"],
+)
+def test_a_construct_found_in_the_lowering_is_refused_at_the_first_solve(
+    *, build: Callable[[], ModelAndParams], match: str
+) -> None:
+    """The first solve raises `UnsupportedModelError` naming the construct."""
+    with _factored_regimes():
+        model, params = build()
+    with pytest.raises(UnsupportedModelError, match=match):
+        model.solve(params=params, log_level="off")
+
+
+def _phased_projection(
+    regimes: frozendict[RegimeName, Regime],
+) -> frozendict[RegimeName, Regime]:
+    """Her landing wealth declared per phase."""
+    couple = regimes["couple"]
+    declaration = cast("CompositionAction", couple.composition_action)
+    her = declaration.destinations["her"]
+    phased = Phased(solve=her.projection, simulate=her.projection)
+    destinations = {
+        **declaration.destinations,
+        "her": dataclasses.replace(her, projection=phased),
+    }
+    action = dataclasses.replace(declaration, destinations=destinations)
+    return regimes | {"couple": dataclasses.replace(couple, composition_action=action)}
+
+
+def _clipped_landing_grid(
+    regimes: frozendict[RegimeName, Regime],
+) -> frozendict[RegimeName, Regime]:
+    """Her single wealth grid clips states that leave it."""
+    single = regimes["single_her"]
+    wealth = LinSpacedGrid(start=0.4, stop=10.0, n_points=8, off_grid="clip_state")
+    return regimes | {"single_her": single.replace(states={"wealth": wealth})}
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        (_phased_projection, "a Phased projection"),
+        (_clipped_landing_grid, "off_grid='clip_state'"),
+    ],
+    ids=["phased_projection", "clipped_landing_grid"],
+)
+def test_a_divorce_the_kernel_does_not_lower_is_refused(
+    *,
+    change: Callable[[frozendict[RegimeName, Regime]], frozendict[RegimeName, Regime]],
+    match: str,
+) -> None:
+    """A per-phase projection and a landing grid that clips are named as refusals."""
+    model, _ = fm.divorce_model("actions_stay")
+    reason = composition.unsupported_composition(
+        regime="couple",
+        user_regimes=change(model.user_regimes),
+        ages=ModelTime(n_steps=4),
+    )
+    assert reason is not None
+    assert match in reason
+
+
+def test_a_divorce_into_a_regime_the_ir_does_not_lower_is_refused_when_built() -> None:
+    """Her single regime declares its own aggregator: the couple is refused by `Model`.
+
+    Her regime keeps `GridSearch`; only the couple, whose divorce lowers her problem,
+    takes the factored solver.
+    """
+    model, _ = fm.divorce_model("actions_stay")
+    regimes = dict(model.user_regimes)
+    regimes["single_her"] = dataclasses.replace(
+        regimes["single_her"], koopmans_aggregator=_expected_utility_aggregator
+    )
+    with (
+        _factored_regimes(only=frozenset({"couple"})),
+        pytest.raises(
+            UnsupportedModelError,
+            match="single_her: declares a custom Koopmans aggregator",
+        ),
+    ):
+        Model(
+            regimes=regimes,
+            ages=fm.AGES,
+            regime_id_class=fm.DivorceRegimeId,
+            initial_nodes={fm.AGES.exact_values[0]: "couple"},
+            edges={
+                "couple": {"couple": (0, 1), "retired": (2,)},
+                "single_her": {"single_her": (0, 1), "dead": (2,)},
+                "single_him": {"single_him": (0, 1), "dead": (2,)},
+            },
+        )
+
+
+def _negative_pareto_weight() -> None:
+    fm.couple_model(weights={"her": -0.5, "him": 1.5})
+
+
+def _all_zero_pareto_weights() -> None:
+    fm.couple_model(weights={"her": 0.0, "him": 0.0})
+
+
+def _own_state_without_law() -> None:
+    fm._model(alive=dataclasses.replace(fm._alive(), state_transitions={}))
+
+
+def _flag_utility(*, flag: DiscreteState) -> FloatND:
+    return jnp.asarray(flag, dtype=float)
+
+
+def _target_state_without_law() -> None:
+    dead = Regime(
+        states={"flag": DiscreteGrid(category_class=fm.Health)},
+        functions={"utility": _flag_utility},
+    )
+    Model(
+        regimes={"alive": fm._alive(), "dead": dead},
+        ages=fm.AGES,
+        regime_id_class=fm.RegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "alive"},
+        edges=fm.ALIVE_EDGES,
+    )
+
+
+def _couple_into_a_single() -> None:
+    model, _ = fm.couple_model(weights={"her": 0.6, "him": 0.4})
+    retired = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=8)},
+        functions={"utility": fm._bequest_her},
+    )
+    Model(
+        regimes={**model.user_regimes, "retired": retired},
+        ages=fm.AGES,
+        regime_id_class=fm.CoupleRegimeId,
+        initial_nodes={fm.AGES.exact_values[0]: "couple"},
+        edges={"couple": {"couple": (0, 1), "retired": (2,)}},
+    )
+
+
+def _formation_with_a_couple_as_counterparty() -> None:
+    from lcm_examples import collective_household as ch  # noqa: PLC0415
+
+    model = ch.get_model(n_periods=4)
+    regimes = dict(model.user_regimes)
+    single = regimes["single_f"]
+    declaration = cast("CompositionAction", single.composition_action)
+    consent = declaration.rule
+    assert isinstance(consent, Consent)
+    counterparty = dataclasses.replace(consent.counterparty, regime="couple")
+    rule = dataclasses.replace(consent, counterparty=counterparty)
+    regimes["single_f"] = dataclasses.replace(
+        single, composition_action=dataclasses.replace(declaration, rule=rule)
+    )
+    Model(
+        regimes=regimes,
+        ages=model.ages,
+        regime_id_class=ch.RegimeId,
+        initial_nodes={0: ("couple", "single_f", "single_m")},
+        edges=model.edges,
+        shocks=model.shocks,
+    )
+
+
+@pytest.mark.parametrize(
+    ("build", "expected", "match"),
+    [
+        (_negative_pareto_weight, RegimeInitializationError, "non-negative"),
+        (_all_zero_pareto_weights, RegimeInitializationError, "positive total"),
+        (_own_state_without_law, RegimeInitializationError, "entry in state_trans"),
+        (_target_state_without_law, ModelInitializationError, "no entry law"),
+        (_couple_into_a_single, NotImplementedError, "identical `members` tuple"),
+        (
+            _formation_with_a_couple_as_counterparty,
+            RegimeInitializationError,
+            "singleton source and counterparty",
+        ),
+    ],
+    ids=[
+        "negative_pareto_weight",
+        "all_zero_pareto_weights",
+        "own_state_without_law",
+        "target_state_without_law",
+        "couple_into_a_single",
+        "couple_as_counterparty",
+    ],
+)
+def test_a_declaration_pylcm_refuses_never_reaches_the_lowering(
+    *, build: Callable[[], None], expected: type[Exception], match: str
+) -> None:
+    """pylcm's own checks refuse these when `Model` builds, before any lowering."""
+    with _factored_regimes(), pytest.raises(expected, match=match):
+        build()
+
+
+def test_a_nonlinear_certainty_equivalent_is_lowered_with_joint_reads_only() -> None:
+    """Split reads are offered only for the linear expectation."""
+    enabled = frozenset(rules.ALL_RULES)
+    assert split_reads.alternatives(
+        enabled=enabled, certainty_equivalent=PowerMean()
+    ) == (False,)
+    assert split_reads.alternatives(enabled=enabled, certainty_equivalent=None) == (
+        True,
+        False,
+    )
+
+
+def test_an_unknown_rule_name_is_refused_when_the_options_are_built() -> None:
+    """`PlanOptions` takes only the rules the planner knows."""
+    with pytest.raises(BeartypeCallHintParamViolation, match="disable_rules"):
+        PlanOptions(disable_rules=("no_such_rule",))  # ty: ignore[invalid-argument-type] - an unknown rule is the refused input
+
+
+def test_a_formation_into_a_couple_the_kernel_does_not_lower_is_refused() -> None:
+    """A single's formation reads the couple's divorce; a refused divorce refuses it."""
+    from lcm_examples import collective_household  # noqa: PLC0415
+
+    regimes = collective_household.get_model(n_periods=4).user_regimes
+    couple = regimes["couple"]
+    declaration = cast("CompositionAction", couple.composition_action)
+    consent = MutualConsent(
+        transfer=Transfer(
+            name="share",
+            candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+            default=fm.half,
+            increasing_favours="f",
+        )
+    )
+    divorce = dataclasses.replace(declaration, rule=consent)
+    reason = composition.unsupported_composition(
+        regime="single_f",
+        user_regimes=regimes
+        | {"couple": dataclasses.replace(couple, composition_action=divorce)},
+        ages=ModelTime(n_steps=4),
+    )
+    assert reason is not None
+    assert "its formation reads a couple with" in reason
+    assert "MutualConsent" in reason
+
+
+def test_plan_overrides_that_change_the_bellman_equation_are_refused(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An elimination order or a loop that is not exact raises `IllegalOverrideError`.
+
+    The taste-shock toy reduces consumption by a max inside the smoothed max over
+    work, and the two do not commute; its wealth grid has six points.
+    """
+    from tests.test_models import taste_shocks_toy  # noqa: PLC0415
+
+    admitted = _record_admitted(monkeypatch)
+    with _factored_regimes():
+        model = taste_shocks_toy.get_model()
+    model.solve(params=taste_shocks_toy.get_params(scale=0.5), log_level="off")
+    ir = next(group.plan.ir for group in admitted if group.regime == "alive")
+    assert set(ir.actions) == {"consumption", "work"}
+    assert elimination_order.check_order(ir=ir, order=("consumption", "work")) == (
+        (),
+        ("consumption", "work"),
+    )
+    with pytest.raises(rules.IllegalOverrideError, match="unknown variables"):
+        elimination_order.check_order(ir=ir, order=("consumption", "work", "colour"))
+    with pytest.raises(rules.IllegalOverrideError, match="must contain every action"):
+        elimination_order.check_order(ir=ir, order=("consumption",))
+    with pytest.raises(rules.IllegalOverrideError, match="do not commute"):
+        elimination_order.check_order(ir=ir, order=("work", "consumption"))
+    rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 3),)))
+    with pytest.raises(rules.IllegalOverrideError, match="reduce it inside the loop"):
+        rules.check_schedule(ir=ir, schedule=Schedule(loops=(("consumption", 1),)))
+    with pytest.raises(rules.IllegalOverrideError, match="does not divide"):
+        rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 4),)))
+
+
+def _stream_first_step(*, monkeypatch: pytest.MonkeyPatch, max_step: bool) -> None:
+    """Force every group to stream its first max step, or its first other step."""
+
+    def streamed(
+        *,
+        ctx: ModelContext,
+        regime: RegimeName,
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
+        opts: PlanOptions,
+        log: Callable[[str], None] | None = None,
+    ) -> CompiledGroup:
+        group = _COMPILE_GROUP(
+            ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts, log=log
+        )
+        step = next(
+            (s for s in group.plan.steps if (s.kind == "max") == max_step), None
+        )
+        if step is None:
+            return group
+        forced = dataclasses.replace(
+            opts, schedule=frozendict({regime: Schedule(stream=(step.id, 1))})
+        )
+        return _COMPILE_GROUP(
+            ctx=ctx,
+            regime=regime,
+            periods=periods,
+            targets=targets,
+            opts=forced,
+            log=log,
+        )
+
+    monkeypatch.setattr(program, "compile_group", streamed)
+
+
+@pytest.mark.parametrize(
+    ("case", "max_step", "match"),
+    [
+        ("couple_pareto_weights", True, "streamed max over a regime with several"),
+        ("mortality", False, "has no stream rule"),
+    ],
+)
+def test_a_streamed_step_the_primitives_cannot_stream_is_refused(
+    *, case: str, max_step: bool, match: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A schedule streaming a members' max, or a step that is no max, raises."""
+    _stream_first_step(monkeypatch=monkeypatch, max_step=max_step)
+    with _factored_regimes():
+        model, params = CASES[case]()
+    with pytest.raises(NotImplementedError, match=match):
+        model.solve(params=params, log_level="off")
+
+
 @pytest.mark.parametrize(
     ("raised", "expected"),
     [
@@ -892,8 +1557,8 @@ def test_only_a_construct_the_lowering_does_not_represent_reads_as_a_refusal(
         *,
         ctx: ModelContext,  # noqa: ARG001
         regime: RegimeName,  # noqa: ARG001
-        periods: Sequence[int],  # noqa: ARG001
-        targets: Sequence[RegimeName],  # noqa: ARG001
+        periods: tuple[int, ...],  # noqa: ARG001
+        targets: tuple[RegimeName, ...],  # noqa: ARG001
         opts: PlanOptions,  # noqa: ARG001
         log: Callable[[str], None] | None = None,  # noqa: ARG001
     ) -> CompiledGroup:
@@ -1048,12 +1713,15 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
     f = facts.analyze(
         name=body,
         fn=fn,
-        inputs={"c", "w", "x"},
-        dtypes={
-            "c": jnp.result_type(float),
-            "w": jnp.int32,
-            "x": jnp.result_type(float),
-        },
+        inputs=frozenset({"c", "w", "x"}),
+        dtypes=frozendict(
+            {
+                "c": jnp.result_type(float),
+                "w": jnp.int32,
+                "x": jnp.result_type(float),
+            }
+        ),
+        params=Params(flat=frozendict()),
     )
     assert f.terms is not None
     pieces = [
@@ -1069,7 +1737,10 @@ def test_split_terms_sum_to_the_utility(body: str) -> None:
             "w": jnp.asarray(rng.integers(0, 2), dtype=jnp.int32),
             "x": jnp.asarray(rng.uniform(0.0, 10.0)),
         }
-        values = [sign * jnp.asarray(p(**point)) for sign, p in pieces]
+        values = [
+            sign * jnp.asarray(p(Params(flat=frozendict()), **point))
+            for sign, p in pieces
+        ]
         assert_agrees_to_ulp(
             got=np.asarray(sum(values)),
             expected=np.asarray(fn(**point)),
@@ -1101,26 +1772,32 @@ def test_split_terms_sum_to_the_utility_of_each_model(
     for key, (flat, ir_whole) in whole.items():
         _, ir_split = split[key]
         variables = {**ir_whole.vars, **ir_split.vars}
-        with ir_params.runtime(_random_params(flat=flat, seed=len(key[1]))):
-            for _ in range(5):
-                values = {
+        params = Params(flat=_random_params(flat=flat, seed=len(key[1])))
+        for _ in range(5):
+            values = frozendict(
+                {
                     name: jnp.asarray(var.values)[rng.integers(var.size)]
                     for name, var in variables.items()
                 }
-                period = jnp.asarray(key[1][0], jnp.int32)
-                split_terms = _terms(ir=ir_split, values=values, period=period)
-                whole_terms = _terms(ir=ir_whole, values=values, period=period)
-                # the split sums its terms in another order, so the two sums agree
-                # to the rounding of the largest term
-                assert_agrees_to_ulp(
-                    got=np.asarray(sum(split_terms, start=jnp.asarray(0.0))),
-                    expected=np.asarray(sum(whole_terms, start=jnp.asarray(0.0))),
-                    n_ulp=_N_ULP,
-                    operand_magnitude=float(
-                        np.nanmax(np.abs(np.asarray([*split_terms, *whole_terms])))
-                    ),
-                    err_msg=f"{key}",
-                )
+            )
+            period = jnp.asarray(key[1][0], jnp.int32)
+            split_terms = _terms(
+                ir=ir_split, values=values, period=period, params=params
+            )
+            whole_terms = _terms(
+                ir=ir_whole, values=values, period=period, params=params
+            )
+            # the split sums its terms in another order, so the two sums agree
+            # to the rounding of the largest term
+            assert_agrees_to_ulp(
+                got=np.asarray(sum(split_terms, start=jnp.asarray(0.0))),
+                expected=np.asarray(sum(whole_terms, start=jnp.asarray(0.0))),
+                n_ulp=_N_ULP,
+                operand_magnitude=float(
+                    np.nanmax(np.abs(np.asarray([*split_terms, *whole_terms])))
+                ),
+                err_msg=f"{key}",
+            )
 
 
 def _term_irs(
@@ -1134,8 +1811,8 @@ def _term_irs(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1165,11 +1842,15 @@ def _n_terms(ir: BellmanIR) -> int:
 
 
 def _terms(
-    *, ir: BellmanIR, values: Mapping[VarName, ValueND], period: Period
+    *,
+    ir: BellmanIR,
+    values: frozendict[VarName, ValueND],
+    period: Period,
+    params: Params,
 ) -> list[ValueND]:
-    """Return the IR's term factors at `values`."""
+    """Return the IR's term factors at `values` under `params`."""
     return [
-        jnp.asarray(f.fn(values=values, period=period))
+        jnp.asarray(f.fn(values=values, period=period, params=params))
         for f in ir.factors
         if f.kind == "term" and f.fn is not None
     ]
@@ -1186,7 +1867,7 @@ def _random_params(*, flat: FlatParamsView, seed: int) -> FlatParamsView:
             return jnp.asarray(rng.uniform(0.5, 1.5, leaf.shape), leaf.dtype)
         return jnp.ones(leaf.shape, leaf.dtype)
 
-    return cast("FlatParamsView", jax.tree.map(concrete, dict(flat)))
+    return cast("FlatParamsView", jax.tree.map(concrete, flat))
 
 
 def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
@@ -1201,13 +1882,17 @@ def test_the_brute_force_plan_keeps_the_actions_a_composition_rule_reads(
     """
     admit = admission._Admission.admit
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def refuse_factored(
-        self: admission._Admission, *, plan: BellmanPlan, schedules: list[Schedule]
-    ) -> BellmanPlan | None:
+        self: admission._Admission,
+        *,
+        plan: BellmanPlan,
+        schedules: tuple[Schedule, ...],
+        tally: admission._Tally,
+    ) -> tuple[BellmanPlan | None, admission._Tally]:
         if set(self.opts.disable_rules) != set(rules.ALL_RULES):
-            return None
-        return admit(self, plan=plan, schedules=schedules)
+            return None, tally
+        return admit(self, plan=plan, schedules=schedules, tally=tally)
 
     monkeypatch.setattr(admission._Admission, "admit", refuse_factored)
     model, params = fm.divorce_variant_model("free_divorce")
@@ -1226,13 +1911,13 @@ def test_a_composition_group_is_lowered_once_without_jit(
     compile_group_program = program.LazyGroupProgram.compile
     lowered: list[tuple[int, ...]] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def counted(
         self: program.LazyGroupProgram, *, flat_params: program.FlatParamsShapes
-    ) -> None:
+    ) -> program._CompiledGroup:
         if self.composes:
             lowered.append(self.periods)
-        compile_group_program(self, flat_params=flat_params)
+        return compile_group_program(self, flat_params=flat_params)
 
     monkeypatch.setattr(program.LazyGroupProgram, "compile", counted)
     with _factored_regimes(enable_jit=False):
@@ -1277,8 +1962,8 @@ def test_each_model_is_planned_with_the_workspace_of_its_own_functions(
         workspaces[name] = max(
             workspace
             for group in admitted[start:]
-            if group.regime == "alive" and group.plan.ir.hooks is not None
-            for workspace in group.plan.ir.hooks.chunk_workspace.values()
+            if group.regime == "alive"
+            for workspace in group.plan.chunk_workspace.values()
         )
     assert workspaces["sorting"] > workspaces["log"]
 
@@ -1488,8 +2173,8 @@ def _stream_unread_max(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1504,7 +2189,7 @@ def _stream_unread_max(
         if not unread:
             return group
         forced = dataclasses.replace(
-            opts, schedule={regime: Schedule(stream=(unread[0], width))}
+            opts, schedule=frozendict({regime: Schedule(stream=(unread[0], width))})
         )
         group = _COMPILE_GROUP(
             ctx=ctx,
@@ -1530,8 +2215,8 @@ def _record_admitted(monkeypatch: pytest.MonkeyPatch) -> list[CompiledGroup]:
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
         log: Callable[[str], None] | None = None,
     ) -> CompiledGroup:
@@ -1557,7 +2242,7 @@ def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
     """
 
     def schedules(
-        *, plan: BellmanPlan, budget: int, store: Iterable[StepId] = ()
+        *, plan: BellmanPlan, budget: int, store: tuple[StepId, ...] = ()
     ) -> list[Schedule]:
         every = list(_AUTO_SCHEDULES(plan=plan, budget=budget, store=store))
         looped = [s for s in every if s.loops]
@@ -1570,7 +2255,7 @@ def _looped(*, depth: LoopDepth) -> Callable[..., list[Schedule]]:
 
 def _rotated(
     *, rotation: int, sizes: list[int]
-) -> Callable[..., tuple[list[BellmanPlan], BellmanIR]]:
+) -> Callable[..., tuple[tuple[BellmanPlan, ...], BellmanIR]]:
     """Return the candidate plans rotated, so candidate `rotation` comes first.
 
     Admission tries the candidates in order. `sizes` collects every list's length.
@@ -1580,16 +2265,16 @@ def _rotated(
         *,
         ctx: ModelContext,
         regime: RegimeName,
-        periods: Sequence[int],
-        targets: Sequence[RegimeName],
+        periods: tuple[int, ...],
+        targets: tuple[RegimeName, ...],
         opts: PlanOptions,
-    ) -> tuple[list[BellmanPlan], BellmanIR]:
+    ) -> tuple[tuple[BellmanPlan, ...], BellmanIR]:
         plans, ir = _CANDIDATES(
             ctx=ctx, regime=regime, periods=periods, targets=targets, opts=opts
         )
         sizes.append(len(plans))
         first = rotation % len(plans)
-        return [*plans[first:], *plans[:first]], ir
+        return (*plans[first:], *plans[:first]), ir
 
     return candidates
 
@@ -1667,9 +2352,1061 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     read = tables.Weight(
         w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.0, tiny]), n=2
     )
-    mixed = tables.mix_weights(weights=[draw, read], out_axes=("n",))
+    mixed = tables.mix_weights(weights=(draw, read), out_axes=("n",))
     assert mixed.dense()[1] == 0.0
     expectation = tables.finalize(
-        tables.contract(weights=[mixed], x=values, out_axes=())
+        tables.contract(weights=(mixed,), x=values, out_axes=())
     )
     assert expectation.value == -jnp.inf
+
+
+_TWO_DEVICE_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import numpy as np
+
+    from tests.solution import test_factored_grid_search as t
+    from tests.test_models import factored_grid_search_models as fm
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+    with t._factored_regimes():
+        model, params = fm.divorce_model("actions_stay")
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("couple", "single_her")
+    }
+    if n_devices > 1:
+        # The condition under test: `couple` reads the value of a regime on
+        # another device.
+        assert placed["couple"] != placed["single_her"], placed
+    values = t._values(model=model, params=params)
+    np.savez(out, **{f"{period}/{regime}": v for (period, regime), v in values.items()})
+    print("PLACED-OK", placed)
+    """
+)
+
+
+def _values_in_child(*, n_devices: int, out: Path) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _TWO_DEVICE_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "PLACED-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_a_read_of_a_value_on_another_device_matches_one_device(
+    *, tmp_path: Path
+) -> None:
+    """A factored regime reads a target placed on another device, as on one device.
+
+    On two devices the co-active `couple` and `single_her` take different devices,
+    so the value `couple` reads reaches it through a planned transfer, and the
+    solved values are bitwise those of one device.
+    """
+    reference = _values_in_child(n_devices=1, out=tmp_path / "one.npz")
+    placed = _values_in_child(n_devices=2, out=tmp_path / "two.npz")
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)
+
+
+def _harmonic_mean(*, values: FloatND, weights: FloatND) -> FloatND:
+    """Return the weighted harmonic mean, the power mean at risk aversion 2."""
+    return jnp.sum(weights, axis=-1) / jnp.sum(weights / values, axis=-1)
+
+
+def test_the_lottery_refuses_an_interpolation_weight() -> None:
+    """Interpolation weights are no probabilities: the certainty equivalent refuses.
+
+    Two nodes hold `V = (1, 4)` and are entered halfway. The value there is the
+    interpolated `0.5 * 1 + 0.5 * 4 = 2.5`. Taken over the two weights as a lottery,
+    the harmonic mean would be `1 / (0.5/1 + 0.5/4) = 1.6`.
+    """
+    values = tables.etable(v=jnp.array([1.0, 4.0]), axes=("n",))
+    read = tables.Weight(w=None, axes=("n",), interp=True, coord=jnp.array(0.5), n=2)
+    sure = tables.Weight(w=jnp.ones(()), axes=())
+    with pytest.raises(tables.InterpolationInLotteryError, match="interpolation"):
+        tables.lottery(
+            blocks=(((values,), (read, sure), sure),),
+            out_axes=(),
+            order=("n",),
+            aggregate_scaled=_harmonic_mean,
+        )
+
+
+# Lowers three regimes in a fresh process and prints what the lowering produces: the
+# IR's scopes and notes, and every candidate plan's steps.
+_LOWERING_RENDER = """
+from _lcm.bellman_compiler.solver import admission
+from lcm.solver_api import ResultRetention
+from tests.solution import test_factored_grid_search as t
+
+LINES = []
+ORIGINAL = admission._candidates
+
+
+def candidates(**kwargs):
+    plans, ir = ORIGINAL(**kwargs)
+    for plan in plans:
+        LINES.append(repr((plan.ir.notes, plan.ir.exact_scopes)))
+        LINES.append(repr(plan.ir.declared_scopes))
+        LINES.append(repr(tuple((f.id, f.scope) for f in plan.ir.factors)))
+        steps = tuple((s.id, s.kind, s.inputs, s.axes) for s in plan.steps)
+        LINES.append(repr((plan.order, steps)))
+    return plans, ir
+
+
+admission._candidates = candidates
+for case in ("divorce_actions_stay", "switching_cost", "two_targets"):
+    with t._factored_regimes():
+        model, params = t.CASES[case]()
+    model.solve(params=params, log_level="off", retention=ResultRetention.VALUES)
+print("\\n".join(LINES))
+"""
+
+
+def test_lowering_does_not_depend_on_the_hash_seed() -> None:
+    """Processes with different string hashing lower to the same IR and plans.
+
+    Python randomises str hashing per process, so an order taken from a set would
+    differ between them.
+    """
+    root = Path(__file__).resolve().parents[2]
+    env = {
+        **os.environ,
+        "JAX_PLATFORMS": "cpu",
+        "JAX_ENABLE_X64": str(X64_ENABLED).lower(),
+        "PYTHONPATH": os.pathsep.join((str(root / "src"), str(root))),
+    }
+    children = [
+        subprocess.Popen(  # noqa: S603 - this interpreter, a fixed script
+            [sys.executable, "-c", _LOWERING_RENDER],
+            cwd=root,
+            env={**env, "PYTHONHASHSEED": seed},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for seed in ("0", "1", "2")
+    ]
+    outputs = [child.communicate(timeout=600) for child in children]
+    for child, (out, err) in zip(children, outputs, strict=True):
+        assert child.returncode == 0, err
+        assert out
+    renders = [out for out, _ in outputs]
+    assert renders[1] == renders[0]
+    assert renders[2] == renders[0]
+
+
+@categorical(ordered=False)
+class _SiblingRegimeId:
+    source: ScalarInt
+    target: ScalarInt
+    other: ScalarInt
+
+
+@categorical(ordered=True)
+class _Bit:
+    zero: ScalarInt
+    one: ScalarInt
+
+
+def _sibling_flow(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 1.0 + a + 2.0 * z + 4.0 * w
+
+
+def _sibling_target(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 1.0 + 3.0 * a * (1 - z) + 2.0 * w
+
+
+def _sibling_other(*, a: DiscreteState, z: DiscreteState, w: DiscreteState) -> FloatND:
+    return 2.0 + a + 4.0 * z * w
+
+
+def _pair_flow(*, a: DiscreteState, z: DiscreteState) -> FloatND:
+    return 1.0 + a + 2.0 * z
+
+
+def _pair_target(*, a: DiscreteState, z: DiscreteState) -> FloatND:
+    return 1.0 + 3.0 * a * (1 - z)
+
+
+def _complement_of_next_z(next_z: DiscreteState) -> DiscreteState:
+    return 1 - next_z
+
+
+def _fair_bit() -> FloatND:
+    return jnp.asarray([0.5, 0.5])
+
+
+def _sure() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _half() -> FloatND:
+    return jnp.asarray(0.5)
+
+
+def _sibling_values(
+    *,
+    order: tuple[str, ...],
+    solver: GridSearch | FactoredGridSearch,
+    nonlinear: bool,
+    targets: tuple[RegimeName, ...],
+) -> npt.NDArray[np.floating]:
+    """Solve a model whose law for `a` reads the draw `next_z` of its sibling `z`.
+
+    `order` is the declared order of the target regimes' states; the source regime
+    declares them as `(a, z, w)`, or `(a, z)` without `w`. Return the source regime's
+    first-period values.
+    """
+    grids = {
+        s: DiscreteGrid(category_class=_Bit) for s in ("a", "z", "w") if s in order
+    }
+    three = "w" in order
+    laws = {
+        "a": _complement_of_next_z,
+        "z": StochasticTransition(func=_fair_bit),
+        "w": StochasticTransition(func=_fair_bit),
+    }
+    source = Regime(
+        states=grids,
+        functions={"utility": _sibling_flow if three else _pair_flow},
+        state_transitions={s: dict.fromkeys(targets, laws[s]) for s in grids},
+        solver=solver,
+        certainty_equivalent=PowerMean() if nonlinear else None,
+    )
+    states = {s: grids[s] for s in order}
+    regime_weight = _half if len(targets) == 2 else _sure
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "target": Regime(
+                states=states,
+                functions={"utility": _sibling_target if three else _pair_target},
+            ),
+            "other": Regime(
+                states=states,
+                functions={"utility": _sibling_other if three else _pair_target},
+            ),
+        },
+        regime_id_class=_SiblingRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={t: Periods(values=(0,)) for t in targets},
+                law={t: StochasticTransition(func=regime_weight) for t in targets},
+            )
+        },
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+    params: UserParamsNode = {"discount_factor": 0.5}
+    if nonlinear:
+        params = {**params, "certainty_equivalent": {"risk_aversion": 1.0}}
+    return _values(model=model, params={"source": params})[(0, "source")]
+
+
+@pytest.mark.parametrize(
+    ("nonlinear", "expected"),
+    [
+        # a = 1 - z': V'(1, 0) = 4 and V'(0, 1) = 1, each with probability 1/2. Their
+        # geometric mean is 2 and their mean 5/2, discounted by 1/2 onto 1 + a + 2z
+        (True, [[2.0, 4.0], [3.0, 5.0]]),
+        (False, [[2.25, 4.25], [3.25, 5.25]]),
+    ],
+    ids=["power_mean", "linear"],
+)
+@pytest.mark.parametrize("order", [("a", "z"), ("z", "a")], ids="".join)
+def test_a_law_that_reads_a_later_sibling_draw_solves_in_either_order(
+    *, nonlinear: bool, expected: list[list[float]], order: tuple[str, ...]
+) -> None:
+    """A law for `a` that reads the draw of `z` solves whether `z` comes first or not.
+
+    The values are exact in both precisions, and main solves both orders to them.
+    """
+    values = _sibling_values(
+        order=order,
+        solver=FactoredGridSearch(),
+        nonlinear=nonlinear,
+        targets=("target",),
+    )
+    np.testing.assert_array_equal(
+        values[..., 0], np.asarray(expected, dtype=values.dtype)
+    )
+
+
+@pytest.mark.parametrize("targets", [("target",), ("target", "other")], ids="+".join)
+@pytest.mark.parametrize("nonlinear", [True, False], ids=["power_mean", "linear"])
+def test_the_order_of_a_targets_states_does_not_change_the_values(
+    *, nonlinear: bool, targets: tuple[RegimeName, ...]
+) -> None:
+    """Every order of three target states gives GridSearch's values, bitwise."""
+    expected = _sibling_values(
+        order=("a", "z", "w"), solver=GridSearch(), nonlinear=nonlinear, targets=targets
+    )
+    for order in itertools.permutations(("a", "z", "w")):
+        values = _sibling_values(
+            order=order,
+            solver=FactoredGridSearch(),
+            nonlinear=nonlinear,
+            targets=targets,
+        )
+        np.testing.assert_array_equal(values, expected, err_msg="".join(order))
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HarmonicExpectation(LinearExpectation):
+    """A subclass of the linear expectation that states the harmonic mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate(
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate_scaled(
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _InheritedExpectation(LinearExpectation):
+    """A subclass of the linear expectation that overrides nothing."""
+
+
+@categorical(ordered=False)
+class _ForkRegimeId:
+    source: ScalarInt
+    left: ScalarInt
+    right: ScalarInt
+
+
+def _no_flow(x: ContinuousState) -> FloatND:
+    return 0.0 * x
+
+
+def _no_discounting() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _halfway(x: ContinuousState) -> ContinuousState:
+    return 0.5 * x
+
+
+def _left_value(x: ContinuousState) -> FloatND:
+    return 1.0 + 2.0 * x
+
+
+def _right_value(x: ContinuousState) -> FloatND:
+    return 3.0 + 2.0 * x
+
+
+def _fork_values(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+) -> npt.NDArray[np.floating]:
+    """Solve a regime that enters `left` or `right` with probability 1/2 each.
+
+    The source grid [0, 2] lands halfway on [0, 1] in both targets, so at x = 1 the
+    two continuations are 2 and 4. Return the source regime's first-period values.
+    """
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    source = Regime(
+        states={"x": LinSpacedGrid(start=0.0, stop=2.0, n_points=3)},
+        functions={"utility": _no_flow, "discount_factor": _no_discounting},
+        state_transitions={"x": {"left": _halfway, "right": _halfway}},
+        solver=solver,
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "left": Regime(states={"x": grid}, functions={"utility": _left_value}),
+            "right": Regime(states={"x": grid}, functions={"utility": _right_value}),
+        },
+        regime_id_class=_ForkRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"left": Periods(values=(0,)), "right": Periods(values=(0,))},
+                law={
+                    "left": StochasticTransition(func=_half),
+                    "right": StochasticTransition(func=_half),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+    )
+    return _values(model=model, params={})[(0, "source")][..., 0]
+
+
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+def test_a_subclass_that_restates_the_expectation_keeps_its_mean(
+    *, on_model: bool
+) -> None:
+    """A `LinearExpectation` subclass with a harmonic mean is solved as GridSearch.
+
+    At x = 0, 1, 2 the continuations are (1, 3), (2, 4) and (3, 5), whose harmonic
+    means are 3/2, 8/3 and 15/4; the expectation would be 2, 3 and 4.
+    """
+    expected = _fork_values(
+        solver=GridSearch(),
+        certainty_equivalent=_HarmonicExpectation(),
+        on_model=on_model,
+    )
+    np.testing.assert_allclose(
+        expected, [1.5, 8 / 3, 3.75], rtol=4 * np.finfo(expected.dtype).eps
+    )
+    values = _fork_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=_HarmonicExpectation(),
+        on_model=on_model,
+    )
+    assert_agrees_to_ulp(got=values, expected=expected, n_ulp=4)
+
+
+def test_a_subclass_that_overrides_nothing_is_solved_as_grid_search() -> None:
+    """A subclass that keeps the linear mean gives the linear values, as GridSearch."""
+    expected = _fork_values(
+        solver=GridSearch(),
+        certainty_equivalent=_InheritedExpectation(),
+        on_model=False,
+    )
+    values = _fork_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=_InheritedExpectation(),
+        on_model=False,
+    )
+    np.testing.assert_array_equal(expected, [2.0, 3.0, 4.0])
+    np.testing.assert_array_equal(values, expected)
+
+
+def _plain_mean(*, values: FloatND, weights: FloatND) -> FloatND:
+    return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
+
+
+def _plain_scaled_mean(
+    *, values: FloatND, coefficients: FloatND, shifts: IntND
+) -> FloatND:
+    mean, _ = scaled_lottery_mean(
+        values=values, coefficients=coefficients, shifts=shifts
+    )
+    return mean
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ForwardExpectation(LinearExpectation):
+    """Restates both reductions with the linear mean, through plain functions."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return _plain_mean(values=values, weights=weights)
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return _plain_scaled_mean(
+            values=values, coefficients=coefficients, shifts=shifts
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _DescendantExpectation(_ForwardExpectation):
+    """Inherits the restated reductions."""
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HalfExpectation(LinearExpectation):
+    """Half the linear mean, so that the subclass's own reduction is visible."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return 0.5 * _plain_mean(values=values, weights=weights)
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return 0.5 * _plain_scaled_mean(
+            values=values, coefficients=coefficients, shifts=shifts
+        )
+
+
+@categorical(ordered=False)
+class _RareRegimeId:
+    source: ScalarInt
+    rare: ScalarInt
+    other: ScalarInt
+
+
+@categorical(ordered=True)
+class _Bit:
+    zero: ScalarInt
+    one: ScalarInt
+
+
+def _nothing() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _rare_node_values(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+    infeasible: bool,
+    enable_jit: bool,
+) -> tuple[npt.NDArray[np.floating], float]:
+    """Solve a regime whose risky action reaches a node of probability `p**2`.
+
+    The source enters `rare` with probability `p` and draws `z = 1` there with
+    probability `p * action`, so the node `(rare, z = 1)` of the risky action has
+    probability `p**2`, below the smallest positive float. With the prize
+    `reward` at that node, `p**2 * reward = 2 c`: the values are `[1, 2]` in
+    units of `c`. With `-inf` at that node the risky action is worth `-inf`, and
+    the values are `[0, 1]`. Return the source regime's values and `c`.
+    """
+    if jax.config.jax_enable_x64:
+        p, reward, c = 2.0**-540, 2.0**1000, 2.0**-81
+    else:
+        p, reward, c = 2.0**-80, 2.0**100, 2.0**-61
+    if isinstance(certainty_equivalent, _HalfExpectation):
+        c *= 0.5
+
+    def flow(*, z: DiscreteState, action: DiscreteAction) -> FloatND:
+        if infeasible:
+            return 1.0 * z + action
+        return c * (1.0 * z - action)
+
+    def terminal(*, z: DiscreteState) -> FloatND:
+        if infeasible:
+            return jnp.where(z == 1, -jnp.inf, 0.0)
+        return reward * z
+
+    def draw(*, action: DiscreteAction) -> FloatND:
+        chance = p * action
+        return jnp.stack((1.0 - chance, chance))
+
+    def rare_probability() -> FloatND:
+        return jnp.asarray(p)
+
+    def other_probability() -> FloatND:
+        return jnp.asarray(1.0 - p)
+
+    grid = DiscreteGrid(category_class=_Bit)
+    source = Regime(
+        states={"z": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": flow, "discount_factor": _no_discounting},
+        state_transitions={"z": {"rare": StochasticTransition(func=draw)}},
+        solver=solver,
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "rare": Regime(states={"z": grid}, functions={"utility": terminal}),
+            "other": Regime(functions={"utility": _nothing}),
+        },
+        regime_id_class=_RareRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"rare": Periods(values=(0,)), "other": Periods(values=(0,))},
+                law={
+                    "rare": StochasticTransition(func=rare_probability),
+                    "other": StochasticTransition(func=other_probability),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        enable_jit=enable_jit,
+    )
+    values = model.solve(
+        params={}, log_level="off", retention=ResultRetention.VALUES
+    ).values[0]["source"]
+    return np.asarray(values).reshape(-1), c
+
+
+@pytest.mark.parametrize("enable_jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+@pytest.mark.parametrize(
+    "certainty_equivalent",
+    [
+        _InheritedExpectation(),
+        _ForwardExpectation(),
+        _DescendantExpectation(),
+        _HalfExpectation(),
+    ],
+    ids=["inherited", "forward", "descendant", "half"],
+)
+@pytest.mark.parametrize("infeasible", [False, True], ids=["finite", "minus_inf"])
+def test_a_subclass_lottery_keeps_a_node_below_the_smallest_float(
+    *,
+    certainty_equivalent: LinearExpectation,
+    on_model: bool,
+    infeasible: bool,
+    enable_jit: bool,
+) -> None:
+    """A joint probability below the format still counts, as under GridSearch.
+
+    The probability `p**2` underflows as a plain product; the weighted value
+    `p**2 * reward` does not, and a `-inf` there makes the risky action worth
+    `-inf` whatever its probability.
+    """
+    got, c = _rare_node_values(
+        solver=FactoredGridSearch(),
+        certainty_equivalent=certainty_equivalent,
+        on_model=on_model,
+        infeasible=infeasible,
+        enable_jit=enable_jit,
+    )
+    expected, _ = _rare_node_values(
+        solver=GridSearch(),
+        certainty_equivalent=certainty_equivalent,
+        on_model=on_model,
+        infeasible=infeasible,
+        enable_jit=enable_jit,
+    )
+    assert got.dtype == np.dtype("float64" if jax.config.jax_enable_x64 else "float32")
+    if infeasible:
+        np.testing.assert_array_equal(got, [0.0, 1.0])
+    else:
+        np.testing.assert_array_equal(got / c, [1.0, 2.0])
+    assert got.tobytes() == expected.tobytes()
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _OrdinaryOverride(_InheritedExpectation):
+    """Restates `aggregate` only, with the linear mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],
+    ) -> FloatND:
+        return super().aggregate(values=values, weights=weights, params=params)
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _ScaledOverride(_InheritedExpectation):
+    """Restates `aggregate_scaled` only, with the linear mean."""
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],
+    ) -> FloatND:
+        return super().aggregate_scaled(
+            values=values, coefficients=coefficients, shifts=shifts, params=params
+        )
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _HarmonicGrandchild(_HarmonicExpectation):
+    """Overrides nothing, so it keeps its parent's harmonic mean."""
+
+
+def _dispatch_context(certainty_equivalent: LinearExpectation | None) -> ModelContext:
+    return ModelContext(
+        regime="source",
+        user=Regime(functions={"utility": _nothing}, solver=FactoredGridSearch()),
+        functions=frozendict(),
+        constraints=frozendict(),
+        lottery_order=frozendict(),
+        transitions=frozendict(),
+        regime_transition_probs=None,
+        current_plan=None,
+        state_names=(),
+        action_names=(),
+        grids=frozendict(),
+        fixed=frozendict(),
+        terminal=False,
+        targets=frozendict(),
+        flat=frozendict(),
+        ages=jnp.arange(2),
+        aggregator=None,
+        certainty_equivalent=certainty_equivalent,
+    )
+
+
+@pytest.mark.parametrize(
+    ("certainty_equivalent", "needs_joint"),
+    [
+        (None, False),
+        (LinearExpectation(), False),
+        (_InheritedExpectation(), False),
+        (_OrdinaryOverride(), True),
+        (_ScaledOverride(), True),
+        (_HarmonicExpectation(), True),
+        (_HarmonicGrandchild(), True),
+    ],
+    ids=["none", "linear", "inherited", "ordinary", "scaled", "both", "grandchild"],
+)
+def test_the_joint_lottery_is_kept_exactly_for_a_restated_mean(
+    *, certainty_equivalent: LinearExpectation | None, needs_joint: bool
+) -> None:
+    """A subclass that inherits both reductions keeps the linear plans.
+
+    One that restates either reduction keeps its certainty equivalent, which
+    takes the joint lottery and no split reads.
+    """
+    assert aggregates_nonlinearly(certainty_equivalent) is needs_joint
+    aggregator, effective = aggregation(_dispatch_context(certainty_equivalent))
+    assert (aggregator is not None) is needs_joint
+    assert effective is (certainty_equivalent if needs_joint else None)
+    variants = split_reads.alternatives(
+        enabled=frozenset({split_reads.NAME}), certainty_equivalent=effective
+    )
+    assert variants == ((False,) if needs_joint else (True, False))
+
+
+@categorical(ordered=False)
+class _ShockRegimeId:
+    alive: ScalarInt
+    last: ScalarInt
+
+
+def _shock_flow(*, wealth: ContinuousState, action: DiscreteAction) -> FloatND:
+    return wealth + 2.0 * action
+
+
+def _current_shock_flow(
+    *, wealth: ContinuousState, action: DiscreteAction, eps: FloatND
+) -> FloatND:
+    return wealth + 2.0 * action + eps * (2 * action - 1)
+
+
+def _land_at_action(*, action: DiscreteAction) -> ContinuousState:
+    return 1.0 * action
+
+
+def _last_value(*, wealth: ContinuousState) -> FloatND:
+    return 1.0 + wealth
+
+
+def _shock_values(
+    *,
+    mode: Literal["taste", "current", "plain"],
+    on_model: bool,
+    certainty_equivalent: LinearExpectation,
+    jit: bool,
+) -> npt.NDArray[np.floating]:
+    """Solve a two-period regime whose action picks next period's wealth."""
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    current = mode == "current"
+    taste = mode == "taste"
+    shocks = (
+        {
+            "innovation": lcm_shocks.ShockGroup(
+                shocks={"eps": lcm_shocks.Normal(mu=0.0, sigma=1.0)},
+                nodes=lcm_shocks.UserNodes(
+                    nodes=np.array([[-1.0], [0.0], [1.0]]),
+                    weights=np.array([0.25, 0.5, 0.25]),
+                ),
+            )
+        }
+        if current
+        else {}
+    )
+    source = Regime(
+        states={"wealth": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": _current_shock_flow if current else _shock_flow},
+        state_transitions={"wealth": _land_at_action},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=None if on_model else certainty_equivalent,
+        taste_shocks=ExtremeValueTasteShocks() if taste else None,
+        shocks=("innovation",) if current else (),
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "alive": source,
+            "last": Regime(states={"wealth": grid}, functions={"utility": _last_value}),
+        },
+        regime_id_class=_ShockRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={"alive": {"last": Periods(values=(0,))}},
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+        shocks=shocks,
+        enable_jit=jit,
+    )
+    params: UserParams = {"discount_factor": 0.5}
+    if taste:
+        params = {**params, "alive": {"taste_shocks": {"scale": 1.0}}}
+    return _values(model=model, params=params)[(0, "alive")][..., 0]
+
+
+@pytest.mark.parametrize("mode", ["taste", "current", "plain"])
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_a_subclass_that_overrides_nothing_solves_with_shocks(
+    *, mode: Literal["taste", "current", "plain"], on_model: bool, jit: bool
+) -> None:
+    """An inherited linear mean solves as `LinearExpectation`, shocks or not.
+
+    For actions off and on, Q = wealth + (1/2 - eps, 3 + eps); the second wins at
+    every current node, with mean wealth + 3. With taste shocks (scale 1) the
+    value is the log-sum-exp.
+    """
+    expected = np.array([3.0, 4.0])
+    if mode == "taste":
+        expected += math.log1p(math.exp(-2.5))
+    control = _shock_values(
+        mode=mode, on_model=on_model, certainty_equivalent=LinearExpectation(), jit=jit
+    )
+    np.testing.assert_allclose(
+        control, expected, rtol=8 * np.finfo(control.dtype).eps, atol=0
+    )
+    values = _shock_values(
+        mode=mode,
+        on_model=on_model,
+        certainty_equivalent=_InheritedExpectation(),
+        jit=jit,
+    )
+    np.testing.assert_array_equal(values, control)
+
+
+@categorical(ordered=False)
+class _RareRegimeId:
+    source: ScalarInt
+    rare: ScalarInt
+    other: ScalarInt
+
+
+def _rare_draw_values(
+    *, certainty_equivalent: LinearExpectation, on_model: bool
+) -> npt.NDArray[np.floating]:
+    """Solve a regime whose action buys a rare draw of a large, finite prize.
+
+    The probability is near the underflow floor, so its square, which a joint
+    lottery of the two draws forms, vanishes.
+    """
+    p, payoff, cost = (
+        (2.0**-540, 2.0**1000, 2.0**-81)
+        if X64_ENABLED
+        else (2.0**-80, 2.0**100, 2.0**-61)
+    )
+
+    def flow(*, z: DiscreteState, action: DiscreteAction) -> FloatND:
+        return cost * (1.0 * z - action)
+
+    def prize(*, z: DiscreteState) -> FloatND:
+        return payoff * z
+
+    def draw(*, action: DiscreteAction) -> FloatND:
+        chance = p * action
+        return jnp.stack((1.0 - chance, chance))
+
+    def rare_probability() -> FloatND:
+        return jnp.asarray(p)
+
+    def other_probability() -> FloatND:
+        return jnp.asarray(1.0 - p)
+
+    grid = DiscreteGrid(category_class=_Bit)
+    source = Regime(
+        states={"z": grid},
+        actions={"action": DiscreteGrid(category_class=_Bit)},
+        functions={"utility": flow, "discount_factor": _no_discounting},
+        state_transitions={"z": {"rare": StochasticTransition(func=draw)}},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=None if on_model else certainty_equivalent,
+    )
+    model = Model(
+        n_periods=2,
+        regimes={
+            "source": source,
+            "rare": Regime(states={"z": grid}, functions={"utility": prize}),
+            "other": Regime(functions={"utility": _nothing}),
+        },
+        regime_id_class=_RareRegimeId,
+        initial_nodes=InitialNodes(by_period={0: "source"}),
+        edges={
+            "source": Transition(
+                targets={"rare": Periods(values=(0,)), "other": Periods(values=(0,))},
+                law={
+                    "rare": StochasticTransition(func=rare_probability),
+                    "other": StochasticTransition(func=other_probability),
+                },
+            )
+        },
+        certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+    values = _values(model=model, params={})[(0, "source")][..., 0]
+    return values / cost
+
+
+@pytest.mark.parametrize("on_model", [False, True], ids=["on_regime", "on_model"])
+def test_a_subclass_that_overrides_nothing_keeps_a_rare_draw(*, on_model: bool) -> None:
+    """p * (p * payoff) = 2 * cost, so action on strictly wins in both states.
+
+    The source values are [1, 2] in cost units; a joint lottery gives [0, 1].
+    """
+    for certainty_equivalent in (LinearExpectation(), _InheritedExpectation()):
+        values = _rare_draw_values(
+            certainty_equivalent=certainty_equivalent, on_model=on_model
+        )
+        np.testing.assert_array_equal(
+            values, [1.0, 2.0], err_msg=type(certainty_equivalent).__name__
+        )
+
+
+@categorical(ordered=False)
+class _EntryRegimeId:
+    source: ScalarInt
+    left: ScalarInt
+    right: ScalarInt
+
+
+def _nothing() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _for_sure() -> FloatND:
+    return jnp.asarray([1.0])
+
+
+def _enter_at(match: FloatND) -> FloatND:
+    return match
+
+
+def _left_payoff(income: ContinuousState) -> FloatND:
+    return 2.5 + 1.5 * income
+
+
+def _right_payoff(income: ContinuousState) -> FloatND:
+    return 0.5 * income**2
+
+
+def _entry_model(*, mixed: bool) -> Model:
+    """A regime enters `left` at a computed income between its two process nodes.
+
+    With `mixed`, it also enters `right`, whose income is drawn from its process.
+    """
+    process = NormalIIDProcess(n_points=2, mu=0.0, sigma=1.0, gauss_hermite=True)
+    source = Regime(
+        functions={"utility": _nothing},
+        solver=FactoredGridSearch(),
+        certainty_equivalent=PowerMean(),
+        joint_transitions={
+            "left": {
+                "match": JointTransition(
+                    support_size=1,
+                    support=jnp.asarray([0.0]),
+                    probabilities=_for_sure,
+                    outputs={"income": _enter_at},
+                )
+            }
+        },
+    )
+    regimes = {
+        "source": source,
+        "left": Regime(states={"income": process}, functions={"utility": _left_payoff}),
+        "right": Regime(
+            states={"income": process}, functions={"utility": _right_payoff}
+        ),
+    }
+    targets = ("left", "right") if mixed else ("left",)
+    return Model(
+        regimes=regimes,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_EntryRegimeId,
+        initial_nodes={0: "source"},
+        edges={
+            "source": Transition(
+                targets=dict.fromkeys(targets, 0),
+                law={
+                    t: StochasticTransition(func=_half if mixed else _sure)
+                    for t in targets
+                },
+            )
+        },
+        execution_config=ExecutionConfig(device_memory_bytes=None),
+    )
+
+
+@pytest.mark.parametrize("mixed", [True, False], ids=["mixed", "alone"])
+def test_an_entry_between_process_nodes_is_refused(*, mixed: bool) -> None:
+    """An entry interpolated between a process's nodes is refused at the solve.
+
+    Its interpolation weights are no lottery, so they must not become a draw of the
+    target, also not when another target draws a state of the same name.
+    """
+    model = _entry_model(mixed=mixed)
+    params = {
+        "source": {
+            "koopmans_aggregator": {"discount_factor": 1.0},
+            "certainty_equivalent": {"risk_aversion": 2.0},
+        }
+    }
+    with pytest.raises(UnsupportedModelError, match="weight_left__next_income"):
+        model.solve(params=params, log_level="off")

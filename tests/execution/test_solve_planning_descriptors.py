@@ -3,7 +3,6 @@
 import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -31,7 +30,7 @@ from _lcm.solution.backward_induction import (
     _abstract_arguments_key,
     _abstract_value_key,
 )
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue, ShapeDtypePytree, frozen_host_array
 from tests.test_dropped_models_release_nested_functions import _live_nested_functions
 
 
@@ -40,6 +39,9 @@ from tests.test_dropped_models_release_nested_functions import _live_nested_func
 class _Payload:
     values: PytreeValue | ShapeDtypePytree
     other: PytreeValue | ShapeDtypePytree
+
+
+_CONSUMER = ("working", 0, "main")
 
 
 def _identity(
@@ -54,7 +56,7 @@ def _program(
     return MaterializedCoreProgram(
         name="main",
         function=_identity,
-        arguments=MappingProxyType(dict(arguments)),
+        arguments=frozendict(arguments),
         requirements=CoreExecutionRequirements(),
         output_roles="value",
         disposition=CoreExecutionDisposition.PLANNED,
@@ -74,6 +76,7 @@ def _describe_and_drop() -> tuple[
         program=program,
         transfers=(),
         execution_sharding=jax.sharding.make_single_device_sharding(jax.devices()[0]),
+        consumer=_CONSUMER,
     )
     return weakref.ref(original), weakref.ref(program), weakref.ref(described)
 
@@ -103,7 +106,7 @@ def test_numerical_argument_identity_agrees_for_arrays_and_descriptors(
     concrete = _program({"payload": (original,), "scalar": original})
 
     described = abstract_program_inputs(
-        program=concrete, transfers=(), execution_sharding=layout
+        program=concrete, transfers=(), execution_sharding=layout, consumer=_CONSUMER
     )
 
     assert _abstract_arguments_key(
@@ -117,9 +120,9 @@ def test_numerical_argument_identity_agrees_for_arrays_and_descriptors(
             scalar.shape, scalar.dtype, weak_type=not weak, sharding=layout
         ),
     }
-    assert _abstract_arguments_key(arguments=altered) != _abstract_arguments_key(
-        arguments=described.arguments
-    )
+    assert _abstract_arguments_key(
+        arguments=frozendict(altered)
+    ) != _abstract_arguments_key(arguments=described.arguments)
 
 
 def test_committed_layout_and_distinct_layout_identity_are_preserved() -> None:
@@ -130,7 +133,7 @@ def test_committed_layout_and_distinct_layout_identity_are_preserved() -> None:
     program = _program({"payload": original, "scalar": original})
 
     described = abstract_program_inputs(
-        program=program, transfers=(), execution_sharding=required
+        program=program, transfers=(), execution_sharding=required, consumer=_CONSUMER
     )
 
     descriptor = described.arguments["payload"]
@@ -142,9 +145,9 @@ def test_committed_layout_and_distinct_layout_identity_are_preserved() -> None:
             original.shape, original.dtype, sharding=required
         ),
     }
-    assert _abstract_arguments_key(arguments=changed) != _abstract_arguments_key(
-        arguments=described.arguments
-    )
+    assert _abstract_arguments_key(
+        arguments=frozendict(changed)
+    ) != _abstract_arguments_key(arguments=described.arguments)
 
 
 def test_canonical_array_and_descriptor_metadata_requires_no_new_trace(
@@ -164,7 +167,10 @@ def test_canonical_array_and_descriptor_metadata_requires_no_new_trace(
 
     monkeypatch.setattr(jax, "eval_shape", forbidden)
     abstract = abstract_program_inputs(
-        program=program, transfers=(), execution_sharding=original.sharding
+        program=program,
+        transfers=(),
+        execution_sharding=original.sharding,
+        consumer=_CONSUMER,
     )
     assert all(
         isinstance(leaf, jax.ShapeDtypeStruct)
@@ -173,7 +179,8 @@ def test_canonical_array_and_descriptor_metadata_requires_no_new_trace(
 
 
 @pytest.mark.parametrize(
-    "value", [3, 3.0, np.int64(3), np.asarray([3.0], dtype=np.float64)]
+    "value",
+    [3, 3.0, np.int64(3), frozen_host_array(np.asarray([3.0], dtype=np.float64))],
 )
 def test_host_metadata_keeps_jax_dtype_and_weak_type_without_upload(
     *, monkeypatch: pytest.MonkeyPatch, value: PytreeValue
@@ -187,7 +194,7 @@ def test_host_metadata_keeps_jax_dtype_and_weak_type_without_upload(
 
     monkeypatch.setattr(jax, "device_put", forbidden)
     abstract = abstract_program_inputs(
-        program=program, transfers=(), execution_sharding=layout
+        program=program, transfers=(), execution_sharding=layout, consumer=_CONSUMER
     )
     for leaf in jax.tree.leaves(abstract.arguments):
         assert leaf.shape == expected.shape
@@ -238,9 +245,7 @@ def test_exact_occurrences_of_one_original_keep_distinct_required_layouts(
         for read, destination in zip(reads, destinations, strict=True)
     )
     program = replace(
-        _program(
-            {"payload": MappingProxyType({"nested": payload}), "scalar": original}
-        ),
+        _program({"payload": frozendict({"nested": payload}), "scalar": original}),
         requirements=CoreExecutionRequirements(value_reads=reads),
     )
 
@@ -249,7 +254,10 @@ def test_exact_occurrences_of_one_original_keep_distinct_required_layouts(
 
     monkeypatch.setattr(jax, "device_put", forbidden)
     described = abstract_program_inputs(
-        program=program, transfers=transfers, execution_sharding=source_layout
+        program=program,
+        transfers=transfers,
+        execution_sharding=source_layout,
+        consumer=_CONSUMER,
     )
     resolved = resolve_core_program(
         program=described, input_transfer_plan=transfers, abstract_inputs=True
@@ -276,7 +284,7 @@ def test_exact_occurrences_of_one_original_keep_distinct_required_layouts(
 def test_abstract_value_key_describes_a_period_keyed_input_by_leaf_metadata() -> None:
     """A period-keyed simulation input is keyed by its structure and leaf metadata."""
     leaf = jnp.zeros(2, dtype=jnp.float32)
-    value = MappingProxyType({0: MappingProxyType({"x": leaf})})
+    value = frozendict({0: frozendict({"x": leaf})})
 
     key = _abstract_value_key(value=value)
 

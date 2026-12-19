@@ -2,11 +2,11 @@
 
 import dataclasses
 import math
+import operator
 import threading
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from concurrent.futures import Future
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -14,12 +14,14 @@ import jax
 from _lcm.execution.compiler_inputs import compiler_input_paths
 from _lcm.execution.core_program import (
     CoreArgumentBuilder,
+    CoreArguments,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     MaterializedCoreProgram,
     TiledOutputAxis,
     _value_read_argument_leaf,
+    build_core_arguments,
     materialize_core_program,
     resolve_core_program,
 )
@@ -43,6 +45,8 @@ from _lcm.simulation.chunk_profile_cache import ProfileCacheToken
 from _lcm.simulation.host_operations import (
     ProfiledSimulationOperations,
     _abstract_operand,
+    same_value,
+    store_entry,
 )
 from _lcm.simulation.operand_placement import (
     AgentArgumentNames,
@@ -70,6 +74,7 @@ from _lcm.solution.backward_induction import (
 )
 from _lcm.solution.solve_phase_records import nested_phase
 from _lcm.typing import ArgumentTree, HostArray, PytreeValue, ShapeDtypePytree
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName
 
@@ -93,9 +98,9 @@ _UNBUDGETED_AGENT_BLOCK_BYTES = 16 * 1024 * 1024
 _MIN_AGENT_ARGUMENT_BYTES = 64
 
 
-def _empty_widths() -> MappingProxyType[str, int]:
+def _empty_widths() -> frozendict[str, int]:
     """Supply an immutable empty specialization for an unbound compiler result."""
-    return MappingProxyType({})
+    return frozendict({})
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -105,12 +110,10 @@ class CompiledSimulationProgram:
     executable: Callable[..., PytreeValue]
     """The exact executable selected by workspace planning."""
 
-    static_kwargs: MappingProxyType[str, int]
+    static_kwargs: frozendict[str, int]
     """Bindings used only by eager execution; compiled programs already bind them."""
 
-    widths: MappingProxyType[str, int] = dataclasses.field(
-        default_factory=_empty_widths
-    )
+    widths: frozendict[str, int] = dataclasses.field(default_factory=_empty_widths)
     """Concrete compiler specialization, never a cached budget admission."""
 
     memory: CompilerMemoryReservation | None = None
@@ -118,7 +121,7 @@ class CompiledSimulationProgram:
     compilation. `None` for an eager or host-driven callable, which never
     reaches budgeted dispatch."""
 
-    def __call__(self, **arguments: PytreeValue | ShapeDtypePytree) -> PytreeValue:
+    def __call__(self, **arguments: ArgumentTree) -> PytreeValue:
         """Execute with live arrays; retain no call arguments on the cache entry."""
         return self.executable(**arguments, **self.static_kwargs)
 
@@ -133,9 +136,7 @@ class SimulationDispatchContext:
 
     live_footprint: Callable[[], DeviceBufferFootprint]
     budget_devices: tuple[jax.Device, ...]
-    axis_widths: MappingProxyType[str, int] = dataclasses.field(
-        default_factory=_empty_widths
-    )
+    axis_widths: frozendict[str, int] = dataclasses.field(default_factory=_empty_widths)
     """One common chunk specialization, clamped to each program's own extent."""
 
     def __post_init__(self) -> None:
@@ -167,18 +168,13 @@ class SimulationRuntime:
     )
     """Pure host-operation executable profiles, without call-owned arrays."""
 
-    cache: dict[Hashable, CompiledSimulationProgram] = dataclasses.field(
-        default_factory=dict, repr=False
+    _cache: SharedCache[Hashable, CompiledSimulationProgram] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Executable identities containing abstract metadata only."""
 
-    prepared: dict[tuple[int, str, Hashable], CompiledSimulationProgram] = (
-        dataclasses.field(default_factory=dict, repr=False)
-    )
-    """Selected executable for each period and declared program identity."""
-
-    routes: dict[Hashable, _PreparedRoute] = dataclasses.field(
-        default_factory=dict, repr=False
+    _routes: SharedCache[Hashable, _PreparedRoute] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Static preparation an exact repeat of one abstract signature reuses.
 
@@ -187,19 +183,23 @@ class SimulationRuntime:
     immutable abstract description and compiled code only — never a caller
     array, never an admission or validation verdict. The runtime's own
     configuration (`execution`, `enable_jit`, `agent_devices`) is immutable for
-    the life of one `SimulationRuntime` and therefore constant across this dict,
+    the life of one `SimulationRuntime` and therefore constant across this mapping,
     so it is deliberately absent from the key: a different execution config,
     device order, explicit width or JIT disposition is a different runtime with
     its own empty `routes`.
     """
 
-    in_flight: dict[Hashable, Future[CompiledSimulationProgram]] = dataclasses.field(
-        default_factory=dict, repr=False
+    _in_flight: SharedCache[Hashable, Future[CompiledSimulationProgram]] = (
+        dataclasses.field(default_factory=SharedCache, init=False, repr=False)
     )
     """Transient shared results for keys whose candidates are being compiled."""
 
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
-    """Protect cache ownership and publication while compilation runs outside it."""
+    """Protect cache ownership and publication while compilation runs outside it.
+
+    It makes a lookup and the registration of a compilation one step; the
+    caches replace their own snapshots, and readers take one without it.
+    """
 
     profile_cache_token: ProfileCacheToken = dataclasses.field(
         default_factory=ProfileCacheToken, repr=False
@@ -219,11 +219,21 @@ class SimulationRuntime:
     therefore a new token.
     """
 
+    @property
+    def cache(self) -> frozendict[Hashable, CompiledSimulationProgram]:
+        """The compiled programs published so far."""
+        return self._cache.entries
+
+    @property
+    def routes(self) -> frozendict[Hashable, _PreparedRoute]:
+        """The prepared routes published so far."""
+        return self._routes.entries
+
     def dispatch(
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -280,12 +290,12 @@ class SimulationRuntime:
         *,
         key: Hashable,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
     ) -> (
         tuple[
             CompiledSimulationProgram,
-            Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+            CoreArguments,
         ]
         | None
     ):
@@ -300,22 +310,21 @@ class SimulationRuntime:
 
         Three guards keep the reuse exact. The record must have been published
         for this very `CoreProgram` object, so a rebuilt period program cannot
-        inherit a predecessor's preparation. The builder's result must still be
-        a mapping, the check `materialize_core_program` performs. And the bound,
+        inherit a predecessor's preparation. The builder's result passes
+        `build_core_arguments`, as in `materialize_core_program`. Finally, the
         placed operands must carry exactly the abstract signature the cached
         executable was compiled for — which also settles the donation-candidate
         check, since that reads only the argument names the signature pins. Any
         other outcome is a refusal, never a repair.
         """
-        with self.lock:
-            route = self.routes.get(key)
+        route = self._routes.get(key)
         if route is None or route.source_program is not program:
             return None
-        built = route.argument_builder(
-            _build_context(arguments=arguments, period=period)
+        built = build_core_arguments(
+            program_name=program.name,
+            builder=route.argument_builder,
+            context=_build_context(arguments=arguments, period=period),
         )
-        if not isinstance(built, Mapping):
-            return None
         placed = place_simulation_arguments(
             arguments=built,
             agent_arg_names=route.agent_arg_names,
@@ -344,22 +353,22 @@ class SimulationRuntime:
         signature = _operand_signature(arguments=materialized.arguments)
         if signature is None:
             return
-        with self.lock:
-            self.routes[key] = _PreparedRoute(
-                source_program=program,
-                argument_builder=builder,
-                agent_arg_names=builder.agent_arg_names,
-                requirements=materialized.requirements,
-                widths=compiled.widths,
-                operand_signature=signature,
-                compiled=compiled,
-            )
+        route = _PreparedRoute(
+            source_program=program,
+            argument_builder=builder,
+            agent_arg_names=builder.agent_arg_names,
+            requirements=materialized.requirements,
+            widths=compiled.widths,
+            operand_signature=signature,
+            compiled=compiled,
+        )
+        store_entry(cache=self._routes, key=key, value=route)
 
     def prepare(
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
     ) -> CompiledSimulationProgram:
@@ -372,18 +381,13 @@ class SimulationRuntime:
         materialized = self._materialize(
             program=program, arguments=arguments, period=period, n_agents=n_agents
         )
-        compiled = self._prepare_materialized(program=materialized, n_agents=n_agents)
-        with self.lock:
-            self.prepared[
-                (period, program.name, _func_dedup_key(func=program.function))
-            ] = compiled
-        return compiled
+        return self._prepare_materialized(program=materialized, n_agents=n_agents)
 
     def _materialize(
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
         residency: SimulationDispatchContext | None = None,
@@ -423,10 +427,10 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> CompiledSimulationProgram:
         """Compile an explicitly placed abstract candidate without admitting a call.
 
@@ -451,20 +455,23 @@ class SimulationRuntime:
         self,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         period: int,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         wave: CompilationWave,
         label: str,
         wait: bool = False,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[CompilationWave, ShapeDtypePytree]:
         """Lower an abstract candidate into `wave` and return its output descriptors.
 
         The wave compiles it off the calling thread and publishes the executable
         to the shared compiler cache when it closes. A candidate already in the
         cache is not lowered again. With `wait`, the descriptors are the compiled
         executable's, carrying the shardings the compiler chose.
+
+        Returns:
+            The wave with the candidate added, and its output descriptors.
         """
         materialized = _materialize_abstract(
             runtime=self,
@@ -476,10 +483,9 @@ class SimulationRuntime:
         key = _simulation_lowering_key(
             runtime=self, program=materialized, n_agents=n_agents, widths=widths
         )
-        with self.lock:
-            cached = self.cache.get(key)
+        cached = self._cache.get(key)
         if cached is not None:
-            return cast("jax.stages.Compiled", cached.executable).out_info
+            return wave, cast("jax.stages.Compiled", cached.executable).out_info
         compiler = _SimulationCandidateCompiler(
             program=materialized,
             enable_jit=self.enable_jit,
@@ -520,8 +526,8 @@ class SimulationRuntime:
             )
             require_transfer_headroom(
                 live=live,
-                destination_bytes={},
-                scratch_bytes={},
+                destination_bytes=frozendict({}),
+                scratch_bytes=frozendict({}),
                 budget_bytes=budget,
                 devices=residency.budget_devices,
                 budget_note=self.execution.device_memory_cap_note(),
@@ -578,7 +584,7 @@ class SimulationRuntime:
         *,
         program: MaterializedCoreProgram,
         n_agents: int,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
         abstract_inputs: bool = False,
     ) -> CompiledSimulationProgram:
         """Own one compilation per concrete width without retaining live arguments."""
@@ -586,14 +592,14 @@ class SimulationRuntime:
             runtime=self, program=program, n_agents=n_agents, widths=widths
         )
         with self.lock:
-            cached = self.cache.get(key)
+            cached = self._cache.get(key)
             if cached is not None:
                 return cached
-            future = self.in_flight.get(key)
+            future = self._in_flight.get(key)
             owns_compilation = future is None
             if future is None:
                 future = Future()
-                self.in_flight[key] = future
+                store_entry(cache=self._in_flight, key=key, value=future)
         if not owns_compilation:
             return future.result()
         try:
@@ -610,18 +616,18 @@ class SimulationRuntime:
             )
             with nested_phase(name="simulation_compilation"):
                 compiled = dataclasses.replace(
-                    compile_candidate(widths), widths=MappingProxyType(dict(widths))
+                    compile_candidate(widths), widths=frozendict(widths)
                 )
             if isinstance(compiled.executable, jax.stages.Compiled):
                 compiled = _with_compiler_memory(compiled=compiled)
         except BaseException as error:
             with self.lock:
-                del self.in_flight[key]
+                self._in_flight.discard(selected=partial(operator.eq, key))
                 future.set_exception(error)
             raise
         with self.lock:
-            self.cache[key] = compiled
-            del self.in_flight[key]
+            store_entry(cache=self._cache, key=key, value=compiled)
+            self._in_flight.discard(selected=partial(operator.eq, key))
             future.set_result(compiled)
         return compiled
 
@@ -630,18 +636,17 @@ class SimulationRuntime:
         *,
         executable: jax.stages.Compiled,
         key: Hashable,
-        widths: Mapping[str, int],
+        widths: frozendict[str, int],
     ) -> None:
         """Cache an executable compiled by a wave under its lowering key."""
         compiled = _with_compiler_memory(
             compiled=CompiledSimulationProgram(
                 executable=executable,
-                static_kwargs=MappingProxyType({}),
-                widths=MappingProxyType(dict(widths)),
+                static_kwargs=frozendict({}),
+                widths=frozendict(widths),
             )
         )
-        with self.lock:
-            self.cache.setdefault(key, compiled)
+        self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -667,7 +672,7 @@ class _PreparedRoute:
     requirements: CoreExecutionRequirements
     """Agent-extent descriptor: planner axes and addressed value reads."""
 
-    widths: MappingProxyType[str, int]
+    widths: frozendict[str, int]
     """The selected candidate's width map, reused instead of re-derived.
 
     Pinned from the compiled candidate itself, so an explicit `ExecutionConfig`
@@ -682,9 +687,7 @@ class _PreparedRoute:
     """The selected executable, already owned by the shared compiler cache."""
 
 
-def _operand_signature(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
-) -> Hashable | None:
+def _operand_signature(*, arguments: CoreArguments) -> Hashable | None:
     """Return one argument tree's complete abstract identity.
 
     Tree structure — which also pins the argument names, so an added or dropped
@@ -693,7 +696,7 @@ def _operand_signature(
     static leaf. `None` reports a tree this runtime cannot key on, which sends
     the call down the full validated route rather than guessing.
     """
-    leaves, treedef = jax.tree_util.tree_flatten(dict(arguments))
+    leaves, treedef = jax.tree_util.tree_flatten(arguments)
     signature = (treedef, tuple(_abstract_operand(leaf) for leaf in leaves))
     try:
         hash(signature)
@@ -705,7 +708,7 @@ def _operand_signature(
 def _prepared_route_key(
     *,
     program: CoreProgram,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     period: int,
     n_agents: int,
 ) -> Hashable | None:
@@ -736,7 +739,7 @@ def _simulation_lowering_key(
     runtime: SimulationRuntime,
     program: MaterializedCoreProgram,
     n_agents: int,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
 ) -> Hashable:
     """Return the full compiler-identity key shared by compilation and dispatch.
 
@@ -752,7 +755,7 @@ def _simulation_lowering_key(
         arguments=jax.tree.map(_abstract_operand, program.arguments),
         specialization_key=(
             n_agents,
-            tuple(widths.items()),
+            frozendict(widths),
             runtime.enable_jit,
             runtime.execution.simulation_sharding,
             tuple((device.platform, device.id) for device in runtime.agent_devices),
@@ -768,7 +771,7 @@ def _materialize_abstract(
     *,
     runtime: SimulationRuntime,
     program: CoreProgram,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     period: int,
     n_agents: int,
 ) -> MaterializedCoreProgram:
@@ -864,10 +867,10 @@ def _agent_slice_bytes(*, leaf: jax.Array | HostArray | jax.ShapeDtypeStruct) ->
 def _dispatch_widths(
     *,
     program: MaterializedCoreProgram,
-    configured: Mapping[str, int],
+    configured: frozendict[str, int],
     residency: SimulationDispatchContext | None,
-    width_ceilings: Mapping[str, int] = MappingProxyType({}),
-) -> MappingProxyType[str, int]:
+    width_ceilings: frozendict[str, int] = frozendict({}),
+) -> frozendict[str, int]:
     """Resolve explicit, budgeted, or derived inner simulation widths.
 
     An unbudgeted simulation keeps the complete population in one outer chunk.
@@ -891,7 +894,7 @@ def _dispatch_widths(
                 fixed[AGENT_AXIS] = _unbudgeted_agent_width(
                     program=program, axis=agent_axis
                 )
-        return MappingProxyType(fixed)
+        return frozendict(fixed)
     # Admission normalizes pins against the axis policy and its ceiling. Compare
     # the reservation with that same effective pin, not the original request.
     # Keep the equality guard: an actually different reservation is still an
@@ -913,7 +916,7 @@ def _dispatch_widths(
                 "explicit ExecutionConfig."
             )
         fixed[axis.name] = selected
-    return MappingProxyType(fixed)
+    return frozendict(fixed)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -924,7 +927,7 @@ class _CachedSimulationCandidateCompiler:
     program: MaterializedCoreProgram
     n_agents: int
 
-    def __call__(self, widths: Mapping[str, int]) -> CompiledSimulationProgram:
+    def __call__(self, widths: frozendict[str, int]) -> CompiledSimulationProgram:
         return self.runtime.compile_candidate(
             program=self.program, n_agents=self.n_agents, widths=widths
         )
@@ -948,9 +951,7 @@ def _simulation_memory(
     return compiled.memory
 
 
-def _require_abstract_arguments(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
-) -> None:
+def _require_abstract_arguments(*, arguments: CoreArguments) -> None:
     """Require shape-only leaves with explicit layouts before abstract lowering."""
     if any(
         not isinstance(leaf, jax.ShapeDtypeStruct)
@@ -968,7 +969,7 @@ class _SimulationResidentBytes:
     """Call-owned inventory outside this candidate's compiler-counted operands."""
 
     live: DeviceBufferFootprint
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]
+    arguments: CoreArguments
     devices: tuple[jax.Device, ...]
 
     def __call__(self, compiled: CompiledSimulationProgram) -> int:
@@ -993,7 +994,7 @@ def execute_simulation_program(
     programs: SimulationPrograms,
     family: str,
     period: int,
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     n_agents: int,
 ) -> PytreeValue:
     """Dispatch one family's published program for the current period.
@@ -1004,6 +1005,20 @@ def execute_simulation_program(
     if programs.executor is None:
         msg = "Simulation programs require a call-local executor before dispatch."
         raise ExecutionPlanningError(msg)
+    return programs.executor.dispatch(
+        program=simulation_family_program(
+            programs=programs, family=family, period=period
+        ),
+        arguments=arguments,
+        period=period,
+        n_agents=n_agents,
+    )
+
+
+def simulation_family_program(
+    *, programs: SimulationPrograms, family: str, period: int
+) -> CoreProgram:
+    """Return one family's published program for `period`."""
     families = {
         "decision": programs.forward_decision,
         "transition": programs.transition,
@@ -1017,12 +1032,7 @@ def execute_simulation_program(
         "exit_full": programs.exit_full,
         "exit_participating": programs.exit_participating,
     }
-    return programs.executor.dispatch(
-        program=families[family][period],
-        arguments=arguments,
-        period=period,
-        n_agents=n_agents,
-    )
+    return families[family][period]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1047,18 +1057,18 @@ class _SimulationCandidateCompiler:
     shard_agents: bool = False
     """Place the independent agent loop inside the selected device partitions."""
 
-    def __call__(self, widths: Mapping[str, int]) -> CompiledSimulationProgram:
+    def __call__(self, widths: frozendict[str, int]) -> CompiledSimulationProgram:
         """Return the executable for exactly these proposed static widths."""
         if not self.enable_jit:
             function, _, static_kwargs = self._bound(widths)
             return CompiledSimulationProgram(
-                executable=function, static_kwargs=MappingProxyType(static_kwargs)
+                executable=function, static_kwargs=static_kwargs
             )
         return CompiledSimulationProgram(
-            executable=self.lower(widths).compile(), static_kwargs=MappingProxyType({})
+            executable=self.lower(widths).compile(), static_kwargs=frozendict({})
         )
 
-    def lower(self, widths: Mapping[str, int]) -> jax.stages.Lowered:
+    def lower(self, widths: frozendict[str, int]) -> jax.stages.Lowered:
         """Trace and lower the program at exactly these proposed static widths.
 
         Lowering binds the program to a mesh over the agent devices, so its
@@ -1073,8 +1083,18 @@ class _SimulationCandidateCompiler:
             (jax.sharding.AxisType.Auto,),
             devices=self.agent_devices,
         )
+        static_names = tuple(
+            axis.width_keyword
+            for axis in self.program.requirements.axes
+            if axis.width_keyword in static_kwargs
+        )
+        if (
+            AGENT_WIDTH_KEYWORD in static_kwargs
+            and AGENT_WIDTH_KEYWORD not in static_names
+        ):
+            static_names += (AGENT_WIDTH_KEYWORD,)
         with jax.set_mesh(mesh):
-            lowered = jax.jit(function, static_argnames=tuple(static_kwargs)).lower(
+            lowered = jax.jit(function, static_argnames=static_names).lower(
                 **arguments, **static_kwargs
             )
         _assert_lowered_output_tree(
@@ -1085,8 +1105,10 @@ class _SimulationCandidateCompiler:
         return lowered
 
     def _bound(
-        self, widths: Mapping[str, int]
-    ) -> tuple[Callable[..., PytreeValue], Mapping[str, ArgumentTree], dict[str, int]]:
+        self, widths: frozendict[str, int]
+    ) -> tuple[
+        Callable[..., PytreeValue], frozendict[str, ArgumentTree], frozendict[str, int]
+    ]:
         """Return the callable, its dynamic arguments and its static keywords."""
         if (
             self.shard_agents
@@ -1103,7 +1125,7 @@ class _SimulationCandidateCompiler:
         if self.program.disposition is CoreExecutionDisposition.HOST_DRIVEN:
             function = self.program.function
             arguments = self.program.arguments
-            static_kwargs = {AGENT_WIDTH_KEYWORD: self.agent_width}
+            static_kwargs = frozendict({AGENT_WIDTH_KEYWORD: self.agent_width})
         else:
             transfers = tuple(
                 resolve_value_transfer(
@@ -1127,8 +1149,9 @@ class _SimulationCandidateCompiler:
             )
             function = resolved.function
             arguments = resolved.arguments
-            static_kwargs = dict(resolved.static_kwargs)
-            static_kwargs.setdefault(AGENT_WIDTH_KEYWORD, self.agent_width)
+            static_kwargs = resolved.static_kwargs
+            if AGENT_WIDTH_KEYWORD not in static_kwargs:
+                static_kwargs = static_kwargs | {AGENT_WIDTH_KEYWORD: self.agent_width}
         if self.shard_agents and len(self.agent_devices) > 1:
             # Read the declaration through any keyword binding the model layer
             # wrapped around the body -- a regime's fixed params arrive as a
@@ -1153,7 +1176,7 @@ class _SimulationCandidateCompiler:
                 )
                 # The wrapper binds only widths and immutable layout metadata;
                 # caller arrays remain dynamic inputs of the existing executable.
-                static_kwargs = {}
+                static_kwargs = frozendict()
         return function, arguments, static_kwargs
 
 
@@ -1174,16 +1197,12 @@ def _with_agent_extent(*, program: CoreProgram, n_agents: int) -> CoreProgram:
     )
 
 
-def _build_context(
-    *, arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree], period: int
-) -> SimulationBuildContext:
+def _build_context(*, arguments: CoreArguments, period: int) -> SimulationBuildContext:
     """Carry complete invocation operands without retaining a simulated population."""
     return SimulationBuildContext(
-        state_action_space=None,
-        next_regime_to_V_arr={},
-        next_regime_to_continuation={},
-        flat_params={},
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        flat_params=frozendict(),
         period=period,
-        ages=None,
-        call_arguments=MappingProxyType(dict(sorted(arguments.items()))),
+        call_arguments=arguments,
     )

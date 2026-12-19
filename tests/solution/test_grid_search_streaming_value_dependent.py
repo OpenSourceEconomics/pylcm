@@ -1,7 +1,6 @@
 """Streamed GridSearch preserves every value-dependent input channel."""
 
 from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -16,6 +15,7 @@ from _lcm.execution.core_program import (
     CoreProgram,
     MaterializedCoreProgram,
     ReducedAxis,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     resolve_core_program,
@@ -59,7 +59,7 @@ def _materialize_program(
     params: UserParams,
 ) -> tuple[_GridSearchArgumentBuilder, MaterializedCoreProgram, FloatND]:
     """Build exactly the program arguments used by backward induction."""
-    flat_params = model._process_params(params)
+    flat_params = model._process_params(params=params)
     next_V, next_continuation, next_edges = _build_continuation_templates(
         regimes=model._regimes,
         flat_params=flat_params,
@@ -75,15 +75,17 @@ def _materialize_program(
     kernel = regime.solution.period_kernels[0]
     assert isinstance(kernel, _GridSearchPeriodKernel)
     program = core_program_graph(kernel=kernel)["main"]
-    context = CoreBuildContext(
+    context = SolveBuildContext(
         state_action_space=regime.solution.state_action_space(
-            regime_params=regime_kernel_params(flat_params, regime_name=regime_name)
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=regime_name
+            )
         ),
         next_regime_to_V_arr=next_V,
         next_regime_to_continuation=next_continuation,
         flat_params=flat_params,
         period=0,
-        ages=model.ages,
+        ages=model._time,
         edge_regime_to_V_arr=edge_kwargs.get("edge_regime_to_V_arr"),
     )
     builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
@@ -189,7 +191,9 @@ def test_value_dependent_model_declares_its_required_program_disposition(
     )
     resolved = resolve_core_program(
         program=program,
-        tile_widths={axis.name: axis.extent for axis in program.requirements.axes},
+        tile_widths=frozendict(
+            {axis.name: axis.extent for axis in program.requirements.axes}
+        ),
         input_transfer_plan=transfer_plan,
     )
     actual = resolved.function(**resolved.arguments, **resolved.static_kwargs)
@@ -203,7 +207,7 @@ def test_value_dependent_model_declares_its_required_program_disposition(
 def _observable_Q_and_F(
     *,
     choice: jax.Array,
-    next_regime_to_V_arr: Mapping[RegimeName, jax.Array],
+    next_regime_to_V_arr: frozendict[RegimeName, jax.Array],
     edge_reference_regime_to_V_arr: Mapping[RegimeName, jax.Array],
     edge_reference_regime_to_params: Mapping[RegimeName, Mapping[str, jax.Array]],
 ) -> tuple[jax.Array, jax.Array]:
@@ -223,7 +227,7 @@ def _observable_route() -> tuple[
     """Build a dense oracle and a non-production streamed reference program."""
     dense = get_max_Q_over_a(
         Q_and_F=with_member_axis(_observable_Q_and_F),
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("choice",),
         state_names=(),
         members=SELF,
@@ -231,20 +235,22 @@ def _observable_route() -> tuple[
     )
     streamed = get_streaming_max_Q_over_a(
         Q_and_F=with_member_axis(_observable_Q_and_F),
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("choice",),
         state_names=(),
         members=SELF,
         pareto_weights=SELF_PARETO_WEIGHTS,
     )
-    arguments: Mapping[str, PytreeValue] = MappingProxyType(
+    arguments: Mapping[str, PytreeValue] = frozendict(
         {
             "choice": jnp.asarray([0.0, 1.0, 2.0]),
-            "next_regime_to_V_arr": {"target": jnp.asarray([10.0])},
-            "edge_reference_regime_to_V_arr": {"outside": jnp.asarray([40.0])},
-            "edge_reference_regime_to_params": {
-                "outside": {"offset": jnp.asarray(50.0)}
-            },
+            "next_regime_to_V_arr": frozendict({"target": jnp.asarray([10.0])}),
+            "edge_reference_regime_to_V_arr": frozendict(
+                {"outside": jnp.asarray([40.0])}
+            ),
+            "edge_reference_regime_to_params": frozendict(
+                {"outside": frozendict({"offset": jnp.asarray(50.0)})}
+            ),
         }
     )
     declaration = CoreProgram(
@@ -281,12 +287,10 @@ def _observable_route() -> tuple[
     program = materialize_core_program(
         program=declaration,
         context=CoreBuildContext(
-            state_action_space=None,
-            next_regime_to_V_arr={},
-            next_regime_to_continuation={},
-            flat_params={},
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            flat_params=frozendict(),
             period=0,
-            ages=None,
         ),
     )
     return cast("Callable[..., FloatND | tuple[FloatND, BoolND]]", dense), program
@@ -299,7 +303,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
     dense = dense_function(**program.arguments)
     resolved = resolve_core_program(
         program=program,
-        tile_widths={"action_product": width},
+        tile_widths=frozendict({"action_product": width}),
         input_transfer_plan=_aligned_transfer_plan(program=program),
     )
     eager = resolved.function(**resolved.arguments, **resolved.static_kwargs)
@@ -319,7 +323,7 @@ def test_value_dependent_reference_matches_dense_eager_jit_and_aot(width: int) -
 def _consent_edge_kwargs() -> Mapping[str, Mapping[str, ValueTemplate]]:
     """Build the gated-edge kernel argument of the consent fixture's source regime."""
     model = _gated_full_topology_model()
-    flat_params = model._process_params({"discount_factor": 0.95})
+    flat_params = model._process_params(params={"discount_factor": 0.95})
     _next_V, _next_continuation, next_edges = _build_continuation_templates(
         regimes=model._regimes,
         flat_params=flat_params,
@@ -341,16 +345,16 @@ def test_edge_kwargs_round_trip_through_jax_tree_utilities() -> None:
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(rebuilt), {name: tuple(value) for name, value in rebuilt.items()}) == (
-        MappingProxyType,
+        frozendict,
         {name: tuple(value) for name, value in edge_kwargs.items()},
     )
 
 
 def _zero_values[Key: Hashable](
     *, templates: Mapping[Key, jax.ShapeDtypeStruct]
-) -> MappingProxyType[Key, FloatND]:
+) -> frozendict[Key, FloatND]:
     """Return a zero array laid out like each abstract template, under its key."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: jax.device_put(jnp.zeros(t.shape, t.dtype), t.sharding)
             for name, t in templates.items()

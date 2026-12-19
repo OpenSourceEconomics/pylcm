@@ -176,12 +176,25 @@ def _projected_x_from_wealth(wealth: ContinuousState) -> DiscreteState:
     return jnp.where(wealth > _GATE_WEALTH_THRESHOLD, 1, 0).astype(jnp.int32)
 
 
+def _reversed_level(level: DiscreteState) -> DiscreteState:
+    """Send each level to the opposite end of the grid."""
+    return _LEVEL_EXTENT - 1 - level
+
+
+def _utility_of_x_and_level(
+    *, consumption: ContinuousAction, x: DiscreteState, level: DiscreteState
+) -> FloatND:
+    return jnp.log(consumption) * (1.0 + 0.1 * x + 0.05 * level)
+
+
 def build_model(
     *,
     devices: tuple[int, ...],
     sharded: tuple[StateName, ...],
     projection_reads: Literal["level", "wealth"] = "level",
     gated: bool = True,
+    level_into_mate: Literal["fixed", "reversed"] = "fixed",
+    solo_level: Literal["absent", "identity", "reversed"] = "absent",
 ) -> Model:
     """Build the solo/pair/mate/dead topology whose gated edge falls back into `solo`.
 
@@ -198,6 +211,10 @@ def build_model(
             own continuous state.
         gated: Whether `pair` leaves into `mate` through a gated edge or an
             ordinary Markov one.
+        level_into_mate: The law of `level` from `pair` into `mate`: kept, or
+            reversed so that a read of `mate`'s value crosses `level` codes.
+        solo_level: Whether the fallback regime `solo` also carries `level`, and
+            then whether the fallback's projection keeps or reverses it.
 
     Returns:
         The model.
@@ -216,7 +233,16 @@ def build_model(
                     "only": MemberRoute(
                         fallback=ProjectedRegimeValue(
                             regime="solo",
-                            projection={"wealth": _projected_wealth, "x": projected_x},
+                            projection={"wealth": _projected_wealth, "x": projected_x}
+                            | (
+                                {}
+                                if solo_level == "absent"
+                                else {
+                                    "level": fixed_transition("level")
+                                    if solo_level == "identity"
+                                    else _reversed_level
+                                }
+                            ),
                         )
                     )
                 },
@@ -231,11 +257,20 @@ def build_model(
         states={"wealth": _WEALTH},
         actions={"consumption": _CONSUMPTION},
         constraints={"positive_bequest_wealth": _positive_bequest_wealth},
-        functions={"utility": _utility_of_x},
+        functions={
+            "utility": _utility_of_x
+            if solo_level == "absent"
+            else _utility_of_x_and_level
+        },
         state_transitions={
             "wealth": _next_wealth,
             "x": {"solo": fixed_transition("x")},
-        },
+        }
+        | (
+            {}
+            if solo_level == "absent"
+            else {"level": {"solo": fixed_transition("level")}}
+        ),
     )
     pair = Regime(
         states={"wealth": _WEALTH},
@@ -246,7 +281,9 @@ def build_model(
             "wealth": _next_wealth,
             "level": {
                 "pair": fixed_transition("level"),
-                "mate": fixed_transition("level"),
+                "mate": fixed_transition("level")
+                if level_into_mate == "fixed"
+                else _reversed_level,
             },
         },
     )

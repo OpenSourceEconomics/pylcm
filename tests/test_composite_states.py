@@ -152,9 +152,9 @@ def _model(
 ) -> Model:
     """Counters move in `alive`, freeze in `retired`, and `dead` is terminal."""
     alive = Regime(
-        states={name: DiscreteGrid(_Count) for name in _MEMBERS}
+        states={name: DiscreteGrid(category_class=_Count) for name in _MEMBERS}
         | {
-            "offer": DiscreteGrid(_Offer),
+            "offer": DiscreteGrid(category_class=_Offer),
             "wealth": LinSpacedGrid(start=1, stop=4, n_points=4),
         },
         state_transitions={
@@ -165,7 +165,7 @@ def _model(
             "wealth": _next_wealth,
         },
         actions={
-            "choice": DiscreteGrid(_Choice),
+            "choice": DiscreteGrid(category_class=_Choice),
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
         },
         functions={"utility": _utility},
@@ -177,7 +177,7 @@ def _model(
         | dict(extra_constraints or {}),
     )
     retired = Regime(
-        states={name: DiscreteGrid(_Count) for name in _MEMBERS}
+        states={name: DiscreteGrid(category_class=_Count) for name in _MEMBERS}
         | ({} if retired_count_c is None else {"count_c": retired_count_c}),
         state_transitions={name: fixed_transition(name) for name in _MEMBERS},
         functions={"utility": _retired_utility},
@@ -398,7 +398,10 @@ class _WideCount:
 def test_member_held_on_different_grids_is_refused() -> None:
     """Every carrying regime must hold a member on one grid."""
     with pytest.raises(ModelInitializationError, match="count_c"):
-        _model(composite_states=_history(), retired_count_c=DiscreteGrid(_WideCount))
+        _model(
+            composite_states=_history(),
+            retired_count_c=DiscreteGrid(category_class=_WideCount),
+        )
 
 
 def _always(*, choice: DiscreteAction) -> BoolND:
@@ -459,7 +462,7 @@ def _two_bit_model(
     return Model(
         regimes={
             "live": Regime(
-                states={"a": a_grid, "b": DiscreteGrid(_Bit)},
+                states={"a": a_grid, "b": DiscreteGrid(category_class=_Bit)},
                 actions={"choice": choice_grid},
                 state_transitions=transitions,
                 functions={"utility": _bit_utility},
@@ -484,7 +487,7 @@ def test_member_on_a_value_grid_is_refused() -> None:
     with pytest.raises(ModelInitializationError, match=r"'a'.*values"):
         _two_bit_model(
             a_grid=DiscreteGrid(values=np.array([10, 20])),
-            choice_grid=DiscreteGrid(_Bit),
+            choice_grid=DiscreteGrid(category_class=_Bit),
             transitions={"a": fixed_transition("a"), "b": _next_b_from_choice},
         )
 
@@ -493,7 +496,7 @@ def test_member_law_reading_a_value_grid_is_refused() -> None:
     """A member law reading a variable declared by its values names that input."""
     with pytest.raises(ModelInitializationError, match=r"next_a.*'choice'"):
         _two_bit_model(
-            a_grid=DiscreteGrid(_Bit),
+            a_grid=DiscreteGrid(category_class=_Bit),
             choice_grid=DiscreteGrid(values=np.array([10, 20])),
             transitions={"a": _next_a_from_numeric_choice, "b": fixed_transition("b")},
         )

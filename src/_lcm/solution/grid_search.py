@@ -19,11 +19,10 @@ import functools
 import inspect
 import logging
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -31,12 +30,6 @@ from beartype import beartype
 from dags import with_signature
 
 from _lcm.beartype_conf import REGIME_CONF
-
-if TYPE_CHECKING:
-    from _lcm.current_iid import CurrentIIDPlan
-else:
-    # The innovation registry reaches this solver through the public Regime facade.
-    type CurrentIIDPlan = object
 from _lcm.constraints.routes import (
     ConstraintRoute,
     ConstraintRouteKey,
@@ -44,20 +37,24 @@ from _lcm.constraints.routes import (
 )
 from _lcm.continuation import EGMContinuationLayout
 from _lcm.engine import (
+    CurrentIIDPlan,
     StateActionSpace,
     _build_regime_sharding,
     _RegimeSharding,
     placed_devices_for_ids,
 )
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     InvariantBinding,
     ReducedAxis,
+    SolveBuildContext,
     TiledOutputAxis,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.invariant_blocks import block_state_action_space
 from _lcm.execution.output_layout import (
@@ -93,10 +90,12 @@ from _lcm.solution.feasibility import (
     FeasibilityKernelOutput,
     _fail_if_feasibility_count_exceeds_capacity,
     get_feasibility_count_dtype,
+    output_channels,
 )
 from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin
 from _lcm.typing import (
+    ArgumentTree,
     FlatParams,
     LandingCheck,
     PytreeValue,
@@ -104,18 +103,37 @@ from _lcm.typing import (
     QAndFFunction,
     ReferenceName,
     RegimeName,
-    ShapeDtypePytree,
     StateName,
     ValueTemplate,
 )
+from _lcm.utils.containers import by_position
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
-    BoolND,
     FloatND,
     IntND,
     ScalarBool,
+)
+lazy from _lcm.current_iid import (
+    CURRENT_IID_ARGUMENT,
+    CURRENT_IID_NODES_ARGUMENT,
+    CURRENT_IID_ROWS_ARGUMENT,
+)
+lazy from _lcm.regime_building.age_normalization import continuation_info_lookup
+lazy from _lcm.regime_building.decoupled import get_decoupled_max_Q_over_a
+lazy from _lcm.regime_building.max_Q_over_a import (
+    continuation_in_axes,
+    get_action_partitioned_max_Q_over_a,
+    get_max_Q_over_a,
+    get_streaming_max_Q_over_a,
+)
+lazy from _lcm.regime_building.Q_and_F import has_objective_profile, runtime_bound_specs
+lazy from _lcm.solution.landing_counts import (
+    LandingCountedGridSearch,
+    fail_on_reached_landings,
+    get_landing_counting_max_Q_over_a,
+    landing_checks_of,
 )
 
 # Planner name of the flattened Cartesian action axis grid search reduces.
@@ -179,6 +197,22 @@ def _select_width_keyword(*, context: SolverBuildContext, prefix: str) -> str:
         suffix += 1
         candidate = f"{prefix}_{suffix}"
     return candidate
+
+
+type _ProgramKey = tuple[int, frozendict[RegimeName, tuple[StateName, ...]]]
+
+
+def _co_map_target_states(
+    *, context: SolverBuildContext, step: int, target_regimes: tuple[RegimeName, ...]
+) -> frozendict[RegimeName, tuple[StateName, ...]]:
+    """Read each continuation layout on its target-period grid."""
+    if not context.co_map_state_names:
+        return frozendict()
+    target_info = continuation_info_lookup(
+        period_to_regime_v_interp=context.period_to_regime_v_interp,
+        regime_to_v_interpolation_info=context.regime_to_v_interpolation_info,
+    )(step)
+    return frozendict({name: target_info[name].state_names for name in target_regimes})
 
 
 @beartype(conf=REGIME_CONF)
@@ -292,36 +326,16 @@ class GridSearch(Solver):
             ),
         )
 
-    def build_period_kernels(  # noqa: PLR0915
-        self, *, context: SolverBuildContext
-    ) -> SolutionKernels:
+    def build_period_kernels(self, *, context: SolverBuildContext) -> SolutionKernels:
         """Build one max-Q-over-a period adapter per period.
 
-        Periods sharing the same Q_and_F object reuse the same selected program
+        Periods sharing the same Q_and_F object and target layouts reuse the program
         function so the execution layer can deduplicate their lowerings. An eligible
         route constructs only the streamed function; its dense evaluator remains an
         independently constructed test oracle rather than a second production path.
         """
-        from _lcm.regime_building.decoupled import (  # noqa: PLC0415
-            get_decoupled_max_Q_over_a,
-        )
-        from _lcm.regime_building.max_Q_over_a import (  # noqa: PLC0415
-            get_action_partitioned_max_Q_over_a,
-            get_max_Q_over_a,
-            get_streaming_max_Q_over_a,
-        )
-        from _lcm.regime_building.Q_and_F import (  # noqa: PLC0415
-            has_objective_profile,
-            runtime_bound_specs,
-        )
-        from _lcm.solution.landing_counts import (  # noqa: PLC0415
-            LandingCountedGridSearch,
-            get_landing_counting_max_Q_over_a,
-            landing_checks_of,
-        )
-
-        program_functions: dict[int, Callable[..., PytreeValue]] = {}
-        broadcast_extents: dict[int, int] = {}
+        program_functions: dict[_ProgramKey, Callable[..., PytreeValue]] = {}
+        broadcast_extents: dict[_ProgramKey, int] = {}
         result: dict[int, PeriodKernel] = {}
         action_streaming = _classify_action_streaming(context=context)
         stream_actions = action_streaming is _ActionStreamingDisposition.STREAMED
@@ -361,10 +375,9 @@ class GridSearch(Solver):
             _select_cell_width_keyword(context=context) if cell_extent > 1 else None
         )
         n_discrete_action_axes = len(context.state_action_space.discrete_actions)
-        flattened_bound_programs: set[int] = set()
+        flattened_bound_programs: set[_ProgramKey] = set()
         for step, Q_and_F in context.Q_and_F_functions.items():
             current_iid_plan = context.current_iid_plans.get(step)
-            q_id = id(current_iid_plan) if current_iid_plan is not None else id(Q_and_F)
             target_regimes = (
                 ()
                 if step == context.solution_reachability.n_steps - 1
@@ -372,6 +385,13 @@ class GridSearch(Solver):
                     step=step,
                     source=context.regime_name,
                 )
+            )
+            target_states = _co_map_target_states(
+                context=context, step=step, target_regimes=target_regimes
+            )
+            q_id: _ProgramKey = (
+                id(current_iid_plan) if current_iid_plan is not None else id(Q_and_F),
+                target_states,
             )
             if q_id not in program_functions:
                 broadcast_state_names = (
@@ -386,7 +406,7 @@ class GridSearch(Solver):
                 )
                 common_kwargs = {
                     "Q_and_F": Q_and_F,
-                    "batch_sizes": dict.fromkeys(
+                    "batch_sizes": frozendict.fromkeys(
                         context.state_action_space.state_names, 0
                     ),
                     "action_names": action_names,
@@ -395,10 +415,9 @@ class GridSearch(Solver):
                     "untiled_state_names": untiled_state_names,
                     "broadcast_state_names": broadcast_state_names,
                     "co_map_state_names": context.co_map_state_names,
-                    # Periods sharing one `Q_and_F` share its target tuple.
-                    "co_map_v_arr_in_axes": tuple(
-                        MappingProxyType({name: axes[name] for name in target_regimes})
-                        for axes in context.co_map_v_arr_in_axes
+                    "co_map_v_arr_in_axes": continuation_in_axes(
+                        co_map_state_names=context.co_map_state_names,
+                        target_states=target_states,
                     ),
                     "members": context.members,
                     "pareto_weights": context.pareto_weights,
@@ -407,7 +426,7 @@ class GridSearch(Solver):
                     _fail_if_decoupled_route_is_unsupported(
                         context=context, Q_and_F=Q_and_F
                     )
-                    program_functions[q_id] = get_decoupled_max_Q_over_a(
+                    reducer = get_decoupled_max_Q_over_a(
                         Q_and_F=Q_and_F,
                         batch_sizes=common_kwargs["batch_sizes"],
                         action_names=action_names,
@@ -423,13 +442,13 @@ class GridSearch(Solver):
                         pareto_weights=context.pareto_weights,
                     )
                 elif landing_checks_of(Q_and_F):
-                    program_functions[q_id] = get_landing_counting_max_Q_over_a(
+                    reducer = get_landing_counting_max_Q_over_a(
                         **common_kwargs,
                         n_discrete_action_axes=n_discrete_action_axes,
                         has_taste_shocks=context.has_taste_shocks,
                     )
                 elif action_partition_mesh is not None:
-                    program_functions[q_id] = get_action_partitioned_max_Q_over_a(
+                    reducer = get_action_partitioned_max_Q_over_a(
                         Q_and_F=Q_and_F,
                         batch_sizes=common_kwargs["batch_sizes"],
                         action_names=action_names,
@@ -444,9 +463,10 @@ class GridSearch(Solver):
                         pareto_weights=context.pareto_weights,
                     )
                 else:
-                    program_functions[q_id] = (
+                    reducer = (
                         get_streaming_max_Q_over_a(
                             **common_kwargs,
+                            co_map_target_states=target_states,
                             current_iid_plan=current_iid_plan,
                             action_width_keyword=action_width_keyword,
                         )
@@ -460,10 +480,8 @@ class GridSearch(Solver):
                             current_iid_plan=current_iid_plan,
                         )
                     )
-                reducer = program_functions[q_id]
                 counted = CountedGridSearch(
-                    function=cast("Callable[..., tuple[FloatND, BoolND]]", reducer),
-                    current_iid=current_iid_plan is not None,
+                    function=reducer, current_iid=current_iid_plan is not None
                 )
                 program_functions[q_id] = with_signature(
                     LandingCountedGridSearch(counted=counted)
@@ -474,12 +492,13 @@ class GridSearch(Solver):
                 )
             n_runtime_bounds = len(runtime_bound_specs(function=Q_and_F))
             if n_runtime_bounds and q_id not in flattened_bound_programs:
-                reducer = program_functions[q_id]
+                counted_program = program_functions[q_id]
                 program_functions[q_id] = with_signature(
                     _FlattenBoundedGridSearch(
-                        function=reducer, landings=bool(landing_checks_of(Q_and_F))
+                        function=counted_program,
+                        landings=bool(landing_checks_of(Q_and_F)),
                     ),
-                    args=list(inspect.signature(reducer).parameters),
+                    args=list(inspect.signature(counted_program).parameters),
                     enforce=False,
                 )
                 flattened_bound_programs.add(q_id)
@@ -521,18 +540,11 @@ class GridSearch(Solver):
                 ),
                 value_reads=value_reads,
             )
-            # A bound continuation needs its selected-view transfer, and a value
-            # placed on other devices its cross-device transfer, even when all
-            # local state and action products have extent one. "Dense"
-            # arithmetic must not bypass the engine's value-read planning.
-            requires_plan = (
-                bool(requirements.axes)
-                or bool(context.invariant_bindings)
-                or any(
-                    read.target.regime in context.regimes_on_other_devices
-                    for read in value_reads
-                )
-            )
+            # A bound continuation needs its selected-view transfer even when all
+            # local state and action products have extent one. A read of a value
+            # on other devices needs no rule here: the engine plans any program
+            # that reads across devices.
+            requires_plan = bool(requirements.axes) or bool(context.invariant_bindings)
             program = CoreProgram(
                 name="main",
                 function=program_functions[q_id],
@@ -574,15 +586,15 @@ class GridSearch(Solver):
             )
             result[step] = _GridSearchPeriodKernel(
                 current_iid=current_iid_plan is not None,
-                _core_programs=MappingProxyType({"main": program})
+                _core_programs=frozendict({"main": program})
                 if not context.invariant_bindings
                 else _bound_programs(program=program, context=context),
                 landing_checks=landing_checks_of(Q_and_F),
                 n_runtime_bounds=n_runtime_bounds,
             )
         return SolutionKernels(
-            period_kernels=MappingProxyType(result),
-            period_group_keys=MappingProxyType(
+            period_kernels=frozendict(result),
+            period_group_keys=frozendict(
                 {
                     step: (
                         "current-iid",
@@ -601,7 +613,7 @@ class GridSearch(Solver):
 
 def _bound_programs(
     *, program: CoreProgram, context: SolverBuildContext
-) -> MappingProxyType[str, CoreProgram]:
+) -> frozendict[str, CoreProgram]:
     """Declare one copy of `program` per code of the regime's blocked state.
 
     Each copy is named after its code, bound to it, and owns the reads `program`
@@ -629,7 +641,7 @@ def _bound_programs(
                 family=program.name,
             ),
         )
-    return MappingProxyType(programs)
+    return frozendict(programs)
 
 
 def _action_partition_mesh(
@@ -664,6 +676,7 @@ def _action_partition_mesh(
         )
         raise ExecutionPlanningError(msg)
     plan = _build_regime_sharding(
+        state_order=context.state_action_space.state_names,
         grids=context.grids,
         sharded_state_names=context.sharded_state_names,
         devices=placed_devices_for_ids(submesh_device_ids=context.submesh_device_ids),
@@ -698,8 +711,6 @@ def _fail_if_decoupled_route_is_unsupported(
     *, context: SolverBuildContext, Q_and_F: QAndFFunction
 ) -> None:
     """Refuse a `Decoupled` regime on a route its reduction does not cover."""
-    from _lcm.solution.landing_counts import landing_checks_of  # noqa: PLC0415
-
     unsupported = [
         reason
         for failed, reason in (
@@ -722,9 +733,6 @@ def _classify_action_streaming(
     *, context: SolverBuildContext
 ) -> _ActionStreamingDisposition:
     """Classify one solve route without conflating dense and unsupported cases."""
-    from _lcm.regime_building.Q_and_F import has_objective_profile  # noqa: PLC0415
-    from _lcm.solution.landing_counts import landing_checks_of  # noqa: PLC0415
-
     action_extents = context.state_action_space.actions_grid_shapes
     if context.has_taste_shocks and not context.state_action_space.discrete_actions:
         disposition = (
@@ -791,12 +799,12 @@ def _edge_reference_regimes_for_targets(
 ) -> tuple[RegimeName, ...]:
     """Return only edge references read by targets reachable this period."""
     law = context.laws[context.regime_name]
-    references: list[RegimeName] = []
+    references: set[RegimeName] = set()
     for target in target_regimes:
         edge = law.gated_edges.get(target)
         if edge is not None:
-            references.extend(edge.reference_regimes(phases=("solve",)))
-    return tuple(dict.fromkeys(references))
+            references.update(edge.reference_regimes(phases=("solve",)))
+    return tuple(name for name in context.regime_names_by_id if name in references)
 
 
 def _value_reads(
@@ -872,17 +880,6 @@ def _value_read(
     )
 
 
-def _value_argument(
-    values: Mapping[RegimeName, ValueTemplate],
-) -> PytreeValue | ShapeDtypePytree:
-    """Pass a per-regime value mapping as one program argument.
-
-    The mapping is concrete when the program is called and abstract when it is
-    lowered, never mixed, which its static type cannot express.
-    """
-    return cast("PytreeValue | ShapeDtypePytree", values)
-
-
 @dataclass(frozen=True, kw_only=True)
 class _GridSearchArgumentBuilder:
     """Build the one GridSearch program's arguments for lowering and execution."""
@@ -895,40 +892,37 @@ class _GridSearchArgumentBuilder:
     edge_reference_regimes: tuple[RegimeName, ...] = ()
     edge_target_regimes: tuple[RegimeName, ...] = ()
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         """Return the exact kwargs shared by lowering and the runtime call."""
-        state_action_space = cast("StateActionSpace", context.state_action_space)
+        context = solve_context(context)
+        state_action_space = context.state_action_space
         next_regime_to_V_arr = context.next_regime_to_V_arr
-        flat_params = cast("FlatParams", context.flat_params)
-        ages = cast("TimeAxis", context.ages)
+        flat_params = context.flat_params
+        ages = context.ages
         raw_next_regime_to_V_arr = next_regime_to_V_arr
         next_regime_to_V_arr = self._with_edge_substitution(
-            next_regime_to_V_arr=MappingProxyType(
+            next_regime_to_V_arr=frozendict(
                 {name: raw_next_regime_to_V_arr[name] for name in self.target_regimes}
             ),
             edge_regime_to_V_arr=context.edge_regime_to_V_arr,
         )
-        arguments: dict[ReferenceName, PytreeValue | ShapeDtypePytree] = {
-            **dict(state_action_space.states),
-            **dict(state_action_space.actions),
-            "next_regime_to_V_arr": _value_argument(next_regime_to_V_arr),
-            **dict(regime_kernel_params(flat_params, regime_name=self.regime_name)),
+        arguments: dict[ReferenceName, ArgumentTree] = {
+            **state_action_space.states,
+            **state_action_space.actions,
+            "next_regime_to_V_arr": next_regime_to_V_arr,
+            **regime_kernel_params(
+                flat_params=flat_params, regime_name=self.regime_name
+            ),
             "period": jnp.int32(context.period),
             "age": ages.values[context.period],
         }
         if self.current_iid_plan is not None:
-            from _lcm.current_iid import (  # noqa: PLC0415
-                CURRENT_IID_ARGUMENT,
-                CURRENT_IID_NODES_ARGUMENT,
-                CURRENT_IID_ROWS_ARGUMENT,
+            arguments[CURRENT_IID_ARGUMENT] = frozendict(
+                {
+                    name: flat_params.get(name, frozendict())
+                    for name, _, _ in self.current_iid_plan.bindings
+                }
             )
-
-            arguments[CURRENT_IID_ARGUMENT] = {
-                name: dict(flat_params.get(name, {}))
-                for name, _, _ in self.current_iid_plan.bindings
-            }
             arguments[CURRENT_IID_NODES_ARGUMENT] = self.current_iid_plan.node_operands
             arguments[CURRENT_IID_ROWS_ARGUMENT] = self.current_iid_plan.indices
         arguments.update(
@@ -937,14 +931,14 @@ class _GridSearchArgumentBuilder:
                 flat_params=flat_params,
             )
         )
-        return MappingProxyType(arguments)
+        return frozendict(arguments)
 
     def _with_edge_substitution(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
-        edge_regime_to_V_arr: Mapping[RegimeName, ValueTemplate] | None,
-    ) -> Mapping[RegimeName, ValueTemplate]:
+        next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+        edge_regime_to_V_arr: frozendict[RegimeName, ValueTemplate] | None,
+    ) -> frozendict[RegimeName, ValueTemplate]:
         """Replace gated targets' raw values with their continuation objects."""
         if not self.edge_target_regimes:
             return next_regime_to_V_arr
@@ -955,7 +949,7 @@ class _GridSearchArgumentBuilder:
                 "continuation arrays."
             )
             raise RuntimeError(msg)
-        return MappingProxyType(
+        return frozendict(
             {
                 name: (
                     edge_regime_to_V_arr[name]
@@ -969,28 +963,53 @@ class _GridSearchArgumentBuilder:
     def _edge_reference_args(
         self,
         *,
-        next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
+        next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
         flat_params: FlatParams,
-    ) -> dict[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    ) -> CoreArguments:
         """Build the edge-reference value and parameter channels."""
         if not self.edge_reference_regimes:
-            return {}
-        return {
-            "edge_reference_regime_to_V_arr": _value_argument(
-                MappingProxyType(
+            return frozendict()
+        return frozendict(
+            {
+                "edge_reference_regime_to_V_arr": frozendict(
                     {
                         name: next_regime_to_V_arr[name]
                         for name in self.edge_reference_regimes
                     }
-                )
-            ),
-            "edge_reference_regime_to_params": MappingProxyType(
-                {
-                    name: regime_kernel_params(flat_params, regime_name=name)
-                    for name in self.edge_reference_regimes
-                }
-            ),
-        }
+                ),
+                "edge_reference_regime_to_params": frozendict(
+                    {
+                        name: regime_kernel_params(
+                            flat_params=flat_params, regime_name=name
+                        )
+                        for name in self.edge_reference_regimes
+                    }
+                ),
+            }
+        )
+
+
+def _split_bound_status(
+    *, outputs: PytreeValue, n_runtime_bounds: int
+) -> tuple[tuple[PytreeValue, ...], tuple[BoundInputStatus, ...]]:
+    """Split a core's value and counts from the scalar bound flags that follow them.
+
+    Raises:
+        TypeError: When the flags are missing or do not match the declared bounds.
+
+    """
+    if not isinstance(outputs, tuple | list):
+        raise TypeError("Mandatory bound records are missing.")
+    flag_values = outputs[3:]
+    if len(flag_values) != 2 * n_runtime_bounds:
+        raise TypeError("Mandatory bound records do not match declared scalar outputs.")
+    return tuple(outputs[:3]), tuple(
+        BoundInputStatus(
+            nonfinite_floor=cast("jax.Array", flag_values[index]),
+            invalid_shifted_grid=cast("jax.Array", flag_values[index + 1]),
+        )
+        for index in range(0, len(flag_values), 2)
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -1006,8 +1025,10 @@ class _FlattenBoundedGridSearch:
             raise TypeError(
                 "A runtime-bound core must produce mandatory integrity records."
             )
-        outputs = cast("tuple[jax.Array, ...]", result.output)
-        flags = tuple(flag for status in result.bound_status for flag in status)
+        outputs = result.output
+        if not isinstance(outputs, tuple | list):
+            raise TypeError("A runtime-bound core must produce a tuple of outputs.")
+        flags = tuple(*status for status in result.bound_status)
         if self.landings:
             return (*outputs[:-1], *flags, outputs[-1])
         return (*outputs, *flags)
@@ -1025,7 +1046,7 @@ class _GridSearchPeriodKernel:
         default=False, metadata={"fingerprint_omit_if_default": True}
     )
     """Whether the native output must include current-law validity."""
-    _core_programs: Mapping[str, CoreProgram]
+    _core_programs: frozendict[str, CoreProgram]
     """The immutable GridSearch program graph: `main`, or one program per code."""
     landing_checks: tuple[LandingCheck, ...] = field(
         default=(), metadata={"fingerprint_omit_if_default": True}
@@ -1038,13 +1059,13 @@ class _GridSearchPeriodKernel:
 
     def __post_init__(self) -> None:
         """Snapshot and require the one mathematical GridSearch core family."""
-        programs = MappingProxyType(dict(self._core_programs))
+        programs = frozendict(self._core_programs)
         blocked = bool(programs) and all(
             program.invariant_binding is not None
             and program.invariant_binding.family == "main"
             for program in programs.values()
         )
-        if tuple(programs) != ("main",) and not blocked:
+        if programs.keys() != {"main"} and not blocked:
             msg = (
                 "GridSearch requires exactly one core program named 'main', or "
                 "one bound program per code of an invariant state."
@@ -1052,9 +1073,21 @@ class _GridSearchPeriodKernel:
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the sole native declaration used by eager, JIT, and AOT paths."""
         return self._core_programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return `main`, or the bound programs by their position on the state grid."""
+        starts = {
+            name: (
+                -1
+                if program.invariant_binding is None
+                else program.invariant_binding.start
+            )
+            for name, program in self._core_programs.items()
+        }
+        return tuple(by_position(items=frozenset(starts), position=starts.__getitem__))
 
     def with_fixed_params(
         self, *, fixed_flat_params: FlatParams
@@ -1065,11 +1098,11 @@ class _GridSearchPeriodKernel:
         regime's own fixed params restores the values removed from the live
         `flat_params`; the captured functions read only the keys they need.
         """
-        program = next(iter(self._core_programs.values()))
+        program = self._core_programs[self.core_program_order()[0]]
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
         regime_fixed = dict(
             regime_kernel_params(
-                fixed_flat_params, regime_name=argument_builder.regime_name
+                flat_params=fixed_flat_params, regime_name=argument_builder.regime_name
             )
         )
         if not regime_fixed:
@@ -1081,7 +1114,7 @@ class _GridSearchPeriodKernel:
         # Programs of one family share one function, so they share one binding.
         return replace(
             self,
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: replace(member, function=bound_program.function)
                     for name, member in self._core_programs.items()
@@ -1092,15 +1125,15 @@ class _GridSearchPeriodKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,
     ) -> KernelOutput:
         """Evaluate the grid search and assemble the `KernelOutput`.
 
@@ -1121,7 +1154,7 @@ class _GridSearchPeriodKernel:
             )
         argument_builder = cast("_GridSearchArgumentBuilder", program.argument_builder)
         arguments = program.argument_builder(
-            CoreBuildContext(
+            SolveBuildContext(
                 state_action_space=state_action_space,
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 next_regime_to_continuation=next_regime_to_continuation,
@@ -1148,11 +1181,10 @@ class _GridSearchPeriodKernel:
             out = (*out[:3], *out[4:])
         landing_totals = None
         if self.landing_checks:
-            from _lcm.solution.landing_counts import (  # noqa: PLC0415
-                fail_on_reached_landings,
-            )
-
-            *out, landing_totals = cast("tuple[PytreeValue, ...]", out)
+            if not isinstance(out, tuple | list) or not out:
+                raise TypeError("Mandatory landing totals are missing.")
+            landing_totals = out[-1]
+            out = tuple(out[:-1])
             if not self.n_runtime_bounds:
                 fail_on_reached_landings(
                     totals=cast("IntND", landing_totals),
@@ -1162,31 +1194,20 @@ class _GridSearchPeriodKernel:
                 )
         bound_status = ()
         if self.n_runtime_bounds:
-            # Scalar integrity flags follow the value and its two counts.
-            numeric_outputs = cast("tuple[jax.Array, ...] | list[jax.Array]", out)
-            flag_values = numeric_outputs[3:]
-            if len(flag_values) != 2 * self.n_runtime_bounds:
-                raise TypeError(
-                    "Mandatory bound records do not match declared scalar outputs."
-                )
-            bound_status = tuple(
-                BoundInputStatus(
-                    nonfinite_floor=flag_values[index],
-                    invalid_shifted_grid=flag_values[index + 1],
-                )
-                for index in range(0, len(flag_values), 2)
+            out, bound_status = _split_bound_status(
+                outputs=out, n_runtime_bounds=self.n_runtime_bounds
             )
-            out = numeric_outputs[:3]
         # A program declaring the value alone publishes no feasibility counts.
         if program.output_roles is VALUE:
             return KernelOutput(value=cast("FloatND", out))
-        V_arr, empty_count, other_inf_count = cast(
-            "tuple[FloatND, FeasibilityCount, FeasibilityCount]", out
-        )
+        V_arr, empty_count, other_inf_count = output_channels(evaluated=out, count=3)
         return FeasibilityKernelOutput(
-            value=V_arr,
+            value=cast("FloatND", V_arr),
             current_iid_invalid=current_iid_invalid,
-            feasibility_counts=(empty_count, other_inf_count),
+            feasibility_counts=(
+                cast("FeasibilityCount", empty_count),
+                cast("FeasibilityCount", other_inf_count),
+            ),
             bound_status=bound_status,
             landing_totals=cast("IntND | None", landing_totals)
             if self.n_runtime_bounds

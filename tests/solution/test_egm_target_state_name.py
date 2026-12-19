@@ -143,7 +143,7 @@ def _model(*, solver: Solver, n_consumption: int = 14) -> Model:
         solver=GridSearch(),
     )
     return Model(
-        regimes={"alive": alive, "gone": gone},
+        regimes={"gone": gone, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         edges={"alive": {"alive": (0, 1), "gone": 2}},
         regime_id_class=RegimeId,

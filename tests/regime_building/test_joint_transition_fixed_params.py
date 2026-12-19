@@ -21,7 +21,14 @@ from lcm import (
 )
 from lcm.exceptions import InvalidStateTransitionProbabilitiesError
 from lcm.regime import Regime
-from lcm.typing import FloatND, ScalarInt, UserParamsNode
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+    UserParamsNode,
+)
 
 _VALID_TABLE = jnp.asarray([0.25, 0.75])
 _INVALID_TABLE = jnp.asarray([1.2, -0.2])
@@ -38,11 +45,13 @@ def _next_regime(age: float) -> ScalarInt:
     return jnp.where(age < 62, RegimeId.working, RegimeId.dead)
 
 
-def _utility(consumption: float) -> FloatND:
+def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _consumption_leq_wealth(*, consumption: float, wealth: float) -> bool:
+def _consumption_leq_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
     return consumption <= wealth
 
 
@@ -50,7 +59,7 @@ def _probabilities_from_table(match_table: FloatND) -> FloatND:
     return match_table
 
 
-def _next_wealth_from_match(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth_from_match(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 

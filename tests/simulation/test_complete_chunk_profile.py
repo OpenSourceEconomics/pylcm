@@ -2,7 +2,6 @@
 
 import dataclasses
 import importlib
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -11,16 +10,14 @@ import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
-from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.params.edges import regime_kernel_params
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
-from lcm.typing import RegimeName
 from tests.simulation._callback_types import (
     HostDispatch,
     RuntimeDispatch,
-    SimulationChunkInputs,
 )
 from tests.simulation.test_abstract_simulation_profiles import (
     _ConcreteAllocationError,
@@ -54,11 +51,13 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
     inside_chunk = [False]
 
     def observe_chunk(
-        **call: Unpack[SimulationChunkInputs],
-    ) -> dict[RegimeName, dict[int, PeriodRegimeSimulationData]]:
+        *,
+        inputs: simulation.AgentChunkInputs,
+        memory: SimulationMemory | None,
+    ) -> simulation.ChunkOutcome:
         inside_chunk[0] = True
         try:
-            return chunk_dispatch(**call)
+            return chunk_dispatch(inputs=inputs, memory=memory)
         finally:
             inside_chunk[0] = False
 
@@ -101,10 +100,12 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
             tuple(getattr(record, field.name) for field in dataclasses.fields(record))
         )
     )
-    spaces = MappingProxyType(
+    spaces = frozendict(
         {
             name: regime.solution.state_action_space(
-                regime_params=regime_kernel_params(result.flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=result.flat_params, regime_name=name
+                )
             )
             for name, regime in model._regimes.items()
         }
@@ -123,12 +124,12 @@ def test_complete_profile_covers_actual_stages_and_retained_records_without_allo
             base_spaces=spaces,
             values=result.step_to_regime_to_V_arr,
             ages=model.ages,
-            initial_conditions=initial,
+            initial_conditions=frozendict(initial),
             regime_names_to_ids=model.regime_names_to_ids,
             n_agents=width,
             population=3,
             original_population=3,
-            widths={"agent": width},
+            widths=frozendict({"agent": width}),
             independent_taste=False,
             log_level="off",
         )

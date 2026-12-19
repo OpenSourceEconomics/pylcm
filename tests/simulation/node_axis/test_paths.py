@@ -2,6 +2,7 @@
 
 import gc
 import json
+import re
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -13,10 +14,17 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from _lcm.current_iid_node_adapter import _addressed_cell_keys, _cell_program
+from _lcm.current_iid_node_adapter import (
+    NodeAxisInputs,
+    _addressed_cell_keys,
+    _cell_program,
+)
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_concrete_arguments,
+)
 from _lcm.simulation.random_address import RandomAddress
 from _lcm.simulation.residency import measure_buffer_footprint
 from _lcm.typing import PytreeValue
@@ -228,13 +236,13 @@ def test_other_current_group_keeps_its_tagged_path_and_entry_precedence(
         edges={"child": {"done": (1,)}},
         regime_id_class=_MixedIds,
         shocks={
-            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
             "other": ShockGroup(
                 shocks={"eta": Uniform(start=0.0, stop=1.0)},
                 nodes=UserNodes(
                     nodes=np.asarray([[0.0], [1.0]]), weights=np.asarray([0.5, 0.5])
                 ),
             ),
+            "income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
         },
         execution_config=ExecutionConfig(
             axis_widths={"agent": 1},
@@ -443,18 +451,31 @@ def _destination_replay(
 def _assert_identical_replays(
     *, actual: SimulationResult, expected: SimulationResult
 ) -> None:
-    assert actual.raw_results.keys() == expected.raw_results.keys()
-    for name in actual.raw_results:
-        assert actual.raw_results[name].keys() == expected.raw_results[name].keys()
-    for got, wanted in zip(
-        _raw_simulation_arrays(result=actual),
-        _raw_simulation_arrays(result=expected),
-        strict=True,
-    ):
+    def compare(*, got: ValueND, wanted: ValueND) -> None:
         a, b = np.asarray(got), np.asarray(wanted)
         assert a.dtype == b.dtype
         assert a.shape == b.shape
         assert a.tobytes() == b.tobytes()
+
+    assert actual.raw_results.keys() == expected.raw_results.keys()
+    for name, periods in expected.raw_results.items():
+        assert actual.raw_results[name].keys() == periods.keys()
+        for period, wanted in periods.items():
+            got = actual.raw_results[name][period]
+            compare(got=got.V_arr, wanted=wanted.V_arr)
+            compare(got=got.in_regime, wanted=wanted.in_regime)
+            compare(got=got.own_member, wanted=wanted.own_member)
+            compare(
+                got=got.nested_policy_fallback, wanted=wanted.nested_policy_fallback
+            )
+            for observed, reference in (
+                (got.states, wanted.states),
+                (got.actions, wanted.actions),
+                (got.shocks, wanted.shocks),
+            ):
+                assert observed.keys() == reference.keys()
+                for key, leaf in reference.items():
+                    compare(got=observed[key], wanted=leaf)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -567,15 +588,17 @@ def _shock_producer_case(
         _cell_program(
             group_name="income",
             group=_income(nodes=(0.0, 1.0), weights=(0.5, 0.5)),
-            kinds=(("eps", PhysicalValues),),
+            kinds=frozendict({"eps": PhysicalValues}),
             flattened=True,
         ),
         {
-            "cell_keys": {"eps": _addressed_cell_keys(**key_arguments)},
+            "cell_keys": frozendict({"eps": _addressed_cell_keys(**key_arguments)}),
             "periods": np.ones((2, 1), dtype=np.int32),
             "ages": np.ones((2, 1), dtype=np.int32),
-            "supplied": {"eps": np.full((2, 1), 0.5, dtype=jnp.asarray(0.0).dtype)},
-            "enabled": {"eps": np.ones((2, 1), dtype=np.bool_)},
+            "supplied": frozendict(
+                {"eps": np.full((2, 1), 0.5, dtype=jnp.asarray(0.0).dtype)}
+            ),
+            "enabled": frozendict({"eps": np.ones((2, 1), dtype=np.bool_)}),
         },
     )
 
@@ -588,23 +611,27 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     """Cached real key/law code cannot dispatch after either budget becomes tight."""
     function, raw_arguments = _shock_producer_case(name=producer)
     devices = (jax.devices()[0],)
-    arguments = place_simulation_arguments(
-        arguments=raw_arguments, agent_arg_names=(), value_reads=(), devices=devices
+    arguments = placed_concrete_arguments(
+        placed=place_simulation_arguments(
+            arguments=frozendict(raw_arguments),
+            agent_arg_names=(),
+            value_reads=(),
+            devices=devices,
+        )
     )
     owner = ProfiledSimulationOperations()
 
     def memory(*, budget: int, retained: PytreeValue = ()) -> SimulationMemory:
-        return SimulationMemory(
+        return SimulationMemory.open(
             budget_bytes=budget,
             devices=devices,
             agent_devices=devices,
             operations=owner,
             producers=owner,
             inputs=measure_buffer_footprint(tree=arguments),
-            derived=retained,
-        )
+        ).with_derived(tree=retained)
 
-    first = run_simulation_producer(
+    first, _ = run_simulation_producer(
         memory=memory(budget=2**27), function=function, arguments=arguments
     )
     assert len(owner.cache) == 1
@@ -638,7 +665,7 @@ def test_cached_shock_producer_rechecks_budget_and_live_residency(
     )
     monkeypatch.setattr(jax.stages.Compiled, "__call__", observe_dispatch)
     retained = jnp.ones(64, dtype=jnp.uint8)
-    repeated = run_simulation_producer(
+    repeated, _ = run_simulation_producer(
         memory=memory(budget=reservation + retained.nbytes + 64, retained=retained),
         function=function,
         arguments=arguments,
@@ -709,3 +736,83 @@ def test_cached_shock_producers_release_caller_arrays_and_results() -> None:
     # The next call still uses the retained model and its solution.
     again = _destination_replay(model=model, solution=solution)
     assert np.asarray(again.raw_results["child"][1].in_regime).sum() == 1
+
+
+def _node_axis_inputs(
+    *,
+    entries: dict[str, BaseInnovations],
+    paths: dict[str, BaseInnovations],
+) -> NodeAxisInputs:
+    starts = np.zeros(2, dtype=np.int32)
+    starts.flags.writeable = False
+    return NodeAxisInputs(
+        groups=frozendict(
+            {
+                "risk": ShockGroup(
+                    shocks={
+                        "a": Uniform(start=0.0, stop=1.0),
+                        "b": Uniform(start=0.0, stop=1.0),
+                    },
+                    order=("a", "b"),
+                    nodes=UserNodes(
+                        nodes=np.asarray([[0.5, 0.5]]), weights=np.asarray([1.0])
+                    ),
+                )
+            }
+        ),
+        regime_shocks=frozendict({"alive": ("risk",)}),
+        entries=frozendict(entries),
+        paths=frozendict(paths),
+        starts=starts,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_node_axis_inputs_name_every_entry_of_invalid_shape(
+    names: tuple[str, str],
+) -> None:
+    """One error names every tagged entry whose shape is not one value per row."""
+    with pytest.raises(InvalidSimulationInputError) as info:
+        _node_axis_inputs(
+            entries={
+                name: BaseInnovations(values=np.zeros(3, dtype=jnp.asarray(0.0).dtype))
+                for name in names
+            },
+            paths={},
+        )
+    assert re.search(
+        r"entry 'a' has invalid shape.*entry 'b' has invalid shape",
+        str(info.value),
+        flags=re.DOTALL,
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("names", [("a", "b"), ("b", "a")])
+def test_node_axis_realise_names_every_path_that_misses_a_consumed_period(
+    names: tuple[str, str],
+) -> None:
+    """One error names every path too short for a period its reader consumes."""
+    bank = _node_axis_inputs(
+        entries={},
+        paths={
+            name: BaseInnovations(values=np.zeros(1, dtype=jnp.asarray(0.0).dtype))
+            for name in names
+        },
+    )
+    with pytest.raises(InvalidSimulationInputError) as info:
+        bank.realise(
+            key=jax.random.key(0),
+            rows=np.arange(2),
+            periods=np.ones(2, dtype=np.int32),
+            regime_ids=np.zeros(2, dtype=np.int32),
+            regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
+            memory=None,
+        )
+    assert re.search(
+        r"path 'a' does not cover.*path 'b' does not cover",
+        str(info.value),
+        flags=re.DOTALL,
+    )

@@ -1,8 +1,7 @@
 """The complete public profile prepares the same stages actual chunks dispatch."""
 
 import importlib
-from types import MappingProxyType
-from typing import Unpack, cast
+from typing import cast
 
 import jax
 import jax.numpy as jnp
@@ -10,6 +9,7 @@ import pytest
 
 import _lcm.simulation.simulate as simulation
 from _lcm.params.edges import regime_kernel_params
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.transitions import _advance_states_for_agents
 from _lcm.solution.artifacts import OwnedSolutionView
@@ -21,8 +21,11 @@ from lcm import (
     categorical,
 )
 from lcm.ages import AgeGrid
-from lcm.typing import ScalarInt
-from tests.simulation._callback_types import ChunkResults, SimulationChunkInputs
+from lcm.typing import (
+    DiscreteState,
+    ScalarInt,
+)
+from tests.simulation._callback_types import ChunkResults
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
     _stateful_target_model,
@@ -36,15 +39,15 @@ class _Flag:
     one: ScalarInt
 
 
-def _flag_utility(flag: jax.Array) -> jax.Array:
+def _flag_utility(flag: DiscreteState) -> jax.Array:
     return flag + 1.0
 
 
-def _promote_flag(flag: jax.Array) -> jax.Array:
+def _promote_flag(flag: DiscreteState) -> jax.Array:
     return flag.astype(jnp.int64)
 
 
-def _keep_flag(flag: jax.Array) -> jax.Array:
+def _keep_flag(flag: DiscreteState) -> jax.Array:
     return flag
 
 
@@ -54,10 +57,10 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
     """Same-kind integer updates retain the carrier's canonical integer storage."""
     model = Model(
         regimes={
-            "alive": Regime(functions={"utility": _flag_utility}),
             "done": Regime(functions={"utility": _flag_utility}),
+            "alive": Regime(functions={"utility": _flag_utility}),
         },
-        states={"flag": DiscreteGrid(_Flag)},
+        states={"flag": DiscreteGrid(category_class=_Flag)},
         state_transitions={
             "flag": _promote_flag if jax.config.x64_enabled else _keep_flag
         },
@@ -72,11 +75,13 @@ def test_profile_preserves_same_kind_categorical_storage_dtype(
     start_counts: list[tuple[SimulationRuntime, int]] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(**call: Unpack[SimulationChunkInputs]) -> ChunkResults:
-        runtime = next(iter(call["regimes"].values())).simulation.programs.executor
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
+        runtime = next(iter(inputs.regimes.values())).simulation.programs.executor
         assert isinstance(runtime, SimulationRuntime)
         start_counts.append((runtime, len(runtime.cache)))
-        return run_chunk(**call)
+        return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(
@@ -107,17 +112,17 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     runtime = next(iter(regimes.values())).simulation.programs.executor
     assert isinstance(runtime, SimulationRuntime)
     layout = jax.sharding.make_single_device_sharding(runtime.agent_devices[0])
-    before = MappingProxyType(
+    before = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.int32, sharding=layout)}
             )
             for name in regimes
         }
     )
-    updates = MappingProxyType(
+    updates = frozendict(
         {
-            name: MappingProxyType(
+            name: frozendict(
                 {"wealth": jax.ShapeDtypeStruct((2,), jnp.float32, sharding=layout)}
             )
             for name in regimes
@@ -125,11 +130,13 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     )
     merge = runtime.operations.prepare_abstract(
         function=_advance_states_for_agents,
-        arguments={
-            "states_per_regime": before,
-            "next_states_per_regime": updates,
-            "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
-        },
+        arguments=frozendict(
+            {
+                "states_per_regime": before,
+                "next_states_per_regime": updates,
+                "agent_indices": jax.ShapeDtypeStruct((2,), jnp.bool_, sharding=layout),
+            }
+        ),
         agent_arg_names=(
             "states_per_regime",
             "next_states_per_regime",
@@ -139,11 +146,13 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
     )
     columns = merge.executable.out_info["alive"]
     assert columns["wealth"].dtype == jnp.float32
-    flat_params = model._process_params(params)
-    base_spaces = MappingProxyType(
+    flat_params = model._process_params(params=params)
+    base_spaces = frozendict(
         {
             name: each.solution.state_action_space(
-                regime_params=regime_kernel_params(flat_params, regime_name=name)
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=name
+                )
             )
             for name, each in regimes.items()
         }
@@ -157,7 +166,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
         "Forward metadata needs a unit boundary consuming the actual current carrier"
     )
     engine_view = cast("OwnedSolutionView", solution._engine_view)
-    profiles = unit(
+    profiles, _ = unit(
         runtime=runtime,
         regimes=regimes,
         regime=regimes["alive"],
@@ -169,7 +178,7 @@ def test_unit_profile_uses_real_merged_carrier_descriptors() -> None:
         values=engine_view.values,
         ages=model.ages,
         n_agents=2,
-        widths={"agent": 2},
+        widths=frozendict({"agent": 2}),
         columns=columns,
         ordinary_key=jax.ShapeDtypeStruct((), jax.random.key(0).dtype, sharding=layout),
         taste_key=None,
@@ -190,7 +199,7 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
         ages=base.ages,
         regime_id_class=_LifecycleRegimeId,
         execution_config=ExecutionConfig(
-            axis_widths={"agent": 2}, device_memory_bytes=2**32
+            axis_widths=frozendict({"agent": 2}), device_memory_bytes=2**32
         ),
         initial_nodes=initial_nodes_of(model=base),
     )
@@ -199,11 +208,13 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
     before: list[tuple[SimulationRuntime, int]] = []
     actual_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(**call: Unpack[SimulationChunkInputs]) -> ChunkResults:
-        runtime = next(iter(call["regimes"].values())).simulation.programs.executor
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
+        runtime = next(iter(inputs.regimes.values())).simulation.programs.executor
         assert isinstance(runtime, SimulationRuntime)
         before.append((runtime, len(runtime.cache)))
-        return actual_chunk(**call)
+        return actual_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(
@@ -239,10 +250,12 @@ def test_nongated_chunk_does_not_allocate_an_unused_edge_age(
         )
         return get_age(self, period)
 
-    def observe_chunk(**call: Unpack[SimulationChunkInputs]) -> ChunkResults:
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
         active[0] = True
         try:
-            return actual_chunk(**call)
+            return actual_chunk(inputs=inputs, memory=memory)
         finally:
             active[0] = False
 

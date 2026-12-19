@@ -18,7 +18,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -35,7 +40,7 @@ def _no_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
@@ -43,12 +48,6 @@ def _build_model() -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={
-                    "shock": {"target": StochasticTransition(func=_shock_probs)}
-                },
-                functions={"utility": _no_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -56,6 +55,12 @@ def _build_model() -> Model:
                     )
                 },
                 functions={"utility": _shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={
+                    "shock": {"target": StochasticTransition(func=_shock_probs)}
+                },
+                functions={"utility": _no_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

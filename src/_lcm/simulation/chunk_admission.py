@@ -6,11 +6,10 @@ candidate uses the same actual completed grids and retained solution owners.
 """
 
 import math
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from functools import partial
 from time import perf_counter
-from types import MappingProxyType
 
 import jax
 
@@ -54,6 +53,8 @@ from _lcm.simulation.residency import (
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.solution.backward_induction import _abstract_value_key, _hashable_metadata
 from _lcm.solution.host_values import (
+    DeclaredValues,
+    StoredPolicies,
     StoredValues,
     is_device_read_view,
     planning_stand_in,
@@ -61,10 +62,11 @@ from _lcm.solution.host_values import (
 from _lcm.time import TimeAxis, step_count
 from _lcm.typing import (
     FlatParams,
+    InitialConditions,
     RegimeName,
     RegimeNamesToIds,
-    SimulationPolicy,
 )
+from _lcm.utils.containers import values_by_position, values_in_order
 from _lcm.utils.logging import LogLevel
 from lcm.exceptions import ExecutionPlanningError
 
@@ -100,7 +102,7 @@ class PreparedSimulationChunks:
         """
         profile = self.plan.profile
         setup = resident_bytes_by_device(
-            live=DeviceBufferFootprint(spans=MappingProxyType({}))
+            live=DeviceBufferFootprint(spans=frozendict({}))
             if completed_setup is None
             else completed_setup,
             arguments=self.admitted_inputs,
@@ -108,12 +110,12 @@ class PreparedSimulationChunks:
         )
         outputs = resident_bytes_by_device(
             live=memory.outputs,
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=memory.devices,
         )
         remaining = replace(
             profile,
-            fixed_reservation=MappingProxyType(
+            fixed_reservation=frozendict(
                 {
                     device: value
                     - min(
@@ -124,17 +126,17 @@ class PreparedSimulationChunks:
                     for device, value in profile.fixed_reservation.items()
                 }
             ),
-            output_reservation=MappingProxyType(
+            output_reservation=frozendict(
                 {
                     device: value - min(value, outputs.get(device, 0))
                     for device, value in profile.output_reservation.items()
                 }
             ),
-            setup_reservation=MappingProxyType({}),
+            setup_reservation=frozendict({}),
         )
         resident = resident_bytes_by_device(
             live=memory.snapshot(),
-            arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
             devices=memory.devices,
         )
         required = _required_bytes(
@@ -149,11 +151,11 @@ class PreparedSimulationChunks:
 
 def prepare_simulation_chunks(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     values: StoredValues,
     ages: TimeAxis,
-    initial_conditions: Mapping[str, jax.Array],
+    initial_conditions: InitialConditions,
     regime_names_to_ids: RegimeNamesToIds,
     original_population: int,
     retained_footprint: DeviceBufferFootprint,
@@ -162,11 +164,11 @@ def prepare_simulation_chunks(
     taste_prng_impl: str = "threefry2x32",
     log_level: LogLevel,
     runtime_checks: bool = True,
-    policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None,
+    policies: StoredPolicies | None = None,
     process_grid_resolver: ProcessGridResolver | None = None,
     max_compilation_workers: int | None = None,
     group_sizes: tuple[int, ...] | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> PreparedSimulationChunks:
     """Select a complete admitted outer cohort with the top-first planner.
 
@@ -176,7 +178,9 @@ def prepare_simulation_chunks(
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
     """
-    runtime = next(iter(regimes.values())).simulation.programs.executor
+    runtime = values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
+        0
+    ].simulation.programs.executor
     if (
         not isinstance(runtime, SimulationRuntime)
         or runtime.execution.device_memory_bytes is None
@@ -211,7 +215,7 @@ def prepare_simulation_chunks(
         ),
         live=inputs,
     )
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=runtime.execution.device_memory_bytes,
         budget_note=runtime.execution.device_memory_cap_note(),
         devices=devices,
@@ -220,25 +224,29 @@ def prepare_simulation_chunks(
         inputs=inputs,
     )
     memory.check_resident()
-    call_inputs = prepare_simulation_call_inputs(
+    call_inputs, prepared = prepare_simulation_call_inputs(
         flat_params=flat_params,
         regimes=regimes,
         device_ids=runtime.execution.device_ids,
         memory=memory,
         process_grid_resolver=process_grid_resolver,
     )
-    memory.inputs = union_buffer_footprints(
-        footprints=(
-            memory.inputs,
-            measure_buffer_footprint(tree=call_inputs.array_roots),
+    if prepared is None:
+        msg = "Preparing a budgeted call's inputs returned no memory."
+        raise ExecutionPlanningError(msg)
+    memory = prepared.with_inputs(
+        footprint=union_buffer_footprints(
+            footprints=(
+                memory.inputs,
+                measure_buffer_footprint(tree=call_inputs.array_roots),
+            )
         )
-    )
-    memory.close_unit()
+    ).with_unit_closed()
     population = initial_conditions["regime_id"].shape[0]
     alignment = len(runtime.agent_devices)
     resident = resident_bytes_by_device(
         live=memory.inputs,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     profiler = _ChunkProfiler(
@@ -290,7 +298,7 @@ def prepare_simulation_chunks(
             plan = _plan_independent_chunks(
                 profiler=replace(
                     profiler,
-                    resident=MappingProxyType(
+                    resident=frozendict(
                         {
                             device: bytes_
                             + carry.get(device, 0)
@@ -302,12 +310,14 @@ def prepare_simulation_chunks(
                 alignment=alignment,
             )
         except ExecutionPlanningError as error:
+            carry_bytes = dict(sorted(carry.items(), key=str))  # noqa: MOR002 - device diagnostics only
+            prefetch_bytes = dict(sorted(prefetch.items(), key=str))  # noqa: MOR002 - device diagnostics only
             msg = (
                 "Simulating values kept off the device in several chunks runs every "
                 "chunk through a period before the next, so every agent's state "
-                f"stays on the device: about {dict(sorted(carry.items(), key=str))!r} "
+                f"stays on the device: about {carry_bytes!r} "
                 "bytes, and the next period's reads are copied early: about "
-                f"{dict(sorted(prefetch.items(), key=str))!r} bytes, beside a chunk's "
+                f"{prefetch_bytes!r} bytes, beside a chunk's "
                 "workspace. Simulate fewer agents per call or raise "
                 "ExecutionConfig.device_memory_bytes."
                 f"{runtime.execution.device_memory_cap_note()}"
@@ -324,9 +334,9 @@ def prepare_simulation_chunks(
 
 def _population_carry_bytes(
     *,
-    initial_conditions: Mapping[str, jax.Array],
+    initial_conditions: InitialConditions,
     agent_devices: tuple[jax.Device, ...],
-) -> dict[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Estimate each agent device's share of every agent's carry.
 
     A carry holds an agent's states, regime and role, all shaped like its
@@ -339,17 +349,17 @@ def _population_carry_bytes(
     # Role (when the initial conditions name none) and the two route trackers.
     total += 3 * population * 4
     share = math.ceil(total / len(agent_devices))
-    return dict.fromkeys(agent_devices, share)
+    return frozendict.fromkeys(agent_devices, share)
 
 
 def _prefetch_bytes(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]],
-    policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
+    regimes: frozendict[RegimeName, Regime],
+    values: DeclaredValues,
+    policies: StoredPolicies | None,
     n_steps: int,
     devices: tuple[jax.Device, ...],
-) -> dict[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Estimate each device's bytes of the largest read set one period copies early.
 
     The period-by-period loop starts copying the next period's declared values
@@ -363,14 +373,14 @@ def _prefetch_bytes(
         active = active_by_period[step]
         arrays = [
             values[target_period][regime]
-            for target_period, regime in period_read_targets(
+            for target_period, regime in period_read_targets(  # noqa: MOR006 - byte counts are summed per device
                 active=active, period=step, values=values
             )
             if regime in values.get(target_period, {})
         ]
         arrays.extend(
             leaf
-            for name in active
+            for name, _ in active
             for leaf in jax.tree.leaves((policies or {}).get(step, {}).get(name))
             if isinstance(leaf, jax.Array | jax.ShapeDtypeStruct)
         )
@@ -383,30 +393,30 @@ def _prefetch_bytes(
                     need[device] = need.get(device, 0) + footprint.bytes_per_device
         for device, bytes_ in need.items():
             largest[device] = max(largest.get(device, 0), bytes_)
-    return largest
+    return frozendict(largest)
 
 
 def _simulation_chunk_profile_key(
     *,
     runtime: SimulationRuntime,
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[str, Regime],
     call_inputs: SimulationCallInputs,
-    values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]],
-    policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
+    values: DeclaredValues,
+    policies: StoredPolicies | None,
     ages: TimeAxis,
-    initial_conditions: Mapping[str, jax.Array],
+    initial_conditions: InitialConditions,
     regime_names_to_ids: RegimeNamesToIds,
     n_agents: int,
     population: int,
     original_population: int,
-    widths: Mapping[str, int],
+    widths: frozendict[str, int],
     independent_taste: bool,
     prng_impl: str | None = None,
     taste_prng_impl: str = "threefry2x32",
     log_level: LogLevel,
     runtime_checks: bool = True,
     group_sizes: tuple[int, ...] | None = None,
-    current_iid_override_schema: CurrentIIDOverrideSchema = (),
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict(),
 ) -> tuple[Hashable, ...]:
     """Return the canonical, versioned cache key for `profile_simulation_chunk`.
 
@@ -433,25 +443,25 @@ def _simulation_chunk_profile_key(
       that leaves every covered shape untouched (extremely unlikely given how
       regimes are constructed) would not be distinguished by this key.
     """
-    version = 6  # bump when any component below changes meaning
+    version = 7  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
-        tuple(sorted(regimes)),
-        tuple(
-            (name, tuple(sorted(regime.active_periods)))
-            for name, regime in regimes.items()
+        frozenset(regimes),
+        frozendict(
+            {name: frozenset(regime.active_periods) for name, regime in regimes.items()}
         ),
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
     )
-    axes_and_widths = tuple(sorted(widths.items()))
     argument_metadata = (
         current_iid_override_schema,
         _abstract_value_key(value=call_inputs.flat_params),
         _abstract_value_key(
-            value=tuple(
-                (space.states, space.actions)
-                for space in call_inputs.base_state_action_spaces.values()
+            value=frozendict(
+                {
+                    name: (space.states, space.actions)
+                    for name, space in call_inputs.base_state_action_spaces.items()
+                }
             )
         ),
         _abstract_value_key(value=values),
@@ -482,7 +492,7 @@ def _simulation_chunk_profile_key(
     return (
         key_version,
         program_identity,
-        axes_and_widths,
+        widths,
         argument_metadata,
         population_metadata,
         devices_and_backend,
@@ -496,11 +506,11 @@ class _ChunkProfiler:
     """Transient search inputs, released after selecting one immutable profile."""
 
     runtime: SimulationRuntime
-    regimes: Mapping[str, Regime]
+    regimes: frozendict[str, Regime]
     call_inputs: SimulationCallInputs
-    values: Mapping[int, Mapping[str, jax.Array | jax.ShapeDtypeStruct]]
+    values: DeclaredValues
     ages: TimeAxis
-    initial_conditions: Mapping[str, jax.Array]
+    initial_conditions: InitialConditions
     regime_names_to_ids: RegimeNamesToIds
     population: int
     original_population: int
@@ -509,12 +519,12 @@ class _ChunkProfiler:
     taste_prng_impl: str = "threefry2x32"
     log_level: LogLevel
     runtime_checks: bool = True
-    resident: Mapping[jax.Device, int]
+    resident: frozendict[jax.Device, int]
     devices: tuple[jax.Device, ...]
-    policies: Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None = None
+    policies: StoredPolicies | None = None
     max_compilation_workers: int | None = None
     group_sizes: tuple[int, ...] | None = None
-    current_iid_override_schema: CurrentIIDOverrideSchema = ()
+    current_iid_override_schema: CurrentIIDOverrideSchema = frozendict()
 
     def planning_population(self, *, alignment: int) -> int:
         """Return the largest extent one chunk can need: a group, or everyone."""
@@ -554,7 +564,7 @@ class _ChunkProfiler:
         return best
 
     def profile_widths(
-        self, *, n_agents: int, widths: Mapping[str, int]
+        self, *, n_agents: int, widths: frozendict[str, int]
     ) -> SimulationChunkProfile:
         """Profile exactly one whole inner map without reopening its search.
 
@@ -608,7 +618,7 @@ class _ChunkProfiler:
 
 def _resolve_agent_anchor_width(
     *,
-    configured: Mapping[str, int],
+    configured: frozendict[str, int],
     population: int,
     alignment: int,
     budget: int,
@@ -648,11 +658,13 @@ def _independent_outer_candidates(
     candidate is rounded up to the device alignment. The frontier is finite and
     ordered geometrically; admission chooses the order in which to profile it.
     """
-    candidates: dict[int, None] = {}
+    candidates: list[int] = []
     scale = 1
     while True:
         extent = min(scale * agent_width, population)
-        candidates[-(-extent // alignment) * alignment] = None
+        aligned = -(-extent // alignment) * alignment
+        if not candidates or candidates[-1] != aligned:
+            candidates.append(aligned)
         if extent >= population:
             return tuple(candidates)
         scale *= 2
@@ -661,9 +673,9 @@ def _independent_outer_candidates(
 def _independent_anchor_widths(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    configured: Mapping[str, int],
-    ceilings: Mapping[str, int],
-) -> tuple[Mapping[str, int], ...]:
+    configured: frozendict[str, int],
+    ceilings: frozendict[str, int],
+) -> tuple[frozendict[str, int], ...]:
     """Generate two maps and retain pins absent from a scalar anchor's axes.
 
     An agent pin remains relevant when the larger candidate introduces that axis.
@@ -672,12 +684,12 @@ def _independent_anchor_widths(
     """
     full = {axis.name: axis.extent for axis in axes} | dict(configured)
     choices = tuple(
-        MappingProxyType(
+        frozendict(
             dict(configured)
             | dict(
                 workspace_width_candidates(
                     axes=axes,
-                    fixed_widths=pins,
+                    fixed_widths=frozendict(pins),
                     width_ceilings=ceilings,
                     budget_bytes=None,
                 )[0]
@@ -725,13 +737,14 @@ def _plan_independent_chunks(
         ceilings=profiler.runtime.execution.axis_width_ceilings,
     )
     attempts: list[ChunkCandidateReceipt] = []
-    selected = _profile_independent_candidate(
-        profiler=profiler, n_agents=largest, widths=choices[0], attempts=attempts
+    selected, receipt = _profile_independent_candidate(
+        profiler=profiler, n_agents=largest, widths=choices[0]
     )
+    attempts.append(receipt)
     reason = "largest candidate admitted; smaller profiles skipped"
     map_reason = "preferred anchor-derived map admitted at largest candidate"
     if selected is None and "agent" not in configured:
-        selected = _narrow_agent_tile(
+        selected, receipts = _narrow_agent_tile(
             profiler=profiler,
             n_agents=largest,
             maps=_agent_tile_maps(
@@ -739,21 +752,22 @@ def _plan_independent_chunks(
                 full=choices[0],
                 ceilings=profiler.runtime.execution.axis_width_ceilings,
             ),
-            attempts=attempts,
         )
+        attempts.extend(receipts)
         if selected is not None:
             reason = "largest candidate admitted with a narrower agent tile"
             map_reason = (
                 "agent tile narrowed; every other axis kept at its starting-map width"
             )
     if selected is None:
-        selected, reason, map_reason = _admit_anchor_then_descend(
+        selected, reason, map_reason, receipts = _admit_anchor_then_descend(
             profiler=profiler,
             candidates=candidates,
             choices=choices,
-            attempts=attempts,
+            attempts=tuple(attempts),
             budget=budget,
         )
+        attempts.extend(receipts)
     return replace(
         selected,
         receipt=IndependentChunkReceipt(
@@ -764,7 +778,7 @@ def _plan_independent_chunks(
             candidates=candidates,
             attempts=tuple(attempts),
             selected_agents=selected.profile.n_agents,
-            axis_widths=tuple(sorted(selected.profile.axis_widths.items())),
+            axis_widths=selected.profile.axis_widths,
             stopping_reason=reason,
             anchor_map_reason=map_reason,
             planning_seconds=perf_counter() - started,
@@ -776,9 +790,9 @@ def _plan_independent_chunks(
 def _agent_tile_maps(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
-    full: Mapping[str, int],
-    ceilings: Mapping[str, int],
-) -> tuple[Mapping[str, int], ...]:
+    full: frozendict[str, int],
+    ceilings: frozendict[str, int],
+) -> tuple[frozendict[str, int], ...]:
     """Return the full map at each narrower power-of-two agent tile, widest first.
 
     The tiles run from `AGENT_TILE_FLOOR` up to, but not including, the full map's
@@ -793,14 +807,14 @@ def _agent_tile_maps(
     while width < full_width:
         tiles.append(width)
         width *= 2
-    maps: list[Mapping[str, int]] = []
+    maps: list[frozendict[str, int]] = []
     for tile in reversed(tiles):
-        widths = MappingProxyType(
+        widths = frozendict(
             dict(full)
             | dict(
                 workspace_width_candidates(
                     axes=axes,
-                    fixed_widths=dict(full) | {"agent": tile},
+                    fixed_widths=frozendict(dict(full) | {"agent": tile}),
                     width_ceilings=ceilings,
                     budget_bytes=None,
                 )[0]
@@ -815,10 +829,11 @@ def _narrow_agent_tile(
     *,
     profiler: _ChunkProfiler,
     n_agents: int,
-    maps: tuple[Mapping[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],
-) -> SimulationChunkPlan | None:
+    maps: tuple[frozendict[str, int], ...],
+) -> tuple[SimulationChunkPlan | None, tuple[ChunkCandidateReceipt, ...]]:
     """Admit an agent tile by bisection, or `None` when the narrowest is refused.
+
+    Also returns the receipt of every profiled tile, in profiling order.
 
     Agents are independent, so a narrower agent tile adds no reduction and keeps
     every reduced axis whole; a narrower action block instead folds the product
@@ -835,44 +850,45 @@ def _narrow_agent_tile(
     it always returns one whose own profile was admitted.
     """
     if not maps:
-        return None
+        return None, ()
     ascending = maps[::-1]
-    admitted = _profile_independent_candidate(
-        profiler=profiler, n_agents=n_agents, widths=ascending[0], attempts=attempts
+    admitted, receipt = _profile_independent_candidate(
+        profiler=profiler, n_agents=n_agents, widths=ascending[0]
     )
+    receipts = [receipt]
     if admitted is None:
-        return None
+        return None, tuple(receipts)
     fits, refused = 0, len(ascending)
     while refused - fits > 1:
         middle = (fits + refused) // 2
-        candidate = _profile_independent_candidate(
-            profiler=profiler,
-            n_agents=n_agents,
-            widths=ascending[middle],
-            attempts=attempts,
+        candidate, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=n_agents, widths=ascending[middle]
         )
+        receipts.append(receipt)
         if candidate is None:
             refused = middle
         else:
             fits, admitted = middle, candidate
-    return admitted
+    return admitted, tuple(receipts)
 
 
 def _admit_anchor_then_descend(
     *,
     profiler: _ChunkProfiler,
     candidates: tuple[int, ...],
-    choices: tuple[Mapping[str, int], ...],
-    attempts: list[ChunkCandidateReceipt],
+    choices: tuple[frozendict[str, int], ...],
+    attempts: tuple[ChunkCandidateReceipt, ...],
     budget: int,
-) -> tuple[SimulationChunkPlan, str, str]:
+) -> tuple[SimulationChunkPlan, str, str, tuple[ChunkCandidateReceipt, ...]]:
     """Admit an anchor map after a largest-candidate refusal, then descend.
 
     The full map is tried at the anchor first, then a distinct bootstrap map. The
     admitted map is frozen while the remaining frontier is profiled largest first;
     the pair already refused at the top is not repeated. Returns the selected plan
-    with its stopping and anchor-map reasons.
+    with its stopping and anchor-map reasons, and the receipts of the candidates it
+    profiled after the earlier `attempts`, in profiling order.
     """
+    receipts: list[ChunkCandidateReceipt] = []
     anchor = candidates[0]
     largest = candidates[-1]
     map_reason = "full/bootstrap maps identical; duplicate suppressed"
@@ -885,18 +901,19 @@ def _admit_anchor_then_descend(
             continue
         if index:
             map_reason = "full anchor rejected; bootstrap profiled"
-        selected = _profile_independent_candidate(
-            profiler=profiler, n_agents=anchor, widths=widths, attempts=attempts
+        selected, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=anchor, widths=widths
         )
+        receipts.append(receipt)
         if selected is not None:
             break
     if selected is None:
         raise ExecutionPlanningError(
             "no anchor map fits after top-first admission in the bounded "
             f"independent frontier with the {budget}-byte device budget "
-            f"({len(attempts)} complete profiles; {map_reason});"
+            f"({len(attempts) + len(receipts)} complete profiles; {map_reason});"
             f"{profiler.runtime.execution.device_memory_cap_note()} "
-            "rejected attempts: " + repr(tuple(attempts))
+            "rejected attempts: " + repr((*attempts, *receipts))
         )
     reason = "descending candidates rejected; admitted anchor retained"
     frozen_widths = selected.profile.axis_widths
@@ -904,27 +921,30 @@ def _admit_anchor_then_descend(
         # Revisit the top only if anchor fallback changed the entire width map.
         if extent == largest and dict(frozen_widths) == dict(choices[0]):
             continue
-        larger = _profile_independent_candidate(
-            profiler=profiler,
-            n_agents=extent,
-            widths=frozen_widths,
-            attempts=attempts,
+        larger, receipt = _profile_independent_candidate(
+            profiler=profiler, n_agents=extent, widths=frozen_widths
         )
+        receipts.append(receipt)
         if larger is not None:
             selected = larger
             reason = "first fitting descending candidate admitted"
             break
-    return selected, reason, map_reason
+    return selected, reason, map_reason, tuple(receipts)
 
 
 def _profile_independent_candidate(
     *,
     profiler: _ChunkProfiler,
     n_agents: int,
-    widths: Mapping[str, int],
-    attempts: list[ChunkCandidateReceipt],
-) -> SimulationChunkPlan | None:
-    """Profile once, keeping scalar evidence and no rejected executable owners."""
+    widths: frozendict[str, int],
+) -> tuple[SimulationChunkPlan | None, ChunkCandidateReceipt]:
+    """Profile once, keeping scalar evidence and no rejected executable owners.
+
+    Returns:
+        The plan when the profile is admitted, else `None`, and the candidate's
+        receipt.
+
+    """
     started = perf_counter()
     profile = profiler.profile_widths(n_agents=n_agents, widths=widths)
     elapsed = perf_counter() - started
@@ -958,31 +978,39 @@ def _profile_independent_candidate(
                 required_bytes=required[device],
             )
         )
-    attempts.append(
-        ChunkCandidateReceipt(
-            n_agents=n_agents,
-            padded_population=profile.padded_population,
-            chunk_count=profile.padded_population // n_agents,
-            axis_widths=tuple(sorted(profile.axis_widths.items())),
-            admitted=admitted,
-            devices=tuple(devices),
-            profile_seconds=elapsed,
-            stage_entries=len(profile.stages) + len(profile.host_stages),
-        )
+    receipt = ChunkCandidateReceipt(
+        n_agents=n_agents,
+        padded_population=profile.padded_population,
+        chunk_count=profile.padded_population // n_agents,
+        axis_widths=profile.axis_widths,
+        admitted=admitted,
+        devices=tuple(devices),
+        profile_seconds=elapsed,
+        stage_entries=len(profile.stages) + len(profile.host_stages),
     )
-    return (
+    plan = (
         SimulationChunkPlan(profile=profile, required_bytes=required)
         if admitted
         else None
     )
+    return plan, receipt
 
 
 def _common_axes(
-    *, regimes: Mapping[str, Regime], n_agents: int
+    *, regimes: frozendict[str, Regime], n_agents: int
 ) -> tuple[ReducedAxis | TiledOutputAxis, ...]:
-    """Build a deliberately common axis policy from actual program declarations."""
+    """Combine reduced axes before tiled axes, as in CoreExecutionRequirements.
+
+    The bootstrap tile cap depends on earlier widths. Within each kind, the
+    first declaration in regime ID, program family and active period order
+    fixes the axis position even when a later declaration widens it.
+    """
     axes: dict[str, ReducedAxis | TiledOutputAxis] = {}
-    for regime in regimes.values():
+    reduced: list[str] = []
+    tiled: list[str] = []
+    for regime in values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
+    ):
         programs = regime.simulation.programs
         for family in (
             programs.policy_prepare,
@@ -992,8 +1020,10 @@ def _common_axes(
             programs.gate_fold,
             programs.gate_route,
         ):
-            for program in family.values():
-                for declared in program.requirements.axes:
+            for period in regime.active_periods:
+                if period not in family:
+                    continue
+                for declared in family[period].requirements.axes:
                     axis = (
                         replace(declared, extent=n_agents)
                         if declared.name == "agent"
@@ -1002,7 +1032,10 @@ def _common_axes(
                     if axis.extent == 1:
                         continue
                     previous = axes.get(axis.name)
-                    if previous is not None:
+                    if previous is None:
+                        names = reduced if isinstance(axis, ReducedAxis) else tiled
+                        names.append(axis.name)
+                    else:
                         representative = (
                             previous if previous.extent >= axis.extent else axis
                         )
@@ -1014,4 +1047,4 @@ def _common_axes(
                             alignment=math.lcm(previous.alignment, axis.alignment),
                         )
                     axes[axis.name] = axis
-    return tuple(axes[name] for name in sorted(axes))
+    return values_in_order(mapping=frozendict(axes), names=(*reduced, *tiled))

@@ -1,6 +1,6 @@
 """What the front end reads of a model: its regimes, targets and parameters."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
@@ -11,7 +11,7 @@ from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.grids import Grid
-from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf, QualifiedName
+from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
 from lcm import Regime
 from lcm.regime import ActionEntry, FunctionEntry, StateEntry, StateTransitionEntry
 from lcm.typing import (
@@ -49,10 +49,10 @@ class TargetContext:
     """A target regime as the source reads it, in the next period."""
 
     state_names: tuple[VarName, ...]
-    grids: Mapping[VarName, HostArray]
+    grids: frozendict[VarName, ReadOnlyHostArray]
     """The state grids' points in the next period."""
 
-    grid_objects: Mapping[VarName, Grid]
+    grid_objects: frozendict[VarName, Grid]
     """The state grids in the next period, as pylcm interpolates on them."""
 
     members: tuple[str, ...] = ("self",)
@@ -66,15 +66,18 @@ class ModelContext:
     regime: RegimeName
     user: Regime
 
-    functions: Mapping[FunctionName, Function]
+    functions: frozendict[FunctionName, Function]
     """pylcm's finalized functions, resolved to the group's first period."""
 
-    constraints: Mapping[FunctionName, Function]
+    constraints: frozendict[FunctionName, Function]
 
-    transitions: Mapping[RegimeName, Mapping[FunctionName, Function]]
+    lottery_order: frozendict[RegimeName, tuple[str, ...]]
+    """Lottery axes of each transition plan."""
+
+    transitions: frozendict[RegimeName, frozendict[FunctionName, Function]]
     """Per target: the laws of motion, or a weight function per lottery."""
 
-    regime_transition_probs: Function | None
+    regime_transition_probs: Callable[..., frozendict[RegimeName, FloatND]] | None
     """pylcm's regime transition probabilities; None for a terminal regime."""
 
     current_plan: CurrentIIDPlan | None
@@ -83,14 +86,14 @@ class ModelContext:
     state_names: tuple[VarName, ...]
     action_names: tuple[VarName, ...]
 
-    grids: Mapping[VarName, HostArray]
+    grids: frozendict[VarName, ReadOnlyHostArray]
     """The regime's state and action grids in the group's first period."""
 
-    fixed: Mapping[QualifiedName, ParamsLeaf]
+    fixed: frozendict[QualifiedName, ParamsLeaf]
     """The regime's and its edges' fixed parameters."""
 
     terminal: bool
-    targets: Mapping[RegimeName, TargetContext]
+    targets: frozendict[RegimeName, TargetContext]
 
     flat: FlatParamsView
     """Every regime's flat parameters (shapes and keys matter, not values)."""
@@ -104,6 +107,6 @@ class ModelContext:
     certainty_equivalent: CertaintyEquivalent | None
 
     @property
-    def runtime_keys(self) -> Mapping[QualifiedName, ParamsLeaf]:
+    def runtime_keys(self) -> frozendict[QualifiedName, ParamsLeaf]:
         """Return the regime's runtime parameters."""
-        return self.flat.get(self.regime, {})
+        return self.flat.get(self.regime, frozendict())

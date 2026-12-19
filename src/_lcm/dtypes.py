@@ -30,6 +30,7 @@ _INT32_MIN = int(np.iinfo(np.int32).min)
 _INT32_MAX = int(np.iinfo(np.int32).max)
 _FLOAT32_MAX = float(np.finfo(np.float32).max)
 
+
 # A numeric value crossing the boundary: a Python or NumPy scalar, or a host or
 # device array.
 type _NumericValue = int | float | np.integer | np.floating | np.ndarray | ValueND
@@ -60,9 +61,7 @@ def canonical_float_dtype() -> type:  # noqa: PAN006 - JAX scalar classes use a 
     )
 
 
-def safe_to_int_dtype(
-    *, value: _NumericValue, name: str, array_writer: CanonicalArrayWriter | None = None
-) -> IntND:
+def safe_to_int_dtype(*, value: _NumericValue, name: str) -> IntND:
     """Cast a scalar, sequence, or array to `jnp.int32`, checking int32 range.
 
     Args:
@@ -70,8 +69,6 @@ def safe_to_int_dtype(
             integer values.
         name: Qualified name of the leaf — surfaced in the error message
             so the user can locate the offending input.
-        array_writer: Optional allocation owner called after host range validation.
-            Without it, retain the normal JAX constructor and default placement.
 
     Returns:
         A `jnp.int32` array (0-d if `value` was a scalar).
@@ -82,7 +79,37 @@ def safe_to_int_dtype(
             `name`.
 
     """
+    return safe_to_int_dtype_with_writer(value=value, name=name, array_writer=None)[0]
+
+
+def safe_to_int_dtype_with_writer[W: CanonicalArrayWriter | None](
+    *, value: _NumericValue, name: str, array_writer: W
+) -> tuple[IntND, W]:
+    """Cast to `jnp.int32` after the int32 range check, through an allocation owner.
+
+    Args:
+        value: A Python int, numpy/JAX integer scalar, or array-like of
+            integer values.
+        name: Qualified name of the leaf — surfaced in the error message
+            so the user can locate the offending input.
+        array_writer: Allocation owner that places the array after host range
+            validation. `None` retains the normal JAX constructor and default
+            placement.
+
+    Returns:
+        A `jnp.int32` array (0-d if `value` was a scalar) and the owner that
+        holds it.
+
+    Raises:
+        ValueError: If any element of `value` is not a whole number or is outside
+            the int32 range `[-2**31, 2**31 - 1]`. The message names the leaf via
+            `name`.
+
+    """
     np_value = np.asarray(value)
+    if np_value is not value:
+        # Built here (from a scalar or a non-NumPy array): nobody else holds it.
+        np_value.flags.writeable = False
     if np_value.dtype.kind == "f":
         fractional = np_value != np.trunc(np_value)
         if fractional.any():
@@ -100,14 +127,43 @@ def safe_to_int_dtype(
             )
             raise ValueError(msg)
     if array_writer is not None:
-        return array_writer(value=np_value, dtype=np.dtype(np.int32), name=name)
-    return jnp.asarray(np_value, dtype=jnp.int32)
+        # Keep the original device allocation after host validation. Placement
+        # can then recognize a column it already holds on the requested device.
+        return array_writer.with_written(
+            value=value
+            if isinstance(value, jax.Array) and value.dtype == np.int32
+            else np_value,
+            dtype=np.dtype(np.int32),
+            name=name,
+        )
+    return jnp.asarray(np_value, dtype=jnp.int32), array_writer
 
 
-def safe_to_float_dtype(
-    *, value: _NumericValue, name: str, array_writer: CanonicalArrayWriter | None = None
-) -> FloatND:
+def safe_to_float_dtype(*, value: _NumericValue, name: str) -> FloatND:
     """Cast a scalar, sequence, or array to the canonical float dtype.
+
+    The range check of `safe_to_float_dtype_with_writer` applies.
+
+    Args:
+        value: A Python float, numpy/JAX scalar, or array-like.
+        name: Qualified name of the leaf — surfaced in the error message.
+
+    Returns:
+        A JAX array at `canonical_float_dtype()` (0-d if `value` was a
+        scalar).
+
+    Raises:
+        OverflowError: If down-casting to `float32` would saturate any
+            element to `±inf`. The message names the leaf via `name`.
+
+    """
+    return safe_to_float_dtype_with_writer(value=value, name=name, array_writer=None)[0]
+
+
+def safe_to_float_dtype_with_writer[W: CanonicalArrayWriter | None](
+    *, value: _NumericValue, name: str, array_writer: W
+) -> tuple[FloatND, W]:
+    """Cast to the canonical float dtype through an allocation owner.
 
     Range check fires only on a down-cast:
 
@@ -121,12 +177,13 @@ def safe_to_float_dtype(
     Args:
         value: A Python float, numpy/JAX scalar, or array-like.
         name: Qualified name of the leaf — surfaced in the error message.
-        array_writer: Optional allocation owner called after host range validation.
-            Without it, retain the normal JAX constructor and default placement.
+        array_writer: Allocation owner that places the array after host range
+            validation. `None` retains the normal JAX constructor and default
+            placement.
 
     Returns:
         A JAX array at `canonical_float_dtype()` (0-d if `value` was a
-        scalar).
+        scalar) and the owner that holds it.
 
     Raises:
         OverflowError: If down-casting to `float32` would saturate any
@@ -135,6 +192,9 @@ def safe_to_float_dtype(
     """
     target_dtype = canonical_float_dtype()
     np_value = np.asarray(value)
+    if np_value is not value:
+        # Built here (from a scalar or a non-NumPy array): nobody else holds it.
+        np_value.flags.writeable = False
     if target_dtype == jnp.float32 and np_value.size > 0:
         max_mag = float(np.max(np.abs(np_value)))
         if max_mag > _FLOAT32_MAX:
@@ -144,8 +204,16 @@ def safe_to_float_dtype(
             )
             raise OverflowError(msg)
     if array_writer is not None:
-        return array_writer(value=np_value, dtype=np.dtype(target_dtype), name=name)
-    return jnp.asarray(np_value, dtype=target_dtype)
+        # Keep the original device allocation after host validation. Placement
+        # can then recognize a column it already holds on the requested device.
+        return array_writer.with_written(
+            value=value
+            if isinstance(value, jax.Array) and value.dtype == target_dtype
+            else np_value,
+            dtype=np.dtype(target_dtype),
+            name=name,
+        )
+    return jnp.asarray(np_value, dtype=target_dtype), array_writer
 
 
 # User-output adapters. Unlike the host helpers above, these run inside traced

@@ -12,9 +12,9 @@ validators and the coordinate helpers live in `_lcm.grids`.
 """
 
 import dataclasses
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -23,29 +23,30 @@ from beartype import beartype
 from _lcm.axis_boundaries import BoundaryOwner
 from _lcm.beartype_conf import GRID_CONF
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.entry_validation import fail_if_mistyped
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.grids.categorical import DataclassInstance, categorical
-from _lcm.grids.characteristics import category_with, characteristics
 from _lcm.grids.conditional_action import (
-    UserDiscreteValues,
+    UserDiscreteValue,
     find_inactive_index,
     normalize_conditions,
 )
 from _lcm.grids.continuous import (
     ContinuousGrid,
     UniformContinuousGrid,
-    _init_uniform_grid,
     _validate_irreg_spaced_grid,
     _validate_off_grid,
+    uniform_grid_fields,
 )
 from _lcm.grids.discrete import _DiscreteGrid
 from _lcm.grids.piecewise import (
     PiecewisePointCounts,
-    _init_piecewise_grid,
     piecewise_coordinate,
+    piecewise_grid_fields,
     piecewise_nodes,
 )
+from lcm.characteristics import category_with, characteristics
 from lcm.exceptions import GridInitializationError
 from lcm.typing import (
     ActionName,
@@ -55,6 +56,11 @@ from lcm.typing import (
     Int1D,
     OffGrid,
     ScalarFloat,
+)
+
+# One `active_when` entry: a single value, or several in a tuple, list or set.
+type UserDiscreteValues = (
+    UserDiscreteValue | Sequence[UserDiscreteValue] | AbstractSet[UserDiscreteValue]
 )
 
 __all__ = [
@@ -91,14 +97,15 @@ class LinSpacedGrid(UniformContinuousGrid):
         n_points: int,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_uniform_grid(
-            grid=self,
+        fields = uniform_grid_fields(
             start=float(start),
             stop=float(stop),
             n_points=n_points,
             requires_positive_start=False,
             off_grid=off_grid,
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
 
     def to_jax(self) -> Float1D:
         """Convert the grid to a Jax array."""
@@ -136,14 +143,15 @@ class LogSpacedGrid(UniformContinuousGrid):
         n_points: int,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_uniform_grid(
-            grid=self,
+        fields = uniform_grid_fields(
             start=float(start),
             stop=float(stop),
             n_points=n_points,
             requires_positive_start=True,
             off_grid=off_grid,
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
 
     def to_jax(self) -> Float1D:
         """Convert the grid to a Jax array."""
@@ -206,7 +214,9 @@ class IrregSpacedGrid(ContinuousGrid):
                 argument="points",
                 example="IrregSpacedGrid(points=jnp.array([-1.73, -0.58, 0.58, 1.73]))",
             )
-            _validate_irreg_spaced_grid(np.asarray(points, dtype=np.float64).tolist())
+            _validate_irreg_spaced_grid(
+                tuple(np.asarray(points, dtype=np.float64).tolist())
+            )
             derived_n = len(points)
             if n_points is None:
                 n_points = derived_n
@@ -218,7 +228,7 @@ class IrregSpacedGrid(ContinuousGrid):
                 points, dtype=canonical_float_dtype()
             )
             # Distinct inputs can round to equal nodes at the canonical precision.
-            _validate_irreg_spaced_grid(stored_points.tolist())
+            _validate_irreg_spaced_grid(tuple(stored_points.tolist()))
         elif n_points is None:
             raise GridInitializationError(
                 "Either points or n_points must be specified for IrregSpacedGrid."
@@ -325,8 +335,7 @@ class _PiecewiseGrid(ContinuousGrid):
         points_per_segment: PiecewisePointCounts,
         off_grid: OffGrid = "extrapolate",
     ) -> None:
-        _init_piecewise_grid(
-            grid=self,
+        fields = piecewise_grid_fields(
             start=float(start),
             stop=float(stop),
             breakpoint_values=tuple(float(point.value) for point in breakpoints),
@@ -334,6 +343,8 @@ class _PiecewiseGrid(ContinuousGrid):
             points_per_segment=points_per_segment,
             requires_positive_bounds=isinstance(self, PiecewiseLogSpacedGrid),
         )
+        for field in dataclasses.fields(fields):
+            object.__setattr__(self, field.name, getattr(fields, field.name))
         _validate_off_grid(off_grid)
         object.__setattr__(self, "breakpoints", breakpoints)
         object.__setattr__(self, "off_grid", off_grid)
@@ -415,8 +426,7 @@ class DiscreteGrid(_DiscreteGrid):
 
     Args:
         category_class: The category class representing the grid categories. Must
-            be a dataclass with fields that have unique int values. The legacy
-            single-positional-argument form remains supported for compatibility.
+            be a dataclass with fields that have unique int values.
         values: The numbers the variable takes, as a one-dimensional NumPy or JAX
             array of integer or floating dtype: strictly ascending and finite.
             Integers are stored as int32, floats at the canonical float dtype.
@@ -435,35 +445,14 @@ class DiscreteGrid(_DiscreteGrid):
     @beartype(conf=GRID_CONF)
     def __init__(
         self,
-        *legacy_category_class: type[DataclassInstance],
+        *,
         category_class: type[DataclassInstance] | None = None,
         values: UserVector | None = None,
         tolerance: float = 0.0,
     ) -> None:
-        if len(legacy_category_class) > 1:
-            msg = "DiscreteGrid accepts at most one positional argument."
-            raise TypeError(msg)
-        if legacy_category_class:
-            if category_class is not None:
-                msg = "DiscreteGrid got multiple values for 'category_class'."
-                raise TypeError(msg)
-            category_class = legacy_category_class[0]
-
-        if values is not None:
-            if category_class is not None:
-                raise GridInitializationError(
-                    "DiscreteGrid takes either `category_class` or `values`, not both."
-                )
-            self._init_from_values(values=values, tolerance=float(tolerance))
-            return
-        if category_class is None:
-            msg = "DiscreteGrid requires either `category_class` or `values`."
-            raise TypeError(msg)
-        if tolerance != 0.0:
-            raise GridInitializationError(
-                "`tolerance` applies only to a grid declared with float `values`."
-            )
-        self._init_from_category_class(category_class)
+        super().__init__(
+            category_class=category_class, values=values, tolerance=float(tolerance)
+        )
 
 
 @dataclass(frozen=True, kw_only=True, init=False)
@@ -489,7 +478,7 @@ class ConditionalAction(ContinuousGrid):
     grid: ContinuousGrid
     """The grid the action ranges over where it is active."""
 
-    active_when: MappingProxyType[ActionName, frozenset[DiscreteGridValue]]
+    active_when: frozendict[ActionName, frozenset[DiscreteGridValue]]
     """Mapping of discrete action names to the values that activate the action.
 
     The action is active where every named discrete action takes one of its listed
@@ -510,8 +499,23 @@ class ConditionalAction(ContinuousGrid):
         active_when: Mapping[ActionName, UserDiscreteValues],
         inactive_value: float,
     ) -> None:
+        fail_if_mistyped(
+            label="ConditionalAction.active_when",
+            value=active_when,
+            hint=Mapping[ActionName, UserDiscreteValues],
+            error=GridInitializationError,
+        )
         _fail_if_grid_is_not_plain(grid=grid)
-        conditions = normalize_conditions(active_when=active_when)
+        conditions = normalize_conditions(
+            active_when=frozendict(
+                {
+                    name: tuple(values)
+                    if isinstance(values, Sequence | AbstractSet)
+                    else (values,)
+                    for name, values in active_when.items()
+                }
+            )
+        )
         inactive_index = find_inactive_index(
             grid=grid, inactive_value=float(inactive_value)
         )

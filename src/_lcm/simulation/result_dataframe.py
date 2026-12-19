@@ -1,8 +1,7 @@
 """DataFrame assembly for `SimulationResult.to_dataframe`."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator
 from functools import partial
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -30,16 +29,15 @@ from _lcm.typing import (
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import by_position, unique_in_order
 from lcm.processes import JointNormalIIDProcess
 from lcm.typing import BoolND, FloatND, FunctionName, IntND
 
 
 def _create_flat_dataframe(
     *,
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
-    regimes: MappingProxyType[RegimeName, Regime],
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+    regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
     metadata: ResultMetadata,
     additional_targets: tuple[FunctionName, ...] | None,
@@ -55,18 +53,18 @@ def _create_flat_dataframe(
     `additional_targets` is set the matching regime objects must be
     present.
     """
-    regime_dfs = [
+    regime_dfs = tuple(
         _process_regime(
             regime_name=name,
             regime=regimes.get(name),
-            joint_normals=metadata.regime_to_joint_normals.get(
-                name, MappingProxyType({})
-            ),
+            joint_normals=metadata.regime_to_joint_normals.get(name, frozendict({})),
             regime_results=raw_results[name],
             regime_states=metadata.regime_to_states[name],
             regime_actions=metadata.regime_to_actions[name],
             publishes_nested_policy=metadata.regime_to_publishes_nested_policy[name],
-            regime_params=regime_kernel_params(flat_params, regime_name=name),
+            regime_params=regime_kernel_params(
+                flat_params=flat_params, regime_name=name
+            ),
             members=metadata.regime_to_members[name],
             publishes_role=bool(metadata.member_names_to_ids),
             additional_targets=additional_targets,
@@ -75,7 +73,7 @@ def _create_flat_dataframe(
         )
         for name in metadata.regime_names
         if raw_results[name]
-    ]
+    )
 
     frame = _assemble_dataframe(
         regime_dfs=regime_dfs,
@@ -123,8 +121,8 @@ def _create_flat_dataframe(
 def _member_value_column_names(
     *,
     regime_names: tuple[RegimeName, ...],
-    regime_to_members: Mapping[RegimeName, tuple[str, ...]],
-) -> list[str]:
+    regime_to_members: frozendict[RegimeName, tuple[str, ...]],
+) -> tuple[str, ...]:
     """Name the per-member value columns in the order the regimes declare them.
 
     Each regime contributes `value_<member>` for every entry of
@@ -141,7 +139,7 @@ def _member_value_column_names(
             names.
 
     Returns:
-        List of column names, in publication order.
+        Column names, in publication order.
 
     """
     names: list[str] = []
@@ -150,17 +148,15 @@ def _member_value_column_names(
             column = _member_value_column_name(member)
             if column not in names and column != "value":
                 names.append(column)
-    return names
+    return tuple(names)
 
 
 def _process_regime(
     *,
     regime_name: RegimeName,
     regime: Regime | None,
-    joint_normals: MappingProxyType[
-        ProcessName, JointNormalIIDProcess
-    ] = MappingProxyType({}),
-    regime_results: MappingProxyType[int, PeriodRegimeSimulationData],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess] = frozendict({}),
+    regime_results: frozendict[int, PeriodRegimeSimulationData],
     regime_states: tuple[str, ...],
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
@@ -187,20 +183,32 @@ def _process_regime(
     present) so the regime's `value` column can be split even when `regime`
     itself is `None`.
     """
-    period_dicts = [
+    # Extracted lazily, so one period's device buffers are live at a time.
+    period_data = (
         _extract_period_data(
-            result=result,
+            result=regime_results[period],
             period=period,
             regime_states=regime_states,
             regime_actions=regime_actions,
             publishes_nested_policy=publishes_nested_policy,
             publishes_role=publishes_role,
         )
-        for period, result in regime_results.items()
-    ]
+        for period in sorted(regime_results)
+    )
 
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]] = dict(
-        _concatenate_and_filter(period_dicts)
+    data: dict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]] = dict(
+        _concatenate_and_filter(
+            period_data=period_data,
+            layout=(
+                "agent_id",
+                "period",
+                "value",
+                "own_member",
+                "nested_policy_fallback",
+                *regime_states,
+                *regime_actions,
+            ),
+        )
     )
 
     recorded_value = data.pop("value")
@@ -208,13 +216,15 @@ def _process_regime(
 
     if coordinate_kind(ages) == "age":
         data["age"] = np.asarray(ages.values)[np.asarray(data["period"])]
-    data["regime_name"] = [regime_name] * len(data["period"])
+    data["regime_name"] = (regime_name,) * len(data["period"])
 
-    _project_joint_shocks(
-        data=data,
-        joint_normals=joint_normals,
-        regime_params=regime_params,
-        agent_batch_size=agent_batch_size,
+    data.update(
+        _project_joint_shocks(
+            data=frozendict(data),
+            joint_normals=joint_normals,
+            regime_params=regime_params,
+            agent_batch_size=agent_batch_size,
+        )
     )
 
     if additional_targets:
@@ -230,7 +240,7 @@ def _process_regime(
         )
         if targets_for_regime:
             target_values = _compute_targets(
-                data=data,
+                data=frozendict(data),
                 targets=targets_for_regime,
                 regime=regime,
                 regime_params=regime_params,
@@ -258,12 +268,13 @@ def _process_regime(
 
 def _project_joint_shocks(
     *,
-    data: dict[str, np.ndarray | FloatND | IntND | BoolND | Sequence[str]],
-    joint_normals: MappingProxyType[ProcessName, JointNormalIIDProcess],
+    data: frozendict[str, np.ndarray | FloatND | IntND | BoolND | tuple[str, ...]],
+    joint_normals: frozendict[ProcessName, JointNormalIIDProcess],
     regime_params: FlatRegimeParams,
     agent_batch_size: int | None,
-) -> None:
+) -> frozendict[str, np.ndarray]:
     """Publish named shocks without retaining the compiled decision programs."""
+    projected: dict[str, np.ndarray] = {}
     for group, process in joint_normals.items():
         mean = cast("FloatND | None", regime_params.get(f"{group}__mean"))
         cov = cast("FloatND | None", regime_params.get(f"{group}__cov"))
@@ -281,19 +292,20 @@ def _project_joint_shocks(
         physical = (
             np.concatenate(chunks) if chunks else np.empty((0, len(process.states)))
         )
-        data.update(
+        projected.update(
             {
                 name: physical[:, dimension]
                 for dimension, name in enumerate(process.states)
             }
         )
+    return frozendict(projected)
 
 
 def _split_member_value(
     *,
     value: np.ndarray,
     members: tuple[str, ...],
-) -> dict[str, np.ndarray]:
+) -> frozendict[str, np.ndarray]:
     """Split a regime's 2D `value` column into per-member columns.
 
     A recorded value carries a trailing member axis
@@ -303,10 +315,12 @@ def _split_member_value(
     column per entry of `members`, in the same order as the trailing axis
     (fixed by `Regime.members`).
     """
-    return {
-        _member_value_column_name(member): value[:, i]
-        for i, member in enumerate(members)
-    }
+    return frozendict(
+        {
+            _member_value_column_name(member): value[:, i]
+            for i, member in enumerate(members)
+        }
+    )
 
 
 def _member_value_column_name(member: str) -> str:
@@ -322,7 +336,7 @@ def _extract_period_data(
     regime_actions: tuple[str, ...],
     publishes_nested_policy: bool,
     publishes_role: bool,
-) -> dict[str, FloatND | IntND | BoolND]:
+) -> frozendict[str, FloatND | IntND | BoolND]:
     """Extract data from a single period's simulation results."""
     data: dict[str, FloatND | IntND | BoolND] = {
         "agent_id": jnp.arange(len(result.in_regime), dtype=jnp.int32),
@@ -352,54 +366,62 @@ def _extract_period_data(
             data[name] = result.actions[name]
     data.update(result.shocks)
 
-    return data
+    return frozendict(data)
 
 
 def _concatenate_and_filter(
-    period_dicts: list[dict[str, FloatND | IntND | BoolND]],
-) -> dict[str, np.ndarray]:
+    *,
+    period_data: Iterator[frozendict[str, FloatND | IntND | BoolND]],
+    layout: tuple[str, ...],
+) -> frozendict[str, np.ndarray]:
     """Concatenate period data on host and filter to in-regime agents.
 
-    Walks `period_dicts` one period at a time. For each leaf the
+    Pulls `period_data` one period at a time. For each leaf the
     transfer goes through `_to_host`, which falls back to `np.asarray`
     for single-device arrays and uses shard iteration for sharded ones
     (each shard transfers its local data independently, side-stepping
     the implicit XLA all-gather that a `np.asarray` on a sharded array
-    would trigger). After each period's leaves are on host, that
-    period's dict is cleared so the device buffers become
-    GC-eligible — peak device residency is one per-period dict's
-    leaves, regardless of how many periods the result spans.
-
-    The function mutates `period_dicts` (every dict is emptied on
-    completion). The caller treats the list as consumed.
+    would trigger). Once a period's leaves are on host, its data is
+    dropped before the next period is pulled, so its device buffers
+    become GC-eligible — peak device residency is one period's leaves,
+    regardless of how many periods the result spans.
     """
-    keys = tuple(
-        dict.fromkeys(
-            key for data in period_dicts for key in data if key != "_in_regime"
-        )
-    )
-
     mask_chunks: list[np.ndarray] = []
-    host_chunks: dict[str, list[np.ndarray]] = {key: [] for key in keys}
+    host_chunks: dict[str, dict[int, np.ndarray]] = {}
+    # The period's index is the count of masks so far: `enumerate` caches its
+    # result tuple, which would keep the previous period's data alive while the
+    # next one is pulled.
+    for data in period_data:
+        index = len(mask_chunks)
+        mask_chunks.append(_to_host(data["_in_regime"]).astype(bool))
+        for key in sorted(data):
+            if key != "_in_regime":
+                host_chunks.setdefault(key, {})[index] = _to_host(data[key])
+        del data
 
-    for d in period_dicts:
-        mask_chunks.append(_to_host(d["_in_regime"]).astype(bool))
-        for key in keys:
-            host_chunks[key].append(
-                _to_host(d[key]) if key in d else np.full(len(d["_in_regime"]), np.nan)
-            )
-        d.clear()
-
+    # Extra shock columns can vary by period. Give them a stable display
+    # order after the common columns and declared state and action layouts.
+    keys = unique_in_order(tuple(key for key in layout if key in host_chunks)) + tuple(
+        sorted(set(host_chunks).difference(layout))
+    )
+    lengths = tuple(len(chunk) for chunk in mask_chunks)
     mask = np.concatenate(mask_chunks)
     del mask_chunks
 
     result: dict[str, np.ndarray] = {}
     for key in keys:
-        column = np.concatenate(host_chunks.pop(key))
+        chunks = host_chunks.pop(key)
+        column = np.concatenate(
+            [
+                chunks[index] if index in chunks else np.full(length, np.nan)
+                for index, length in enumerate(lengths)
+            ]
+        )
+        del chunks
         result[key] = column[mask]
         del column
 
-    return result
+    return frozendict(result)
 
 
 def _to_host(value: FloatND | IntND | BoolND) -> np.ndarray:
@@ -425,10 +447,10 @@ def _to_host(value: FloatND | IntND | BoolND) -> np.ndarray:
 
 def _assemble_dataframe(
     *,
-    regime_dfs: list[pd.DataFrame],
+    regime_dfs: tuple[pd.DataFrame, ...],
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
-    member_value_names: Sequence[str] = (),
+    member_value_names: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Combine regime DataFrames, add missing columns, reorder, and sort."""
     if not regime_dfs:
@@ -478,7 +500,7 @@ def _reorder_columns(
     df: pd.DataFrame,
     state_names: tuple[StateName, ...],
     action_names: tuple[ActionName, ...],
-    member_value_names: Sequence[str] = (),
+    member_value_names: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Reorder columns: id, period, regime_name, role, value, states, actions, rest.
 
@@ -607,7 +629,7 @@ def _remap_codes_per_regime(
 def _roles_to_categorical(
     *,
     codes: pd.Series,
-    member_names_to_ids: Mapping[str, int],
+    member_names_to_ids: frozendict[str, int],
 ) -> pd.Categorical:
     """Label the role codes each row carries.
 
@@ -620,14 +642,17 @@ def _roles_to_categorical(
         member_names_to_ids: The model's role vocabulary.
 
     Returns:
-        The column as an unordered Categorical over the declared roles.
+        The column as an unordered Categorical over the declared roles, in
+        the order of their codes.
     """
-    names = list(member_names_to_ids)
-    positions = {code: names.index(name) for name, code in member_names_to_ids.items()}
+    # The categories follow the role codes, never the vocabulary's key order.
+    names = by_position(
+        items=member_names_to_ids, position=member_names_to_ids.__getitem__
+    )
     raw = codes.to_numpy()
     labels = np.full(raw.shape, -1, dtype=np.int64)
-    for code, position in positions.items():
-        labels[raw == code] = position
+    for position, name in enumerate(names):
+        labels[raw == member_names_to_ids[name]] = position
     return pd.Categorical.from_codes(  # ty: ignore[invalid-explicit-return]
         labels, categories=pd.Index(names), ordered=False
     )

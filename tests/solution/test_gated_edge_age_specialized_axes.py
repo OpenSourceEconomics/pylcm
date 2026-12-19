@@ -14,6 +14,12 @@ the folded value can. Solve and simulate each build the continuation, so each
 owes the same answer.
 """
 
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -274,3 +280,77 @@ def _balance_clears_the_floor(balance: ContinuousState) -> BoolND:
 def _principal_from_balance(balance: ContinuousState) -> ContinuousState:
     """A closed account rolls its whole balance into the annuity's principal."""
     return balance
+
+
+_TWO_DEVICE_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import numpy as np
+
+    from tests.solution import test_gated_edge_age_specialized_axes as t
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+    model = t._build_model()
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("saver", "account")
+    }
+    if n_devices > 1:
+        # The condition under test: the edge's continuation lands on the target
+        # `account`'s devices, and `saver` runs on others.
+        assert placed["saver"] != placed["account"], placed
+    solution = model.solve(
+        params={"discount_factor": t._DISCOUNT_FACTOR}, log_level="off"
+    )
+    np.savez(
+        out,
+        **{
+            f"{period}/{regime}": np.asarray(value)
+            for period, by_regime in solution.values.items()
+            for regime, value in by_regime.items()
+        },
+    )
+    print("PLACED-OK", placed)
+    """
+)
+
+
+def _values_in_child(*, n_devices: int, out: Path) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _TWO_DEVICE_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "PLACED-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_a_gated_continuation_on_another_device_matches_one_device(
+    tmp_path: Path,
+) -> None:
+    """`saver` reads its gated continuation from `account`'s device.
+
+    The continuation is folded where its target `account` runs; on two devices
+    that is not where `saver` runs, so the read reaches `saver` through a planned
+    transfer, and the solved values are bitwise those of one device.
+    """
+    reference = _values_in_child(n_devices=1, out=tmp_path / "one.npz")
+    placed = _values_in_child(n_devices=2, out=tmp_path / "two.npz")
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)

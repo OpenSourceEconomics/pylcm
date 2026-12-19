@@ -8,15 +8,21 @@ validated view.
 """
 
 import gc
+import os
+import subprocess
+import sys
+import textwrap
 import weakref
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from pandas.testing import assert_frame_equal
 
+import _lcm.solution.generation as generation_consumer
 import lcm.model as model_module
 from _lcm.persistence import solution as solution_persistence
 from _lcm.solution import fingerprint as fingerprint_module
@@ -30,6 +36,8 @@ from tests.simulation.test_nnbegm_split_workflow_parity import (
 )
 from tests.solution.test_solution_result import _small_grid_search_inputs
 from tests.test_models.deterministic.regression import get_params
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _CallCount(Protocol):
@@ -109,6 +117,7 @@ def test_declared_authority_is_built_once_per_model(
     model, params, _initial_conditions = _small_grid_search_inputs()
     builds = _Counter(model_authority_module.build_solution_authority)
     monkeypatch.setattr(model_authority_module, "build_solution_authority", builds)
+    monkeypatch.setattr(generation_consumer, "build_solution_authority", builds)
     structure_walks = _Counter(fingerprint_module.fingerprint_model_structure)
     monkeypatch.setattr(model_module, "fingerprint_model_structure", structure_walks)
 
@@ -262,3 +271,88 @@ def test_a_copied_result_loses_ownership_and_is_validated() -> None:
     assert jnp.array_equal(
         owned.values[0]["working_life"], copied.values[0]["working_life"]
     )
+
+
+_TWO_DEVICE_COPY_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import jax.numpy as jnp
+    import numpy as np
+
+    from lcm._solver_api.authority import _copy_artifact_array_leaf
+    from tests.test_discrete_grid_values import _PARAMS, _value_grid_model
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+
+    # An eager core computes a constant output under its device's default, so
+    # the result is uncommitted and lives on that device.
+    for device in jax.devices():
+        for committed in (False, True):
+            with jax.default_device(device):
+                leaf = jnp.zeros(3) + 1.0
+            if committed:
+                leaf = jax.device_put(leaf, device)
+            copied, _ = _copy_artifact_array_leaf(
+            leaf=leaf, label="leaf", array_copier=None
+        )
+            assert copied.sharding == leaf.sharding, (copied.sharding, leaf.sharding)
+            assert copied.committed is leaf.committed
+            assert copied.unsafe_buffer_pointer() != leaf.unsafe_buffer_pointer()
+
+    values = _value_grid_model(enable_jit=False).solve(
+        params=_PARAMS, log_level="off"
+    ).values
+    np.savez(
+        out,
+        **{
+            f"{period}/{regime}": np.asarray(value)
+            for period, by_regime in values.items()
+            for regime, value in by_regime.items()
+        },
+    )
+    print("COPY-OK")
+    """
+)
+
+
+def _eager_values_on(*, n_devices: int, out: Path) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _TWO_DEVICE_COPY_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=_REPO_ROOT,
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "COPY-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_an_owned_value_on_another_device_is_copied_onto_that_device(
+    tmp_path: Path,
+) -> None:
+    """Reading a value an eager core left uncommitted on device 1 keeps it there.
+
+    With two devices, co-active regimes sit on different devices, and an eager
+    core's constant output is uncommitted on its regime's device. The owned copy
+    handed out by `solution.values` must keep that device and commitment, and
+    the values are bitwise those of one device.
+    """
+    reference = _eager_values_on(n_devices=1, out=tmp_path / "one.npz")
+    placed = _eager_values_on(n_devices=2, out=tmp_path / "two.npz")
+
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)

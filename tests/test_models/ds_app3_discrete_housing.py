@@ -542,24 +542,24 @@ def build_model(
     borrowing = borrowing_constraint_taxed if use_taxes else borrowing_constraint
 
     dead = UserRegime(
-        states={"assets": assets_grid, "housing": DiscreteGrid(category_class=Housing)},
+        states={"housing": DiscreteGrid(category_class=Housing), "assets": assets_grid},
         functions={"utility": bequest},
     )
 
     if variant == "brute":
         working = UserRegime(
             states={
-                "assets": assets_grid,
-                "housing": DiscreteGrid(category_class=Housing),
                 "wage": wage_process,
+                "housing": DiscreteGrid(category_class=Housing),
+                "assets": assets_grid,
             },
             state_transitions={
-                "assets": asset_law_brute,
                 "housing": next_housing,
+                "assets": asset_law_brute,
             },
             actions={
-                "consumption": consumption_grid,
                 "housing_choice": DiscreteGrid(category_class=Housing),
+                "consumption": consumption_grid,
             },
             constraints={"borrowing_constraint": borrowing},
             functions={
@@ -580,17 +580,17 @@ def build_model(
 
     working = ConsumptionSavingsRegime(
         states={
-            "assets": assets_grid,
-            "housing": DiscreteGrid(category_class=Housing),
             "wage": wage_process,
+            "housing": DiscreteGrid(category_class=Housing),
+            "assets": assets_grid,
         },
         state_transitions={
-            "assets": next_assets,
             "housing": next_housing,
+            "assets": next_assets,
         },
         actions={
-            "consumption": consumption_grid,
             "housing_choice": DiscreteGrid(category_class=Housing),
+            "consumption": consumption_grid,
         },
         functions={
             "utility": utility,

@@ -278,7 +278,7 @@ def _model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         edges={"source": {"dead": 0}},
-        initial_nodes=((0, "source"),),
+        initial_nodes={0: "source"},
         enable_jit=enable_jit,
     )
 

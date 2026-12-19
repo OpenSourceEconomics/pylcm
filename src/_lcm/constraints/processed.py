@@ -14,15 +14,16 @@ normalizes to the comparison it stands for, which is what lets a solver prove
 it against its own savings grid.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 
+from _lcm.argument_annotations import RoleAlias
 from _lcm.constraints.ir import Compare, Const, conjuncts, dependencies_of
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.typing import ConstraintFunction, FunctionName
 from lcm.condition import Condition, Ref
-from lcm.typing import BoolND, UserFunction, ValueND
+from lcm.phased import Phased
+from lcm.typing import BoolND, ReferenceName, UserFunction, ValueND
+lazy from _lcm.constraints.materialize import as_constraint_function
 
 # What a regime's `constraints` slot accepts, before normalization.
 type ConstraintLike = Condition | UserFunction
@@ -30,7 +31,7 @@ type ConstraintLike = Condition | UserFunction
 # The form every consumer downstream of normalization reads. Lives here rather
 # than in `_lcm.typing` because that module is imported from here, and naming
 # the alias where the class is defined is what keeps the two out of a cycle.
-type ProcessedConstraintsMapping = MappingProxyType[FunctionName, ProcessedConstraint]
+type ProcessedConstraintsMapping = frozendict[FunctionName, ProcessedConstraint]
 
 
 @dataclass(frozen=True, eq=False)
@@ -77,25 +78,22 @@ class ProcessedConstraint:
         return conjuncts(self.condition.expression)
 
     def as_function(
-        self, *, pool: Mapping[FunctionName, UserFunction] | None = None
+        self,
+        *,
+        pool: frozendict[FunctionName, UserFunction],
+        roles: frozendict[ReferenceName, RoleAlias],
     ) -> ConstraintFunction:
         """Build the DAG-composable predicate this constraint is evaluated through.
 
         Args:
             pool: The regime's functions, whose annotations the result adopts.
-                Without one every argument is annotated as a continuous value,
-                which is enough wherever the result is only walked for its
-                dependencies rather than composed.
+            roles: The role alias of each state and action of the regime.
 
         Returns:
             A callable whose signature names the constraint's dependencies.
 
         """
-        from _lcm.constraints.materialize import (  # noqa: PLC0415
-            as_constraint_function,
-        )
-
-        return as_constraint_function(constraint=self, pool=pool or {})
+        return as_constraint_function(constraint=self, pool=pool, roles=roles)
 
     @property
     def is_opaque(self) -> bool:
@@ -115,10 +113,39 @@ class ProcessedConstraint:
         return self.condition.evaluate(**values)
 
 
+def resolved_constraint_declarations(
+    *, constraints: frozendict[FunctionName, ConstraintLike | Phased | None]
+) -> frozendict[FunctionName, ConstraintLike]:
+    """Return a finalized regime's constraint declarations.
+
+    The phase grammar refuses `Phased` in the constraints slot and finalization
+    resolves a `None` mask, so every entry is a declaration.
+
+    Raises:
+        TypeError: If an entry is still `Phased` or `None`.
+
+    """
+    return frozendict(
+        {
+            name: _resolved(name=name, declaration=declaration)
+            for name, declaration in constraints.items()
+        }
+    )
+
+
+def _resolved(
+    *, name: FunctionName, declaration: ConstraintLike | Phased | None
+) -> ConstraintLike:
+    if declaration is None or isinstance(declaration, Phased):
+        msg = f"The constraint {name!r} is not resolved to a declaration."
+        raise TypeError(msg)
+    return declaration
+
+
 def normalize_constraints(
     *,
-    constraints: Mapping[FunctionName, ConstraintLike],
-) -> MappingProxyType[FunctionName, ProcessedConstraint]:
+    constraints: frozendict[FunctionName, ConstraintLike],
+) -> frozendict[FunctionName, ProcessedConstraint]:
     """Bring every declared constraint into the form solvers consume.
 
     Args:
@@ -128,7 +155,7 @@ def normalize_constraints(
         Immutable mapping of constraint name to its normalized form.
 
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: ProcessedConstraint(
                 name=name,

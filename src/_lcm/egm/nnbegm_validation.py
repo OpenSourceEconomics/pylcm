@@ -32,7 +32,6 @@ structure — `FiniteOuterGrid` fixes it to the grid plus the keeper, while
 `AdaptiveOuterMesh` refines it per node — so nothing here validates it.
 """
 
-from collections.abc import Mapping
 from typing import cast
 
 from _lcm.egm.negm_validation import _ancestors_through_sibling_laws
@@ -88,32 +87,40 @@ def _fail_if_removed_outer_action_is_reachable(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNNBEGM,
 ) -> None:
     """Reject solve functions that still require the enumerated outer action."""
-    opaque_functions = _without(functions=functions, names={solver.outer_post_decision})
-    sibling_laws = {
-        f"next_{state_name}": value
-        for state_name, value in user_regime.state_transitions.items()
-    }
-    targets: list[
-        tuple[str, UserFunction, Mapping[TransitionFunctionName, StateTransitionEntry]]
-    ] = [
-        (f"function {name!r}", func, sibling_laws)
-        for name, func in opaque_functions.items()
-    ]
-    for state_name, law in user_regime.state_transitions.items():
-        siblings = {
-            name: value
-            for name, value in sibling_laws.items()
-            if name != f"next_{state_name}"
+    opaque_functions = _without(
+        functions=functions, names=frozenset({solver.outer_post_decision})
+    )
+    sibling_laws = frozendict(
+        {
+            f"next_{state_name}": value
+            for state_name, value in user_regime.state_transitions.items()
         }
+    )
+    targets: list[
+        tuple[
+            str, UserFunction, frozendict[TransitionFunctionName, StateTransitionEntry]
+        ]
+    ] = [
+        (f"function {name!r}", opaque_functions[name], sibling_laws)
+        for name in sorted(opaque_functions)
+    ]
+    for state_name, law in sorted(user_regime.state_transitions.items()):
+        siblings = frozendict(
+            {
+                name: value
+                for name, value in sibling_laws.items()
+                if name != f"next_{state_name}"
+            }
+        )
         targets.extend(
             (f"transition of state {state_name!r}{label}", variant, siblings)
             for label, variant in _transition_variants(value=law)
         )
-    for label, target, siblings in targets:
+    for label, target, siblings in sorted(targets, key=lambda item: item[0]):
         ancestors = _ancestors_through_sibling_laws(
             functions=opaque_functions,
             target_func=target,
@@ -134,7 +141,7 @@ def _fail_if_outer_law_reads_the_inner_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNNBEGM,
 ) -> None:
     """Reject an outer-state law that reaches into the inner solved margin."""
@@ -148,13 +155,15 @@ def _fail_if_outer_law_reads_the_inner_margin(
     }
     opaque_functions = _without(
         functions=functions,
-        names={solver.outer_post_decision},
+        names=frozenset({solver.outer_post_decision}),
     )
-    sibling_laws = {
-        f"next_{state_name}": value
-        for state_name, value in user_regime.state_transitions.items()
-        if state_name != solver.outer_state
-    }
+    sibling_laws = frozendict(
+        {
+            f"next_{state_name}": value
+            for state_name, value in user_regime.state_transitions.items()
+            if state_name != solver.outer_state
+        }
+    )
     for label, transition_func in _transition_variants(value=law):
         ancestors = _ancestors_through_sibling_laws(
             functions=opaque_functions,

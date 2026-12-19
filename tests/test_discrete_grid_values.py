@@ -16,7 +16,6 @@ precision.
 import math
 from fractions import Fraction
 from functools import partial, wraps
-from types import MappingProxyType
 from typing import Never, TypedDict, cast
 
 import jax
@@ -24,6 +23,7 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
+from beartype import beartype
 from numpy.testing import assert_array_almost_equal as aaae
 from pandas.testing import assert_frame_equal
 
@@ -266,7 +266,7 @@ def test_value_grid_tolerance_enters_the_model_fingerprint() -> None:
 
 
 _WEALTH = DiscreteGrid(values=np.array([10, 11, 12]))
-_VALUE_GRIDS = MappingProxyType({"wealth": _WEALTH})
+_VALUE_GRIDS = frozendict({"wealth": _WEALTH})
 
 
 def _identity_wealth(*, wealth: DiscreteState) -> DiscreteState:
@@ -342,7 +342,7 @@ def test_adapted_function_publishes_code_annotations() -> None:
 def test_function_reading_no_value_grid_is_left_alone() -> None:
     """A function that reads no value grid is returned unchanged."""
     adapted = adapt_user_function(
-        func=_reads_next_wealth, value_grids=MappingProxyType({}), encode=None
+        func=_reads_next_wealth, value_grids=frozendict(), encode=None
     )
     assert adapted is _reads_next_wealth
 
@@ -363,19 +363,21 @@ def test_model_refuses_one_name_with_different_values() -> None:
     """A variable declared with values must carry the same values everywhere."""
     with pytest.raises(RegimeInitializationError, match="same values"):
         collect_value_grids(
-            regimes={
-                "a": UserRegime(
-                    states={"wealth": _WEALTH},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-                "b": UserRegime(
-                    states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
-                    state_transitions={"wealth": _identity_wealth},
-                    functions={"utility": _zero_utility},
-                ),
-            },
-            derived_categoricals={},
+            regimes=frozendict(
+                {
+                    "a": UserRegime(
+                        states={"wealth": _WEALTH},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                    "b": UserRegime(
+                        states={"wealth": DiscreteGrid(values=np.array([0, 1, 2]))},
+                        state_transitions={"wealth": _identity_wealth},
+                        functions={"utility": _zero_utility},
+                    ),
+                }
+            ),
+            derived_categoricals=frozendict(),
         )
 
 
@@ -753,6 +755,46 @@ def test_koopmans_aggregator_reads_the_value_of_a_derived_categorical(
     assert _first_values(model=model, params={}).item() == nodes[1]
 
 
+@pytest.mark.parametrize("enable_jit", [False, True])
+@pytest.mark.parametrize(
+    ("float_state", "float_action", "expected"),
+    [
+        pytest.param(True, False, (1.25, 1.75), id="state"),
+        pytest.param(False, True, (0.75, 1.75), id="action"),
+        pytest.param(False, False, (1.0, 2.0), id="codes"),
+    ],
+)
+def test_guarded_utility_reads_discrete_nodes_and_category_codes(
+    *,
+    enable_jit: bool,
+    float_state: bool,
+    float_action: bool,
+    expected: tuple[float, float],
+) -> None:
+    """The best action pays its highest node plus the current state."""
+    levels = DiscreteGrid(values=np.array([0.25, 0.75]))
+    categories = DiscreteGrid(category_class=_HoursCodes)
+
+    @beartype
+    def utility(*, skill: DiscreteState, hours: DiscreteAction) -> FloatND:
+        if not float_state and skill.dtype != jnp.int32:
+            raise TypeError("Expected int32 skill codes.")
+        if not float_action and hours.dtype != jnp.int32:
+            raise TypeError("Expected int32 hours codes.")
+        return jnp.asarray(skill + hours, dtype=float)
+
+    working = UserRegime(
+        states={"skill": levels if float_state else categories},
+        actions={"hours": levels if float_action else categories},
+        state_transitions={"skill": fixed_transition("skill")},
+        functions={"utility": utility},
+    )
+    model = _one_period_model(working=working, enable_jit=enable_jit)
+    np.testing.assert_array_equal(
+        _first_values(model=model, params={"discount_factor": 1.0}), expected
+    )
+
+
 def _utility_of_hours(*, hours: DiscreteAction) -> FloatND:
     return jnp.asarray(hours, dtype=float)
 
@@ -831,7 +873,7 @@ def _case_regime(*, nodes: tuple[float, float], value_side: str) -> UserRegime:
     def constant() -> FloatND:
         return jnp.asarray(7.0, dtype=float)
 
-    def utility(*, income: FloatND, wealth: ContinuousState) -> FloatND:
+    def utility(*, income: DiscreteState, wealth: ContinuousState) -> FloatND:
         return income + 0.0 * wealth
 
     when_func, otherwise_func = (
@@ -886,7 +928,7 @@ def _bonus_regime(kind: str) -> UserRegime:
     def float_bonus() -> FloatND:
         return jnp.asarray(20.0)
 
-    def utility(*, bonus: FloatND) -> FloatND:
+    def utility(*, bonus: DiscreteState) -> FloatND:
         return bonus + 0.0
 
     return UserRegime(
@@ -951,11 +993,11 @@ def test_one_derived_name_with_one_kind_of_values_solves_in_either_order(
     ) == (40.0, 20.0)
 
 
-def _earnings_utility(*, earnings: FloatND) -> FloatND:
+def _earnings_utility(*, earnings: ContinuousState) -> FloatND:
     return earnings
 
 
-def _hours_as_float(*, hours: DiscreteState) -> FloatND:
+def _hours_as_float(*, hours: DiscreteState) -> ContinuousState:
     return jnp.asarray(hours, dtype=float)
 
 
@@ -967,7 +1009,7 @@ def _impute_high_code() -> DiscreteState:
     return jnp.int32(1)
 
 
-def _hours_of_code_as_float(*, hours: DiscreteState) -> FloatND:
+def _hours_of_code_as_float(*, hours: DiscreteState) -> ContinuousState:
     return jnp.asarray(jnp.asarray([10.0, 20.0])[hours], dtype=float)
 
 
@@ -1025,7 +1067,7 @@ def _imputation_regime(
 ) -> UserRegime:
     if category_control:
 
-        def impute(*, hours: DiscreteState) -> FloatND:
+        def impute(*, hours: DiscreteState) -> ContinuousState:
             return jnp.asarray(jnp.where(hours == 0, nodes[0], nodes[1]), dtype=float)
 
         grid = DiscreteGrid(category_class=_HoursCodes)
@@ -1163,8 +1205,10 @@ def test_a_model_level_derived_value_grid_counts_for_the_refusals() -> None:
     )
     with pytest.raises(RegimeInitializationError, match=r"condition.*enough"):
         collect_value_grids(
-            regimes={"working": working},
-            derived_categoricals={"bonus": DiscreteGrid(values=np.array([10, 20]))},
+            regimes=frozendict({"working": working}),
+            derived_categoricals=frozendict(
+                {"bonus": DiscreteGrid(values=np.array([10, 20]))}
+            ),
         )
 
 
@@ -1555,7 +1599,11 @@ def _household(*, m_utility: UserFunction | Phased) -> UserRegime:
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         state_transitions={"wealth": fixed_transition("wealth")},
         actions={"work": DiscreteGrid(category_class=_Work)},
-        functions={"utility": CollectiveUtility(utilities={"f": _u_f, "m": m_utility})},
+        functions={
+            "utility": CollectiveUtility(
+                utilities={"m": m_utility, "f": _u_f}, tie_order=("f", "m")
+            )
+        },
     )
 
 
@@ -1568,7 +1616,9 @@ def test_phased_member_utility_without_value_grids_builds_and_solves(
     terminal = UserRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=3)},
         functions={
-            "utility": CollectiveUtility(utilities={"f": _u_terminal, "m": _u_terminal})
+            "utility": CollectiveUtility(
+                utilities={"m": _u_terminal, "f": _u_terminal}, tie_order=("f", "m")
+            )
         },
     )
     model = Model(
@@ -1638,7 +1688,8 @@ def test_phased_member_utility_beside_a_value_grid_elsewhere_builds(
                 states={"wealth": wealth},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _u_terminal, "m": _u_terminal}
+                        utilities={"m": _u_terminal, "f": _u_terminal},
+                        tie_order=("f", "m"),
                     )
                 },
             ),
@@ -2793,9 +2844,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
             functions={
                 "utility": CollectiveUtility(
                     utilities={
-                        "f": convert(_income_utility_terminal),
                         "m": convert(_income_utility_terminal),
-                    }
+                        "f": convert(_income_utility_terminal),
+                    },
+                    tie_order=("f", "m"),
                 )
             },
         )
@@ -2806,9 +2858,10 @@ def _couple_regime(*, values: bool, terminal: bool) -> UserRegime:
         functions={
             "utility": CollectiveUtility(
                 utilities={
-                    "f": convert(_income_utility_f),
                     "m": convert(_income_utility_m),
+                    "f": convert(_income_utility_f),
                 },
+                tie_order=("f", "m"),
                 objective=ParetoObjective(weights={"f": convert(_weight_f), "m": 0.5}),
             )
         },

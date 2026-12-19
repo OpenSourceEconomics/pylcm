@@ -15,15 +15,17 @@ they read and forces at most what they force.
 """
 
 import ast
+import operator
 import time
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 import functools
 from itertools import product
-from typing import Literal, Protocol
+from typing import Literal, Protocol, SupportsIndex
 
+from .declarations import DeclarationError
 from .expressions import AdmissionError, jsonable, partial
-from .records import canonical
+from .records import CoordinateValues, Record as Record, canonical
 from .implicit.implicit_core import MDD
 from .semantic_check import (
     _UNKNOWN,
@@ -39,27 +41,39 @@ from .semantic_check import (
     _static,
 )
 
-type Record = dict
+type FibreMemoKey = tuple[str, tuple[tuple[str, int], ...], frozenset[str]]
+type FibreMemo = dict[FibreMemoKey, set[str]]
+type MetadataReadKey = tuple[str, str, str, tuple[str, ...], tuple[tuple[str, str], ...]]
+type DiagramKey = tuple[str, str, str, frozenset[str], int | None]
+type DenseReadKey = tuple[*DiagramKey, tuple[tuple[str, int], ...]]
 type FactsBackendName = Literal["metadata", "dense", "implicit"]
 
 FACTS_BACKENDS: tuple[FactsBackendName, ...] = ("metadata", "dense", "implicit")
+
+
+def count_limit(limits: Mapping[str, int | float], name: str, default: int) -> int:
+    """Require a count, while time limits may be fractional."""
+    value = limits.get(name, default)
+    if not isinstance(value, SupportsIndex):
+        raise TypeError(f"{name} must be an integer")
+    return operator.index(value)
 
 
 class Facts(Protocol):
     """The facts every backend supplies."""
 
     @property
-    def cells(self) -> Mapping[str, Record]:
+    def cells(self) -> dict[str, Record]:
         """The admitted cells by identifier."""
         ...
 
     @property
-    def callbacks(self) -> Mapping[str, Record]:
+    def callbacks(self) -> dict[str, Record]:
         """The declared callbacks by identifier."""
         ...
 
     @property
-    def domains(self) -> Mapping[str, Record]:
+    def domains(self) -> dict[str, Record]:
         """The declared domains by identifier."""
         ...
 
@@ -69,12 +83,12 @@ class Facts(Protocol):
         ...
 
     @property
-    def constants(self) -> Mapping[str, dict]:
+    def constants(self) -> dict[str, CoordinateValues]:
         """Each cell's states with a single value."""
         ...
 
     @property
-    def forced(self) -> Mapping[str, dict]:
+    def forced(self) -> dict[str, CoordinateValues]:
         """Each cell's actions with a single admissible value."""
         ...
 
@@ -106,7 +120,7 @@ class Facts(Protocol):
         ...
 
 
-def phases(record: Mapping) -> tuple[str, ...]:
+def phases(record: Record) -> tuple[str, ...]:
     """Return the phases a consumer or relation applies in."""
     phase = record.get("phase", "both")
     return ("solve", "simulation") if phase == "both" else (phase,)
@@ -186,6 +200,29 @@ def update_reads(
     return everything
 
 
+# A propagated reason names, among all relations that keep a state, the one
+# that comes first by: the target cell's first relation from the source, the
+# target state's place in that cell's `state_order`, the relation kind in this
+# order, the phase in this order, and the relation's place in the declarations.
+RELATION_KIND_ORDER = ("transition", "joint", "imputation", "value_read", "composition_action",
+                       "gate", "arrival", "fallback", "reporting", "policy_query")
+PHASE_ORDER = ("solve", "simulation", "both")
+
+
+def state_order(cell: Record) -> list[str]:
+    """Return the cell's declared state order; refuse a cell without one."""
+    if "state_order" not in cell:
+        raise DeclarationError(f"Cell {cell['id']} declares no state_order; "
+                               "write the order of its states into the declarations")
+    return cell["state_order"]
+
+
+def _rank(order: tuple[str, ...], value: str, what: str) -> int:
+    if value not in order:
+        raise DeclarationError(f"Unknown {what} {value!r}; known: {', '.join(order)}")
+    return order.index(value)
+
+
 def live_states(
     facts: Facts, guard: Callable[[], None]
 ) -> tuple[dict[str, set[str]], dict[str, dict[str, list[str]]]]:
@@ -194,6 +231,15 @@ def live_states(
     A state is live if a current consumer reads it, if it holds the Pareto weight
     that the cell's composition action moves, or if a live state of a possible
     successor is updated from it.
+
+    A propagated reason does not depend on the order in which the fixed point met
+    the relations: once the live sets are final, every relation that keeps a
+    state is a candidate, and the first by `RELATION_KIND_ORDER`'s rule wins.
+    Relations are numbered in declared orders only (dates and regime ids of the
+    cells, phases, the regime ids of gate targets, the member order of gate legs
+    and composition destinations, the target's `state_order` for joint
+    transitions), so "first relation from the source" to a target cell is a
+    declared order as well.
     """
     live: dict[str, set[str]] = {}
     reasons: dict[str, dict[str, list[str]]] = {}
@@ -203,24 +249,41 @@ def live_states(
         reasons[cid] = {name: ["current/phase/required-output consumer"] for name in live[cid]}
         reasons[cid].update({name: ["same-period exit renegotiation"] for name in renegotiated - live[cid]})
         live[cid] |= renegotiated
+    def kept(relation: Record) -> Iterable[tuple[str, str, set[str]]]:
+        """Yield each live target state of `relation` and what it reads at the source."""
+        sid = relation["source"]
+        for tid in relation.get("targets", []):
+            for target_axis in [axis for axis in state_order(facts.cells[tid]) if axis in live[tid]]:
+                if "produces" in relation and target_axis not in relation["produces"]:
+                    continue
+                needed = update_reads(facts, relation, target_axis) & set(facts.cells[sid]["states"]) - set(facts.constants[sid])
+                yield tid, target_axis, needed
+
     changed = True
     while changed:
         guard()
         changed = False
         for relation in live_relations(facts):
             sid = relation["source"]
-            source = facts.cells[sid]
-            for tid in relation.get("targets", []):
-                for target_axis in tuple(live[tid]):
-                    if "produces" in relation and target_axis not in relation["produces"]:
-                        continue
-                    needed = update_reads(facts, relation, target_axis) & set(source["states"]) - set(facts.constants[sid])
-                    new = needed - live[sid]
-                    if new:
-                        changed = True
-                        live[sid].update(new)
-                        for name in new:
-                            reasons[sid][name] = [f"{relation['id']} -> {tid}/{target_axis}"]
+            for _, _, needed in kept(relation):
+                if needed - live[sid]:
+                    changed = True
+                    live[sid].update(needed)
+    first_relation: dict[tuple[str, str], int] = {}
+    best: dict[tuple[str, str], tuple[tuple[int, ...], str]] = {}
+    for index, relation in enumerate(live_relations(facts)):
+        sid = relation["source"]
+        for tid in relation.get("targets", []):
+            first_relation.setdefault((sid, tid), index)
+        for tid, target_axis, needed in kept(relation):
+            key = (first_relation[(sid, tid)], state_order(facts.cells[tid]).index(target_axis),
+                   _rank(RELATION_KIND_ORDER, relation["kind"], "relation kind"),
+                   _rank(PHASE_ORDER, relation["phase"], "relation phase"), index)
+            for name in needed - set(reasons[sid]):
+                if (sid, name) not in best or key < best[(sid, name)][0]:
+                    best[(sid, name)] = (key, f"{relation['id']} -> {tid}/{target_axis}")
+    for (sid, name), (_, reason) in best.items():
+        reasons[sid][name] = [reason]
     return live, reasons
 
 
@@ -253,9 +316,9 @@ def fibre_live(
     facts: Facts,
     cell: Record,
     point: Mapping[str, int],
-    memo: dict,
+    memo: FibreMemo,
     ordinary: frozenset[str] = frozenset(),
-    _active: frozenset = frozenset(),
+    _active: frozenset[FibreMemoKey] = frozenset(),
 ) -> set[str]:
     """Return the live state coordinates of the fibre at `point`, statuses included.
 
@@ -287,7 +350,7 @@ def fibre_live(
                     live |= fibre_live(facts, target_cell, target_point, memo, ordinary, _active | {key})
             successors.append((relation, live))
 
-    def needs(fixed: Mapping[str, int]) -> set[str]:
+    def needs(fixed: dict[str, int]) -> set[str]:
         reads = current_reads(facts, cell, statuses=fixed)
         for relation, live in successors:
             for target_axis in live:
@@ -325,7 +388,7 @@ class MetadataFacts:
 
     name: FactsBackendName = "metadata"
 
-    def __init__(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.decl = declarations
         self.limits = limits
         self.guard = guard
@@ -336,10 +399,10 @@ class MetadataFacts:
         self.domains = declarations["domains"]
         self.relations = declarations["relations"]
         self._transition_contexts = transition_provider_index(relations=self.relations, callbacks=self.callbacks)
-        self._cache: dict = {}
-        self._env_cache: dict = {}
-        self.forced: dict[str, dict] = {}
-        self.constants: dict[str, dict] = {}
+        self._cache: dict[MetadataReadKey, frozenset[str]] = {}
+        self._env_cache: dict[tuple[str, str], CoordinateValues] = {}
+        self.forced: dict[str, CoordinateValues] = {}
+        self.constants: dict[str, CoordinateValues] = {}
         for c in self.cells.values():
             for kind in ("states", "actions"):
                 if not isinstance(c[kind], dict):
@@ -386,7 +449,7 @@ class MetadataFacts:
             pending = dict(providers)
             for _ in range(len(pending) + 1):
                 changed = False
-                for name, cbid in list(pending.items()):
+                for name, cbid in pending.copy().items():
                     cb = self.callbacks[cbid]
                     if name in env:
                         pending.pop(name)
@@ -480,7 +543,7 @@ class MetadataFacts:
                     pass
         return False
 
-    def forced_actions(self, cell):
+    def forced_actions(self, cell) -> CoordinateValues:
         result = {}
         constraints = [x for x in cell.get("consumers", [])
                        if x.get("kind") in ("constraint", "feasibility", "feasible") and x.get("callback")]
@@ -586,7 +649,8 @@ def status_axes(facts: Facts, cell: Record) -> tuple[tuple[str, tuple[int, ...]]
     period.
     """
     axes = []
-    for name, domain_id in cell["states"].items():
+    for name in state_order(cell):
+        domain_id = cell["states"][name]
         if name in cell.get("renegotiated_states", ()):
             continue
         domain = facts.domains[domain_id]
@@ -607,12 +671,12 @@ class SourceFacts:
 
     name: FactsBackendName = "dense"
 
-    def __init__(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def __init__(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self._setup(declarations, limits, guard)
         # ponytail: serial by default. A 176-cell model took 0.5 s serially and
         # up to 9 s to start a pool; set limits["facts_workers"] where a cell's
         # source interpretation is expensive enough to repay the start-up.
-        workers = min(limits.get("facts_workers", 1), len(self.cells))
+        workers = min(count_limit(limits, "facts_workers", 1), len(self.cells))
         if workers > 1:
             self._compute_in_parallel(workers)
             return
@@ -624,7 +688,7 @@ class SourceFacts:
         except TimeoutError:
             raise FactsBudgetError(backend="dense", unfinished=set(self.cells) - set(done), limit="time budget") from None
 
-    def _setup(self, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> None:
+    def _setup(self, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> None:
         self.decl = declarations
         self.limits = limits
         self.guard = guard
@@ -636,10 +700,10 @@ class SourceFacts:
         self._contexts = _original_transition_contexts(
             relations=[r for r in self.relations if r.get("support") != "zero"], callbacks=self.callbacks
         )
-        self._cache: dict = {}
-        self.constants: dict[str, dict] = {}
-        self.forced: dict[str, dict] = {}
-        self._static: dict[str, dict] = {}
+        self._cache: dict[DenseReadKey, frozenset[str]] = {}
+        self.constants: dict[str, CoordinateValues] = {}
+        self.forced: dict[str, CoordinateValues] = {}
+        self._static: dict[str, CoordinateValues] = {}
 
     def _cell_facts(self, cid: str) -> None:
         """Compute one cell's forced actions, then the reads the closure will ask for."""
@@ -676,7 +740,7 @@ class SourceFacts:
         except (TimeoutError, FactsBudgetError):
             raise FactsBudgetError(backend="dense", unfinished=set(self.cells) - finished, limit="time budget") from None
 
-    def _forced_actions(self, cell: Record, static: dict) -> dict:
+    def _forced_actions(self, cell: Record, static: CoordinateValues) -> CoordinateValues:
         result = {}
         constraints = [c for c in cell.get("consumers", []) if c.get("kind") in {"constraint", "feasible", "feasibility"}]
         decision_phases = cell.get("decision_phases", ("solve", "simulation"))
@@ -786,7 +850,7 @@ class ImplicitFacts:
         self.decl = dense.decl
         self.cells, self.callbacks, self.domains = dense.cells, dense.callbacks, dense.domains
         self.relations, self.constants, self.forced = dense.relations, dense.constants, dense.forced
-        self._diagrams: dict = {}
+        self._diagrams: dict[DiagramKey, tuple[MDD, int]] = {}
 
     def identity_update(self, update, axis, target_axis):
         return self.dense.identity_update(update, axis, target_axis)
@@ -821,7 +885,7 @@ class ImplicitFacts:
 _WORKER: "SourceFacts | None" = None
 
 
-def _start_worker(declarations: Record, limits: Mapping, deadline: float) -> None:
+def _start_worker(declarations: Record, limits: Mapping[str, int | float], deadline: float) -> None:
     """Build one serial backend per worker process, sharing the parent's deadline."""
     global _WORKER
 
@@ -841,13 +905,13 @@ def _cell_task(cid: str):
     positions = {id(r): i for i, r in enumerate(_WORKER.relations)}
     answers = [
         ((callback, cell, phase, stops, positions[relation] if relation is not None else None, fixed), reads)
-        for (callback, cell, phase, stops, relation, fixed), reads in _WORKER._cache.items()
+        for (callback, cell, phase, stops, relation, fixed), reads in _WORKER._cache.items()  # noqa: MOR002 - worker cache merged by full key
         if (callback, cell, phase, stops, relation, fixed) not in before
     ]
     return cid, _WORKER.constants[cid], _WORKER.forced[cid], _WORKER._static[cid], answers
 
 
-def make_facts(backend: FactsBackendName, declarations: Record, limits: Mapping, guard: Callable[[], None]) -> Facts:
+def make_facts(backend: FactsBackendName, declarations: Record, limits: Mapping[str, int | float], guard: Callable[[], None]) -> Facts:
     """Return the named backend's facts for these declarations."""
     if backend == "metadata":
         return MetadataFacts(declarations, limits, guard)

@@ -1,7 +1,5 @@
 """`ExecutionConfig.axis_widths` fixes a planner axis width per axis name."""
 
-from types import MappingProxyType
-
 import numpy as np
 import pytest
 from numpy.testing import assert_array_equal
@@ -12,7 +10,7 @@ from lcm_examples import precautionary_savings
 
 def test_axis_widths_default_is_an_empty_read_only_mapping() -> None:
     """Without overrides the mapping is empty and immutable."""
-    assert ExecutionConfig().axis_widths == MappingProxyType({})
+    assert ExecutionConfig().axis_widths == frozendict({})
 
 
 def test_axis_widths_rejects_a_non_positive_width() -> None:

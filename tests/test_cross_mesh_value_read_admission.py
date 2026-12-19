@@ -37,7 +37,6 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Unpack, overload
 
 import jax
@@ -64,7 +63,15 @@ from lcm import (
 )
 from lcm.execution import ExecutionConfig
 from lcm.solver_api import SolutionResult
-from lcm.typing import FloatND, RegimeName, ScalarInt, StateName
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    StateName,
+)
 from tests.conftest import AttachResolvedOutputLayoutKwargs, ResidentInventoryKwargs
 
 
@@ -216,39 +223,43 @@ _WEALTH = LinSpacedGrid(start=1.0, stop=100.0, n_points=_N_WEALTH)
 _CONSUMPTION = LinSpacedGrid(start=1.0, stop=10.0, n_points=4)
 
 
-def _next_wealth(*, wealth: FloatND, consumption: FloatND) -> FloatND:
+def _next_wealth(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 
-def _utility(*, consumption: FloatND) -> FloatND:
+def _utility(*, consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_of_a(*, consumption: FloatND, a: ScalarInt) -> FloatND:
+def _utility_of_a(*, consumption: ContinuousAction, a: DiscreteState) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a)
 
 
-def _utility_of_b(*, consumption: FloatND, b: ScalarInt) -> FloatND:
+def _utility_of_b(*, consumption: ContinuousAction, b: DiscreteState) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.2 * b)
 
 
-def _utility_of_a_and_b(*, consumption: FloatND, a: ScalarInt, b: ScalarInt) -> FloatND:
+def _utility_of_a_and_b(
+    *, consumption: ContinuousAction, a: DiscreteState, b: DiscreteState
+) -> FloatND:
     return jnp.log(consumption) * (1.0 + 0.1 * a + 0.2 * b)
 
 
-def _bequest(*, wealth: FloatND) -> FloatND:
+def _bequest(*, wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_of_a(*, wealth: FloatND, a: ScalarInt) -> FloatND:
+def _bequest_of_a(*, wealth: ContinuousState, a: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a)
 
 
-def _bequest_of_b(*, wealth: FloatND, b: ScalarInt) -> FloatND:
+def _bequest_of_b(*, wealth: ContinuousState, b: DiscreteState) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.2 * b)
 
 
-def _bequest_of_a_and_b(*, wealth: FloatND, a: ScalarInt, b: ScalarInt) -> FloatND:
+def _bequest_of_a_and_b(
+    *, wealth: ContinuousState, a: DiscreteState, b: DiscreteState
+) -> FloatND:
     return jnp.log(wealth) * (1.0 + 0.1 * a + 0.2 * b)
 
 
@@ -267,7 +278,7 @@ _RETIRED_UTILITY = {
 }
 
 
-def _enter_b(*, wealth: FloatND) -> FloatND:
+def _enter_b(*, wealth: ContinuousState) -> FloatND:
     """Probabilities over `_B`, richer entrants arriving in higher categories."""
     high = jnp.clip(wealth / 100.0, 0.0, 1.0)
     return jnp.stack([1.0 - high, 0.5 * high, 0.5 * high], axis=-1)
@@ -503,6 +514,11 @@ def report_matrix(*, decimal: int) -> _MatrixReport:
         },
         "source_reads_both": {"working_reads": ("a", "b"), "retired_reads": ("b",)},
         "target_reads_both": {"working_reads": ("a",), "retired_reads": ("a", "b")},
+        "target_reads_both_b_first": {
+            "working_reads": ("a",),
+            "retired_reads": ("a", "b"),
+            "states_lead_with_b": True,
+        },
         "b_declared_first": {"states_lead_with_b": True},
         "retired_declared_first": {"retired_declared_first": True},
     }
@@ -637,15 +653,15 @@ def _capture_reading_inventory(
 
     captured: list[
         tuple[
-            Mapping[_CoreTriple, _ProgramExecutionMetadata],
-            MappingProxyType[_CoreTriple, ResidentInventory],
+            frozendict[_CoreTriple, _ProgramExecutionMetadata],
+            frozendict[_CoreTriple, ResidentInventory],
         ]
     ] = []
     original = backward_induction._resident_inventory_by_triple
 
     def observe(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> MappingProxyType[_CoreTriple, ResidentInventory]:
+    ) -> frozendict[_CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         captured.append((kwargs["program_metadata"], inventories))
         return inventories
@@ -677,8 +693,8 @@ def _endpoint_bytes(
     restricted = dataclasses.replace(
         inventory,
         device_ids=(device,) if device in inventory.device_ids else (),
-        fixed_bytes=MappingProxyType({device: inventory.fixed_bytes.get(device, 0)}),
-        transfer_scratch_bytes=MappingProxyType({device: scratch_bytes}),
+        fixed_bytes=frozendict({device: inventory.fixed_bytes.get(device, 0)}),
+        transfer_scratch_bytes=frozendict({device: scratch_bytes}),
     )
     return restricted.resident_bytes(consumes=(), consumed_copies=frozenset())
 
@@ -716,7 +732,7 @@ def _refusal_without_transfer_scratch(*, budget_bytes: int) -> str:
     ) -> dict[_CoreTriple, ResidentInventory]:
         return {
             triple: dataclasses.replace(
-                inventory, transfer_scratch_bytes=MappingProxyType({})
+                inventory, transfer_scratch_bytes=frozendict({})
             )
             for triple, inventory in original(**kwargs).items()
         }
@@ -1037,6 +1053,7 @@ def test_the_two_axis_simulation_equals_the_single_device_simulation(
         "both_read_b",
         "source_reads_both",
         "target_reads_both",
+        "target_reads_both_b_first",
         "b_declared_first",
         "retired_declared_first",
     ],
@@ -1055,6 +1072,7 @@ def test_every_placement_variant_publishes_the_reference_values(
         "both_read_b",
         "source_reads_both",
         "target_reads_both",
+        "target_reads_both_b_first",
         "b_declared_first",
         "retired_declared_first",
     ],
@@ -1066,14 +1084,14 @@ def test_every_placement_variant_simulates_the_reference_frames(
     assert matrix[variant]["simulation_matches_reference"] is True
 
 
-def test_declaring_the_regimes_in_the_other_order_swaps_the_device_blocks(
+def test_reordering_regime_storage_preserves_device_blocks(
     matrix: _MatrixReport,
 ) -> None:
-    """Sharded regimes take consecutive blocks in the order they are declared."""
+    """Sharded regimes take consecutive blocks by regime ID."""
     assert (
-        matrix["retired_declared_first"]["devices"]["retired"],
         matrix["retired_declared_first"]["devices"]["working"],
-    ) == ([0, 1, 2], [3, 4])
+        matrix["retired_declared_first"]["devices"]["retired"],
+    ) == ([0, 1], [2, 3, 4])
 
 
 def test_two_regimes_retaining_one_state_still_hold_separate_device_blocks(

@@ -170,7 +170,7 @@ def _beartype_renames(*functions):
                  if name == '__beartype_object_' + str(id(default))}
     code = getattr(functions[-1], '__code__', None)
     positions = code.co_varnames if code is not None else ()
-    order = sorted(generated, key=lambda name: (positions.index(name) if name in positions else len(positions), name))
+    order = sorted(generated, key=lambda name: (positions.index(name) if name in positions else len(positions), name))  # noqa: MOR006 - the key ends in the name itself, so it is total
     return {name: '__beartype_object_' + str(index) for index, name in enumerate(order)}
 
 
@@ -262,13 +262,13 @@ def _advertised_signature_stamp(value):
         return ('signature', tuple(
             (name, parameter.kind.name, _live_token(parameter.default),
              _live_token(parameter.annotation))
-            for name, parameter in value.parameters.items()),
+            for name, parameter in value.parameters.items()),  # noqa: MOR002 - signature declares parameter order
             _live_token(value.return_annotation))
     return _live_token(value)
 
 
 def _callable_stamp(value):
-    partial = value if isinstance(value, functools.partial) else None
+    partial = value if type(value) is functools.partial else None
     raw = partial.func if partial is not None else value
     receiver = raw.__self__ if inspect.ismethod(raw) else None
     raw = raw.__func__ if inspect.ismethod(raw) else raw
@@ -460,6 +460,11 @@ class CaptureSession:
                                     'value': normalize(value, depth=0, seen=frozenset()), 'obligations': []}
                     finally:
                         self.binding_expansion = False
+                    # JSON sorts object keys. Preserve the order observable by a
+                    # callback, even when the binding itself is stored by reference.
+                    # Non-string keys already use an ordered sequence of pairs.
+                    if isinstance(value, Mapping) and all(isinstance(k, str) for k in value):
+                        captured['mapping_key_order_sha256'] = _observation_digest(value)[1]
                     from .current_api_contract import inspect_native_floatnd_alias
                     annotation = inspect_native_floatnd_alias(value)
                     configuration = _beartype_input_config(value)
@@ -475,7 +480,8 @@ class CaptureSession:
                         self.watchers[index] = (getter, observed, record, description)
                 ref = record['capture_ref']
                 record.clear()
-                record.update(captured, capture_ref=ref, capture_status='COMPLETE')
+                record.update(captured, capture_ref=ref)
+                record.setdefault('capture_status', 'COMPLETE')
                 self.record_bytes += len(json.dumps(callable_record_payload(record), sort_keys=True, separators=(',', ':'), default=str).encode())
         finally:
             self.processing = False
@@ -506,7 +512,7 @@ class CaptureSession:
             self.obligations.append('Capture incomplete; unexpanded records do not establish dependency absence')
         reverse = {ref: set() for ref in self.records}
         for owner, record in self.records.items():
-            pending = list(record.values())
+            pending = [record[k] for k in sorted(record)]
             while pending:
                 value = pending.pop()
                 if isinstance(value, list):
@@ -516,11 +522,13 @@ class CaptureSession:
                         reverse.setdefault(value.get('capture_ref'), set()).add(owner)
                     else:
                         pending.extend(value.values())
-        invalid = deque(ref for ref, record in self.records.items() if record.get('capture_status') != 'COMPLETE')
+        # Bind each failure to a nearest invalid child, breaking simultaneous
+        # causes by stable capture references rather than traversal order.
+        invalid = deque(sorted(ref for ref, record in self.records.items() if record.get('capture_status') != 'COMPLETE'))
         notified = set(invalid)
         while invalid:
             child = invalid.popleft()
-            for owner in reverse.get(child, ()):
+            for owner in sorted(reverse.get(child, ())):
                 if owner in notified:
                     continue
                 notified.add(owner)
@@ -640,7 +648,7 @@ def _numeric_implementation_sealed(
 
 def _dtype_primitive(
     value: object,  # noqa: PAN001 - authenticate arbitrary captured dtype bindings
-) -> Mapping[str, JSONValue] | None:
+) -> dict[str, JSONValue] | None:
     """A finite genuine numeric dtype token, never a callable value contract."""
     try:
         from _lcm.solution.fingerprint import _is_native_numeric_type
@@ -723,8 +731,8 @@ def _resolve(node, bindings):
     raise LookupError('Dynamic callee expression requires an explicit semantic obligation')
 
 
-_LIBRARY_ROOTS = tuple({Path(root).resolve() for key in ('stdlib', 'platstdlib', 'purelib', 'platlib')
-                        if (root := sysconfig.get_path(key))})
+_LIBRARY_ROOTS = frozenset(Path(root).resolve() for key in ('stdlib', 'platstdlib', 'purelib', 'platlib')
+                           if (root := sysconfig.get_path(key)))
 
 
 def _library_boundary(raw):
@@ -736,9 +744,8 @@ def _library_boundary(raw):
     if not source:
         return 'Native or unavailable implementation source'
     path = Path(source).resolve()
-    for root in _LIBRARY_ROOTS:
-        if path.is_relative_to(root):
-            return 'Installed-library implementation; supply an independent primitive contract'
+    if any(path.is_relative_to(root) for root in _LIBRARY_ROOTS):
+        return 'Installed-library implementation; supply an independent primitive contract'
     return None
 
 
@@ -765,7 +772,7 @@ def _beartype_default_renames(
     actual: types.FunctionType,
     regenerated: types.FunctionType,
     public_names: frozenset[str],
-) -> Mapping[str, str] | None:
+) -> frozendict[str, str] | None:
     """Reconcile generated tuple names only after checking their bound type predicates."""
     left, right = actual.__code__, regenerated.__code__
     defaults, expected = actual.__kwdefaults__ or {}, regenerated.__kwdefaults__ or {}
@@ -791,7 +798,7 @@ def _beartype_default_renames(
                 or any(item is not other_item for item, other_item in zip(value, other, strict=True))):
             return None
         renames[name] = other_name
-    return types.MappingProxyType(renames)
+    return frozendict(renames)
 
 
 def _same_annotation_identity(left: object, right: object) -> bool:
@@ -827,7 +834,7 @@ def _same_annotation_identity(left: object, right: object) -> bool:
 
 def _beartype_input_config(
     value: object,  # noqa: PAN001 - reject arbitrary captured wrapper configuration values
-) -> Mapping[str, JSONValue] | None:
+) -> dict[str, JSONValue] | None:
     """Observe finite input-check fields and the exact builtin numeric tower."""
     from beartype import BeartypeConf, BeartypeStrategy
     from beartype._util.kind.maplike.utilmapfrozen import FrozenDict
@@ -845,13 +852,14 @@ def _beartype_input_config(
         if dict.__len__(overrides) == 0:
             facts = []
         elif tower is True and tower_source == 'f203b27517f63c7b3185d4a721cf94635cb163d823675afb7c96acf644063520':
-            entries = tuple(dict.items(overrides))
             expected = ((float, (float, int)), (complex, (complex, float, int)))
-            if len(entries) == 2 and all(
-                    key is source and type(target) is types.UnionType
-                    and type(target.__args__) is tuple and len(target.__args__) == len(arguments)
-                    and all(item is required for item, required in zip(target.__args__, arguments, strict=True))
-                    for (key, target), (source, arguments) in zip(entries, expected, strict=True)):
+            # Authenticate by identity without invoking a user key's hash or equality.
+            if dict.__len__(overrides) == len(expected) and all(
+                    any(key is source and type(target) is types.UnionType
+                        and type(target.__args__) is tuple and len(target.__args__) == len(arguments)
+                        and all(item is required for item, required in zip(target.__args__, arguments, strict=True))
+                        for key, target in dict.items(overrides))
+                    for source, arguments in expected):
                 facts = [['builtins.float', ['builtins.float', 'builtins.int']],
                          ['builtins.complex', ['builtins.complex', 'builtins.float', 'builtins.int']]]
     return {'strategy': ('O1' if value.strategy is BeartypeStrategy.O1 else 'On' if value.strategy is BeartypeStrategy.On else 'unsupported'),
@@ -866,7 +874,7 @@ def _floatnd_signature_refs(
     signature: inspect.Signature | None,
     session: CaptureSession,
     normalize: _ValueNormalizer,
-) -> tuple[Mapping[str, JSONValue], Mapping[str, JSONValue]]:
+) -> tuple[dict[str, JSONValue], dict[str, JSONValue]]:
     """Observe effective annotations and their actual source bindings separately."""
     from .current_api_contract import inspect_native_floatnd_alias, inspect_source_bound_function
     if (type(target) is not types.FunctionType or signature is None
@@ -1004,7 +1012,7 @@ def _beartype_forwarding(value: object) -> tuple[types.FunctionType, inspect.Sig
                 if value.__globals__.get(name, getattr(builtins, name, None)) is not reference.__globals__.get(name, getattr(builtins, name, None)):
                     return None
         if receiver is not None:
-            parameters = list(signature.parameters.values())
+            parameters = list(signature.parameters.values())  # noqa: MOR002 - signature declares parameter order
             if not parameters or parameters[0].kind not in (parameters[0].POSITIONAL_ONLY, parameters[0].POSITIONAL_OR_KEYWORD):
                 return None
             signature = signature.replace(parameters=parameters[1:])
@@ -1050,7 +1058,7 @@ def _capture_record(value, normalize, session):
         # __wrapped__ advertises another callable's interface; it does not
         # change the wrapper's actual defaults or call behavior.
         signature = inspect.signature(value, follow_wrapped=False)
-        result['arguments'] = [name for name, parameter in signature.parameters.items()
+        result['arguments'] = [name for name, parameter in signature.parameters.items()  # noqa: MOR002 - signature declares parameter order
                                if parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)]
         result['parameter_kinds'] = {name: parameter.kind.name for name, parameter in signature.parameters.items()}
         result['variadic'] = any(parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
@@ -1058,10 +1066,17 @@ def _capture_record(value, normalize, session):
     except (TypeError, ValueError):
         signature = None
         result.update(arguments=[], variadic=True)
+    if isinstance(value, functools.partial) and type(value) is not functools.partial:
+        # A subclass can replace __call__. Its wrapped target cannot attest
+        # to the dependency set of the actual dispatch.
+        reason = "Partial subclass dispatch has no supported source proof"
+        session.obligations.append(reason)
+        result.update(capture_status='INCOMPLETE', source_unavailable=True, obligations=[reason])
+        return result
     norm = lambda item: session.binding_value(item, normalize)
     result['defaults'] = ({name: norm(parameter.default) for name, parameter in signature.parameters.items()
                            if parameter.default is not parameter.empty} if signature is not None else {})
-    partial = value if isinstance(value, functools.partial) else None
+    partial = value if type(value) is functools.partial else None
     raw = partial.func if partial else value
     receiver = raw.__self__ if inspect.ismethod(raw) else None
     raw = raw.__func__ if inspect.ismethod(raw) else raw
@@ -1081,7 +1096,7 @@ def _capture_record(value, normalize, session):
     result['code_sha256'] = _code_digest(raw)
     try:
         raw_signature = inspect.signature(raw, follow_wrapped=False)
-        result['raw_arguments'] = list(raw_signature.parameters)
+        result['raw_arguments'] = list(raw_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         if any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD) for p in raw_signature.parameters.values()):
             result['variadic'] = True
     except (TypeError, ValueError):
@@ -1096,7 +1111,7 @@ def _capture_record(value, normalize, session):
     if declared is not None and declared.function is value and declared.signature is not None:
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
         result['physical_variadic'] = result['variadic']
-        result['arguments'] = [name for name, p in declared.signature.parameters.items()
+        result['arguments'] = [name for name, p in declared.signature.parameters.items()  # noqa: MOR002 - signature declares parameter order
                                if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)]
         result['parameter_kinds'] = {name: p.kind.name for name, p in declared.signature.parameters.items()}
         result['variadic'] = any(p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
@@ -1105,14 +1120,14 @@ def _capture_record(value, normalize, session):
     elif interface is not None:
         _, effective_signature = interface
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
-        result['arguments'] = list(effective_signature.parameters)
+        result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
         result['advertised_signature_origin'] = 'regenerated-beartype-wrapper/v1'
     elif temporal_interface is not None:
         effective_signature = temporal_interface[2]
         result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
         result['physical_variadic'] = result['variadic']
-        result['arguments'] = list(effective_signature.parameters)
+        result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
         result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
         result['variadic'] = False
         result['advertised_signature_origin'] = 'source-bound-native-temporal/v1'
@@ -1126,7 +1141,7 @@ def _capture_record(value, normalize, session):
                 for p in effective_signature.parameters.values())):
             result['physical_parameter_kinds'] = dict(result.get('parameter_kinds', {}))
             result['physical_variadic'] = result['variadic']
-            result['arguments'] = list(effective_signature.parameters)
+            result['arguments'] = list(effective_signature.parameters)  # noqa: MOR002 - signature declares parameter order
             result['parameter_kinds'] = {name: p.kind.name for name, p in effective_signature.parameters.items()}
             result['variadic'] = False
             result['advertised_signature_origin'] = 'source-bound-native-wrapper/v1'
@@ -1145,12 +1160,16 @@ def _capture_record(value, normalize, session):
     if partial is not None:
         result['partial_args'] = [norm(item) for item in partial.args]
         result['partial_keywords'] = {name: norm(item) for name, item in (partial.keywords or {}).items()}
+        result['partial_keyword_order'] = list(partial.keywords)
         result['partial_target'] = session.reference(partial.func, normalize)
         try:
             result['partial_bindings'] = {name: norm(item) for name, item in inspect.signature(partial.func, follow_wrapped=False).bind_partial(
                 *partial.args, **(partial.keywords or {})).arguments.items()}
         except (TypeError, ValueError):
             result['obligations'].append('Partial argument binding could not be reconstructed')
+    binding_fields = ('defaults', 'partial_bindings', 'bound_self')
+    if partial is not None:
+        binding_fields += ('partial_keyword_order',)
     result.update(bindings={}, referenced_functions={}, call_targets={})
     boundary = _library_boundary(raw)
     if isinstance(value, type):
@@ -1171,8 +1190,7 @@ def _capture_record(value, normalize, session):
         if callable(wrapped) and wrapped is not value:
             result['wrapped_target'] = session.reference(wrapped, normalize)
         _canonical_beartype_names(result, value, raw)
-        result['binding_sha256'] = _digest({key: result.get(key) for key in
-                                          ('defaults', 'partial_bindings', 'bound_self')})
+        result['binding_sha256'] = _digest({key: result.get(key) for key in binding_fields})
         return result
     if receiver is not None:
         if not hasattr(receiver, '__dict__'):
@@ -1205,7 +1223,7 @@ def _capture_record(value, normalize, session):
             result['bindings'][name] = result['bound_self']
         else:
             result['bindings'][name] = norm(item)
-    pending = list(result['bindings'].values())
+    pending = [result['bindings'][k] for k in sorted(result['bindings'])]
     while pending:
         item = pending.pop()
         if isinstance(item, dict):
@@ -1270,7 +1288,7 @@ def _capture_record(value, normalize, session):
             pass
     _canonical_beartype_names(result, value, raw)
     result['binding_sha256'] = _digest({key: callable_record_payload({'value': result.get(key)})['value']
-                                       for key in ('bindings', 'defaults', 'bound_self', 'partial_bindings')})
+                                       for key in ('bindings', *binding_fields)})
     return result
 
 

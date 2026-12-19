@@ -12,18 +12,22 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum
 from fractions import Fraction
-from types import MappingProxyType
-from typing import NamedTuple, cast
+from typing import NamedTuple, Self, cast
 
 import jax
 import jax.core
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 from beartype import beartype
 from jaxtyping import Float, Num
 
 from _lcm.beartype_conf import SHOCK_CONF
-from _lcm.dtypes import CanonicalArrayWriter
+from _lcm.entry_validation import (
+    check_fields_first,
+    checked_first,
+    fail_if_arguments_mistyped,
+)
 from _lcm.grids.categorical import DataclassInstance
 from _lcm.probability import is_represented_zero
 from _lcm.processes.base import sealed
@@ -32,6 +36,8 @@ from _lcm.processes.joint_normal import (
     admitted_correlation_factor,
 )
 from _lcm.simulation.random_address import inverse_cdf_index
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError, ShockDeclarationError
 from lcm.grids import DiscreteGrid
 from lcm.state_conditioned import StateConditioned
@@ -47,6 +53,10 @@ from lcm.typing import (
     ReferenceName,
     StateName,
 )
+lazy from _lcm.shock_nodes import resolve_nodes
+lazy from _lcm.shock_quantile import mixture_quantile
+lazy from _lcm.solution.fingerprint import _semantic_fingerprint
+lazy from _lcm.typing import read_only_host_array
 
 type ShockName = str
 type ShockGroupName = str
@@ -72,10 +82,14 @@ class BaseInnovations:
     """
 
     values: FloatND | IntND | HostArray
-    """Scalar cell, entry vector, or common/agent-specific dated input array."""
+    """Scalar cell, entry vector, or common/agent-specific dated input array.
+
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
+    """
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
+        object.__setattr__(self, "values", _owned_host_values(values=self.values))
         if self.values.dtype.kind != "f":
             raise ShockDeclarationError(
                 "Base innovations require floating-point coordinates."
@@ -92,10 +106,23 @@ class PhysicalValues:
     """
 
     values: FloatND | IntND | HostArray
-    """Physical values; categorical observations use integer category codes."""
+    """Physical values; categorical observations use integer category codes.
+
+    A NumPy array is stored as a read-only copy, even if it already refuses writes.
+    """
 
     def __post_init__(self) -> None:
         _validate_override_array(values=self.values)
+        object.__setattr__(self, "values", _owned_host_values(values=self.values))
+
+
+def _owned_host_values(
+    *, values: FloatND | IntND | HostArray
+) -> FloatND | IntND | HostArray:
+    """Return a NumPy input as an array no caller can write, nor the record's reader."""
+    if isinstance(values, np.ndarray):
+        return read_only_host_array(value=values)
+    return values
 
 
 def _validate_override_array(*, values: FloatND | IntND | HostArray) -> None:
@@ -126,6 +153,13 @@ jax.tree_util.register_dataclass(
 
 
 type ShockOverride = BaseInnovations | PhysicalValues
+
+# Model.simulate also accepts explicitly tagged shock values.
+type SimulationInitialConditionsInput = Mapping[
+    StateName,
+    jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride,
+]
+type ShockPathsInput = Mapping[StateName, jax.Array | np.ndarray | ShockOverride]
 
 
 @dataclass(frozen=True)
@@ -253,7 +287,7 @@ class Discrete(_Law):
 
     def __post_init__(self) -> None:
         try:
-            DiscreteGrid(self.categories)
+            DiscreteGrid(category_class=self.categories)
         except GridInitializationError as error:
             raise ShockDeclarationError(str(error)) from error
         super().__post_init__()
@@ -316,7 +350,7 @@ class Product:
 
     @beartype(conf=SHOCK_CONF)
     def __init__(self, **per_shock_rule: ScalarRule) -> None:
-        object.__setattr__(self, "rules", MappingProxyType(dict(per_shock_rule)))
+        object.__setattr__(self, "rules", frozendict(per_shock_rule))
 
 
 @beartype(conf=SHOCK_CONF)
@@ -398,7 +432,7 @@ class Realisation(NamedTuple):
     authorizing a consumer to replace an invalid economic operand with zero.
     """
 
-    values: Mapping[ShockName, FloatND | IntND]
+    values: frozendict[ShockName, FloatND | IntND]
     weights: FloatND
     valid: BoolND
 
@@ -418,7 +452,7 @@ class NodeSet:
     """Joint base coordinates, `(K,d)` in shock order."""
     weights: Float1D
     """Parameter-independent continuous-rule weights, `(K,)`."""
-    discrete_codes: Mapping[ShockName, IntND]
+    discrete_codes: frozendict[ShockName, IntND]
     """Exact category codes for discrete coordinates, rather than innovations."""
     group_name: ShockGroupName
     """Producer used in diagnostics and solve random addressing."""
@@ -433,6 +467,31 @@ jax.tree_util.register_dataclass(
 )
 
 
+def _fail_if_law_inputs_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Hold every entry of `params` and `inputs` to `LawInput` before any is converted.
+
+    beartype samples one entry of a mapping, so a wrong entry would otherwise be
+    refused or converted depending on the order of the keys.
+    """
+    fail_if_arguments_mistyped(
+        signature=signature,
+        label="ShockGroup",
+        error=ShockDeclarationError,
+        arguments=frozendict(
+            {
+                name: arguments[name]
+                for name in ("params", "inputs")
+                if name in arguments
+            }
+        ),
+    )
+
+
+@check_fields_first(fields=("shocks", "order"), error=ShockDeclarationError)
 @beartype(conf=SHOCK_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ShockGroup:
@@ -445,7 +504,15 @@ class ShockGroup:
     """
 
     shocks: Mapping[ShockName, Law]
-    """Nonempty names in the order of base columns and correlation rows."""
+    """Nonempty mapping from shock names to their laws; the key order means nothing."""
+    order: tuple[ShockName, ...] = ()
+    """The shocks in the order of the base columns and of the correlation rows.
+
+    Required with two or more shocks, and then each shock is named exactly once. A
+    single shock fills it. The order fixes the joint node rule's columns, which
+    shock's rule leads a `Product`, and which row of `correlation` belongs to which
+    shock; it is part of the group's identity.
+    """
     nodes: NodeRule | None = None
     """Required for continuous shocks; categoricals are enumerated exactly."""
     correlation: (
@@ -455,7 +522,11 @@ class ShockGroup:
     _correlation_support: tuple[bool, ...] | None = field(
         init=False, default=None, repr=False, compare=False
     )
-    """Prepared exact pivot pattern; runtime correlation values remain parameters."""
+    """Prepared exact pivot pattern; runtime correlation values remain parameters.
+
+    `bind_correlation` builds the group that carries it; it is no constructor
+    argument, so a copy made with `dataclasses.replace` does not carry it.
+    """
 
     def __post_init__(self) -> None:  # noqa: C901, PLR0912 - validate each independent declaration surface
         if not self.shocks or any(
@@ -468,7 +539,13 @@ class ShockGroup:
             for law in self.shocks.values()
         ):
             raise ShockDeclarationError("Every shock must declare a supported law.")
-        object.__setattr__(self, "shocks", MappingProxyType(dict(self.shocks)))
+        object.__setattr__(self, "shocks", frozendict(self.shocks))
+        if not self.order and len(self.shocks) == 1:
+            (only,) = self.shocks
+            object.__setattr__(self, "order", (only,))
+        _fail_if_order_is_no_permutation(
+            order=self.order, shocks=frozenset(self.shocks)
+        )
         continuous = {
             name for name, law in self.shocks.items() if not isinstance(law, Discrete)
         }
@@ -481,7 +558,8 @@ class ShockGroup:
                 raise ShockDeclarationError(
                     "Product rules must name exactly the continuous shocks."
                 )
-            for name in continuous:
+            # Which rule is refused first: sorted at the message boundary.
+            for name in sorted(continuous):
                 uniform = isinstance(self.shocks[name], Uniform)
                 if uniform != isinstance(self.nodes.rules[name], EqualSpacedUniform):
                     raise ShockDeclarationError(
@@ -496,8 +574,8 @@ class ShockGroup:
                 raise ShockDeclarationError(
                     "UserNodes dimension must match the shock group."
                 )
-            for column, law in enumerate(self.shocks.values()):
-                if isinstance(law, Uniform) and np.any(
+            for column, name in enumerate(self.order):
+                if isinstance(self.shocks[name], Uniform) and np.any(
                     (self.nodes.nodes[:, column] < 0)
                     | (self.nodes.nodes[:, column] > 1)
                 ):
@@ -519,6 +597,54 @@ class ShockGroup:
                     tuple(tuple(float(x) for x in row) for row in self.correlation),
                 )
 
+    @classmethod
+    def _built_by_engine(
+        cls,
+        *,
+        shocks: frozendict[ShockName, Law],
+        order: tuple[ShockName, ...],
+        nodes: NodeRule | None,
+        correlation: (
+            tuple[tuple[float, ...], ...] | Float2D | HostArray | _Independence | None
+        ),
+        correlation_support: tuple[bool, ...] | None,
+    ) -> Self:
+        """Build a group that carries a prepared correlation support.
+
+        The public constructor takes the declaration only. The prepared support is
+        set here, on a group no caller has seen yet, so the group is complete when
+        it is returned.
+
+        Raises:
+            ShockDeclarationError: If the declaration is invalid, or a support is
+                given to a group without a runtime correlation or with another
+                number of shocks.
+        """
+        group = cls.__new__(cls)
+        cls.__init__(
+            group, shocks=shocks, order=order, nodes=nodes, correlation=correlation
+        )
+        if correlation_support is not None and (
+            group.correlation is not None
+            or len(correlation_support) != len(group.shocks)
+        ):
+            raise ShockDeclarationError(
+                "A prepared correlation support needs a runtime-correlation group "
+                "and one flag per shock; build it with bind_correlation."
+            )
+        object.__setattr__(group, "_correlation_support", correlation_support)
+        return group
+
+    def _with_laws(self, *, shocks: frozendict[ShockName, Law]) -> Self:
+        """Return the group with other laws and its prepared correlation support."""
+        return self._built_by_engine(
+            shocks=shocks,
+            order=self.order,
+            nodes=self.nodes,
+            correlation=self.correlation,
+            correlation_support=self._correlation_support,
+        )
+
     @property
     def fingerprint(self) -> str:
         """Fingerprint both laws and the separately represented rule declaration."""
@@ -526,7 +652,7 @@ class ShockGroup:
             (
                 "shock-group",
                 1,
-                tuple(self.shocks.items()),
+                _ordered_laws(group=self),
                 self.nodes,
                 _correlation_record(self.correlation),
                 self._correlation_support,
@@ -536,13 +662,14 @@ class ShockGroup:
     def has_same_laws_as(self, other: ShockGroup) -> bool:
         """Compare ordered named law semantics independently of the node rule.
 
-        Column order is conservatively part of joint-law identity, so a reordered
-        declaration cannot silently reinterpret the rows of its correlation matrix.
+        The column order, `order`, is conservatively part of joint-law identity, so a
+        reordered declaration cannot silently reinterpret the rows of its correlation
+        matrix. The order in which the `shocks` keys are written plays no part.
         """
         return self is other or _fingerprint(
-            (tuple(self.shocks.items()), _correlation_record(self.correlation))
+            (_ordered_laws(group=self), _correlation_record(self.correlation))
         ) == _fingerprint(
-            (tuple(other.shocks.items()), _correlation_record(other.correlation))
+            (_ordered_laws(group=other), _correlation_record(other.correlation))
         )
 
     def resolve_nodes(
@@ -551,13 +678,8 @@ class ShockGroup:
         group_name: ShockGroupName,
         age: Fraction | int,
         coordinate_kind: str = "age",
-        array_writer: CanonicalArrayWriter | None = None,
     ) -> NodeSet:
         """Resolve a rule for an exact age or an explicitly labelled period."""
-        from _lcm.shock_nodes import (  # noqa: PLC0415 - rules import declarations
-            resolve_nodes,
-        )
-
         if isinstance(age, bool) or coordinate_kind not in {"age", "period"}:
             raise ShockDeclarationError(
                 "Node coordinates must be exact ages or explicit periods."
@@ -567,15 +689,16 @@ class ShockGroup:
             group_name=group_name,
             age=Fraction(age),
             coordinate_kind=coordinate_kind,
-            array_writer=array_writer,
         )
 
+    @checked_first(_fail_if_law_inputs_mistyped)
+    @beartype(conf=SHOCK_CONF)
     def transform(
         self,
         *,
         base_nodes: FloatND,
-        params: Mapping[ParameterName, LawInput] = MappingProxyType({}),
-        inputs: Mapping[ReferenceName, LawInput] = MappingProxyType({}),
+        params: Mapping[ParameterName, LawInput] = frozendict({}),
+        inputs: Mapping[ReferenceName, LawInput] = frozendict({}),
     ) -> Realisation:
         """Map realised base innovations; this operation itself never samples a rule.
 
@@ -585,19 +708,27 @@ class ShockGroup:
         named innovation, irrespective of its physical value or category code.
         """
         return self._realise(
-            base_nodes=base_nodes, params=params, inputs=inputs, nodes=None
+            base_nodes=base_nodes,
+            params=frozendict(params),
+            inputs=frozendict(inputs),
+            nodes=None,
         )[0]
 
+    @checked_first(_fail_if_law_inputs_mistyped)
+    @beartype(conf=SHOCK_CONF)
     def realise(
         self,
         *,
         nodes: NodeSet,
-        params: Mapping[ParameterName, LawInput] = MappingProxyType({}),
-        inputs: Mapping[ReferenceName, LawInput] = MappingProxyType({}),
+        params: Mapping[ParameterName, LawInput] = frozendict({}),
+        inputs: Mapping[ReferenceName, LawInput] = frozendict({}),
     ) -> Realisation:
         """Evaluate all quadrature nodes, enumerating discrete outcomes exactly."""
         return self._realise(
-            base_nodes=nodes.base_nodes, params=params, inputs=inputs, nodes=nodes
+            base_nodes=nodes.base_nodes,
+            params=frozendict(params),
+            inputs=frozendict(inputs),
+            nodes=nodes,
         )[0]
 
     def bind_correlation(
@@ -614,9 +745,13 @@ class ShockGroup:
                 "Only a runtime-correlation group needs binding."
             )
         support = self.validate_runtime_correlation(correlation=correlation)
-        prepared = replace(self)
-        object.__setattr__(prepared, "_correlation_support", support)
-        return prepared
+        return self._built_by_engine(
+            shocks=frozendict(self.shocks),
+            order=self.order,
+            nodes=self.nodes,
+            correlation=self.correlation,
+            correlation_support=support,
+        )
 
     def validate_runtime_correlation(
         self, *, correlation: tuple[tuple[float, ...], ...] | Float2D | HostArray
@@ -634,7 +769,7 @@ class ShockGroup:
         return support
 
     def _has_identity_correlation(
-        self, *, params: Mapping[ParameterName, LawInput]
+        self, *, params: frozendict[ParameterName, LawInput]
     ) -> bool | BoolND:
         """Prove exact identity at the current binding, without admitting a factor.
 
@@ -661,7 +796,7 @@ class ShockGroup:
     def _correlation_factor(
         self,
         *,
-        params: Mapping[ParameterName, LawInput],
+        params: frozendict[ParameterName, LawInput],
         admitted_correlation_support: BoolND | None = None,
     ) -> tuple[FloatND, BoolND]:
         """Share the admitted active-precision factor between forward and inverse."""
@@ -700,8 +835,8 @@ class ShockGroup:
         self,
         *,
         base_nodes: FloatND,
-        params: Mapping[ParameterName, LawInput],
-        inputs: Mapping[ReferenceName, LawInput],
+        params: frozendict[ParameterName, LawInput],
+        inputs: frozendict[ReferenceName, LawInput],
         nodes: NodeSet | None,
         admitted_correlation_support: BoolND | None = None,
         scalar_cell_group: ShockGroupName | None = None,
@@ -723,24 +858,29 @@ class ShockGroup:
         weight_factors = [weights]
         values: dict[ShockName, FloatND | IntND] = {}
         cell_shape: tuple[int, ...] = ()
-        for column, (name, law) in enumerate(self.shocks.items()):
-            parameters = {
-                item.name: _resolve_parameter(
-                    value=getattr(law, item.name),
-                    name=f"{name}__{item.name}",
-                    params=params,
-                    inputs=inputs,
-                )
-                for item in fields(law)
-                if item.name != "categories"
-            }
+        for column, (name, law) in enumerate(_ordered_laws(group=self)):
+            parameters = frozendict(
+                {
+                    item.name: _resolve_parameter(
+                        value=getattr(law, item.name),
+                        name=f"{name}__{item.name}",
+                        params=params,
+                        inputs=inputs,
+                    )
+                    for item in fields(law)
+                    if item.name != "categories"
+                }
+            )
             if scalar_cell_group is not None:
                 _check_scalar_law_parameters(
                     parameters=parameters, group_name=scalar_cell_group, shock_name=name
                 )
             shapes = [
-                value.shape[:-1] if key == "probs" else value.shape
-                for key, value in parameters.items()
+                parameters[item.name].shape[:-1]
+                if item.name == "probs"
+                else parameters[item.name].shape
+                for item in fields(law)
+                if item.name != "categories"
             ]
             try:
                 cell_shape = np.broadcast_shapes(cell_shape, *shapes)
@@ -752,9 +892,9 @@ class ShockGroup:
                 ) from error
             valid &= _law_validity(law=law, parameters=parameters)
             if nodes is not None and not isinstance(law, Discrete):
-                parameters = {
-                    key: value[..., None] for key, value in parameters.items()
-                }
+                parameters = frozendict(
+                    {key: value[..., None] for key, value in parameters.items()}
+                )
             coordinate = base[..., column]
             if isinstance(law, Discrete):
                 probs = parameters["probs"]
@@ -788,7 +928,7 @@ class ShockGroup:
                 "Shock values have incompatible cell shapes."
             ) from error
         realised = Realisation(
-            MappingProxyType(
+            frozendict(
                 {name: jnp.broadcast_to(value, shape) for name, value in values.items()}
             ),
             jnp.broadcast_to(weights, shape),
@@ -803,7 +943,7 @@ class ShockGroup:
             jnp.broadcast_to(value, shape) for value in weight_factors
         )
 
-    def validate_dependencies(  # noqa: C901 - traverse named callable and lookup dependencies
+    def validate_dependencies(
         self,
         *,
         states: frozenset[StateName],
@@ -812,75 +952,126 @@ class ShockGroup:
         shock_names: frozenset[ShockName] = frozenset(),
         downstream_nodes: frozenset[FunctionName] = frozenset(),
     ) -> frozenset[ReferenceName]:
-        """Return current-state inputs, refusing choice and realised-draw ancestry."""
-        forbidden = (
-            actions
-            | {f"{name}_code" for name in actions}
-            | self.shocks.keys()
-            | shock_names
-            | {f"{name}_code" for name in (*self.shocks, *shock_names)}
-            | downstream_nodes
+        """Return the current states the law reads, checking the dependency graph."""
+        state_order, _ = _dependency_order(
+            group=self,
+            states=states,
+            actions=actions,
+            functions=frozendict(functions),
+            shock_names=shock_names,
+            downstream_nodes=downstream_nodes,
         )
-        leaves: set[ReferenceName] = set()
-
-        def visit(*, name: ReferenceName, stack: tuple[ReferenceName, ...]) -> None:
-            if (
-                name in forbidden
-                or name.startswith(("next_", "V_", "D_", "Q_"))
-                or name in {"V", "D", "Q", "CE", "policy"}
-            ):
-                raise ShockDeclarationError(
-                    f"Shock law cannot read choice or realised-shock input {name!r}."
-                )
-            if name in stack:
-                raise ShockDeclarationError(f"Cycle in shock law dependency {name!r}.")
-            if name in functions:
-                for argument in _arguments(functions[name]):
-                    visit(name=argument, stack=(*stack, name))
-            elif name.endswith("_code") and name[:-5] in states:
-                visit(name=name[:-5], stack=stack)
-            elif name in states:
-                leaves.add(name)
-
-        for law in self.shocks.values():
-            for item in fields(law):
-                value = getattr(law, item.name)
-                if isinstance(value, StateConditioned | _ConditionedLookup):
-                    visit(name=value.on, stack=())
-                elif callable(value) and item.name != "categories":
-                    for argument in _arguments(value):
-                        visit(name=argument, stack=())
-        return frozenset(leaves)
+        return frozenset(state_order)
 
     def bind_conditioning(
         self, *, state_grids: Mapping[StateName, DiscreteGrid]
     ) -> ShockGroup:
         """Resolve `StateConditioned` lookups in the conditioning grid's code order."""
-        bound: dict[ShockName, Law] = {}
-        for name, law in self.shocks.items():
-            changes: dict[ParameterName, _ConditionedLookup] = {}
-            for item in fields(law):
-                value = getattr(law, item.name)
-                if not isinstance(value, StateConditioned):
-                    continue
-                if value.on not in state_grids:
-                    raise ShockDeclarationError(
-                        f"Conditioning state {value.on!r} needs a discrete grid."
-                    )
-                grid = state_grids[value.on]
-                if set(value.by) != set(grid.categories):
-                    raise ShockDeclarationError(
-                        "StateConditioned.by must match the grid's categories exactly."
-                    )
-                ordered = sorted(zip(grid.codes, grid.categories, strict=True))
-                changes[item.name] = _ConditionedLookup(
-                    on=value.on,
-                    values=tuple(value.by[category] for _, category in ordered),
+        conditioned = tuple(
+            (name, item.name, value)
+            for name in self.order
+            for item in fields(self.shocks[name])
+            if isinstance(
+                value := getattr(self.shocks[name], item.name), StateConditioned
+            )
+        )
+        errors = tuple(
+            f"Shock {name!r}, parameter {parameter!r}: conditioning state "
+            f"{value.on!r} needs a discrete grid."
+            if value.on not in state_grids
+            else f"Shock {name!r}, parameter {parameter!r}: StateConditioned.by "
+            f"must match the categories of {value.on!r} exactly."
+            for name, parameter, value in conditioned
+            if value.on not in state_grids
+            or set(value.by) != set(state_grids[value.on].categories)
+        )
+        if errors:
+            raise ShockDeclarationError(format_messages(errors))
+        bound = frozendict(
+            {
+                name: replace(
+                    law,
+                    **{
+                        parameter: _conditioned_lookup(
+                            value=value, grid=state_grids[value.on]
+                        )
+                        for shock, parameter, value in conditioned
+                        if shock == name
+                    },
                 )
-            bound[name] = replace(law, **changes)
-        prepared = replace(self, shocks=bound)
-        object.__setattr__(prepared, "_correlation_support", self._correlation_support)
-        return prepared
+                for name, law in self.shocks.items()
+            }
+        )
+        return self._with_laws(shocks=bound)
+
+
+def _conditioned_lookup(
+    *, value: StateConditioned, grid: DiscreteGrid
+) -> _ConditionedLookup:
+    """Order a `StateConditioned` lookup by the conditioning grid's codes."""
+    ordered = sorted(zip(grid.codes, grid.categories, strict=True))
+    return _ConditionedLookup(
+        on=value.on, values=tuple(value.by[category] for _, category in ordered)
+    )
+
+
+def _dependency_order(  # noqa: C901 - traverse named callable and lookup dependencies
+    *,
+    group: ShockGroup,
+    states: frozenset[StateName],
+    actions: frozenset[ActionName],
+    functions: frozendict[FunctionName, LawCallable],
+    shock_names: frozenset[ShockName] = frozenset(),
+    downstream_nodes: frozenset[FunctionName] = frozenset(),
+) -> tuple[tuple[ReferenceName, ...], tuple[FunctionName, ...]]:
+    """Visit dependencies by shock column, law field and callable signature."""
+    forbidden = (
+        actions
+        | {f"{name}_code" for name in actions}
+        | group.shocks.keys()
+        | shock_names
+        | {f"{name}_code" for name in (*group.shocks, *shock_names)}
+        | downstream_nodes
+    )
+    helpers: list[FunctionName] = []
+    leaves: list[ReferenceName] = []
+
+    def visit(*, name: ReferenceName, stack: tuple[ReferenceName, ...]) -> None:
+        if (
+            name in forbidden
+            or name.startswith(("next_", "V_", "D_", "Q_"))
+            or name in {"V", "D", "Q", "CE", "policy"}
+        ):
+            raise ShockDeclarationError(
+                f"Shock law cannot read choice or realised-shock input {name!r}."
+            )
+        if name in stack:
+            raise ShockDeclarationError(f"Cycle in shock law dependency {name!r}.")
+        if name in helpers:
+            return
+        if name in functions:
+            for argument in _arguments(functions[name]):
+                visit(name=argument, stack=(*stack, name))
+            helpers.append(name)
+        elif name.endswith("_code") and name[:-5] in states:
+            visit(name=name[:-5], stack=stack)
+        elif name in states and name not in leaves:
+            leaves.append(name)
+
+    for _, law in _ordered_laws(group=group):
+        for item in fields(law):
+            value = getattr(law, item.name)
+            if isinstance(value, StateConditioned | _ConditionedLookup):
+                visit(name=value.on, stack=())
+            elif callable(value) and item.name != "categories":
+                for argument in _arguments(value):
+                    visit(name=argument, stack=())
+    return tuple(leaves), tuple(helpers)
+
+
+def _ordered_laws(*, group: ShockGroup) -> tuple[tuple[ShockName, Law], ...]:
+    """Pair each column name with its law in the group's declared order."""
+    return tuple((name, group.shocks[name]) for name in group.order)
 
 
 def _positive_count(n: int) -> None:
@@ -931,15 +1122,15 @@ def _arguments(function: LawCallable) -> tuple[ReferenceName, ...]:
         raise ShockDeclarationError(
             "Shock law dependency signatures must name keyword arguments."
         )
-    return tuple(parameters)
+    return tuple(parameters)  # noqa: MOR002 - explicit signature order
 
 
 def _resolve_parameter(
     *,
     value: LawParameter,
     name: ParameterName,
-    params: Mapping[ParameterName, LawInput],
-    inputs: Mapping[ReferenceName, LawInput],
+    params: frozendict[ParameterName, LawInput],
+    inputs: frozendict[ReferenceName, LawInput],
 ) -> FloatND:
     if value is None:
         if name not in params:
@@ -978,14 +1169,16 @@ def _resolve_parameter(
 
 
 def _validate_fixed_law(law: _Law) -> None:
-    numeric = {
-        item.name: jnp.asarray(getattr(law, item.name), dtype=jnp.result_type(0.0))
-        for item in fields(law)
-        if item.name != "categories"
-        and getattr(law, item.name) is not None
-        and not callable(getattr(law, item.name))
-        and not isinstance(getattr(law, item.name), StateConditioned)
-    }
+    numeric = frozendict(
+        {
+            item.name: jnp.asarray(getattr(law, item.name), dtype=jnp.result_type(0.0))
+            for item in fields(law)
+            if item.name != "categories"
+            and getattr(law, item.name) is not None
+            and not callable(getattr(law, item.name))
+            and not isinstance(getattr(law, item.name), StateConditioned)
+        }
+    )
     if len(numeric) == len(fields(law)) - isinstance(law, Discrete) and not bool(
         np.asarray(_law_validity(law=law, parameters=numeric))
     ):
@@ -999,22 +1192,25 @@ def _validate_fixed_law(law: _Law) -> None:
 
 def _check_scalar_law_parameters(
     *,
-    parameters: Mapping[ParameterName, FloatND],
+    parameters: frozendict[ParameterName, FloatND],
     group_name: str,
     shock_name: ShockName,
 ) -> None:
     """Keep one common scalar-cell parameter boundary for forward and support."""
-    for parameter, value in parameters.items():
-        expected_rank = 1 if parameter == "probs" else 0
-        if value.ndim != expected_rank:
-            raise ShockDeclarationError(
-                f"Group {group_name!r}, shock {shock_name!r}: "
-                f"{parameter} must resolve to a scalar cell parameter "
-                "(or a single categorical probability vector)."
-            )
+    errors = tuple(
+        f"Group {group_name!r}, shock {shock_name!r}: "
+        f"{parameter} must resolve to a scalar cell parameter "
+        "(or a single categorical probability vector)."
+        for parameter in in_message_order(parameters)
+        if parameters[parameter].ndim != (1 if parameter == "probs" else 0)
+    )
+    if errors:
+        raise ShockDeclarationError(format_messages(errors))
 
 
-def _law_validity(*, law: _Law, parameters: Mapping[ParameterName, FloatND]) -> BoolND:
+def _law_validity(
+    *, law: _Law, parameters: frozendict[ParameterName, FloatND]
+) -> BoolND:
     valid = jnp.ones((), dtype=bool)
     for value in parameters.values():
         valid &= jnp.all(jnp.isfinite(value))
@@ -1034,7 +1230,9 @@ def _law_validity(*, law: _Law, parameters: Mapping[ParameterName, FloatND]) -> 
         )
     if isinstance(law, Discrete):
         probs = parameters["probs"]
-        if not probs.ndim or probs.shape[-1] != len(DiscreteGrid(law.categories).codes):
+        if not probs.ndim or probs.shape[-1] != len(
+            DiscreteGrid(category_class=law.categories).codes
+        ):
             raise ShockDeclarationError(
                 "Discrete probabilities need the category count on their last axis."
             )
@@ -1069,7 +1267,7 @@ def _sample_discrete(*, coordinate: FloatND, probs: FloatND) -> tuple[IntND, Boo
 
 
 def _continuous_value(
-    *, law: _Law, coordinate: FloatND, parameters: Mapping[ParameterName, FloatND]
+    *, law: _Law, coordinate: FloatND, parameters: frozendict[ParameterName, FloatND]
 ) -> tuple[FloatND, BoolND]:
     if isinstance(law, Uniform):
         value = (
@@ -1082,10 +1280,6 @@ def _continuous_value(
             value = jnp.exp(value)
             return value, jnp.all(~is_represented_zero(value))
     elif isinstance(law, NormalMixture):
-        from _lcm.shock_quantile import (  # noqa: PLC0415 - isolate derivative kernel
-            mixture_quantile,
-        )
-
         value, resolved = mixture_quantile(
             z=coordinate,
             p=parameters["p1"],
@@ -1098,6 +1292,30 @@ def _continuous_value(
     else:
         raise ShockDeclarationError("Unsupported continuous law.")
     return value, jnp.ones((), dtype=bool)
+
+
+def _fail_if_order_is_no_permutation(
+    *, order: tuple[ShockName, ...], shocks: frozenset[ShockName]
+) -> None:
+    """Require `order` to name every shock of the group exactly once."""
+    if not order:
+        raise ShockDeclarationError(
+            "A `ShockGroup` with several shocks needs `order`: the tuple of its "
+            "shocks in the order of the base columns and correlation rows. Write "
+            f"`order=(...)` naming each of {sorted(shocks)!r} once."
+        )
+    problems = []
+    if missing := sorted(shocks - set(order)):
+        problems.append(f"missing {missing!r}")
+    if unknown := sorted(set(order) - shocks):
+        problems.append(f"not a shock of the group: {unknown!r}")
+    if repeated := sorted({name for name in order if order.count(name) > 1}):
+        problems.append(f"named more than once: {repeated!r}")
+    if problems:
+        raise ShockDeclarationError(
+            f"`ShockGroup.order` {order!r} must name each shock of the group "
+            f"{sorted(shocks)!r} exactly once; {'; '.join(problems)}."
+        )
 
 
 def _correlation_pivots(corr: Float2D | HostArray) -> tuple[bool, ...]:
@@ -1121,10 +1339,6 @@ def _validate_correlation(
 
 
 def _fingerprint(value: tuple[object, ...]) -> str:  # noqa: PAN001 - semantic fingerprints classify arbitrary nested declarations
-    from _lcm.solution.fingerprint import (  # noqa: PLC0415 - hasher imports model
-        _semantic_fingerprint,
-    )
-
     return _semantic_fingerprint(value)
 
 

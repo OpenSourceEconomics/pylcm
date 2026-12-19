@@ -21,9 +21,10 @@ short form an agent needs before editing.
   destination (the graph is the law), or to `Transition(targets=..., law=...)` when some
   source age has several. A regime with no outgoing edges is terminal. The whole mapping
   may be `Phased(solve=..., simulate=...)`. Each edge lands at the next grid age.
-- `initial_nodes` is mandatory; explicit tuples of `(age, regime)` pairs are preferred.
-  Selector-to-regime mappings remain a convenience. These admissible starts are
-  normalized to immutable exact pairs and carry no probability weights.
+- `initial_nodes` is mandatory: `InitialNodes(by_age=...)` or `InitialNodes(by_period=...)`,
+  or for an age clock the bare mapping `{age_selector: regime_names}`, which means
+  `InitialNodes(by_age=...)`. These admissible starts are normalized to immutable exact
+  pairs and carry no probability weights.
 - Targetless `DeterministicTransition` / `StochasticTransition` and their decorator
   factories mark numerical laws shared by state and regime transitions. Plain functions
   are deterministic. `ByAge` selects laws, while graph edges own support.
@@ -37,6 +38,13 @@ short form an agent needs before editing.
 - The pipeline from user input to engine form: `Regime` → finalized `Regime` (same
   class, post-merge) → `PhasedRegimeSpec` (phase split + canonical laws) →
   `_lcm.engine.Regime` (compiled function sets).
+- Capture state, action and constraint names before freezing declarations at the
+  `Model` and `Regime` boundaries. Model slots precede regime slots after masking.
+  `state_order`, `action_order` and `constraint_order` carry those layouts. State
+  axes may still group by topology and sharding, and action order breaks ties.
+  Use `Regime.replace` for newly authored slots and `Regime.rebuild` for internal
+  transformations. Rebuilding retains surviving names in order. When adding or
+  renaming entries, supply the complete new layout before validation.
 - `finalize_regimes` (`src/_lcm/regime_building/finalize.py`): finalizes each user
   `Regime` at model build into the form the model actually runs — model-level
   `derived_categoricals` merged in, the model-level Koopmans aggregator and certainty

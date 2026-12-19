@@ -25,7 +25,12 @@ from lcm import (
 )
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import StateEntry, StateTransitionEntry
-from lcm.typing import ScalarFloat, ScalarInt, StateName
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+    StateName,
+)
 
 _RUNTIME_PROCESS = NormalIIDProcess(n_points=3, gauss_hermite=False)
 _SHOCK_PARAMS = {"mu": 1.0, "sigma": 0.5, "n_std": 2.0}
@@ -44,11 +49,11 @@ class RegimeId:
     target: ScalarInt
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
-def _reset_shock(shock: ScalarFloat) -> ScalarFloat:
+def _reset_shock(shock: ContinuousState) -> ScalarFloat:
     del shock
     return jnp.float32(1)
 
@@ -61,13 +66,13 @@ def _build(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"shock": _RUNTIME_PROCESS},
+                functions={"utility": _shock_utility},
+            ),
             "source": Regime(
                 states=source_states,
                 state_transitions=source_state_transitions,
-                functions={"utility": _shock_utility},
-            ),
-            "target": Regime(
-                states={"shock": _RUNTIME_PROCESS},
                 functions={"utility": _shock_utility},
             ),
         },

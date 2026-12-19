@@ -10,7 +10,6 @@ import functools
 import inspect
 import itertools
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -35,9 +34,7 @@ from tests.test_models.processes import (
     get_multi_regime_params,
 )
 
-type GroupedCores = MappingProxyType[
-    tuple[RegimeName, int], MappingProxyType[str, PlannedCore]
-]
+type GroupedCores = frozendict[tuple[RegimeName, int], frozendict[str, PlannedCore]]
 
 _N_PERIODS = 3
 _CELL_AXIS = "cell"
@@ -58,10 +55,10 @@ def _model_with(config: ExecutionConfig) -> Model:
 
 # keyword-only-exempt: library-callback=_group_cores_by_regime_period
 def _capture_grouping(
-    cores_by_triple: Mapping[backward_induction._CoreTriple, PlannedCore],
+    cores_by_triple: frozendict[backward_induction._CoreTriple, PlannedCore],
     *,
     original: Callable[
-        [Mapping[backward_induction._CoreTriple, PlannedCore]], GroupedCores
+        [frozendict[backward_induction._CoreTriple, PlannedCore]], GroupedCores
     ],
     sink: dict[tuple[str, int, str], dict[str, int]],
 ) -> GroupedCores:
@@ -222,7 +219,7 @@ def test_the_opt_out_keeps_a_materialised_width() -> None:
 def test_a_fixed_cell_width_is_never_halved() -> None:
     widths, _ = _solve(
         config=ExecutionConfig(
-            axis_widths=MappingProxyType({_CELL_AXIS: 2}),
+            axis_widths=frozendict({_CELL_AXIS: 2}),
             halve_on_materialised_gather=True,
         ),
         limit=0,
@@ -437,4 +434,4 @@ def test_default_or_off_skips_halving_on_cold_warm_and_parameter_calls(
             for value in by_regime.values():
                 value.block_until_ready()
         del solution
-        assert model._gather_checks == {}
+        assert not model._gather_checks

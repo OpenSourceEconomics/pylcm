@@ -4,6 +4,7 @@
 
 import importlib
 import json
+import os
 import pkgutil
 import secrets
 import subprocess
@@ -126,6 +127,55 @@ def test_gpu_peak_measured_call_prefers_execute_for_measurement() -> None:
     _gpu_mem._run_gpu_peak_measured_call(benchmark)
 
     assert benchmark.calls == ["setup_for_gpu_measurement", "execute_for_measurement"]
+
+
+def test_cold_measurements_isolate_caches(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every cold call starts empty, even when the runner has warm caches."""
+    keys = ("JAX_COMPILATION_CACHE_DIR", "XDG_CACHE_HOME")
+    for key in keys:
+        monkeypatch.setenv(key, str(tmp_path))
+    (tmp_path / "warm").touch()
+    seen: set[Path] = set()
+
+    # keyword-only-exempt: library-callback=subprocess.run
+    def _run(
+        command: list[str],
+        *,
+        capture_output: bool,
+        text: bool,
+        check: bool,
+        cwd: Path,
+        env: dict[str, str],
+    ) -> subprocess.CompletedProcess[str]:
+        assert capture_output
+        assert text
+        assert not check
+        assert cwd == _PROJECT_ROOT
+        for key in keys:
+            cache = Path(env[key])
+            assert cache not in seen
+            assert not list(cache.iterdir())
+            seen.add(cache)
+            (cache / "compiled").touch()
+        return subprocess.CompletedProcess(command, 1, "", "failure after compilation")
+
+    monkeypatch.setattr(subprocess, "run", _run)
+    for measure in (_gpu_mem.measure_gpu_peak, _gpu_mem.measure_combined):
+        with pytest.raises(RuntimeError, match="failure after compilation"):
+            measure(bench_module="bench", bench_class="Example")
+    for sampled in (
+        _gpu_mem.measure_combined_with_warm_samples,
+        _gpu_mem.measure_combined_with_warm_samples_and_gpu_peak,
+    ):
+        with pytest.raises(RuntimeError, match="failure after compilation"):
+            sampled(bench_module="bench", bench_class="Example", warm_samples=2)
+
+    assert len(seen) == 8
+    assert all(not cache.exists() for cache in seen)
+    assert all(os.environ[key] == str(tmp_path) for key in keys)
+    assert (tmp_path / "warm").exists()
 
 
 def test_subprocess_env_disables_autotuning():
@@ -723,7 +773,7 @@ def test_default_budget_kwargs_are_the_device_default_as_an_explicit_budget(
     from _lcm.execution import execution_plan
     from lcm.execution import ExecutionConfig
 
-    limits = {0: 48_000_000_000, 1: 40_000_000_000}
+    limits = frozendict({0: 48_000_000_000, 1: 40_000_000_000})
     monkeypatch.setattr(execution_plan, "visible_device_pool_limits", lambda: limits)
     monkeypatch.setenv("XLA_PYTHON_CLIENT_PREALLOCATE", "true")
     default = execution_plan.resolve_execution_config(
@@ -752,7 +802,9 @@ def test_default_budget_kwargs_keep_the_default_without_a_pool_limit(
     """A backend reporting no pool, as CPU, keeps the unbudgeted device default."""
     from _lcm.execution import execution_plan
 
-    monkeypatch.setattr(execution_plan, "visible_device_pool_limits", lambda: {0: None})
+    monkeypatch.setattr(
+        execution_plan, "visible_device_pool_limits", lambda: frozendict({0: None})
+    )
 
     assert _gpu_mem.default_budget_execution_kwargs() == {}
 

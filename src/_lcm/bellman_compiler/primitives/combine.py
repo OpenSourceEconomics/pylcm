@@ -19,7 +19,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     joint_work,
-    register,
 )
 
 
@@ -37,7 +36,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         if e_id in detail.mixed:
             # already P-weighted; a NaN from a zero-mass draw counts only where
             # some mixed target has positive probability, as in separate blocks
-            ws = [as_weight(env[ps[0]]) for ps in detail.mixed[e_id]]
+            ws = tuple(as_weight(env[ps[0]]) for ps in detail.mixed[e_id])
             parts.append(tb.mask_nan(x=e, probs=ws, order=order))
             probs.extend(ws)
             prescaled.append(len(ws))
@@ -47,7 +46,12 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         parts.append(e)
         probs.append(as_weight(env[p_ids[0]]))
         prescaled.append(0)
-    mix = tb.regime_mixture(parts=parts, probs=probs, order=order, prescaled=prescaled)
+    mix = tb.regime_mixture(
+        parts=tuple(parts),
+        probs=tuple(probs),
+        order=order,
+        prescaled=tuple(prescaled),
+    )
     for d in detail.discount:
         w = as_weight(env[d])
         axes = tb.union(mix.axes, w.axes, order=order)
@@ -65,4 +69,4 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return joint_work(ir=ir, step=step, inputs=inputs) * len(ir.blocks)
 
 
-register(Primitive(kind="combine", work=_work, impl=_impl, doc=__doc__ or ""))
+PRIMITIVE = Primitive(kind="combine", work=_work, impl=_impl, doc=__doc__ or "")

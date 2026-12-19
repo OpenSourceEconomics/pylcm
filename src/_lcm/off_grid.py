@@ -2,7 +2,7 @@
 
 import inspect
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -20,7 +20,9 @@ from _lcm.solution.nbegm import NBEGM
 from _lcm.solution.negm import NEGM
 from _lcm.solution.nnbegm import NNBEGM
 from _lcm.typing import PytreeValue
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.counts import COUNT_CAPACITY, sum_counts
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import validation_enabled
 from lcm.exceptions import (
     OffGridPolicyError,
@@ -42,9 +44,9 @@ from lcm.typing import (
 
 def fail_if_endogenous_grid_reads_a_clipped_grid(
     *,
-    solvers: Mapping[RegimeName, Solver],
-    grids: Mapping[RegimeName, tuple[tuple[StateName, Grid], ...]],
-    targets_by_regime: Mapping[RegimeName, frozenset[RegimeName]],
+    solvers: frozendict[RegimeName, Solver],
+    grids: frozendict[RegimeName, tuple[tuple[StateName, Grid], ...]],
+    targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]],
 ) -> None:
     """Refuse a clipped grid that an endogenous-grid solver reads.
 
@@ -54,21 +56,25 @@ def fail_if_endogenous_grid_reads_a_clipped_grid(
     through the per-grid lookup rule, so a clipped grid on the source or on any
     of its targets is rejected here rather than silently extrapolated.
     """
-    for source, solver in solvers.items():
-        if not isinstance(solver, EGM | DCEGM | NBEGM | NEGM | NNBEGM):
-            continue
-        for regime in (source, *sorted(targets_by_regime.get(source, ()))):
-            for state, grid in grids[regime]:
-                rule = grid.off_grid if isinstance(grid, ContinuousGrid) else None
-                if rule in ("clip_lookup", "clip_state"):
-                    raise OffGridPolicyError(
-                        f"The {type(solver).__name__} solver of regime "
-                        f"{source!r} reads regime {regime!r}, whose state "
-                        f"{state!r} declares off_grid={rule!r}. Endogenous-grid "
-                        "solvers do not apply clipped lookup; declare "
-                        "off_grid='raise' or 'extrapolate' on that grid, or "
-                        f"solve {source!r} with GridSearch."
-                    )
+    errors = tuple(
+        f"The {type(solvers[source]).__name__} solver of regime "
+        f"{source!r} reads regime {regime!r}, whose state "
+        f"{state!r} declares off_grid={rule!r}. Endogenous-grid "
+        "solvers do not apply clipped lookup; declare "
+        "off_grid='raise' or 'extrapolate' on that grid, or "
+        f"solve {source!r} with GridSearch."
+        for source in in_message_order(solvers)
+        if isinstance(solvers[source], EGM | DCEGM | NBEGM | NEGM | NNBEGM)
+        for regime in (
+            source,
+            *in_message_order(targets_by_regime.get(source, frozenset())),
+        )
+        for state, grid in grids[regime]
+        if (rule := grid.off_grid if isinstance(grid, ContinuousGrid) else None)
+        in ("clip_lookup", "clip_state")
+    )
+    if errors:
+        raise OffGridPolicyError(format_messages(errors))
 
 
 @jax.jit
@@ -168,8 +174,8 @@ def projected_grid_rules(
     source: RegimeName,
     target: RegimeName,
     states: tuple[StateName, ...],
-    grids: Mapping[StateName, Grid],
-    nodes: Mapping[StateName, Float1D | IntND],
+    grids: frozendict[StateName, Grid],
+    nodes: frozendict[StateName, Float1D | IntND],
 ) -> tuple[ProjectedGridRule, ...]:
     """Return the rule of each projected state whose grid clips or raises.
 
@@ -221,9 +227,9 @@ def projected_grid_rules(
 
 def clip_projection(
     *,
-    projection: Mapping[StateName, Callable[..., PytreeValue]],
+    projection: frozendict[StateName, Callable[..., PytreeValue]],
     rules: tuple[ProjectedGridRule, ...],
-) -> dict[StateName, Callable[..., PytreeValue]]:
+) -> frozendict[StateName, Callable[..., PytreeValue]]:
     """Cap each projected state whose destination grid declares `clip_state`.
 
     Every reader of the projection then takes the capped value: the destination's
@@ -238,13 +244,13 @@ def clip_projection(
                 args=list(inspect.signature(function).parameters),
                 enforce=False,
             )
-    return clipped
+    return frozendict(clipped)
 
 
 def count_projected_off_grid(
     *,
     rules: tuple[ProjectedGridRule, ...],
-    mapped: Mapping[StateName, FloatND | IntND],
+    mapped: frozendict[StateName, FloatND | IntND],
     active: BoolND,
 ) -> IntND:
     """Count, per `raise` rule, whether an active read lands outside its grid.

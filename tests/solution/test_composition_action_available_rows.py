@@ -38,7 +38,16 @@ from lcm import (
 from lcm.exceptions import OffGridStateError
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, QuasiMonteCarlo
 from lcm.shocks import ShockGroup as Group
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 from tests.solution.test_formation_read_classes import _model as _formation
 
@@ -86,30 +95,36 @@ class _Partner:
     high: ScalarInt
 
 
-def _single(*, experience: IntND, work: IntND, wage: FloatND) -> FloatND:
+def _single(
+    *, experience: DiscreteState, work: DiscreteAction, wage: FloatND
+) -> FloatND:
     return 1 + work * (2 + 0.2 * experience + wage) + 2.45 * (1 - work)
 
 
 def _single_reading_partner(
-    *, experience: IntND, work: IntND, wage: FloatND, offered: IntND
+    *, experience: DiscreteState, work: DiscreteAction, wage: FloatND, offered: IntND
 ) -> FloatND:
     return _single(experience=experience, work=work, wage=wage) + 0.01 * offered
 
 
-def _partnered(*, experience: IntND, partner: IntND, work: IntND) -> FloatND:
+def _partnered(
+    *, experience: DiscreteState, partner: DiscreteState, work: DiscreteAction
+) -> FloatND:
     return 1.5 + 0.4 * partner + work * (2 + 0.2 * experience) + 2.0 * (1 - work)
 
 
-def _flat(*, experience: IntND, work: IntND) -> FloatND:
+def _flat(*, experience: DiscreteState, work: DiscreteAction) -> FloatND:
     return 2.0 + 0 * (experience + work)
 
 
-def _flat_partnered(*, experience: IntND, partner: IntND, work: IntND) -> FloatND:
+def _flat_partnered(
+    *, experience: DiscreteState, partner: DiscreteState, work: DiscreteAction
+) -> FloatND:
     """Below, equal to and above the single's 2 for a low, mid and high partner."""
     return 1.5 + 0.5 * partner + 0 * (experience + work)
 
 
-def _experience(experience: IntND) -> IntND:
+def _experience(experience: DiscreteState) -> IntND:
     return experience
 
 
@@ -129,21 +144,21 @@ def _never(offer: IntND) -> BoolND:
     return offer > _Offer.yes
 
 
-def _offer_with_experience(*, offer: IntND, experience: IntND) -> BoolND:
+def _offer_with_experience(*, offer: IntND, experience: DiscreteState) -> BoolND:
     return (offer == _Offer.yes) & (experience >= 0)
 
 
-def _offer_unless_new(experience: IntND) -> FloatND:
+def _offer_unless_new(experience: DiscreteState) -> FloatND:
     """No offer arrives without experience; half the time otherwise."""
     rate = jnp.where(experience == 0, 0.0, 0.5)
     return jnp.stack([1 - rate, rate], axis=-1)
 
 
-def _partner_not_low(partner: IntND) -> BoolND:
+def _partner_not_low(partner: DiscreteState) -> BoolND:
     return partner > _Partner.low
 
 
-def _next_experience(*, experience: IntND, work: IntND) -> IntND:
+def _next_experience(*, experience: DiscreteState, work: DiscreteAction) -> IntND:
     return jnp.minimum(experience + work, _N_EXP - 1)
 
 
@@ -197,8 +212,8 @@ def _unilateral(
         ),
         "partnered": Regime(
             states={
-                "experience": experience,
                 "partner": DiscreteGrid(category_class=_Partner),
+                "experience": experience,
             },
             actions={"work": work},
             functions={"utility": _flat_partnered if one_period else _partnered},
@@ -234,7 +249,8 @@ def _unilateral(
                 shocks={
                     "offer": Discrete(categories=_Offer, probs=offer_probs),
                     "offered": Discrete(categories=_Partner, probs=partner_probs),
-                }
+                },
+                order=("offered", "offer"),
             ),
         },
         n_periods=1 if one_period else 2,
@@ -408,19 +424,19 @@ def _everywhere(*, a: IntND, b: IntND) -> BoolND:
     return (a + b) >= 0
 
 
-def _zero(*, wealth: FloatND, work: IntND) -> FloatND:
+def _zero(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
     return 0.0 * (wealth + work)
 
 
-def _never_feasible(*, wealth: FloatND, work: IntND) -> BoolND:
+def _never_feasible(*, wealth: ContinuousState, work: DiscreteAction) -> BoolND:
     return wealth + work < 0
 
 
-def _same_wealth(wealth: FloatND) -> FloatND:
+def _same_wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _past_the_grid(wealth: FloatND) -> FloatND:
+def _past_the_grid(wealth: ContinuousState) -> FloatND:
     return wealth + 2.0
 
 
@@ -452,13 +468,15 @@ def _rare_pair(
     wealth = LinSpacedGrid(start=0, stop=1, n_points=2)
     work = DiscreteGrid(values=jnp.arange(2))
 
-    def staying(*, wealth: FloatND, work: IntND) -> FloatND:
+    def staying(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
         return stay + 0.0 * (wealth + work)
 
-    def staying_reading_d(*, wealth: FloatND, work: IntND, d: IntND) -> FloatND:
+    def staying_reading_d(
+        *, wealth: ContinuousState, work: DiscreteAction, d: IntND
+    ) -> FloatND:
         return stay + 0.0 * (wealth + work + d)
 
-    def leaving(*, wealth: FloatND, work: IntND) -> FloatND:
+    def leaving(*, wealth: ContinuousState, work: DiscreteAction) -> FloatND:
         return leave + 0.0 * (wealth + work)
 
     pair = {name: Discrete(categories=_Binary, probs=(1.0 - p, p)) for name in "ab"}
@@ -466,7 +484,8 @@ def _rare_pair(
     if several:
         pair["c"] = Discrete(categories=_Binary, probs=(0.5, 0.5))
         utility = staying_reading_d
-    shocks = {"pair": Group(shocks=pair)}
+    order = ("a", "b", "c") if several else ("a", "b")
+    shocks = {"pair": Group(shocks=pair, order=order)}
     if several:
         shocks["other"] = Group(
             shocks={"d": Discrete(categories=_Binary, probs=(0.5, 0.5))}
@@ -477,12 +496,14 @@ def _rare_pair(
             states={"wealth": wealth},
             actions={"work": work},
             functions={
-                "utility": CollectiveUtility(utilities=dict.fromkeys(members, utility))
+                "utility": CollectiveUtility(
+                    utilities=dict.fromkeys(members, utility), tie_order=members
+                )
                 if landing
                 else utility
             },
             constraints={"never_feasible": _never_feasible} if infeasible else {},
-            shocks=tuple(shocks),
+            shocks=("pair", "other") if several else ("pair",),
             state_transitions={"wealth": _past_the_grid} if landing else {},
             composition_action=CompositionAction(
                 destinations=dict.fromkeys(
@@ -517,7 +538,9 @@ def _rare_pair(
         states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=2, off_grid="raise")},
         actions={"work": work},
         functions={
-            "utility": CollectiveUtility(utilities=dict.fromkeys(members, _zero))
+            "utility": CollectiveUtility(
+                utilities=dict.fromkeys(members, _zero), tie_order=members
+            )
         },
     )
     return Model(
@@ -819,8 +842,8 @@ def test_a_query_with_a_collapsed_group_refuses_to_keep_groups(
             node=node,
             definitions=kernel.definitions,
             period=node.read.period,
-            fixed={},
-            projection_operands={},
-            information_arguments={},
+            fixed=frozendict({}),
+            projection_operands=frozendict({}),
+            information_arguments=frozendict({}),
             kept=(0,),
         )

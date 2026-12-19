@@ -16,7 +16,6 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Never, NotRequired, TypedDict, Unpack
 
 import cloudpickle
@@ -307,7 +306,7 @@ def test_a_gated_edge_source_replays_to_the_value_the_solve_published(
 
 
 class _SelectProgramsKwargs(TypedDict):
-    graph: Mapping[str, CoreProgram]
+    graph: frozendict[str, CoreProgram]
     retain_replay: bool
     selected_artifact_keys: frozenset[ArtifactKey]
     collect_continuation_read_counts: NotRequired[bool]
@@ -348,7 +347,7 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
 
     def record_select(
         **kwargs: Unpack[_SelectProgramsKwargs],
-    ) -> MappingProxyType[str, CoreProgram]:
+    ) -> frozendict[str, CoreProgram]:
         observed.append((kwargs["retain_replay"], kwargs["selected_artifact_keys"]))
         return real_select(**kwargs)
 
@@ -361,7 +360,7 @@ def test_replay_lowers_the_scope_the_solve_dispatched(
 _REQUIRED_PAYLOAD_KEYS = ("regime", "period", "kernel_kwargs", "core_tile_widths")
 
 
-def _well_formed_payload() -> dict[str, CaptureFixtureValue]:
+def _well_formed_payload() -> dict[str, object]:  # noqa: PAN001 - an unpickled payload holds any object
     """A capture payload with every required entry at its declared type."""
     return {
         "regime": _StandInRegime(),
@@ -371,19 +370,19 @@ def _well_formed_payload() -> dict[str, CaptureFixtureValue]:
     }
 
 
-def test_is_period_capture_payload_accepts_a_well_formed_payload() -> None:
+def test_capture_entry_check_accepts_a_well_formed_payload() -> None:
     """A payload carrying every required entry at its declared type is admitted."""
-    assert period_replay._is_period_capture_payload(_well_formed_payload())
+    period_replay._fail_if_capture_entries_are_malformed(_well_formed_payload())
 
 
 @pytest.mark.parametrize("key", _REQUIRED_PAYLOAD_KEYS)
-def test_is_period_capture_payload_names_a_missing_key(key: str) -> None:
+def test_capture_entry_check_names_a_missing_key(key: str) -> None:
     """A payload lacking a required entry is refused, naming that entry."""
     payload = _well_formed_payload()
     del payload[key]
 
     with pytest.raises(ValueError, match=re.escape(repr(key))):
-        period_replay._is_period_capture_payload(payload)
+        period_replay._fail_if_capture_entries_are_malformed(payload)
 
 
 def _rewrite_capture(
@@ -414,7 +413,7 @@ def test_a_capture_records_the_tile_widths_the_solve_dispatched(
     regime = model._regimes["working_life"]
     space = regime.solution.state_action_space(
         regime_params=regime_kernel_params(
-            model._process_params(get_params(n_periods=_N_PERIODS)),
+            flat_params=model._process_params(params=get_params(n_periods=_N_PERIODS)),
             regime_name="working_life",
         )
     )
@@ -665,8 +664,8 @@ def test_public_capture_from_separately_warmed_gpu_cache_requires_native_metadat
     )
 
     def observe(
-        *, compiled_cores: Mapping[str, PlannedCore]
-    ) -> dict[str, dict[str, str]]:
+        *, compiled_cores: frozendict[str, PlannedCore]
+    ) -> frozendict[str, frozendict[str, str]]:
         for name, core in compiled_cores.items():
             assert isinstance(core.compiled, jax.stages.Compiled)
             executable = core.compiled.runtime_executable()
@@ -1037,8 +1036,8 @@ def test_captured_admission_records_round_trip_as_read_only_views(
     rebuilt = jax.tree_util.tree_unflatten(treedef, leaves)
 
     assert (type(records), type(rebuilt), dict(rebuilt)) == (
-        MappingProxyType,
-        MappingProxyType,
+        frozendict,
+        frozendict,
         dict(records),
     )
 
@@ -1120,3 +1119,16 @@ def test_replay_refuses_a_capture_written_in_another_format(
 
     with pytest.raises(ValueError, match="written in another format"):
         replay_period(directory=directory)
+
+
+@pytest.mark.parametrize("cores", [("a_core", "b_core"), ("b_core", "a_core")])
+def test_every_nonpositive_captured_tile_width_is_named_in_one_error(
+    cores: tuple[str, str],
+) -> None:
+    """Two bad widths give one error naming both cores, whatever the stored order."""
+    raw = {core: {"cell": 0} for core in cores}
+    with pytest.raises(ValueError, match="must be positive") as error:
+        period_replay._normalize_core_tile_widths(raw=raw)
+
+    message = str(error.value)
+    assert message.index("'a_core'") < message.index("'b_core'")

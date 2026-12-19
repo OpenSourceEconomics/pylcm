@@ -33,9 +33,17 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.shocks import Discrete, GaussHermite, Law, Normal, Product, ShockGroup
 from lcm.solver_api import KernelOutput
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.conftest import assert_agrees_to_ulp
 
 # Cells per query chunk; the source regime has two chunks of four cells.
@@ -52,20 +60,24 @@ class _Regimes:
     couple_terminal: ScalarInt
 
 
-def _single_f(*, experience: IntND, work: IntND, wage_f: FloatND) -> FloatND:
+def _single_f(
+    *, experience: DiscreteState, work: DiscreteAction, wage_f: FloatND
+) -> FloatND:
     return 1 + work * (2 + 0.2 * experience + wage_f) + 2.45 * (1 - work)
 
 
-def _single_m(*, experience: IntND, work: IntND, wage_m: FloatND) -> FloatND:
+def _single_m(
+    *, experience: DiscreteState, work: DiscreteAction, wage_m: FloatND
+) -> FloatND:
     return 1 + work * (3 + 0.2 * experience + wage_m) + 2.45 * (1 - work)
 
 
 def _consumption(
     *,
-    experience_f: IntND,
-    experience_m: IntND,
-    work_f: IntND,
-    work_m: IntND,
+    experience_f: DiscreteState,
+    experience_m: DiscreteState,
+    work_f: DiscreteAction,
+    work_m: DiscreteAction,
     wage_f: FloatND,
     wage_m: FloatND,
     match: FloatND,
@@ -78,12 +90,12 @@ def _consumption(
     )
 
 
-def _couple_f(*, consumption: FloatND, work_f: IntND) -> FloatND:
+def _couple_f(*, consumption: FloatND, work_f: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.45 * (1 - work_f) + 1
 
 
 def _poisoned_couple_f(
-    *, consumption: FloatND, work_f: IntND, experience_f: IntND
+    *, consumption: FloatND, work_f: DiscreteAction, experience_f: DiscreteState
 ) -> FloatND:
     """Finite on the couple grid, -inf at the unavailable sentinel -1."""
     return _couple_f(consumption=consumption, work_f=work_f) + 0.1 * jnp.log1p(
@@ -92,7 +104,7 @@ def _poisoned_couple_f(
 
 
 def _divergent_couple_f(
-    *, consumption: FloatND, work_f: IntND, experience_f: IntND
+    *, consumption: FloatND, work_f: DiscreteAction, experience_f: DiscreteState
 ) -> FloatND:
     """Counts up to experience; at the unavailable sentinel -1 it never stops."""
     target = experience_f.astype(consumption.dtype)
@@ -107,36 +119,36 @@ def _divergent_couple_f(
     return _couple_f(consumption=consumption, work_f=work_f) + 0 * steps
 
 
-def _couple_m(*, consumption: FloatND, work_m: IntND) -> FloatND:
+def _couple_m(*, consumption: FloatND, work_m: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.5 * (1 - work_m) + 1
 
 
-def _experience(experience: IntND) -> IntND:
+def _experience(experience: DiscreteState) -> IntND:
     return experience
 
 
-def _sentinel_experience(experience: IntND) -> IntND:
+def _sentinel_experience(experience: DiscreteState) -> IntND:
     """The couple state only where the formation composition action is available."""
     return jnp.where(experience > 0, experience, -1)
 
 
-def _experienced(experience: IntND) -> BoolND:
+def _experienced(experience: DiscreteState) -> BoolND:
     return experience > 0
 
 
-def _next_experience(*, experience: IntND, work: IntND) -> IntND:
+def _next_experience(*, experience: DiscreteState, work: DiscreteAction) -> IntND:
     return jnp.minimum(experience + work, 5)
 
 
-def _next_f(*, experience_f: IntND, work_f: IntND) -> IntND:
+def _next_f(*, experience_f: DiscreteState, work_f: DiscreteAction) -> IntND:
     return jnp.minimum(experience_f + work_f, 5)
 
 
-def _next_m(*, experience_m: IntND, work_m: IntND) -> IntND:
+def _next_m(*, experience_m: DiscreteState, work_m: DiscreteAction) -> IntND:
     return jnp.minimum(experience_m + work_m, 5)
 
 
-def _match_sigma(experience_f: IntND) -> FloatND:
+def _match_sigma(experience_f: DiscreteState) -> FloatND:
     return 0.3 + 0.01 * experience_f
 
 
@@ -200,15 +212,17 @@ def _model(
     regimes = {
         **singles,
         "couple": Regime(
-            states={"experience_f": experience, "experience_m": experience},
-            actions={"work_f": work, "work_m": work},
+            states={"experience_m": experience, "experience_f": experience},
+            actions={"work_m": work, "work_f": work},
             functions={
-                "utility": CollectiveUtility(utilities={"f": couple_f, "m": _couple_m}),
+                "utility": CollectiveUtility(
+                    utilities={"m": _couple_m, "f": couple_f}, tie_order=("f", "m")
+                ),
                 "consumption": _consumption,
             },
             state_transitions={
-                "experience_f": _next_f,
                 "experience_m": _next_m,
+                "experience_f": _next_f,
             },
             shocks=("wage_f", "wage_m", "match"),
             composition_action=_dissolve() if dissolution else None,
@@ -273,11 +287,11 @@ class _DissolvingRegimes:
     alone_m_terminal: ScalarInt
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
-def _experience_m(experience_m: IntND) -> IntND:
+def _experience_m(experience_m: DiscreteState) -> IntND:
     return experience_m
 
 
@@ -385,11 +399,11 @@ def _narrowed_step(
     call = policy_queries._PolicyQueryKernel.__call__
     steps = {}
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def narrowed(
         self: policy_queries._PolicyQueryKernel,
         *,
-        functions: dict[tuple[str, int, int], Callable[..., PytreeValue]],
+        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
     ) -> policy_queries._PolicyQueryKernel:
         kernel = self
         for _ in range(halvings):
@@ -507,6 +521,7 @@ def test_unavailable_lanes_never_reach_their_used_neighbours(
 
     batched = _values(poisoned())
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     _assert_same_values(got=batched, expected=_values(poisoned()))
 
 
@@ -516,7 +531,9 @@ def test_pinned_rows_reproduce_the_full_row_reduction(
     """Batched lanes over pinned rows equal the scalar branches over every row."""
     batched = _values(_model(n_match=3, marry_available=_experienced))
     monkeypatch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+    monkeypatch.setattr(query_information, "map_lanes", _scalar_lanes)
     monkeypatch.setattr(query_information, "pinned_support", lambda **_: None)
+    monkeypatch.setattr(policy_queries, "pinned_support", lambda **_: None)
     monkeypatch.setattr(query_information, "ancestor_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "own_stay_classes", lambda **_: None)
     monkeypatch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -531,7 +548,9 @@ def _unpinned_scalar_values(
     """Every support row evaluated in scalar branches: the reference computation."""
     with monkeypatch.context() as patch:
         patch.setattr(policy_queries, "map_lanes", _scalar_lanes)
+        patch.setattr(query_information, "map_lanes", _scalar_lanes)
         patch.setattr(query_information, "pinned_support", lambda **_: None)
+        patch.setattr(policy_queries, "pinned_support", lambda **_: None)
         patch.setattr(query_information, "ancestor_classes", lambda **_: None)
         patch.setattr(query_information, "own_stay_classes", lambda **_: None)
         patch.setattr(query_information, "continuation_members", lambda **_: None)
@@ -552,7 +571,7 @@ def test_pinned_ancestor_rows_stay_one_per_representative(
     shapes = {}
     original = query_information.InformationQueryCell.__call__
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def record(
         self: query_information.InformationQueryCell,
         *,

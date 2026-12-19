@@ -442,6 +442,16 @@ def test_original_filename_and_labels_are_not_discovery_keys() -> None:
                 return ast.copy_location(ast.Constant("renamed_" + node.value), node)  # ty: ignore[unsupported-operator] - only the str labels above reach this line
             return node
 
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> ast.AnnAssign:
+            # The regime_id_class fields carry the same labels.
+            if isinstance(node.target, ast.Name) and node.target.id in (
+                "working",
+                "retired",
+                "terminal",
+            ):
+                node.target.id = "renamed_" + node.target.id
+            return node
+
     tree = RenameLabels().visit(ast.parse((source / "model.py").read_text()))
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -516,3 +526,134 @@ def test_original_argument_rebinding_preserves_earlier_alias_dependency() -> Non
         if s["original_labels"] == ["retirement"]
     )
     assert ("disutility") in (retired["allocated_state_axes"])
+
+
+def test_finder_static_tables_are_immutable() -> None:
+    from _lcm_regime_finder import current_api_contract, graph_scope, production_render
+    from _lcm_regime_finder import source_adapter
+
+    assert isinstance(current_api_contract._AUTHORITIES, frozendict)
+    assert isinstance(graph_scope.ALLOCATION, frozendict)
+    assert isinstance(graph_scope.IID_TYPES, frozenset)
+    assert isinstance(graph_scope.AR1_TYPES, frozenset)
+    assert isinstance(source_adapter._CONSTRUCTORS, frozenset)
+    assert isinstance(source_adapter._SUPPORTED_KEYWORDS, frozendict)
+    assert all(
+        isinstance(keys, frozenset)
+        for keys in source_adapter._SUPPORTED_KEYWORDS.values()
+    )
+    for table in (
+        production_render.COLORS,
+        production_render.KIND_NAMES,
+        production_render.STATUS_NAMES,
+        production_render.LAYER_NAMES,
+        production_render._FONT_ROWS,
+        production_render.FONT,
+    ):
+        assert isinstance(table, frozendict)
+    assert all(isinstance(rows, tuple) for rows in production_render.FONT.values())
+
+
+@pytest.mark.parametrize("slot", ["regimes", "targets"])
+def test_mapping_order_does_not_change_source_programs(
+    monkeypatch: pytest.MonkeyPatch, slot: str
+) -> None:
+    from _lcm_regime_finder.source_adapter import Declaration
+
+    manifest = PROJECT / "examples/fetter-source.json"
+    expected = adapt_manifest(manifest)
+    keyword = Declaration.keyword
+
+    def reversed_keyword(
+        declaration: Declaration, name: str, default: Record | None = None
+    ) -> ProgramNode:
+        value = keyword(declaration, name, default)
+        if name == slot and isinstance(value, dict):
+            return dict(reversed(value.items()))
+        return value
+
+    monkeypatch.setattr(Declaration, "keyword", reversed_keyword)
+    assert adapt_manifest(manifest) == expected
+
+
+def test_regime_ids_bind_source_modes_to_categorical_codes() -> None:
+    problem = adapt_manifest(PROJECT / "examples/fetter-source.json")
+    assert {
+        row["program"]: row["status"]["source_mode"] for row in problem["starts"]
+    } == {"working_life": 0, "retirement": 1}
+
+
+@pytest.mark.parametrize("regime_id_class", ["", "regime_id_class=NewsRegimeId,"])
+def test_source_without_matching_regime_id_class_is_refused(
+    tmp_path: Path, regime_id_class: str
+) -> None:
+    config = json.loads((PROJECT / "examples/fetter-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = path.read_text().replace("regime_id_class=RegimeId,", regime_id_class)
+    revised = tmp_path / "model.py"
+    revised.write_text(source)
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    with pytest.raises(SourceAdapterError, match="regime_id_class"):
+        adapt_source(revised, config)
+
+
+def test_positional_discrete_grid_is_refused(tmp_path: Path) -> None:
+    config = json.loads((PROJECT / "examples/fetter-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = path.read_text()
+    assert "DiscreteGrid(category_class=LaborSupply)" in source
+    revised = tmp_path / "model.py"
+    revised.write_text(
+        source.replace(
+            "DiscreteGrid(category_class=LaborSupply)", "DiscreteGrid(LaborSupply)"
+        )
+    )
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    with pytest.raises(SourceAdapterError, match="Unsupported positional DiscreteGrid"):
+        adapt_source(revised, config)
+
+
+def test_initial_node_pairs_are_refused(tmp_path: Path) -> None:
+    config = json.loads((PROJECT / "examples/adda-source.json").read_text())
+    path = PROJECT / "examples" / config["source"]
+    source = path.read_text()
+    assert 'initial_nodes={18: "working"},' in source
+    revised = tmp_path / "model.py"
+    revised.write_text(
+        source.replace(
+            'initial_nodes={18: "working"},', 'initial_nodes=((18, "working"),),'
+        )
+    )
+    shutil.copyfile(path.with_name("calibration.py"), tmp_path / "calibration.py")
+    with pytest.raises(SourceAdapterError, match="mapping from exact ages"):
+        adapt_source(revised, config)
+
+
+_ADAPTER_CLI_SCRIPT = """
+import sys
+import tempfile
+from pathlib import Path
+
+from _lcm_regime_finder import source_adapter
+from tests.regime_finder.source_data import source_fixture_project
+
+project = source_fixture_project()
+with tempfile.TemporaryDirectory() as directory:
+    output = Path(directory) / "problem.json"
+    manifest = project / "examples/adda-source.json"
+    sys.argv = ["source_adapter", str(manifest), "--output", str(output)]
+    source_adapter.main()
+    report(output.read_text().replace(str(project), "<project>"))
+"""
+
+
+def test_the_adapter_command_writes_the_same_file_under_every_hash_seed() -> None:
+    """The written problem file has one text, whatever the interpreter's hash seed."""
+    from tests.hash_seed import run_with_hash_seed
+
+    texts = [
+        run_with_hash_seed(script=_ADAPTER_CLI_SCRIPT, hash_seed=seed)
+        for seed in (0, 1, 2, 3)
+    ]
+
+    assert all(text == texts[0] for text in texts[1:])

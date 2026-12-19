@@ -6,10 +6,15 @@ by length. These tests pin each named depth to a concrete qname of that
 pattern, so a future change to one without the other fails loudly.
 """
 
+import jax.numpy as jnp
 import pytest
 from dags.tree import qname_from_tree_path, tree_path_from_qname
 
-from _lcm.utils.namespace import ParamsQnameDepth
+from _lcm.utils.namespace import (
+    ParamsQnameDepth,
+    flatten_regime_namespace,
+    unflatten_regime_namespace,
+)
 
 
 @pytest.mark.parametrize(
@@ -52,3 +57,31 @@ def test_stripping_the_regime_prefix_preserves_per_target_depth() -> None:
         ParamsQnameDepth.TARGETREGIME__FUNC__PARAM
         == ParamsQnameDepth.REGIME__TARGETREGIME__FUNC__PARAM - 1
     )
+
+
+def test_unflatten_regime_namespace_freezes_both_levels() -> None:
+    result = unflatten_regime_namespace(frozendict({"alive__utility": 3}))
+    assert isinstance(result, frozendict)
+    assert isinstance(result["alive"], frozendict)
+    assert result["alive"]["utility"] == 3
+
+
+def test_flatten_regime_namespace_hands_on_each_leaf_unchanged() -> None:
+    """Flattening renames leaves and never changes one, runtime grid points included."""
+    points = jnp.array([1.0, 2.0, 4.0])
+    discount = jnp.asarray(0.95)
+    flat = flatten_regime_namespace(
+        frozendict(
+            {
+                "alive": frozendict(
+                    {
+                        "wealth": frozendict({"points": points}),
+                        "H": frozendict({"discount_factor": discount}),
+                    }
+                )
+            }
+        )
+    )
+    assert set(flat) == {"alive__wealth__points", "alive__H__discount_factor"}
+    assert flat["alive__wealth__points"] is points
+    assert flat["alive__H__discount_factor"] is discount

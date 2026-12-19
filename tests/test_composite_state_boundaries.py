@@ -153,7 +153,10 @@ def _model(
 
 def _fixed_laws_without_actions(*, composite: bool) -> Model:
     return _model(
-        states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
+        states={
+            "a": DiscreteGrid(category_class=_Bit),
+            "b": DiscreteGrid(category_class=_Bit),
+        },
         actions={},
         transitions={"a": fixed_transition("a"), "b": fixed_transition("b")},
         utility=_identity_utility,
@@ -176,8 +179,11 @@ def test_fixed_laws_without_other_inputs_solve_to_the_closed_form() -> None:
 
 def _infeasible(*, composite: bool) -> Model:
     return _model(
-        states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
-        actions={"choice": DiscreteGrid(_Bit)},
+        states={
+            "a": DiscreteGrid(category_class=_Bit),
+            "b": DiscreteGrid(category_class=_Bit),
+        },
+        actions={"choice": DiscreteGrid(category_class=_Bit)},
         transitions={"a": fixed_transition("a"), "b": fixed_transition("b")},
         utility=_utility,
         constraints={"no_action": _no_action},
@@ -209,11 +215,11 @@ def _skipped_cap(
 ) -> Model:
     return _model(
         states={
-            "a": DiscreteGrid(_Bit),
-            "b": DiscreteGrid(_Bit),
+            "a": DiscreteGrid(category_class=_Bit),
+            "b": DiscreteGrid(category_class=_Bit),
             "x": LinSpacedGrid(start=0, stop=1, n_points=2),
         },
-        actions={"choice": DiscreteGrid(_Bit)},
+        actions={"choice": DiscreteGrid(category_class=_Bit)},
         transitions={
             "a": _step_up,
             "b": fixed_transition("b"),
@@ -265,8 +271,11 @@ def test_feasible_off_grid_member_law_still_raises() -> None:
 
 def _cohort(*, composite: bool) -> Model:
     return _model(
-        states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
-        actions={"choice": DiscreteGrid(_Bit)},
+        states={
+            "a": DiscreteGrid(category_class=_Bit),
+            "b": DiscreteGrid(category_class=_Bit),
+        },
+        actions={"choice": DiscreteGrid(category_class=_Bit)},
         transitions={"a": fixed_transition("a"), "b": _next_b},
         utility=_utility,
         constraints={},
@@ -399,8 +408,11 @@ def _quarterly(
     return Model(
         regimes={
             "live": Regime(
-                states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
-                actions={"choice": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Bit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
+                actions={"choice": DiscreteGrid(category_class=_Bit)},
                 state_transitions={"a": a_law, "b": fixed_transition("b")},
                 functions={"utility": _utility} | dict(functions),
             ),
@@ -551,8 +563,11 @@ def _branching(*, side_in: str) -> Model:
         n_periods=3,
         regimes={
             "live": Regime(
-                states={"a": DiscreteGrid(_Trit), "b": DiscreteGrid(_Bit)},
-                actions={"choice": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Trit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
+                actions={"choice": DiscreteGrid(category_class=_Bit)},
                 state_transitions={
                     "a": {"live": _step_a, "side": _jump_a},
                     "b": fixed_transition("b"),
@@ -560,7 +575,10 @@ def _branching(*, side_in: str) -> Model:
                 functions={"utility": _utility},
             ),
             "side": Regime(
-                states={"a": DiscreteGrid(_Trit), "b": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Trit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
                 state_transitions={
                     "a": fixed_transition("a"),
                     "b": fixed_transition("b"),
@@ -608,8 +626,11 @@ def _two_targets(*, composite: bool) -> Model:
         n_periods=3,
         regimes={
             "live": Regime(
-                states={"a": DiscreteGrid(_Trit), "b": DiscreteGrid(_Bit)},
-                actions={"choice": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Trit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
+                actions={"choice": DiscreteGrid(category_class=_Bit)},
                 state_transitions={
                     "a": {"live": _step_a, "side": _jump_a},
                     "b": fixed_transition("b"),
@@ -617,7 +638,10 @@ def _two_targets(*, composite: bool) -> Model:
                 functions={"utility": _utility},
             ),
             "side": Regime(
-                states={"a": DiscreteGrid(_Trit), "b": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Trit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
                 state_transitions={
                     "a": fixed_transition("a"),
                     "b": fixed_transition("b"),
@@ -729,7 +753,10 @@ def _fractional_helper_model(
         n_periods=3,
         regimes={
             "live": Regime(
-                states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Bit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
                 state_transitions=(
                     {"a": _next_a_above_quarter_py, "b": _next_b_below_zero_py}
                     if half is _python_half
@@ -833,7 +860,10 @@ def test_nonzero_fractional_age_preserves_value_and_state_path(
     model = Model(
         regimes={
             "live": Regime(
-                states={"a": DiscreteGrid(_Bit), "b": DiscreteGrid(_Bit)},
+                states={
+                    "a": DiscreteGrid(category_class=_Bit),
+                    "b": DiscreteGrid(category_class=_Bit),
+                },
                 state_transitions={
                     "a": _next_a_from_fractional_age,
                     "b": fixed_transition("b"),

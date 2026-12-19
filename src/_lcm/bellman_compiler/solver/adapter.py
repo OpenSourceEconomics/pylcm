@@ -27,10 +27,10 @@ whose state grid is not known at build is not supported.
 
 import dataclasses
 import logging
-from collections.abc import Callable, Hashable, Mapping
-from types import MappingProxyType
-from typing import Self, cast
+from collections.abc import Callable, Hashable
+from typing import Self
 
+import jax
 import jax.numpy as jnp
 
 from _lcm.bellman_compiler.solver.model_context import (
@@ -45,12 +45,15 @@ from _lcm.bellman_compiler.solver.program import (
 from _lcm.continuation import ContinuationPayload
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
     ProgramScope,
+    SolveBuildContext,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.output_layout import OutputRole, StateAxesLeading
 from _lcm.execution.value_transfer import (
@@ -67,8 +70,6 @@ from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
-    ReferenceName,
-    ShapeDtypePytree,
 )
 from lcm.exceptions import ShockDeclarationError, UnsupportedModelError
 from lcm.solver_api import (
@@ -78,7 +79,6 @@ from lcm.solver_api import (
 from lcm.typing import (
     FloatND,
     RegimeName,
-    ScalarBool,
 )
 
 
@@ -88,17 +88,16 @@ class _Arguments:
 
     targets: tuple[RegimeName, ...]
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         # pylcm hands every core a solve context: its state space and ages are set
-        sas = cast("StateActionSpace", context.state_action_space)
-        ages = cast("TimeAxis", context.ages)
-        arguments = MappingProxyType(
+        context = solve_context(context)
+        sas = context.state_action_space
+        ages = context.ages
+        arguments: CoreArguments = frozendict(
             {
                 **dict(sas.states),
                 **dict(sas.actions),
-                "next_regime_to_V_arr": MappingProxyType(
+                "next_regime_to_V_arr": frozendict(
                     {t: context.next_regime_to_V_arr[t] for t in self.targets}
                 ),
                 "flat_params": context.flat_params,
@@ -106,35 +105,45 @@ class _Arguments:
                 "age": jnp.asarray(ages.values[context.period]),
             }
         )
-        return cast("Mapping[ReferenceName, PytreeValue | ShapeDtypePytree]", arguments)
+        return arguments
 
 
 @dataclasses.dataclass(frozen=True)
 class _Kernel:
     """A period kernel dispatching the group's factored program."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
     lazy: LazyGroupProgram
 
     period_group_key: Hashable
     """The key pylcm groups this period's program under: one per program object."""
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the kernel's program: the values."""
         return self.programs
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> Self:
         """Bind the model's fixed params into the group's program.
 
-        The group's periods share one program object, so they share one binding. The
+        The group's periods share one program object, and binding it returns one
+        program object per bound parameters object, so they share the binding. The
         program reads the regime's own fixed params and, for a composition action,
         those of every regime whose problem it solves.
         """
-        self.lazy.fixed_flat_params = fixed_flat_params
-        return self
+        lazy = self.lazy.with_fixed_params(fixed_flat_params=fixed_flat_params)
+        return dataclasses.replace(
+            self,
+            programs=frozendict(
+                {
+                    name: dataclasses.replace(program, function=lazy)
+                    for name, program in self.programs.items()
+                }
+            ),
+            lazy=lazy,
+        )
 
     def with_composition_contexts(
-        self, *, contexts: Mapping[RegimeName, SolverBuildContext], period: int
+        self, *, contexts: frozendict[RegimeName, SolverBuildContext], period: int
     ) -> Self:
         """Solve the regime's composition action here, from every regime's context.
 
@@ -161,7 +170,7 @@ class _Kernel:
         }
         return dataclasses.replace(
             self,
-            programs=MappingProxyType(programs),
+            programs=frozendict(programs),
             lazy=lazy,
             period_group_key=_group_key(regime=regime, periods=lazy.periods),
         )
@@ -169,21 +178,19 @@ class _Kernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
-        edge_regime_to_V_arr: Mapping[RegimeName, FloatND] | None = None,
+        # the kernel signature: `Model` refuses a regime with gated edges, so pylcm
+        # passes none here
+        edge_regime_to_V_arr: frozendict[RegimeName, FloatND] | None = None,  # noqa: ARG002
     ) -> KernelOutput:
-        if edge_regime_to_V_arr is not None:
-            raise UnsupportedModelError(
-                regime=self.lazy.build.regime_name, reason="gated regime edges"
-            )
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -192,9 +199,12 @@ class _Kernel:
             ages=ages,
         )
         arguments = self.programs[CORE].argument_builder(context)
-        value, invalid = cast(
-            "tuple[FloatND, ScalarBool]", compiled_cores[CORE](**arguments)
-        )
+        match compiled_cores[CORE](**arguments):
+            case (jax.Array() as value, jax.Array() as invalid):
+                pass
+            case _:
+                msg = "The factored core must return its value and the law's flag."
+                raise TypeError(msg)
         # the program returns the law's flag with the value, so reading it waits for
         # the period's work once, as `GridSearch`'s flag does
         if bool(invalid):
@@ -256,14 +266,14 @@ def build_factored_kernels(
                 scope=ProgramScope.VALUES_ONLY,
             )
             kernels[period] = _Kernel(
-                programs=MappingProxyType({CORE: program}),
+                programs=frozendict({CORE: program}),
                 lazy=lazy,
                 period_group_key=_group_key(regime=regime, periods=tuple(periods)),
             )
             keys[period] = kernels[period].period_group_key
     return SolutionKernels(
-        period_kernels=MappingProxyType(kernels),
-        period_group_keys=MappingProxyType(keys),
+        period_kernels=frozendict(kernels),
+        period_group_keys=frozendict(keys),
         # simulation recomputes each agent's argmax over the action grids from the
         # stored values, as for GridSearch: memory per agent stays at its actions
         # times its next-period outcomes. The solve's factored order rounds

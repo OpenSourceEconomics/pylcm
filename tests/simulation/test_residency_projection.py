@@ -1,6 +1,6 @@
 """Projected residency preserves byte accounting without revisiting other devices."""
 
-from types import MappingProxyType
+import dataclasses
 from typing import cast
 from unittest.mock import Mock
 
@@ -20,7 +20,10 @@ def _no_op() -> None:
 
 
 def _device(*, platform: str, index: int) -> jax.Device:
-    return cast("jax.Device", Mock(spec=jax.Device, id=index, platform=platform))
+    return cast(
+        "jax.Device",
+        Mock(spec=jax.Device, id=index, platform=platform, process_index=0),
+    )
 
 
 def _bytes(spans: tuple[tuple[int, int], ...]) -> set[int]:
@@ -31,7 +34,7 @@ def _bytes(spans: tuple[tuple[int, int], ...]) -> set[int]:
 def _scope(
     *, devices: tuple[jax.Device, ...], inputs: residency.DeviceBufferFootprint
 ) -> SimulationMemory:
-    return SimulationMemory(
+    return SimulationMemory.open(
         budget_bytes=1_000_000,
         devices=devices,
         agent_devices=devices[:1],
@@ -57,10 +60,10 @@ def test_projected_union_matches_independent_byte_oracle(seed: int) -> None:
             spans[device] = tuple((int(min(a, b)), int(max(a, b))) for a, b in bounds)
         sources.append(spans)
     footprints = tuple(
-        residency.DeviceBufferFootprint(spans=MappingProxyType(s)) for s in sources
+        residency.DeviceBufferFootprint(spans=frozendict(s)) for s in sources
     )
     arguments = residency.DeviceBufferFootprint(
-        spans=MappingProxyType(dict.fromkeys(devices, ((10, 35), (30, 50))))
+        spans=frozendict(dict.fromkeys(devices, ((10, 35), (30, 50))))
     )
     for selected in ((), devices[:1], devices[1:], devices):
         projected = residency.union_buffer_footprints(
@@ -86,9 +89,7 @@ def test_budget_projection_keeps_foreign_gpu_and_full_cpu_inventory() -> None:
     gpu = _device(platform="gpu", index=0)
     other_gpu = _device(platform="gpu", index=1)
     live = residency.DeviceBufferFootprint(
-        spans=MappingProxyType(
-            {cpu: ((0, 200),), gpu: ((0, 30),), other_gpu: ((0, 50),)}
-        )
+        spans=frozendict({cpu: ((0, 200),), gpu: ((0, 30),), other_gpu: ((0, 50),)})
     )
     budget_devices = residency.resolve_budget_devices(
         execution_devices=(gpu,), live=live
@@ -109,18 +110,28 @@ def test_budget_snapshot_interval_work_excludes_unselected_history(
     """Count normalized intervals instead of asserting noisy wall-clock speed."""
     cpu = _device(platform="cpu", index=0)
     gpu = _device(platform="gpu", index=0)
-    live = residency.DeviceBufferFootprint(spans=MappingProxyType({gpu: ((10, 20),)}))
+    live = residency.DeviceBufferFootprint(spans=frozendict({gpu: ((10, 20),)}))
     scope = _scope(devices=(gpu,), inputs=live)
-    scope.outputs = residency.DeviceBufferFootprint(
-        spans=MappingProxyType({cpu: tuple((i * 4, i * 4 + 2) for i in range(history))})
+    published = residency.DeviceBufferFootprint(
+        spans=frozendict({cpu: tuple((i * 4, i * 4 + 2) for i in range(history))})
     )
     merge = Mock(wraps=residency._merge_spans)
     monkeypatch.setattr(residency, "_merge_spans", merge)
+    # A published history measured elsewhere, bound as the outputs owner. The
+    # ledger folds it into the budget projection once, at the binding.
+    scope = dataclasses.replace(
+        scope,
+        outputs=published,
+        ledger=scope.ledger.with_bound(owner="outputs", footprint=published),
+    )
     for _ in range(3):
         assert scope.budget_snapshot().spans == live.spans
-    # Projection still excludes the unselected CPU history, and the owner ledger
-    # now merges the one selected interval once for the whole unchanged epoch.
-    assert sum(len(call.kwargs["spans"]) for call in merge.call_args_list) == 1
+    merged = [len(call.kwargs["spans"]) for call in merge.call_args_list]
+    # The memory carries the budget projection alone: binding the history folds
+    # the one selected interval once, and no snapshot of the unchanged epoch
+    # merges anything. The unselected CPU history is never read, and an empty
+    # history is no change of any span.
+    assert merged == ([1] if history else [])
     assert len(scope.outputs.spans[cpu]) == history
 
 
@@ -129,16 +140,16 @@ def test_budget_snapshot_rereads_live_roots_after_previous_snapshot() -> None:
     device = jax.devices()[0]
     scope = _scope(
         devices=(device,),
-        inputs=residency.DeviceBufferFootprint(spans=MappingProxyType({})),
+        inputs=residency.DeviceBufferFootprint(spans=frozendict({})),
     )
     first = jnp.arange(2, dtype=jnp.int32)
-    scope.hold(tree=first)
+    scope = scope.with_held(tree=first)
     previous = scope.budget_snapshot()
-    scope.close_unit()
+    scope = scope.with_unit_closed()
     second = jnp.arange(5, dtype=jnp.int32)
-    scope.hold(tree=second)
+    scope = scope.with_held(tree=second)
     current = scope.budget_snapshot()
-    empty = residency.DeviceBufferFootprint(spans=MappingProxyType({}))
+    empty = residency.DeviceBufferFootprint(spans=frozendict({}))
     assert dict(
         residency.resident_bytes_by_device(
             live=previous, arguments=empty, devices=(device,)
@@ -158,12 +169,12 @@ def test_run_passes_projected_live_callback_to_host_operations(
     cpu = _device(platform="cpu", index=0)
     gpu = _device(platform="gpu", index=0)
     live = residency.DeviceBufferFootprint(
-        spans=MappingProxyType({cpu: ((0, 200),), gpu: ((0, 30),)})
+        spans=frozendict({cpu: ((0, 200),), gpu: ((0, 30),)})
     )
     scope = _scope(devices=(gpu,), inputs=live)
     dispatch = Mock(return_value=None)
     monkeypatch.setattr(ProfiledSimulationOperations, "dispatch", dispatch)
-    scope.run(function=_no_op, arguments={})
+    scope.run(function=_no_op, arguments=frozendict({}))
     callback = dispatch.call_args.kwargs["live_footprint"]
     assert callback().spans == {gpu: ((0, 30),)}
     assert scope.snapshot().spans == live.spans
@@ -177,7 +188,7 @@ def test_host_operation_refuses_execution_outside_projection_budget() -> None:
     with pytest.raises(ExecutionPlanningError, match="omits executing devices"):
         ProfiledSimulationOperations().dispatch(
             function=_no_op,
-            arguments={},
+            arguments=frozendict({}),
             agent_arg_names=(),
             devices=(cpu,),
             live_footprint=live,

@@ -65,7 +65,7 @@ def test_addressed_key_profile_dispatches_directly_on_ordered_agent_devices(
     """No excluded default device or post-dispatch reshard changes the output bank."""
     all_devices = tuple(jax.devices())
     devices = tuple(all_devices[index] for index in device_ids)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**24,
         devices=all_devices,
         agent_devices=devices,
@@ -80,11 +80,11 @@ def test_addressed_key_profile_dispatches_directly_on_ordered_agent_devices(
             _record_output, original=jax.stages.Compiled.__call__, calls=calls
         ),
     )
-    key = create_taste_shock_key(seed=2**40 + 17, memory=memory)
+    key, _ = create_taste_shock_key(seed=2**40 + 17, memory=memory)
     assert isinstance(key, jax.Array)
     assert key.sharding.device_set == set(devices)
     start = 2**32 - 2
-    result = generate_taste_shock_keys(
+    result, _ = generate_taste_shock_keys(
         key=key,
         address_words=tuple(range(8)),
         agent_slice=slice(start, start + 12),
@@ -121,16 +121,16 @@ def test_ordered_taste_layouts_have_distinct_cache_entries() -> None:
     outputs = []
     for ids in ((3, 1, 2), (2, 3, 1), (3, 1, 2)):
         devices = tuple(all_devices[index] for index in ids)
-        memory = SimulationMemory(
+        memory = SimulationMemory.open(
             budget_bytes=2**24,
             devices=all_devices,
             agent_devices=devices,
             operations=operations,
             inputs=measure_buffer_footprint(tree=()),
         )
-        key = create_taste_shock_key(seed=47, memory=memory)
+        key, _ = create_taste_shock_key(seed=47, memory=memory)
         assert isinstance(key, jax.Array)
-        result = generate_taste_shock_keys(
+        result, _ = generate_taste_shock_keys(
             key=key,
             address_words=tuple(range(8)),
             agent_slice=slice(0, 6),
@@ -140,7 +140,6 @@ def test_ordered_taste_layouts_have_distinct_cache_entries() -> None:
         outputs.append(np.array(jax.random.key_data(result), copy=True))
         assert isinstance(result.sharding, jax.NamedSharding)
         assert tuple(result.sharding.mesh.devices.flat) == devices
-        memory.close_unit()
     assert len(operations.cache) == 4
     np.testing.assert_array_equal(outputs[0], outputs[1])
     np.testing.assert_array_equal(outputs[0], outputs[2])

@@ -34,7 +34,7 @@ def _solve_at_scale(scale: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     savings_grid = jnp.linspace(0.0, 9.0, N_SAVINGS) * scale
     next_value = liquid_grid ** (1.0 - CRRA) / (1.0 - CRRA)
     next_marginal = liquid_grid ** (-CRRA)
-    value, _marginal, policy = nbegm_multi_interval_step(
+    (value, _marginal, policy), _ = nbegm_multi_interval_step(
         next_value=next_value,
         next_marginal=next_marginal,
         liquid_grid=liquid_grid,

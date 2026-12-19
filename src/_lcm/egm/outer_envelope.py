@@ -59,25 +59,7 @@ def stack_candidate_carries(
             marginal_utility=jnp.stack(marginals, axis=-2),
             taste_shock_scale=leaves[0][("taste_shock_scale",)],
         )
-    normalized = tuple(
-        replace(
-            candidate,
-            value=jnp.where(
-                jnp.isnan(leaf[("value",)]),
-                -jnp.inf,
-                leaf[("value",)],
-            ),
-            marginal_utility=jnp.where(
-                jnp.isnan(leaf[("value",)]),
-                0.0,
-                leaf[("marginal_utility",)],
-            ),
-        )
-        if nan_is_infeasible and candidate.query_data_for_transport() is None
-        else candidate
-        for candidate, leaf in zip(candidates, leaves, strict=True)
-    )
-    return stack_egm_carries(candidates=normalized)
+    return stack_egm_carries(candidates=candidates)
 
 
 def build_stacked_outer_carry(

@@ -2,11 +2,11 @@
 
 import dataclasses
 import gc
+import importlib.util
 import weakref
 from collections.abc import Callable, Mapping
 from functools import partial, partialmethod
-from types import MappingProxyType
-from typing import Unpack
+from typing import Unpack, cast
 
 import jax
 import jax.numpy as jnp
@@ -21,9 +21,15 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.execution.workspace_planning import WorkspacePlan, compiler_peak_bytes
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory, execute_unit_program
+from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.residency import DeviceBufferFootprint, measure_buffer_footprint
-from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
-from _lcm.simulation.unit_executor import SimulationUnitExecutor
+from _lcm.simulation.runtime import (
+    CompiledSimulationProgram,
+    SimulationDispatchContext,
+    SimulationRuntime,
+)
 from _lcm.typing import PytreeValue
 from lcm.exceptions import ExecutionPlanningError
 from tests.execution.test_compiler_allocation_reservation import memory_stats
@@ -47,7 +53,7 @@ def _runtime(*, budget: int, enable_jit: bool = True) -> SimulationRuntime:
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=budget,
         ),
         enable_jit=enable_jit,
@@ -115,7 +121,7 @@ class _ControlledCompiler:
         self.executable_widths[id(compiled)] = width
         return CompiledSimulationProgram(
             executable=compiled,
-            static_kwargs=MappingProxyType({}),
+            static_kwargs=frozendict({}),
         )
 
 
@@ -158,28 +164,43 @@ def test_cached_candidates_are_rechecked_after_retained_outputs_grow(
     program = _program()
     state = jnp.arange(4, dtype=jnp.uint8)
     provider = _LiveArrays(arrays=[state, jnp.ones(10, dtype=jnp.uint8)])
-    executor = SimulationUnitExecutor(
-        runtime=runtime,
-        live_footprint=provider,
-        budget_devices=(jax.devices()[0],),
+    residency = SimulationDispatchContext(
+        live_footprint=provider, budget_devices=(jax.devices()[0],)
     )
+    # The caller keeps each output among its live arrays, as a unit's memory does.
     outputs = [
-        executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+        runtime.dispatch(
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
+            residency=residency,
         )
     ]
-    provider.arrays.append(jnp.ones(20, dtype=jnp.uint8))
+    provider.arrays.extend(
+        (cast("jax.Array", outputs[0]), jnp.ones(20, dtype=jnp.uint8))
+    )
     outputs.append(
-        executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+        runtime.dispatch(
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
+            residency=residency,
         )
     )
-    provider.arrays.append(jnp.ones(40, dtype=jnp.uint8))
+    provider.arrays.extend(
+        (cast("jax.Array", outputs[1]), jnp.ones(40, dtype=jnp.uint8))
+    )
     with pytest.raises(ExecutionPlanningError, match="No workspace-width candidate"):
-        executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+        runtime.dispatch(
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
+            residency=residency,
         )
-    # The first four-byte output is decisive: without the unit's output metadata,
+    # The first four-byte output is decisive: without it in the live inventory,
     # external=30 would admit width 2 (peak 67), whereas actual external=34 does not.
     assert executions == [4, 1]
     assert compilations == [4, 2, 1]
@@ -188,7 +209,7 @@ def test_cached_candidates_are_rechecked_after_retained_outputs_grow(
     assert len(runtime.cache) == 3
     provider_ref = weakref.ref(provider)
     output_refs = [weakref.ref(output) for output in outputs]
-    del outputs, executor, provider
+    del outputs, residency, provider
     gc.collect()
     assert provider_ref() is None
     assert all(reference() is None for reference in output_refs)
@@ -222,43 +243,67 @@ def test_real_compiler_peak_excludes_only_actual_argument_buffers(
     runtime = _runtime(budget=1_000_000)
     state = jnp.arange(4.0)
     retained = jnp.ones(32)
-    executor = SimulationUnitExecutor(
-        runtime=runtime,
-        live_footprint=_LiveArrays(arrays=[state, retained]),
-        budget_devices=(jax.devices()[0],),
-    )
-    result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
+    result = runtime.dispatch(
+        program=_program(),
+        arguments=frozendict({"state": state}),
+        period=0,
+        n_agents=4,
+        residency=SimulationDispatchContext(
+            live_footprint=_LiveArrays(arrays=[state, retained]),
+            budget_devices=(jax.devices()[0],),
+        ),
     )
     compiled = next(iter(runtime.cache.values()))
-    actual_peak = compiler_peak_bytes(compiled=compiled.executable, widths={"agent": 4})
+    actual_peak = compiler_peak_bytes(
+        compiled=compiled.executable, widths=frozendict({"agent": 4})
+    )
     assert actual_peak > 0
     assert observations == [(retained.nbytes, actual_peak)]
     np.testing.assert_array_equal(result, np.arange(4.0) + 1)
 
 
-def test_unit_owns_raw_outputs_until_explicit_close() -> None:
-    """A host replacement cannot invalidate the unit's intermediate buffer metadata."""
+def test_no_unit_object_stands_beside_the_memory() -> None:
+    """A unit's raw outputs are held by the memory value, by nothing else."""
+    assert importlib.util.find_spec("_lcm.simulation.unit_executor") is None
+
+
+def test_the_memory_holds_a_unit_program_output_until_the_unit_closes() -> None:
+    """A host replacement cannot free a raw output the unit is still charged for."""
+    device = jax.devices()[0]
     state = jnp.arange(4.0)
-    executor = SimulationUnitExecutor(
-        runtime=_runtime(budget=1_000_000),
-        live_footprint=_LiveArrays(arrays=[state]),
-        budget_devices=(jax.devices()[0],),
+    runtime = _runtime(budget=1_000_000)
+    memory = SimulationMemory.open(
+        budget_bytes=1_000_000,
+        devices=(device,),
+        agent_devices=(device,),
+        operations=ProfiledSimulationOperations(),
+        inputs=measure_buffer_footprint(tree=(state,)),
     )
-    result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
+    result, memory = execute_unit_program(
+        programs=SimulationPrograms(
+            decision=frozendict({}),
+            transition=frozendict({0: _program()}),
+            route=frozendict({}),
+            executor=runtime,
+        ),
+        family="transition",
+        period=0,
+        arguments=frozendict({"state": state}),
+        n_agents=4,
+        memory=memory,
     )
+    assert memory is not None
+    assert all(leaf.is_ready() for leaf in jax.tree.leaves(result))
+    assert memory.held[-1] is result
+    charged = memory.budget_snapshot()
     reference = weakref.ref(result)
     del result
     gc.collect()
     assert reference() is not None, "Raw output lost its owner before unit close"
-    executor.close()
+    memory = memory.with_unit_closed()
     gc.collect()
     assert reference() is None
-    with pytest.raises(ExecutionPlanningError, match="closed"):
-        executor.dispatch(
-            program=_program(), arguments={"state": state}, period=0, n_agents=4
-        )
+    assert memory.budget_snapshot().spans != charged.spans
 
 
 def test_budgeted_dispatch_requires_a_call_scoped_live_inventory() -> None:
@@ -266,35 +311,10 @@ def test_budgeted_dispatch_requires_a_call_scoped_live_inventory() -> None:
     with pytest.raises(ExecutionPlanningError, match=r"live.*context"):
         _runtime(budget=1_000_000).dispatch(
             program=_program(),
-            arguments={"state": jnp.arange(4.0)},
+            arguments=frozendict({"state": jnp.arange(4.0)}),
             period=0,
             n_agents=4,
         )
-
-
-def test_ready_unit_outputs_reach_the_host_inventory() -> None:
-    """Host adapters see every raw core output through the same explicit handoff."""
-    state = jnp.arange(4.0)
-    outputs: list[PytreeValue] = []
-    runtime = _runtime(budget=1_000_000)
-    executor = SimulationUnitExecutor(
-        runtime=runtime,
-        live_footprint=_LiveArrays(arrays=[state]),
-        budget_devices=(jax.devices()[0],),
-        on_output=outputs.append,
-    )
-    result = executor.dispatch(
-        program=_program(), arguments={"state": state}, period=0, n_agents=4
-    )
-    assert len(outputs) == 1, "The host owner did not receive the raw core output"
-    assert outputs[0] is result
-    assert all(leaf.is_ready() for leaf in jax.tree.leaves(outputs))
-    reference = weakref.ref(result)
-    executor.close()
-    del executor, result
-    outputs.clear()
-    gc.collect()
-    assert reference() is None
 
 
 @pytest.mark.parametrize("adapter", ["eager", "host"])
@@ -309,13 +329,15 @@ def test_budgeted_unprofiled_adapters_refuse_before_dispatch(*, adapter: str) ->
             requirements=dataclasses.replace(program.requirements, tiled_axes=()),
         )
     runtime = _runtime(budget=1_000_000, enable_jit=adapter != "eager")
-    executor = SimulationUnitExecutor(
-        runtime=runtime,
-        live_footprint=_LiveArrays(arrays=[state]),
-        budget_devices=(jax.devices()[0],),
-    )
     with pytest.raises(ExecutionPlanningError, match="no profiled workspace bound"):
-        executor.dispatch(
-            program=program, arguments={"state": state}, period=0, n_agents=4
+        runtime.dispatch(
+            program=program,
+            arguments=frozendict({"state": state}),
+            period=0,
+            n_agents=4,
+            residency=SimulationDispatchContext(
+                live_footprint=_LiveArrays(arrays=[state]),
+                budget_devices=(jax.devices()[0],),
+            ),
         )
     assert runtime.cache == {}

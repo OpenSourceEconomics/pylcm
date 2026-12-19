@@ -17,19 +17,18 @@ payload. Eliminated arguments stay resident while their callers own them. The
 compiler argument-byte convention must be verified for the execution backend.
 
 A call-local `OwnerLedger` records each live binding once, at its placement, and
-reuses the merged union only while its ownership epoch is unchanged. It is metadata,
+carries the merged union of its bindings as a value. It is metadata,
 not an owner: the existing owner managers keep the arrays alive for their declared
 lifetime, and no pointer survives the call that measured it.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
+from dataclasses import dataclass
 
 import jax
 
-from _lcm.solution.host_values import device_copies_of_view
+from _lcm.solution.host_values import _ViewPeriods
 from _lcm.typing import FootprintTree, PytreeByPeriod
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 type _Spans = tuple[tuple[int, int], ...]
@@ -39,15 +38,25 @@ type _Spans = tuple[tuple[int, int], ...]
 class DeviceBufferFootprint:
     """A union of half-open payload address intervals on each actual device."""
 
-    spans: MappingProxyType[jax.Device, _Spans]
+    spans: frozendict[jax.Device, _Spans]
     """Merged address intervals; CPU0 and GPU0 remain different device keys."""
+
+    @property
+    def devices(self) -> tuple[jax.Device, ...]:
+        """Name resident devices by backend, process and device ID."""
+        return tuple(
+            sorted(
+                self.spans,  # noqa: MOR002 - the backend, process and device ID uniquely identify a device
+                key=lambda item: (item.platform, item.process_index, item.id),
+            )
+        )
 
     def __post_init__(self) -> None:
         """Merge each device's caller intervals into normalized spans."""
         object.__setattr__(
             self,
             "spans",
-            MappingProxyType(
+            frozendict(
                 {
                     device: _merge_spans(spans=tuple(spans))
                     for device, spans in self.spans.items()
@@ -64,42 +73,41 @@ def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
     A deleted or partly non-addressable array cannot establish a complete inventory.
     """
     spans_by_device: dict[jax.Device, list[tuple[int, int]]] = {}
-    # The leaf test asks by id, without a typed parameter a runtime check would
+    # The leaf test asks by class, without a typed parameter a runtime check would
     # sample, since sampling a view copies a value onto the device.
     for node in jax.tree.leaves(
-        tree, is_leaf=lambda node: device_copies_of_view(view_id=id(node)) is not None
+        tree, is_leaf=lambda node: isinstance(node, _ViewPeriods)
     ):
         # A read-through view of values kept off the device pins only the copies
         # it keeps; reading every entry would copy each value onto the device.
-        view_copies = device_copies_of_view(view_id=id(node))
-        for leaf in (node,) if view_copies is None else view_copies:
-            _add_spans(leaf=leaf, spans_by_device=spans_by_device)
+        for leaf in (
+            node.copies.device_arrays() if isinstance(node, _ViewPeriods) else (node,)
+        ):
+            for device, span in _leaf_spans(leaf):
+                spans_by_device.setdefault(device, []).append(span)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
 
 
-def _add_spans(
-    *,
-    leaf: FootprintTree,
-    spans_by_device: dict[jax.Device, list[tuple[int, int]]],
-) -> None:
-    """Add one leaf's live device spans; anything but a JAX array has none."""
+def _leaf_spans(leaf: FootprintTree) -> tuple[tuple[jax.Device, tuple[int, int]], ...]:
+    """Return one leaf's live device spans; anything but a JAX array has none."""
     if not isinstance(leaf, jax.Array):
-        return
+        return ()
     if leaf.is_deleted():
         raise ExecutionPlanningError("A deleted array has no live payload footprint.")
     if not leaf.is_fully_addressable:
         raise ExecutionPlanningError(
             "Simulation residency requires every stored shard to be addressable."
         )
-    for shard in leaf.addressable_shards:
-        size = int(shard.data.nbytes)
-        if size:
-            start = shard.data.unsafe_buffer_pointer()
-            spans_by_device.setdefault(shard.device, []).append((start, start + size))
+    return tuple(
+        (shard.device, (start, start + size))
+        for shard in leaf.addressable_shards
+        if (size := int(shard.data.nbytes))
+        for start in (shard.data.unsafe_buffer_pointer(),)
+    )
 
 
 def union_buffer_footprints(
@@ -120,7 +128,7 @@ def union_buffer_footprints(
             spans = footprint.spans.get(device, ())
             spans_by_device.setdefault(device, []).extend(spans)
     return DeviceBufferFootprint(
-        spans=MappingProxyType(
+        spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
     )
@@ -131,21 +139,19 @@ def resolve_budget_devices(
 ) -> tuple[jax.Device, ...]:
     """Include actual retained sources under the execution backend's device ceiling.
 
-    Preserve execution order, then append same-backend sources in footprint order.
+    Preserve execution order, then append same-backend sources by process and device ID.
     Host storage on another backend does not acquire an accelerator memory ceiling.
     This inventory changes neither execution placement nor any array's sharding.
     """
     platforms = {device.platform for device in execution_devices}
-    return tuple(
-        dict.fromkeys(
-            (
-                *execution_devices,
-                *(
-                    device
-                    for device, spans in live.spans.items()
-                    if spans and device.platform in platforms
-                ),
-            )
+    return unique_in_order(
+        (
+            *execution_devices,
+            *(
+                device
+                for device in live.devices
+                if live.spans[device] and device.platform in platforms
+            ),
         )
     )
 
@@ -155,14 +161,14 @@ def resident_bytes_by_device(
     live: DeviceBufferFootprint,
     arguments: DeviceBufferFootprint,
     devices: tuple[jax.Device, ...],
-) -> MappingProxyType[jax.Device, int]:
+) -> frozendict[jax.Device, int]:
     """Count live bytes outside the actual arguments already in compiler peaks.
 
     Subtract only each argument's covered address range on the same actual device.
     A source array whose copied destination is an argument remains charged, and a
     larger source sharing a smaller argument's start retains its uncovered bytes.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             device: _uncovered_bytes(
                 live=live.spans.get(device, ()),
@@ -176,8 +182,8 @@ def resident_bytes_by_device(
 def require_transfer_headroom(
     *,
     live: DeviceBufferFootprint,
-    destination_bytes: Mapping[jax.Device, int],
-    scratch_bytes: Mapping[jax.Device, int],
+    destination_bytes: frozendict[jax.Device, int],
+    scratch_bytes: frozendict[jax.Device, int],
     budget_bytes: int,
     devices: tuple[jax.Device, ...],
     budget_note: str = "",
@@ -203,7 +209,7 @@ def require_transfer_headroom(
             )
     resident = resident_bytes_by_device(
         live=live,
-        arguments=DeviceBufferFootprint(spans=MappingProxyType({})),
+        arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
     for device in devices:
@@ -256,16 +262,17 @@ def _uncovered_bytes(*, live: _Spans, arguments: _Spans) -> int:
     return remaining
 
 
-@dataclass(kw_only=True, eq=False)
+@dataclass(frozen=True, kw_only=True, eq=False)
 class OwnerLedger:
-    """Call-local metadata for owners measured once at a known ownership epoch.
+    """Call-local metadata for owners measured once, at their binding.
 
     A ledger records the address spans of bindings an external owner manager keeps
-    alive; it never retains an array and never outlives its call. Every bind,
-    rebind and release advances `epoch`, so a union can be reused only while the
-    recorded ownership is provably unchanged. A rebinding or a release discards
-    the cached unions; binding a name never held before only adds address ranges
-    and is folded into them instead, which is the same union.
+    alive; it never retains an array and never outlives its call. It is a value:
+    every bind, rebind and release returns the next ledger, carrying the merged
+    union of each declared device projection, and advances `epoch`. A change that
+    only adds address ranges is folded into the carried unions; a change that
+    takes ranges away re-merges every binding, once per declared projection; a
+    change that moves no range keeps the carried unions as they are.
 
     A stale binding can only over-charge: spans are unioned, so an address recycled
     by a live owner is counted once, which is that owner's own charge. Admission can
@@ -273,32 +280,59 @@ class OwnerLedger:
     """
 
     epoch: int = 0
-    """Advances on every ownership mutation; a cached union is valid for one value."""
+    """Advances with every change of ownership; identifies an unchanged union."""
 
-    _bindings: dict[str, DeviceBufferFootprint] = field(default_factory=dict)
+    bindings: frozendict[str, DeviceBufferFootprint] = frozendict()
     """Measured spans per owner name, in binding order."""
 
-    _unions: dict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = field(
-        default_factory=dict
+    unions: frozendict[tuple[jax.Device, ...] | None, DeviceBufferFootprint] = (
+        frozendict({None: DeviceBufferFootprint(spans=frozendict())})
     )
-    """Merged projections of the current epoch, one per requested device set."""
+    """The merged union of every binding, one per declared device projection;
+    `None` is the unprojected union."""
 
-    def bind(self, *, owner: str, footprint: DeviceBufferFootprint) -> None:
-        """Record already-measured spans for one owner, replacing any earlier one.
+    @classmethod
+    def open(
+        cls, *, projections: tuple[tuple[jax.Device, ...] | None, ...] = (None,)
+    ) -> OwnerLedger:
+        """Start an empty ledger carrying the unions of exactly `projections`."""
+        return cls(
+            unions=frozendict(
+                {
+                    devices: union_buffer_footprints(footprints=(), devices=devices)
+                    for devices in projections
+                }
+            )
+        )
 
-        Binding an owner name this ledger has never held only ever *adds* address
-        ranges, so every cached projection stays a correct union once the new
-        owner's spans are folded into it. A rebinding may instead remove ranges,
-        so it discards the projections and re-merges from the bindings.
+    def with_bound(
+        self,
+        *,
+        owner: str,
+        footprint: DeviceBufferFootprint,
+        without_prefix: str | None = None,
+    ) -> OwnerLedger:
+        """Return the ledger recording already-measured spans for `owner`.
+
+        `without_prefix` drops one owner family in the same change, so a unit's
+        new roots and the release of its predecessor's temporaries are one merge.
         """
-        if owner in self._bindings:
-            self._bindings[owner] = footprint
-            self._invalidate()
-            return
-        self._bindings[owner] = footprint
-        self._extend(footprint=footprint)
+        kept = (
+            self.bindings
+            if without_prefix is None
+            else frozendict(
+                {
+                    name: spans
+                    for name, spans in self.bindings.items()
+                    if not name.startswith(without_prefix)
+                }
+            )
+        )
+        return self._changed(bindings=kept | {owner: footprint}, added=footprint)
 
-    def measure(self, *, owner: str, tree: PytreeByPeriod) -> None:
+    def with_measured(
+        self, *, owner: str, tree: PytreeByPeriod, without_prefix: str | None = None
+    ) -> OwnerLedger:
         """Await and measure one owner tree exactly once, at its placement.
 
         The readiness barrier moves to the binding instead of repeating on every
@@ -306,59 +340,86 @@ class OwnerLedger:
         boundary each admission check relied on is preserved.
         """
         jax.block_until_ready(tree)
-        self.bind(owner=owner, footprint=measure_buffer_footprint(tree=tree))
+        return self.with_bound(
+            owner=owner,
+            footprint=measure_buffer_footprint(tree=tree),
+            without_prefix=without_prefix,
+        )
 
-    def release(self, *, owner: str) -> None:
-        """Drop one owner binding, whether or not it was ever recorded."""
-        self._bindings.pop(owner, None)
-        self._invalidate()
-
-    def release_prefix(self, *, prefix: str) -> None:
-        """Drop every binding of one owner family, such as a unit's temporaries."""
-        for owner in [name for name in self._bindings if name.startswith(prefix)]:
-            del self._bindings[owner]
-        self._invalidate()
-
-    def clear(self) -> None:
-        """Drop every binding at the end of the owning scope."""
-        self._bindings.clear()
-        self._invalidate()
-
-    def bump(self) -> None:
-        """Invalidate for an ownership change this ledger does not itself record."""
-        self._invalidate()
+    def without_prefix(self, *, prefix: str) -> OwnerLedger:
+        """Return the ledger without one owner family, such as a unit's temporaries."""
+        return self._changed(
+            bindings=frozendict(
+                {
+                    name: spans
+                    for name, spans in self.bindings.items()
+                    if not name.startswith(prefix)
+                }
+            ),
+            added=None,
+        )
 
     def union(
         self, *, devices: tuple[jax.Device, ...] | None = None
     ) -> DeviceBufferFootprint:
-        """Merge the current epoch's spans once per requested device projection."""
-        cached = self._unions.get(devices)
-        if cached is None:
-            cached = union_buffer_footprints(
-                footprints=tuple(self._bindings.values()), devices=devices
-            )
-            self._unions[devices] = cached
-        return cached
+        """Return the merged union of one device projection.
 
-    def _extend(self, *, footprint: DeviceBufferFootprint) -> None:
-        """Fold a newly bound owner into every cached projection of this ledger.
-
-        `union_buffer_footprints` is associative over address ranges and
-        `_merge_spans` is idempotent, so folding the addition into an already
-        merged projection yields exactly the union a full re-merge of every
-        binding would, without re-reading the spans of the unchanged owners.
-        The epoch still advances, so no consumer reuses a snapshot across the
-        addition and no cached admission verdict survives it.
+        A declared projection is the carried value. The unprojected union of a
+        ledger that does not carry it is merged from the bindings on each
+        request; any other undeclared projection is refused.
         """
-        self.epoch += 1
-        self._unions = {
-            devices: union_buffer_footprints(
-                footprints=(cached, footprint), devices=devices
+        merged = self.unions.get(devices)
+        if merged is not None:
+            return merged
+        if devices is None:
+            return union_buffer_footprints(
+                footprints=tuple(self.bindings.values())  # noqa: MOR002 - a union of footprints
             )
-            for devices, cached in self._unions.items()
-        }
+        msg = f"The owner ledger has no union for the projection {devices!r}."
+        raise ExecutionPlanningError(msg)
 
-    def _invalidate(self) -> None:
-        """Make every cached union unusable before any owner can disappear."""
-        self.epoch += 1
-        self._unions.clear()
+    def _changed(
+        self,
+        *,
+        bindings: frozendict[str, DeviceBufferFootprint],
+        added: DeviceBufferFootprint | None,
+    ) -> OwnerLedger:
+        """Return the next ledger, merging no more than the change requires.
+
+        A binding that held a span and is gone or replaced may have taken address
+        ranges away, so every projection is re-merged from `bindings`. Otherwise
+        the change only adds the spans of `added`: `union_buffer_footprints` is
+        associative over address ranges and `_merge_spans` is idempotent, so
+        folding them into a carried union is exactly the full re-merge. With no
+        span added either, the carried unions already are the answer.
+        """
+        if any(
+            _has_spans(footprint=previous) and bindings.get(name) is not previous
+            for name, previous in self.bindings.items()
+        ):
+            unions = frozendict(
+                {
+                    devices: union_buffer_footprints(
+                        footprints=tuple(bindings.values()),  # noqa: MOR002 - a union of footprints
+                        devices=devices,
+                    )
+                    for devices in self.unions
+                }
+            )
+        elif added is not None and _has_spans(footprint=added):
+            unions = frozendict(
+                {
+                    devices: union_buffer_footprints(
+                        footprints=(merged, added), devices=devices
+                    )
+                    for devices, merged in self.unions.items()
+                }
+            )
+        else:
+            unions = self.unions
+        return OwnerLedger(epoch=self.epoch + 1, bindings=bindings, unions=unions)
+
+
+def _has_spans(*, footprint: DeviceBufferFootprint) -> bool:
+    """Tell whether a footprint covers any address on any device."""
+    return any(footprint.spans.values())

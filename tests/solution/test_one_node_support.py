@@ -17,7 +17,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import ScalarFloat, ScalarInt, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+    UserFunction,
+)
 
 _ONE_NODE = UniformIIDProcess(n_points=1, start=0.0, stop=2.0)
 
@@ -36,23 +41,25 @@ def _no_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_plus_ten(shock: ScalarFloat) -> ScalarFloat:
+def _shock_plus_ten(shock: ContinuousState) -> ScalarFloat:
     return shock + 10.0
 
 
 _WEALTH = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
 
 
-def _keep_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _keep_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _enter_at_the_node_from_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _enter_at_the_node_from_wealth(wealth: ContinuousState) -> ScalarFloat:
     del wealth
     return jnp.float32(0)
 
 
-def _shock_and_wealth(*, shock: ScalarFloat, wealth: ScalarFloat) -> ScalarFloat:
+def _shock_and_wealth(
+    *, shock: ContinuousState, wealth: ContinuousState
+) -> ScalarFloat:
     return shock + wealth
 
 
@@ -73,13 +80,13 @@ def test_entering_a_one_node_support_yields_the_targets_value_there() -> None:
     model = Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at_the_node}},
-                functions={"utility": _no_utility},
-            ),
             "target": Regime(
                 states={"shock": _ONE_NODE},
                 functions={"utility": _shock_plus_ten},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at_the_node}},
+                functions={"utility": _no_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -102,17 +109,17 @@ def _model_entering_at(enter_law: UserFunction) -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"wealth": _WEALTH, "shock": _ONE_NODE},
+                functions={"utility": _shock_and_wealth},
+            ),
             "source": Regime(
                 states={"wealth": _WEALTH},
                 state_transitions={
-                    "shock": {"target": enter_law},
                     "wealth": {"target": _keep_wealth},
+                    "shock": {"target": enter_law},
                 },
                 functions={"utility": _no_utility},
-            ),
-            "target": Regime(
-                states={"shock": _ONE_NODE, "wealth": _WEALTH},
-                functions={"utility": _shock_and_wealth},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

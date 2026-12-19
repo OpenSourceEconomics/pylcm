@@ -6,7 +6,6 @@ CI runs this file in its own fresh eight-device process.
 
 import gc
 import weakref
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -18,10 +17,9 @@ from pandas.testing import assert_frame_equal
 from _lcm.simulation import entry_allocations as entry_allocations_module
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
-from _lcm.simulation.operand_placement import _OperandValue
 from _lcm.simulation.residency import measure_buffer_footprint, resident_bytes_by_device
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.typing import PytreeValue
+from _lcm.typing import FlatParams, PlacedTree, PytreeValue
 from lcm import (
     CompositionAction,
     Destination,
@@ -43,7 +41,11 @@ from lcm.shocks import (
     Product,
     ShockGroup,
 )
-from lcm.typing import FloatND, ReferenceName, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+)
 from tests.simulation._callback_types import OperandPlacement, RuntimeDispatch
 from tests.simulation.test_aot_collective_and_gated import _capture_compiled_dispatches
 from tests.simulation.test_current_composition_actions import (
@@ -190,16 +192,18 @@ def test_tagged_current_paths_keep_original_rows_on_agent_mesh(
 
 
 def _composition_mesh_target_flow(
-    *, shared_signal: FloatND, choice: ScalarInt
+    *, shared_signal: FloatND, choice: DiscreteAction
 ) -> FloatND:
     return 20.0 + (2 * choice - 1) * shared_signal
 
 
-def _composition_mesh_source_next(*, location: FloatND) -> FloatND:
+def _composition_mesh_source_next(*, location: ContinuousState) -> FloatND:
     return location + 100
 
 
-def _composition_mesh_target_next(*, location: FloatND, choice: ScalarInt) -> FloatND:
+def _composition_mesh_target_next(
+    *, location: ContinuousState, choice: DiscreteAction
+) -> FloatND:
     return location + 1 + choice
 
 
@@ -388,6 +392,25 @@ def test_tagged_composition_action_paths_keep_producing_law_on_agent_mesh(
     assert_frame_equal(frames[1], frames[0], check_exact=True)
 
 
+def _check_refused_query_copies_are_released(
+    *,
+    owner: SimulationEntryAllocations,
+    flat: FlatParams,
+    model: Model,
+    copies: list[weakref.ReferenceType[jax.Array]],
+    target: jax.Array,
+) -> None:
+    devices = target.devices()
+    with pytest.raises(ExecutionPlanningError, match="budget"):
+        owner.with_query_solve_parameters(flat_params=flat, regimes=model._regimes)
+    assert copies
+    # The refused call's completed copy is released with its frames.
+    gc.collect()
+    assert all(copy() is None for copy in copies)
+    np.testing.assert_array_equal(target, 0.25)
+    assert target.devices() == devices
+
+
 @pytest.mark.parametrize("refuse_later", [False, True])
 def test_query_parameter_copies_keep_sources_and_completed_views(
     *, refuse_later: bool, monkeypatch: pytest.MonkeyPatch
@@ -404,7 +427,13 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
     source_device = model._regimes["source"].solution.placed_devices()[0]
     target_device = model._regimes["target"].solution.placed_devices()[0]
     assert source_device != target_device
-    source = jax.device_put(jnp.asarray(0.5), source_device)
+    # Namespaces are placed in regime-id order, source before target. To refuse
+    # after a completed copy, the refusing case puts the source regime's own
+    # original on the target device, so its copy completes before the target's
+    # placement is admitted.
+    source = jax.device_put(
+        jnp.asarray(0.5), target_device if refuse_later else source_device
+    )
     target = jax.device_put(jnp.asarray(0.25), target_device)
     original = (source, target)
     owner = SimulationEntryAllocations(
@@ -415,18 +444,21 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
         budget_bytes=100_000_000,
     )
     name = "koopmans_aggregator__discount_factor"
-    flat = MappingProxyType(
+    flat = frozendict(
         {
-            "target": MappingProxyType({name: target}),
-            "source": MappingProxyType({name: source}),
+            "target": frozendict({name: target}),
+            "source": frozendict({name: source}),
         }
     )
-    copies = []
+    copies: list[weakref.ReferenceType[jax.Array]] = []
+    lowered: list[bool] = []
     native_place = entry_allocations_module.place_simulation_arguments
 
-    def observe[Operand: _OperandValue](
-        **kwargs: Unpack[OperandPlacement[Operand]],
-    ) -> MappingProxyType[ReferenceName, Operand]:
+    def observe(
+        **kwargs: Unpack[OperandPlacement],
+    ) -> frozendict[str, PlacedTree]:
+        if lowered:
+            kwargs["budget_bytes"] = 1
         live = kwargs["live_footprint"]
         assert live is not None
         missing = resident_bytes_by_device(
@@ -452,28 +484,28 @@ def test_query_parameter_copies_keep_sources_and_completed_views(
                 if refuse_later:
                     # The next native admission must refuse while this completed
                     # copy and both original source owners remain charged.
-                    owner.budget_bytes = 1
+                    lowered.append(True)
         return output
 
     monkeypatch.setattr(entry_allocations_module, "place_simulation_arguments", observe)
     if refuse_later:
-        with pytest.raises(ExecutionPlanningError, match="budget"):
-            owner._place_query_solve_parameters(
-                flat_params=flat, regimes=model._regimes
-            )
-    else:
-        owner._place_query_solve_parameters(flat_params=flat, regimes=model._regimes)
+        # The refusing case puts the source original on the target device, so its
+        # copy completes before the target's placement is refused.
+        _check_refused_query_copies_are_released(
+            owner=owner, flat=flat, model=model, copies=copies, target=target
+        )
+        return
+    owner = owner.with_query_solve_parameters(flat_params=flat, regimes=model._regimes)
     copied = owner.solve_parameter_views["source"]["target"][name]
     assert isinstance(copied, jax.Array)
     assert copied is not target
     assert copied.devices() == {source_device}
     np.testing.assert_array_equal(copied, 0.25)
     np.testing.assert_array_equal(target, 0.25)
-    assert target.devices() == {target_device}
+    assert [source.devices(), target.devices()] == [{source_device}, {target_device}]
     assert owner.solve_parameter_views["source"]["source"][name] is source
-    assert copies
+    assert len(copies) == 1
     retained = weakref.ref(copied)
-    owner.close()
-    del copied
+    del owner, copied
     gc.collect()
     assert retained() is None

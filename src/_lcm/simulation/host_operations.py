@@ -18,12 +18,14 @@ are supplied.
 
 import dataclasses
 import inspect
+import itertools
+import operator
 import struct
 import threading
 from collections.abc import Callable, Hashable, Mapping
 from concurrent.futures import Future
 from functools import cache, partial
-from types import FunctionType, MappingProxyType
+from types import FunctionType
 from typing import cast
 
 import jax
@@ -31,6 +33,7 @@ import numpy as np
 
 from _lcm.current_iid import CurrentIIDDrawPlan, CurrentIIDPlan
 from _lcm.engine import Regime, SimulationPhase
+from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import (
     CompilerMemoryReservation,
     compiler_memory_reservation,
@@ -54,6 +57,7 @@ from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _lowering_key
 from _lcm.transition_plans import TargetTransitionPlan
 from _lcm.typing import (
+    ArgumentTree,
     ConstraintFunction,
     EconFunction,
     HostArray,
@@ -62,6 +66,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     TransitionFunction,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import ReferenceName, RegimeName, ValueND
 
@@ -85,7 +90,7 @@ type _BuilderInput = (
     | tuple[int, ...]
     | tuple[PostDecisionBoundSpec, ...]
     | CurrentIIDPlan
-    | Mapping[
+    | frozendict[
         str,
         EconFunction
         | ConstraintFunction
@@ -116,33 +121,52 @@ class _ProfiledOperation:
         return self.memory.reservation_bytes
 
 
+def same_value[T](value: T) -> T:
+    """Return `value`; the builder of a cache entry that is already made."""
+    return value
+
+
+def store_entry[K, V](*, cache: SharedCache[K, V], key: K, value: V) -> None:
+    """Store `value` under `key`, replacing any other entry."""
+    cache.get_or_build(
+        key=key, build=partial(same_value, value), accept=partial(operator.is_, value)
+    )
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ProfiledSimulationOperations:
     """Reuse compiled pure operations while admitting every call independently."""
 
-    cache: dict[Hashable, _ProfiledOperation] = dataclasses.field(
-        default_factory=dict, repr=False
+    _cache: SharedCache[Hashable, _ProfiledOperation] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
-    in_flight: dict[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
-        default_factory=dict, repr=False
+    _in_flight: SharedCache[Hashable, Future[_ProfiledOperation]] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
-    builds: dict[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
-        default_factory=dict, repr=False
+    _builds: SharedCache[Hashable, Callable[..., PytreeValue]] = dataclasses.field(
+        default_factory=SharedCache, init=False, repr=False
     )
     """Callables composed by `built`, keyed by builder and input identities."""
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
+    """Makes a lookup and the registration of a compilation one step; the caches
+    replace their own snapshots, and readers take one without it."""
+
+    @property
+    def cache(self) -> frozendict[Hashable, _ProfiledOperation]:
+        """The compiled operations published so far."""
+        return self._cache.entries
 
     def dispatch(
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         live_footprint: Callable[[], DeviceBufferFootprint],
         budget_devices: tuple[jax.Device, ...],
         budget_bytes: int,
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> PytreeValue:
         """Place once, inspect current residency, and execute the admitted code."""
@@ -161,7 +185,7 @@ class ProfiledSimulationOperations:
         # so the `unsafe_buffer_pointer` barrier over the operands is not repeated.
         argument_footprint = measure_buffer_footprint(tree=arguments)
         placed = place_simulation_arguments(
-            arguments=MappingProxyType(dict(sorted(arguments.items()))),
+            arguments=arguments,
             agent_arg_names=agent_arg_names,
             value_reads=(),
             devices=devices,
@@ -177,15 +201,15 @@ class ProfiledSimulationOperations:
         )
         require_transfer_headroom(
             live=live,
-            destination_bytes={},
-            scratch_bytes={},
+            destination_bytes=frozendict({}),
+            scratch_bytes=frozendict({}),
             budget_bytes=budget_bytes,
             devices=budget_devices,
         )
         external = resident_bytes_by_device(
             live=live, arguments=argument_buffers, devices=devices
         )
-        abstract = jax.tree.map(_abstract_operand, dict(placed))
+        abstract = jax.tree.map(_abstract_operand, placed)
         key = _operation_key(
             function=function,
             arguments=abstract,
@@ -216,10 +240,10 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
-        static_arguments: Mapping[str, StaticArgument] = MappingProxyType({}),
+        static_arguments: frozendict[str, StaticArgument] = frozendict({}),
         agent_outputs: bool = False,
     ) -> _ProfiledOperation:
         """Profile already-placed shape descriptors without allocating or admitting.
@@ -248,31 +272,33 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: CoreArguments,
         agent_arg_names: tuple[ReferenceName, ...],
         devices: tuple[jax.Device, ...],
         wave: CompilationWave,
         label: str,
-    ) -> ShapeDtypePytree:
+    ) -> tuple[CompilationWave, ShapeDtypePytree]:
         """Lower placed shape descriptors into `wave`; return compiled descriptors.
 
         The wave compiles the operation off the calling thread and publishes its
         executable and compiler accounting to the shared cache when it closes. An
         operation already in the cache is not lowered again. The call waits for
         the compile, so the descriptors carry the shardings the compiler chose.
+
+        Returns:
+            The wave with the operation added, and its output descriptors.
         """
         key, abstract, static, output_sharding = _abstract_operation(
             function=function,
             arguments=arguments,
             agent_arg_names=agent_arg_names,
             devices=devices,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             agent_outputs=False,
         )
-        with self.lock:
-            cached = self.cache.get(key)
+        cached = self._cache.get(key)
         if cached is not None:
-            return cached.executable.out_info
+            return wave, cached.executable.out_info
         return wave.lower(
             lowering_key=key,
             label=label,
@@ -291,7 +317,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None,
         budget_bytes: int,
@@ -302,7 +328,7 @@ class ProfiledSimulationOperations:
         Admission runs on every call; only the executable and its compiler
         accounting are reused for the same program, operands and placement.
         """
-        static = MappingProxyType({})
+        static = frozendict({})
         key = _producer_key(
             function=function,
             arguments=arguments,
@@ -328,7 +354,7 @@ class ProfiledSimulationOperations:
         self,
         *,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...],
         output_sharding: jax.sharding.Sharding | None = None,
     ) -> _ProfiledOperation:
@@ -346,7 +372,7 @@ class ProfiledSimulationOperations:
             ),
             function=function,
             arguments=arguments,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             output_sharding=output_sharding,
         )
 
@@ -359,39 +385,42 @@ class ProfiledSimulationOperations:
         identity otherwise, so the same model-owned inputs return the same
         callable and its executables stay reusable. Every input the builder reads
         must be named, and identity stands for content only because a Model's
-        regime mappings are never changed after the Model is built: a
-        `MappingProxyType` keeps its identity when its backing dict changes.
+        regime mappings cannot change after the Model is built: they are
+        `frozendict`s.
         """
         key = (
             builder,
-            tuple((name, _bound_identity(value)) for name, value in inputs.items()),
+            frozendict(
+                {name: _bound_identity(value) for name, value in inputs.items()}
+            ),
         )
-        with self.lock:
-            if key in self.builds:
-                return cast("T", self.builds[key])
+        built = self._builds.get(key)
+        if built is not None:
+            return cast("T", built)
         composed = builder(**inputs)
-        with self.lock:
-            return cast("T", self.builds.setdefault(key, composed))
+        return cast(
+            "T", self._builds.get_or_build(key=key, build=partial(same_value, composed))
+        )
 
     def compile_candidate(
         self,
         *,
         key: Hashable,
         function: Callable[..., PytreeValue],
-        arguments: Mapping[ReferenceName, ShapeDtypePytree],
-        static_arguments: Mapping[ReferenceName, StaticArgument],
+        arguments: frozendict[ReferenceName, ShapeDtypePytree],
+        static_arguments: frozendict[ReferenceName, StaticArgument],
         output_sharding: jax.sharding.Sharding | None = None,
     ) -> _ProfiledOperation:
         """Compile an abstract signature once, without holding the cache lock."""
         with self.lock:
-            cached = self.cache.get(key)
+            cached = self._cache.get(key)
             if cached is not None:
                 return cached
-            future = self.in_flight.get(key)
+            future = self._in_flight.get(key)
             owns_compilation = future is None
             if future is None:
                 future = Future()
-                self.in_flight[key] = future
+                store_entry(cache=self._in_flight, key=key, value=future)
         if not owns_compilation:
             return future.result()
         try:
@@ -403,16 +432,18 @@ class ProfiledSimulationOperations:
             ).compile()
             compiled = _ProfiledOperation(
                 executable=executable,
-                memory=compiler_memory_reservation(compiled=executable, widths={}),
+                memory=compiler_memory_reservation(
+                    compiled=executable, widths=frozendict({})
+                ),
             )
         except BaseException as error:
             with self.lock:
-                del self.in_flight[key]
+                self._in_flight.discard(selected=partial(operator.eq, key))
                 future.set_exception(error)
             raise
         with self.lock:
-            self.cache[key] = compiled
-            del self.in_flight[key]
+            store_entry(cache=self._cache, key=key, value=compiled)
+            self._in_flight.discard(selected=partial(operator.eq, key))
             future.set_result(compiled)
         return compiled
 
@@ -420,10 +451,11 @@ class ProfiledSimulationOperations:
         """Cache an executable compiled by a wave under its operation key."""
         compiled = _ProfiledOperation(
             executable=executable,
-            memory=compiler_memory_reservation(compiled=executable, widths={}),
+            memory=compiler_memory_reservation(
+                compiled=executable, widths=frozendict({})
+            ),
         )
-        with self.lock:
-            self.cache.setdefault(key, compiled)
+        self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -433,11 +465,11 @@ class _OperationCompiler:
     owner: ProfiledSimulationOperations
     key: Hashable
     function: Callable[..., PytreeValue]
-    arguments: Mapping[ReferenceName, ShapeDtypePytree]
-    static_arguments: MappingProxyType[ReferenceName, StaticArgument]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
+    static_arguments: frozendict[ReferenceName, StaticArgument]
     output_sharding: jax.sharding.Sharding | None
 
-    def __call__(self, widths: Mapping[str, int]) -> _ProfiledOperation:
+    def __call__(self, widths: frozendict[str, int]) -> _ProfiledOperation:
         """Compile the single, axis-free host operation."""
         if widths:
             raise ExecutionPlanningError(
@@ -455,15 +487,15 @@ class _OperationCompiler:
 def _abstract_operation(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+    arguments: CoreArguments,
     agent_arg_names: tuple[ReferenceName, ...],
     devices: tuple[jax.Device, ...],
-    static_arguments: Mapping[str, StaticArgument],
+    static_arguments: frozendict[str, StaticArgument],
     agent_outputs: bool,
 ) -> tuple[
     Hashable,
-    MappingProxyType[ReferenceName, ShapeDtypePytree],
-    MappingProxyType[ReferenceName, StaticArgument],
+    frozendict[ReferenceName, ShapeDtypePytree],
+    frozendict[ReferenceName, StaticArgument],
     jax.sharding.Sharding | None,
 ]:
     """Canonicalize one operation's placed descriptors and derive its cache key.
@@ -481,13 +513,13 @@ def _abstract_operation(
     )
     agent = agent_operand_sharding(devices=devices)
     shared = simulation_value_sharding(stored_sharding=agent, devices=devices)
-    abstract = MappingProxyType(
+    abstract = frozendict(
         {
             name: _abstract_operation_tree(
                 tree=value,
                 required=agent if name in agent_arg_names else shared,
             )
-            for name, value in sorted(arguments.items())
+            for name, value in arguments.items()
         }
     )
     key = _operation_key(
@@ -503,8 +535,8 @@ def _abstract_operation(
 def _lower_operation(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
-    static_arguments: Mapping[ReferenceName, StaticArgument],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     output_sharding: jax.sharding.Sharding | None,
 ) -> jax.stages.Lowered:
     """Trace and lower one pure operation over abstract operands."""
@@ -557,9 +589,8 @@ def _validated_operation_function(
         raise ExecutionPlanningError(
             "Profiled simulation operations require module-level pure functions."
         )
-    for default in (
-        *tuple(original.__defaults__ or ()),
-        *tuple((original.__kwdefaults__ or {}).values()),
+    for default in itertools.chain(
+        original.__defaults__ or (), (original.__kwdefaults__ or {}).values()
     ):
         _static_identity(default)
     return function
@@ -568,29 +599,28 @@ def _validated_operation_function(
 def _validated_static_arguments(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
-    static_arguments: Mapping[str, StaticArgument],
+    arguments: CoreArguments,
+    static_arguments: frozendict[str, StaticArgument],
     agent_outputs: bool,
-) -> MappingProxyType[ReferenceName, StaticArgument]:
+) -> frozendict[ReferenceName, StaticArgument]:
     """Use one pure-function and immutable-binding contract for both entry paths."""
     if type(agent_outputs) is not bool:
         raise ExecutionPlanningError("Agent-output metadata must be a bool.")
     _validated_operation_function(function)
     if any(type(name) is not str for name in (*arguments, *static_arguments)):
         raise ExecutionPlanningError("Operation argument names must be strings.")
-    static = MappingProxyType(dict(sorted(static_arguments.items())))
-    for value in static.values():
+    for value in static_arguments.values():
         _static_identity(value)
-    if arguments.keys() & static.keys():
+    if arguments.keys() & static_arguments.keys():
         raise ExecutionPlanningError("Dynamic and static operation arguments overlap.")
-    return static
+    return static_arguments
 
 
 def _operation_key(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
-    static_arguments: Mapping[ReferenceName, StaticArgument],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
+    static_arguments: frozendict[ReferenceName, StaticArgument],
     agent_outputs: bool,
     devices: tuple[jax.Device, ...],
     output_sharding: jax.sharding.Sharding | None = None,
@@ -599,8 +629,8 @@ def _operation_key(
     return _lowering_key(
         program_identity=_program_identity(function),
         arguments=arguments,
-        specialization_key=tuple(
-            (name, _static_identity(value)) for name, value in static_arguments.items()
+        specialization_key=frozendict(
+            {name: _static_identity(value) for name, value in static_arguments.items()}
         ),
         layout_key=("simulation_host_operation", agent_outputs, output_sharding),
         placement_key=devices,
@@ -610,7 +640,7 @@ def _operation_key(
 def _producer_key(
     *,
     function: Callable[..., PytreeValue],
-    arguments: Mapping[ReferenceName, ShapeDtypePytree],
+    arguments: frozendict[ReferenceName, ShapeDtypePytree],
     devices: tuple[jax.Device, ...],
     output_sharding: jax.sharding.Sharding | None,
 ) -> Hashable:
@@ -618,7 +648,7 @@ def _producer_key(
     return _operation_key(
         function=function,
         arguments=arguments,
-        static_arguments=MappingProxyType({}),
+        static_arguments=frozendict({}),
         agent_outputs=False,
         devices=devices,
         output_sharding=output_sharding,
@@ -642,7 +672,8 @@ def _program_identity(function: Callable[..., PytreeValue]) -> Hashable:
         _program_identity(cast("Callable[..., PytreeValue]", function.func)),
         tuple(_bound_identity(value) for value in function.args),
         tuple(
-            (name, _bound_identity(value)) for name, value in function.keywords.items()
+            (name, _bound_identity(value))
+            for name, value in function.keywords.items()  # noqa: MOR002 - keyword insertion order is observable by the wrapped function, as the docstring states
         ),
     )
 
@@ -709,21 +740,20 @@ class _HeldObject:
 
 
 def _abstract_operation_tree(
-    *, tree: PytreeValue | ShapeDtypePytree, required: jax.sharding.Sharding
+    *, tree: ArgumentTree, required: jax.sharding.Sharding
 ) -> ShapeDtypePytree:
     """Mirror placed containers while verifying every abstract leaf's layout."""
     if isinstance(tree, Mapping):
-        return MappingProxyType(
+        return frozendict(
             {
                 name: _abstract_operation_tree(tree=value, required=required)
                 for name, value in tree.items()
             }
         )
-    if isinstance(tree, tuple | list):
-        values = [
+    if isinstance(tree, tuple):
+        return tuple(
             _abstract_operation_tree(tree=value, required=required) for value in tree
-        ]
-        return tuple(values) if isinstance(tree, tuple) else values
+        )
     if dataclasses.is_dataclass(tree) and not isinstance(tree, type):
         return dataclasses.replace(
             tree,

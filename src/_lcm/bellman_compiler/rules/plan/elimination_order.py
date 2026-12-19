@@ -20,6 +20,7 @@ from _lcm.bellman_compiler.ir import algebra
 from _lcm.bellman_compiler.ir.algebra import Semiring
 from _lcm.bellman_compiler.ir.graph import BellmanIR, VarName
 from _lcm.bellman_compiler.rules.base import Decision, IllegalOverrideError, RuleName
+from _lcm.utils.containers import unique_in_order
 
 NAME: RuleName = "elimination_order"
 
@@ -85,7 +86,7 @@ def _action_nesting(ir: BellmanIR) -> tuple[tuple[VarName, Semiring], ...]:
     return tuple((v, s) for v, s in nesting(ir) if v in ir.actions)
 
 
-def legal_action_orders(ir: BellmanIR) -> list[tuple[VarName, ...]]:
+def legal_action_orders(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
     """Return every order in which the actions may be maxed out one at a time.
 
     The orders that keep each pair of non-commuting reductions in the Bellman
@@ -94,17 +95,17 @@ def legal_action_orders(ir: BellmanIR) -> list[tuple[VarName, ...]]:
     """
     acts = _action_nesting(ir)
     if len(ir.actions) > MAX_EXHAUSTIVE_ACTIONS:
-        return _greedy_orders(ir=ir, nesting=acts) or [()]
-    return [
+        return _greedy_orders(ir=ir, nesting=acts) or ((),)
+    return tuple(
         o
         for o in itertools.permutations(ir.actions)
         if algebra.order_conflict(nesting=acts, order=o) is None
-    ] or [()]
+    ) or ((),)
 
 
 def _greedy_orders(
     *, ir: BellmanIR, nesting: tuple[tuple[VarName, Semiring], ...]
-) -> list[tuple[VarName, ...]]:
+) -> tuple[tuple[VarName, ...], ...]:
     """Return the declared order and one min-size greedy order per first action.
 
     Each next action is the legal one whose max merges the smallest table: the
@@ -116,12 +117,12 @@ def _greedy_orders(
         rest = tuple(a for a in ir.actions if a not in prefix)
         return algebra.order_conflict(nesting=nesting, order=(*prefix, *rest)) is None
 
-    def merged_size(*, scopes: list[frozenset[VarName]], a: VarName) -> int:
+    def merged_size(*, scopes: tuple[frozenset[VarName], ...], a: VarName) -> int:
         union = frozenset().union(*(sc for sc in scopes if a in sc))
         return math.prod(ir.vars[v].size for v in union if v in ir.vars)
 
     def complete(first: VarName) -> tuple[VarName, ...] | None:
-        scopes = [frozenset(f.scope) for f in ir.factors]
+        scopes = tuple(frozenset(f.scope) for f in ir.factors)
         order: tuple[VarName, ...] = ()
         nxt: VarName | None = first
         while nxt is not None:
@@ -129,7 +130,7 @@ def _greedy_orders(
                 return None
             order = (*order, nxt)
             merged = frozenset().union(*(sc for sc in scopes if nxt in sc)) - {nxt}
-            scopes = [sc for sc in scopes if nxt not in sc] + [merged]
+            scopes = (*(sc for sc in scopes if nxt not in sc), merged)
             left = [a for a in ir.actions if a not in order]
             choices = [a for a in left if legal((*order, a))]
             nxt = (
@@ -143,11 +144,11 @@ def _greedy_orders(
         return order if len(order) == len(ir.actions) else None
 
     orders = [tuple(ir.actions)] + [complete(a) for a in ir.actions]
-    return [
+    return tuple(
         o
-        for o in dict.fromkeys(o for o in orders if o is not None)
+        for o in unique_in_order(tuple(o for o in orders if o is not None))
         if algebra.order_conflict(nesting=nesting, order=o) is None
-    ]
+    )
 
 
 def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
@@ -162,23 +163,23 @@ def joint_action_groups(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
 def alternatives(
     *,
     ir: BellmanIR,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     action_order: tuple[VarName, ...] | None,
-) -> list[tuple[VarName, ...] | None]:
+) -> tuple[tuple[VarName, ...] | None, ...]:
     """Return the action orders the search builds a plan for.
 
     Every legal order, unless an override names one or the rule is disabled (then the
     plan reduces the actions jointly, and there is nothing to choose).
     """
     if action_order is not None or NAME not in enabled:
-        return [action_order]
-    return list(legal_action_orders(ir))
+        return (action_order,)
+    return legal_action_orders(ir)
 
 
 def choose(
     *,
     ir: BellmanIR,
-    enabled: set[RuleName],
+    enabled: frozenset[RuleName],
     action_order: tuple[VarName, ...] | None,
 ) -> tuple[ActionOrder, Decision]:
     """Return the reductions one plan runs over its actions, and the rule's decision."""

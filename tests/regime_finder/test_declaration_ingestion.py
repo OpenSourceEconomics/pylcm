@@ -9,9 +9,9 @@ from dataclasses import dataclass
 import functools
 import hashlib
 import marshal
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Never
+from typing import Never, TypedDict
 
 import numpy as np
 from numpy.typing import NDArray
@@ -210,6 +210,7 @@ def test_stateful_phase_imputation_is_a_real_relation() -> None:
     r["state_transitions"]["belief"] = function(
         "def next_belief(belief):\n    return belief\n", ["belief"]
     )
+    r["state_order"] = ["belief", "history", "x"]
     n = normalize_declarations(x)
     impute = next(r for r in n["relations"] if r["kind"] == "imputation")
     assert (impute["phase"]) == ("solve")
@@ -371,8 +372,6 @@ def test_old_empty_schedule_requires_real_metadata() -> None:
 
 
 def test_separately_supplied_semantics_contract_is_bound() -> None:
-    from typing import TypedDict
-
     class Contract(TypedDict):
         roles: dict[str, dict[str, str]]
         stages: dict[str, str]
@@ -562,6 +561,7 @@ def test_opaque_native_callback_retains_domain_in_independent_family() -> None:
     original = snapshot()
     regime = original["user_regimes"]["original"]["fields"]
     regime["states"]["other_history"] = grid([0, 1])
+    regime["state_order"] = ["history", "other_history", "x"]
     regime["functions"]["utility"] = {
         "kind": "dataclass",
         "type": "native.UnknownPayoff",
@@ -608,6 +608,7 @@ def test_native_linear_expectation_does_not_read_unrelated_current_state() -> No
     original = snapshot()
     regime = original["user_regimes"]["original"]["fields"]
     regime["states"]["unread"] = grid([0, 1])
+    regime["state_order"] = ["history", "unread", "x"]
     regime["certainty_equivalent"] = {
         "kind": "dataclass",
         "type": "_lcm.certainty_equivalent.LinearExpectation",
@@ -626,3 +627,89 @@ def test_native_linear_expectation_does_not_read_unrelated_current_state() -> No
             for e in errors
         )
     ), errors
+
+
+def test_mapping_order_does_not_change_constraint_consumers() -> None:
+    source = snapshot()
+    regime = source["user_regimes"]["original"]["fields"]
+    (first,) = regime["constraints"].values()
+    second = function("def second(choice):\n    return choice == 0\n", ["choice"])
+    regime["constraint_order"] = ["second", "first"]
+    regime["constraints"] = {"first": first, "second": second}
+    expected = normalize_declarations(source)["cells"]
+    regime["constraints"] = {"second": second, "first": first}
+    assert normalize_declarations(source)["cells"] == expected
+
+
+def _zero_utility() -> float:
+    return 0.0
+
+
+def _captured_ids_spec(
+    *, ids: Mapping[str, NDArray[np.int32] | int], reverse_edges: bool
+) -> JSONValue:
+    """Capture a three-period spec whose `work` regime moves to `done` at period 1."""
+    from lcm.transition import Periods
+
+    edge = {"work": Periods(values=(0,)), "done": Periods(values=(1,))}
+    if reverse_edges:
+        edge = {"done": edge["done"], "work": edge["work"]}
+    spec = {
+        "n_periods": 3,
+        "regimes": {name: {"functions": {"utility": _zero_utility}} for name in ids},
+        "initial_nodes": [(0, "work")],
+        "edges": {"work": edge},
+        "regime_names_to_ids": ids,
+    }
+    return read_declarations(
+        spec,
+        production_metadata={"status": "regression"},
+        semantic_contract={
+            "roles": {name: "individual" for name in ids},
+            "allocation": {"kind": "per_block", "status": "known", "boundary_unit": 1},
+        },
+    )
+
+
+@pytest.mark.parametrize("reverse_edges", [False, True])
+def test_scalar_array_regime_ids_order_targets_like_integer_ids(
+    *, reverse_edges: bool
+) -> None:
+    """A captured 0-d int32 id is a record; its code orders the targets."""
+    from _lcm_regime_finder import find_regimes
+
+    ids = {"work": np.asarray(1, dtype=np.int32), "done": np.asarray(0, dtype=np.int32)}
+    report = find_regimes(
+        _captured_ids_spec(ids=ids, reverse_edges=reverse_edges),
+        facts_backend="metadata",
+    )
+
+    assert report["status"] == "COMPLETE", report.get("error")
+    rows = [{"work": ["work"]}, {"work": ["done"]}, {}]
+    phase_targets = report["analysis"]["declarations"]["graph_derivation"][
+        "phase_targets"
+    ]
+    assert phase_targets == {"solve": rows, "simulation": rows}
+
+
+def test_duplicate_regime_id_codes_are_refused() -> None:
+    ids = {"work": np.asarray(0, dtype=np.int32), "done": np.asarray(0, dtype=np.int32)}
+
+    with pytest.raises(DeclarationError, match="distinct scalar integers"):
+        normalize_declarations(_captured_ids_spec(ids=ids, reverse_edges=False))
+
+
+def test_an_unexpected_analysis_error_is_raised_not_reported(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a budget or a refused declaration becomes an unresolved report."""
+    from _lcm_regime_finder import find_regimes, production
+
+    def broken_run(self: production.MetadataAnalysis) -> Never:
+        raise TypeError("defect in the analysis")
+
+    monkeypatch.setattr(production.MetadataAnalysis, "run", broken_run)
+    spec = _captured_ids_spec(ids={"work": 1, "done": 0}, reverse_edges=False)
+
+    with pytest.raises(TypeError, match="defect in the analysis"):
+        find_regimes(spec, facts_backend="metadata")

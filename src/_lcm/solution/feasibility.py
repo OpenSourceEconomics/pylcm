@@ -1,10 +1,9 @@
 """Mandatory solve/simulation input integrity and independent feasibility summaries."""
 
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from enum import Enum
-from typing import TYPE_CHECKING, Literal, NamedTuple, cast
+from typing import Literal, NamedTuple, cast
 
 import jax
 import jax.numpy as jnp
@@ -34,6 +33,7 @@ from lcm.typing import (
     ScalarFloat,
     ScalarInt,
 )
+lazy from _lcm.execution.output_layout import OutputRoleTree
 
 type FeasibilityCount = Int32[jax.Array, "..."] | Int64[jax.Array, "..."]
 type FeasibilityCounts = tuple[FeasibilityCount, FeasibilityCount]
@@ -42,20 +42,6 @@ type CountedGridSearchOutput = (
     | tuple[FloatND, FeasibilityCount, FeasibilityCount, ScalarBool]
 )
 
-if TYPE_CHECKING:
-    from _lcm.execution.output_layout import OutputRoleTree
-else:
-    # Importing the role resolver here cycles through core_program. The claw
-    # checks the recursive role-tree shape; the existing resolver validates
-    # its exact enum/dataclass leaves before lowering.
-    type OutputRoleTree = (
-        Enum
-        | str
-        | DataclassInstance
-        | tuple[OutputRoleTree, ...]
-        | Mapping[str, OutputRoleTree]
-        | None
-    )
 
 # The same registered record represents numerical outputs and their pure roles.
 type _BoundedPayload = PytreeValue | OutputRoleTree
@@ -72,7 +58,7 @@ class BoundInputStatus(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], BoundInputStatus],
+        Callable[[None, tuple[PytreeChild, ...]], BoundInputStatus],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -102,7 +88,8 @@ def _flatten_bound_status_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bound_status(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],
 ) -> BoundInputStatus:
     """Restore temporary batch axes and role placeholders without scalar checks."""
     leaves = tuple(children)
@@ -132,7 +119,7 @@ class QueryInputStatus(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], QueryInputStatus],
+        Callable[[None, tuple[PytreeChild, ...]], QueryInputStatus],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -156,7 +143,8 @@ def _flatten_query_input_status_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_query_input_status(
-    _aux: None, children: Iterable[PytreeChild]
+    _aux: None,
+    children: Iterable[PytreeChild],
 ) -> QueryInputStatus:
     """Restore temporary lane axes and output-role placeholders losslessly."""
     leaves = tuple(children)
@@ -184,7 +172,7 @@ class ContinuationReadCounts(NamedTuple):
     def __reduce__(
         self,
     ) -> tuple[
-        Callable[[None, Iterable[PytreeChild]], ContinuationReadCounts],
+        Callable[[None, tuple[PytreeChild, ...]], ContinuationReadCounts],
         tuple[None, tuple[PytreeChild, ...]],
     ]:
         """Persist native leaves and role placeholders through pytree reconstruction."""
@@ -214,7 +202,8 @@ def _flatten_continuation_read_counts_with_keys(
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_continuation_read_counts(
-    _aux: None, children: Iterable[PytreeChild | DataclassInstance]
+    _aux: None,
+    children: Iterable[PytreeChild | DataclassInstance],
 ) -> ContinuationReadCounts:
     """Restore arrays or declared dataclass roles without allocating numeric leaves."""
     leaves = tuple(children)
@@ -571,11 +560,11 @@ def validate_query_input_status(
 
 def consume_runtime_bound_outputs(
     *,
-    outputs: tuple[QAndFArg, ...],
+    outputs: tuple[PytreeValue, ...],
     bound_specs: tuple[PostDecisionBoundSpec, ...],
     regime_name: RegimeName,
     period: int,
-) -> tuple[QAndFArg, ...]:
+) -> tuple[PytreeValue, ...]:
     """Accept declared agent summaries before ordinary decision interpretation."""
     runtime_bounds = tuple(bound for bound in bound_specs if bound.kind == "dag")
     n_flags = 2 * len(runtime_bounds)
@@ -715,16 +704,36 @@ def _fail_if_invalid_child_summaries(
         raise TypeError("Kernel query integrity requires scalar Boolean records.")
 
 
+def output_channels(*, evaluated: PytreeValue, count: int) -> tuple[PytreeValue, ...]:
+    """Return a program's `count` output channels, a tuple or list, as a tuple.
+
+    Raises:
+        TypeError: When the program returned another structure.
+
+    """
+    if not isinstance(evaluated, tuple | list) or len(evaluated) != count:
+        msg = f"A compiled program returned other than its {count} output channels."
+        raise TypeError(msg)
+    return tuple(evaluated)
+
+
+# What a max-Q-over-actions reducer returns: the value alone, the value with
+# feasibility, or both with the current law's integrity flag, each possibly
+# carrying its bound summaries.
+type MaxOutput = FloatND | tuple[FloatND, BoolND] | tuple[FloatND, BoolND, ScalarBool]
+type BoundedMaxOutput = (
+    MaxOutput
+    | BoundedResult[tuple[FloatND, BoolND]]
+    | BoundedResult[MaxOutput]
+    | BoundedResult[tuple[FloatND, BoolND, ScalarBool]]
+)
+
+
 @dataclass(frozen=True, kw_only=True, eq=False)
 class CountedGridSearch:
     """Reduce canonical feasibility and final values inside the admitted program."""
 
-    function: Callable[
-        ...,
-        tuple[FloatND, BoolND]
-        | tuple[FloatND, BoolND, ScalarBool]
-        | BoundedResult[tuple[FloatND, BoolND]],
-    ]
+    function: Callable[..., BoundedMaxOutput]
     current_iid: bool = False
     """Consume and reduce the current-law integrity leaf independently of F."""
 
@@ -733,17 +742,23 @@ class CountedGridSearch:
     ) -> CountedGridSearchOutput | BoundedResult[CountedGridSearchOutput]:
         """Count state cells; a collective regime's members make one decision."""
         evaluated = self.function(**kwargs)
-        bounded = evaluated if type(evaluated) is BoundedResult else None
-        if bounded is not None:
-            evaluated = bounded.output
+        bounded = evaluated if isinstance(evaluated, BoundedResult) else None
+        channels = (
+            evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
+        )
         current_iid_invalid = None
-        if self.current_iid:
-            value, empty, invalid = cast(
-                "tuple[FloatND, BoolND, ScalarBool]", evaluated
-            )
-            current_iid_invalid = jnp.any(invalid)
-            evaluated = (value, empty)
-        value, empty = cast("tuple[FloatND, BoolND]", evaluated)
+        match channels:
+            case (value, empty, invalid) if self.current_iid:
+                current_iid_invalid = jnp.any(invalid)
+            case (value, empty) if not self.current_iid:
+                pass
+            case _:
+                msg = (
+                    "A grid-search reducer returned other than its value and "
+                    "feasibility channels"
+                    + (" and current-law integrity." if self.current_iid else ".")
+                )
+                raise TypeError(msg)
         _fail_if_feasibility_count_exceeds_capacity(n_states=math.prod(empty.shape))
         count_dtype = get_feasibility_count_dtype()
         infinite = jnp.any(jnp.isinf(value), axis=-1)

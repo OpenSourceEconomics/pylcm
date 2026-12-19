@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
+from functools import partialmethod
 from typing import Literal, cast
 
 import jax
@@ -15,6 +15,7 @@ from _lcm.egm.validation import (
 )
 from _lcm.execution.workspace_planning import WorkspaceBudgetError
 from _lcm.grids import Grid
+from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.solution.dcegm import _BoundDCEGM
 from _lcm.solution.generation import canonical_generation_roots
 from lcm.exceptions import (
@@ -69,62 +70,77 @@ def test_original_grid_bits_and_original_operand_custody(
     expected = np.asarray(spec.to_jax())
     original_roots = canonical_generation_roots(declarations=(spec,))
     owner = _owner()
-    try:
-        actual = owner.materialize_grid(spec=spec)
-        assert actual.dtype == expected.dtype
-        assert np.asarray(actual).tobytes() == expected.tobytes()
-        assert owner.materialize_grid(spec=spec) is actual
-        held = jax.tree.leaves(owner.solve_input_roots())
-        assert all(any(root is value for value in held) for root in original_roots)
-        if isinstance(spec, LogSpacedGrid | PiecewiseLogSpacedGrid):
-            assert np.asarray(actual)[0] == np.asarray(spec.start)
-            assert np.asarray(actual)[-1] == np.asarray(spec.stop)
-    finally:
-        owner.close()
+    actual, owner = owner.with_materialized_grid(spec=spec)
+    assert actual.dtype == expected.dtype
+    assert np.asarray(actual).tobytes() == expected.tobytes()
+    again, owner = owner.with_materialized_grid(spec=spec)
+    assert again is actual
+    held = jax.tree.leaves(owner.solve_input_roots())
+    assert all(any(root is value for value in held) for root in original_roots)
+    if isinstance(spec, LogSpacedGrid | PiecewiseLogSpacedGrid):
+        assert np.asarray(actual)[0] == np.asarray(spec.start)
+        assert np.asarray(actual)[-1] == np.asarray(spec.stop)
 
 
 def test_grid_factory_refuses_real_compiler_reservation_before_output() -> None:
     spec = LinSpacedGrid(start=0.125, stop=13.75, n_points=4096)
-    owner = _owner()
-    owner.budget_bytes = 64
-    try:
-        with pytest.raises((WorkspaceBudgetError, ExecutionPlanningError)):
-            owner.materialize_grid(spec=spec)
-        assert not owner._grid_bindings
-        assert not owner._pending
-        assert np.asarray(spec.start) == 0.125
-        assert np.asarray(spec.stop) == 13.75
-    finally:
-        owner.close()
+    owner = replace(_owner(), budget_bytes=64)
+    with pytest.raises((WorkspaceBudgetError, ExecutionPlanningError)):
+        owner.with_materialized_grid(spec=spec)
+    assert not owner.grid_bindings
+    assert not owner.pending
+    assert np.asarray(spec.start) == 0.125
+    assert np.asarray(spec.stop) == 13.75
 
 
 def test_runtime_irregular_placeholder_is_explicit_and_not_resolved() -> None:
     spec = IrregSpacedGrid(n_points=3)
     owner = _owner()
-    try:
-        actual = owner.materialize_grid(spec=spec, placeholder=True)
-        assert actual.shape == (3,)
-        assert np.isnan(np.asarray(actual)).all()
-        with pytest.raises(GridInitializationError, match="runtime"):
-            # The original missing-points error is not replaced by a fabricated bank.
-            owner.materialize_grid(spec=spec)
-    finally:
-        owner.close()
+    actual, owner = owner.with_materialized_grid(spec=spec, placeholder=True)
+    assert actual.shape == (3,)
+    assert np.isnan(np.asarray(actual)).all()
+    with pytest.raises(GridInitializationError, match="runtime"):
+        # The original missing-points error is not replaced by a fabricated bank.
+        owner.with_materialized_grid(spec=spec)
 
 
-def test_original_value_grid_cache_roots_are_charged_before_code_upload() -> None:
+# keyword-only-exempt: library-callback=functools.partialmethod
+def _record_grid_roots_at_upload(
+    self: SimulationEntryAllocations,
+    *,
+    original: Callable[..., tuple[jax.Array, SimulationEntryAllocations]],
+    grid_roots: list[tuple[jax.Array, ...]],
+    value: np.ndarray | jax.Array,
+    dtype: np.dtype,
+    name: str,
+) -> tuple[jax.Array, SimulationEntryAllocations]:
+    grid_roots.append(self.grid_roots)
+    return original(self, value=value, dtype=dtype, name=name)
+
+
+def test_original_value_grid_cache_roots_are_charged_before_code_upload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     spec = DiscreteGrid(values=np.array([0.125, 0.75, 13.75]))
     values = spec.values_to_jax()
-    owner = _owner()
-    owner.budget_bytes = values.nbytes - 1
-    try:
-        with pytest.raises(ExecutionPlanningError, match="before allocation"):
-            owner.materialize_grid(spec=spec)
-        assert not owner._pending
-        assert any(root is values for root in owner._grid_roots)
-        np.testing.assert_array_equal(values, np.array([0.125, 0.75, 13.75]))
-    finally:
-        owner.close()
+    owner = replace(_owner(), budget_bytes=values.nbytes - 1)
+    grid_roots: list[tuple[jax.Array, ...]] = []
+    monkeypatch.setattr(
+        SimulationEntryAllocations,
+        "with_written",
+        partialmethod(
+            _record_grid_roots_at_upload,
+            original=SimulationEntryAllocations.with_written,
+            grid_roots=grid_roots,
+        ),
+    )
+    with pytest.raises(ExecutionPlanningError, match="before allocation"):
+        owner.with_materialized_grid(spec=spec)
+    assert not owner.pending
+    # The owner that admits the code upload already holds the cached values.
+    assert grid_roots
+    assert all(any(root is values for root in held) for held in grid_roots)
+    np.testing.assert_array_equal(values, np.array([0.125, 0.75, 13.75]))
 
 
 @pytest.mark.parametrize("stage", ["params", "initial"])
@@ -134,29 +150,27 @@ def test_published_unrelated_tree_keeps_cached_grid_charged(
     """Publishing a different tree must not uncharge a still-owned support."""
     spec = LinSpacedGrid(start=0.125, stop=13.75, n_points=4096)
     owner = _owner()
-    try:
-        grid = owner.materialize_grid(spec=spec)
-        expected = np.asarray(grid).copy()
-        owner.publish(stage=stage, tree=MappingProxyType({}))
-        assert not owner._pending
-        # A cache hit does not need to republish the grid to be accountable.
-        assert owner.materialize_grid(spec=spec) is grid
-        roots = jax.tree.leaves(owner.solve_input_roots())
-        assert any(root is grid for root in roots)
-        live = owner.snapshot()
-        device = owner.devices[0]
-        assert sum(stop - start for start, stop in live.spans[device]) >= grid.nbytes
-        owner.budget_bytes = grid.nbytes - 1
-        with pytest.raises(ExecutionPlanningError, match="before allocation"):
-            owner(
-                value=np.ones(1),
-                dtype=np.dtype(grid.dtype),
-                name="unrelated_next_leaf",
-            )
-        assert not owner._pending
-        np.testing.assert_array_equal(grid, expected)
-    finally:
-        owner.close()
+    grid, owner = owner.with_materialized_grid(spec=spec)
+    expected = np.asarray(grid).copy()
+    owner = owner.with_published(stage=stage, tree=frozendict({}))
+    assert not owner.pending
+    # A cache hit does not need to republish the grid to be accountable.
+    again, owner = owner.with_materialized_grid(spec=spec)
+    assert again is grid
+    roots = jax.tree.leaves(owner.solve_input_roots())
+    assert any(root is grid for root in roots)
+    live = owner.snapshot()
+    device = owner.devices[0]
+    assert sum(stop - start for start, stop in live.spans[device]) >= grid.nbytes
+    owner = replace(owner, budget_bytes=grid.nbytes - 1)
+    with pytest.raises(ExecutionPlanningError, match="before allocation"):
+        owner.with_written(
+            value=np.ones(1),
+            dtype=np.dtype(grid.dtype),
+            name="unrelated_next_leaf",
+        )
+    assert not owner.pending
+    np.testing.assert_array_equal(grid, expected)
 
 
 def test_dcegm_grid_hygiene_keeps_original_coverage_error() -> None:

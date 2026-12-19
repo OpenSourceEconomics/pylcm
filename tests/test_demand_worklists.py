@@ -471,5 +471,5 @@ def test_candidate_targets_of_a_vector_law_are_its_declared_targets() -> None:
     whole regime vocabulary."""
     law = _SupportedStochasticTransition(func=_probabilities, targets=("retirement",))
     assert candidate_targets_from_transition(
-        transition=law, all_regime_names=("working", "retirement", "dead")
-    ) == ("retirement",)
+        transition=law, all_regime_names=frozenset({"working", "retirement", "dead"})
+    ) == frozenset({"retirement"})

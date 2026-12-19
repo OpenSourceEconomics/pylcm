@@ -2,8 +2,9 @@
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
-from typing import Literal, TypedDict
+from typing import Literal
 
 import jax
 import jax.numpy as jnp
@@ -86,19 +87,25 @@ def _owned_values(*, value: FloatND, in_regime: BoolND) -> FloatND:
 
 type LogLevel = Literal["off", "warning", "progress", "debug"]
 
-_LOG_LEVEL_MAP: dict[str, int] = {
-    "off": logging.CRITICAL,
-    "warning": logging.WARNING,
-    "progress": logging.INFO,
-    "debug": logging.DEBUG,
-}
+_LOG_LEVEL_MAP: frozendict[str, int] = frozendict(
+    {
+        "off": logging.CRITICAL,
+        "warning": logging.WARNING,
+        "progress": logging.INFO,
+        "debug": logging.DEBUG,
+    }
+)
 
 
-class RunPolicy(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class RunPolicy:
     """Non-executable call policy persisted by a public numerical capture."""
 
     log_level: LogLevel
+    """Output level of the call."""
+
     runtime_checks: bool
+    """Whether the call runs optional numerical validation."""
 
 
 class _RunLogger(logging.Logger):
@@ -132,10 +139,10 @@ def get_run_policy(logger: logging.Logger) -> RunPolicy:
     """Read the exact public-call policy without serializing output handlers."""
     if not isinstance(logger, _RunLogger):
         raise TypeError("Public period capture requires a call-local logger.")
-    return {
-        "log_level": logger._log_level,  # noqa: SLF001 - owned in this module
-        "runtime_checks": logger.runtime_checks,
-    }
+    return RunPolicy(
+        log_level=logger._log_level,  # noqa: SLF001 - owned in this module
+        runtime_checks=logger.runtime_checks,
+    )
 
 
 def validation_enabled(logger: logging.Logger) -> bool:
@@ -282,7 +289,7 @@ def log_regime_transition_counts(
     prev_regime_ids: Int1D,
     new_regime_ids: Int1D,
     regime_ids_to_names: RegimeIdsToNames,
-    counts_factory: Callable[[], list[list[int]]] | None = None,
+    counts: tuple[tuple[int, ...], ...] | None = None,
 ) -> None:
     """Log regime transition counts at debug level.
 
@@ -294,22 +301,23 @@ def log_regime_transition_counts(
         prev_regime_ids: Regime IDs before the transition.
         new_regime_ids: Regime IDs after the transition.
         regime_ids_to_names: Immutable mapping of regime integer IDs to regime names.
-        counts_factory: Optional call-local admitted count operation. Called only
-            at debug level; the default retains the ordinary count path.
+        counts: The transition counts by sorted id, computed by an admitted
+            operation, or `None` to count here. Only read at debug level.
 
     """
     if not logger.isEnabledFor(logging.DEBUG):
         return
 
     sorted_ids = sorted(regime_ids_to_names.keys())
-    if counts_factory is None:
+    if counts is None:
         id_array = jnp.array(sorted_ids)
         from_one_hot = prev_regime_ids[:, None] == id_array[None, :]
         to_one_hot = new_regime_ids[:, None] == id_array[None, :]
-        counts = (from_one_hot[:, :, None] & to_one_hot[:, None, :]).sum(axis=0)
-        counts_host = counts.tolist()
+        counts_host = (
+            (from_one_hot[:, :, None] & to_one_hot[:, None, :]).sum(axis=0).tolist()
+        )
     else:
-        counts_host = counts_factory()
+        counts_host = counts
 
     parts: list[str] = []
     for i, from_id in enumerate(sorted_ids):

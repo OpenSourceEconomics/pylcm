@@ -15,6 +15,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import _lcm.simulation.simulate as simulation
+from _lcm.simulation import chunk_admission
+from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.residency import DeviceBufferFootprint
+from _lcm.typing import ArrayTree, PytreeValue
 from lcm import ExecutionConfig, Model
 from lcm.ages import AgeGrid
 from lcm_examples.iskhakov_et_al_2017 import dead, get_edges
@@ -82,7 +87,7 @@ def _egm_panel(value_storage: ValueStorage) -> pd.DataFrame:
         },
         ages=ages,
         regime_id_class=base.RegimeId,
-        initial_nodes=((40, "working_life"), (40, "retirement")),
+        initial_nodes={40: ("working_life", "retirement")},
         execution_config=_execution(value_storage),
     )
     params = get_full_params(n_periods=_EGM_N_PERIODS)
@@ -123,3 +128,65 @@ def test_budgeted_panel_of_stored_egm_policies_is_the_device_panel(
     stored = _egm_panel("host" if storage == "host" else tmp_path)
 
     pd.testing.assert_frame_equal(stored, _egm_panel("device"), check_exact=True)
+
+
+def _anchor_width_only(
+    *, population: int, alignment: int, agent_width: int
+) -> tuple[int, ...]:
+    """Admit the pinned agent width alone, so the population runs in chunks."""
+    return (-(-min(agent_width, population) // alignment) * alignment,)
+
+
+def test_each_chunk_turn_runs_on_the_memory_its_driver_handed_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chunks taking turns period by period see the driver's latest memory.
+
+    Before each turn the driver charges the waiting chunks' carries as parked
+    and hands the chunk its memory; the chunk's loop must run its period on
+    that memory, not on one it kept from its previous turn. Every admission
+    of the call therefore sees the carries the driver parked last.
+    """
+    parked: list[ArrayTree] = []
+    turns: list[int] = []
+    admissions: list[bool] = []
+    with_parked = SimulationMemory.with_parked
+    budget_snapshot = SimulationMemory.budget_snapshot
+    with_period = simulation._with_period
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def park(self: SimulationMemory, *, tree: ArrayTree) -> SimulationMemory:
+        parked.append(tree)
+        return with_parked(self, tree=tree)
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def snapshot(
+        self: SimulationMemory, *, additional: PytreeValue = ()
+    ) -> DeviceBufferFootprint:
+        if parked:
+            admissions.append(self.parked is parked[-1])
+        return budget_snapshot(self, additional=additional)
+
+    def record_turn(
+        *,
+        results: simulation.AgentChunkResults,
+        step: int,
+        period: frozendict[str, simulation.PeriodRegimeSimulationData],
+    ) -> simulation.AgentChunkResults:
+        turns.append(step)
+        return with_period(results=results, step=step, period=period)
+
+    monkeypatch.setattr(
+        chunk_admission, "_independent_outer_candidates", _anchor_width_only
+    )
+    monkeypatch.setattr(SimulationMemory, "with_parked", park)
+    monkeypatch.setattr(SimulationMemory, "budget_snapshot", snapshot)
+    monkeypatch.setattr(simulation, "_with_period", record_turn)
+    _egm_panel("host")
+
+    n_agents = len(_EGM_WEALTH)
+    # Every chunk runs a period before any runs the next.
+    assert turns == [step for step in range(_EGM_N_PERIODS) for _ in range(n_agents)]
+    assert len(parked) == _EGM_N_PERIODS * n_agents + 1
+    assert admissions
+    assert all(admissions)

@@ -8,29 +8,22 @@ they are re-exported here so engine-internal code can import everything from
 """
 
 from collections.abc import Hashable, Mapping, Sequence
-from dataclasses import Field
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
-    ClassVar,
+    Annotated,
     Literal,
     Protocol,
+    TypeVar,
     runtime_checkable,
 )
 
 import jax
 import numpy as np
 import numpy.typing as npt
+from beartype.vale import Is, IsInstance
 from jax import Array
 from jaxtyping import Int, Key
 
-from _lcm.egm.carry import EGMCarry
-from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
-from _lcm.egm.published_policy import (
-    EGMSimPolicy,
-    NBEGMGridPolicy,
-    NNBEGMSimPolicy,
-)
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
 
@@ -42,6 +35,7 @@ from lcm.typing import (
     Age,
     BoolND,
     ContinuousState,
+    DataclassInstance,
     DiscreteGridValue,  # noqa: F401
     DiscreteState,
     Float1D,
@@ -60,6 +54,19 @@ from lcm.typing import (
     TransitionFunctionName,
     ValueND,
 )
+lazy from _lcm.egm.carry import EGMCarry
+lazy from _lcm.egm.nested_floor import PreparedNestedFloor
+lazy from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
+lazy from _lcm.egm.published_policy import (
+    EGMSimPolicy,
+    NBEGMGridPolicy,
+    NNBEGMSimPolicy,
+)
+lazy from _lcm.execution.output_layout import StateAxesLeading
+lazy from _lcm.solution.host_values import _ViewPeriods
+lazy from lcm._solver_api.authority import _ArtifactLeafToken
+lazy from lcm._solver_api.stores import ValueStore
+lazy from lcm.solver_api import ArtifactKey
 
 # A time coordinate as a Python number: an integer period on a period axis, a float
 # age on an age axis. The kind says which axis a specialization was built for.
@@ -75,26 +82,54 @@ type LandingCheck = tuple[RegimeName, StateName] | QueryLandingCheck
 # `ParameterName` names one parameter on its own.
 type QualifiedName = str
 
-type RegimeNamesToIds = MappingProxyType[RegimeName, ScalarInt]
-type RegimeIdsToNames = MappingProxyType[int, RegimeName]
+# A `frozendict` whose entries beartype checks, for the places where a mapping
+# someone else built enters the engine (what a solver hands over). beartype checks
+# a `frozendict[K, V]` hint for the container type only, never a key or a value
+# (beartype/beartype#783); it checks one sampled entry of a `Mapping[K, V]`, and
+# `IsInstance[frozendict]` keeps the container a `frozendict`. ty reads the plain
+# `frozendict[K, V]`, so the value keeps hashing and `|`. Replace every use by
+# plain `frozendict[K, V]` once the locked beartype checks entries;
+# `test_plain_frozendict_hint_still_skips_its_entries` fails then.
+if TYPE_CHECKING:
+    type CheckedFrozenDict[K, V] = frozendict[K, V]
+else:
+    # A `TypeVar` alias, not a `type` statement: beartype checks nothing below a
+    # `type` alias subscripted with another subscripted `type` alias, so
+    # `CheckedFrozenDict[str, CheckedFrozenDict[str, int]]` would lose its inner
+    # level. Subscripting this one substitutes at once.
+    _K = TypeVar("_K")
+    _V = TypeVar("_V")
+    CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]
 
-type EconFunctionsMapping = MappingProxyType[FunctionName, EconFunction]
-type ConstraintFunctionsMapping = MappingProxyType[FunctionName, ConstraintFunction]
+type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
+type RegimeIdsToNames = frozendict[int, RegimeName]
 
-type TransitionFunctionsMapping = MappingProxyType[
-    RegimeName, MappingProxyType[TransitionFunctionName, TransitionFunction]
+if TYPE_CHECKING:
+    from lcm._solver_api.result import SolutionResult
+
+    type SolutionResultBoundary = SolutionResult
+else:
+    # Let each function report an invalid solution in its own terms.
+    # For example, simulate raises InvalidSimulationInputError. An automatic
+    # type check here would raise a generic error before simulate can do so.
+    type SolutionResultBoundary = object
+
+
+type EconFunctionsMapping = frozendict[FunctionName, EconFunction]
+type ConstraintFunctionsMapping = frozendict[FunctionName, ConstraintFunction]
+
+type TransitionFunctionsMapping = frozendict[
+    RegimeName, frozendict[TransitionFunctionName, TransitionFunction]
 ]
 
-type RegimeStates = MappingProxyType[StateName, Float1D | Int1D]
-type StatesPerRegime = MappingProxyType[RegimeName, RegimeStates]
+type RegimeStates = frozendict[StateName, Float1D | Int1D]
+type StatesPerRegime = frozendict[RegimeName, RegimeStates]
 
 # Post-canonicalization form — emitted by `canonicalize_initial_conditions`
 # and consumed by `validate_initial_conditions`, `simulate`, and persistence.
-# Read-protocol typing so callers don't have to wrap a dict in
-# `MappingProxyType` before passing it in; pylcm producers still wrap on
-# the way out to preserve immutability at runtime. Values are 1-D arrays
-# of length `n_agents`; the validator checks the rank-1 invariant.
-type InitialConditions = Mapping[
+# Model.simulate accepts a dictionary. The engine receives a frozen snapshot
+# with one array of length `n_agents` per state.
+type InitialConditions = frozendict[
     StateName | Literal["regime_id", "own_member"], Float1D | Int1D
 ]
 
@@ -109,6 +144,13 @@ type PRNGKeyND = Key[Array, "..."]
 # canonical-narrow `MappingLeaf` / `SequenceLeaf` instances survive.
 type ParamsLeaf = FloatND | IntND | BoolND | MappingLeaf | SequenceLeaf
 
+# A state's values as the caller supplied them, before the canonical cast: a float
+# array, or an integer array of any width (int64 with x64 enabled). A type alias
+# keeps the shape string: ruff's UP037 unquotes a jaxtyping shape written inline
+# in a signature, and jaxtyping refuses the bare `...` it leaves.
+type SuppliedStateValues = FloatND | Int[Array, "..."]
+
+
 # One argument of a user economic function, exactly as `EconFunction.__call__`
 # accepts it. Named so a call site binding such arguments can say so. Integer
 # arrays may have any width: with x64 enabled, states, actions and indices are
@@ -118,7 +160,7 @@ type EconFunctionArg = (
 )
 
 # The arguments of a user economic function, keyed by the names they reference.
-type EconFunctionKwargs = Mapping[ReferenceName, EconFunctionArg]
+type EconFunctionKwargs = frozendict[ReferenceName, EconFunctionArg]
 
 # A value array, or its abstract description: shape, dtype and sharding without data.
 # Programs are lowered against the abstract form and called with the concrete one.
@@ -131,18 +173,29 @@ type ValueTemplate = FloatND | jax.ShapeDtypeStruct
 type StaticWidth = int
 
 # One argument of a generated `QAndFFunction` or `MaxQOverAFunction`: an argument
-# of a user function, a per-regime mapping of value arrays or of flat params, or
-# the static width of a tiled program.
-type QAndFArg = (
-    EconFunctionArg
-    | Mapping[RegimeName, FloatND]
-    | Mapping[RegimeName, Mapping[QualifiedName, ParamsLeaf]]
-    | StaticWidth
-)
-type QAndFKwargs = Mapping[ReferenceName, QAndFArg]
+# of a user function, a per-regime mapping of value arrays or of flat params, the
+# engine's own tree of query arguments by query key, or the static width of a
+# tiled program.
+# The key the engine gives one policy query, such as `query_0`.
+type QueryKey = str
+# One query's arguments by name: user-function arguments next to the engine's own
+# entries, such as the projection operands.
+type QueryArguments = frozendict[str, PytreeValue]
+# The transfer parameters a query's projection reads, by operand name, stored in
+# its arguments under the projection entry.
+type ProjectionOperands = frozendict[str, PytreeValue]
+# The values a query's projection, guard and observation helpers may read, by name:
+# projection operands, source states, period, age and physical frames.
+type AvailableOperands = frozendict[str, PytreeValue]
+
+# The arguments a Q-and-F reader receives by name. Python collects **kwargs in a
+# dict, so a caller freezes them before handing them on.
+type QAndFKwargs = frozendict[ReferenceName, PytreeValue] | EconFunctionKwargs
+# One argument of a Q-and-F reader: any value of a query's or a cell's arguments.
+type QAndFArg = PytreeValue
 
 # A value tree as the engine hands it to JAX: arrays and Python scalars at the
-# leaves, nested in tuples, lists and string-keyed mappings. The beartype claw
+# leaves, nested in tuples and frozen string-keyed mappings. The beartype claw
 # checks the outer levels of a recursive alias; ty checks every level.
 type ArrayTree = (
     ValueND
@@ -150,8 +203,7 @@ type ArrayTree = (
     | int
     | float
     | tuple[ArrayTree, ...]
-    | list[ArrayTree]
-    | Mapping[str, ArrayTree]
+    | frozendict[str, ArrayTree]
     | None
 )
 
@@ -159,8 +211,7 @@ type ArrayTree = (
 type ShapeDtypeTree = (
     jax.ShapeDtypeStruct
     | tuple[ShapeDtypeTree, ...]
-    | list[ShapeDtypeTree]
-    | Mapping[str, ShapeDtypeTree]
+    | frozendict[str, ShapeDtypeTree]
     | None
 )
 
@@ -169,11 +220,11 @@ type ShapeDtypeTree = (
 #   as `EGMCarry` or a published policy, which the claw checks as a whole;
 # - a leaf may also be a host NumPy array or scalar.
 # Every `ArrayTree` is a `PytreeValue`; naming it as a member keeps that true for
-# ty, which would otherwise hold `list[ArrayTree]` apart from `list[PytreeValue]`.
+# ty through the recursive members.
 type PytreeValue = (
     ArrayTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | np.generic
     | bool
     | int
@@ -181,10 +232,8 @@ type PytreeValue = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[PytreeValue, ...]
-    | list[PytreeValue]
-    | Mapping[str, PytreeValue]
+    | frozendict[str, PytreeValue]
     | None
 )
 
@@ -200,7 +249,7 @@ else:
 
 # A value tree whose mapping levels may be keyed by name or by period, at any depth,
 # as the solve and the simulation hold their per-period inputs, outputs and
-# intermediates: inside tuples of roots, below a regime name, or in a list of chunk
+# intermediates: inside tuples of roots, below a regime name, or in a tuple of chunk
 # results. It names `PytreeValue`'s members itself rather than `PytreeValue`: beartype
 # cannot build a check for an alias over `PytreeValue` with further
 # self-references, and this self-contained form stays checkable in any union. The
@@ -210,7 +259,7 @@ type PytreeByPeriod = (
     _PytreeValueForTy
     | ArrayTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | np.generic
     | bool
     | int
@@ -218,11 +267,9 @@ type PytreeByPeriod = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[PytreeByPeriod, ...]
-    | list[PytreeByPeriod]
-    | Mapping[str, PytreeByPeriod]
-    | Mapping[int, PytreeByPeriod]
+    | frozendict[str, PytreeByPeriod]
+    | frozendict[int, PytreeByPeriod]
     | None
 )
 
@@ -234,8 +281,7 @@ type ShapeDtypePytree = (
     | SequenceLeaf
     | DataclassInstance
     | tuple[ShapeDtypePytree, ...]
-    | list[ShapeDtypePytree]
-    | Mapping[str, ShapeDtypePytree]
+    | frozendict[str, ShapeDtypePytree]
     | None
 )
 
@@ -258,7 +304,7 @@ type ArgumentTree = (
     | ArrayTree
     | ShapeDtypeTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | jax.ShapeDtypeStruct
     | np.generic
     | bool
@@ -267,30 +313,56 @@ type ArgumentTree = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[ArgumentTree, ...]
-    | list[ArgumentTree]
-    | Mapping[str, ArgumentTree]
+    | frozendict[str, ArgumentTree]
     | None
 )
 
-if TYPE_CHECKING:
-    from lcm.solver_api import ArtifactKey
+# A concrete argument tree after simulation operand placement: every numeric
+# leaf is a device array; params leaves and `None` pass through, and a dataclass
+# node is rebuilt around its placed fields. The beartype claw checks only the
+# outer levels of a recursive alias.
+type DeviceTree = (
+    jax.Array
+    | MappingLeaf
+    | SequenceLeaf
+    | DataclassInstance
+    | tuple[DeviceTree, ...]
+    | frozendict[str, DeviceTree]
+    | None
+)
 
-    # ty keeps mapping keys invariant, so `Mapping[Hashable, ...]` admits no mapping
+# Any argument tree after simulation operand placement: a `DeviceTree` whose
+# leaves may also be `jax.ShapeDtypeStruct` templates, which pass through.
+type PlacedTree = (
+    DeviceTree
+    | jax.ShapeDtypeStruct
+    | tuple[PlacedTree, ...]
+    | frozendict[str, PlacedTree]
+)
+
+
+if TYPE_CHECKING:
+    # ty keeps mapping keys invariant, so `frozendict[Hashable, ...]` admits no mapping
     # with narrower keys; the key types that reach a footprint are named for ty.
-    type _FootprintValueForTy = (
+    type _FootprintViewOrTree = (
         PytreeByPeriod
+        | _ViewPeriods[FloatND]
+        | _ViewPeriods[SimulationPolicy]
         | ArgumentTree
-        | Mapping[tuple[str, str], FootprintTree]
-        | Mapping[tuple[str, ArtifactKey], FootprintTree]
-        | Mapping[int, FootprintTree]
-        | Mapping[str, FootprintTree]
+        | frozendict[tuple[str, str], FootprintTree]
+        | frozendict[tuple[str, ArtifactKey], FootprintTree]
+        | frozendict[int, FootprintTree]
+        | frozendict[str, FootprintTree]
     )
 else:
-    # beartype checks `Mapping[Hashable, ...]` below against any key type; naming the
+    # beartype checks `frozendict[Hashable, ...]` below against any key type; naming the
     # other recursive aliases here would stop it from building the check.
-    type _FootprintValueForTy = None
+    # Resolve the view only when checking a value. Its module imports the
+    # footprint routines and sampling a view would copy a value to the device.
+    type _FootprintViewOrTree = Annotated[
+        object, Is[lambda value: isinstance(value, _ViewPeriods)]
+    ]
 
 # A tree whose device buffers are measured or registered: any JAX pytree of arrays,
 # host values (complex process-grid scalars among them) and `jax.ShapeDtypeStruct`
@@ -298,11 +370,11 @@ else:
 # periods, edges or other hashable keys. The beartype claw checks only the outer
 # levels of a recursive alias.
 type FootprintTree = (
-    _FootprintValueForTy
+    _FootprintViewOrTree
     | ArrayTree
     | ShapeDtypeTree
     | ValueND
-    | HostArray
+    | ReadOnlyHostArray
     | jax.ShapeDtypeStruct
     | np.generic
     | bool
@@ -312,36 +384,36 @@ type FootprintTree = (
     | MappingLeaf
     | SequenceLeaf
     | DataclassInstance
-    | _PluginPytree
     | tuple[FootprintTree, ...]
-    | list[FootprintTree]
-    | Mapping[Hashable, FootprintTree]
+    | frozendict[Hashable, FootprintTree]
+    | None
+)
+
+
+# Solvers can define their own frozen records. The artifact validator checks
+# the exact class, fields and array shapes against the solver declaration.
+# A record or tuple can contain an absent child.
+type ArtifactPayload = (
+    jax.Array
+    | ReadOnlyHostArray
+    | np.generic
+    | bool
+    | int
+    | float
+    | DataclassInstance
+    | tuple[ArtifactPayload, ...]
     | None
 )
 
 if TYPE_CHECKING:
-    from _lcm.solution.solver_diagnostics import SolverDiagnostics
-    from lcm._solver_api.replay import ContinuationArtifact
-
-    # A payload a solver publishes under an artifact key: a simulation policy, a
-    # continuation artifact, solver diagnostics, or a value tree.
-    type ArtifactPayload = (
-        SimulationPolicy | ContinuationArtifact | SolverDiagnostics | PytreeValue
-    )
-    # A solver plugin's continuation artifact, which a value tree may carry.
-    type _PluginPytree = ContinuationArtifact
+    type UncheckedArtifact = ArtifactPayload
 else:
-    # Solver plugins publish payload classes of their own; the claw checks nothing
-    # here rather than run `isinstance` against a protocol on plugin objects.
-    type ArtifactPayload = object
-    # A plugin artifact inside a value tree is checked as the registered
-    # dataclass it is, never against the protocol.
-    type _PluginPytree = DataclassInstance
+    # Let the validator check a solver's input before any automatic check
+    # can inspect its fields or run code on a foreign object.
+    type UncheckedArtifact = object
+
 
 if TYPE_CHECKING:
-    from _lcm.execution.output_layout import StateAxesLeading
-    from lcm._solver_api.authority import _ArtifactLeafToken
-
     # A child handed to a registered pytree's `unflatten`:
     # - a concrete or traced array, or a host array or scalar, during calls;
     # - a `jax.ShapeDtypeStruct` or a `jax.stages.ArgInfo` during AOT lowering;
@@ -350,7 +422,7 @@ if TYPE_CHECKING:
     # - `None` for an absent leaf.
     type PytreeChild = (
         ValueND
-        | HostArray
+        | ReadOnlyHostArray
         | np.generic
         | jax.ShapeDtypeStruct
         | jax.stages.ArgInfo
@@ -368,13 +440,6 @@ else:
     type PytreeChild = object
 
 
-if TYPE_CHECKING:
-    from _lcm.egm.nested_floor import PreparedNestedFloor
-else:
-    # The floor module imports these aliases; its accessor checks the exact record.
-    # A prepared bank is a dataclass; its numeric/status schema stays with that owner.
-    type PreparedNestedFloor = DataclassInstance
-
 # A runtime annotation object. Python admits any value as an annotation, including
 # `Annotated` and `Literal` forms, so each consumer classifies the forms it reads.
 type AnnotationForm = object  # noqa: PAN001 - an annotation may be any expression's value, and `Annotated` metadata any object
@@ -383,8 +448,7 @@ type AnnotationForm = object  # noqa: PAN001 - an annotation may be any expressi
 type ShardingTree = (
     jax.sharding.Sharding
     | tuple[ShardingTree, ...]
-    | list[ShardingTree]
-    | Mapping[str, ShardingTree]
+    | frozendict[str, ShardingTree]
     | None
 )
 
@@ -398,43 +462,111 @@ type LoweringDescriptor = (
     | bytes
     | tuple[LoweringDescriptor, ...]
     | frozenset[LoweringDescriptor]
-    | MappingProxyType[LoweringDescriptor, LoweringDescriptor]
+    | frozendict[LoweringDescriptor, LoweringDescriptor]
     | None
 )
 
+# `json.loads` builds lists and dicts, and `json.dumps` writes any sequence or
+# mapping: that shape is fixed by Python's `json` module. Give the type checker
+# only read operations on an object node, so a reader cannot insert a value.
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+
+    class _JSONObject[V](Protocol):
+        """Read a JSON object node without modifying it."""
+
+        def items(self) -> Iterable[tuple[str, V]]: ...
+        def __getitem__(self, key: str, /) -> V: ...
+        def __iter__(self) -> Iterator[str]: ...
+        def __len__(self) -> int: ...
+else:
+    type _JSONObject[V] = dict[str, V] | frozendict[str, V]  # noqa: IMM002 - `json.loads` builds dicts: the shape of Python's `json` module
+
 # A value that `json.dumps` writes and `json.loads` reads back.
-type JSONValue = JSONScalar | Sequence[JSONValue] | Mapping[str, JSONValue] | None
+type JSONValue = JSONScalar | Sequence[JSONValue] | _JSONObject[JSONValue] | None  # noqa: IMM002 - `json.loads` builds lists: the shape of Python's `json` module
+# A published JSON tree with immutable object and array nodes.
+type FrozenJSONValue = (
+    JSONScalar | tuple[FrozenJSONValue, ...] | frozendict[str, FrozenJSONValue] | None
+)
 
 # A host NumPy operand, as opposed to a device `jax.Array`.
 type HostArray = npt.NDArray[np.generic]
 
 
-@runtime_checkable
-class DataclassInstance(Protocol):
-    """An instance of any dataclass."""
-
-    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001 - a dataclass field may hold any value
+def _is_read_only(array: npt.NDArray[np.generic]) -> bool:
+    """Return whether NumPy refuses writes to `array`."""
+    return not array.flags.writeable
 
 
-type Params = Mapping[
+# A host NumPy array that refuses writes, for an array stored in an object or a cache.
+type ReadOnlyHostArray = Annotated[npt.NDArray[np.generic], Is[_is_read_only]]
+
+# A read-only host array of row numbers, such as the rows a component job simulated.
+type ReadOnlyRowHostArray = Annotated[npt.NDArray[np.int64], Is[_is_read_only]]
+
+# A read-only host array of Booleans, such as a row activation mask.
+type ReadOnlyBoolHostArray = Annotated[npt.NDArray[np.bool_], Is[_is_read_only]]
+
+
+# What `read_only_host_array` accepts: a host or device array, a scalar, or a
+# tuple of them, such as a random address's words.
+type HostArraySource = (
+    npt.NDArray[np.generic]
+    | jax.Array
+    | np.generic
+    | bool
+    | int
+    | float
+    | tuple[HostArraySource, ...]
+)
+
+
+def read_only_host_array(
+    *, value: HostArraySource, dtype: np.dtype | type[np.generic] | None = None
+) -> ReadOnlyHostArray:
+    """Return `value` as a host array that refuses writes, never flipping a caller's.
+
+    A read-only NumPy array can share storage with an older writable view.
+    Copy each caller array, including empty arrays, so the declaration owns
+    both its data and its shape and write flag.
+    """
+    array = np.asarray(
+        value, dtype=dtype, copy=True if isinstance(value, np.ndarray) else None
+    )
+    array.flags.writeable = False
+    return array
+
+
+def frozen_host_array[Array: np.ndarray](array: Array) -> Array:
+    """Mark an array the engine has just built read-only, and return it.
+
+    Only for an array no one else holds: a fresh result of `np.empty`, `astype`,
+    fancy indexing or arithmetic. A value that may be a caller's array goes
+    through `read_only_host_array` instead.
+    """
+    array.flags.writeable = False
+    return array
+
+
+type Params = frozendict[
     str,
-    ParamsLeaf | Mapping[str, ParamsLeaf | Mapping[str, ParamsLeaf]],
+    ParamsLeaf | frozendict[str, ParamsLeaf | frozendict[str, ParamsLeaf]],
 ]
 
 # Internal regime parameters: A flat mapping with function-qualified names.
 # Keys are always function-qualified (e.g., "utility__risk_aversion",
 # "koopmans_aggregator__discount_factor"). Values are canonical-dtype JAX arrays or
 # canonical-narrow container leaves.
-type FlatRegimeParams = MappingProxyType[
+type FlatRegimeParams = frozendict[
     QualifiedName, FloatND | IntND | BoolND | MappingLeaf | SequenceLeaf
 ]
 # The `edges` level of the internal params: per source regime, the flat params of
 # the callables its edges declare, keyed by their declaration path below
 # `params["edges"][source]` joined by the qname delimiter.
-type FlatEdgeParams = MappingProxyType[RegimeName, FlatRegimeParams]
+type FlatEdgeParams = frozendict[RegimeName, FlatRegimeParams]
 # Every regime's own flat params under its name, and the edge level under
 # `"edges"`.
-type FlatParams = MappingProxyType[RegimeName, FlatRegimeParams | FlatEdgeParams]
+type FlatParams = frozendict[RegimeName, FlatRegimeParams | FlatEdgeParams]
 
 # Immutable templates, used internally. Within a regime, a key is either:
 # - a function name ⇒ that function's params (`{param: type-string}`)
@@ -442,20 +574,18 @@ type FlatParams = MappingProxyType[RegimeName, FlatRegimeParams | FlatEdgeParams
 #   laws nest one level deeper (`{next_state: {param: type-string}}`); a joint
 #   kernel additionally owns role branches for its support and probabilities
 #   (`{kernel: {support: {...}, probabilities: {...}}}`).
-type RegimeParamsTemplateNode = str | MappingProxyType[str, RegimeParamsTemplateNode]
-type RegimeParamsTemplate = MappingProxyType[
-    FunctionName | RegimeName, MappingProxyType[str, RegimeParamsTemplateNode]
+type RegimeParamsTemplateNode = str | frozendict[str, RegimeParamsTemplateNode]
+type RegimeParamsTemplate = frozendict[
+    FunctionName | RegimeName, frozendict[str, RegimeParamsTemplateNode]
 ]
 # One source's branch of the `edges` template: nested by declaration path below
 # `params["edges"][source]`, so its first level mixes parameters (a law over all
 # targets) and target names.
-type EdgeParamsTemplate = MappingProxyType[str, RegimeParamsTemplateNode]
+type EdgeParamsTemplate = frozendict[str, RegimeParamsTemplateNode]
 # One branch per regime, plus an `"edges"` branch mapping each source regime to
 # its `EdgeParamsTemplate` when any source's edges declare a parameter.
-type ParamsTemplate = MappingProxyType[RegimeName, RegimeParamsTemplate]
+type ParamsTemplate = frozendict[RegimeName, RegimeParamsTemplate]
 
-# Type aliases for value function arrays
-type PeriodToRegimeToVArr = MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]
 # The payload classes the shipped replay routes declare. A regime's own
 # `SimulationPhase.replay_route` names which one it publishes and under which
 # `ReplayMode`; this alias only spells the union of those declarations.
@@ -465,9 +595,38 @@ type SimulationPolicy = (
 # Sparse over regimes: the inner mapping carries an entry only for regimes
 # whose kernels publish a simulation policy. Regimes that publish none are
 # absent — callers must not assume the full regime keyset.
-type PeriodToRegimeToSimulationPolicy = MappingProxyType[
-    int, MappingProxyType[RegimeName, SimulationPolicy]
-]
+# Each is one of:
+# - the frozendict a solve builds on the device
+# - the read-through view (`_ViewPeriods` in `_lcm.solution.host_values`) of what
+#   a solve kept in host memory or on disk, handing out a device copy of each
+#   entry it is asked for
+# - for values, a result's `ValueStore`, which reads each entry on lookup
+if TYPE_CHECKING:
+    # Value function arrays by period and regime.
+    type PeriodToRegimeToVArr = (
+        frozendict[int, frozendict[RegimeName, FloatND]]
+        | _ViewPeriods[FloatND]
+        | ValueStore
+    )
+    type PeriodToRegimeToSimulationPolicy = (
+        frozendict[int, frozendict[RegimeName, SimulationPolicy]]
+        | _ViewPeriods[SimulationPolicy]
+    )
+else:
+    # A type check must not fetch a value function. For example, reading
+    # solution.values[0]["working"] can load an array from disk or copy it
+    # to the GPU. Check the type of the store or view without reading an entry.
+    # ValueStore checks each row when it accepts a solver's table.
+    type PeriodToRegimeToVArr = (
+        frozendict[int, frozendict[RegimeName, object]]
+        | Annotated[
+            object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
+        ]
+    )
+    type PeriodToRegimeToSimulationPolicy = (
+        frozendict[int, frozendict[RegimeName, object]]
+        | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
+    )
 
 
 @runtime_checkable
@@ -549,7 +708,7 @@ class RegimeTransitionFunction(Protocol):
         self,
         *args: EconFunctionArg,
         **kwargs: EconFunctionArg,
-    ) -> MappingProxyType[RegimeName, FloatND]: ...
+    ) -> frozendict[RegimeName, FloatND]: ...
 
 
 @runtime_checkable
@@ -568,7 +727,7 @@ class VmappedRegimeTransitionFunction(Protocol):
         self,
         *args: EconFunctionArg,
         **kwargs: EconFunctionArg,
-    ) -> MappingProxyType[RegimeName, FloatND]: ...
+    ) -> frozendict[RegimeName, FloatND]: ...
 
 
 @runtime_checkable
@@ -584,7 +743,7 @@ class QAndFFunction[Output: PytreeValue = tuple[FloatND, BoolND]](Protocol):
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -606,7 +765,7 @@ class MaxQOverAFunction[
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -631,7 +790,7 @@ class EGMStepFunction[Output: PytreeValue = tuple[FloatND, EGMCarry, EGMSimPolic
     def __call__(
         self,
         *,
-        next_regime_to_continuation: MappingProxyType[RegimeName, EGMCarry],
+        next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         _lcm_stochastic_node_width: int | None = None,
         _lcm_cell_width: int | None = None,
         _lcm_savings_point_width: int | None = None,
@@ -674,7 +833,7 @@ class ArgmaxQOverAFunction[Output: PytreeValue = tuple[IntND, FloatND]](Protocol
 
     def __call__(
         self,
-        next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **kwargs: QAndFArg,
     ) -> Output: ...
 
@@ -702,21 +861,18 @@ class NextStateSimulationFunction(Protocol):
     def __call__(
         self,
         **kwargs: FloatND | IntND | Period | Age | MappingLeaf | SequenceLeaf,
-    ) -> MappingProxyType[
-        RegimeName, MappingProxyType[str, DiscreteState | ContinuousState]
-    ]: ...
+    ) -> frozendict[RegimeName, frozendict[str, DiscreteState | ContinuousState]]: ...
 
 
 @runtime_checkable
 class NextStateSolutionFunction(Protocol):
     """The function that computes one target's next states during the solution.
 
-    Returns a flat mapping `{next_<state>: array}`. The mapping is the plain
-    dict the `dags` composition returns.
+    Returns a frozen table with one array per next state.
 
     """
 
     def __call__(
         self,
         **kwargs: EconFunctionArg,
-    ) -> Mapping[TransitionFunctionName, DiscreteState | ContinuousState]: ...
+    ) -> frozendict[TransitionFunctionName, DiscreteState | ContinuousState]: ...

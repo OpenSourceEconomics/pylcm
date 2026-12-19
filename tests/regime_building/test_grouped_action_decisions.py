@@ -40,7 +40,7 @@ def _decision_cell(
         action_names=("choice",),
         block_width=3,
         members=SELF,
-        weights={"self": jnp.float32(1.0)},
+        weights=frozendict({"self": jnp.float32(1.0)}),
     )
     result = cast(
         "CollectiveHardMaxResult",

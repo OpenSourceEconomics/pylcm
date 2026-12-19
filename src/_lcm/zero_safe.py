@@ -64,6 +64,9 @@ not interchangeable and one of them carries a claim about what the caller has
 already established, so the call site says which is which.
 """
 
+import functools
+import operator
+
 import jax.numpy as jnp
 
 from _lcm.probability import (
@@ -414,3 +417,161 @@ def _largest_selected(
     largest = jnp.max(jnp.where(selected, exponents, absent), axis=-1, keepdims=True)
     has_selected = jnp.any(selected, axis=-1, keepdims=True)
     return jnp.where(has_selected, largest, 0 if fallback is None else fallback)
+
+
+def compare_swap_values(
+    *, left: FloatND, right: FloatND, ascending: bool
+) -> tuple[FloatND, FloatND]:
+    """Order two arrays while preserving both original operands.
+
+    ``minimum``/``maximum`` supply the canonical numeric order, including
+    ``-0 < +0`` and infinities, but each returns NaN when exactly one operand is
+    NaN. Used as a compare-swap pair they would therefore duplicate the NaN and
+    discard the finite operand. The two explicit NaN branches restore that
+    operand before returning the pair. When both operands are NaN they are
+    swapped, so even distinct payloads remain a permutation; NaNs form the
+    terminal invalid-input equivalence class and still poison the final sum.
+    """
+    left_arr, right_arr = jnp.broadcast_arrays(jnp.asarray(left), jnp.asarray(right))
+    left_is_nan = jnp.isnan(left_arr)
+    right_is_nan = jnp.isnan(right_arr)
+
+    lower = jnp.where(
+        left_is_nan,
+        right_arr,
+        jnp.where(right_is_nan, left_arr, jnp.minimum(left_arr, right_arr)),
+    )
+    upper = jnp.where(
+        left_is_nan,
+        left_arr,
+        jnp.where(right_is_nan, right_arr, jnp.maximum(left_arr, right_arr)),
+    )
+    return (lower, upper) if ascending else (upper, lower)
+
+
+def value_order_network(
+    n_items: int,
+) -> tuple[tuple[int, int, bool], ...]:
+    """Return a static O(K log² K) compare-swap network for arbitrary ``K``."""
+    return _bitonic_sort(lo=0, n=n_items, ascending=True)
+
+
+def _greatest_power_of_two_less_than(n: int) -> int:
+    """Return the largest power of two strictly below `n` (one for `n <= 1`)."""
+    out = 1
+    while out < n:
+        out *= 2
+    return out // 2
+
+
+def _bitonic_merge(
+    *, lo: int, n: int, ascending: bool
+) -> tuple[tuple[int, int, bool], ...]:
+    """Return the compare-swaps merging the bitonic run `[lo, lo + n)`."""
+    if n <= 1:
+        return ()
+    split = _greatest_power_of_two_less_than(n)
+    return (
+        *((i, i + split, ascending) for i in range(lo, lo + n - split)),
+        *_bitonic_merge(lo=lo, n=split, ascending=ascending),
+        *_bitonic_merge(lo=lo + split, n=n - split, ascending=ascending),
+    )
+
+
+def _bitonic_sort(
+    *, lo: int, n: int, ascending: bool
+) -> tuple[tuple[int, int, bool], ...]:
+    """Return the compare-swaps sorting `[lo, lo + n)` in the given direction."""
+    if n <= 1:
+        return ()
+    split = n // 2
+    return (
+        *_bitonic_sort(lo=lo, n=split, ascending=not ascending),
+        *_bitonic_sort(lo=lo + split, n=n - split, ascending=ascending),
+        *_bitonic_merge(lo=lo, n=n, ascending=ascending),
+    )
+
+
+def sum_terms_in_value_order(*, terms: tuple[FloatND, ...]) -> FloatND:
+    """Sum arrays in ascending value order, compensating every rounding error.
+
+    The order of the sum depends only on the multiset of values, never on the
+    position a term arrived in, so neither regime ids nor regime names reach it.
+    A regime mixture and the probability mass it is divided by are both summed
+    this way, under `GridSearch` and under `FactoredGridSearch`.
+
+    Ascending order puts the most negative terms first, so a plain fold can
+    overflow on the way (four terms of `-max / 4`) or lose a residual that
+    cancellation exposes (`-L + 0 + 1 + L` folds to `0`). From three terms on,
+    the fold is therefore compensated: each addition's rounding error is
+    recovered exactly by a two-sum and the errors are added back once at the
+    end. Where a term is large enough for a partial sum to overflow, all terms
+    are first scaled down by one fixed power of two and the result scaled back,
+    which is exact. With all terms finite, the result is within `u |S| + K**2
+    u**2 sum |x|` of the exact sum `S` of the `K` terms, `u` the unit roundoff:
+    one rounding of the result, plus the rounding of the folded errors, which
+    matters only when the terms cancel by more than `1 / (K**2 u)`. Short of
+    that, the result is one of the two floats next to `S`, and it is `S` itself
+    whenever `S` is representable: non-negative probabilities that sum to one
+    sum to exactly one. It is not correctly rounded in every case: an exact
+    sum within `K**2 u**2 sum |x|` of a rounding midpoint can round to the far
+    side. Errors that fall below the normal range are lost on a backend that
+    flushes subnormals.
+
+    A sum with an infinite or NaN term is the plain fold in the same order, as
+    before, and so is any sum of one or two terms: one addition has no
+    intermediate to lose.
+
+    Args:
+        terms: One or more broadcast-compatible arrays.
+
+    Returns:
+        Their sum, in ascending value order per cell.
+
+    """
+    ordered = terms
+    for left, right, ascending in value_order_network(len(terms)):
+        lower, upper = compare_swap_values(
+            left=ordered[left], right=ordered[right], ascending=ascending
+        )
+        ordered = tuple(
+            lower if index == left else upper if index == right else term
+            for index, term in enumerate(ordered)
+        )
+    plain = functools.reduce(operator.add, ordered)
+    if len(ordered) <= _MAX_ORDER_FREE_AXIS_LENGTH:
+        return plain
+    return _compensated_fold(ordered=ordered, plain=plain)
+
+
+def _compensated_fold(*, ordered: tuple[FloatND, ...], plain: FloatND) -> FloatND:
+    """Fold `ordered` left to right, adding every rounding error back once."""
+    dtype = jnp.result_type(*ordered)
+    finfo = jnp.finfo(dtype)
+    # Partial sums are bounded by `K` times the largest term; a margin of four
+    # also covers the intermediates of the two-sum.
+    headroom = 2 + (len(ordered) - 1).bit_length()
+    largest = functools.reduce(jnp.maximum, (jnp.abs(t) for t in ordered))
+    down = jnp.where(
+        largest >= jnp.asarray(2.0 ** (finfo.maxexp - headroom), dtype),
+        jnp.asarray(2.0**-headroom, dtype),
+        jnp.asarray(1.0, dtype),
+    )
+    scaled = tuple(t * down for t in ordered)
+    total = scaled[0]
+    error = jnp.zeros_like(total)
+    for term in scaled[1:]:
+        total, rounding = _two_sum(left=total, right=term)
+        error = error + rounding
+    # `+ 0` would turn the sum of negative zeros positive.
+    compensated = jnp.where(error == 0, total, total + error) / down
+    finite = functools.reduce(operator.and_, (jnp.isfinite(t) for t in ordered))
+    return jnp.where(finite, compensated, plain)
+
+
+def _two_sum(*, left: FloatND, right: FloatND) -> tuple[FloatND, FloatND]:
+    """Return `left + right` rounded and its exact rounding error (Knuth)."""
+    total = left + right
+    left_part = total - right
+    right_part = total - left_part
+    return total, (left - left_part) + (right - right_part)

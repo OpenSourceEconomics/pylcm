@@ -38,6 +38,7 @@ from lcm.typing import (
     ScalarInt,
     StateName,
 )
+lazy from _lcm.egm.continuation import _blend_passive_axes
 
 
 def read_finite_nbegm_choices(
@@ -59,8 +60,6 @@ def read_finite_nbegm_choices(
     collect_continuation_read_counts: bool,
 ) -> FiniteNEGMQueryResult | tuple[FiniteNEGMQueryResult, ContinuationReadCounts]:
     """Validate each native O tuple and fold nodewise before passive interpolation."""
-    from _lcm.egm.continuation import _blend_passive_axes  # noqa: PLC0415
-
     authority = query.model.authority
     outer, topology, role_queries = _validate_finite_nbegm_query_rows(
         query=query,
@@ -96,15 +95,17 @@ def read_finite_nbegm_choices(
         common_gradients = read_at_codes(
             array=row_gradients, positions=action_positions
         )
-        actual = {
-            **pool,
-            **{
-                name: values[position]
-                for name, values, position in zip(
-                    action_names, action_values, index, strict=True
-                )
-            },
-        }
+        actual = frozendict(
+            {
+                **pool,
+                **{
+                    name: values[position]
+                    for name, values, position in zip(
+                        action_names, action_values, index, strict=True
+                    )
+                },
+            }
+        )
         keeper = (
             actual[outer.outer_state]
             if keeper_function is None
@@ -120,7 +121,7 @@ def read_finite_nbegm_choices(
                 if outer_index == 0
                 else jnp.asarray(outer.outer_nodes[outer_index - 1], dtype=grid.dtype)
             )
-            chosen = {**actual, outer.outer_post_decision: identity}
+            chosen = frozendict({**actual, outer.outer_post_decision: identity})
             resources, eligible, domain = _finite_nbegm_publication_inputs(
                 query=reader, pool=chosen, floor=floor
             )
@@ -352,7 +353,7 @@ def _read_finite_nb_owned_corners(
 
     def resources_at(liquid: ScalarFloat) -> ScalarFloat:
         return _evaluate(
-            function=resources_function, pool={**pool, liquid_state: liquid}
+            function=resources_function, pool=frozendict({**pool, liquid_state: liquid})
         )
 
     resource_slope = jax.grad(resources_at)(pool[liquid_state])

@@ -27,8 +27,6 @@ without one.
 
 import dataclasses
 import logging
-from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -64,7 +62,7 @@ class DissolutionFallback:
     """The period in which the agent found no feasible action."""
     regime: RegimeName
     """The regime it had entered."""
-    state: MappingProxyType[str, float | str]
+    state: frozendict[str, float | str]
     """Its full realised state in that regime, in declared coordinates."""
     source: RegimeName
     """The regime whose gate the agent passed open, which supplies the route."""
@@ -96,7 +94,7 @@ class RerouteOutcome:
 def reroute_rows_without_feasible_action(
     *,
     regime_name: RegimeName,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     empty: Bool1D,
     entered_through: Int1D,
     source_roles: Int1D,
@@ -137,7 +135,7 @@ def reroute_rows_without_feasible_action(
     # Every leg projects from the same original target state. A self-target
     # leg may overwrite the carrier below; later legs must not compose their
     # projections with that write.
-    original_target_states = dict(states[regime_name])
+    original_target_states = states[regime_name]
     rerouted = jnp.zeros_like(empty)
     fallback_ids = jnp.full_like(agent_regime_ids, -1)
     for source_name, source in regimes.items():
@@ -155,25 +153,28 @@ def reroute_rows_without_feasible_action(
             projector = leg.fallback_state_projector
             projected = _call_vmapped_with_accepted_kwargs(
                 func=projector,
+                calls=edge.population_calls,
                 batched_kwargs=original_target_states,
-                static_kwargs={
-                    **bind_provenance_params(
-                        provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
-                        flat_params=flat_params,
-                        source_name=source_name,
-                        target_name=regime_name,
-                    ),
-                    **bind_edge_period_context(
-                        func=projector, fold_period=period, fold_age=age
-                    ),
-                },
+                static_kwargs=frozendict(
+                    {
+                        **bind_provenance_params(
+                            provenance=projector.arg_provenance,  # ty: ignore[missing-attribute]
+                            flat_params=flat_params,
+                            source_name=source_name,
+                            target_name=regime_name,
+                        ),
+                        **bind_edge_period_context(
+                            func=projector, fold_period=period, fold_age=age
+                        ),
+                    }
+                ),
                 axis_size=int(empty.shape[0]),
             )
             states = _advance_states_for_agents(
                 states_per_regime=states,
-                next_states_per_regime=MappingProxyType(
+                next_states_per_regime=frozendict(
                     {
-                        leg.realized_fallback.regime: MappingProxyType(
+                        leg.realized_fallback.regime: frozendict(
                             dict(projected)  # ty: ignore[no-matching-overload]
                         )
                     }

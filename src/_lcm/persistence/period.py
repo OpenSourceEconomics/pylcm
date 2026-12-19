@@ -5,9 +5,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 
 import h5py
 import numpy as np
@@ -21,14 +19,18 @@ from _lcm.persistence.solution import (
     _validate_archive_structure,
     _write_payload_entry,
 )
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue
+from _lcm.utils.containers import freeze_json
 
 # Version 2 stores value arrays with the trailing member axis.
 PERIOD_ARCHIVE_SCHEMA = 2
 
 
-def write_period_archive(
-    *, path: Path, metadata: Mapping[str, JSONValue], arrays: Mapping[str, np.ndarray]
+def write_period_archive[Payload: np.ndarray](
+    *,
+    path: Path,
+    metadata: frozendict[str, FrozenJSONValue],
+    arrays: frozendict[str, Payload],
 ) -> str:
     """Publish one complete archive atomically and return its manifest identity."""
     descriptor, filename = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -38,17 +40,22 @@ def write_period_archive(
         with h5py.File(temporary, "w") as archive:
             payloads = archive.create_group("payloads")
             entries = {}
-            for index, (name, array) in enumerate(arrays.items()):
+            # The manifest is serialised, so payload addresses follow the names in
+            # a canonical order rather than the order the arrays were written in.
+            for index, name in enumerate(sorted(arrays)):
+                # Payloads are stored read-only; a view leaves the caller's flag alone.
+                leaf = np.asarray(arrays[name]).view()
+                leaf.flags.writeable = False
                 entries[name] = _write_payload_entry(
                     payloads=payloads,
                     address=f"{index:08d}",
                     prepared=_PreparedPayload(
-                        identity=MappingProxyType({"name": name}),
+                        identity=frozendict({"name": name}),
                         payload_kind="array",
                         leaf_paths=((),),
-                        leaves=(np.asarray(array),),
+                        leaves=(leaf,),
                     ),
-                )
+                ).entry
             encoded = json.dumps(
                 {
                     "schema": PERIOD_ARCHIVE_SCHEMA,
@@ -82,8 +89,11 @@ def write_period_archive(
 
 def read_period_archive(
     *, path: Path
-) -> tuple[dict[str, JSONValue], dict[str, np.ndarray], str]:
-    """Verify metadata and native payload checksums before returning host arrays."""
+) -> tuple[frozendict[str, FrozenJSONValue], frozendict[str, np.ndarray], str]:
+    """Verify metadata and native payload checksums before returning host arrays.
+
+    Each array is read fresh from the archive and handed out read-only.
+    """
     with h5py.File(path, "r") as archive:
         dataset = _require_local_dataset(
             parent=archive,
@@ -101,27 +111,34 @@ def read_period_archive(
         encoded, object_pairs_hook=_json_object_without_duplicate_keys
     )
     if (
-        type(manifest) is not dict
+        type(manifest) is not frozendict
         or set(manifest) != {"schema", "metadata", "arrays"}
         or type(manifest["schema"]) is not int
         or manifest["schema"] != PERIOD_ARCHIVE_SCHEMA
-        or type(manifest["metadata"]) is not dict
-        or type(manifest["arrays"]) is not dict
+        or type(manifest["metadata"]) is not frozendict
+        or type(manifest["arrays"]) is not frozendict
+        or any(type(entry) is not frozendict for entry in manifest["arrays"].values())
     ):
         raise ValueError("Unsupported period archive schema.")
     entries = {
-        name: _lazy_entry(path=path, entry=entry, label=name, identity={"name": name})
+        name: _lazy_entry(
+            path=path,
+            entry=freeze_json(entry),
+            label=name,
+            identity=frozendict({"name": name}),
+        )
         for name, entry in manifest["arrays"].items()
     }
-    _validate_archive_structure(path=path, entries=tuple(entries.values()))
-    arrays = {
-        name: _read_and_verify_leaves(
+    _validate_archive_structure(path=path, entries=tuple(entries.values()))  # noqa: MOR002 - validated as a set of addresses
+    arrays: dict[str, np.ndarray] = {}
+    for name, entry in entries.items():
+        array = _read_and_verify_leaves(
             path=path,
             label=name,
             address=entry.address,
             identity=entry.identity,
             leaves=entry.leaves,
         )[0]
-        for name, entry in entries.items()
-    }
-    return manifest["metadata"], arrays, digest
+        array.flags.writeable = False
+        arrays[name] = array
+    return freeze_json(manifest["metadata"]), frozendict(arrays), digest

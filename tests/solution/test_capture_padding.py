@@ -11,7 +11,7 @@ grid-search model of `test_period_target_value_reads`; at its last period the
 solve holds no value, so every regime is padded.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Unpack
 
@@ -19,6 +19,7 @@ import jax
 import numpy as np
 import pytest
 
+from _lcm.engine import placed_devices_for_ids
 from _lcm.execution.output_layout import PlannedCore
 from _lcm.persistence.io import _Picklable
 from _lcm.solution import (
@@ -27,7 +28,7 @@ from _lcm.solution import (
     period_replay,
     public_period_capture,
 )
-from _lcm.typing import JSONValue, PytreeValue
+from _lcm.typing import FrozenJSONValue, PytreeValue
 from lcm.persistence import PeriodCapture, replay_period
 from tests.solution._callback_types import RunPeriodKernelKwargs, RunPeriodKernelResult
 from tests.solution.test_period_target_value_reads import _three_regime_model
@@ -102,8 +103,8 @@ def test_a_capture_puts_no_padding_on_the_device(
     def _write(
         *,
         path: Path,
-        metadata: Mapping[str, JSONValue],
-        arrays: Mapping[str, np.ndarray],
+        metadata: frozendict[str, FrozenJSONValue],
+        arrays: frozendict[str, np.ndarray],
     ) -> str:
         # The completed reference is written after the period ran, while its
         # own output is live but not yet returned; only the entry is sampled.
@@ -165,13 +166,22 @@ def _capture(
     return np.asarray(solution.values[period][regime])
 
 
+def recorded_devices(*, directory: Path) -> tuple[jax.Device, ...]:
+    """The devices a capture recorded, in recorded order, whatever JAX shows."""
+    layouts = period_replay._require_period_layouts(
+        payload=period_replay._load_capture_payload(directory=directory),
+        directory=directory,
+    )
+    return placed_devices_for_ids(submesh_device_ids=layouts.device_ids)
+
+
 def _replay(*, route: str, directory: Path) -> np.ndarray:
     if route == "logical":
         return np.asarray(replay_period(directory=directory).output.value)
     if route == "layout":
         return np.asarray(
             period_replay.replay_period_on_recorded_layout(
-                directory=directory, devices=jax.devices()[:1]
+                directory=directory, devices=recorded_devices(directory=directory)
             ).output.value
         )
     return np.asarray(

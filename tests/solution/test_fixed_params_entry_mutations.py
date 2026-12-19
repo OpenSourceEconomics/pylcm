@@ -22,7 +22,13 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 
 
 @categorical(ordered=False)
@@ -35,11 +41,11 @@ def zero() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def square(shock: ScalarFloat) -> FloatND:
+def square(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
-def identity(shock: ScalarFloat) -> FloatND:
+def identity(shock: ContinuousState) -> FloatND:
     return shock
 
 
@@ -89,12 +95,12 @@ def test_a_law_from_fixed_params_prices_an_entered_process(
     """
     model = Model(
         regimes={
-            "source": Regime(
-                functions={"utility": zero},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": utility},
+            ),
+            "source": Regime(
+                functions={"utility": zero},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

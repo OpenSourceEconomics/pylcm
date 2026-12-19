@@ -1,7 +1,5 @@
 """Equal-shaped living and terminal targets retain their canonical producer roles."""
 
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -90,21 +88,23 @@ def test_equal_shaped_living_and_terminal_targets_keep_distinct_marginals() -> N
     np.testing.assert_array_equal(
         carries["done"].marginal_utility, [[3.0, 12.0], [3.0, 12.0]]
     )
-    pool: EconFunctionKwargs = {
-        **union_free_params(
-            flat_params=context["flat_params"],
-            regime_name="parent",
-            transition_target_names=kernel.transition_target_names,
-        ),
-        "period": jnp.int32(0),
-        "age": context["ages"].values[0],
-        "liquid": jnp.asarray(2.0),
-        "z": jnp.asarray(0.5),
-    }
+    pool: EconFunctionKwargs = frozendict(
+        {
+            **union_free_params(
+                flat_params=context["flat_params"],
+                regime_name="parent",
+                transition_target_names=kernel.transition_target_names,
+            ),
+            "period": jnp.int32(0),
+            "age": context["ages"].values[0],
+            "liquid": jnp.asarray(2.0),
+            "z": jnp.asarray(0.5),
+        }
+    )
     continuation = bind_continuation(
         plan=plan,
         combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType(carries),
+        next_regime_to_continuation=frozendict(carries),
         dtype=carries["living"].value.dtype,
     )
     assert isinstance(continuation, _BoundContinuation)
@@ -206,7 +206,7 @@ def _model_and_params() -> tuple[Model, UserParams]:
     )
     parent = ConsumptionSavingsRegime(
         liquid=margin,
-        states={"liquid": IrregSpacedGrid(points=np.array([2.0, 3.0])), "z": passive},
+        states={"z": passive, "liquid": IrregSpacedGrid(points=np.array([2.0, 3.0]))},
         actions={
             "consumption": IrregSpacedGrid(
                 points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
@@ -219,8 +219,8 @@ def _model_and_params() -> tuple[Model, UserParams]:
         },
         constraints={"borrowing": post_decision_lower_bound(margin=margin, lower=1.0)},
         state_transitions={
-            "liquid": {"living": _next_liquid, "done": _next_liquid},
             "z": {"living": fixed_transition("z"), "done": fixed_transition("z")},
+            "liquid": {"living": _next_liquid, "done": _next_liquid},
         },
         solver=NBEGM(savings_grid=IrregSpacedGrid(points=np.array([1.0, 1.5, 2.0]))),
     )
@@ -231,7 +231,7 @@ def _model_and_params() -> tuple[Model, UserParams]:
     living = Regime(
         states=child_states,
         functions={"utility": _zero_utility},
-        state_transitions={"liquid": _identity_liquid, "z": fixed_transition("z")},
+        state_transitions={"z": fixed_transition("z"), "liquid": _identity_liquid},
         solver=GridSearch(),
     )
     done = Regime(
@@ -264,3 +264,264 @@ def _model_and_params() -> tuple[Model, UserParams]:
         "living": {"koopmans_aggregator": {"discount_factor": 1.0}},
         "done": {},
     }
+
+
+@categorical(ordered=False)
+class _TerminalRegimeId:
+    parent: ScalarInt
+    done: ScalarInt
+
+
+def _named_euler_parent() -> ConsumptionSavingsRegime:
+    """A parent whose Euler state `liquid` is declared before the passive `z`."""
+    margin = LiquidMargin(
+        state="liquid",
+        action="consumption",
+        resources="resources",
+        post_decision_state="savings",
+    )
+    return ConsumptionSavingsRegime(
+        liquid=margin,
+        states={
+            "liquid": IrregSpacedGrid(points=np.array([2.0, 3.0])),
+            "z": IrregSpacedGrid(points=np.array([0.0, 1.0])),
+        },
+        actions={
+            "consumption": IrregSpacedGrid(
+                points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
+            )
+        },
+        functions={
+            "utility": _parent_utility,
+            "resources": _resources,
+            "savings": _savings,
+        },
+        constraints={"borrowing": post_decision_lower_bound(margin=margin, lower=1.0)},
+        state_transitions={"liquid": _next_liquid, "z": fixed_transition("z")},
+        solver=NBEGM(
+            savings_grid=IrregSpacedGrid(points=np.array([1.0, 1.5, 2.0])),
+            envelope_arithmetic="ordinary",
+        ),
+    )
+
+
+def _child_states(*, passive_first: bool) -> dict[str, IrregSpacedGrid]:
+    """The child's `liquid` and passive `z`, `z` declared first or second."""
+    liquid = IrregSpacedGrid(points=np.array([1.0, 2.0]))
+    passive = IrregSpacedGrid(points=np.array([0.0, 1.0]))
+    return (
+        {"z": passive, "liquid": liquid}
+        if passive_first
+        else {"liquid": liquid, "z": passive}
+    )
+
+
+def _terminal_child_model(*, passive_first: bool) -> Model:
+    """A parent whose terminal child declares `z` before or after `liquid`."""
+    done = Regime(
+        states=_child_states(passive_first=passive_first),
+        functions={"utility": _terminal_utility},
+        solver=GridSearch(),
+    )
+    return Model(
+        regimes={"parent": _named_euler_parent(), "done": done},
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        edges={"parent": {"done": 0}},
+        regime_id_class=_TerminalRegimeId,
+        initial_nodes={0: "parent"},
+    )
+
+
+def _living_child_model(*, passive_first: bool) -> Model:
+    """A parent whose living child declares `z` before or after `liquid`."""
+    living = Regime(
+        states=_child_states(passive_first=passive_first),
+        functions={"utility": _zero_utility},
+        state_transitions={"liquid": _identity_liquid, "z": fixed_transition("z")},
+        solver=GridSearch(),
+    )
+    done = Regime(
+        states=_child_states(passive_first=False),
+        functions={"utility": _terminal_utility},
+        solver=GridSearch(),
+    )
+    return Model(
+        regimes={"parent": _named_euler_parent(), "living": living, "done": done},
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        edges={"parent": {"living": 0}, "living": {"done": 1}},
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "parent"},
+    )
+
+
+def _parent_values_and_consumption(
+    *, model: Model, params: UserParams, z: tuple[float, float] = (0.0, 1.0)
+) -> tuple[np.ndarray, np.ndarray]:
+    """The parent's first-period values and simulated consumption at liquid = 2."""
+    solution = model.solve(params=params, log_level="off")
+    values = np.asarray(solution.values[0]["parent"])
+    dtype = values.dtype
+    frame = (
+        model.simulate(
+            params=params,
+            solution=solution,
+            seed=0,
+            log_level="off",
+            initial_conditions={
+                "age": np.zeros(2, dtype=np.int32),
+                "regime_id": np.full(
+                    2, model.regime_names_to_ids["parent"], dtype=np.int32
+                ),
+                "liquid": np.full(2, 2.0, dtype=dtype),
+                "z": np.array(z, dtype=dtype),
+            },
+        )
+        .to_dataframe()
+        .reset_index()
+    )
+    first = frame.loc[frame["period"] == 0].sort_values("agent_id")
+    return values, first["consumption"].to_numpy(dtype=dtype)
+
+
+def test_a_terminal_child_reads_the_parents_euler_state_by_name() -> None:
+    """The order of the child's continuous states does not change the solution.
+
+    The child's `liquid` carries the parent's Euler equation in both declaration
+    orders. Before, a child that declared the passive `z` first had `z` read as
+    the Euler state, which changed the parent's value at liquid = 2 from
+    4.745649577850099 to 3.8068528194400547.
+    """
+    params: UserParams = {
+        "parent": {"koopmans_aggregator": {"discount_factor": 1.0}},
+        "done": {},
+    }
+    values, consumption = zip(
+        *(
+            _parent_values_and_consumption(
+                model=_terminal_child_model(passive_first=passive_first),
+                params=params,
+            )
+            for passive_first in (False, True)
+        ),
+        strict=True,
+    )
+    expected = np.repeat([4.745649577850099, 8.0], 2).reshape(2, 2, 1)
+    np.testing.assert_allclose(
+        values[0], expected, rtol=64 * np.finfo(values[0].dtype).eps, atol=0
+    )
+    np.testing.assert_array_equal(values[1], values[0])
+    np.testing.assert_array_equal(consumption[1], consumption[0])
+
+
+def test_a_living_child_reads_the_parents_euler_state_by_name() -> None:
+    """The order of a living child's continuous states does not change the solution.
+
+    The living child is solved by grid search and carries `liquid` to a terminal
+    regime. Before, a living child that declared the passive `z` first had `z` read
+    as the Euler state, which changed the parent's value at liquid = 2 from
+    5.054089850944687 to 3.8068528194400547.
+    """
+    params: UserParams = {
+        "parent": {"koopmans_aggregator": {"discount_factor": 1.0}},
+        "living": {"koopmans_aggregator": {"discount_factor": 1.0}},
+        "done": {},
+    }
+    values, consumption = zip(
+        *(
+            _parent_values_and_consumption(
+                model=_living_child_model(passive_first=passive_first),
+                params=params,
+            )
+            for passive_first in (False, True)
+        ),
+        strict=True,
+    )
+    expected = np.repeat([5.054089850944687, 8.0], 2).reshape(2, 2, 1)
+    np.testing.assert_allclose(
+        values[0], expected, rtol=64 * np.finfo(values[0].dtype).eps, atol=0
+    )
+    np.testing.assert_array_equal(values[1], values[0])
+    np.testing.assert_array_equal(consumption[1], consumption[0])
+
+
+def _reciprocal_utility(
+    *, consumption: ContinuousAction, z: ContinuousState
+) -> FloatND:
+    return -1.0 / consumption + 0.0 * z
+
+
+def _bequest(*, liquid: ContinuousState, z: ContinuousState) -> FloatND:
+    return liquid + 0.0 * z
+
+
+def _configured_nb(*, floor: float, passive_first: bool) -> ConsumptionSavingsRegime:
+    margin = LiquidMargin(
+        state="liquid",
+        action="consumption",
+        resources="resources",
+        post_decision_state="savings",
+    )
+    liquid = IrregSpacedGrid(points=np.array([floor + 1.0, floor + 2.0]))
+    z = IrregSpacedGrid(points=np.array([1.0, 2.0]))
+    return ConsumptionSavingsRegime(
+        liquid=margin,
+        states={"z": z, "liquid": liquid}
+        if passive_first
+        else {"liquid": liquid, "z": z},
+        actions={
+            "consumption": IrregSpacedGrid(
+                points=np.array([0.125, 0.25, 0.5, 1.0, 2.0])
+            )
+        },
+        functions={
+            "utility": _reciprocal_utility,
+            "resources": _resources,
+            "savings": _savings,
+        },
+        constraints={
+            "borrowing": post_decision_lower_bound(margin=margin, lower=floor)
+        },
+        state_transitions={"liquid": _next_liquid, "z": fixed_transition("z")},
+        solver=NBEGM(
+            savings_grid=IrregSpacedGrid(points=np.array([floor, floor + 1.0])),
+            envelope_arithmetic="ordinary",
+        ),
+    )
+
+
+@pytest.mark.parametrize("passive_first", [False, True])
+def test_parent_reads_nb_child_at_savings(*, passive_first: bool) -> None:
+    """The child configures liquid even when its first continuous state is z."""
+    done = Regime(
+        states={
+            "liquid": IrregSpacedGrid(points=np.array([0.0, 1.0])),
+            "z": IrregSpacedGrid(points=np.array([1.0, 2.0])),
+        },
+        functions={"utility": _bequest},
+        solver=GridSearch(),
+    )
+    model = Model(
+        regimes={
+            "parent": _configured_nb(floor=1.0, passive_first=False),
+            "living": _configured_nb(floor=0.0, passive_first=passive_first),
+            "done": done,
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        edges={"parent": {"living": 0}, "living": {"done": 1}},
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "parent"},
+    )
+    params: UserParams = {
+        "parent": {"koopmans_aggregator": {"discount_factor": 1.0 / 16}},
+        "living": {"koopmans_aggregator": {"discount_factor": 1.0 / 16}},
+        "done": {},
+    }
+    values, consumption = _parent_values_and_consumption(
+        model=model, params=params, z=(1.0, 2.0)
+    )
+    # At c <= 2 the marginal cost of saving is at least 1/4. The discounted
+    # marginal gain is at most 1/16 in either period. The child saves zero
+    # and has W(x) = -1/x. The parent saves one and must read W(1) even at z=2.
+    np.testing.assert_array_equal(consumption, np.ones(2))
+    expected = np.array([[-17.0, -17.0], [-9.0, -9.0]]) / 16
+    np.testing.assert_array_equal(values, expected[..., None])

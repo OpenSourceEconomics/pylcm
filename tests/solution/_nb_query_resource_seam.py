@@ -24,7 +24,6 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from unittest import mock
 
 import jax
@@ -103,7 +102,7 @@ class Lane:
     """The actual second passive state, which sets the stencil sign class."""
 
 
-LANES = MappingProxyType(
+LANES = frozendict(
     {
         "positive_factors": Lane(liquid=0.0, stock=0.5, z=0.5),
         "exact_zero_factor": Lane(liquid=0.0, stock=0.5, z=0.0),
@@ -144,7 +143,7 @@ def negative_resources(*, liquid: ContinuousState, stock: ContinuousState) -> Fl
     return liquid + 1.25 - 64.0 * stock * (1.0 - stock)
 
 
-RESOURCES: MappingProxyType[ResourceKind, UserFunction] = MappingProxyType(
+RESOURCES: frozendict[ResourceKind, UserFunction] = frozendict(
     {
         ResourceKind.NAN: nan_resources,
         ResourceKind.POSITIVE_INFINITY: positive_infinity_resources,
@@ -261,7 +260,7 @@ def terminal(
     return jnp.log(liquid) + 0.0 * stock + 0.0 * z
 
 
-PARAMS = MappingProxyType(
+PARAMS = frozendict(
     {
         "parent": {"koopmans_aggregator": {"discount_factor": 0.5}},
         "child": {
@@ -303,9 +302,9 @@ def make_model(*, kind: ResourceKind) -> Model:
         functions={**common, "utility": utility, "resources": RESOURCES[kind]},
         constraints={"borrowing": borrowing, "eligibility": eligibility},
         state_transitions={
-            "liquid": next_liquid,
-            "stock": fixed_transition("stock"),
             "z": fixed_transition("z"),
+            "stock": fixed_transition("stock"),
+            "liquid": next_liquid,
         },
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0, 2.0)))
@@ -323,7 +322,7 @@ def make_model(*, kind: ResourceKind) -> Model:
             "resources": parent_resources,
         },
         constraints={"borrowing": borrowing},
-        state_transitions={"liquid": next_liquid, "stock": next_stock, "z": next_z},
+        state_transitions={"z": next_z, "stock": next_stock, "liquid": next_liquid},
         solver=NBEGM(
             savings_grid=IrregSpacedGrid(points=jnp.array((0.0, 0.25, 0.5, 1.0)))
         ),
@@ -369,7 +368,7 @@ def build_seam(*, kind: ResourceKind, x64: bool) -> Seam:
         with mock.patch.dict(os.environ, environment):
             model.solve(params=params, log_level="off", runtime_checks=False)
         payload = _load_capture_payload(directory=Path(directory) / "parent@0")
-    carry = payload["kernel_kwargs"]["next_regime_to_continuation"]["child"]
+    carry = payload.kernel_kwargs.next_regime_to_continuation["child"]
     if not isinstance(carry, EGMCarry):
         raise TypeError("The captured child continuation is not an EGM carry.")
     kernel = model._regimes["parent"].solution.period_kernels[0]
@@ -383,21 +382,23 @@ def build_seam(*, kind: ResourceKind, x64: bool) -> Seam:
     authorities = model._regimes["parent"].solution.query_input_authorities
     if authorities is None:
         raise TypeError("The parent has no declared query slots.")
-    flat = model._process_params(params, runtime_checks=False)
+    flat = model._process_params(params=params, runtime_checks=False)
     projected = union_free_params(
         flat_params=flat, regime_name="parent", transition_target_names=("child",)
     )
     if model.ages is None:
         raise TypeError("The model has no age grid.")
-    pool = {
-        **{
-            name.removeprefix("child__"): value
-            for name, value in projected.items()
-            if name.startswith("child__")
-        },
-        "period": jnp.int32(1),
-        "age": model.ages.values[1],
-    }
+    pool = frozendict(
+        {
+            **{
+                name.removeprefix("child__"): value
+                for name, value in projected.items()
+                if name.startswith("child__")
+            },
+            "period": jnp.int32(1),
+            "age": model.ages.values[1],
+        }
+    )
     return Seam(query=query, carry=carry, pool=pool, authorities=authorities[0])
 
 
@@ -444,12 +445,15 @@ def read_lane(
     """Read the child at one actual lane through the production choice seam."""
     carry = seam.carry if carry is None else carry
     dtype = carry.endog_grid.dtype
-    pool = {
-        **seam.pool,
-        "liquid": jnp.asarray(liquid, dtype=dtype),
-        "stock": jnp.asarray(stock, dtype=dtype),
-        "z": jnp.asarray(z, dtype=dtype),
-    }
+    passive = (jnp.asarray(stock, dtype=dtype), jnp.asarray(z, dtype=dtype))
+    pool = frozendict(
+        {
+            **seam.pool,
+            "liquid": jnp.asarray(liquid, dtype=dtype),
+            "stock": passive[0],
+            "z": passive[1],
+        }
+    )
     action_values = jnp.asarray(jobs, dtype=jnp.int32)
     grids = (
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
@@ -465,7 +469,7 @@ def read_lane(
         prepared_valid_length=jnp.zeros(shape, dtype=jnp.int32),
         has_taste_shocks=False,
         child_index=(),
-        child_passive_values=(pool["stock"], pool["z"]),
+        child_passive_values=passive,
         child_passive_grids=grids,
         row_queries=queries,
         row_gradients=jnp.ones_like(queries),
@@ -492,7 +496,8 @@ def _node_queries(
 
     def at(*, stock: ScalarFloat, z: ScalarFloat, job: ScalarInt) -> ScalarFloat:
         return _evaluate(
-            function=resources, pool={**pool, "stock": stock, "z": z, "job": job}
+            function=resources,
+            pool=frozendict({**pool, "stock": stock, "z": z, "job": job}),
         )
 
     return jax.vmap(
@@ -535,13 +540,16 @@ def lane_conditions(*, seam: Seam, lane: Lane, job: int) -> LaneConditions:
     """Run the installed reader's own row, corner and predicate reads for one job."""
     query = seam.query
     dtype = seam.carry.endog_grid.dtype
-    pool = {
-        **seam.pool,
-        "liquid": jnp.asarray(lane.liquid, dtype=dtype),
-        "stock": jnp.asarray(lane.stock, dtype=dtype),
-        "z": jnp.asarray(lane.z, dtype=dtype),
-        "job": jnp.int32(job),
-    }
+    passive = (jnp.asarray(lane.stock, dtype=dtype), jnp.asarray(lane.z, dtype=dtype))
+    pool = frozendict(
+        {
+            **seam.pool,
+            "liquid": jnp.asarray(lane.liquid, dtype=dtype),
+            "stock": passive[0],
+            "z": passive[1],
+            "job": jnp.int32(job),
+        }
+    )
     grids = (
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
         jnp.asarray(PASSIVE_NODES, dtype=dtype),
@@ -557,9 +565,7 @@ def lane_conditions(*, seam: Seam, lane: Lane, job: int) -> LaneConditions:
         grids=grids,
         jobs=jnp.asarray([job], dtype=jnp.int32),
     )[..., 0]
-    weights, active, negative = _passive_weights(
-        values=(pool["stock"], pool["z"]), grids=grids
-    )
+    weights, active, negative = _passive_weights(values=passive, grids=grids)
     weights = tuple(weight.reshape(-1) for weight in weights)
     active, negative = active.reshape(-1), negative.reshape(-1)
     row = query._read_rows(

@@ -56,7 +56,7 @@ def resources(
     *,
     wealth: ContinuousState,
     illiquid: ContinuousState,
-    new_illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
     buy_private: DiscreteAction,
     premium: float,
 ) -> FloatND:
@@ -168,7 +168,7 @@ def build_model(
                 law=transitions,
             ),
         },
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         regime_id_class=smooth.RegimeId,
         ages=AgeGrid(start=20, inclusive_stop=20 + (n_periods - 1) * 5, step="5Y"),
         fixed_params={"final_age_alive": final_age_alive},

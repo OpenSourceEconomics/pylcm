@@ -48,7 +48,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 
 @categorical(ordered=False)
@@ -98,9 +98,9 @@ def _finalized_regime(**kwargs: Unpack[RegimeReplacement]) -> UserRegime:
     """Finalize a single regime, running the model's completeness validation."""
     regime = UserRegime(**kwargs)
     return finalize_regimes(
-        user_regimes={"regime": regime},
-        laws={"regime": _NON_TERMINAL_LAW},
-        derived_categoricals={},
+        user_regimes=frozendict({"regime": regime}),
+        laws=frozendict({"regime": _NON_TERMINAL_LAW}),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["regime"]

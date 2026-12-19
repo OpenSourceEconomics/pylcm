@@ -13,9 +13,7 @@ A row holding a code outside the state's grid starts where the state is
 irrelevant, never enters a regime carrying it, and joins the first code's group.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Protocol, runtime_checkable
 
 import jax
@@ -30,8 +28,9 @@ from _lcm.execution.value_transfer import (
     classify_value_transfer,
     resolve_value_transfer,
 )
-from _lcm.typing import RegimeName, StateName
-from lcm.typing import FloatND, ValueND
+from _lcm.solution.diagnostic_rows import _DiagnosticRow
+from _lcm.typing import PeriodToRegimeToVArr, ReadOnlyHostArray, RegimeName, StateName
+from lcm.typing import ValueND
 
 # Program family named by the binding a grouped read's view selects with.
 _FAMILY = "simulation"
@@ -47,8 +46,47 @@ class AgentGroupingRoute:
     codes: tuple[int, ...]
     """Codes of the state's grid, in grid order; one group per code."""
 
-    value_axis_names: MappingProxyType[RegimeName, tuple[StateName, ...]]
+    value_axis_names: frozendict[RegimeName, tuple[StateName, ...]]
     """Per regime, the axes of its stored value in stored order."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ComponentProgress[R]:
+    """What the codes acquired so far add up to, carried by the simulation loop.
+
+    The loop hands it to each `acquire` and takes the next one back from each
+    `release`; the source that solves its codes reports it once, at the end or
+    when a code fails.
+    """
+
+    codes: tuple[int, ...] = ()
+    """Codes solved so far, in the order they were solved."""
+
+    feasibility: frozendict[_DiagnosticRow, tuple[int, int]] = frozendict()
+    """Empty-set and other-Inf counts of those codes, summed per row."""
+
+    host_to_device_bytes: int = 0
+    """Bytes of retained blocks placed back on the devices so far."""
+
+    retained: frozendict[int, R] = frozendict()
+    """What the source that retains its codes holds of each code released so far."""
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class AcquiredComponent:
+    """One code's values on the device, held by the loop until released."""
+
+    code: int
+    """The code."""
+
+    stored_values: PeriodToRegimeToVArr
+    """The code's values on the device, by period and regime."""
+
+    read_back: bool
+    """Whether the values are copies uploaded from blocks already retained."""
+
+    progress: ComponentProgress
+    """The progress with this code's acquisition added."""
 
 
 @runtime_checkable
@@ -74,30 +112,39 @@ class ComponentValueSource(Protocol):
         """
         ...
 
-    def acquire(
-        self, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+    def acquire(self, *, code: int, progress: ComponentProgress) -> AcquiredComponent:
         """Return the code's values on the device, by period and regime."""
         ...
 
-    def release(self, *, code: int) -> None:
+    def release(self, *, acquired: AcquiredComponent) -> ComponentProgress:
         """Finish with the code's values once its agents are simulated."""
         ...
 
-    def abandon(self, *, code: int) -> None:
+    def abandon(self, *, acquired: AcquiredComponent) -> None:
         """Delete the code's device values after its simulation failed."""
         ...
 
-    def values(self) -> Mapping[int, Mapping[RegimeName, FloatND]]:
+    def flush_feasibility_warnings(self, *, progress: ComponentProgress) -> None:
+        """Log the counts of the codes solved, once, when no value store is read."""
+        ...
+
+    def values(self, *, progress: ComponentProgress) -> PeriodToRegimeToVArr:
         """Return the complete logical value store, once every code is released."""
         ...
+
+
+def read_only(array: np.ndarray) -> ReadOnlyHostArray:
+    """Return a view of `array` that refuses writes, leaving `array` writable."""
+    view = array.view()
+    view.flags.writeable = False
+    return view
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
 class AgentRows:
     """The original population rows one chunk simulates, in chunk order."""
 
-    rows: np.ndarray
+    rows: ReadOnlyHostArray
     """Original row of each chunk row; a short tail repeats its last real row."""
 
 
@@ -108,7 +155,7 @@ class AgentChunk:
     code: int
     """The code every agent of the chunk holds."""
 
-    rows: np.ndarray
+    rows: ReadOnlyHostArray
     """Original rows simulated by the chunk."""
 
 
@@ -119,10 +166,10 @@ class AgentGroupPlan:
     chunks: tuple[AgentChunk, ...]
     """Chunks in dispatch order: by code, then by original row."""
 
-    positions: np.ndarray
+    positions: ReadOnlyHostArray
     """For each returned real row, its row in the chunks' concatenated outputs."""
 
-    rows: np.ndarray | None
+    rows: ReadOnlyHostArray | None
     """Selected original rows, ascending; `None` denotes the whole population."""
 
 
@@ -204,13 +251,17 @@ def plan_agent_groups(
             positions[part] = offset + np.arange(len(part), dtype=np.int32)
             if len(part) < width:
                 part = np.concatenate([part, np.repeat(part[-1:], width - len(part))])
-            chunks.append(AgentChunk(code=int(code), rows=part))
+            chunks.append(AgentChunk(code=int(code), rows=read_only(part)))
             offset += width
     if selected is None:
-        return AgentGroupPlan(chunks=tuple(chunks), positions=positions, rows=None)
+        return AgentGroupPlan(
+            chunks=tuple(chunks), positions=read_only(positions), rows=None
+        )
     planned = np.flatnonzero(np.isin(keys, selected)).astype(np.int32)
     return AgentGroupPlan(
-        chunks=tuple(chunks), positions=positions[planned], rows=planned
+        chunks=tuple(chunks),
+        positions=read_only(positions[planned]),
+        rows=read_only(planned),
     )
 
 

@@ -5,7 +5,6 @@ subsets. This module never changes JAX topology or imports topology-pinning test
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -18,11 +17,16 @@ import _lcm.simulation.runtime as simulation_runtime
 import _lcm.simulation.simulate as simulation
 from _lcm.simulation import chunk_admission
 from _lcm.simulation.chunk_planning import SimulationChunkPlan, SimulationChunkProfile
-from _lcm.simulation.operand_placement import _OperandValue
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.random import _generate_windowed_simulation_keys
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.taste_stream import prepare_decision_taste_keys
-from _lcm.typing import DataclassInstance, PytreeValue, ShapeDtypePytree
+from _lcm.typing import (
+    DataclassInstance,
+    PlacedTree,
+    PytreeValue,
+    ShapeDtypePytree,
+)
 from lcm import (
     AgeGrid,
     DeterministicTransition,
@@ -41,15 +45,12 @@ from lcm.typing import (
     ContinuousState,
     DiscreteState,
     FloatND,
-    IntND,
-    RegimeName,
     ScalarInt,
 )
 from tests.simulation._callback_types import (
     OperandPlacement,
     RuntimeDispatch,
     RuntimePreparation,
-    SimulationChunkInputs,
     WidthProfileInputs,
 )
 from tests.test_models import n_nbegm_toy as toy
@@ -105,7 +106,9 @@ def _next_regime(age: FloatND) -> ScalarInt:
     return jnp.where(age < 1, _RegimeId.working, _RegimeId.retired)
 
 
-def _consumption_values(*, wealth: FloatND, kind: IntND, age: int) -> FloatND:
+def _consumption_values(
+    *, wealth: ContinuousState, kind: DiscreteState, age: int
+) -> FloatND:
     """Value of each consumption node at a discount factor of one half.
 
     Both utilities are linear in wealth, so the interpolated continuation is
@@ -159,7 +162,7 @@ def _model(*, devices: tuple[int, ...], width: int | None) -> Model:
                 functions={"utility": _utility_retired},
             ),
         },
-        states={"kind": DiscreteGrid(_Kind)},
+        states={"kind": DiscreteGrid(category_class=_Kind)},
         state_transitions={"kind": fixed_transition("kind")},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,
@@ -332,9 +335,9 @@ def _observe_execution(
         _assert_output_shardings(result=result, expected=profile_layouts[key])
         return result
 
-    def record_placement[Operand: _OperandValue](
-        **call: Unpack[OperandPlacement[Operand]],
-    ) -> MappingProxyType[str, Operand]:
+    def record_placement(
+        **call: Unpack[OperandPlacement],
+    ) -> frozendict[str, PlacedTree]:
         placed = place(**call)
         for name in call["agent_arg_names"]:
             for value in jax.tree.leaves(placed.get(name, ())):
@@ -344,25 +347,22 @@ def _observe_execution(
         return placed
 
     def record_chunk(
-        **call: Unpack[SimulationChunkInputs],
-    ) -> dict[RegimeName, dict[int, simulation.PeriodRegimeSimulationData]]:
-        assert isinstance(call["agent_slice"], slice)
-        assert call["original_n_agents"] is not None
-        chunks.append(
-            (call["agent_slice"], call["n_agents"], call["original_n_agents"])
-        )
-        assert (
-            len(call["initial_regime_ids"])
-            == call["agent_slice"].stop - call["agent_slice"].start
-        )
+        *,
+        inputs: simulation.AgentChunkInputs,
+        memory: SimulationMemory | None,
+    ) -> simulation.ChunkOutcome:
+        assert isinstance(inputs.agent_slice, slice)
+        assert inputs.original_n_agents is not None
+        chunks.append((inputs.agent_slice, inputs.n_agents, inputs.original_n_agents))
+        assert inputs.width == inputs.agent_slice.stop - inputs.agent_slice.start
         before = len(placed_agents)
-        result = run_chunk(**call)
+        result = run_chunk(inputs=inputs, memory=memory)
         assert len(placed_agents) > before
-        if call["agent_slice"].stop - call["agent_slice"].start >= 2048:
+        if inputs.agent_slice.stop - inputs.agent_slice.start >= 2048:
             # Preserve the observed real-alignment witness separately from the
             # general contract, which does not prescribe every V output layout.
             _assert_agent_rows(
-                value=result["working"][0].V_arr, device_count=device_count
+                value=result[0]["working"][0].V_arr, device_count=device_count
             )
         return result
 
@@ -490,9 +490,7 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         right = results[1].to_dataframe(
             use_categorical_codes=True, additional_targets=targets
         )
-        eps = (
-            8 * np.finfo(np.asarray(next(iter(solution.values[0].values()))).dtype).eps
-        )
+        eps = 8 * np.finfo(np.asarray(solution.values[0]["working"]).dtype).eps
         pd.testing.assert_frame_equal(left, right, rtol=eps, atol=eps)
 
 
@@ -603,7 +601,7 @@ def test_changed_padded_population_preserves_actual_stochastic_and_taste_keys(
                     ("ordinary_taste", None),
                     ("independent_taste", taste_key),
                 ):
-                    taste_carry, taste = prepare_decision_taste_keys(
+                    taste_carry, taste, _ = prepare_decision_taste_keys(
                         key=carry,
                         taste_key=root,
                         taste_address=tuple(range(8)),

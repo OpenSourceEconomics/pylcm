@@ -15,8 +15,8 @@ def _target_probability() -> FloatND:
     return jnp.asarray(1.0)
 
 
-def _support(match_location: float) -> dict[str, FloatND]:
-    return {"wealth": jnp.asarray([match_location, match_location + 1])}
+def _support(match_location: float) -> frozendict[str, FloatND]:
+    return frozendict({"wealth": jnp.asarray([match_location, match_location + 1])})
 
 
 def _solve_probabilities(*, match_probability: float, age: float) -> FloatND:  # noqa: ARG001
@@ -27,7 +27,7 @@ def _simulate_probabilities(realized_match_probability: float) -> FloatND:
     return jnp.asarray([realized_match_probability, 1 - realized_match_probability])
 
 
-def _next_wealth(*, match: dict[str, FloatND], wealth_shift: float) -> FloatND:
+def _next_wealth(*, match: frozendict[str, FloatND], wealth_shift: float) -> FloatND:
     return match["wealth"] + wealth_shift
 
 
@@ -53,7 +53,11 @@ def test_joint_kernel_params_follow_role_and_output_ownership() -> None:
             }
         },
     )
-    law = bind_regime_law({"target": StochasticTransition(func=_target_probability)})
+    law = bind_regime_law(
+        transition=frozendict(
+            {"target": StochasticTransition(func=_target_probability)}
+        )
+    )
 
     template = create_regime_params_template(user_regime=regime, law=law)
 

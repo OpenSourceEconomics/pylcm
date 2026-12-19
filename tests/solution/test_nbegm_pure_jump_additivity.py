@@ -16,7 +16,6 @@ import gc
 import itertools
 import weakref
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Literal
 
 import jax
@@ -43,7 +42,8 @@ def _check_probes(*, model: Model, params: UserParams) -> None:
     """Run the solver's parameter-dependent preconditions, and nothing else."""
     check_solver_params(
         regimes=model._regimes,
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
+        materializer=None,
     )
 
 
@@ -229,8 +229,9 @@ def _production_probe_accepts(
     grid = jnp.asarray(liquid_grid, dtype=dtype)
     midpoints = 0.5 * (grid[:-1] + grid[1:])
     probe_arguments = _ProbeArguments(
-        int_arg_values=MappingProxyType(integer_codes or {}),
-        param_values=MappingProxyType(
+        regime_name="test",
+        int_arg_values=frozendict(integer_codes or {}),
+        param_values=frozendict(
             {name: jnp.asarray(value, dtype=dtype) for name, value in params.items()}
         ),
     )
@@ -586,12 +587,12 @@ def _make_reuse_check(*, family: str, traces: list[None]) -> nbegm._DeferredProb
     @functools.wraps(func)
     def transition_probs(
         *args: EconFunctionArg, **kwargs: EconFunctionArg
-    ) -> MappingProxyType[str, FloatND]:
+    ) -> frozendict[str, FloatND]:
         assert not args
         liquid, curvature = kwargs["liquid"], kwargs["curvature"]
         assert isinstance(liquid, jax.Array)
         assert isinstance(curvature, jax.Array)
-        return MappingProxyType({"test": func(liquid=liquid, curvature=curvature)})
+        return frozendict({"test": func(liquid=liquid, curvature=curvature)})
 
     bound: dict[str, nbegm._ProbeBinding] = (
         {
@@ -605,7 +606,7 @@ def _make_reuse_check(*, family: str, traces: list[None]) -> nbegm._DeferredProb
             "continuation_plan": ContinuationPlan(
                 stateful_targets=(),
                 scalar_targets=("test",),
-                child_reads=MappingProxyType({}),
+                child_reads=frozendict({}),
                 post_decision_name="liquid",
                 compute_regime_transition_probs=transition_probs,
             )
@@ -618,7 +619,7 @@ def _make_reuse_check(*, family: str, traces: list[None]) -> nbegm._DeferredProb
             else nbegm._fail_if_liquid_reading_next_state_varies_within_interval
         ),
         regime_name="test",
-        probe_arguments=nbegm._ProbeArguments(),
+        probe_arguments=nbegm._ProbeArguments(regime_name="test"),
         probe_schedule="every_solve",
         liquid_name="liquid",
         **bound,
@@ -629,9 +630,7 @@ def _make_reuse_check(*, family: str, traces: list[None]) -> nbegm._DeferredProb
 
 def _probe_draw(value: float | FloatND) -> nbegm.FlatParams:
     """Supply the current curvature value to the deferred check."""
-    return MappingProxyType(
-        {"test": MappingProxyType({"curvature": jnp.asarray(value)})}
-    )
+    return frozendict({"test": frozendict({"curvature": jnp.asarray(value)})})
 
 
 @pytest.mark.parametrize("family", ["budget", "continuation"])
@@ -658,7 +657,7 @@ def test_deferred_liquid_probes_release_failed_shapes(family: str) -> None:
     check = _make_reuse_check(family=family, traces=[])
     check(flat_params=_probe_draw(0.0))
     program_bank = check.bound["derivative_programs"]
-    assert isinstance(program_bank, MappingProxyType)
+    assert isinstance(program_bank, frozendict)
     programs = tuple(program_bank.values())
     assert all(hasattr(program, "_cache_size") for program in programs)
     sizes = []
@@ -687,7 +686,7 @@ def test_deferred_liquid_probes_release_programs_and_parameter_draws(
     current = _probe_draw(0.0)
     parameter = weakref.ref(current["test"]["curvature"])
     program_bank = check.bound["derivative_programs"]
-    assert isinstance(program_bank, MappingProxyType)
+    assert isinstance(program_bank, frozendict)
     programs = [weakref.ref(program) for program in program_bank.values()]
     del program_bank
     if family == "budget":

@@ -1,7 +1,6 @@
 """Regime-owned margin declarations for the EGM solver family."""
 
 from dataclasses import fields
-from types import MappingProxyType
 from typing import Literal, cast
 
 import pytest
@@ -31,6 +30,7 @@ from lcm.consumption_savings_regime import (
     outer_unchanged,
 )
 from lcm.exceptions import RegimeInitializationError
+from lcm.phased import Phased
 from lcm.solvers import (
     DCEGM,
     EGM,
@@ -44,6 +44,7 @@ from lcm.solvers import (
     TwoMarginSolver,
 )
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     FloatND,
@@ -57,7 +58,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 _GRID = LinSpacedGrid(start=0.0, stop=10.0, n_points=11)
 
@@ -307,9 +308,9 @@ def test_finalized_specialization_rejects_a_missing_broadcastable_function() -> 
 
     with pytest.raises(RegimeInitializationError, match="resources 'resources'"):
         finalize_regimes(
-            user_regimes={"working": regime},
-            laws={"working": _NON_TERMINAL_LAW},
-            derived_categoricals={},
+            user_regimes=frozendict({"working": regime}),
+            laws=frozendict({"working": _NON_TERMINAL_LAW}),
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -347,9 +348,9 @@ def test_composed_resources_are_injected_only_at_model_finalization() -> None:
     )
 
     finalized = finalize_regimes(
-        user_regimes={"working": regime},
-        laws={"working": _NON_TERMINAL_LAW},
-        derived_categoricals={},
+        user_regimes=frozendict({"working": regime}),
+        laws=frozendict({"working": _NON_TERMINAL_LAW}),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )["working"]
@@ -382,9 +383,9 @@ def test_composition_exclusion_reports_the_complete_rule() -> None:
         match=r"must not exist.*must exist.*composes",
     ):
         finalize_regimes(
-            user_regimes={"working": regime},
-            laws={"working": _NON_TERMINAL_LAW},
-            derived_categoricals={},
+            user_regimes=frozendict({"working": regime}),
+            laws=frozendict({"working": _NON_TERMINAL_LAW}),
+            derived_categoricals=frozendict(),
             koopmans_aggregator=LinearAggregator(),
             certainty_equivalent=LinearExpectation(),
         )
@@ -402,7 +403,7 @@ def test_liquid_state_message_states_the_property_it_checks() -> None:
     regime = _regime(
         functions={"utility": utility, "resources": resources, "savings": savings}
     )
-    object.__setattr__(regime, "states", MappingProxyType({"wealth": _DISCRETE_GRID}))
+    object.__setattr__(regime, "states", frozendict({"wealth": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._fail_if_local_liquid_state_is_not_continuous()
@@ -413,9 +414,7 @@ def test_liquid_state_message_states_the_property_it_checks() -> None:
 def test_a_single_finalization_error_renders_without_enumeration() -> None:
     """One error reads as a plain sentence, not as a numbered list of one."""
     regime = _regime()
-    object.__setattr__(
-        regime, "actions", MappingProxyType({"consumption": _DISCRETE_GRID})
-    )
+    object.__setattr__(regime, "actions", frozendict({"consumption": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._validate_finalized_structure(regime_name="working")
@@ -427,10 +426,8 @@ def test_a_single_finalization_error_renders_without_enumeration() -> None:
 def test_several_finalization_errors_are_enumerated() -> None:
     """Two or more errors are numbered, so neither hides inside a run-on line."""
     regime = _regime()
-    object.__setattr__(regime, "states", MappingProxyType({"wealth": _DISCRETE_GRID}))
-    object.__setattr__(
-        regime, "actions", MappingProxyType({"consumption": _DISCRETE_GRID})
-    )
+    object.__setattr__(regime, "states", frozendict({"wealth": _DISCRETE_GRID}))
+    object.__setattr__(regime, "actions", frozendict({"consumption": _DISCRETE_GRID}))
 
     with pytest.raises(RegimeInitializationError) as excinfo:
         regime._validate_finalized_structure(regime_name="working")
@@ -507,3 +504,20 @@ def test_an_endogenous_grid_solver_refuses_a_slot_keyed_by_member(
         ),
     ):
         _key_by_member(regime=regime, slot=slot)
+
+
+def _consumption_within_wealth(
+    *, consumption: ContinuousAction, wealth: ContinuousState
+) -> BoolND:
+    return consumption <= wealth
+
+
+def test_a_phased_constraint_is_refused_where_the_regime_reads_its_margin() -> None:
+    """A margin regime reads its constraints as declarations at construction."""
+    phased = Phased(
+        solve=_consumption_within_wealth, simulate=_consumption_within_wealth
+    )
+    with pytest.raises(
+        RegimeInitializationError, match="not resolved to a declaration"
+    ):
+        _regime().replace(constraints={"within_wealth": phased})

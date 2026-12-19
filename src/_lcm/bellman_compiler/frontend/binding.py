@@ -6,7 +6,7 @@ transition probabilities and functions as the factors will call them.
 """
 
 import inspect
-from collections.abc import Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -18,11 +18,17 @@ from _lcm.bellman_compiler.frontend.context import (
     ModelContext,
     NotRepresentable,
 )
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     VarName,
 )
-from _lcm.bellman_compiler.ir.params import ParamAddress
+from _lcm.bellman_compiler.ir.params import (
+    FlatParamsView,
+    ParamAddress,
+    Parametrized,
+    Params,
+    addresses_of,
+    joined,
+)
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.typing import ArgumentTree, HostArray, ParamsLeaf
 from lcm.typing import (
@@ -31,37 +37,6 @@ from lcm.typing import (
     ParameterName,
     RegimeName,
 )
-
-
-class Bound:
-    """A finalized function with its parameters bound; variables and DAG nodes free.
-
-    Runtime parameters are read from the flat parameters current when the function is
-    traced (`params.runtime`), so they are inputs of the compiled program; fixed
-    parameters are constants, as GridSearch binds them.
-    """
-
-    def __init__(
-        self,
-        *,
-        fn: Function,
-        name: FunctionName,
-        consts: Mapping[ParameterName, ParamsLeaf],
-        runtime: Mapping[ParameterName, ParamAddress],
-        free: tuple[ParameterName, ...],
-    ) -> None:
-        self.fn = fn
-        self.consts = consts
-        self.runtime = runtime
-        self.__name__ = name
-        self.__signature__ = inspect.Signature(
-            [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in free]
-        )
-        self.edge_rows: EdgeRows | None = None
-
-    def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
-        runtime = {a: params.get(regime=r, key=k) for a, (r, k) in self.runtime.items()}
-        return self.fn(**self.consts, **runtime, **kwargs)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -73,20 +48,98 @@ class EdgeRows:
     in_solve: bool
 
 
+class Bound[Output: ArgumentTree = ArgumentTree]:
+    """A finalized function with its parameters bound; variables and DAG nodes free.
+
+    Runtime parameters are read from the `Params` the caller hands over, so they are
+    inputs of the compiled program; fixed parameters are constants, as GridSearch
+    binds them. The signature names the free arguments only.
+    """
+
+    def __init__(
+        self,
+        *,
+        fn: Callable[..., Output],
+        name: FunctionName,
+        consts: frozendict[ParameterName, ParamsLeaf],
+        runtime: frozendict[ParameterName, ParamAddress],
+        free: tuple[ParameterName, ...],
+        edge_rows: EdgeRows | None = None,
+    ) -> None:
+        self.fn = fn
+        self.consts = consts
+        self.runtime = runtime
+        self.runtime_names: tuple[ParameterName, ...] = tuple(
+            a for a in inspect.signature(fn).parameters if a in runtime
+        )
+        """The runtime parameters in the order `fn` declares them: a call reads
+        them in this order."""
+        if len(self.runtime_names) != len(runtime):
+            missing = sorted(set(runtime) - set(self.runtime_names))
+            msg = f"{name}: runtime parameters {missing} are no arguments of it"
+            raise ValueError(msg)
+        self.__name__ = name
+        self.__signature__ = inspect.Signature(
+            [inspect.Parameter(a, inspect.Parameter.KEYWORD_ONLY) for a in free]
+        )
+        self.edge_rows = edge_rows
+        """For a process weight: pylcm's extension beyond its outer nodes."""
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        """The function's own runtime parameters, then those its body reads."""
+        return joined(
+            tuple(self.runtime[a] for a in self.runtime_names), addresses_of(self.fn)
+        )
+
+    def __call__(self, params: Params, /, **kwargs: ArgumentTree) -> Output:
+        runtime = {
+            a: params.get(regime=self.runtime[a][0], key=self.runtime[a][1])
+            for a in self.runtime_names
+        }
+        arguments = frozendict({**self.consts, **runtime, **kwargs})
+        if isinstance(self.fn, Parametrized):
+            return cast("Output", self.fn(params, **arguments))
+        return self.fn(**arguments)
+
+
 class Pick:
     """One target's entry of the regime transition probabilities."""
 
-    def __init__(self, *, probabilities: Bound, target: RegimeName) -> None:
+    def __init__(
+        self,
+        *,
+        probabilities: Bound[frozendict[RegimeName, FloatND]],
+        target: RegimeName,
+    ) -> None:
         self.probabilities = probabilities
         self.target = target
         self.__name__ = f"P[{target}]"
         self.__signature__ = probabilities.__signature__
 
-    def __call__(self, **kwargs: ArgumentTree) -> ArgumentTree:
-        probabilities = cast(
-            "Mapping[RegimeName, ArgumentTree]", self.probabilities(**kwargs)
-        )
-        return probabilities[self.target]
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return self.probabilities.addresses
+
+    def __call__(self, params: Params, /, **kwargs: ArgumentTree) -> ArgumentTree:
+        return self.probabilities(params, **kwargs)[self.target]
+
+
+def _foreign_parameter(
+    *, flat: FlatParamsView, keys: tuple[ParameterName, ...]
+) -> ParamAddress | None:
+    """Resolve the first matching spelling only if its owner is unambiguous."""
+    for key in keys:
+        owners = {
+            name for name, params in flat.items() if name != "edges" and key in params
+        }
+        if len(owners) > 1:
+            msg = f"Parameter {key!r} belongs to multiple regimes. Qualify its owner."
+            raise NotRepresentable(msg)
+        if owners:
+            (owner,) = owners
+            return owner, key
+    return None
 
 
 def bind(
@@ -94,7 +147,8 @@ def bind(
     fn: Function,
     name: FunctionName,
     ctx: ModelContext,
-    dag_names: set[FunctionName],
+    dag_names: frozenset[FunctionName],
+    edge_rows: EdgeRows | None = None,
 ) -> Bound:
     """Bind a finalized function's parameters; keep variables, DAG nodes, period free.
 
@@ -118,15 +172,7 @@ def bind(
         found = next(((regime, k) for k in keys if k in own), None)
         fixed_key = next((k for k in keys if k in ctx.fixed), None)
         if found is None and fixed_key is None:
-            found = next(
-                (
-                    (r, k)
-                    for k in keys
-                    for r, flat in ctx.flat.items()
-                    if r != "edges" and k in flat
-                ),
-                None,
-            )
+            found = _foreign_parameter(flat=ctx.flat, keys=keys)
         if found is not None:
             runtime[a] = found
         elif fixed_key is not None:
@@ -137,19 +183,28 @@ def bind(
             msg = f"{regime}: no parameter value for argument {a!r} of {name!r}"
             raise NotRepresentable(msg)
     free = tuple(a for a in signature if a not in consts and a not in runtime)
-    return Bound(fn=fn, name=name, consts=consts, runtime=runtime, free=free)
+    return Bound(
+        fn=fn,
+        name=name,
+        consts=frozendict(consts),
+        runtime=frozendict(runtime),
+        free=free,
+        edge_rows=edge_rows,
+    )
 
 
-def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
+def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
     """Return per target its regime transition probability, parameters bound.
 
-    Call inside `params.runtime`: the targets are read off one evaluation.
+    The targets are read off one evaluation at the context's parameters.
     """
     fn = ctx.regime_transition_probs
     if fn is None:
-        return {}
+        return frozendict()
     signature = list(inspect.signature(fn).parameters)
-    edges = ctx.flat.get("edges", {}).get(ctx.regime, {})
+    edges = cast("FlatParamsView", ctx.flat.get("edges", frozendict())).get(
+        ctx.regime, frozendict()
+    )
     consts = {a: ctx.fixed[a] for a in signature if a in ctx.fixed}
     variables = set(ctx.state_names) | set(ctx.action_names) | {"period", "age"}
     runtime: dict[ParameterName, ParamAddress] = {}
@@ -164,25 +219,27 @@ def regime_probabilities(ctx: ModelContext) -> dict[RegimeName, Pick]:
         else:
             # another regime's runtime parameter; anything else (a DAG node, a
             # shock) is computed where the law is composed
-            found = next(
-                (r for r, flat in ctx.flat.items() if r != "edges" and a in flat), None
-            )
+            found = _foreign_parameter(flat=ctx.flat, keys=(a,))
             if found is not None:
-                runtime[a] = (found, a)
+                runtime[a] = found
     free = tuple(a for a in signature if a not in consts and a not in runtime)
-    bound = Bound(fn=fn, name="P", consts=consts, runtime=runtime, free=free)
-    probe = cast(
-        "Mapping[RegimeName, FloatND]",
-        bound(
-            **{
-                a: jnp.asarray(ctx.grids[a][0])
-                if a in ctx.grids
-                else jnp.asarray(0, jnp.int32)
-                for a in free
-            }
-        ),
+    bound = Bound(
+        fn=fn,
+        name="P",
+        consts=frozendict(consts),
+        runtime=frozendict(runtime),
+        free=free,
     )
-    return {t: Pick(probabilities=bound, target=t) for t in probe}
+    probe = bound(
+        Params(flat=ctx.flat),
+        **{
+            a: jnp.asarray(ctx.grids[a][0])
+            if a in ctx.grids
+            else jnp.asarray(0, jnp.int32)
+            for a in free
+        },
+    )
+    return frozendict({t: Pick(probabilities=bound, target=t) for t in probe})
 
 
 def regime_functions(
@@ -190,7 +247,7 @@ def regime_functions(
     ctx: ModelContext,
     targets: tuple[RegimeName, ...],
     fed: frozenset[VarName],
-) -> dict[FunctionName, Bound | Pick]:
+) -> frozendict[FunctionName, Bound | Pick]:
     """Return a regime's finalized functions, parameters bound, keyed as in the DAG.
 
     - DAG functions under their names, constraints as `constraint:<name>`;
@@ -199,7 +256,7 @@ def regime_functions(
     - regime transition probabilities as `P[<target>]`.
     """
     raw = {n: f for n, f in ctx.functions.items() if not is_transition_weight(n)}
-    dag_names = set(raw) | set(fed)
+    dag_names = frozenset(raw) | fed
     raw.update({f"constraint:{k}": v for k, v in ctx.constraints.items()})
     for target in targets:
         for law, f in ctx.transitions.get(target, {}).items():
@@ -210,19 +267,24 @@ def regime_functions(
                 raw[f"{law}@{target}"] = f
     out: dict[FunctionName, Bound | Pick] = {}
     for k, f in raw.items():
-        bound = bind(fn=f, name=k, ctx=ctx, dag_names=dag_names)
         rows = getattr(f, "edge_rows", None)
-        if rows is not None:
-            bound.edge_rows = EdgeRows(
+        out[k] = bind(
+            fn=f,
+            name=k,
+            ctx=ctx,
+            dag_names=dag_names,
+            edge_rows=None
+            if rows is None
+            else EdgeRows(
                 neighbour=bind(fn=rows.neighbour, name=k, ctx=ctx, dag_names=dag_names),
                 distance=bind(fn=rows.distance, name=k, ctx=ctx, dag_names=dag_names),
                 in_solve=bool(rows.in_solve),
-            )
-        out[k] = bound
+            ),
+        )
     for target, p in regime_probabilities(ctx).items():
         if target in targets:
             out[f"P[{target}]"] = p
-    return out
+    return frozendict(out)
 
 
 def is_transition_weight(name: FunctionName) -> bool:

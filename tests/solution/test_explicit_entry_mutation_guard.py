@@ -16,7 +16,6 @@ source, so it stays valid as the surrounding code changes.
 """
 
 import dataclasses
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax.numpy as jnp
@@ -34,7 +33,12 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _RISK_AVERSION = 2.0
 # Nodes `(0, 1, 2)` under payoff `shock**2` give `V = (0, 1, 4)`; entering at
@@ -53,7 +57,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _squared_shock_utility(shock: ScalarFloat) -> FloatND:
+def _squared_shock_utility(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
@@ -62,12 +66,13 @@ def _enter_between_nodes() -> ScalarFloat:
 
 
 class _TransitionPlanKwargs(TypedDict):
+    carried_order: frozendict[processing.RegimeName, tuple[processing.StateName, ...]]
     source_regime_name: processing.RegimeName
     transitions: processing.TransitionFunctionsMapping
-    processed_functions: processing.Mapping[str, processing.UserFunction]
-    all_grids: processing.MappingProxyType[
+    processed_functions: frozendict[str, processing.UserFunction]
+    all_grids: frozendict[
         processing.RegimeName,
-        processing.MappingProxyType[processing.StateOrActionName, processing.Grid],
+        frozendict[processing.StateOrActionName, processing.Grid],
     ]
     entered_processes: frozenset[tuple[processing.RegimeName, processing.ProcessName]]
     explicit_entry_processes: frozenset[
@@ -76,12 +81,15 @@ class _TransitionPlanKwargs(TypedDict):
     support_index_processes: frozenset[
         tuple[processing.RegimeName, processing.ProcessName]
     ]
-    joint_transitions: processing.Mapping[
-        processing.RegimeName, processing.Mapping[str, processing.JointTransition]
+    joint_transitions: frozendict[
+        processing.RegimeName, frozendict[str, processing.JointTransition]
+    ]
+    state_order_by_regime: frozendict[
+        processing.RegimeName, tuple[processing.StateName, ...]
     ]
     phase_name: processing.PhaseName
     original_lottery_layouts: NotRequired[
-        processing.Mapping[str, processing.OriginalLotteryLayout]
+        frozendict[str, processing.OriginalLotteryLayout]
     ]
     source_draws: NotRequired[
         frozenset[tuple[processing.RegimeName, processing.ProcessName]]
@@ -91,11 +99,6 @@ class _TransitionPlanKwargs(TypedDict):
 def _build_model() -> Model:
     return Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_between_nodes}},
-                functions={"utility": _zero_utility},
-                certainty_equivalent=PowerMean(),
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -103,6 +106,11 @@ def _build_model() -> Model:
                     )
                 },
                 functions={"utility": _squared_shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_between_nodes}},
+                functions={"utility": _zero_utility},
+                certainty_equivalent=PowerMean(),
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -167,7 +175,7 @@ def test_relabelling_the_declared_entry_as_a_draw_is_rejected(
             {
                 target: dataclasses.replace(
                     plan,
-                    outputs=MappingProxyType(
+                    outputs=frozendict(
                         {
                             state: dataclasses.replace(
                                 output,

@@ -19,9 +19,8 @@ reachable at the periods whose nodes list it.
 
 import inspect
 import itertools
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -36,10 +35,12 @@ from _lcm.time import TimeAxis, describe_step, landing_step
 from _lcm.typing import (
     FlatRegimeParams,
     FunctionName,
+    ReadOnlyHostArray,
     ReferenceName,
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import values_by_position
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.transition import _period_by_age
@@ -59,7 +60,7 @@ class ReachableStates:
     state_names: tuple[StateName, ...]
     """The enumerated states, in tuple order."""
 
-    by_node: MappingProxyType[tuple[int, RegimeName], frozenset[Codes]]
+    by_node: frozendict[tuple[int, RegimeName], frozenset[Codes]]
     """Per `(period, regime)` carrying the states, the tuples reachable there."""
 
     union: tuple[Codes, ...]
@@ -68,7 +69,7 @@ class ReachableStates:
     carriers: frozenset[RegimeName]
     """Regimes that carry every named state."""
 
-    skipped_constraints: MappingProxyType[
+    skipped_constraints: frozendict[
         tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]
     ]
     """Constraints that read a non-enumerable input, with those inputs."""
@@ -76,11 +77,11 @@ class ReachableStates:
 
 def enumerate_reachable_states(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     initial_nodes: frozenset[tuple[UserAge, RegimeName]],
     ages: TimeAxis,
-    state_names: Sequence[StateName],
-    start_codes: Mapping[StateName, Sequence[int]],
+    state_names: tuple[StateName, ...],
+    start_codes: frozendict[StateName, tuple[int, ...]],
 ) -> ReachableStates:
     """Enumerate the tuples of `state_names` reachable from the declared starts.
 
@@ -101,7 +102,7 @@ def enumerate_reachable_states(
             named state is stochastic or reads a non-enumerable input.
 
     """
-    members = tuple(state_names)
+    members = state_names
     carriers = _carriers(regimes=regimes, members=members)
     _fail_if_start_codes_are_invalid(
         regimes=regimes, carriers=carriers, members=members, start_codes=start_codes
@@ -109,7 +110,8 @@ def enumerate_reachable_states(
     period_of_age = _period_by_age(ages)
     evaluator = _SuccessorEvaluator(regimes=regimes, members=members, ages=ages)
     by_node: dict[tuple[int, RegimeName], set[Codes]] = {}
-    starts = set(itertools.product(*(tuple(start_codes[m]) for m in members)))
+    skipped: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]] = {}
+    starts = set(itertools.product(*(start_codes[m] for m in members)))
     # An agent starts in its regime's own stage of the period.
     for age, name in initial_nodes:
         if name in carriers:
@@ -120,31 +122,32 @@ def enumerate_reachable_states(
         for source, target, phase_name in edges.get(period, ()):
             tuples = by_node.get((period, source))
             if tuples:
+                successors, left_out = evaluator.successors(
+                    phase_name=phase_name,
+                    source=source,
+                    target=target,
+                    period=period,
+                    tuples=frozenset(tuples),
+                )
                 by_node.setdefault(
                     (landing_step(ages=ages, step=period, target=target), target),
                     set(),
-                ).update(
-                    evaluator.successors(
-                        phase_name=phase_name,
-                        source=source,
-                        target=target,
-                        period=period,
-                        tuples=tuples,
-                    )
-                )
+                ).update(successors)
+                # The first program that leaves a constraint out names its reads.
+                skipped = {**left_out, **skipped}
     return ReachableStates(
         state_names=members,
-        by_node=MappingProxyType(
+        by_node=frozendict(
             {node: frozenset(tuples) for node, tuples in sorted(by_node.items())}
         ),
-        union=tuple(sorted(set().union(*by_node.values()))),
+        union=tuple(sorted({point for points in by_node.values() for point in points})),
         carriers=carriers,
-        skipped_constraints=MappingProxyType(dict(sorted(evaluator.skipped.items()))),
+        skipped_constraints=frozendict(sorted(skipped.items())),
     )
 
 
 def _carriers(
-    *, regimes: Mapping[RegimeName, Regime], members: tuple[StateName, ...]
+    *, regimes: frozendict[RegimeName, Regime], members: tuple[StateName, ...]
 ) -> frozenset[RegimeName]:
     """Return regimes carrying every member; refuse partial or non-discrete ones."""
     carriers: set[RegimeName] = set()
@@ -174,10 +177,10 @@ def _carriers(
 
 def _fail_if_start_codes_are_invalid(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
     members: tuple[StateName, ...],
-    start_codes: Mapping[StateName, Sequence[int]],
+    start_codes: frozendict[StateName, tuple[int, ...]],
 ) -> None:
     """Require nonempty start codes on every member's grid."""
     if not carriers:
@@ -185,7 +188,7 @@ def _fail_if_start_codes_are_invalid(
         raise ModelInitializationError(msg)
     grids = regimes[min(carriers)].solution.grids
     for member in members:
-        codes = tuple(start_codes.get(member, ()))
+        codes = start_codes.get(member, ())
         valid = set(_codes(grids[member]))
         if not codes or not set(codes) <= valid:
             msg = (
@@ -197,10 +200,10 @@ def _fail_if_start_codes_are_invalid(
 
 def _edges(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     carriers: frozenset[RegimeName],
     ages: TimeAxis,
-) -> dict[int, tuple[tuple[RegimeName, RegimeName, str], ...]]:
+) -> frozendict[int, tuple[tuple[RegimeName, RegimeName, str], ...]]:
     """Return each step's carrier-to-carrier edges of either phase.
 
     Refuses an edge entering a carrier from a regime without the states, since the
@@ -208,9 +211,16 @@ def _edges(
     """
     edges: dict[int, set[tuple[RegimeName, RegimeName, str]]] = {}
     for phase_name in ("solution", "simulation"):
-        reachability = getattr(next(iter(regimes.values())), phase_name).reachability
+        reachability = getattr(
+            values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
+                0
+            ],
+            phase_name,
+        ).reachability
         for step in range(reachability.n_steps - 1):
-            for source in sorted(reachability.active_regimes_by_period[step]):
+            for source in reachability.regime_names_by_id:
+                if source not in reachability.active_regimes_by_period[step]:
+                    continue
                 for target in reachability.targets(step=step, source=source):
                     if target not in carriers:
                         continue
@@ -223,7 +233,7 @@ def _edges(
                         )
                         raise ModelInitializationError(msg)
                     edges.setdefault(step, set()).add((source, target, phase_name))
-    return {step: tuple(sorted(e)) for step, e in sorted(edges.items())}
+    return frozendict({step: tuple(sorted(e)) for step, e in sorted(edges.items())})
 
 
 class _SuccessorEvaluator:
@@ -232,16 +242,13 @@ class _SuccessorEvaluator:
     def __init__(
         self,
         *,
-        regimes: Mapping[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         members: tuple[StateName, ...],
         ages: TimeAxis,
     ) -> None:
         self._regimes = regimes
         self._members = members
         self._ages = ages
-        self._programs: dict[tuple[str, RegimeName, RegimeName, int], _Program] = {}
-        self.skipped: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]]
-        self.skipped = {}
 
     def successors(
         self,
@@ -250,9 +257,21 @@ class _SuccessorEvaluator:
         source: RegimeName,
         target: RegimeName,
         period: int,
-        tuples: set[Codes],
-    ) -> set[Codes]:
-        """Return the member tuples entering `target` from `tuples` at `period`."""
+        tuples: frozenset[Codes],
+    ) -> tuple[
+        frozenset[Codes],
+        frozendict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]],
+    ]:
+        """Return the member tuples entering `target` from `tuples` at `period`.
+
+        Each edge of a step is asked for once, so its program is built here and
+        dropped with the call.
+
+        Returns:
+            The successor tuples, and the constraints the edge's program left
+            out, each with the inputs that excluded it.
+
+        """
         program = self._program(
             phase_name=phase_name, source=source, target=target, period=period
         )
@@ -275,45 +294,43 @@ class _SuccessorEvaluator:
                     for code, domain in zip(successor, domains, strict=True)
                 )
             )
-        return out
+        return frozenset(out), program.skipped
 
     def _program(
         self, *, phase_name: str, source: RegimeName, target: RegimeName, period: int
     ) -> _Program:
-        key = (phase_name, source, target, period)
-        if key not in self._programs:
-            regime = self._regimes[source]
-            phase: Phase = getattr(regime, phase_name)
-            self._programs[key] = _build_program(
-                regime_name=source,
-                phase=phase,
-                target=target,
-                period=period,
-                age=self._ages.values[period],
-                fixed_params=MappingProxyType(
-                    {
-                        **regime.resolved_fixed_params,
-                        **getattr(phase, "resolved_fixed_params", {}),
-                    }
-                ),
-                members=self._members,
-                skipped=self.skipped,
-            )
-        return self._programs[key]
+        regime = self._regimes[source]
+        phase: Phase = getattr(regime, phase_name)
+        return _build_program(
+            regime_name=source,
+            phase=phase,
+            target=target,
+            period=period,
+            age=self._ages.values[period],
+            fixed_params=frozendict(
+                {
+                    **regime.resolved_fixed_params,
+                    **getattr(phase, "resolved_fixed_params", {}),
+                }
+            ),
+            members=self._members,
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
 class _Program:
     """One source-target-period evaluation over members times other discrete codes."""
 
-    func: Callable[..., tuple[dict[str, jax.Array], jax.Array]]
+    func: Callable[..., tuple[frozendict[str, jax.Array], jax.Array]]
     members: tuple[StateName, ...]
     member_reads: tuple[StateName, ...]
     other_names: tuple[ReferenceName, ...]
-    other_rows: np.ndarray
+    other_rows: ReadOnlyHostArray
     law_members: tuple[StateName, ...]
+    skipped: frozendict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]]
+    """Constraints left out because they read inputs the enumeration cannot supply."""
 
-    def evaluate(self, rows: np.ndarray) -> set[Codes]:
+    def evaluate(self, rows: np.ndarray) -> frozenset[Codes]:
         """Return the successors of `rows` under every allowed code of the others."""
         n_other = len(self.other_rows)
         histories = np.repeat(rows, n_other, axis=0)
@@ -334,7 +351,7 @@ class _Program:
             successors[:, self.members.index(member)] = np.broadcast_to(
                 np.asarray(nexts[f"next_{member}"]), (len(histories),)
             )
-        return set(map(tuple, successors[feasible].tolist()))
+        return frozenset(map(tuple, successors[feasible].tolist()))
 
 
 def _build_program(
@@ -346,7 +363,6 @@ def _build_program(
     age: ScalarInt | ScalarFloat,
     fixed_params: FlatRegimeParams,
     members: tuple[StateName, ...],
-    skipped: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]],
 ) -> _Program:
     """Compose the member laws toward `target` with the evaluable constraints."""
     functions, constraints = phase.feasibility_pools_by_period[period]
@@ -355,7 +371,7 @@ def _build_program(
     )
 
     def offending(
-        func: Callable[..., Mapping[str, jax.Array] | jax.Array],
+        func: Callable[..., frozendict[str, jax.Array] | jax.Array],
     ) -> tuple[ReferenceName, ...]:
         return tuple(
             sorted(
@@ -382,10 +398,11 @@ def _build_program(
             )
             raise ModelInitializationError(msg)
         laws[law_name] = phase.transitions[target][law_name]
-    law_func = concatenate_functions(
+    law_func: Callable[..., frozendict[str, jax.Array]] = concatenate_functions(
         functions=dict(functions) | laws,
-        targets=list(laws),
+        targets=[f"next_{member}" for member in members],
         return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
     )
     if bad := offending(law_func):
@@ -396,6 +413,7 @@ def _build_program(
         )
         raise ModelInitializationError(msg)
     usable = {}
+    skipped: dict[tuple[RegimeName, FunctionName], tuple[ReferenceName, ...]] = {}
     for name, constraint in constraints.items():
         reads = concatenate_functions(
             functions=dict(functions) | {name: constraint},
@@ -403,13 +421,13 @@ def _build_program(
             enforce_signature=False,
         )
         if bad := offending(reads):
-            skipped.setdefault((regime_name, name), bad)
+            skipped[regime_name, name] = bad
         else:
             usable[name] = constraint
     feasibility = (
         concatenate_functions(
             functions=dict(functions) | usable,
-            targets=list(usable),
+            targets=[name for name in phase.constraint_order if name in usable],
             aggregator=jnp.logical_and,
             enforce_signature=False,
         )
@@ -441,8 +459,9 @@ def _build_program(
     other_rows = np.asarray(other_codes, dtype=np.int32).reshape(
         len(other_codes), len(other_names)
     )
+    other_rows.flags.writeable = False
 
-    def evaluate(**row: jax.Array) -> tuple[dict[str, jax.Array], jax.Array]:
+    def evaluate(**row: jax.Array) -> tuple[frozendict[str, jax.Array], jax.Array]:
         values = row | scalars
         nexts = law_func(**{arg: values[arg] for arg in law_args})
         if feasibility is None:
@@ -457,6 +476,7 @@ def _build_program(
         other_names=other_names,
         other_rows=other_rows,
         law_members=tuple(m for m in members if f"next_{m}" in laws),
+        skipped=frozendict(skipped),
     )
 
 

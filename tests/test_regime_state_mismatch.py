@@ -1,6 +1,5 @@
 """Reproducer: discrete state with different categories across regimes."""
 
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
@@ -30,10 +29,12 @@ from lcm.exceptions import (
 from lcm.regime import Regime as UserRegime
 from lcm.transition import TransitionLaw
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteState,
     FloatND,
+    IntND,
     RegimeName,
     ScalarInt,
 )
@@ -57,6 +58,22 @@ class RegimeId:
     working_life: ScalarInt
     retirement: ScalarInt
     dead: ScalarInt
+
+
+def _dead_utility() -> float:
+    return 0.0
+
+
+def _health_utility(health: DiscreteState) -> IntND:
+    return health
+
+
+def _keep_status(status: DiscreteState) -> DiscreteState:
+    return status
+
+
+def _status_utility(*, consumption: ContinuousAction, status: DiscreteState) -> FloatND:
+    return jnp.log(consumption) + status
 
 
 def hm_utility_working(
@@ -161,7 +178,7 @@ def test_discrete_state_different_categories_across_regimes() -> None:
         functions={"utility": hm_utility_retirement},
     )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     with pytest.raises(ModelInitializationError, match="health"):
         Model(
@@ -194,23 +211,33 @@ def test_deterministic_target_only_state() -> None:
     def next_regime(age: float) -> ScalarInt:
         return jnp.where(age >= 1, _RegimeId.dead, _RegimeId.alive)
 
+    def alive_utility(wealth: ContinuousState) -> FloatND:
+        return wealth
+
+    def keep_wealth(wealth: ContinuousState) -> ContinuousState:
+        return wealth
+
+    def next_heir_present(wealth: ContinuousState) -> DiscreteState:
+        return jnp.where(wealth >= 50, HeirPresent.yes, HeirPresent.no)
+
+    def dead_utility(
+        *, wealth: ContinuousState, heir_present: DiscreteState
+    ) -> FloatND:
+        return wealth * heir_present
+
     alive = UserRegime(
-        functions={"utility": lambda wealth: wealth},
+        functions={"utility": alive_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
         },
         state_transitions={
-            "wealth": lambda wealth: wealth,
-            "heir_present": {
-                "dead": lambda wealth: jnp.where(
-                    wealth >= 50, HeirPresent.yes, HeirPresent.no
-                ),
-            },
+            "wealth": keep_wealth,
+            "heir_present": {"dead": next_heir_present},
         },
     )
 
     dead = UserRegime(
-        functions={"utility": lambda wealth, heir_present: wealth * heir_present},
+        functions={"utility": dead_utility},
         states={
             "wealth": LinSpacedGrid(start=1, stop=100, n_points=10),
             "heir_present": DiscreteGrid(category_class=HeirPresent),
@@ -392,7 +419,7 @@ def test_per_target_dict_transitions() -> None:
         functions={"utility": hm_utility_retirement},
     )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     model = Model(
         regimes={"working_life": working, "retirement": retired, "dead": dead},
@@ -461,13 +488,20 @@ def test_outer_phased_per_target_dict_spans_grids() -> None:
         actions={"consumption": LinSpacedGrid(start=1, stop=10, n_points=5)},
         functions={"utility": hm_utility_working},
     )
+    # The regime snapshots both sides even when the caller supplied one object.
+    per_target.clear()
+    phased = working.state_transitions["health"]
+    assert isinstance(phased, Phased)
+    assert isinstance(phased.solve, frozendict)
+    assert phased.solve is phased.simulate
+    assert phased.solve["retirement"] is map_working_health_to_retired
     retired = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthRetirement)},
         state_transitions={"health": fixed_transition("health")},
         actions={"consumption": LinSpacedGrid(start=1, stop=10, n_points=5)},
         functions={"utility": hm_utility_retirement},
     )
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     model = Model(
         regimes={"working_life": working, "retirement": retired, "dead": dead},
@@ -500,23 +534,22 @@ def test_discrete_state_same_count_different_names() -> None:
 
     work = UserRegime(
         states={"status": DiscreteGrid(category_class=StatusA)},
-        state_transitions={"status": lambda status: status},
+        state_transitions={"status": _keep_status},
         actions={"consumption": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={
-            "utility": lambda consumption, status: jnp.log(consumption) + status
-        },
+        functions={"utility": _status_utility},
     )
 
     retire = UserRegime(
         states={"status": DiscreteGrid(category_class=StatusB)},
         state_transitions={"status": fixed_transition("status")},
         actions={"consumption": LinSpacedGrid(start=1, stop=10, n_points=5)},
-        functions={
-            "utility": lambda consumption, status: jnp.log(consumption) + status
-        },
+        functions={"utility": _status_utility},
     )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
+
+    def next_regime_retire(age: float) -> ScalarInt:
+        return jnp.where(age >= 2, _RegimeId.dead, _RegimeId.retire)
 
     with pytest.raises(ModelInitializationError, match="status"):
         Model(
@@ -525,11 +558,7 @@ def test_discrete_state_same_count_different_names() -> None:
                 "work": {"retire": (0, 1)},
                 "retire": Transition(
                     targets={"dead": (0, 1, 2), "retire": (0, 1)},
-                    law=DeterministicTransition(
-                        func=lambda age: jnp.where(
-                            age >= 2, _RegimeId.dead, _RegimeId.retire
-                        )
-                    ),
+                    law=DeterministicTransition(func=next_regime_retire),
                 ),
             },
             ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
@@ -560,14 +589,14 @@ def test_mixed_ordered_flags_raises() -> None:
     a = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthOrdered)},
         state_transitions={"health": fixed_transition("health")},
-        functions={"utility": lambda health: health},
+        functions={"utility": _health_utility},
     )
     b = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthUnordered)},
         state_transitions={"health": fixed_transition("health")},
-        functions={"utility": lambda health: health},
+        functions={"utility": _health_utility},
     )
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     with pytest.raises(ModelInitializationError, match="inconsistent ordered flags"):
         Model(
@@ -601,14 +630,14 @@ def test_both_ordered_same_categories_passes() -> None:
     a = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthA)},
         state_transitions={"health": fixed_transition("health")},
-        functions={"utility": lambda health: health},
+        functions={"utility": _health_utility},
     )
     b = UserRegime(
         states={"health": DiscreteGrid(category_class=HealthB)},
         state_transitions={"health": fixed_transition("health")},
-        functions={"utility": lambda health: health},
+        functions={"utility": _health_utility},
     )
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     # Should not raise
     Model(
@@ -624,10 +653,10 @@ def test_both_ordered_different_categories_ambiguous_raises() -> None:
     """Both ordered with ambiguous merge should raise."""
     # p < r and q < r — p vs q ordering is undetermined
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("p", "r")),
             ("regime_b", ("q", "r")),
-        ]
+        )
     )
     assert result is None
 
@@ -636,10 +665,10 @@ def test_both_ordered_different_categories_unique_merge() -> None:
     """Both ordered with unique topological merge should succeed."""
     # p < q from regime_a, q < r from regime_b → p < q < r
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("p", "q")),
             ("regime_b", ("q", "r")),
-        ]
+        )
     )
     assert result == ("p", "q", "r")
 
@@ -648,10 +677,10 @@ def test_both_ordered_contradictory_raises() -> None:
     """Contradictory orderings (cycle) should fail merge."""
     # a < b from regime_a, b < a from regime_b → cycle
     result = _merge_ordered_categories(
-        [
+        (
             ("regime_a", ("a", "b")),
             ("regime_b", ("b", "a")),
-        ]
+        )
     )
     assert result is None
 
@@ -693,7 +722,23 @@ def _next_wealth(
     return wealth - consumption
 
 
-_BORROWING_CONSTRAINT = {"borrowing": lambda consumption, wealth: consumption <= wealth}
+def _borrowing(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+    return consumption <= wealth
+
+
+def _utility_health_weight_0_1(
+    *, consumption: ContinuousAction, health: DiscreteState
+) -> FloatND:
+    return jnp.log(consumption) + 0.1 * health
+
+
+def _utility_health_weight_0_05(
+    *, consumption: ContinuousAction, health: DiscreteState
+) -> FloatND:
+    return jnp.log(consumption) + 0.05 * health
+
+
+_BORROWING_CONSTRAINT = {"borrowing": _borrowing}
 _WEALTH_GRID = LinSpacedGrid(start=1, stop=50, n_points=10)
 _CONSUMPTION_GRID = LinSpacedGrid(start=1, stop=50, n_points=20)
 
@@ -744,7 +789,7 @@ def test_incomplete_per_target_reachable_target() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.1 * health,
+            "utility": _utility_health_weight_0_1,
         },
     )
 
@@ -760,11 +805,11 @@ def test_incomplete_per_target_reachable_target() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.05 * health,
+            "utility": _utility_health_weight_0_05,
         },
     )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     with pytest.raises(
         ModelInitializationError,
@@ -825,7 +870,7 @@ def test_complete_per_target_stochastic_cross_grid() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.1 * health,
+            "utility": _utility_health_weight_0_1,
         },
     )
 
@@ -841,11 +886,11 @@ def test_complete_per_target_stochastic_cross_grid() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.05 * health,
+            "utility": _utility_health_weight_0_05,
         },
     )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     model = Model(
         regimes={"regime_a": regime_a, "regime_b": regime_b, "dead": dead},
@@ -893,19 +938,25 @@ def test_incomplete_per_target_unreachable_target() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.1 * health,
+            "utility": _utility_health_weight_0_1,
         },
     )
-    a_to_b = StochasticTransition(
-        func=lambda age: jnp.where((age >= 1) & (age < 2), 1.0, 0.0)
-    )
-    a_to_dead = StochasticTransition(func=lambda age: jnp.where(age >= 2, 1.0, 0.0))
+
+    def a_to_a_prob(age: float) -> FloatND:
+        return jnp.where(age < 1, 1.0, 0.0)
+
+    def a_to_b_prob(age: float) -> FloatND:
+        return jnp.where((age >= 1) & (age < 2), 1.0, 0.0)
+
+    def a_to_dead_prob(age: float) -> FloatND:
+        return jnp.where(age >= 2, 1.0, 0.0)
+
+    a_to_b = StochasticTransition(func=a_to_b_prob)
+    a_to_dead = StochasticTransition(func=a_to_dead_prob)
     law_a = ByAge(
         cases={
             (0, 1): {
-                "regime_a": StochasticTransition(
-                    func=lambda age: jnp.where(age < 1, 1.0, 0.0)
-                ),
+                "regime_a": StochasticTransition(func=a_to_a_prob),
                 "regime_b": a_to_b,
                 "dead": a_to_dead,
             },
@@ -929,19 +980,25 @@ def test_incomplete_per_target_unreachable_target() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.05 * health,
+            "utility": _utility_health_weight_0_05,
         },
     )
-    b_to_dead = StochasticTransition(func=lambda age: jnp.where(age >= 3, 1.0, 0.0))
+
+    def b_to_b_prob(age: float) -> FloatND:
+        return jnp.where(age < 2, 1.0, 0.0)
+
+    def b_to_c_prob(age: float) -> FloatND:
+        return jnp.where((age >= 2) & (age < 3), 1.0, 0.0)
+
+    def b_to_dead_prob(age: float) -> FloatND:
+        return jnp.where(age >= 3, 1.0, 0.0)
+
+    b_to_dead = StochasticTransition(func=b_to_dead_prob)
     law_b = ByAge(
         cases={
             (0, 1, 2): {
-                "regime_b": StochasticTransition(
-                    func=lambda age: jnp.where(age < 2, 1.0, 0.0)
-                ),
-                "regime_c": StochasticTransition(
-                    func=lambda age: jnp.where((age >= 2) & (age < 3), 1.0, 0.0)
-                ),
+                "regime_b": StochasticTransition(func=b_to_b_prob),
+                "regime_c": StochasticTransition(func=b_to_c_prob),
                 "dead": b_to_dead,
             },
             3: {"dead": b_to_dead},
@@ -960,14 +1017,16 @@ def test_incomplete_per_target_unreachable_target() -> None:
         actions={"consumption": _CONSUMPTION_GRID},
         constraints=_BORROWING_CONSTRAINT,
         functions={
-            "utility": lambda consumption, health: jnp.log(consumption) + 0.05 * health,
+            "utility": _utility_health_weight_0_05,
         },
     )
-    law_c = DeterministicTransition(
-        func=lambda age: jnp.where(age >= 3, _RegimeId.dead, _RegimeId.regime_c)
-    )
 
-    dead = UserRegime(functions={"utility": lambda: 0.0})
+    def next_regime_c(age: float) -> ScalarInt:
+        return jnp.where(age >= 3, _RegimeId.dead, _RegimeId.regime_c)
+
+    law_c = DeterministicTransition(func=next_regime_c)
+
+    dead = UserRegime(functions={"utility": _dead_utility})
 
     model = Model(
         regimes={
@@ -1030,7 +1089,7 @@ def test_simple_law_ignores_regimes_without_outgoing_edge(*, phased_law: bool) -
         regimes={
             "working_life": working,
             "retirement": retired,
-            "dead": UserRegime(functions={"utility": lambda: 0.0}),
+            "dead": UserRegime(functions={"utility": _dead_utility}),
         },
         edges=_WORKING_RETIRED_EDGES,
         ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
@@ -1070,10 +1129,11 @@ def test_simple_law_uses_targets_from_its_own_phase(
 
     def phase_graph(target: RegimeName) -> PhaseReachability:
         return PhaseReachability(
+            regime_names_by_id=("working_life", "retirement"),
             n_steps=2,
             active_regimes_by_period=(frozenset({"working_life", "retirement"}),) * 2,
-            candidate_targets_by_source=MappingProxyType({"retirement": (target,)}),
-            targets_by_period=(MappingProxyType({"retirement": (target,)}),),
+            candidate_targets_by_source=frozendict({"retirement": (target,)}),
+            targets_by_period=(frozendict({"retirement": (target,)}),),
         )
 
     simple_graph = phase_graph(simple_target)
@@ -1082,9 +1142,9 @@ def test_simple_law_uses_targets_from_its_own_phase(
         solution=simple_graph if simple_phase == "solve" else explicit_graph,
         simulation=simple_graph if simple_phase == "simulate" else explicit_graph,
     )
-    regimes = {"working_life": working, "retirement": retired}
+    regimes = frozendict({"working_life": working, "retirement": retired})
     if mismatched_target:
         with pytest.raises(ModelInitializationError, match="Discrete state 'health'"):
-            _validate_categoricals(regimes, reachability=reachability)
+            _validate_categoricals(user_regimes=regimes, reachability=reachability)
     else:
-        _validate_categoricals(regimes, reachability=reachability)
+        _validate_categoricals(user_regimes=regimes, reachability=reachability)

@@ -5,14 +5,15 @@ import dataclasses
 import inspect
 import textwrap
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax
 import jax.numpy as jnp
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -23,11 +24,13 @@ from _lcm.execution.core_program import (
     materialize_core_program,
     resolve_core_program,
     select_programs,
+    solve_context,
 )
 from _lcm.execution.output_layout import VALUE
 from _lcm.solution import backward_induction, period_replay
 from _lcm.solution.backward_induction import _resolve_program_for_execution
 from _lcm.typing import PytreeValue
+from lcm.exceptions import ExecutionPlanningError
 from lcm.solver_api import ArtifactKey
 from lcm.solvers import (
     ValueArtifactAddress,
@@ -48,12 +51,10 @@ def _double(*, value: PytreeValue) -> PytreeValue:
 
 def _context() -> CoreBuildContext:
     return CoreBuildContext(
-        state_action_space=None,
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
-        flat_params=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({}),
         period=0,
-        ages=None,
     )
 
 
@@ -87,11 +88,17 @@ def test_a_core_no_longer_carries_the_engine_private_declaration_name() -> None:
 
 
 class _NativeKernel:
-    def __init__(self, graph: Mapping[str, CoreProgram]) -> None:
+    def __init__(
+        self, *, graph: Mapping[str, CoreProgram], order: tuple[str, ...] = ()
+    ) -> None:
         self.graph = graph
+        self.order = order
 
-    def core_programs(self) -> Mapping[str, CoreProgram]:
-        return self.graph
+    def core_programs(self) -> frozendict[str, CoreProgram]:
+        return frozendict(self.graph)
+
+    def core_program_order(self) -> tuple[str, ...]:
+        return self.order
 
 
 def _native_program(
@@ -100,7 +107,7 @@ def _native_program(
     return CoreProgram(
         name=name,
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -113,7 +120,7 @@ def test_compiler_options_survive_materialization_and_resolution() -> None:
     options = (("scan_unroll", 1),)
     declaration = dataclasses.replace(_native_program(), compiler_options=options)
     materialized = materialize_core_program(program=declaration, context=_context())
-    resolved = resolve_core_program(program=materialized, tile_widths={})
+    resolved = resolve_core_program(program=materialized, tile_widths=frozendict({}))
     assert (
         materialized.compiler_options,
         resolved.compiler_options,
@@ -141,7 +148,7 @@ def test_compiler_options_refuse_ambiguous_metadata(
 def test_native_graph_is_snapshotted_and_materialized_through_one_builder() -> None:
     declaration = _native_program()
     source = {"main": declaration}
-    kernel = _NativeKernel(source)
+    kernel = _NativeKernel(graph=source)
 
     assert isinstance(kernel, CoreProgramGraphAware)
     graph = core_program_graph(kernel=kernel)
@@ -152,7 +159,7 @@ def test_native_graph_is_snapshotted_and_materialized_through_one_builder() -> N
         cast("dict[str, CoreProgram]", graph)["injected"] = declaration
 
     materialized = materialize_core_program(program=graph["main"], context=_context())
-    resolved = resolve_core_program(program=materialized, tile_widths={})
+    resolved = resolve_core_program(program=materialized, tile_widths=frozendict({}))
 
     assert resolved.name == "main"
     assert resolved.function is declaration.function
@@ -171,7 +178,7 @@ def test_shared_resolver_preserves_the_entire_native_program_contract() -> None:
                 program=declaration,
                 context=_context(),
             ),
-            tile_widths={},
+            tile_widths=frozendict(),
             source_value_template=jnp.asarray(0.0),
             source=("source", 0, "main"),
         )
@@ -255,10 +262,20 @@ def _function_tree[Result](function: Callable[..., Result]) -> ast.FunctionDef:
 
 
 def _direct_call_lines(tree: ast.AST) -> dict[str, list[int]]:
+    """Lines calling each plain name; `functools.partial(name, ...)` counts as one."""
     calls: dict[str, list[int]] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name):
             calls.setdefault(node.func.id, []).append(node.lineno)
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "partial"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+        ):
+            calls.setdefault(node.args[0].id, []).append(node.lineno)
     return calls
 
 
@@ -277,7 +294,7 @@ def test_dense_reason_is_part_of_resolved_specialization_identity() -> None:
         program=materialize_core_program(
             program=_native_program(reason="first_dense_reason"), context=context
         ),
-        tile_widths={},
+        tile_widths=frozendict(),
         source_value_template=jnp.asarray(0.0),
         source=("source", 0, "main"),
     )
@@ -285,7 +302,7 @@ def test_dense_reason_is_part_of_resolved_specialization_identity() -> None:
         program=materialize_core_program(
             program=_native_program(reason="second_dense_reason"), context=context
         ),
-        tile_widths={},
+        tile_widths=frozendict(),
         source_value_template=jnp.asarray(0.0),
         source=("source", 0, "main"),
     )
@@ -294,7 +311,7 @@ def test_dense_reason_is_part_of_resolved_specialization_identity() -> None:
 
 
 def test_native_graph_key_and_declared_name_must_match() -> None:
-    kernel = _NativeKernel({"wrong": _native_program(name="main")})
+    kernel = _NativeKernel(graph={"wrong": _native_program(name="main")})
 
     with pytest.raises(ValueError, match="key must equal"):
         core_program_graph(kernel=kernel)
@@ -317,7 +334,7 @@ def test_native_graph_key_and_declared_name_must_match() -> None:
 def test_native_graph_rejects_every_parallel_declaration_seam(
     method_name: str,
 ) -> None:
-    kernel = _NativeKernel({"main": _native_program()})
+    kernel = _NativeKernel(graph={"main": _native_program()})
     setattr(kernel, method_name, lambda **_kwargs: None)
 
     with pytest.raises(TypeError, match="duplicate execution authorities"):
@@ -356,7 +373,7 @@ def test_native_graph_rejects_incoherent_disposition_reason(
     program = CoreProgram(
         name="main",
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=disposition,
@@ -364,7 +381,7 @@ def test_native_graph_rejects_incoherent_disposition_reason(
     )
 
     with pytest.raises(ValueError, match=message):
-        core_program_graph(kernel=_NativeKernel({"main": program}))
+        core_program_graph(kernel=_NativeKernel(graph={"main": program}))
 
 
 def test_every_disposition_is_planned_dense_or_host_driven() -> None:
@@ -381,7 +398,7 @@ def test_materialization_rejects_unknown_donation_candidate() -> None:
     declaration = CoreProgram(
         name="main",
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -401,11 +418,13 @@ def _scoped_program(
         if scope in {ProgramScope.REPLAY, ProgramScope.ARTIFACT}
         else ()
     )
-    retained_artifact_payload_types = dict.fromkeys(retained_artifact_keys, jax.Array)
+    retained_artifact_payload_types = frozendict.fromkeys(
+        retained_artifact_keys, jax.Array
+    )
     return CoreProgram(
         name=name,
         function=_identity,
-        argument_builder=lambda _context: MappingProxyType({"value": jnp.asarray(1.0)}),
+        argument_builder=lambda _context: frozendict({"value": jnp.asarray(1.0)}),
         requirements=CoreExecutionRequirements(),
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.DENSE,
@@ -425,40 +444,36 @@ def test_native_program_scope_defaults_to_any() -> None:
     assert _native_program().scope is ProgramScope.ANY
 
 
-def test_retained_artifact_payload_types_are_snapshotted() -> None:
+def test_retained_artifact_payload_types_must_be_a_frozendict() -> None:
     key = ArtifactKey(type_id="tests.core_program.typed")
-    payload_types = {key: dict}
-    declaration = dataclasses.replace(
-        _scoped_program(name="typed", scope=ProgramScope.ARTIFACT),
-        retained_artifact_keys=(key,),
-        retained_artifact_payload_types=payload_types,
-    )
-
-    payload_types[key] = tuple
-
-    assert declaration.retained_artifact_payload_types == {key: dict}
+    with pytest.raises(TypeError, match="frozendict"):
+        dataclasses.replace(
+            _scoped_program(name="typed", scope=ProgramScope.ARTIFACT),
+            retained_artifact_keys=(key,),
+            retained_artifact_payload_types={key: dict},
+        )
 
 
 def test_retained_artifact_payload_types_must_name_retained_keys() -> None:
     declaration = dataclasses.replace(
         _native_program(),
-        retained_artifact_payload_types={
-            ArtifactKey(type_id="tests.core_program.typed"): dict
-        },
+        retained_artifact_payload_types=frozendict(
+            {ArtifactKey(type_id="tests.core_program.typed"): dict}
+        ),
     )
 
     with pytest.raises(ValueError, match="does not retain"):
-        core_program_graph(kernel=_NativeKernel({"main": declaration}))
+        core_program_graph(kernel=_NativeKernel(graph={"main": declaration}))
 
 
 def test_retained_artifact_requires_a_payload_type_declaration() -> None:
     declaration = dataclasses.replace(
         _scoped_program(name="typed", scope=ProgramScope.ARTIFACT),
-        retained_artifact_payload_types={},
+        retained_artifact_payload_types=frozendict({}),
     )
 
     with pytest.raises(ValueError, match="without declaring their payload types"):
-        core_program_graph(kernel=_NativeKernel({"typed": declaration}))
+        core_program_graph(kernel=_NativeKernel(graph={"typed": declaration}))
 
 
 def test_missing_payload_type_diagnostic_is_deterministically_sorted() -> None:
@@ -467,14 +482,14 @@ def test_missing_payload_type_diagnostic_is_deterministically_sorted() -> None:
     declaration = dataclasses.replace(
         _scoped_program(name="typed", scope=ProgramScope.ARTIFACT),
         retained_artifact_keys=(right, left),
-        retained_artifact_payload_types={},
+        retained_artifact_payload_types=frozendict({}),
     )
 
     with pytest.raises(
         ValueError,
         match=r"tests\.core_program\.a.*tests\.core_program\.z",
     ):
-        core_program_graph(kernel=_NativeKernel({"typed": declaration}))
+        core_program_graph(kernel=_NativeKernel(graph={"typed": declaration}))
 
 
 def test_unretained_payload_type_diagnostic_is_deterministically_sorted() -> None:
@@ -482,27 +497,28 @@ def test_unretained_payload_type_diagnostic_is_deterministically_sorted() -> Non
     right = ArtifactKey(type_id="tests.core_program.z")
     declaration = dataclasses.replace(
         _native_program(),
-        retained_artifact_payload_types={right: tuple, left: dict},
+        retained_artifact_payload_types=frozendict({right: tuple, left: dict}),
     )
 
     with pytest.raises(
         ValueError,
         match=r"tests\.core_program\.a.*tests\.core_program\.z",
     ):
-        core_program_graph(kernel=_NativeKernel({"main": declaration}))
+        core_program_graph(kernel=_NativeKernel(graph={"main": declaration}))
 
 
 def test_core_program_graph_rejects_conflicting_producer_payload_types() -> None:
     key = ArtifactKey(type_id="tests.core_program.typed")
     kernel = _NativeKernel(
-        {
+        graph={
             name: dataclasses.replace(
                 _scoped_program(name=name, scope=ProgramScope.ARTIFACT),
                 retained_artifact_keys=(key,),
-                retained_artifact_payload_types={key: payload_type},
+                retained_artifact_payload_types=frozendict({key: payload_type}),
             )
-            for name, payload_type in (("left", dict), ("right", tuple))
-        }
+            for name, payload_type in (("right", tuple), ("left", dict))
+        },
+        order=("left", "right"),
     )
 
     with pytest.raises(ValueError, match="disagree on the payload type"):
@@ -516,7 +532,7 @@ def test_program_scope_is_part_of_resolved_specialization_identity() -> None:
             program=materialize_core_program(
                 program=_scoped_program(name="main", scope=scope), context=context
             ),
-            tile_widths={},
+            tile_widths=frozendict(),
             source_value_template=jnp.asarray(0.0),
             source=("source", 0, "main"),
         )
@@ -540,13 +556,14 @@ def test_select_programs_keeps_any_plus_exactly_the_dispatched_scope(
 ) -> None:
     graph = core_program_graph(
         kernel=_NativeKernel(
-            {
-                "main": _scoped_program(name="main", scope=ProgramScope.ANY),
+            graph={
+                "replay": _scoped_program(name="replay", scope=ProgramScope.REPLAY),
                 "values": _scoped_program(
                     name="values", scope=ProgramScope.VALUES_ONLY
                 ),
-                "replay": _scoped_program(name="replay", scope=ProgramScope.REPLAY),
-            }
+                "main": _scoped_program(name="main", scope=ProgramScope.ANY),
+            },
+            order=("main", "values", "replay"),
         )
     )
 
@@ -559,25 +576,26 @@ def test_select_programs_keeps_any_plus_exactly_the_dispatched_scope(
 def test_select_programs_uses_exact_artifact_keys_for_persistence_retention() -> None:
     graph = core_program_graph(
         kernel=_NativeKernel(
-            {
-                "values-a": _scoped_program(
-                    name="values-a", scope=ProgramScope.VALUES_ONLY
+            graph={
+                "aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT),
+                "dynamic-bank": _scoped_program(
+                    name="dynamic-bank",
+                    scope=ProgramScope.REPLAY,
+                    replaces_program="values-b",
+                ),
+                "values-b": _scoped_program(
+                    name="values-b", scope=ProgramScope.VALUES_ONLY
                 ),
                 "policy": _scoped_program(
                     name="policy",
                     scope=ProgramScope.REPLAY,
                     replaces_program="values-a",
                 ),
-                "values-b": _scoped_program(
-                    name="values-b", scope=ProgramScope.VALUES_ONLY
+                "values-a": _scoped_program(
+                    name="values-a", scope=ProgramScope.VALUES_ONLY
                 ),
-                "dynamic-bank": _scoped_program(
-                    name="dynamic-bank",
-                    scope=ProgramScope.REPLAY,
-                    replaces_program="values-b",
-                ),
-                "aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT),
-            }
+            },
+            order=("values-a", "policy", "values-b", "dynamic-bank", "aux"),
         )
     )
 
@@ -598,12 +616,13 @@ def test_select_programs_uses_exact_artifact_keys_for_persistence_retention() ->
 def test_additive_artifact_program_keeps_values_variant() -> None:
     graph = core_program_graph(
         kernel=_NativeKernel(
-            {
+            graph={
+                "aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT),
                 "values": _scoped_program(
                     name="values", scope=ProgramScope.VALUES_ONLY
                 ),
-                "aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT),
-            }
+            },
+            order=("values", "aux"),
         )
     )
 
@@ -621,7 +640,7 @@ def test_additive_artifact_program_keeps_values_variant() -> None:
 def test_select_programs_fails_closed_when_nothing_is_dispatched() -> None:
     graph = core_program_graph(
         kernel=_NativeKernel(
-            {"aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT)}
+            graph={"aux": _scoped_program(name="aux", scope=ProgramScope.ARTIFACT)}
         )
     )
 
@@ -637,15 +656,116 @@ def test_native_graph_rejects_replay_without_a_values_alternative() -> None:
     )
 
     with pytest.raises(ValueError, match="VALUES_ONLY"):
-        core_program_graph(kernel=_NativeKernel({"replay": replay}))
+        core_program_graph(kernel=_NativeKernel(graph={"replay": replay}))
 
 
 def test_native_graph_rejects_two_replays_replacing_one_values_program() -> None:
     graph = {
-        "values": _scoped_program(name="values", scope=ProgramScope.VALUES_ONLY),
-        "replay-a": _scoped_program(name="replay-a", scope=ProgramScope.REPLAY),
         "replay-b": _scoped_program(name="replay-b", scope=ProgramScope.REPLAY),
+        "replay-a": _scoped_program(name="replay-a", scope=ProgramScope.REPLAY),
+        "values": _scoped_program(name="values", scope=ProgramScope.VALUES_ONLY),
     }
 
     with pytest.raises(ValueError, match="share replacement"):
-        core_program_graph(kernel=_NativeKernel(graph))
+        core_program_graph(
+            kernel=_NativeKernel(graph=graph, order=("values", "replay-a", "replay-b"))
+        )
+
+
+@pytest.mark.parametrize("names", [("replay-a", "replay-b"), ("replay-b", "replay-a")])
+def test_native_graph_names_every_replay_without_a_values_alternative(
+    names: tuple[str, str],
+) -> None:
+    """Two failing replays give one error naming both, whatever the graph's order."""
+    graph = {
+        name: _scoped_program(
+            name=name, scope=ProgramScope.REPLAY, replaces_program=f"missing-{name}"
+        )
+        for name in names
+    }
+
+    with pytest.raises(ValueError, match="VALUES_ONLY") as error:
+        core_program_graph(kernel=_NativeKernel(graph=graph, order=names))
+
+    message = str(error.value)
+    assert message.index("'replay-a'") < message.index("'replay-b'")
+    assert message.count("VALUES_ONLY") == 2
+
+
+# Each mapping below is wrong in every entry, so beartype's one sampled entry is
+# always a wrong one and the refusal does not depend on which entry it samples.
+
+
+def _arguments_keyed_by_position(_context: CoreBuildContext) -> CoreArguments:
+    return cast("CoreArguments", frozendict({0: jnp.asarray(1.0)}))
+
+
+def _arguments_holding_text(_context: CoreBuildContext) -> CoreArguments:
+    return cast("CoreArguments", frozendict({"value": "not an argument tree"}))
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [_arguments_keyed_by_position, _arguments_holding_text],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_materialization_checks_the_entries_a_builder_returns(
+    builder: Callable[[CoreBuildContext], CoreArguments],
+) -> None:
+    """A builder's arguments are checked entry-wise, not only as a container."""
+    program = dataclasses.replace(_native_program(), argument_builder=builder)
+
+    with pytest.raises(BeartypeCallHintViolation):
+        materialize_core_program(program=program, context=_context())
+
+
+@pytest.mark.parametrize(
+    ("graph", "error", "match"),
+    [
+        (frozendict({0: _native_program()}), TypeError, "non-empty string"),
+        (frozendict({"main": "not a program"}), TypeError, "is not a CoreProgram"),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_native_graph_refuses_wrongly_typed_entries(
+    *, graph: frozendict[str, CoreProgram], error: type[Exception], match: str
+) -> None:
+    """The engine's own graph check refuses each entry before anything reads it."""
+    with pytest.raises(error, match=match):
+        core_program_graph(kernel=_NativeKernel(graph=graph))
+
+
+@pytest.mark.parametrize(
+    ("payload_types", "match"),
+    [
+        (frozendict({"tests.core_program.main": jax.Array}), "exact ArtifactKey"),
+        (
+            frozendict({ArtifactKey(type_id="tests.core_program.main"): "Array"}),
+            "must be types",
+        ),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_retained_payload_types_refuse_wrongly_typed_entries(
+    *, payload_types: frozendict[ArtifactKey, type[jax.Array]], match: str
+) -> None:
+    """The engine's own declaration check refuses each payload-type entry."""
+    program = dataclasses.replace(
+        _scoped_program(name="main", scope=ProgramScope.ARTIFACT),
+        retained_artifact_payload_types=payload_types,
+    )
+
+    with pytest.raises(TypeError, match=match):
+        core_program_graph(kernel=_NativeKernel(graph={"main": program}))
+
+
+def test_solve_context_refuses_a_context_that_is_not_a_solve() -> None:
+    """A solve builder never receives a forward simulation's context."""
+    context = CoreBuildContext(
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({}),
+        period=3,
+    )
+    with pytest.raises(ExecutionPlanningError, match=r"CoreBuildContext \(period 3\)"):
+        solve_context(context)

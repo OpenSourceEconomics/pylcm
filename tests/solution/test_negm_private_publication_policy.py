@@ -180,8 +180,12 @@ def test_active_private_policy_changes_the_actual_lowering_program_identity(
     with monkeypatch.context() as patch:
         patch.setattr(NEGM, "_with_margins", disabled_binding)
         disabled = original._model(family="negm", lower=0.0)
-    active_params = active._process_params(original._PARAMS, runtime_checks=False)
-    disabled_params = disabled._process_params(original._PARAMS, runtime_checks=False)
+    active_params = active._process_params(
+        params=original._PARAMS, runtime_checks=False
+    )
+    disabled_params = disabled._process_params(
+        params=original._PARAMS, runtime_checks=False
+    )
     assert active._program_fingerprint(
         flat_params=active_params
     ) != disabled._program_fingerprint(flat_params=disabled_params)
@@ -206,8 +210,8 @@ def _slope_model() -> Model:
     alive = NestedConsumptionSavingsRegime(
         states={"liquid": original._LIQUID, "illiquid": original._STOCK},
         actions={
-            "consumption": original._CONSUMPTION,
             "investment": original._INVESTMENT,
+            "consumption": original._CONSUMPTION,
         },
         state_transitions={
             "liquid": original.next_liquid,
@@ -235,11 +239,11 @@ def _slope_model() -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"liquid": original._LIQUID, "illiquid": original._STOCK},
                 functions={"utility": original.terminal},
             ),
+            "alive": alive,
         },
         ages=AgeGrid(exact_values=(10, 20)),
         edges={"alive": {"done": (10,)}},

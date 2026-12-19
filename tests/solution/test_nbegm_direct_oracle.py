@@ -12,12 +12,13 @@ import pkgutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from typing import NoReturn, TypedDict
 
 import numpy as np
 import pytest
 
+import _lcm.solution.nbegm as nbegm_consumer
 import tests.test_models as test_models_package
 from _lcm.egm import continuation as continuation_module
 from _lcm.egm.carry import EGMCarry
@@ -612,6 +613,7 @@ def test_direct_oracle_is_independent_of_the_production_expectation(
     )
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     monkeypatch.setattr(continuation_module, "bind_continuation", refuse)
+    monkeypatch.setattr(nbegm_consumer, "bind_continuation", refuse)
     monkeypatch.setattr(query_module, "envelope_at_query", refuse)
     oracle = direct_oracle_period(
         kernel=kernel,
@@ -685,9 +687,7 @@ def test_direct_oracle_detects_a_dropped_target_and_a_dropped_stochastic_node(
                 values[:-1] for values in read.stochastic_node_values
             ),
         )
-        mutated_plan = replace(
-            plan, child_reads=MappingProxyType({target: mutated_read})
-        )
+        mutated_plan = replace(plan, child_reads=frozendict({target: mutated_read}))
     mutated_kernel = replace(kernel, continuation_plan=mutated_plan)
     value, *_rest = run_production_kernel(kernel=kernel, context=context)
     oracle = direct_oracle_period(kernel=mutated_kernel, context=context, child=child)

@@ -11,7 +11,6 @@ does not, and a timing on a build step this small would measure the box.
 """
 
 import dataclasses
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -36,10 +35,12 @@ from lcm.typing import RegimeName, StateName, StateOrActionName
 class _MockSolutionPhase:
     """The solve-phase attributes `_iter_edge_topologies` reads."""
 
-    states: MappingProxyType[str, jnp.ndarray]
+    states: frozendict[str, jnp.ndarray]
     """State grids, sized to give the target's `Wbar` its axes."""
 
-    grids: MappingProxyType[StateOrActionName, Grid] = MappingProxyType({})
+    state_names: tuple[StateName, ...] = ()
+
+    grids: frozendict[StateOrActionName, Grid] = frozendict({})
     """Grid objects the sharding plan is built from; empty means unsharded."""
 
     submesh_device_ids: tuple[int, ...] = ()
@@ -61,10 +62,10 @@ class _MockSolutionPhase:
     ) -> StateActionSpace:
         del regime_params, process_grid_resolver
         return StateActionSpace(
-            discrete_actions=MappingProxyType({}),
-            continuous_actions=MappingProxyType({}),
+            discrete_actions=frozendict({}),
+            continuous_actions=frozendict({}),
             states=self.states,
-            state_and_discrete_action_names=tuple(self.states),
+            state_and_discrete_action_names=self.state_names,
         )
 
 
@@ -74,10 +75,12 @@ class _MockRegime(Regime):
     def __init__(
         self,
         *,
+        regime_id: int,
         solution: _MockSolutionPhase,
-        gated_edges: MappingProxyType[RegimeName, _MockEdge],
+        gated_edges: frozendict[RegimeName, _MockEdge],
         members: tuple[str, ...] = ("self",),
     ) -> None:
+        object.__setattr__(self, "regime_id", regime_id)
         object.__setattr__(self, "solution", solution)
         object.__setattr__(self, "gated_edges", gated_edges)
         object.__setattr__(self, "members", members)
@@ -99,23 +102,28 @@ def _edge(*, n_components: int = 1) -> _MockEdge:
     )
 
 
-def _two_sources_one_target() -> MappingProxyType[str, Regime]:
+def _two_sources_one_target() -> frozendict[str, Regime]:
     """Two source regimes whose gated edges both land on `shared_target`."""
-    target_states = MappingProxyType({"wealth": jnp.arange(4.0)})
-    stateless = MappingProxyType({})
-    return MappingProxyType(
+    target_states = frozendict({"wealth": jnp.arange(4.0)})
+    stateless = frozendict({})
+    return frozendict(
         {
             "source_a": _MockRegime(
+                regime_id=0,
                 solution=_MockSolutionPhase(states=stateless),
-                gated_edges=MappingProxyType({"shared_target": _edge()}),
+                gated_edges=frozendict({"shared_target": _edge()}),
             ),
             "source_b": _MockRegime(
+                regime_id=1,
                 solution=_MockSolutionPhase(states=stateless),
-                gated_edges=MappingProxyType({"shared_target": _edge()}),
+                gated_edges=frozendict({"shared_target": _edge()}),
             ),
             "shared_target": _MockRegime(
-                solution=_MockSolutionPhase(states=target_states),
-                gated_edges=MappingProxyType({}),
+                regime_id=2,
+                solution=_MockSolutionPhase(
+                    states=target_states, state_names=("wealth",)
+                ),
+                gated_edges=frozendict({}),
             ),
         }
     )
@@ -124,20 +132,22 @@ def _two_sources_one_target() -> MappingProxyType[str, Regime]:
 @pytest.fixture
 def sharding_plan_calls(
     monkeypatch: pytest.MonkeyPatch,
-) -> list[MappingProxyType[StateOrActionName, Grid]]:
+) -> list[frozendict[StateOrActionName, Grid]]:
     """Record the target names `_iter_edge_topologies` builds a plan for."""
-    calls: list[MappingProxyType[StateOrActionName, Grid]] = []
+    calls: list[frozendict[StateOrActionName, Grid]] = []
     original = backward_induction._build_regime_sharding
 
     def counting(
         *,
-        grids: MappingProxyType[StateOrActionName, Grid],
+        state_order: tuple[StateName, ...],
+        grids: frozendict[StateOrActionName, Grid],
         sharded_state_names: frozenset[StateName],
         devices: tuple[jax.Device, ...],
         action_partitions: int = 1,
     ) -> _RegimeSharding | None:
         calls.append(grids)
         return original(
+            state_order=state_order,
             grids=grids,
             sharded_state_names=sharded_state_names,
             devices=devices,
@@ -149,11 +159,11 @@ def sharding_plan_calls(
 
 
 def test_one_target_reached_twice_is_described_once(
-    sharding_plan_calls: list[MappingProxyType[StateOrActionName, Grid]],
+    sharding_plan_calls: list[frozendict[StateOrActionName, Grid]],
 ) -> None:
     """Two sources into one target build that target's topology a single time."""
     regimes = _two_sources_one_target()
-    flat_params = MappingProxyType(dict.fromkeys(regimes, MappingProxyType({})))
+    flat_params = frozendict(dict.fromkeys(regimes, frozendict({})))
 
     list(_iter_edge_topologies(regimes=regimes, flat_params=flat_params))
 
@@ -164,7 +174,7 @@ def test_one_target_reached_twice_is_described_once(
 def test_both_edges_still_get_their_topology() -> None:
     """Sharing the work does not drop an edge: both sources are still yielded."""
     regimes = _two_sources_one_target()
-    flat_params = MappingProxyType(dict.fromkeys(regimes, MappingProxyType({})))
+    flat_params = frozendict(dict.fromkeys(regimes, frozendict({})))
 
     got = list(_iter_edge_topologies(regimes=regimes, flat_params=flat_params))
 
@@ -184,7 +194,7 @@ def test_a_shared_target_gives_both_edges_the_same_shape() -> None:
     source lands, so it never joins the target-grid stack.
     """
     regimes = _two_sources_one_target()
-    flat_params = MappingProxyType(dict.fromkeys(regimes, MappingProxyType({})))
+    flat_params = frozendict(dict.fromkeys(regimes, frozendict({})))
 
     shapes = {
         topology.shape
@@ -208,12 +218,13 @@ def test_the_trailing_axis_is_the_edges_own_channel_count() -> None:
     """
     regimes = dict(_two_sources_one_target())
     regimes["source_a"] = _MockRegime(
-        solution=_MockSolutionPhase(states=MappingProxyType({})),
-        gated_edges=MappingProxyType({"shared_target": _edge(n_components=2)}),
+        regime_id=0,
+        solution=_MockSolutionPhase(states=frozendict({})),
+        gated_edges=frozendict({"shared_target": _edge(n_components=2)}),
         members=("f", "m"),
     )
-    frozen = MappingProxyType(regimes)
-    flat_params = MappingProxyType(dict.fromkeys(frozen, MappingProxyType({})))
+    frozen = frozendict(regimes)
+    flat_params = frozendict(dict.fromkeys(frozen, frozendict({})))
 
     shapes = {
         source: topology.shape

@@ -1,4 +1,4 @@
-"""Construct exact native composition body, surface and declaration controls."""
+"""Construct the overload declaration controls of `refine_envelope_exact`."""
 
 import ast
 import copy
@@ -12,15 +12,6 @@ except ModuleNotFoundError:
         select_refine_envelope_exact,
     )
 
-try:
-    from generate_sources import SourcePath
-except ModuleNotFoundError:
-    from tests.candidate_certificate.generate_sources import SourcePath
-
-BODY_OWNERS: dict[SourcePath, tuple[str, ...]] = {
-    "src/_lcm/egm/upper_envelope/__init__.py": ("_exact_backend",),
-    "src/_lcm/egm/upper_envelope/segment_envelope.py": ("refine_envelope_exact",),
-}
 OVERLOAD_MUTATIONS = (
     "missing_stub",
     "extra_stub",
@@ -34,30 +25,9 @@ OVERLOAD_MUTATIONS = (
 )
 
 
-def primary_diagnostic(*, name: str) -> str:
-    """Name the exact new body, surface or overload owner of one control."""
-    if name.startswith("child_native:body:"):
-        qualname = name.split("::", maxsplit=1)[1]
-        return f"child native dependency: exact callable corridor {qualname!r} changed"
-    if name.startswith("child_native:surface:"):
-        source = name.removeprefix("child_native:surface:")
-        return f"child native dependency: {source} declaration surface changed"
-    if name.startswith("child_native:overload:"):
-        return (
-            "child native dependency: refine_envelope_exact "
-            "overload declarations changed"
-        )
-    raise ValueError(f"Unknown native composition control {name!r}")
-
-
-def expected_errors(*, source: SourcePath, diagnostic: str) -> tuple[str, ...]:
-    """Require the precise declaration refusal beside its changed surface."""
-    errors = [diagnostic]
-    if diagnostic == (
-        "child native dependency: refine_envelope_exact overload declarations changed"
-    ):
-        errors.append(f"child native dependency: {source} declaration surface changed")
-    return tuple(sorted(errors))
+DIAGNOSTIC = (
+    "child native dependency: refine_envelope_exact overload declarations changed"
+)
 
 
 def _alter_overload(*, tree: ast.Module, mutation: str, checker: ModuleType) -> None:
@@ -116,32 +86,8 @@ def _alter_overload_import(*, tree: ast.Module, mutation: str) -> None:
 def child_native_mutation_specs(
     *, repo_root: Path, checker: ModuleType
 ) -> dict[str, dict[str, str]]:
-    """Construct exactly two bodies, two surfaces and nine declaration attacks."""
+    """Construct one declaration attack per overload mutation."""
     specifications = {}
-    for source, names in BODY_OWNERS.items():
-        original = (repo_root / source).read_text(encoding="utf-8")
-        for qualname in names:
-            tree = ast.parse(original, filename=source)
-            function = (
-                select_refine_envelope_exact(tree=tree, checker=checker)
-                if qualname == "refine_envelope_exact"
-                else checker._definition(tree=tree, name=qualname)
-            )
-            before = checker._callable_ast_sha256(function)
-            function.body = ast.parse("return None").body
-            if checker._callable_ast_sha256(function) == before:
-                raise ValueError(f"Native body mutation did not alter {qualname!r}")
-            name = f"child_native:body:{source}::{qualname}"
-            specifications[name] = {"path": source, "source": ast.unparse(tree) + "\n"}
-        tree = ast.parse(original, filename=source)
-        before = checker._transport_module_surface(tree)
-        tree.body.extend(ast.parse("import math as _child_native_surface_probe").body)
-        if checker._transport_module_surface(tree) == before:
-            raise ValueError(f"Native surface mutation did not alter {source!r}")
-        specifications[f"child_native:surface:{source}"] = {
-            "path": source,
-            "source": ast.unparse(tree) + "\n",
-        }
     source = "src/_lcm/egm/upper_envelope/segment_envelope.py"
     original = (repo_root / source).read_text(encoding="utf-8")
     for mutation in OVERLOAD_MUTATIONS:
@@ -159,6 +105,4 @@ def child_native_mutation_specs(
             "path": source,
             "source": ast.unparse(tree) + "\n",
         }
-    if len(specifications) != 13:
-        raise ValueError("The declared native composition population changed")
     return specifications

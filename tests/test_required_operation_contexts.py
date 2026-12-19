@@ -38,6 +38,7 @@ from lcm.regime import FunctionEntry
 from lcm.transition import AgeSelector
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
     ContinuousState,
     FloatND,
     IntND,
@@ -453,7 +454,9 @@ def _collective_regime(
         states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         state_transitions={} if terminal else {"wealth": fixed_transition("wealth")},
         functions={
-            "utility": CollectiveUtility(utilities={"f": utility, "m": utility})
+            "utility": CollectiveUtility(
+                utilities={"m": utility, "f": utility}, tie_order=("f", "m")
+            )
         },
     )
 
@@ -631,7 +634,7 @@ def test_probability_validation_accepts_a_law_valid_on_its_own_age_grid(
     )
 
 
-def _half() -> FloatND:
+def _half() -> ContinuousState:
     return jnp.asarray(0.5)
 
 
@@ -749,32 +752,34 @@ def test_realized_law_is_rejected_at_a_carried_state_node(
         model.solve(params={"discount_factor": 0.5}, log_level=log_level)
 
 
-def _feasible(*, wealth: ContinuousState, consumption: ContinuousState) -> BoolND:
+def _feasible(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
     return consumption <= wealth
 
 
-def _consumption_utility(*, consumption: ContinuousState) -> FloatND:
+def _consumption_utility(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
-def _feasible_left(*, wealth: ContinuousState, consumption: ContinuousState) -> FloatND:
+def _feasible_left(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
     return jnp.where(consumption <= wealth, 0.5, jnp.nan)
 
 
 def _feasible_right(
-    *, wealth: ContinuousState, consumption: ContinuousState
+    *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> FloatND:
     return 1.0 - _feasible_left(wealth=wealth, consumption=consumption)
 
 
 def _bad_on_feasible_left(
-    *, wealth: ContinuousState, consumption: ContinuousState
+    *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> FloatND:
     return jnp.where((wealth == 1.0) & (consumption == 0.0), 1.5, 0.5)
 
 
 def _bad_on_feasible_right(
-    *, wealth: ContinuousState, consumption: ContinuousState
+    *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> FloatND:
     return 1.0 - _bad_on_feasible_left(wealth=wealth, consumption=consumption)
 

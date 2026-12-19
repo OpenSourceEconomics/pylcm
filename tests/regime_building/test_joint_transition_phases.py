@@ -27,7 +27,7 @@ def _probabilities() -> FloatND:
     return jnp.asarray([0.25, 0.75])
 
 
-def _output(match: dict[str, FloatND]) -> FloatND:
+def _output(match: frozendict[str, FloatND]) -> FloatND:
     return match["value"]
 
 
@@ -59,8 +59,8 @@ def _regime(
         functions={"utility": lambda: jnp.asarray(0.0)},
         joint_transitions=joint_transitions,
     )
-    bound = bind_regime_law(law)
-    validate_regime_law(regime, law=bound)
+    bound = bind_regime_law(transition=law)
+    validate_regime_law(regime=regime, law=bound)
     return regime, bound
 
 
@@ -68,7 +68,7 @@ def _phases(
     *, joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition | Phased]]
 ) -> PhasedRegimeSpec:
     regime, law = _regime(joint_transitions=joint_transitions)
-    return normalize_regime_phases(regime, law=law)
+    return normalize_regime_phases(user_regime=regime, law=law)
 
 
 def test_bare_joint_transition_broadcasts_to_both_phases() -> None:
@@ -134,14 +134,14 @@ def test_joint_node_name_cannot_collide_with_source_function() -> None:
     """A transition-local node cannot shadow a source DAG producer."""
     with pytest.raises(RegimeInitializationError, match=r"node name.*match.*collides"):
         validate_regime_law(
-            Regime(
+            regime=Regime(
                 functions={
                     "utility": lambda: jnp.asarray(0.0),
                     "match": lambda: jnp.asarray(1.0),
                 },
                 joint_transitions={"couple": {"match": _kernel()}},
             ),
-            law=bind_regime_law(_next_regime),
+            law=bind_regime_law(transition=_next_regime),
         )
 
 
@@ -163,8 +163,8 @@ def test_joint_transition_target_must_be_declared_reachable() -> None:
         r"got 'couple'",
     ):
         fail_if_a_joint_target_is_unreachable(
-            user_regimes={"source": regime},
-            targets_by_regime={"source": frozenset({"single"})},
+            user_regimes=frozendict({"source": regime}),
+            targets_by_regime=frozendict({"source": frozenset({"single"})}),
         )
 
 

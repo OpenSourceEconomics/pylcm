@@ -13,9 +13,7 @@ cursor or admission. Those are built for every solve from the current inputs.
 """
 
 import dataclasses
-import threading
-from collections import OrderedDict
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from enum import Enum
 
 import jax
@@ -28,6 +26,7 @@ from _lcm.typing import (
     ShapeDtypePytree,
     ValueTemplate,
 )
+from lcm._solver_api.shared_cache import SharedCache
 
 _DEFAULT_MAX_ENTRIES = 4
 
@@ -36,12 +35,12 @@ _DEFAULT_MAX_ENTRIES = 4
 type _SchemaTree = (
     PytreeValue
     | ShapeDtypePytree
-    | Mapping[RegimeName, ValueTemplate]
-    | Mapping[tuple[RegimeName, RegimeName], ValueTemplate]
+    | frozendict[RegimeName, ValueTemplate]
+    | frozendict[tuple[RegimeName, RegimeName], ValueTemplate]
 )
 
 # An execution-policy value `frozen_policy` renders: a number, string, Boolean,
-# enum member or `None`, a dataclass, or a mapping, sequence or set of these.
+# enum member or `None`, a dataclass, or a frozendict, tuple or frozenset of these.
 type _PolicyValue = (
     str
     | int
@@ -49,10 +48,8 @@ type _PolicyValue = (
     | bool
     | Enum
     | DataclassInstance
-    | Mapping[str, _PolicyValue]
-    | list[_PolicyValue]
+    | frozendict[str, _PolicyValue]
     | tuple[_PolicyValue, ...]
-    | set[_PolicyValue]
     | frozenset[_PolicyValue]
     | None
 )
@@ -62,55 +59,15 @@ class UncacheableSchemaError(TypeError):
     """An input carries a leaf whose structure cannot be described abstractly."""
 
 
-class StructuralBlueprintCache[Blueprint]:
-    """A bounded, least-recently-used store of structural blueprints.
+# The model's store: a bounded, least-recently-used `SharedCache`. It lives and
+# dies with its model: nothing is shared across models, and a pickled model
+# drops it.
+type StructuralBlueprintCache[Blueprint] = SharedCache[Hashable, Blueprint]
 
-    It lives and dies with its model: nothing is shared across models, and a
-    pickled model drops it. Hit and miss counts are kept for diagnostics.
-    """
 
-    def __init__(self, *, max_entries: int = _DEFAULT_MAX_ENTRIES) -> None:
-        """Create an empty store that keeps at most `max_entries` blueprints."""
-        if type(max_entries) is not int or max_entries <= 0:
-            raise ValueError("max_entries must be a positive integer.")
-        self.max_entries = max_entries
-        self.hits = 0
-        self.misses = 0
-        self._entries: OrderedDict[Hashable, Blueprint] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def get(
-        self, *, key: Hashable, accept: Callable[[Blueprint], bool] = lambda _: True
-    ) -> Blueprint | None:
-        """Return the blueprint stored under `key`, or `None` on a miss.
-
-        A stored blueprint `accept` rejects counts as a miss.
-        """
-        with self._lock:
-            blueprint = self._entries.get(key)
-            if blueprint is None or not accept(blueprint):
-                self.misses += 1
-                return None
-            self._entries.move_to_end(key)
-            self.hits += 1
-            return blueprint
-
-    def put(self, *, key: Hashable, blueprint: Blueprint) -> None:
-        """Store `blueprint` under `key`, evicting the least recently used."""
-        with self._lock:
-            self._entries[key] = blueprint
-            self._entries.move_to_end(key)
-            while len(self._entries) > self.max_entries:
-                self._entries.popitem(last=False)
-
-    def values(self) -> tuple[Blueprint, ...]:
-        """Return the stored blueprints, least recently used first."""
-        with self._lock:
-            return tuple(self._entries.values())
-
-    def __len__(self) -> int:
-        """Return the number of stored blueprints."""
-        return len(self._entries)
+def empty_structural_blueprints[Blueprint]() -> StructuralBlueprintCache[Blueprint]:
+    """Return an empty store that keeps the most recently used blueprints."""
+    return SharedCache(max_entries=_DEFAULT_MAX_ENTRIES)
 
 
 def abstract_schema(tree: _SchemaTree) -> Hashable:
@@ -158,7 +115,7 @@ def _leaf_schema(leaf: PytreeChild) -> Hashable:
 def frozen_policy(value: _PolicyValue) -> Hashable:
     """Return a hashable, order-independent rendering of a policy value.
 
-    Mappings become key-sorted item tuples, dataclasses their type and field
+    Mappings become frozensets of their items, dataclasses their type and field
     items, sequences tuples and sets frozensets; every other value must already
     be hashable.
 
@@ -169,14 +126,8 @@ def frozen_policy(value: _PolicyValue) -> Hashable:
     if isinstance(value, Mapping):
         return (
             "mapping",
-            tuple(
-                sorted(
-                    (
-                        (frozen_policy(key), frozen_policy(item))
-                        for key, item in value.items()
-                    ),
-                    key=repr,
-                )
+            frozenset(
+                (frozen_policy(key), frozen_policy(item)) for key, item in value.items()
             ),
         )
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -187,9 +138,9 @@ def frozen_policy(value: _PolicyValue) -> Hashable:
                 for field in dataclasses.fields(value)
             ),
         )
-    if isinstance(value, list | tuple):
+    if isinstance(value, tuple):
         return tuple(frozen_policy(item) for item in value)
-    if isinstance(value, set | frozenset):
+    if isinstance(value, frozenset):
         return frozenset(frozen_policy(item) for item in value)
     try:
         hash(value)

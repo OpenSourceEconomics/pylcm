@@ -11,7 +11,6 @@ import inspect
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
-from types import MappingProxyType
 from typing import TypeGuard, cast
 
 import jax
@@ -86,7 +85,7 @@ def assert_additive_value_parity(
 
 
 def _is_regime_params[Params](params: Params) -> TypeGuard[FlatRegimeParams]:
-    return isinstance(params, MappingProxyType) and all(
+    return isinstance(params, frozendict) and all(
         isinstance(value, (jax.Array, MappingLeaf, SequenceLeaf))
         for value in params.values()
     )
@@ -147,12 +146,12 @@ def _evaluate_operands(
     def evaluate(
         *,
         cell: dict[str, QAndFArg],
-        values: MappingProxyType[RegimeName, FloatND],
+        values: frozendict[RegimeName, FloatND],
     ) -> tuple[jax.Array | bool, jax.Array, jax.Array, jax.Array | bool]:
         parts = q.parts(next_regime_to_V_arr=values, **cell)
         utility = parts.U[..., 0]
         continuation = parts.CE[..., 0]
-        aggregation = q.build_W_kwargs(cell)
+        aggregation = q.build_W_kwargs(frozendict(cell))
         assert len(aggregation) == 1
         name, discount = next(iter(aggregation.items()))
         assert name.split("__")[-1] == "discount_factor"
@@ -346,12 +345,16 @@ def test_finite_max_norm_cannot_grant_infinite_budget(
 def test_nonunit_discount_refuses_additive_witness_contract() -> None:
     """The witness must still declare and supply beta exactly one."""
     model, params, _ = multi_regime()
-    assert_additive_witness(model=model, flat_params=model._process_params(params))
+    assert_additive_witness(
+        model=model, flat_params=model._process_params(params=params)
+    )
     work_params = params["work"]
     assert isinstance(work_params, Mapping)
     params = dict(params) | {"work": dict(work_params) | {"discount_factor": 0.9}}
     with pytest.raises(AssertionError):
-        assert_additive_witness(model=model, flat_params=model._process_params(params))
+        assert_additive_witness(
+            model=model, flat_params=model._process_params(params=params)
+        )
 
 
 def test_other_aggregator_refuses_additive_witness_contract() -> None:
@@ -372,5 +375,5 @@ def test_other_aggregator_refuses_additive_witness_contract() -> None:
     )
     with pytest.raises(AssertionError):
         assert_additive_witness(
-            model=model, flat_params=original._process_params(params)
+            model=model, flat_params=original._process_params(params=params)
         )

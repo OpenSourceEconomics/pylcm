@@ -39,13 +39,14 @@ whole-solve holdout.
 import dataclasses
 import json
 import logging
+import logging.handlers
 import os
 import statistics
+import sys
 import time
 from collections.abc import Callable, Mapping
 from enum import Enum
-from types import MappingProxyType
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 import jax
 import jaxlib
@@ -56,8 +57,8 @@ from _lcm.execution.hlo_fusions import (  # noqa: F401
     classify_reduce_fusions,
 )
 from _lcm.params.edges import flat_namespaces
-from _lcm.solution.fingerprint import _param_shape_signature
-from _lcm.typing import DataclassInstance, JSONValue
+from _lcm.solution.fingerprint import _param_shape_signature, _ParamShapeSignature
+from _lcm.typing import DataclassInstance, FlatParams, JSONValue
 from _lcm.utils.containers import ensure_containers_are_immutable
 from _lcm.utils.logging import LogLevel
 from _lcm.version import __version__ as pylcm_version
@@ -182,9 +183,9 @@ class TunedSettings:
     """Whether a candidate replaced the baseline."""
     reason: str
     """Why the winner won, or why nothing changed."""
-    axis_widths: MappingProxyType[str, AxisWidth]
+    axis_widths: frozendict[str, AxisWidth]
     """`ExecutionConfig.axis_widths` of the verdict."""
-    axis_width_ceilings: MappingProxyType[str, int]
+    axis_width_ceilings: frozendict[str, int]
     """`ExecutionConfig.axis_width_ceilings` of the verdict."""
     ulp_allowance: int | None
     """Declared ULP allowance; `None` means exact equality was required."""
@@ -221,7 +222,7 @@ class TunedSettings:
             changed=raw["changed"],
             reason=raw["reason"],
             axis_widths=_decode_axis_widths(raw["axis_widths"]),
-            axis_width_ceilings=MappingProxyType(dict(raw["axis_width_ceilings"])),
+            axis_width_ceilings=frozendict(raw["axis_width_ceilings"]),
             ulp_allowance=raw["ulp_allowance"],
             baseline_ulp_gap=raw["baseline_ulp_gap"],
             baseline_resolved_widths=tuple(raw["baseline_resolved_widths"]),
@@ -229,9 +230,9 @@ class TunedSettings:
                 _decode_candidate_outcome(outcome) for outcome in raw["outcomes"]
             ),
             evaluation_wall_seconds=raw["evaluation_wall_seconds"],
-            baseline_materialised_gather_fusions=raw.get(
+            baseline_materialised_gather_fusions=raw[
                 "baseline_materialised_gather_fusions"
-            ),
+            ],
         )
 
 
@@ -385,7 +386,7 @@ def _evaluate_candidate(
     baseline_model: Model,
     params: UserParams,
     baseline_widths: tuple[str, ...],
-    baseline_values: Mapping[tuple[int, str], np.ndarray],
+    baseline_values: frozendict[tuple[int, str], np.ndarray],
     allowed_gap: int | None,
     budget_seconds: float,
     clock: Callable[[], float],
@@ -464,7 +465,7 @@ def _count_materialised(
     """
     if classifier is None:
         return None
-    verdicts = [v for text in programs for v in classifier(text).values()]
+    verdicts = [v for text in programs for v in classifier(text).values()]  # noqa: MOR002 - membership and count only
     if ReduceFusionVerdict.UNKNOWN in verdicts:
         return None
     return sum(v is ReduceFusionVerdict.MATERIALISED_GATHER for v in verdicts)
@@ -591,29 +592,14 @@ def _reason(
     return f"No candidate beat the baseline ({statuses}); the baseline stands."
 
 
-class _CompiledLabels(logging.Handler):
-    """Collect the label, and optionally the program, of every compile a solve logs."""
-
-    def __init__(self, *, collect_programs: bool) -> None:
-        super().__init__(level=logging.INFO)
-        self.collect_programs = collect_programs
-        self.labels: set[str] = set()
-        self.programs: list[jax.stages.Compiled] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if record.msg != _COMPILED_LINE or not isinstance(record.args, tuple):
-            return
-        self.labels.add(str(record.args[0]))
-        program = getattr(record, _COMPILED_PROGRAM_ATTRIBUTE, None)
-        if self.collect_programs and program is not None:
-            self.programs.append(program)
+def _is_compile_line(record: logging.LogRecord) -> bool:
+    """Return whether `record` is the compile line of one program."""
+    return record.msg == _COMPILED_LINE and isinstance(record.args, tuple)
 
 
 def _prepare(
     *, model: Model, params: UserParams, collect_programs: bool
-) -> tuple[
-    tuple[str, ...], MappingProxyType[tuple[int, str], np.ndarray], tuple[str, ...]
-]:
+) -> tuple[tuple[str, ...], frozendict[tuple[int, str], np.ndarray], tuple[str, ...]]:
     """Solve once, untimed, returning program labels, values and optimized HLO.
 
     A label names its regime, core, representative age and tile widths. Two
@@ -622,15 +608,32 @@ def _prepare(
     the admission selects the same widths for both. The optimized HLO of each
     compiled program is returned only when `collect_programs` is set.
     """
-    handler = _CompiledLabels(collect_programs=collect_programs)
+    handler = logging.handlers.BufferingHandler(capacity=sys.maxsize)
+    handler.setLevel(logging.INFO)
+    handler.addFilter(_is_compile_line)
     logger = logging.getLogger("lcm")
     logger.addHandler(handler)
     try:
         values = _solve_values(model=model, params=params, log_level="progress")
     finally:
         logger.removeHandler(handler)
-    programs = tuple(_program_text(program) for program in handler.programs)
-    return tuple(sorted(handler.labels)), values, programs
+    records = tuple(handler.buffer)
+    handler.close()
+    labels = frozenset(
+        str(record.args[0]) for record in records if isinstance(record.args, tuple)
+    )
+    compiled = (
+        tuple(
+            program
+            for record in records
+            if (program := getattr(record, _COMPILED_PROGRAM_ATTRIBUTE, None))
+            is not None
+        )
+        if collect_programs
+        else ()
+    )
+    programs = tuple(_program_text(program) for program in compiled)
+    return tuple(sorted(labels)), values, programs
 
 
 def _program_text(program: jax.stages.Compiled) -> str:
@@ -647,7 +650,7 @@ def _program_text(program: jax.stages.Compiled) -> str:
 
 def _solve_values(
     *, model: Model, params: UserParams, log_level: LogLevel = "off"
-) -> MappingProxyType[tuple[int, str], np.ndarray]:
+) -> frozendict[tuple[int, str], np.ndarray]:
     """Solve, retaining values only, and return them keyed by step and regime."""
     result = model.solve(
         params=params,
@@ -655,7 +658,7 @@ def _solve_values(
         retention=ResultRetention.VALUES,
     )
     values = result.values
-    return MappingProxyType(
+    return frozendict(
         {
             (period, regime): np.asarray(array)
             for period in values.keys()  # noqa: SIM118
@@ -666,8 +669,8 @@ def _solve_values(
 
 def _ulp_gap(
     *,
-    expected: Mapping[tuple[int, str], np.ndarray],
-    got: Mapping[tuple[int, str], np.ndarray],
+    expected: frozendict[tuple[int, str], np.ndarray],
+    got: frozendict[tuple[int, str], np.ndarray],
 ) -> int | None:
     """Return the largest element gap in ULP; `None` when not comparable.
 
@@ -676,7 +679,7 @@ def _ulp_gap(
     """
     if expected.keys() != got.keys():
         return None
-    gaps = [_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected]
+    gaps = {_array_ulp_gap(expected=expected[key], got=got[key]) for key in expected}
     if any(gap is None for gap in gaps):
         return None
     return max((gap for gap in gaps if gap is not None), default=0)
@@ -712,26 +715,55 @@ def _ordered_bits(values: np.ndarray) -> np.ndarray:
     return np.where(bits < 0, np.int64(-(2 ** (n_bits - 1))) - bits, bits)
 
 
+def _param_shape_text(flat_params: FlatParams) -> str:
+    """Return the shape signature of every parameter leaf as text.
+
+    Namespaces come in the order of their paths and leaves, and the entries of
+    a mapping leaf, in sorted order of their names, so the text does not depend
+    on the order in which the params were built.
+    """
+    return repr(
+        {
+            path: {
+                name: _sorted_signature(_param_shape_signature(leaves[name]))
+                for name in sorted(leaves)
+            }
+            for path, leaves in flat_namespaces(flat_params)
+        }
+    )
+
+
+def _sorted_signature(signature: _ParamShapeSignature) -> _ParamShapeSignature:
+    """Return `signature` with the entries of every mapping in sorted key order."""
+    if isinstance(signature, frozendict):
+        return frozendict(
+            {key: _sorted_signature(signature[key]) for key in sorted(signature)}
+        )
+    if len(signature) == 2 and isinstance(signature[1], str):  # noqa: PLR2004 - a leaf is (shape, dtype)
+        return signature
+    return tuple(_sorted_signature(child) for child in signature)
+
+
 def _settings_key(
     *, model: Model, config: ExecutionConfig, params: UserParams
 ) -> SettingsKey:
     """Read every cheaply available identity field of the baseline model."""
     execution = model._execution  # noqa: SLF001
     devices = {device.id: device for device in jax.devices()}
-    flat_params = model._process_params(params)  # noqa: SLF001
-    shapes = {
-        path: {name: _param_shape_signature(value) for name, value in leaves.items()}
-        for path, leaves in flat_namespaces(flat_params)
-    }
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     return SettingsKey(
         model_structure=model._model_structure_fingerprint,  # noqa: SLF001
-        param_shape_signature=repr(shapes),
+        param_shape_signature=_param_shape_text(flat_params),
         sharded_states=tuple(config.sharded_states),
         device_count=len(model.execution_devices),
         device_kind=",".join(
             sorted({devices[i].device_kind for i in model.execution_devices})
         ),
-        device_pool_limit_bytes=tuple(execution.device_pool_limit_bytes.values()),
+        device_pool_limit_bytes=tuple(
+            execution.device_pool_limit_bytes[device_id]
+            for device_id in execution.device_ids
+            if device_id in execution.device_pool_limit_bytes
+        ),
         device_memory_bytes=execution.requested_device_memory_bytes,
         device_memory_headroom_fraction=config.device_memory_headroom_fraction,
         value_storage=config.value_storage_kind,
@@ -745,11 +777,11 @@ def _settings_key(
 
 # A tuning-record value on its way to JSON: a JSON value, or a dataclass, enum or
 # read-only mapping that `_jsonable` encodes further.
-type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]
+type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]  # noqa: IMM002 - what `json.dumps` hands its `default` hook and takes back
 
 
 def _jsonable(
-    value: DataclassInstance | Enum | Mapping[str, _RecordValue],
+    value: DataclassInstance | Enum | Mapping[str, _RecordValue],  # noqa: IMM001 - the `default` hook of `json.dumps`, handed any unencoded object
 ) -> _RecordValue:
     """Encode the record's dataclasses, enums and read-only mappings."""
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -767,7 +799,7 @@ def _jsonable(
 
 # The records as `json.loads` returns them: lists and dicts, which `from_json`
 # freezes into the tuples and read-only mappings the dataclasses hold.
-class _SettingsKeyJSON(TypedDict):
+class _SettingsKeyJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `SettingsKey` as `TunedSettings.to_json` writes it."""
 
     model_structure: str
@@ -778,7 +810,7 @@ class _SettingsKeyJSON(TypedDict):
     device_pool_limit_bytes: list[int | None]
     device_memory_bytes: int | None
     device_memory_headroom_fraction: float
-    value_storage: NotRequired[Literal["device", "host", "disk"]]
+    value_storage: Literal["device", "host", "disk"]
     precision: str
     pylcm_version: str
     jax_version: str
@@ -786,7 +818,7 @@ class _SettingsKeyJSON(TypedDict):
     xla_flags: str
 
 
-class _CandidateOutcomeJSON(TypedDict):
+class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `CandidateOutcome` as `TunedSettings.to_json` writes it."""
 
     index: int
@@ -794,10 +826,10 @@ class _CandidateOutcomeJSON(TypedDict):
     resolved_widths: list[str]
     ulp_gap: int | None
     block_gains_seconds: list[float]
-    materialised_gather_fusions: NotRequired[int | None]
+    materialised_gather_fusions: int | None
 
 
-class _TunedSettingsJSON(TypedDict):
+class _TunedSettingsJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
     """A `TunedSettings` record as `TunedSettings.to_json` writes it."""
 
     key: _SettingsKeyJSON
@@ -811,7 +843,7 @@ class _TunedSettingsJSON(TypedDict):
     baseline_resolved_widths: list[str]
     outcomes: list[_CandidateOutcomeJSON]
     evaluation_wall_seconds: float
-    baseline_materialised_gather_fusions: NotRequired[int | None]
+    baseline_materialised_gather_fusions: int | None
 
 
 def _decode_settings_key(raw: _SettingsKeyJSON) -> SettingsKey:
@@ -825,8 +857,7 @@ def _decode_settings_key(raw: _SettingsKeyJSON) -> SettingsKey:
         device_pool_limit_bytes=tuple(raw["device_pool_limit_bytes"]),
         device_memory_bytes=raw["device_memory_bytes"],
         device_memory_headroom_fraction=raw["device_memory_headroom_fraction"],
-        # A record written before the field existed was taken on the device.
-        value_storage=raw.get("value_storage", "device"),
+        value_storage=raw["value_storage"],
         precision=raw["precision"],
         pylcm_version=raw["pylcm_version"],
         jax_version=raw["jax_version"],
@@ -843,17 +874,17 @@ def _decode_candidate_outcome(raw: _CandidateOutcomeJSON) -> CandidateOutcome:
         resolved_widths=tuple(raw["resolved_widths"]),
         ulp_gap=raw["ulp_gap"],
         block_gains_seconds=tuple(raw["block_gains_seconds"]),
-        materialised_gather_fusions=raw.get("materialised_gather_fusions"),
+        materialised_gather_fusions=raw["materialised_gather_fusions"],
     )
 
 
 def _decode_axis_widths(
-    raw: Mapping[str, int | Mapping[RegimeName, int]],
-) -> MappingProxyType[str, AxisWidth]:
+    raw: Mapping[str, int | Mapping[RegimeName, int]],  # noqa: IMM001 - a dict `json.loads` returns, frozen here
+) -> frozendict[str, AxisWidth]:
     """Freeze decoded axis widths the way `ExecutionConfig` stores them."""
-    return MappingProxyType(
+    return frozendict(
         {
-            axis: width if isinstance(width, int) else MappingProxyType(dict(width))
+            axis: width if isinstance(width, int) else frozendict(width)
             for axis, width in raw.items()
         }
     )

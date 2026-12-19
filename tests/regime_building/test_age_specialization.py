@@ -9,8 +9,6 @@ Two contracts, promoted from the Pro-review counterexample RT1:
   specialized-transition compositions v1 does not support.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import pytest
 
@@ -33,8 +31,8 @@ from tests.mock_regime import MockRegime
 
 def test_tree_signature_helper_is_invariant_to_key_insertion_order() -> None:
     """`_tree_signature` sorts keys, so insertion order cannot affect the result."""
-    tree_a = {"b": "second", "a": "first"}
-    tree_b = {"a": "first", "b": "second"}
+    tree_a = frozendict({"b": "second", "a": "first"})
+    tree_b = frozendict({"a": "first", "b": "second"})
 
     assert _tree_signature(tree=tree_a, leaf_signature=str) == _tree_signature(
         tree=tree_b, leaf_signature=str
@@ -43,7 +41,7 @@ def test_tree_signature_helper_is_invariant_to_key_insertion_order() -> None:
 
 def test_tree_signature_helper_recurses_regardless_of_leaf_signature() -> None:
     """A different `leaf_signature` still descends into nested mappings."""
-    nested = {"outer": {"inner": "value"}}
+    nested = frozendict({"outer": frozendict({"inner": "value"})})
 
     assert _tree_signature(tree=nested, leaf_signature=lambda leaf: len(str(leaf))) == (
         ("outer", (("inner", len("value")),)),
@@ -55,7 +53,7 @@ def test_age_specialized_regime_transition_is_rejected(
 ) -> None:
     """An age-specialized regime transition law is rejected."""
     law = bind_regime_law(
-        AgeSpecializedFunction(
+        transition=AgeSpecializedFunction(
             build=lambda age: lambda b: b,  # noqa: ARG005
             signature=lambda age: ("regime", age),
         )
@@ -72,7 +70,7 @@ def test_age_specialized_regime_transition_is_rejected(
         match=r"A regime transition law cannot be an `AgeSpecializedFunction`",
     ):
         _validate_law_consistency(
-            regime, transition=law.decomposed_transition, terminal=law.terminal
+            regime=regime, transition=law.decomposed_transition, terminal=law.terminal
         )
 
 
@@ -136,7 +134,7 @@ def test_age_specialized_in_terminal_regime_is_rejected(
     policy-specialized terminal function must raise instead of silently using one
     age's closure.
     """
-    law = bind_regime_law(None)
+    law = bind_regime_law(transition=None)
     regime = MockRegime(
         states={"b": DiscreteGrid(category_class=binary_category_class)},
         terminal=True,
@@ -150,7 +148,7 @@ def test_age_specialized_in_terminal_regime_is_rejected(
 
     with pytest.raises(RegimeInitializationError):
         _validate_law_consistency(
-            regime, transition=law.decomposed_transition, terminal=law.terminal
+            regime=regime, transition=law.decomposed_transition, terminal=law.terminal
         )
 
 
@@ -167,7 +165,7 @@ def test_regime_transition_reading_age_specialized_helper_is_rejected(
     def next_regime(policy_threshold: FloatND) -> FloatND:
         return policy_threshold
 
-    law = bind_regime_law(StochasticTransition(func=next_regime))
+    law = bind_regime_law(transition=StochasticTransition(func=next_regime))
     regime = MockRegime(
         actions={"a": DiscreteGrid(category_class=binary_category_class)},
         states={"b": DiscreteGrid(category_class=binary_category_class)},
@@ -182,7 +180,7 @@ def test_regime_transition_reading_age_specialized_helper_is_rejected(
 
     with pytest.raises(RegimeInitializationError):
         _validate_law_consistency(
-            regime, transition=law.decomposed_transition, terminal=law.terminal
+            regime=regime, transition=law.decomposed_transition, terminal=law.terminal
         )
 
 
@@ -201,7 +199,7 @@ def test_regime_transition_reading_age_specialized_constraint_is_rejected(
     def next_regime(policy_threshold: FloatND) -> FloatND:
         return policy_threshold
 
-    law = bind_regime_law(StochasticTransition(func=next_regime))
+    law = bind_regime_law(transition=StochasticTransition(func=next_regime))
     regime = MockRegime(
         actions={"a": DiscreteGrid(category_class=binary_category_class)},
         states={"b": DiscreteGrid(category_class=binary_category_class)},
@@ -216,7 +214,7 @@ def test_regime_transition_reading_age_specialized_constraint_is_rejected(
 
     with pytest.raises(RegimeInitializationError):
         _validate_law_consistency(
-            regime, transition=law.decomposed_transition, terminal=law.terminal
+            regime=regime, transition=law.decomposed_transition, terminal=law.terminal
         )
 
 
@@ -236,7 +234,7 @@ def test_regime_transition_with_transitive_age_specialized_ancestor_is_rejected(
     def next_regime(eligibility: FloatND) -> FloatND:
         return eligibility
 
-    law = bind_regime_law(StochasticTransition(func=next_regime))
+    law = bind_regime_law(transition=StochasticTransition(func=next_regime))
     regime = MockRegime(
         actions={"a": DiscreteGrid(category_class=binary_category_class)},
         states={"b": DiscreteGrid(category_class=binary_category_class)},
@@ -252,7 +250,7 @@ def test_regime_transition_with_transitive_age_specialized_ancestor_is_rejected(
 
     with pytest.raises(RegimeInitializationError):
         _validate_law_consistency(
-            regime, transition=law.decomposed_transition, terminal=law.terminal
+            regime=regime, transition=law.decomposed_transition, terminal=law.terminal
         )
 
 
@@ -268,10 +266,10 @@ def _nodes(*values: float) -> Float1D:
 
 def _table(
     mapping: dict[int, dict[str, Float1D]],
-) -> MappingProxyType[int, MappingProxyType[str, Float1D]]:
+) -> frozendict[int, frozendict[str, Float1D]]:
     """Return a per-period node table in the immutable form the phases carry."""
-    return MappingProxyType(
-        {period: MappingProxyType(states) for period, states in mapping.items()}
+    return frozendict(
+        {period: frozendict(states) for period, states in mapping.items()}
     )
 
 

@@ -17,7 +17,7 @@ a separate runtime scalar: it multiplies a continuation, not an action, and the
 steps read it where they read the continuation.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -254,7 +254,7 @@ def concatenate_regime_function(
 
 def concatenate_felicity(
     *,
-    functions: Mapping[FunctionName, Callable[..., PytreeValue]],
+    functions: frozendict[FunctionName, Callable[..., PytreeValue]],
     utility_name: FunctionName,
 ) -> Callable[..., FloatND]:
     """Concatenate the regime's one member's utility at the canonical float dtype.
@@ -317,7 +317,7 @@ class BoundUtilityOfAction:
     action_name: ActionName
     """The regime's name for the consumption action."""
 
-    bound: EconFunctionKwargs
+    bound: frozendict[ReferenceName, EconFunctionArg]
     """Every other argument of `utility_func`, by name."""
 
     def __call__(self, action_value: FloatND) -> FloatND:
@@ -331,7 +331,7 @@ class AnalyticInverseMarginalUtility:
     analytic_inverse: Callable[..., FloatND]
     """The regime's concatenated inverse-marginal-utility function."""
 
-    bound: EconFunctionKwargs
+    bound: frozendict[ReferenceName, EconFunctionArg]
     """Every argument of `analytic_inverse` but `marginal_continuation`."""
 
     def __call__(self, marginal_continuation: FloatND) -> FloatND:
@@ -387,14 +387,15 @@ class _PreferencesBuilder:
     """Initial upper bracket for the Newton inverse."""
 
     def __call__(self, params: EconFunctionKwargs) -> Preferences:
+        bound: frozendict[ReferenceName, EconFunctionArg] = frozendict(params)
         utility_of_action = BoundUtilityOfAction(
-            utility_func=self.utility_func, action_name=self.action_name, bound=params
+            utility_func=self.utility_func, action_name=self.action_name, bound=bound
         )
         marginal_utility = _elementwise(jax.grad(utility_of_action))
         inverse_marginal_utility: Callable[[FloatND], FloatND]
         if self.analytic_inverse is not None:
             inverse_marginal_utility = AnalyticInverseMarginalUtility(
-                analytic_inverse=self.analytic_inverse, bound=params
+                analytic_inverse=self.analytic_inverse, bound=bound
             )
         else:
             inverse_marginal_utility = _elementwise(
@@ -415,7 +416,7 @@ class _PreferencesBuilder:
 class _DiscountFactorReader:
     """Read the discount factor off the Koopmans aggregator's own signature."""
 
-    build_W_kwargs: Callable[[EconFunctionKwargs], dict[ReferenceName, EconFunctionArg]]
+    build_W_kwargs: Callable[[EconFunctionKwargs], EconFunctionKwargs]
     """Assembles the aggregator's keyword arguments beyond `utility` and `CE`."""
 
     def __call__(self, params: EconFunctionKwargs) -> ScalarFloat:

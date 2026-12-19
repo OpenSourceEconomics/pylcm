@@ -17,7 +17,12 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.typing import Phase, ReferenceName, ScalarInt
+from lcm.typing import (
+    DiscreteState,
+    Phase,
+    ReferenceName,
+    ScalarInt,
+)
 
 
 def test_inspection_exports_preserve_model_construction_import_order() -> None:
@@ -72,12 +77,12 @@ class Health:
     good: ScalarInt
 
 
-def utility(*, health: ScalarInt) -> float:
+def utility(*, health: DiscreteState) -> float:
     del health
     raise AssertionError("Declaration inspection must not evaluate utility.")
 
 
-def simulation_utility(*, health: ScalarInt, coefficient: float) -> float:
+def simulation_utility(*, health: DiscreteState, coefficient: float) -> float:
     del health, coefficient
     raise AssertionError("Declaration inspection must not evaluate utility.")
 
@@ -157,7 +162,7 @@ def test_get_declarations_resolves_cached_age_constraints() -> None:
     built: dict[float, UserFunction] = {}
 
     def build(age: float) -> UserFunction:
-        def eligible(*, health: ScalarInt) -> bool:
+        def eligible(*, health: DiscreteState) -> bool:
             del health
             raise AssertionError("Constraint inspection must not evaluate its body.")
 
@@ -208,7 +213,7 @@ def test_get_declarations_skips_undemanded_simulation_age_factory() -> None:
     built: dict[float, UserFunction] = {}
 
     def build(age: float) -> UserFunction:
-        def simulated(*, health: ScalarInt) -> float:
+        def simulated(*, health: DiscreteState) -> float:
             del health
             raise AssertionError("Inspection must not evaluate simulated utility.")
 

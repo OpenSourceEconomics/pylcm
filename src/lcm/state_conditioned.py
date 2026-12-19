@@ -3,12 +3,13 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
-from types import MappingProxyType
 
+from _lcm.entry_validation import check_fields_first
 from lcm.exceptions import GridInitializationError
 from lcm.typing import StateName
 
 
+@check_fields_first(fields=("by",), error=GridInitializationError)
 @dataclass(frozen=True, kw_only=True)
 class StateConditioned:
     r"""A process parameter conditioned on a discrete state of the same regime.
@@ -87,9 +88,7 @@ class StateConditioned:
         object.__setattr__(
             self,
             "by",
-            MappingProxyType(
-                {category: float(value) for category, value in self.by.items()}
-            ),
+            frozendict({category: float(value) for category, value in self.by.items()}),
         )
 
     def __reduce__(self) -> tuple[partial[StateConditioned], tuple[()]]:

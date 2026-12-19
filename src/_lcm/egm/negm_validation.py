@@ -66,7 +66,6 @@ savings-stage functions — e.g. a non-additively-separable utility cross-term i
 
 import functools
 import inspect
-from collections.abc import Mapping
 from typing import cast
 
 import jax.numpy as jnp
@@ -192,7 +191,9 @@ def _fail_if_required_grid_withholds_its_points(
     through params because the nested build does not lift their nodes into one
     of those three constructions.
     """
-    outer_state_grid = _solve_grids(slot=user_regime.states)[solver.outer_state]
+    outer_state_grid = _solve_grids(slot=frozendict(user_regime.states))[
+        solver.outer_state
+    ]
     required = (
         (f"outer state grid '{solver.outer_state}'", outer_state_grid),
         ("inner savings grid", solver.inner.savings_grid),
@@ -211,7 +212,7 @@ def _fail_if_outer_margin_absent(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The outer durable margin must be a real action and post-decision function.
@@ -222,7 +223,8 @@ def _fail_if_outer_margin_absent(
     as plain DC-EGM, so it is rejected with the `DCEGM` pointer.
     """
     continuous_actions = _continuous_non_process_names(
-        grids=_solve_grids(slot=user_regime.actions)
+        order=user_regime.action_order,
+        grids=_solve_grids(slot=frozendict(user_regime.actions)),
     )
     if solver.outer_action not in continuous_actions:
         msg = (
@@ -290,7 +292,7 @@ def _fail_if_outer_margin_euler_coupled(
     regime_name: RegimeName,
     user_regime: UserRegime,
     law: RegimeLaw,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The outer margin must not enter the inner differentiated-Euler pool.
@@ -318,7 +320,7 @@ def _fail_if_outer_margin_euler_coupled(
     inner = solver.inner
     opaque_functions = _without(
         functions=functions,
-        names={inner.post_decision_function, inner.resources},
+        names=frozenset({inner.post_decision_function, inner.resources}),
     )
     # Two names carry the same value: the post-decision function, and the
     # durable's own next-period value that its law of motion publishes. A
@@ -372,7 +374,7 @@ def _fail_if_outer_law_reads_the_inner_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """Reject an outer-state law of motion that reaches into the inner margin.
@@ -405,12 +407,16 @@ def _fail_if_outer_law_reads_the_inner_margin(
         return
     inner = solver.inner
     inner_margin_names = {inner.continuous_action, inner.post_decision_function}
-    opaque_functions = _without(functions=functions, names={solver.outer_post_decision})
-    sibling_laws = {
-        f"next_{state_name}": value
-        for state_name, value in user_regime.state_transitions.items()
-        if state_name != solver.outer_state
-    }
+    opaque_functions = _without(
+        functions=functions, names=frozenset({solver.outer_post_decision})
+    )
+    sibling_laws = frozendict(
+        {
+            f"next_{state_name}": value
+            for state_name, value in user_regime.state_transitions.items()
+            if state_name != solver.outer_state
+        }
+    )
     for label, transition_func in _transition_variants(value=law):
         ancestors = _ancestors_through_sibling_laws(
             functions=opaque_functions,
@@ -436,9 +442,9 @@ def _fail_if_outer_law_reads_the_inner_margin(
 
 def _ancestors_through_sibling_laws(
     *,
-    functions: Mapping[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     target_func: UserFunction,
-    sibling_laws: Mapping[TransitionFunctionName, StateTransitionEntry],
+    sibling_laws: frozendict[TransitionFunctionName, StateTransitionEntry],
 ) -> frozenset[str]:
     """Ancestors of a law of motion, following the other laws it reads.
 
@@ -481,7 +487,7 @@ def _fail_if_utility_couples_action_and_outer_margin(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """Require additive separability across the complete utility DAG.
@@ -494,20 +500,19 @@ def _fail_if_utility_couples_action_and_outer_margin(
     """
     inner = solver.inner
     functions_without_outer = _without(
-        functions=functions, names={solver.outer_post_decision}
+        functions=functions, names=frozenset({solver.outer_post_decision})
     )
     utility_func = concatenate_felicity(
         functions=functions_without_outer,
         utility_name=one_member_utility_name(members=user_regime.members),
     )
-    varied = {inner.continuous_action, solver.outer_post_decision}
+    varied = frozenset({inner.continuous_action, solver.outer_post_decision})
     if not varied <= set(inspect.signature(utility_func).parameters):
         return
 
-    grids = {
-        **_solve_grids(slot=user_regime.states),
-        **_solve_grids(slot=user_regime.actions),
-    }
+    grids = _solve_grids(slot=frozendict(user_regime.states)) | _solve_grids(
+        slot=frozendict(user_regime.actions)
+    )
     fixed = _fixed_kwargs(func=utility_func, grids=grids, varied=varied)
     if fixed is None:
         return
@@ -567,7 +572,7 @@ def _fail_if_utility_couples_action_and_outer_margin(
 def _utility_at_action_and_outer(
     *,
     utility_func: UserFunction,
-    fixed: Mapping[ReferenceName, ScalarFloat | ScalarInt],
+    fixed: frozendict[ReferenceName, ScalarFloat | ScalarInt],
     action_name: FunctionName,
     outer_name: FunctionName,
     consumption: ScalarFloat,
@@ -577,7 +582,7 @@ def _utility_at_action_and_outer(
     return _call_with_varied(
         func=utility_func,
         fixed=fixed,
-        varied={action_name: consumption, outer_name: outer},
+        varied=frozendict({action_name: consumption, outer_name: outer}),
     )
 
 
@@ -615,7 +620,7 @@ def _fail_if_outer_cost_contract_violated(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The declared outer cost must be the sole outer-margin channel of resources.
@@ -645,7 +650,7 @@ def _fail_if_outer_cost_contract_violated(
         if resources_func is None:
             return
         resources_ancestors = _dag_ancestors(
-            functions=functions, target_func=resources_func
+            functions=frozendict(functions), target_func=resources_func
         )
         if solver.outer_post_decision in resources_ancestors:
             msg = (
@@ -674,7 +679,9 @@ def _fail_if_outer_cost_contract_violated(
     # outer-grid node, so the states and actions it is *computed from* are not
     # dependencies of the cost. Only what the cost reads beside it counts.
     cost_ancestors = _dag_ancestors(
-        functions=_without(functions=functions, names={solver.outer_post_decision}),
+        functions=_without(
+            functions=functions, names=frozenset({solver.outer_post_decision})
+        ),
         target_func=cost_func,
     )
     state_and_action_names = set(user_regime.states) | set(user_regime.actions)
@@ -695,7 +702,9 @@ def _fail_if_outer_cost_contract_violated(
     base_name = solver.outer_cost_base
     base_func = functions.get(base_name) if base_name is not None else None
     if base_func is not None:
-        base_ancestors = _dag_ancestors(functions=functions, target_func=base_func)
+        base_ancestors = _dag_ancestors(
+            functions=frozendict(functions), target_func=base_func
+        )
         if solver.outer_post_decision in base_ancestors:
             msg = (
                 f"In regime '{regime_name}', the cost-free resources base "
@@ -714,7 +723,7 @@ def _fail_if_outer_cost_contract_violated(
 def _fail_if_no_adjustment_candidate_not_unary(
     *,
     regime_name: RegimeName,
-    functions: dict[FunctionName, UserFunction],
+    functions: frozendict[FunctionName, UserFunction],
     solver: _BoundNEGM,
 ) -> None:
     """The no-adjustment candidate must be a unary function of the durable state.
@@ -759,10 +768,11 @@ def _fail_if_carry_layout_unsupported(
     retains action-specific rows after the passive-state axes while NEGM's outer
     candidate stack has no aggregation rule for that axis.
     """
+    action_grids = _solve_grids(slot=frozendict(user_regime.actions))
     discrete_action_names = [
         name
-        for name, grid in _solve_grids(slot=user_regime.actions).items()
-        if not isinstance(grid, ContinuousGrid)
+        for name in user_regime.action_order
+        if name in action_grids and not isinstance(action_grids[name], ContinuousGrid)
     ]
     if discrete_action_names:
         msg = (

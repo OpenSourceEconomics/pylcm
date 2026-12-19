@@ -3,7 +3,6 @@
 import importlib
 import importlib.util
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -87,7 +86,7 @@ def _adapter(*, singular: bool = False) -> DCEGMQuery:
     )
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType(
+        frozendict(
             {
                 "lower": lower,
                 "resources": _resources,
@@ -142,12 +141,14 @@ def _query(
         row_gradients=jnp.array([10.0, 10.0]),
         passive_values=(jnp.asarray(z),),
         passive_grids=(jnp.array([0.0, 1.0]),),
-        pool={
-            "wealth": jnp.asarray(0.0),
-            "z": jnp.asarray(z),
-            "discount_factor": jnp.asarray(1.0),
-            "eligibility": jnp.asarray(eligibility),
-        },
+        pool=frozendict(
+            {
+                "wealth": jnp.asarray(0.0),
+                "z": jnp.asarray(z),
+                "discount_factor": jnp.asarray(1.0),
+                "eligibility": jnp.asarray(eligibility),
+            }
+        ),
         resource_gradient=jnp.asarray(resource_gradient),
     )
 
@@ -190,13 +191,15 @@ def test_two_axis_stencil_activity_survives_numeric_product_underflow(
         row_gradients=jnp.full((2, 2), 10.0),
         passive_values=(z, epsilon),
         passive_grids=(jnp.array([0.0, 1.0]), jnp.array([0.0, 1.0])),
-        pool={
-            "wealth": jnp.asarray(0.0),
-            "z": z,
-            "w": epsilon,
-            "discount_factor": jnp.asarray(1.0),
-            "eligibility": jnp.asarray(a=True),
-        },
+        pool=frozendict(
+            {
+                "wealth": jnp.asarray(0.0),
+                "z": z,
+                "w": epsilon,
+                "discount_factor": jnp.asarray(1.0),
+                "eligibility": jnp.asarray(a=True),
+            }
+        ),
         resource_gradient=jnp.asarray(10.0),
     )
     assert bool(result.coverage_missing) is (not exact_zero)
@@ -340,12 +343,14 @@ def test_complete_query_result_survives_jitted_mapping() -> None:
             row_gradients=jnp.full((2,), 10.0),
             passive_values=(jnp.asarray(0.5),),
             passive_grids=(jnp.array([0.0, 1.0]),),
-            pool={
-                "wealth": wealth,
-                "z": jnp.asarray(0.5),
-                "discount_factor": jnp.asarray(1.0),
-                "eligibility": jnp.asarray(a=True),
-            },
+            pool=frozendict(
+                {
+                    "wealth": wealth,
+                    "z": jnp.asarray(0.5),
+                    "discount_factor": jnp.asarray(1.0),
+                    "eligibility": jnp.asarray(a=True),
+                }
+            ),
             resource_gradient=jnp.asarray(10.0),
         )
 

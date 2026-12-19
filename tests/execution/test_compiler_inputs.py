@@ -23,12 +23,14 @@ def _nested_operation(
     return pair[0] + pair[1] + offset if first else payload["unused"]
 
 
-def _arguments() -> dict[str, ArgumentTree]:
+def _arguments() -> frozendict[str, ArgumentTree]:
     aliased = jnp.arange(8, dtype=jnp.int32)
-    return {
-        "payload": {"pair": (aliased, aliased), "unused": jnp.ones(16)},
-        "offset": jnp.asarray(3, dtype=jnp.int32),
-    }
+    return frozendict(
+        {
+            "payload": frozendict({"pair": (aliased, aliased), "unused": jnp.ones(16)}),
+            "offset": jnp.asarray(3, dtype=jnp.int32),
+        }
+    )
 
 
 @pytest.mark.parametrize("first", [False, True])
@@ -64,7 +66,7 @@ def test_real_compiler_paths_follow_static_selection_and_keep_unused(
     assert all(isinstance(path[0], jax.tree_util.DictKey) for path in paths)
 
 
-@pytest.mark.parametrize("mismatch", ["missing", "extra_static", "list_for_tuple"])
+@pytest.mark.parametrize("mismatch", ["missing", "extra_static", "mapping_for_tuple"])
 def test_mismatched_dynamic_tree_is_refused(*, mismatch: str) -> None:
     """A shifted locator cannot silently charge a different input tree."""
     arguments = _arguments()
@@ -80,12 +82,14 @@ def test_mismatched_dynamic_tree_is_refused(*, mismatch: str) -> None:
         altered["first"] = True
     else:
         payload = altered["payload"]
-        assert isinstance(payload, dict)
+        assert isinstance(payload, frozendict)
         pair = payload["pair"]
         assert isinstance(pair, tuple)
-        altered["payload"] = {**payload, "pair": list(pair)}
+        altered["payload"] = payload | {
+            "pair": frozendict({"first": pair[0], "second": pair[1]})
+        }
     with pytest.raises(ExecutionPlanningError):
-        compiler_input_paths(compiled=compiled, arguments=altered)
+        compiler_input_paths(compiled=compiled, arguments=frozendict(altered))
 
 
 def _shape_only(*, reference: jax.Array) -> jax.Array:
@@ -94,7 +98,7 @@ def _shape_only(*, reference: jax.Array) -> jax.Array:
 
 def test_shape_only_signature_has_no_actual_input_path() -> None:
     """The original budget bug's dead reference is absent despite its public input."""
-    arguments = {"reference": jnp.arange(32, dtype=jnp.int32)}
+    arguments = frozendict({"reference": jnp.arange(32, dtype=jnp.int32)})
     compiled = jax.jit(_shape_only).lower(**arguments).compile()
     analysis = compiled.memory_analysis()
     assert analysis is not None
@@ -106,7 +110,7 @@ def test_unavailable_compiler_input_metadata_is_refused(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unavailable public compiler report grants no argument exclusions."""
-    arguments = {"reference": jnp.arange(4, dtype=jnp.int32)}
+    arguments = frozendict({"reference": jnp.arange(4, dtype=jnp.int32)})
     compiled = jax.jit(_shape_only).lower(**arguments).compile()
     original = RuntimeError("compiler metadata unavailable")
 
@@ -123,7 +127,7 @@ def test_matching_tree_with_invalid_sharding_metadata_is_refused(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A matching tree alone cannot authorize an unrecognized leaf's exclusion."""
-    arguments = {"reference": jnp.arange(4, dtype=jnp.int32)}
+    arguments = frozendict({"reference": jnp.arange(4, dtype=jnp.int32)})
     compiled = jax.jit(_shape_only).lower(**arguments).compile()
     malformed = ((), {"reference": jax.ShapeDtypeStruct((4,), jnp.int32)})
     monkeypatch.setattr(

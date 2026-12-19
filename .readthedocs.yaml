@@ -3,7 +3,8 @@ version: 2
 build:
   os: ubuntu-24.04
   tools:
-    python: '3.14'
+    # Read the Docs bootstraps the build. Pixi supplies Python 3.15 from the docs lock.
+    python: latest
     nodejs: '20'
   jobs:
     create_environment:

@@ -16,8 +16,6 @@ The dissolution miniature below empties the participation mask at `wage = 2`
 alone, so the three agents separate exactly: two stay married, one dissolves.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -30,7 +28,10 @@ from lcm.exceptions import InvalidInitialConditionsError
 from lcm.result import SimulationResult
 from lcm.typing import RegimeName
 from tests.regime_building.test_collective_regime_simulate import _solve_dissolution
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 # `NO_ROLE` is what a row in a singleton regime carries: it occupies no role in
 # any household.
@@ -53,18 +54,20 @@ def _simulate_cohort(
         initial_conditions["own_member"] = jnp.asarray(own_member, dtype=jnp.int32)
     return simulate(
         flat_params=flat_params,
-        initial_conditions=MappingProxyType(initial_conditions),
+        initial_conditions=frozendict(initial_conditions),
         regimes=bind_eager_simulation(regimes=regimes),
         regime_names_to_ids=regime_names_to_ids,
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     ), solution
 
 
-def _role_ids(regimes: MappingProxyType[RegimeName, EngineRegime]) -> dict[str, int]:
+def _role_ids(regimes: frozendict[RegimeName, EngineRegime]) -> dict[str, int]:
     """The model-wide role vocabulary, read off the processed regimes."""
     return dict(regimes["married"].member_names_to_ids)
 

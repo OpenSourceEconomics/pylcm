@@ -35,9 +35,19 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.exceptions import UnsupportedOperationError
+from lcm.exceptions import RegimeInitializationError, UnsupportedOperationError
 from lcm.shocks import Discrete, GaussHermite, Normal, Product, ShockGroup
-from lcm.typing import BoolND, FloatND, IntND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    RegimeName,
+    ScalarInt,
+    StateName,
+)
 from lcm_examples.iskhakov_et_al_2017 import WEALTH_GRID, dead
 from tests.test_models.deterministic.dcegm_variants import dcegm_retirement
 from tests.test_models.deterministic.retirement_only import retirement_edges
@@ -89,55 +99,57 @@ def _knots() -> IrregSpacedGrid:
     return IrregSpacedGrid(points=jnp.asarray(_KNOTS))
 
 
-def _kind_utility(kind: IntND) -> FloatND:
+def _kind_utility(kind: DiscreteState) -> FloatND:
     return 1.0 + 0.5 * kind
 
 
-def _kind_utility_of_experience(experience: IntND) -> FloatND:
+def _kind_utility_of_experience(experience: DiscreteState) -> FloatND:
     return 1.0 + 0.5 * experience
 
 
-def _wealth_utility(wealth: FloatND) -> FloatND:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return 1.0 + wealth
 
 
-def _code_utility(code: IntND) -> FloatND:
+def _code_utility(code: DiscreteState) -> FloatND:
     return 1.0 + 0.1 * code
 
 
-def _experience_utility(experience: FloatND) -> FloatND:
+def _experience_utility(experience: ContinuousState) -> FloatND:
     return jnp.sqrt(experience)
 
 
-def _experience_f_utility(experience_f: IntND) -> FloatND:
+def _experience_f_utility(experience_f: DiscreteState) -> FloatND:
     return 1.0 + 0.1 * experience_f
 
 
-def _offer_utility(*, wealth: FloatND, offer: IntND) -> FloatND:
+def _offer_utility(*, wealth: ContinuousState, offer: IntND) -> FloatND:
     return 1.0 + wealth + 0.1 * offer
 
 
-def _eps_utility(*, wealth: FloatND, eps: FloatND) -> FloatND:
+def _eps_utility(*, wealth: ContinuousState, eps: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * eps
 
 
-def _pair_utility(*, wealth: FloatND, first: FloatND) -> FloatND:
+def _pair_utility(*, wealth: ContinuousState, first: FloatND) -> FloatND:
     return 1.0 + wealth + 0.1 * first
 
 
-def _both_utility(*, wealth: FloatND, first: FloatND, second: FloatND) -> FloatND:
+def _both_utility(
+    *, wealth: ContinuousState, first: FloatND, second: FloatND
+) -> FloatND:
     return 1.0 + wealth + 0.1 * first + 0.2 * second
 
 
-def _kind(kind: IntND) -> IntND:
+def _kind(kind: DiscreteState) -> IntND:
     return kind
 
 
-def _wealth(wealth: FloatND) -> FloatND:
+def _wealth(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
@@ -145,23 +157,23 @@ def _offer(offer: IntND) -> IntND:
     return offer
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return 0.5 + 0 * wealth
 
 
-def _quarter(wealth: FloatND) -> FloatND:
+def _quarter(wealth: ContinuousState) -> FloatND:
     return 0.25 + 0 * wealth
 
 
-def _on_knots(code: IntND) -> FloatND:
+def _on_knots(code: DiscreteState) -> FloatND:
     return jnp.asarray([0.0, 1.5, 3.5, 7.5])[code]
 
 
-def _off_knots(code: IntND) -> FloatND:
+def _off_knots(code: DiscreteState) -> FloatND:
     return jnp.asarray([1.0, 4.0, 8.0, 12.0])[code]
 
 
-def _shifted(*, wealth: FloatND, shift: FloatND) -> FloatND:
+def _shifted(*, wealth: ContinuousState, shift: FloatND) -> FloatND:
     return wealth + shift
 
 
@@ -186,6 +198,7 @@ def _pair_group() -> ShockGroup:
             "first": Normal(mu=0.0, sigma=1.0),
             "second": Normal(mu=0.0, sigma=0.5),
         },
+        order=("second", "first"),
         nodes=Product(first=GaussHermite(n=2), second=GaussHermite(n=2)),
     )
 
@@ -235,7 +248,7 @@ def _pair_model(
     )
 
 
-def _definitions(*, model: Model, root: RegimeName) -> Mapping[str, QueryNode]:
+def _definitions(*, model: Model, root: RegimeName) -> frozendict[str, QueryNode]:
     kernel = model._regimes[root].solution.period_kernels[0]
     assert isinstance(kernel, policy_queries._PolicyQueryKernel)
     return kernel.definitions
@@ -262,9 +275,9 @@ def _reason(*, model: Model, root: RegimeName, key: str) -> str:
         key=key,
         definitions=_definitions(model=model, root=root),
         canonical_regimes=model._regimes,
-        value_periods_by_regime={
-            name: regime.active_periods for name, regime in model._regimes.items()
-        },
+        value_periods_by_regime=frozendict(
+            {name: regime.active_periods for name, regime in model._regimes.items()}
+        ),
     )
     return result.reason if isinstance(result, UnalignedOutsideRead) else ""
 
@@ -397,7 +410,10 @@ _CASES = {
 }
 
 
-@pytest.mark.parametrize(("model", "reason"), list(_CASES.values()), ids=list(_CASES))
+@pytest.mark.parametrize(
+    ("model", "reason"),
+    [pytest.param(*case, id=label) for label, case in _CASES.items()],
+)
 def test_a_projection_is_aligned_exactly_when_it_lands_on_the_grid(
     *, model: Callable[[], Model], reason: str | None
 ) -> None:
@@ -464,15 +480,15 @@ def test_an_observed_destination_group_is_kept_from_the_caller_that_draws_it() -
     )
 
 
-def _experience(experience: FloatND) -> FloatND:
+def _experience(experience: ContinuousState) -> FloatND:
     return experience
 
 
-def _experience_f_state(experience_f: FloatND) -> FloatND:
+def _experience_f_state(experience_f: ContinuousState) -> FloatND:
     return experience_f
 
 
-def _experience_m_state(experience_m: FloatND) -> FloatND:
+def _experience_m_state(experience_m: ContinuousState) -> FloatND:
     return experience_m
 
 
@@ -484,11 +500,11 @@ def _has_offer(offer: IntND) -> BoolND:
     return offer == 1
 
 
-def _wife(*, experience_f: FloatND, work: IntND) -> FloatND:
+def _wife(*, experience_f: ContinuousState, work: DiscreteAction) -> FloatND:
     return jnp.sqrt(experience_f) + work
 
 
-def _husband(*, experience_m: FloatND, work: IntND) -> FloatND:
+def _husband(*, experience_m: ContinuousState, work: DiscreteAction) -> FloatND:
     return jnp.sqrt(experience_m) + 1 - work
 
 
@@ -532,10 +548,12 @@ def _marriage_model() -> Model:
                 functions={"utility": _experience_utility},
             ),
             "couple": Regime(
-                states={"experience_f": knots, "experience_m": knots},
+                states={"experience_m": knots, "experience_f": knots},
                 actions={"work": DiscreteGrid(values=jnp.arange(2))},
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _wife, "m": _husband})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _husband, "f": _wife}, tie_order=("f", "m")
+                    )
                 },
                 composition_action=CompositionAction(
                     destinations={
@@ -557,7 +575,8 @@ def _marriage_model() -> Model:
                 shocks={
                     "offer": Discrete(categories=_Offer, probs=(0.4, 0.6)),
                     "offered_m": Discrete(categories=_Offered, probs=(0.5, 0.5)),
-                }
+                },
+                order=("offered_m", "offer"),
             )
         },
         regime_id_class=_Marriage,
@@ -612,11 +631,11 @@ def _to_dead() -> ScalarInt:
     return _Retirement.dead
 
 
-def _log_wealth(wealth: FloatND) -> FloatND:
+def _log_wealth(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _richer(wealth: FloatND) -> FloatND:
+def _richer(wealth: ContinuousState) -> FloatND:
     return wealth + 1.0
 
 
@@ -672,3 +691,31 @@ def test_an_aligned_read_of_an_endogenous_grid_problem_is_refused_until_produced
     """
     with pytest.raises(UnsupportedOperationError, match=r"not produced yet"):
         _retirement_model(projection=_wealth)
+
+
+def _failing_frame_shock_read(
+    *,
+    state: StateName,
+    helper: Callable[..., FloatND],
+    names: tuple[str, ...],
+    definitions: Mapping[str, QueryNode],
+) -> str:
+    del state, helper, names, definitions
+    """Stand in for a frame-shock read that fails."""
+    raise RuntimeError("projection sentinel")
+
+
+def test_a_failing_projection_analysis_raises_instead_of_an_unaligned_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failure while analysing a projection is raised, not read as unproved."""
+    from _lcm import outside_values  # noqa: PLC0415
+
+    built = _CASES["identity onto the same discrete grid"][0]()
+    definitions = _definitions(model=built, root="source")
+    key = _read_key(definitions=definitions, target="destination", depth=1)
+    monkeypatch.setattr(outside_values, "_read_frame_shocks", _failing_frame_shock_read)
+
+    with pytest.raises(RegimeInitializationError, match="projection sentinel") as info:
+        _reason(model=built, root="source", key=key)
+    assert isinstance(info.value.__cause__, RuntimeError)

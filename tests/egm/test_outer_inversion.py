@@ -11,7 +11,7 @@ where an ULP of error leaves the domain. Requiring target-local reproduction at
 interior nodes would reject ordinary candidate banks that remain inside it.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from fractions import Fraction
 
 import jax.numpy as jnp
@@ -175,21 +175,23 @@ def test_a_non_finite_image_is_inadmissible() -> None:
     assert not bool(jnp.any(admissible))
 
 
-def _targets(**overrides: float) -> Callable[..., dict[str, FloatND]]:
+def _targets(**overrides: float) -> Callable[..., frozendict[str, FloatND]]:
     """Build a post-decision DAG returning the outer target by name."""
     coefficient = overrides.get("coefficient", 1.0)
 
     def func(
         *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
-    ) -> dict[str, FloatND]:
-        return {"new_illiquid": illiquid + coefficient * illiquid_investment}
+    ) -> frozendict[str, FloatND]:
+        return frozendict(
+            {"new_illiquid": illiquid + coefficient * illiquid_investment}
+        )
 
     return func
 
 
 def _certify(
     *,
-    func: Callable[..., Mapping[str, FloatND]],
+    func: Callable[..., frozendict[str, FloatND]],
     domain: tuple[float, float] = (0.0, 20.0),
 ) -> DeclaredOuterInverse:
     return certify_declared_outer_inverse(
@@ -229,7 +231,11 @@ def test_a_non_dyadic_coefficient_is_refused_where_it_is_declared() -> None:
 def test_a_map_ignoring_the_outer_action_is_refused_as_uninvertible() -> None:
     """A constant map retains nothing about the action that reached it."""
     with pytest.raises(RegimeInitializationError):
-        _certify(func=lambda illiquid, illiquid_investment: {"new_illiquid": illiquid})  # noqa: ARG005
+        _certify(
+            func=lambda illiquid, illiquid_investment: frozendict(  # noqa: ARG005
+                {"new_illiquid": illiquid}
+            )
+        )
 
 
 def test_a_non_affine_map_is_refused_rather_than_approximated() -> None:
@@ -237,8 +243,8 @@ def test_a_non_affine_map_is_refused_rather_than_approximated() -> None:
 
     def squared(
         *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
-    ) -> dict[str, FloatND]:
-        return {"new_illiquid": illiquid + illiquid_investment**2}
+    ) -> frozendict[str, FloatND]:
+        return frozendict({"new_illiquid": illiquid + illiquid_investment**2})
 
     with pytest.raises(RegimeInitializationError):
         _certify(func=squared)

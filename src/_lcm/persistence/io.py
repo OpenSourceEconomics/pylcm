@@ -9,19 +9,18 @@ import tempfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 
 import cloudpickle
 import h5py
 import jax.numpy as jnp
 import numpy as np
 
+from _lcm.solution.contract import SolvedValues
 from _lcm.typing import PeriodToRegimeToVArr
 from lcm._solver_api.entries import _LazyEntry
 from lcm.typing import FloatND
 
-# Version 2 stores value arrays with the trailing member axis; a snapshot
-# without a version predates it.
+# Version 2 stores value arrays with the trailing member axis.
 SNAPSHOT_FORMAT_VERSION = 2
 
 # What a snapshot or a period capture pickles: a model, its parameters and initial
@@ -48,7 +47,9 @@ def _save_pkl(*, path: Path, obj: _Picklable) -> None:
     _atomic_dump(obj=obj, path=path, protocol=pickle.HIGHEST_PROTOCOL)
 
 
-def _save_h5(*, path: Path, period_to_regime_to_V_arr: PeriodToRegimeToVArr) -> None:
+def _save_h5(
+    *, path: Path, period_to_regime_to_V_arr: PeriodToRegimeToVArr | SolvedValues
+) -> None:
     """Write value function arrays to an HDF5 file.
 
     Datasets are stored at `/{period}/{regime_name}/V_arr`.
@@ -80,12 +81,12 @@ def _load_h5(path: Path) -> PeriodToRegimeToVArr:
                     fh[period_key][regime_name]["V_arr"][()]
                 )
 
-    return MappingProxyType(
-        {p: MappingProxyType(regimes) for p, regimes in result.items()}
-    )
+    return frozendict({p: frozendict(regimes) for p, regimes in result.items()})
 
 
-def _write_metadata(*, snap_dir: Path, snapshot_type: str, fields: list[str]) -> None:
+def _write_metadata(
+    *, snap_dir: Path, snapshot_type: str, fields: tuple[str, ...]
+) -> None:
     """Write metadata.json into a snapshot directory."""
     metadata = {
         "snapshot_type": snapshot_type,

@@ -6,7 +6,6 @@ CPU host storage does not consume an accelerator allocator's device ceiling.
 """
 
 from collections.abc import Callable
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -25,6 +24,7 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.solution.backward_induction import _lowering_key
+from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 
@@ -52,28 +52,28 @@ def copy_solution_leaf(
         )
     argument_buffers = measure_buffer_footprint(tree=leaf)
     live = union_buffer_footprints(footprints=(live_footprint(), argument_buffers))
-    devices = tuple(argument_buffers.spans)
+    devices = argument_buffers.devices
     # Empty arrays still have a physical layout and need an executing device.
     if not devices:
-        devices = tuple(
-            dict.fromkeys(shard.device for shard in leaf.addressable_shards)
+        devices = unique_in_order(
+            tuple(shard.device for shard in leaf.addressable_shards)
         )
     all_devices = tuple(
         device
-        for device in dict.fromkeys((*budget_devices, *live.spans, *devices))
+        for device in unique_in_order((*budget_devices, *live.devices, *devices))
         if device.platform in platforms
     )
     require_transfer_headroom(
         live=live,
-        destination_bytes={},
-        scratch_bytes={},
+        destination_bytes=frozendict({}),
+        scratch_bytes=frozendict({}),
         budget_bytes=budget_bytes,
         devices=all_devices,
     )
     external = resident_bytes_by_device(
         live=live, arguments=argument_buffers, devices=devices
     )
-    arguments = MappingProxyType(
+    arguments = frozendict(
         {
             "value": jax.ShapeDtypeStruct(
                 leaf.shape, leaf.dtype, sharding=leaf.sharding, weak_type=leaf.weak_type
@@ -92,7 +92,7 @@ def copy_solution_leaf(
             key=key,
             function=_copy_value_leaf,
             arguments=arguments,
-            static_arguments=MappingProxyType({}),
+            static_arguments=frozendict({}),
             output_sharding=leaf.sharding,
         ),
         budget_bytes=budget_bytes,

@@ -150,7 +150,7 @@ def test_a_pinned_tiled_axis_keeps_its_pin_and_narrows_the_others() -> None:
             _tiled(name="cell", extent=5000),
             _tiled(name="euler_point", extent=5000),
         ),
-        fixed_widths={"cell": 4096},
+        fixed_widths=frozendict({"cell": 4096}),
     )
 
     assert candidate == {"cell": 4096, "euler_point": BOOTSTRAP_WIDTH_CAP}

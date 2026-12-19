@@ -109,16 +109,28 @@ class UniformContinuousGrid(ContinuousGrid, ABC):
             ) from e
 
 
-def _init_uniform_grid(
+@dataclass(frozen=True, kw_only=True)
+class UniformGridFields:
+    """The validated fields of a uniform grid, which its constructor stores."""
+
+    start: float
+    stop: float
+    _start: ScalarFloat
+    _stop: ScalarFloat
+    n_points: int
+    _n_points_operand: ScalarInt
+    off_grid: OffGrid
+
+
+def uniform_grid_fields(
     *,
-    grid: UniformContinuousGrid,
     start: float,
     stop: float,
     n_points: int,
     requires_positive_start: bool,
     off_grid: OffGrid,
-) -> None:
-    """Validate the declared host values, store them and bind their operands.
+) -> UniformGridFields:
+    """Validate the declared host values and return them with their operands.
 
     The public constructor hands `start` and `stop` in as Python floats.
     `jnp.asarray(..., dtype=canonical_float_dtype())` binds their operands, so
@@ -136,13 +148,15 @@ def _init_uniform_grid(
         n_points=n_points,
         requires_positive_start=requires_positive_start,
     )
-    object.__setattr__(grid, "start", start)
-    object.__setattr__(grid, "stop", stop)
-    object.__setattr__(grid, "_start", start_jax)
-    object.__setattr__(grid, "_stop", stop_jax)
-    object.__setattr__(grid, "n_points", n_points)
-    object.__setattr__(grid, "_n_points_operand", jnp.int32(n_points))
-    object.__setattr__(grid, "off_grid", off_grid)
+    return UniformGridFields(
+        start=start,
+        stop=stop,
+        _start=start_jax,
+        _stop=stop_jax,
+        n_points=n_points,
+        _n_points_operand=jnp.int32(n_points),
+        off_grid=off_grid,
+    )
 
 
 def _clip_grid_value(*, value: FloatND, points: Float1D) -> FloatND:
@@ -168,7 +182,7 @@ def _validate_continuous_grid(
     """Validate the continuous grid parameters.
 
     `start` and `stop` are post-cast canonical-dtype JAX scalars (the
-    boundary cast in `_init_uniform_grid` already rejects non-numeric
+    boundary cast in `uniform_grid_fields` already rejects non-numeric
     inputs); the checks here cover only value invariants.
 
     Args:
@@ -208,11 +222,11 @@ def _validate_continuous_grid(
         )
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise GridInitializationError(msg)
 
 
-def _validate_irreg_spaced_grid(points: list[float]) -> None:
+def _validate_irreg_spaced_grid(points: tuple[float, ...]) -> None:
     """Validate the irregular spaced grid parameters.
 
     Args:
@@ -247,7 +261,7 @@ def _validate_irreg_spaced_grid(points: list[float]) -> None:
                     break
 
     if error_messages:
-        msg = format_messages(error_messages)
+        msg = format_messages(tuple(error_messages))
         raise GridInitializationError(msg)
 
 
@@ -277,7 +291,7 @@ def fail_if_invalid_supplied_points(
         )
         raise InvalidParamsError(msg)
     try:
-        _validate_irreg_spaced_grid(values.tolist())
+        _validate_irreg_spaced_grid(tuple(values.tolist()))
     except GridInitializationError as error:
         msg = f"{path}: {error}"
         raise InvalidParamsError(msg) from error

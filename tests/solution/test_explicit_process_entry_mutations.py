@@ -19,7 +19,12 @@ from lcm import (
     Regime,
     categorical,
 )
-from lcm.typing import FloatND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -32,7 +37,7 @@ def zero() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def square(shock: ScalarFloat) -> FloatND:
+def square(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
@@ -66,10 +71,6 @@ def test_entry_at_the_mean_is_priced_at_the_mean_not_its_position(
 
     model = Model(
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": enter_at_mean}},
-                functions={"utility": zero},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -80,6 +81,10 @@ def test_entry_at_the_mean_is_priced_at_the_mean_not_its_position(
                     )
                 },
                 functions={"utility": square},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": enter_at_mean}},
+                functions={"utility": zero},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

@@ -31,9 +31,8 @@ things and the planner owes a different answer to each:
 """
 
 import dataclasses
-from collections.abc import Hashable, Iterable, Mapping
+from collections.abc import Hashable
 from enum import StrEnum
-from types import MappingProxyType
 
 from _lcm.execution.core_program import ResolvedCoreProgram
 from _lcm.execution.liveness import PlannedInputLiveness
@@ -76,8 +75,8 @@ class ResolvedDonation:
 
 
 def unit_input_readers(
-    *, programs: Iterable[ResolvedCoreProgram]
-) -> MappingProxyType[ValueArtifactAddress, frozenset[ValueConsumerAddress]]:
+    *, programs: tuple[ResolvedCoreProgram, ...]
+) -> frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]]:
     """Census the distinct declared input locators one unit aims at each artifact.
 
     The census answers the question the ledger's per-dispatch count cannot: how
@@ -101,7 +100,7 @@ def unit_input_readers(
     for program in programs:
         for read in program.requirements.value_reads:
             readers.setdefault(read.target, set()).add(read.source)
-    return MappingProxyType(
+    return frozendict(
         {artifact: frozenset(sources) for artifact, sources in readers.items()}
     )
 
@@ -206,7 +205,7 @@ def withhold_shared_donations(
     *,
     program: ResolvedCoreProgram,
     donations: tuple[ResolvedDonation, ...],
-    unit_readers: Mapping[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
+    unit_readers: frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
 ) -> tuple[ResolvedDonation, ...]:
     """Withhold every nomination a second locator of the unit still reads.
 
@@ -251,7 +250,7 @@ def _second_locator(
     *,
     artifacts: tuple[ValueArtifactAddress, ...],
     declared: frozenset[ValueConsumerAddress],
-    unit_readers: Mapping[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
+    unit_readers: frozendict[ValueArtifactAddress, frozenset[ValueConsumerAddress]],
 ) -> ValueConsumerAddress | None:
     """Return a locator other than this argument's own reading one artifact.
 
@@ -266,4 +265,4 @@ def _second_locator(
         for locator in unit_readers.get(artifact, frozenset())
         if locator not in declared
     }
-    return min(others, key=repr) if others else None
+    return min(others, key=repr) if others else None  # noqa: MOR006 - the locator a refusal names; repr order

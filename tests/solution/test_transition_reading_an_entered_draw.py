@@ -51,11 +51,13 @@ def _no_utility() -> ScalarFloat:
     return jnp.float32(0)
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
-def _wealth_plus_shock(*, wealth: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _wealth_plus_shock(
+    *, wealth: ContinuousState, shock: ContinuousState
+) -> ScalarFloat:
     return wealth + shock
 
 
@@ -77,13 +79,13 @@ def _build(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"wealth": {"target": next_wealth}},
-                functions=functions,
-            ),
             "target": Regime(
                 states={"wealth": _WEALTH, "shock": _SHOCK},
                 functions={"utility": _wealth_plus_shock},
+            ),
+            "source": Regime(
+                state_transitions={"wealth": {"target": next_wealth}},
+                functions=functions,
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -136,14 +138,14 @@ def _build_reading_a_runtime_draw() -> Model:
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
+            "target": Regime(
+                states={"wealth": _WEALTH, "shock": _RUNTIME_SHOCK},
+                functions={"utility": _wealth_plus_shock},
+            ),
             "source": Regime(
                 states={"shock": _RUNTIME_SHOCK},
                 state_transitions={"wealth": {"target": _next_wealth_from_draw}},
                 functions={"utility": _shock_utility},
-            ),
-            "target": Regime(
-                states={"wealth": _WEALTH, "shock": _RUNTIME_SHOCK},
-                functions={"utility": _wealth_plus_shock},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

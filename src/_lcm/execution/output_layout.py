@@ -10,10 +10,9 @@ solve loop reads the period value from that position without knowing the rest of
 the tree.
 """
 
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import jax
@@ -25,7 +24,7 @@ from _lcm.execution.pending_work import PendingSolveWork, execute_with_pending_w
 from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
-    TransferCache,
+    SharedTransferCopies,
     apply_value_transfer_plan,
 )
 from _lcm.typing import (
@@ -104,7 +103,7 @@ if TYPE_CHECKING:
         OutputRoleLeaf
         | str
         | tuple[OutputRoleTree, ...]
-        | Mapping[str, OutputRoleTree]
+        | frozendict[str, OutputRoleTree]
         | DataclassInstance
         | None
     )
@@ -118,7 +117,7 @@ else:
 type OutputShardingTree = (
     jax.sharding.Sharding
     | tuple[OutputShardingTree, ...]
-    | Mapping[str, OutputShardingTree]
+    | frozendict[str, OutputShardingTree]
     | DataclassInstance
     | None
 )
@@ -468,19 +467,25 @@ class PlannedCore:
 
     compiled: Callable[..., PytreeValue]
     layout: ResolvedOutputLayout
-    tile_widths: MappingProxyType[str, int]
+    tile_widths: frozendict[str, int]
     """Width this core was lowered at, per execution axis of its program."""
     input_transfer_plan: tuple[ResolvedValueTransfer, ...] = ()
-    internal_input_templates: MappingProxyType[ReferenceName, ShapeDtypePytree] = (
-        MappingProxyType({})
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree] = frozendict(
+        {}
     )
     """Abstract template per internal input this core was lowered against."""
-    transfer_cache: TransferCache | None = None
-    """Per-period store shared transfers are served from, or `None` to copy."""
-    pending_work: PendingSolveWork | None = field(
+    shared_copies: SharedTransferCopies | None = field(
         default=None, compare=False, repr=False
     )
-    """Call-local completion owner on transient budgeted solve wrappers only."""
+    """Copies of the shared transfers this core reads, made by the solve loop for
+    the dispatch unit before it ran, or `None` to copy every transfer per call."""
+    _pending_work: PendingSolveWork | None = field(
+        default=None, compare=False, repr=False
+    )
+    """Call-local completion owner on transient budgeted solve wrappers only.
+
+    Private: only the solve loop binds it and only `__call__` reads it, so no
+    public name on the core a solver kernel receives reaches the owner."""
     donated_arguments: tuple[str, ...] = ()
     """Arguments the executable was lowered to donate, in declaration order."""
     name: str
@@ -512,17 +517,12 @@ class PlannedCore:
             msg = "PlannedCore internal-input names must be non-empty strings."
             raise TypeError(msg)
 
-        if self.transfer_cache is not None and not isinstance(
-            self.transfer_cache, TransferCache
-        ):
-            msg = "PlannedCore transfer_cache must be a TransferCache or None."
-            raise TypeError(msg)
-
     def __call__(self, *args: PytreeValue, **kwargs: PytreeValue) -> PytreeValue:
         """Execute and enforce the layout contract at the compiled-core seam."""
+        arguments = frozendict(kwargs)
         if self.internal_input_templates:
             assert_internal_inputs(
-                arguments=kwargs,
+                arguments=arguments,
                 templates=self.internal_input_templates,
                 label=self.name,
             )
@@ -532,7 +532,7 @@ class PlannedCore:
                 "only by keyword."
             )
             raise TypeError(msg)
-        if self.pending_work is not None:
+        if self._pending_work is not None:
             if args or not isinstance(self.compiled, jax.stages.Compiled):
                 msg = (
                     "Budgeted solve completion requires an actual compiled executable "
@@ -540,23 +540,23 @@ class PlannedCore:
                 )
                 raise ExecutionPlanningError(msg)
             output = execute_with_pending_work(
-                owner=self.pending_work,
+                owner=self._pending_work,
                 compiled=self.compiled,
-                arguments=kwargs,
+                arguments=arguments,
                 transfers=self.input_transfer_plan,
-                cache=self.transfer_cache,
+                shared_copies=self.shared_copies,
                 donates=bool(self.donated_arguments),
             )
             assert_output_layout(output=output, layout=self.layout)
             return output
         planned_kwargs = (
             apply_value_transfer_plan(
-                arguments=kwargs,
+                arguments=arguments,
                 plan=self.input_transfer_plan,
-                cache=self.transfer_cache,
+                shared_copies=self.shared_copies,
             )
             if self.input_transfer_plan
-            else kwargs
+            else arguments
         )
         output = self.compiled(*args, **planned_kwargs)
         assert_output_layout(output=output, layout=self.layout)

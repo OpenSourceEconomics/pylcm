@@ -9,34 +9,41 @@ condition over a discrete state can compose at all.
 """
 
 import inspect
-from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from types import MappingProxyType
 from typing import cast, no_type_check
 
 from dags import concatenate_functions, get_annotations
 from dags.annotations import ensure_annotations_are_strings
 
+from _lcm.argument_annotations import RoleAlias, argument_annotation
 from _lcm.constraints.processed import ProcessedConstraint
 from _lcm.output_roles import OutputRole, in_role
 from _lcm.typing import ConstraintFunction, FunctionName
 from _lcm.utils.functools import get_union_of_args
-from lcm.typing import BoolND, UserFunction, ValueND
+from lcm.exceptions import ModelInitializationError
+from lcm.transition import _AgeSpecialized
+from lcm.typing import BoolND, ReferenceName, UserFunction, ValueND
+lazy from _lcm.regime_building.age_normalization import PeriodizedUserFunction
 
-# Used when no function in the pool says anything about a name.
-FALLBACK_ANNOTATION = "FloatND"
+# A condition reads two names that have no annotation to adopt: a parameter
+# supplied at runtime (no function produces or annotates it, and it is no state or
+# action) and a name produced by a function built per age, before that function
+# is built. Both are read as continuous values.
+PARAMETER_ANNOTATION = "FloatND"
 
 
 def as_constraint_function(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
+    roles: frozendict[ReferenceName, RoleAlias],
 ) -> ConstraintFunction:
     """Build the DAG-composable function a constraint is evaluated through.
 
     Args:
         constraint: The normalized constraint.
         pool: The regime's functions, whose annotations the result adopts.
+        roles: The role alias of each state and action of the regime.
 
     Returns:
         A callable whose signature names the constraint's dependencies and
@@ -52,10 +59,6 @@ def as_constraint_function(
         # annotation conflict. Only a condition built from references needs
         # annotations supplied, because it has none of its own. Its output is
         # converted where the engine receives it, so it may return `1` or `0`.
-        from _lcm.regime_building.age_normalization import (  # noqa: PLC0415
-            PeriodizedUserFunction,
-        )
-
         declaration = constraint.declaration
         if isinstance(declaration, PeriodizedUserFunction):
             # Age-specialized: convert each period's concrete constraint.
@@ -64,7 +67,7 @@ def as_constraint_function(
                 replace(
                     declaration,
                     representative=_as_boolean(declaration.representative),
-                    concrete_by_period=MappingProxyType(
+                    concrete_by_period=frozendict(
                         {
                             period: _as_boolean(function)
                             for period, function in (
@@ -83,10 +86,10 @@ def as_constraint_function(
         "ConstraintFunction",
         _ConstraintEvaluator(
             constraint=constraint,
-            argument_annotations={
-                arg_name: annotation_of(pool=pool, name=arg_name)
+            argument_annotations=tuple(
+                (arg_name, annotation_of(pool=pool, name=arg_name, roles=roles))
                 for arg_name in constraint.condition.arg_names
-            },
+            ),
         ),
     )
 
@@ -102,7 +105,7 @@ class _ConstraintEvaluator:
 
     constraint: ProcessedConstraint
     """The normalized constraint, evaluated on each call."""
-    argument_annotations: dict[str, str]
+    argument_annotations: tuple[tuple[ReferenceName, str], ...]
     """Annotation of each dependency, in signature order."""
 
     def __post_init__(self) -> None:
@@ -111,13 +114,15 @@ class _ConstraintEvaluator:
                 inspect.Parameter(
                     arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
                 )
-                for arg, annotation in self.argument_annotations.items()
+                for arg, annotation in self.argument_annotations
             ],
             return_annotation="BoolND",
         )
         object.__setattr__(self, "__signature__", signature)
         object.__setattr__(
-            self, "__annotations__", {**self.argument_annotations, "return": "BoolND"}
+            self,
+            "__annotations__",
+            {**dict(self.argument_annotations), "return": "BoolND"},
         )
         object.__setattr__(self, "__name__", self.constraint.name)
 
@@ -129,40 +134,64 @@ class _ConstraintEvaluator:
         return self.constraint.evaluate(**values)
 
 
-def annotation_of(*, pool: Mapping[FunctionName, UserFunction], name: str) -> str:
-    """Return the annotation the regime's functions use for one name.
+def annotation_of(
+    *,
+    pool: frozendict[FunctionName, UserFunction],
+    name: str,
+    roles: frozendict[ReferenceName, RoleAlias],
+) -> str:
+    """Return the annotation a condition gives one name it reads.
 
     A name produced by a function in the pool takes that function's return
-    annotation; otherwise the first function that annotates it as a parameter
-    decides. Falls back to a continuous value when the pool says nothing,
-    which is what a name supplied at runtime rather than computed looks like.
+    annotation; a state or action takes its role alias; any other name takes
+    the annotation its readers in the pool agree on. A name none of these
+    covers is a parameter supplied at runtime.
 
     Args:
         pool: The regime's functions, keyed by the name each produces.
         name: The name whose annotation is wanted.
+        roles: The role alias of each state and action of the regime.
 
     Returns:
         The annotation, as a string.
 
+    Raises:
+        ModelInitializationError: If the pool's functions annotate the name
+            differently, or if the name's producer has no return annotation and
+            no function annotates the name.
+
     """
     producer = pool.get(name)
+    if isinstance(producer, PeriodizedUserFunction):
+        # Every period's function has the representative's signature.
+        producer = producer.representative
+    if isinstance(producer, _AgeSpecialized):
+        # Its functions are built per age only once the time axis is resolved;
+        # until then it carries no return annotation to adopt.
+        return PARAMETER_ANNOTATION
     if producer is not None:
-        annotations = ensure_annotations_are_strings(get_annotations(producer))
-        produced = annotations.get("return", "no_annotation_found")
+        produced = ensure_annotations_are_strings(get_annotations(producer)).get(
+            "return", "no_annotation_found"
+        )
         if produced != "no_annotation_found":
             return produced
-    for func in pool.values():
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        annotation = annotations.get(name, "no_annotation_found")
-        if annotation != "no_annotation_found":
-            return annotation
-    return FALLBACK_ANNOTATION
+    annotation = argument_annotation(name=name, roles=roles, functions=pool)
+    if annotation is not None:
+        return annotation
+    if producer is not None:
+        msg = (
+            f"The condition reads '{name}', whose function has no return "
+            "annotation and which no function annotates as an argument; "
+            "annotate its return."
+        )
+        raise ModelInitializationError(msg)
+    return PARAMETER_ANNOTATION
 
 
 def transitive_arg_names(
     *,
     constraint: ProcessedConstraint,
-    pool: Mapping[FunctionName, UserFunction],
+    pool: frozendict[FunctionName, UserFunction],
 ) -> frozenset[str]:
     """Return the names a constraint needs once resolved through a pool.
 
@@ -182,13 +211,16 @@ def transitive_arg_names(
         Frozenset of the leaf names that must be available.
 
     """
+    # Only the dependencies are read, so no annotation is set or compared.
     composed = concatenate_functions(
         functions={
             **dict(pool),
-            constraint.name: as_constraint_function(constraint=constraint, pool=pool),
+            constraint.name: as_constraint_function(
+                constraint=constraint, pool=pool, roles=frozendict()
+            ),
         },
         targets=constraint.name,
         enforce_signature=False,
-        set_annotations=True,
+        set_annotations=False,
     )
-    return frozenset(get_union_of_args([composed]))
+    return frozenset(get_union_of_args(composed))

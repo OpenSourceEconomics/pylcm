@@ -12,7 +12,7 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
-from _lcm_regime_finder.declarations import normalize_declarations
+from _lcm_regime_finder.declarations import DeclarationError, normalize_declarations
 from _lcm_regime_finder.model_snapshot import source_function
 from _lcm_regime_finder.production import MetadataAnalysis
 from _lcm_regime_finder.records import JSONValue
@@ -130,6 +130,8 @@ def captured_snapshot(
                 "fields": {
                     "states": {"history": grid},
                     "actions": {},
+                    "state_order": ["history"],
+                    "action_order": [],
                     "functions": {
                         "utility": callback or source_function(simple_utility)
                     },
@@ -313,6 +315,7 @@ def test_original_period_age_provider_forces_correct_decision_dates() -> None:
         "type": "lcm.DiscreteGrid",
         "fields": {"values": [0, 1], "codes": [7, 9]},
     }
+    declaration["action_order"] = ["choice"]
     json_member(declaration, "functions")["age"] = record(
         "def age(period):\n    return 20 + period\n", ["period"]
     )
@@ -320,6 +323,7 @@ def test_original_period_age_provider_forces_correct_decision_dates() -> None:
         "def allowed(choice, age):\n    return (choice == 0) | (age < 22)\n",
         ["choice", "age"],
     )
+    declaration["constraint_order"] = ["choice"]
     source, normalized, analysis = _produce(snapshot)
     for cell in json_rows(normalized, "cells"):
         cell_id, period = cell["id"], cell["period"]
@@ -341,9 +345,11 @@ def test_categorical_action_codes_do_not_replace_decoded_values() -> None:
         "type": "lcm.DiscreteGrid",
         "fields": {"values": [10, 20], "codes": [9, 3]},
     }
+    declaration["action_order"] = ["choice"]
     json_member(declaration, "constraints")["code"] = record(
         "def allowed(choice_code):\n    return choice_code == 3\n", ["choice_code"]
     )
+    declaration["constraint_order"] = ["code"]
     source, normalized, analysis = _produce(snapshot)
     for interface in json_entries(analysis, "interfaces"):
         option = json_rows(interface, "options")[0]
@@ -371,6 +377,30 @@ def test_native_original_schedule_joint_gate_and_imputation_replay(
             report = check_semantics(source, declaration, analysis)
             assert (report["status"]) == ("PASS"), report
             assert (report["dense_cartesian_rows_evaluated"]) == (0)
+
+
+def test_a_graph_that_leaves_an_axis_without_a_declared_place_is_refused() -> None:
+    directory = Path(__file__).with_name("fixtures_metadata")
+    source = json.loads((directory / "native-basic.json").read_text())
+    fields = json_member(source, "user_regimes", "original", "fields")
+    fields["state_order"] = ["x"]
+    del fields["action_order"]
+    with pytest.raises(
+        DeclarationError,
+        match=r"original\.state_order lacks history; original\.action_order lacks choice",
+    ):
+        normalize_declarations(source)
+
+
+def test_a_graph_that_leaves_a_constraint_without_a_declared_place_is_refused() -> None:
+    directory = Path(__file__).with_name("fixtures_metadata")
+    source = json.loads((directory / "native-basic.json").read_text())
+    fields = json_member(source, "user_regimes", "original", "fields")
+    fields["constraint_order"] = []
+    with pytest.raises(
+        DeclarationError, match=r"original\.constraint_order lacks allowed"
+    ):
+        normalize_declarations(source)
 
 
 def test_original_relation_payload_and_consumer_wiring_mutations(
@@ -466,3 +496,48 @@ def test_legacy_decorator_and_added_evaluated_arguments_stay_opaque() -> None:
         assert (set(json_list(bound, "reads"))) == (set(arguments))
         checked = check_semantics(source, normalized, analysis)
         assert (checked["status"]) != ("FAIL"), checked
+
+
+_GATED_TARGETS = ("delta", "alpha", "echo", "charlie", "bravo", "foxtrot")
+
+_SCHEDULE_GATES_SCRIPT = f"""
+from _lcm_regime_finder.semantic_check import _original_schedule
+
+targets = {_GATED_TARGETS!r}
+gate = {{"kind": "dataclass", "type": "lcm.Gate", "fields": {{}}}}
+source = {{
+    "initial_nodes": [[0, "start"]],
+    "regimes": {{name: {{}} for name in ("start", *targets)}},
+    "edges": {{
+        "start": {{
+            "kind": "dataclass",
+            "type": "lcm.Transition",
+            "fields": {{
+                "law": {{name: 1 for name in targets}},
+                "gates": {{name: gate for name in targets}},
+            }},
+        }}
+    }},
+}}
+_, _, _, gates, _ = _original_schedule(source, [0, 1])
+report([[side, target] for _, _, target, side, _ in gates])
+"""
+
+
+@pytest.mark.parametrize("hash_seed", [0, 1, 2, 3])
+def test_the_original_schedule_lists_gates_by_sorted_target(hash_seed: int) -> None:
+    """Gates of one source follow the sorted target names in every process.
+
+    The targets of a routing law without declared targets are the keys of a
+    mapping, which carries no order; the gate list orders the replayed checks
+    and with them the errors a failing verdict lists.
+    """
+    from tests.hash_seed import run_with_hash_seed
+
+    got = run_with_hash_seed(script=_SCHEDULE_GATES_SCRIPT, hash_seed=hash_seed)
+
+    assert got == [
+        [side, target]
+        for side in ("solve", "simulation")
+        for target in sorted(_GATED_TARGETS)
+    ]

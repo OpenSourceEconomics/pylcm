@@ -19,7 +19,11 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.typing import ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    ScalarFloat,
+    ScalarInt,
+)
 
 _WEALTH = LinSpacedGrid(start=0.0, stop=4.0, n_points=5)
 
@@ -31,29 +35,29 @@ class RegimeId:
     other: ScalarInt
 
 
-def _p_target(wealth: ScalarFloat) -> ScalarFloat:
+def _p_target(wealth: ContinuousState) -> ScalarFloat:
     """All mass on `target` at or below wealth 2, none above it."""
     return jnp.where(wealth <= 2.0, jnp.float32(1), jnp.float32(0))
 
 
-def _p_other(wealth: ScalarFloat) -> ScalarFloat:
+def _p_other(wealth: ContinuousState) -> ScalarFloat:
     return jnp.where(wealth <= 2.0, jnp.float32(0), jnp.float32(1))
 
 
-def _enter_shock(wealth: ScalarFloat) -> ScalarFloat:
+def _enter_shock(wealth: ContinuousState) -> ScalarFloat:
     """Enter the target's shock at the source's wealth, off support above 2."""
     return wealth
 
 
-def _keep_wealth(wealth: ScalarFloat) -> ScalarFloat:
+def _keep_wealth(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _wealth_utility(wealth: ScalarFloat) -> ScalarFloat:
+def _wealth_utility(wealth: ContinuousState) -> ScalarFloat:
     return wealth
 
 
-def _shock_utility(shock: ScalarFloat) -> ScalarFloat:
+def _shock_utility(shock: ContinuousState) -> ScalarFloat:
     return shock
 
 
@@ -73,8 +77,8 @@ def model() -> Model:
             "source": Regime(
                 states={"wealth": _WEALTH},
                 state_transitions={
-                    "shock": {"target": _enter_shock},
                     "wealth": {"other": _keep_wealth},
+                    "shock": {"target": _enter_shock},
                 },
                 functions={"utility": _wealth_utility},
             ),

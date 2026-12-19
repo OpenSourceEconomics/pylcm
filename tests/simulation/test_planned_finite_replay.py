@@ -1,9 +1,7 @@
 """Finite replay executes declared programs without a Cartesian decision."""
 
 import importlib
-from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -15,6 +13,7 @@ from pandas.testing import assert_frame_equal
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime
 from _lcm.execution.core_program import CoreProgram
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import (
     ActionName,
@@ -47,25 +46,31 @@ class _FiniteReplayArguments(TypedDict):
 
     regime: Regime
     sim_policy: NNBEGMSimPolicy
-    states: Mapping[StateOrActionName, FloatND | IntND]
-    canonical_states: Mapping[StateName, FloatND | IntND]
+    states: frozendict[StateOrActionName, FloatND | IntND]
+    canonical_states: frozendict[StateName, FloatND | IntND]
     flat_params: FlatRegimeParams
     period: int
     age: ScalarFloat | ScalarInt
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
     referenced_value_kwargs: QAndFKwargs
 
 
 def _legacy_finite_replay(
-    *, n_agents: int, **arguments: Unpack[_FiniteReplayArguments]
-) -> tuple[MappingProxyType[ActionName, FloatND | IntND], FloatND, BoolND]:
+    *,
+    n_agents: int,
+    memory: SimulationMemory | None,
+    **arguments: Unpack[_FiniteReplayArguments],
+) -> tuple[
+    tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND],
+    SimulationMemory | None,
+]:
     """Use the unchanged pre-program coordinator as the comparison route."""
     actions, values = _replay._replay_nnbegm_candidates(
-        optimal_actions=MappingProxyType({}),
+        optimal_actions=frozendict({}),
         action_names=arguments["regime"].simulation.action_names,
         **arguments,
     )
-    return actions, values, jnp.zeros(n_agents, dtype=bool)
+    return (actions, values, jnp.zeros(n_agents, dtype=bool)), memory
 
 
 def test_finite_replay_dispatches_reconstruction_and_ranking_programs(
@@ -81,7 +86,7 @@ def test_finite_replay_dispatches_reconstruction_and_ranking_programs(
         self: SimulationRuntime,
         *,
         program: CoreProgram,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         period: int,
         n_agents: int,
     ) -> PytreeValue:

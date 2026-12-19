@@ -10,8 +10,7 @@ import dataclasses
 import functools
 import inspect
 import operator
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import no_type_check
 
 import jax
@@ -53,12 +52,10 @@ class VInterpolationInfo:
     state_names: tuple[StateName, ...]
     """Tuple of state variable names."""
 
-    discrete_states: MappingProxyType[
-        StateName, DiscreteGrid | _ContinuousStochasticProcess
-    ]
+    discrete_states: frozendict[StateName, DiscreteGrid | _ContinuousStochasticProcess]
     """Immutable mapping of discrete state names to their grids."""
 
-    continuous_states: MappingProxyType[StateName, ContinuousGrid]
+    continuous_states: frozendict[StateName, ContinuousGrid]
     """Immutable mapping of continuous state names to their grids."""
 
 
@@ -87,8 +84,8 @@ def create_v_interpolation_info(
         state_names=variables.state_names,
         # `variables.{discrete,continuous}_state_names` filter on
         # topology/process; ty can't see through that to narrow grid types.
-        discrete_states=MappingProxyType(discrete_states),  # ty: ignore[invalid-argument-type]
-        continuous_states=MappingProxyType(continuous_states),  # ty: ignore[invalid-argument-type]
+        discrete_states=frozendict(discrete_states),  # ty: ignore[invalid-argument-type]
+        continuous_states=frozendict(continuous_states),  # ty: ignore[invalid-argument-type]
     )
 
 
@@ -142,8 +139,8 @@ def get_V_interpolator(
         co_map_state_names: Tuple of discrete state names whose axes the caller has
             already sliced off `V_arr` (one device-local slice per value, via the
             backward-induction co-map). Their coordinates are dropped from the lookup
-            so the interpolation reads the sliced array directly. These must be the
-            leading axes of `V_arr`; only fixed (never-transitioning) states qualify.
+            so the interpolation reads the sliced array directly. Only fixed discrete
+            states qualify. The remaining axes keep their target order.
         interpolate_process_axes: When `True`, build a PROCESS-AWARE interpolator
             (`_get_V_interpolator_process_aware`) instead of the ordinary
             integer-lookup / trailing-continuous-axes interpolator. A non-folded
@@ -201,11 +198,11 @@ def get_V_interpolator(
         Callable[..., ScalarFloat] | Callable[..., FloatND],
     ] = {}
 
-    _discrete_axes = [
+    _discrete_axes = tuple(
         state_prefix + var
         for var in v_interpolation_info.state_names
         if var in v_interpolation_info.discrete_states and var not in co_map_state_names
-    ]
+    )
 
     _out_name = "__interpolation_data__" if _need_interpolation else "__fval__"
     funcs[_out_name] = _get_lookup_function(
@@ -231,12 +228,12 @@ def get_V_interpolator(
         # An entered process keeps its axis in the array, and the lookup removes
         # every indexed axis ahead of it, so the axes left to interpolate are the
         # entered processes in state order followed by the continuous states.
-        _continuous_axes = [
+        _continuous_axes = tuple(
             f"__{var}_coord__"
             for var in v_interpolation_info.state_names
             if var in entered_process_names
             or var in v_interpolation_info.continuous_states
-        ]
+        )
         funcs["__fval__"] = _get_interpolator(
             name_of_values_on_grid="__interpolation_data__",
             axis_names=_continuous_axes,
@@ -333,7 +330,7 @@ def _get_V_interpolator_process_aware(
     if axis_coord_names:
         funcs[read_name] = _get_interpolator(
             name_of_values_on_grid=V_arr_name,
-            axis_names=axis_coord_names,
+            axis_names=tuple(axis_coord_names),
             pinned_axis_names=frozenset(axis.coord_name for axis in categorical_axes),
         )
     else:
@@ -341,7 +338,7 @@ def _get_V_interpolator_process_aware(
         # Use the ordinary reader's lookup rather than a zero-dimensional stencil.
         funcs[read_name] = _get_lookup_function(
             array_name=V_arr_name,
-            axis_names=[],
+            axis_names=(),
         )
     if categorical_axes:
         funcs["__fval__"] = _get_named_category_guard(
@@ -500,14 +497,14 @@ def _get_identity_coordinate(*, in_name: str) -> Callable[..., FloatND]:
 def _get_lookup_function(
     *,
     array_name: str,
-    axis_names: list[str],
+    axis_names: tuple[str, ...],
     retained_axis_names: frozenset[str] = frozenset(),
 ) -> Callable[..., FloatND]:
     """Create a function that emulates indexing into an array via named axes.
 
     Args:
         array_name: The name of the array into which the function indexes.
-        axis_names: List of strings with names for each axis in the array.
+        axis_names: Tuple of strings with names for each axis in the array.
         retained_axis_names: Names among `axis_names` to keep rather than index —
             an axis to be interpolated afterwards. It takes a full slice, so the
             axes left over are the retained ones in their own order followed by
@@ -520,7 +517,7 @@ def _get_lookup_function(
     """
     return _LookupWrapper(
         array_name=array_name,
-        axis_names=tuple(axis_names),
+        axis_names=axis_names,
         retained_axis_names=retained_axis_names,
     )
 
@@ -597,7 +594,7 @@ def _get_coordinate_finder(
 def _get_interpolator(
     *,
     name_of_values_on_grid: str,
-    axis_names: list[str],
+    axis_names: tuple[str, ...],
     pinned_axis_names: frozenset[str] = frozenset(),
 ) -> Callable[..., FloatND]:
     """Create a function interpolator via named axes.
@@ -617,7 +614,7 @@ def _get_interpolator(
     """
     return _Interpolator(
         name_of_values_on_grid=name_of_values_on_grid,
-        axis_names=tuple(axis_names),
+        axis_names=axis_names,
         pinned_axes=tuple(
             axis for axis, var in enumerate(axis_names) if var in pinned_axis_names
         ),
@@ -636,22 +633,24 @@ class _NamedCategoryGuard:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="guard_named_categories",
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the read's name followed by each categorical coordinate name."""
-        return [self.read_name, *(axis.coord_name for axis in self.categorical_axes)]
+    def arg_names(self) -> tuple[str, ...]:
+        """The read's name followed by each categorical coordinate name."""
+        return (self.read_name, *(axis.coord_name for axis in self.categorical_axes))
 
     # The kernel is traced with whatever leaves its caller supplies -- tracers,
     # Python scalars, arrays of either integer width -- so its annotations
     # document the contract and are not enforced at call time.
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         on_axes = []
         for axis in self.categorical_axes:
             coordinate = kwargs[axis.coord_name]
@@ -678,14 +677,16 @@ class _ProcessCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_process_coordinate",
         )
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         coordinate = self.grid.get_coordinate(kwargs[self.in_name])
         return jnp.clip(coordinate, 0.0, self.grid.n_points - 1)
 
@@ -700,14 +701,16 @@ class _IdentityCoordinate:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="identity_coordinate",
         )
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if jnp.issubdtype(jnp.asarray(value).dtype, jnp.integer):
             # An integer code is a category by construction, and returning it
@@ -743,22 +746,24 @@ class _LookupWrapper:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND | IntND"),
+            args=tuple((arg, "FloatND | IntND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="lookup_wrapper",
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the indexed axis names followed by the array name."""
-        indexed = [
+    def arg_names(self) -> tuple[str, ...]:
+        """The indexed axis names followed by the array name."""
+        indexed = (
             var for var in self.axis_names if var not in self.retained_axis_names
-        ]
-        return [*indexed, self.array_name]
+        )
+        return (*indexed, self.array_name)
 
     @no_type_check
     def __call__(self, *args: FloatND | IntND, **kwargs: FloatND | IntND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         positions = tuple(
             slice(None) if var in self.retained_axis_names else kwargs[var]
             for var in self.axis_names
@@ -778,14 +783,16 @@ class _EnteredProcessCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_entered_process_coordinate",
         )
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         coordinate = get_irreg_coordinate(value=value, points=self.gridpoints)
         # The interpolation extrapolates outside the node range rather than
@@ -817,7 +824,7 @@ class _RuntimePointsIrregCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys([self.in_name, self.points_param], "FloatND"),
+            args=((self.in_name, "FloatND"), (self.points_param, "FloatND")),
             return_annotation="FloatND",
             name="find_irreg_coordinate",
         )
@@ -825,7 +832,9 @@ class _RuntimePointsIrregCoordinateFinder:
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
         kwargs = all_as_kwargs(
-            args=args, kwargs=kwargs, arg_names=[self.in_name, self.points_param]
+            args=args,
+            kwargs=frozendict(kwargs),
+            arg_names=(self.in_name, self.points_param),
         )
         points = kwargs[self.points_param]
         value = kwargs[self.in_name]
@@ -850,14 +859,16 @@ class _FixedPointsIrregCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_irreg_coordinate",
         )
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if self.off_grid in ("clip_lookup", "clip_state"):
             value = _clip_grid_value(value=value, points=self.points)
@@ -880,14 +891,16 @@ class _GridCoordinateFinder:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args={self.in_name: "FloatND"},
+            args=((self.in_name, "FloatND"),),
             return_annotation="FloatND",
             name="find_coordinate",
         )
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=[self.in_name])
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+        )
         value = kwargs[self.in_name]
         if self.clip_points is not None:
             # Clip physical values before a logarithmic coordinate can become NaN.
@@ -909,19 +922,21 @@ class _Interpolator:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="interpolate",
         )
 
     @property
-    def arg_names(self) -> list[str]:
-        """List of the values name followed by the axis names."""
-        return [self.name_of_values_on_grid, *self.axis_names]
+    def arg_names(self) -> tuple[str, ...]:
+        """The values name followed by the axis names."""
+        return (self.name_of_values_on_grid, *self.axis_names)
 
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
-        kwargs = all_as_kwargs(args=args, kwargs=kwargs, arg_names=self.arg_names)
+        kwargs = all_as_kwargs(
+            args=args, kwargs=frozendict(kwargs), arg_names=self.arg_names
+        )
         coordinates = jnp.array([kwargs[var] for var in self.axis_names])
         return map_coordinates(
             input=kwargs[self.name_of_values_on_grid],
@@ -933,27 +948,30 @@ class _Interpolator:
 def _publish_signature(
     *,
     target: Callable[..., ArrayTree],
-    args: Mapping[ReferenceName, str],
+    args: tuple[tuple[ReferenceName, str], ...],
     return_annotation: str,
     name: str,
 ) -> None:
     """Publish a DAG-facing signature, annotations, and name on a callable instance.
 
     The instance is a frozen dataclass, so the attributes go through
-    `object.__setattr__`. `args` maps each argument name to its annotation
-    string; the DAG reads both the signature and `__annotations__`.
+    `object.__setattr__`. `args` pairs each argument name with its annotation
+    string, in signature order; the DAG reads both the signature and
+    `__annotations__`.
     """
     signature = inspect.Signature(
         [
             inspect.Parameter(
                 arg, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=annotation
             )
-            for arg, annotation in args.items()
+            for arg, annotation in args
         ],
         return_annotation=return_annotation,
     )
     object.__setattr__(target, "__signature__", signature)
-    object.__setattr__(target, "__annotations__", {**args, "return": return_annotation})
+    object.__setattr__(
+        target, "__annotations__", {**dict(args), "return": return_annotation}
+    )
     object.__setattr__(target, "__name__", name)
 
 

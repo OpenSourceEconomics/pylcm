@@ -20,7 +20,6 @@ that: the projection is owed on such a state, and supplying it builds.
 """
 
 import re
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -178,10 +177,10 @@ def test_same_period_ref_reader_names_the_state_a_short_projection_omits() -> No
             ref=_short_ref(),
             v_interpolation_info=VInterpolationInfo(
                 state_names=("principal",),
-                discrete_states=MappingProxyType({}),
-                continuous_states=MappingProxyType({"principal": _principal_grid(0.0)}),
+                discrete_states=frozendict({}),
+                continuous_states=frozendict({"principal": _principal_grid(0.0)}),
             ),
-            functions=MappingProxyType({}),
+            functions=frozendict({}),
         )
 
 
@@ -206,8 +205,8 @@ def test_fallback_state_projector_names_the_state_a_short_projection_omits() -> 
             phase=None,
             target_regime_name="src_exit",
             target_state_names=("wage",),
-            target_functions=MappingProxyType({}),
-            target_deterministic_transitions=MappingProxyType({}),
+            target_functions=frozendict({}),
+            target_deterministic_transitions=frozendict({}),
         )
 
 
@@ -215,7 +214,7 @@ def _short_ref() -> ResolvedProjectedRegimeValue:
     """A reference onto `annuity` whose projection supplies no coordinate."""
     return ResolvedProjectedRegimeValue(
         regime="annuity",
-        projection=MappingProxyType({}),
+        projection=frozendict({}),
         member_index=0,
     )
 
@@ -401,12 +400,12 @@ def _project_career(wage: ContinuousState) -> FloatND:
     return 2.0 * wage
 
 
-def _impute_career() -> FloatND:
+def _impute_career() -> ContinuousState:
     """Career while `fallback` is solved: a constant, never a grid axis."""
     return jnp.asarray(0.0)
 
 
-def _next_career(career: FloatND) -> FloatND:
+def _next_career(career: ContinuousState) -> FloatND:
     """Career law once simulation runs: one more year per period."""
     return career + 1.0
 
@@ -417,7 +416,7 @@ def _utility_src(*, wage: ContinuousState, work: DiscreteAction) -> FloatND:
 
 
 def _utility_fallback(
-    *, wage: ContinuousState, work: DiscreteAction, career: FloatND
+    *, wage: ContinuousState, work: DiscreteAction, career: ContinuousState
 ) -> FloatND:
     """Payoff in the fallback regime, reading its carried career."""
     return wage * work + 0.0 * career

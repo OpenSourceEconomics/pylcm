@@ -196,7 +196,7 @@ def test_scalar_valuation_coverage_obeys_the_reconstructed_action_mask(
         ]
     ] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def second_read_fault(
         self: ScalarEGMQuery,
         *,
@@ -229,7 +229,7 @@ def test_scalar_valuation_coverage_obeys_the_reconstructed_action_mask(
     original_guard = _RegimeMassGuardedCore.__call__
     observed: list[BoundedOneRowOutput] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_guard(
         self: _RegimeMassGuardedCore,
         *,

@@ -40,7 +40,7 @@ def _streamed_single(
         action_names=action_names,
         block_width=block_width,
         members=("self",),
-        weights={"self": jnp.float32(1.0)},
+        weights=frozendict({"self": jnp.float32(1.0)}),
     )
 
     def reduce_actions(**kwargs: FloatND) -> HardMaxResult:
@@ -379,7 +379,7 @@ def _collective_jaxpr() -> ClosedJaxpr:
         action_names=("choice",),
         block_width=3,
         members=("first", "second"),
-        weights={"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)},
+        weights=frozendict({"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)}),
     )
     return jax.make_jaxpr(lambda choice: streamed(choice=choice))(_CHOICE)
 
@@ -428,7 +428,7 @@ _SHIFTED_ROUTES = {
         action_names=("choice",),
         block_width=3,
         members=("first", "second"),
-        weights={"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)},
+        weights=frozendict({"first": jnp.asarray(0.5), "second": jnp.asarray(0.5)}),
     )(choice=_CHOICE, shift=shift),
 }
 

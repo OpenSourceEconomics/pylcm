@@ -11,8 +11,6 @@ admission decision.
 
 import dataclasses
 import math
-from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 
@@ -21,6 +19,7 @@ from _lcm.simulation.agent_groups import AgentGroupPlan
 from _lcm.simulation.chunk_admission import PreparedSimulationChunks
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import RegimeName
+from _lcm.utils.containers import values_by_position
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -41,7 +40,7 @@ class SimulationPlanSummary:
     agent_backend: str
     """Platform of the agent devices (e.g. `"cpu"`, `"gpu"`); `""` if none."""
 
-    axis_widths_by_regime: Mapping[RegimeName, Mapping[str, int]]
+    axis_widths_by_regime: frozendict[RegimeName, frozendict[str, int]]
     """Resolved planner axis widths this call dispatched, by regime name."""
 
     outer_chunk_count: int
@@ -103,7 +102,7 @@ class SimulationPlanSummary:
 
 def build_simulation_plan_summary(
     *,
-    regimes: MappingProxyType[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     agent_devices: tuple[jax.Device, ...],
     n_agents: int,
     batch_size: int,
@@ -128,13 +127,15 @@ def build_simulation_plan_summary(
         The frozen plan summary.
 
     """
-    runtime = next(iter(regimes.values())).simulation.programs.executor
+    runtime = values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
+        0
+    ].simulation.programs.executor
     if not isinstance(runtime, SimulationRuntime):
         return SimulationPlanSummary(
             route="legacy",
             agent_device_ids=tuple(device.id for device in agent_devices),
             agent_backend=(agent_devices[0].platform if agent_devices else ""),
-            axis_widths_by_regime=MappingProxyType({}),
+            axis_widths_by_regime=frozendict({}),
             outer_chunk_count=math.ceil(n_agents / batch_size) if batch_size else 1,
             admitted_chunk_widths=(batch_size,)
             * (math.ceil(n_agents / batch_size) if batch_size else 1),
@@ -143,13 +144,13 @@ def build_simulation_plan_summary(
         )
     execution = runtime.execution
     chunk_override = (
-        MappingProxyType({})
+        frozendict({})
         if prepared_chunks is None
         else prepared_chunks.plan.profile.axis_widths
     )
-    axis_widths_by_regime = MappingProxyType(
+    axis_widths_by_regime = frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {**execution.widths_for(regime_name=regime_name), **chunk_override}
             )
             for regime_name in regimes
@@ -168,7 +169,9 @@ def build_simulation_plan_summary(
             len(group_plan.chunks[0].rows) if group_plan.chunks else chunk_width
         )
         outer_chunk_count = len(group_plan.chunks)
-    grouping = next(iter(regimes.values())).simulation.programs.grouping
+    grouping = values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
+    )[0].simulation.programs.grouping
     return SimulationPlanSummary(
         route=execution.simulation_sharding,
         agent_device_ids=tuple(device.id for device in agent_devices),

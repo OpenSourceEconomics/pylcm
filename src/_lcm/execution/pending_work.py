@@ -1,17 +1,17 @@
 """Call-local completion ownership for budgeted solve execution."""
 
 import sys
-from collections.abc import Mapping
-from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
+import threading
+from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
 import jax
 
+from _lcm.execution import value_transfer
 from _lcm.execution.compiler_inputs import compiler_input_paths
 from _lcm.execution.value_transfer import (
     ResolvedValueTransfer,
-    TransferCache,
+    SharedTransferCopies,
     apply_value_transfer_plan,
 )
 from _lcm.typing import PytreeValue
@@ -38,26 +38,64 @@ class _PendingRecord:
 
 
 class PendingSolveWork:
-    """Own completion witnesses for one budgeted solve, without owning liveness."""
+    """Own completion witnesses for one budgeted solve, without owning liveness.
 
-    __slots__ = ("_records",)
+    This is an accepted exception to the rule that no engine-core state changes
+    after construction: `before`, `record` and `close` replace `_records`. Within
+    one kernel call a core must wait for device work that earlier cores of the
+    same call started, and the kernel, not the loop, decides the order of its
+    cores, so only an object shared by the engine's core wrappers can carry that
+    information without changing the solver contract.
+
+    The exception is safe under four conditions, each held by a test in
+    `tests/execution/test_pending_solve_work.py`:
+
+    1. The solve loop makes one owner per budgeted solve and never reuses it; an
+       unbudgeted solve makes none
+       (`test_each_budgeted_solve_owns_one_fresh_owner_and_an_unbudgeted_one_none`).
+    2. Only the engine's core wrapper (`PlannedCore`, under a private field) and
+       the loop hold it; no public name reaches it from any argument of a solver
+       kernel (`test_a_solver_kernel_reaches_no_owner_through_public_names`).
+    3. Every call runs on the thread that created the owner, in program order;
+       another thread is refused (`test_owner_refuses_a_call_from_another_thread`).
+    4. `close` runs on every exit of the solve, also after a kernel raises, and
+       leaves no record behind
+       (`test_a_kernel_error_mid_period_leaves_no_record_behind`).
+
+    The policy-query kernel makes its own owner for one kernel call and closes it
+    in a `finally`; that owner never leaves the call.
+    """
+
+    __slots__ = ("_records", "_thread")
 
     def __init__(self) -> None:
-        """Start with no dispatched work or retained numerical owners."""
-        self._records: list[_PendingRecord] = []
+        """Start with no dispatched work, owned by the calling thread."""
+        self._records: tuple[_PendingRecord, ...] = ()
+        self._thread = threading.get_ident()
 
-    def before(self, *, devices: AbstractSet[jax.Device]) -> None:
+    def _check_thread(self) -> None:
+        """Refuse a call from any thread but the one that created the owner."""
+        if threading.get_ident() != self._thread:
+            msg = (
+                "A solve's completion owner is used only on the thread that "
+                "created it; another thread called it."
+            )
+            raise RuntimeError(msg)
+
+    def before(self, *, devices: frozenset[jax.Device]) -> None:
         """Complete only previous work whose physical device footprint intersects."""
+        self._check_thread()
         selected = tuple(record for record in self._records if record.devices & devices)
-        self._records[:] = [
+        self._records = tuple(  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
             record for record in self._records if not record.devices & devices
-        ]
+        )
         _drain(records=selected)
 
-    def record(self, *, outputs: PytreeValue, devices: AbstractSet[jax.Device]) -> None:
+    def record(self, *, outputs: PytreeValue, devices: frozenset[jax.Device]) -> None:
         """Own every returned array before a later output contract can raise."""
+        self._check_thread()
         arrays = tuple(
-            {
+            {  # noqa: MOR002 - identity-deduplicated owned arrays, a set in effect
                 id(leaf): leaf
                 for leaf in jax.tree.leaves(outputs)
                 if isinstance(leaf, jax.Array)
@@ -65,14 +103,17 @@ class PendingSolveWork:
         )
         if not arrays:
             return
-        record = _PendingRecord(arrays=arrays, devices=frozenset(devices))
+        record = _PendingRecord(arrays=arrays, devices=devices)
         # Take ownership first: even an invalid/deleted output must not prevent
         # cleanup of the other returned arrays if inspecting its placement fails.
-        self._records.append(record)
+        self._records = (*self._records, record)  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
         actual_devices = frozenset(
             device for array in arrays for device in array.devices()
         )
-        self._records[-1] = replace(record, devices=record.devices | actual_devices)
+        self._records = (  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
+            *self._records[:-1],
+            replace(record, devices=record.devices | actual_devices),
+        )
 
     def before_delete(self, *, arrays: tuple[ValueND, ...]) -> None:
         """Discharge tracked wrappers before the existing owner invalidates them."""
@@ -82,9 +123,10 @@ class PendingSolveWork:
 
     def close(self) -> None:
         """Drain remaining outputs and clear owners on normal or exceptional exit."""
+        self._check_thread()
         active_error = sys.exception()
-        records = tuple(self._records)
-        self._records.clear()
+        records = self._records
+        self._records = ()  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
         try:
             _drain(records=records)
         except Exception as cleanup_error:
@@ -98,44 +140,13 @@ class PendingSolveWork:
             records = ()
 
 
-@dataclass(frozen=True, kw_only=True)
-class _MaterializedCopies:
-    """Transient observation of returned transfers, including partial-plan failure."""
-
-    arrays: list[ValueND] = field(default_factory=list)
-    """Fresh copy wrappers returned in this call and not yet known complete."""
-
-    def __call__(self, *, transfer: ResolvedValueTransfer, array: ValueND) -> None:
-        """Hold the result before the transfer adapter validates its metadata."""
-        # Complete declared endpoints were collected before allocation.
-        del transfer
-        self.arrays.append(array)
-
-    def close(
-        self, *, owner: PendingSolveWork, devices: AbstractSet[jax.Device]
-    ) -> None:
-        """Hand copies to the solve owner without obscuring a dispatch error."""
-        active_error = sys.exception()
-        try:
-            owner.record(outputs=tuple(self.arrays), devices=devices)
-        except Exception as cleanup_error:
-            if active_error is None:
-                raise
-            active_error.add_note(
-                "Retaining solve transfer completion witnesses also failed: "
-                f"{cleanup_error}"
-            )
-        finally:
-            self.arrays.clear()
-
-
 def execute_with_pending_work(
     *,
     owner: PendingSolveWork,
     compiled: jax.stages.Compiled,
-    arguments: Mapping[ReferenceName, PytreeValue],
+    arguments: frozendict[ReferenceName, PytreeValue],
     transfers: tuple[ResolvedValueTransfer, ...],
-    cache: TransferCache | None,
+    shared_copies: SharedTransferCopies | None,
     donates: bool,
 ) -> PytreeValue:
     """Admit one asynchronous executable into a call-local completion lifetime.
@@ -169,14 +180,22 @@ def execute_with_pending_work(
         )
     )
     owner.before(devices=devices)
-    copies = _MaterializedCopies()
+    # Every fresh copy this call makes, in the order it was made; the list never
+    # leaves this call except through the owner.
+    materialized: list[ValueND] = []
+
+    def observe(*, transfer: ResolvedValueTransfer, array: ValueND) -> None:
+        del transfer
+        materialized.append(array)
+
+    waited: frozenset[int] = frozenset()
     try:
         planned_arguments = (
             apply_value_transfer_plan(
                 arguments=arguments,
                 plan=transfers,
-                cache=cache,
-                on_materialized=copies,
+                shared_copies=shared_copies,
+                on_materialized=observe,
             )
             if transfers
             else arguments
@@ -194,22 +213,79 @@ def execute_with_pending_work(
         # Donation may invalidate the input wrapper at dispatch, so complete and
         # drop every fresh copy witness beforehand on that route as well.
         must_wait = tuple(
-            array for array in copies.arrays if donates or id(array) not in kept_arrays
+            array for array in materialized if donates or id(array) not in kept_arrays
         )
         if must_wait:
             jax.block_until_ready(must_wait)
-            waited = {id(array) for array in must_wait}
-            copies.arrays[:] = [
-                array for array in copies.arrays if id(array) not in waited
-            ]
+            waited = frozenset(id(array) for array in must_wait)
         output = compiled(**planned_arguments)
-        # Include auxiliary and pass-through outputs before any layout check can
-        # fail. Kept copy witnesses travel with the complete output tree.
-        owner.record(outputs=(output, tuple(copies.arrays)), devices=devices)
-        copies.arrays.clear()
-        return output
-    finally:
-        copies.close(owner=owner, devices=devices)
+    except BaseException:
+        _hand_over(
+            owner=owner,
+            arrays=tuple(array for array in materialized if id(array) not in waited),
+            devices=devices,
+        )
+        raise
+    # Include auxiliary and pass-through outputs before any layout check can
+    # fail. Kept copy witnesses travel with the complete output tree.
+    owner.record(
+        outputs=(
+            output,
+            tuple(array for array in materialized if id(array) not in waited),
+        ),
+        devices=devices,
+    )
+    return output
+
+
+def apply_transfer_with_pending_work(
+    *, owner: PendingSolveWork, value: jax.Array, transfer: ResolvedValueTransfer
+) -> jax.Array:
+    """Apply one transfer outside any executable, owned by the completion owner.
+
+    The earlier work on the transfer's two endpoint devices completes first, as
+    it does before a core applies its own transfers; every fresh buffer the
+    transfer makes, the selected block of a view included, is then handed to
+    `owner`, also when the transfer fails part way.
+    """
+    devices = frozenset(transfer.stored_sharding.device_set) | frozenset(
+        transfer.source_sharding.device_set
+    )
+    owner.before(devices=devices)
+    materialized: list[ValueND] = []
+
+    def observe(*, transfer: ResolvedValueTransfer, array: ValueND) -> None:
+        del transfer
+        materialized.append(array)
+
+    try:
+        copied = value_transfer.apply_value_transfer(
+            value=value, transfer=transfer, on_materialized=observe
+        )
+    except BaseException:
+        _hand_over(owner=owner, arrays=tuple(materialized), devices=devices)
+        raise
+    owner.record(outputs=tuple(materialized), devices=devices)
+    return copied
+
+
+def _hand_over(
+    *,
+    owner: PendingSolveWork,
+    arrays: tuple[ValueND, ...],
+    devices: frozenset[jax.Device],
+) -> None:
+    """Hand copies to the solve owner without obscuring the active error."""
+    active_error = sys.exception()
+    try:
+        owner.record(outputs=arrays, devices=devices)
+    except Exception as cleanup_error:
+        if active_error is None:
+            raise
+        active_error.add_note(
+            "Retaining solve transfer completion witnesses also failed: "
+            f"{cleanup_error}"
+        )
 
 
 def _drain(*, records: tuple[_PendingRecord, ...]) -> None:

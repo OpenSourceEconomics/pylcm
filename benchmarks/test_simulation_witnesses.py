@@ -15,7 +15,7 @@ def test_witness_builds_under_an_explicit_budget_on_an_unpreallocated_pool(
     monkeypatch.delenv("XLA_PYTHON_CLIENT_ALLOCATOR", raising=False)
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: {0: 48_000_000_000},
+        lambda: frozendict({0: 48_000_000_000}),
     )
 
     model, _, _ = WITNESSES[witness](

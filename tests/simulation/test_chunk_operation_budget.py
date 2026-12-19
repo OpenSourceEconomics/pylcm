@@ -8,6 +8,8 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.simulation.chunk_operations import take_population
+from _lcm.typing import read_only_host_array
 from lcm.exceptions import ExecutionPlanningError
 from tests.simulation.test_population_allocation_budget import (
     _forbid_concrete,
@@ -56,7 +58,7 @@ def test_chunk_operation_admits_before_allocation_and_preserves_outputs(
         "empty_fallback": {"mask": mask},
         "broadcast_collective": {"indices": index, "value": vector, "n_agents": 3},
     }
-    originals = (originals, arguments_by_name[operation])
+    originals = (originals, frozendict(arguments_by_name[operation]))
     low = _memory(inputs=originals, budget=1)
     generous = _memory(inputs=originals, budget=1_000_000)
     module = importlib.import_module("_lcm.simulation.chunk_operations")
@@ -68,7 +70,7 @@ def test_chunk_operation_admits_before_allocation_and_preserves_outputs(
             jnp.zeros(3)
         with pytest.raises(ExecutionPlanningError):
             function(**arguments_by_name[operation], memory=low)
-    actual = function(**arguments_by_name[operation], memory=generous)
+    actual, _ = function(**arguments_by_name[operation], memory=generous)
     for observed, expected in zip(
         jax.tree.leaves(actual),
         jax.tree.leaves(expected_by_name[operation]),
@@ -85,8 +87,34 @@ def test_dynamic_population_slices_share_one_compilation() -> None:
     memory = _memory(inputs=values, budget=1_000_000)
     module = importlib.import_module("_lcm.simulation.chunk_operations")
     for start in (0, 3, 6):
-        actual = module.slice_population(
+        actual, memory = module.slice_population(
             array=values, start=start, width=3, memory=memory
         )
         np.testing.assert_array_equal(actual, np.arange(start, start + 3))
+    assert memory is not None
     assert len(memory.operations.cache) == 1
+
+
+@pytest.mark.parametrize("budgeted", [False, True])
+def test_a_grouped_gather_past_the_last_row_is_refused(*, budgeted: bool) -> None:
+    """Row `n` of an `n`-row population is outside it, not clamped to its last row."""
+    array = jnp.arange(3.0)
+    memory = _memory(inputs=(array,), budget=1_000_000) if budgeted else None
+    with pytest.raises(ExecutionPlanningError, match="inside it"):
+        take_population(
+            array=array,
+            rows=read_only_host_array(value=np.asarray([0, 3])),
+            memory=memory,
+        )
+
+
+def test_a_budgeted_grouped_gather_holds_its_rows_in_the_memory() -> None:
+    """The gathered rows are owned by the memory the gather returns."""
+    array = jnp.arange(4.0)
+    memory = _memory(inputs=(array,), budget=1_000_000)
+    rows, after = take_population(
+        array=array, rows=read_only_host_array(value=np.asarray([3, 1])), memory=memory
+    )
+    np.testing.assert_array_equal(rows, [3.0, 1.0])
+    assert after is not None
+    assert any(held is rows for held in after.held)

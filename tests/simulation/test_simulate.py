@@ -1,10 +1,8 @@
 import shutil
 from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Protocol, TypedDict
 
-import cloudpickle
 import jax
 import jax.numpy as jnp
 import pandas as pd
@@ -25,18 +23,35 @@ from _lcm.simulation.simulate import (
 from _lcm.typing import RegimeNamesToIds
 from _lcm.utils.logging import get_logger
 from lcm import (
+    DeterministicTransition,
+    DiscreteGrid,
     LinearAggregator,
     LinearExpectation,
+    LinSpacedGrid,
     Model,
+    Transition,
+    categorical,
+    fixed_transition,
 )
 from lcm.ages import AgeGrid
 from lcm.exceptions import InvalidAdditionalTargetsError
+from lcm.regime import Regime as UserRegime
 from lcm.result import (
     SimulationResult,
     _collect_array_tree_leaf_sizes,
 )
 from lcm.solver_api import SolutionResult
-from lcm.typing import FunctionName, RegimeName, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    FunctionName,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import bind_laws, build_prepared_structure
 from tests.simulation.test_runtime_helpers import bind_eager_simulation
 from tests.test_models.deterministic.regression import (
@@ -54,10 +69,10 @@ from tests.test_models.deterministic.regression import (
 class _SimulateInputs(TypedDict):
     """The kernel-level inputs `simulate` takes besides params, values and agents."""
 
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     ages: AgeGrid
-    simulation_output_dtypes: MappingProxyType[str, pd.CategoricalDtype]
+    simulation_output_dtypes: frozendict[str, pd.CategoricalDtype]
 
 
 class _SolveStrippedDown(Protocol):
@@ -87,13 +102,13 @@ def simulate_inputs() -> _SimulateInputs:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
+    regime_names_to_ids = frozendict(
+        {name: jnp.int32(idx) for idx, name in enumerate(("working_life", "dead"))}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -103,7 +118,14 @@ def simulate_inputs() -> _SimulateInputs:
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
 
@@ -112,11 +134,11 @@ def simulate_inputs() -> _SimulateInputs:
         "regime_names_to_ids": regime_names_to_ids,
         "ages": ages,
         "simulation_output_dtypes": _get_output_dtypes(
-            shocks={},
+            shocks=frozendict(),
             user_regimes=finalize_regimes(
-                user_regimes=user_regimes,
+                user_regimes=frozendict(user_regimes),
                 laws=laws,
-                derived_categoricals={},
+                derived_categoricals=frozendict(),
                 koopmans_aggregator=LinearAggregator(),
                 certainty_equivalent=LinearExpectation(),
             ),
@@ -126,19 +148,19 @@ def simulate_inputs() -> _SimulateInputs:
 
 
 def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "working_life": MappingProxyType(
+            "working_life": frozendict(
                 {
                     "koopmans_aggregator__discount_factor": jnp.asarray(1.0),
                     "utility__disutility_of_work": jnp.asarray(1.0),
                     "working_life__next_wealth__interest_rate": jnp.asarray(0.05),
                 }
             ),
-            "dead": MappingProxyType({}),
-            "edges": MappingProxyType(
+            "dead": frozendict(),
+            "edges": frozendict(
                 {
-                    "working_life": MappingProxyType(
+                    "working_life": frozendict(
                         {
                             # `simulate` consumes already-canonical params; an
                             # `int` leaf is `int32` (a bare `jnp.asarray(0)` would
@@ -153,23 +175,25 @@ def test_simulate_using_raw_inputs(simulate_inputs: _SimulateInputs) -> None:
 
     result = simulate(
         flat_params=flat_params,
-        period_to_regime_to_V_arr=MappingProxyType(
+        period_to_regime_to_V_arr=frozendict(
             {
-                0: MappingProxyType(
+                0: frozendict(
                     {"working_life": jnp.zeros((100, 1)), "dead": jnp.zeros((1,))}
                 ),
-                1: MappingProxyType(
+                1: frozendict(
                     {"working_life": jnp.zeros((100, 1)), "dead": jnp.zeros((1,))}
                 ),
             }
         ),
-        initial_conditions={
-            "wealth": jnp.array([1.0, 50.400803]),
-            "age": jnp.array([0.0, 0.0]),
-            "regime_id": jnp.array(
-                [simulate_inputs["regime_names_to_ids"]["working_life"]] * 2
-            ),
-        },
+        initial_conditions=frozendict(
+            {
+                "wealth": jnp.array([1.0, 50.400803]),
+                "age": jnp.array([0.0, 0.0]),
+                "regime_id": jnp.array(
+                    [simulate_inputs["regime_names_to_ids"]["working_life"]] * 2
+                ),
+            }
+        ),
         logger=get_logger(log_level="debug"),
         **simulate_inputs,
     )
@@ -544,31 +568,6 @@ def test_simulation_result_name_listing_cannot_be_mutated(
         names[0] = "renamed"
 
 
-@pytest.mark.parametrize("name", _NAME_LISTINGS)
-def test_load_returns_name_listings_archived_as_lists_as_tuples(
-    *, tmp_path: Path, regression_simulation_result: SimulationResult, name: str
-) -> None:
-    """An archive holding a result's name listings as lists loads them as tuples."""
-    save_dir = tmp_path / "result"
-    regression_simulation_result.save(directory=save_dir)
-    metadata_path = save_dir / "metadata.pkl"
-    with metadata_path.open("rb") as fh:
-        saved = cloudpickle.load(fh)
-    for field in ("regime_names", "state_names", "action_names"):
-        object.__setattr__(
-            saved.result_metadata,
-            field,
-            list(getattr(saved.result_metadata, field)),
-        )
-    object.__setattr__(saved, "available_targets", list(saved.available_targets))
-    with metadata_path.open("wb") as fh:
-        cloudpickle.dump(saved, fh)
-
-    loaded = SimulationResult.load(directory=save_dir)
-
-    assert isinstance(getattr(loaded, name), tuple)
-
-
 def test_additional_targets_all(
     regression_simulation_result: SimulationResult,
 ) -> None:
@@ -612,7 +611,7 @@ def test_resolve_explicit_targets_as_tuple(
 ) -> None:
     """Explicit target sequences retain their names and order in an immutable tuple."""
     assert _resolve_targets(
-        additional_targets=additional_targets, available_targets=("utility",)
+        additional_targets=tuple(additional_targets), available_targets=("utility",)
     ) == tuple(additional_targets)
 
 
@@ -679,12 +678,10 @@ def test_additional_targets_all_with_stochastic_transitions() -> None:
 def test_retrieve_actions() -> None:
     got = _lookup_values_from_indices(
         flat_indices=jnp.array([0, 3, 7], dtype=jnp.int32),
-        grids=MappingProxyType(
-            {"a": jnp.linspace(0, 1, 5), "b": jnp.linspace(10, 20, 6)}
-        ),
+        grids=(jnp.linspace(0, 1, 5), jnp.linspace(10, 20, 6)),
     )
-    assert_array_equal(got["a"], jnp.array([0, 0, 0.25]))
-    assert_array_equal(got["b"], jnp.array([10, 16, 12]))
+    assert_array_equal(got[0], jnp.array([0, 0, 0.25]))
+    assert_array_equal(got[1], jnp.array([10, 16, 12]))
 
 
 def test_simulation_result_save_load_roundtrip(tmp_path: Path) -> None:
@@ -865,18 +862,10 @@ def test_save_writes_simulated_data_arrow_matching_to_dataframe(tmp_path: Path) 
     assert_frame_equal(pd.read_feather(arrow_path), expected, check_exact=True)
 
 
-def test_save_clears_regimes_to_release_compiled_program_workspaces(
-    tmp_path: Path,
-) -> None:
-    """`save` drops `self._regimes` after pickling metadata to free the JIT cache.
+def test_save_leaves_the_result_usable_and_unchanged(tmp_path: Path) -> None:
+    """`save` only writes: the result keeps its values, solution and regimes.
 
-    Each `Regime` holds numerical functions whose compiled workspaces can stay
-    pinned on the device for as long as a Python reference exists. Once `save` has
-    serialised the regimes into `metadata.pkl`, the in-memory mapping
-    is replaced with an empty `MappingProxyType` so the next allocator
-    pressure (orbax's per-leaf D2H transfers) has a near-empty pool to
-    work with. Callers needing the regimes after `save` must reload
-    via `SimulationResult.load`.
+    A caller frees the result's device memory by dropping the result.
     """
     model = get_model(n_periods=3)
     params = get_params(n_periods=3)
@@ -889,41 +878,45 @@ def test_save_clears_regimes_to_release_compiled_program_workspaces(
             "regime_id": jnp.array([RegimeId.working_life] * 2),
         },
     )
-    assert len(result._regimes) > 0
-
-    result.save(directory=tmp_path / "result")
-
-    assert dict(result._regimes) == {}
-
-
-def test_save_clears_step_to_regime_to_V_arr_to_free_device_memory(
-    tmp_path: Path,
-) -> None:
-    """`save` drops the in-memory `step_to_regime_to_V_arr` after persisting it.
-
-    The grid V-array is the largest device-resident artifact at save time. The
-    orbax checkpoint that follows needs the device to be near-empty, so `save`
-    chunks the V-array to disk first, releases the references, and only then
-    invokes orbax. After `save` returns, `result.step_to_regime_to_V_arr`
-    is therefore an empty mapping; callers that still need the values must
-    reload from disk via `SimulationResult.load`.
-    """
-    model = get_model(n_periods=3)
-    params = get_params(n_periods=3)
-    result = model.simulate(
-        log_level="debug",
-        params=params,
-        initial_conditions={
-            "wealth": jnp.array([20.0, 50.0]),
-            "age": jnp.array([18.0, 18.0]),
-            "regime_id": jnp.array([RegimeId.working_life] * 2),
-        },
-    )
+    before = {name: id(value) for name, value in vars(result).items()}
+    expected = result.to_dataframe(use_categorical_codes=False)
     assert len(result.step_to_regime_to_V_arr) > 0
+    assert result.solution is not None
 
     result.save(directory=tmp_path / "result")
 
-    assert dict(result.step_to_regime_to_V_arr) == {}
+    assert {name: id(value) for name, value in vars(result).items()} == before
+    assert len(result.step_to_regime_to_V_arr) > 0
+    assert_frame_equal(
+        result.to_dataframe(use_categorical_codes=False), expected, check_exact=True
+    )
+
+
+def test_simulation_result_with_provenance_returns_a_new_result() -> None:
+    """The published copy carries the provenance; the original is unchanged."""
+    model = get_model(n_periods=3)
+    params = get_params(n_periods=3)
+    result = model.simulate(
+        log_level="off",
+        params=params,
+        initial_conditions={
+            "wealth": jnp.array([20.0, 50.0]),
+            "age": jnp.array([18.0, 18.0]),
+            "regime_id": jnp.array([RegimeId.working_life] * 2),
+        },
+    )
+    before = {name: id(value) for name, value in vars(result).items()}
+
+    published = result._with_provenance(
+        regimes=frozendict({}), solution=None, durable_identity=False
+    )
+
+    assert published is not result
+    assert {name: id(value) for name, value in vars(result).items()} == before
+    assert published._regimes == frozendict({})
+    assert published.solution is None
+    assert published._durable_identity is False
+    assert published._raw_results is result._raw_results
 
 
 def test_collect_array_tree_leaf_sizes_orders_leaves_by_size_descending() -> None:
@@ -940,6 +933,18 @@ def test_collect_array_tree_leaf_sizes_orders_leaves_by_size_descending() -> Non
     leaves = _collect_array_tree_leaf_sizes(tree=tree)
 
     assert [(leaf.shape, leaf.n_bytes) for leaf in leaves] == [((100,), 400), ((2,), 8)]
+
+
+def test_collect_array_tree_leaf_sizes_ranks_ties_by_path() -> None:
+    """Equal sizes are ranked by path, not by the order the tree was written in."""
+    tree = {
+        "regime_B": {"v": jnp.zeros((2,), dtype=jnp.float32)},
+        "regime_A": {"v": jnp.zeros((2,), dtype=jnp.float32)},
+    }
+
+    leaves = _collect_array_tree_leaf_sizes(tree=tree)
+
+    assert [leaf.path for leaf in leaves] == ["regime_A.v", "regime_B.v"]
 
 
 def test_collect_array_tree_leaf_sizes_returns_a_tuple() -> None:
@@ -987,3 +992,290 @@ def test_random_experiment_metadata_survives_save_load(
     result.save(directory=directory)
     restored = SimulationResult.load(directory=directory)
     assert restored.randomness == result.randomness
+
+
+# The names of a result follow the declared order
+
+
+@categorical(ordered=False)
+class _DeclaredOrderRegimeId:
+    retirement: ScalarInt
+    working_life: ScalarInt
+
+
+@categorical(ordered=False)
+class _SingleRegimeId:
+    working_life: ScalarInt
+    retirement: ScalarInt
+
+
+@categorical(ordered=True)
+class _Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
+def _order_utility(
+    *,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    health: ContinuousState,
+    skill: ContinuousState,
+) -> FloatND:
+    return jnp.log(consumption) - 0.5 * work * (1.5 - health) + 0.01 * skill
+
+
+def _order_earnings(*, work: DiscreteAction, skill: ContinuousState) -> FloatND:
+    return work * (1.0 + skill)
+
+
+def _order_next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, earnings: FloatND
+) -> ContinuousState:
+    return wealth - consumption + earnings
+
+
+def _order_next_pension(*, earnings: FloatND) -> ContinuousState:
+    return 0.5 * earnings
+
+
+def _order_budget(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+    return consumption <= wealth
+
+
+def _order_utility_retired(
+    *, wealth: ContinuousState, pension: ContinuousState, health: ContinuousState
+) -> FloatND:
+    return jnp.log(wealth + pension) + 0.1 * health
+
+
+def _order_utility_bare_retired() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _order_next_regime_shared() -> ScalarInt:
+    return _DeclaredOrderRegimeId.retirement
+
+
+def _order_next_regime_single() -> ScalarInt:
+    return _SingleRegimeId.retirement
+
+
+def _unit_grid() -> LinSpacedGrid:
+    return LinSpacedGrid(start=0, stop=1, n_points=2)
+
+
+def _get_declared_order_model(*, retirement_shares_states: bool) -> Model:
+    """Two periods of work, then retirement; every name group out of the alphabet.
+
+    With `retirement_shares_states`, retirement has the lower regime id, is written
+    second, and declares `wealth` and `health` in another order than working life.
+    """
+    wealth = LinSpacedGrid(start=1, stop=5, n_points=3, off_grid="extrapolate")
+    ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
+    working_life = UserRegime(
+        states={"skill": _unit_grid(), "wealth": wealth, "health": _unit_grid()},
+        state_transitions={
+            "skill": fixed_transition("skill"),
+            "wealth": _order_next_wealth,
+            "health": fixed_transition("health"),
+            **({"pension": _order_next_pension} if retirement_shares_states else {}),
+        },
+        actions={
+            "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=2, n_points=3),
+        },
+        functions={"utility": _order_utility, "earnings": _order_earnings},
+        constraints={"budget": _order_budget},
+    )
+    retirement = (
+        UserRegime(
+            states={"wealth": wealth, "pension": _unit_grid(), "health": _unit_grid()},
+            functions={"utility": _order_utility_retired},
+        )
+        if retirement_shares_states
+        else UserRegime(functions={"utility": _order_utility_bare_retired})
+    )
+    return Model(
+        edges={
+            "working_life": Transition(
+                targets={"retirement": (20,)},
+                law=DeterministicTransition(
+                    func=_order_next_regime_shared
+                    if retirement_shares_states
+                    else _order_next_regime_single
+                ),
+            )
+        },
+        regimes={"working_life": working_life, "retirement": retirement},
+        ages=ages,
+        regime_id_class=(
+            _DeclaredOrderRegimeId if retirement_shares_states else _SingleRegimeId
+        ),
+        initial_nodes={20: "working_life"},
+    )
+
+
+def _simulate_declared_order_model(
+    *, retirement_shares_states: bool
+) -> SimulationResult:
+    model = _get_declared_order_model(retirement_shares_states=retirement_shares_states)
+    return model.simulate(
+        log_level="off",
+        params={"discount_factor": 0.95},
+        initial_conditions={
+            "skill": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([2.0, 4.0]),
+            "health": jnp.array([1.0, 0.0]),
+            "age": jnp.array([20.0, 20.0]),
+            "regime_id": jnp.array([model.regime_names_to_ids["working_life"]] * 2),
+        },
+    )
+
+
+@pytest.fixture(scope="module")
+def single_regime_order_result() -> SimulationResult:
+    return _simulate_declared_order_model(retirement_shares_states=False)
+
+
+@pytest.fixture(scope="module")
+def shared_states_order_result() -> SimulationResult:
+    return _simulate_declared_order_model(retirement_shares_states=True)
+
+
+def test_result_names_follow_the_declared_order_of_one_regime(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """States and actions are listed as the regime declares them, not by alphabet."""
+    assert single_regime_order_result.state_names == ("skill", "wealth", "health")
+    assert single_regime_order_result.action_names == ("work", "consumption")
+
+
+def test_dataframe_columns_follow_the_declared_order_of_one_regime(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """The frame lists row identity, value, states, then actions, each as declared."""
+    assert tuple(single_regime_order_result.to_dataframe().columns) == (
+        "agent_id",
+        "period",
+        "regime_name",
+        "value",
+        "skill",
+        "wealth",
+        "health",
+        "work",
+        "consumption",
+        "age",
+    )
+
+
+def test_shared_states_are_listed_where_the_first_regime_by_id_declares_them(
+    shared_states_order_result: SimulationResult,
+) -> None:
+    """Regimes are read in the order of their ids; a name keeps its first place."""
+    result = shared_states_order_result
+    assert result.regime_names == ("retirement", "working_life")
+    assert result.state_names == ("wealth", "pension", "health", "skill")
+    assert result.action_names == ("work", "consumption")
+    assert tuple(result.to_dataframe().columns) == (
+        "agent_id",
+        "period",
+        "regime_name",
+        "value",
+        "wealth",
+        "pension",
+        "health",
+        "skill",
+        "work",
+        "consumption",
+        "age",
+    )
+
+
+def test_additional_targets_follow_the_declared_columns_in_request_order(
+    single_regime_order_result: SimulationResult,
+) -> None:
+    """Requested targets come after `age`, in the order they were requested."""
+    frame = single_regime_order_result.to_dataframe(
+        additional_targets=("utility", "budget", "earnings")
+    )
+    assert tuple(frame.columns)[-7:] == (
+        "health",
+        "work",
+        "consumption",
+        "age",
+        "utility",
+        "budget",
+        "earnings",
+    )
+
+
+def test_a_reloaded_result_keeps_the_declared_order(
+    *, tmp_path: Path, shared_states_order_result: SimulationResult
+) -> None:
+    """Saving and loading returns the names and columns in the order they had."""
+    result = shared_states_order_result
+    expected = result.to_dataframe()
+    result.save(directory=tmp_path / "result")
+
+    loaded = SimulationResult.load(directory=tmp_path / "result")
+
+    assert loaded.state_names == ("wealth", "pension", "health", "skill")
+    assert loaded.action_names == ("work", "consumption")
+    assert_frame_equal(loaded.to_dataframe(), expected)
+
+
+def test_model_level_states_come_before_the_states_of_the_regime() -> None:
+    """A regime lists the model-level names first, then its own as declared."""
+    ages = AgeGrid(start=20, inclusive_stop=21, step="Y")
+    working_life = UserRegime(
+        states={
+            "skill": _unit_grid(),
+            "wealth": LinSpacedGrid(
+                start=1, stop=5, n_points=3, off_grid="extrapolate"
+            ),
+        },
+        state_transitions={
+            "skill": fixed_transition("skill"),
+            "wealth": _order_next_wealth,
+        },
+        actions={
+            "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=2, n_points=3),
+        },
+        functions={"utility": _order_utility, "earnings": _order_earnings},
+        constraints={"budget": _order_budget},
+    )
+    model = Model(
+        edges={
+            "working_life": Transition(
+                targets={"retirement": (20,)},
+                law=DeterministicTransition(func=_order_next_regime_single),
+            )
+        },
+        regimes={
+            "working_life": working_life,
+            "retirement": UserRegime(
+                functions={"utility": _order_utility_bare_retired}
+            ),
+        },
+        states={"health": _unit_grid()},
+        state_transitions={"health": fixed_transition("health")},
+        ages=ages,
+        regime_id_class=_SingleRegimeId,
+        initial_nodes={20: "working_life"},
+    )
+
+    result = model.simulate(
+        log_level="off",
+        params={"discount_factor": 0.95},
+        initial_conditions={
+            "skill": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([2.0, 4.0]),
+            "health": jnp.array([1.0, 0.0]),
+            "age": jnp.array([20.0, 20.0]),
+            "regime_id": jnp.array([_SingleRegimeId.working_life] * 2),
+        },
+    )
+
+    assert result.state_names == ("health", "skill", "wealth")

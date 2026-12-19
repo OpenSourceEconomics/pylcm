@@ -6,6 +6,8 @@ target regime each active period continues into, and bind or admit the union
 of the source's and target's flat params in the kernel build.
 """
 
+from typing import Protocol, runtime_checkable
+
 from dags.tree import qname_from_tree_path
 
 from _lcm.params.edges import regime_kernel_params
@@ -25,7 +27,7 @@ from lcm.typing import Float1D, StateName
 
 def period_to_continuation_target(
     *, context: SolverBuildContext
-) -> dict[int, RegimeName]:
+) -> frozendict[int, RegimeName]:
     """Resolve each active period's single deterministic continuation target.
 
     The canonical solution graph must retain exactly one target from every
@@ -49,7 +51,20 @@ def period_to_continuation_target(
             )
             raise RegimeInitializationError(msg)
         result[period] = reached[0]
-    return result
+    return frozendict(result)
+
+
+@runtime_checkable
+class TransitionTargetParamsReader(Protocol):
+    """An argument builder that passes its transition targets' params to its core.
+
+    Its program reads `union_free_params` over `transition_target_names`, so a
+    target's parameter root is an operand of the reader's core. Where the target
+    runs on other devices, the reader needs its own copy of that root.
+    """
+
+    transition_target_names: tuple[RegimeName, ...]
+    """Names of the regime's transition targets, whose params are unioned in."""
 
 
 def union_free_params(
@@ -57,7 +72,7 @@ def union_free_params(
     flat_params: FlatParams,
     regime_name: RegimeName,
     transition_target_names: tuple[RegimeName, ...],
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Union the regime's free params with its transition targets' free params.
 
     The boundary step evaluates the target regime's transition params (e.g. the
@@ -65,16 +80,18 @@ def union_free_params(
     captured functions read only the keys they need.
     """
     params: dict[QualifiedName, ParamsLeaf] = dict(
-        regime_kernel_params(flat_params, regime_name=regime_name)
+        regime_kernel_params(flat_params=flat_params, regime_name=regime_name)
     )
     for target_name in transition_target_names:
         params.update(
             _namespace_target_params(
                 target_name=target_name,
-                params=regime_kernel_params(flat_params, regime_name=target_name),
+                params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=target_name
+                ),
             )
         )
-    return params
+    return frozendict(params)
 
 
 def union_fixed_params(
@@ -82,19 +99,21 @@ def union_fixed_params(
     fixed_flat_params: FlatParams,
     regime_name: RegimeName,
     transition_target_names: tuple[RegimeName, ...],
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Union the regime's and its targets' fixed params for core binding."""
     bound: dict[QualifiedName, ParamsLeaf] = dict(
-        regime_kernel_params(fixed_flat_params, regime_name=regime_name)
+        regime_kernel_params(flat_params=fixed_flat_params, regime_name=regime_name)
     )
     for target_name in transition_target_names:
         bound.update(
             _namespace_target_params(
                 target_name=target_name,
-                params=regime_kernel_params(fixed_flat_params, regime_name=target_name),
+                params=regime_kernel_params(
+                    flat_params=fixed_flat_params, regime_name=target_name
+                ),
             )
         )
-    return bound
+    return frozendict(bound)
 
 
 def _namespace_target_param_names(
@@ -108,12 +127,12 @@ def _namespace_target_param_names(
 
 def _namespace_target_params(
     *, target_name: RegimeName, params: FlatRegimeParams
-) -> dict[QualifiedName, ParamsLeaf]:
+) -> frozendict[QualifiedName, ParamsLeaf]:
     """Return target parameters under keys that retain the target regime name."""
-    return {
-        qname_from_tree_path((target_name, param_name)): value
+    return frozendict(
+        (qname_from_tree_path((target_name, param_name)), value)
         for param_name, value in params.items()
-    }
+    )
 
 
 def target_period_grid(

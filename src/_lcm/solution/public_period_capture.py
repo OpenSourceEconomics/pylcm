@@ -7,9 +7,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn
 
 import jax
@@ -31,22 +29,32 @@ from _lcm.solution.period_capture import (
     padded_next_values,
 )
 from _lcm.time import age_at
-from _lcm.typing import DataclassInstance, JSONValue, RegimeName, ValueTemplate
+from _lcm.typing import (
+    DataclassInstance,
+    FrozenJSONValue,
+    JSONValue,
+    RegimeName,
+    ValueTemplate,
+)
+from _lcm.utils.containers import freeze_json, in_message_order
+from _lcm.utils.error_messages import format_messages
 from _lcm.utils.logging import get_run_policy
 from lcm.period_capture import PeriodCapture, PeriodCaptureRecord
 
 _GRID_SEARCH_ROUTE = "_lcm.solution.grid_search._GridSearchPeriodKernel"
 
 # What `plain_metadata` converts: an enum, a dataclass instance, a mapping keyed
-# by name or number, a sequence, a set of names or numbers, or a JSON scalar.
+# by name or number, a tuple, a frozenset of names or numbers, or a JSON scalar.
+# The source identity of a public `PeriodCapture`, which freezes the
+# `Mapping` it is given to a `frozendict`.
+type SourceIdentity = frozendict[str, str]
+
 type _Metadata = (
     enum.Enum
     | DataclassInstance
-    | Mapping[str, _Metadata]
-    | Mapping[int, _Metadata]
+    | frozendict[str, _Metadata]
+    | frozendict[int, _Metadata]
     | tuple[_Metadata, ...]
-    | list[_Metadata]
-    | set[str | int]
     | frozenset[str | int]
     | str
     | bool
@@ -69,7 +77,7 @@ class CaptureContext:
     """Carry validated selection and identities through the ordinary solve chain."""
 
     request: PeriodCapture
-    identity: Mapping[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -83,7 +91,7 @@ class CapturedEntry:
 def prepare_period_capture(
     *,
     request: PeriodCapture,
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
     model_fingerprint: str,
@@ -105,7 +113,7 @@ def prepare_period_capture(
         identity=period_identity(
             model_fingerprint=model_fingerprint,
             params_fingerprint=params_fingerprint,
-            source_identity=request.source_identity,
+            source_identity=frozendict(request.source_identity),
             execution=execution,
         ),
     )
@@ -114,7 +122,7 @@ def prepare_period_capture(
 def validate_capture_route(
     *,
     periods: tuple[tuple[str, int], ...],
-    regimes: Mapping[str, Regime],
+    regimes: frozendict[RegimeName, Regime],
     execution: ResolvedExecution,
     enable_jit: bool,
 ) -> None:
@@ -141,9 +149,9 @@ def period_identity(
     *,
     model_fingerprint: str,
     params_fingerprint: str,
-    source_identity: Mapping[str, str],
+    source_identity: SourceIdentity,
     execution: ResolvedExecution,
-) -> dict[str, JSONValue]:
+) -> frozendict[str, FrozenJSONValue]:
     """Bind mathematical identity separately from strict execution provenance."""
     source_root = Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
@@ -159,32 +167,34 @@ def period_identity(
     native_manifest = json.loads(
         (native_directory / "native-manifest.json").read_bytes()
     )
-    return {
-        "model": model_fingerprint,
-        "parameters": params_fingerprint,
-        "source": dict(source_identity),
-        "installed_source_sha256": digest.hexdigest(),
-        "jax": jax.__version__,
-        "jaxlib": jaxlib.__version__,
-        "x64": bool(jax.config.jax_enable_x64),
-        "xla_flags": os.environ.get("XLA_FLAGS", ""),
-        "matmul_precision": jax.config.jax_default_matmul_precision,
-        "native_build": native_manifest["fingerprint"],
-        "native_libraries": {
-            name: hashlib.sha256((native_directory / name).read_bytes()).hexdigest()
-            for name in native_manifest["libraries"]
-        },
-        "execution": plain_metadata(execution),
-        "devices": [
-            {
-                "id": int(device.id),
-                "kind": device.device_kind,
-                "platform": device.platform,
-                "runtime": device.client.platform_version,
-            }
-            for device in devices
-        ],
-    }
+    return freeze_json(
+        {
+            "model": model_fingerprint,
+            "parameters": params_fingerprint,
+            "source": dict(source_identity),
+            "installed_source_sha256": digest.hexdigest(),
+            "jax": jax.__version__,
+            "jaxlib": jaxlib.__version__,
+            "x64": bool(jax.config.jax_enable_x64),
+            "xla_flags": os.environ.get("XLA_FLAGS", ""),
+            "matmul_precision": jax.config.jax_default_matmul_precision,
+            "native_build": native_manifest["fingerprint"],
+            "native_libraries": {
+                name: hashlib.sha256((native_directory / name).read_bytes()).hexdigest()
+                for name in native_manifest["libraries"]
+            },
+            "execution": plain_metadata(execution),
+            "devices": [
+                {
+                    "id": int(device.id),
+                    "kind": device.device_kind,
+                    "platform": device.platform,
+                    "runtime": device.client.platform_version,
+                }
+                for device in devices
+            ],
+        }
+    )
 
 
 def capture_public_entry(
@@ -193,9 +203,9 @@ def capture_public_entry(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    admission: Mapping[str, Mapping[str, int | None]],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    admission: frozendict[str, frozendict[str, int | None]],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> CapturedEntry | None:
     """Commit numerical entry inputs before the selected adapter is dispatched.
 
@@ -205,17 +215,19 @@ def capture_public_entry(
     """
     if (
         context is None
-        or (kernel_kwargs["regime_name"], period) not in context.request.steps
+        or (kernel_kwargs.regime_name, period) not in context.request.steps
     ):
         return None
     # Gated-edge values belong to the regimes declaring the edges. A target without
     # gated edges of its own never reads them, so its entry records none.
-    if kernel_kwargs["next_regime_to_continuation"] or (
-        regime.gated_edges and kernel_kwargs["next_edge_to_V_arr"]
+    if kernel_kwargs.next_regime_to_continuation or (
+        regime.gated_edges and kernel_kwargs.next_edge_to_V_arr
     ):
         raise ValueError("Unsupported continuation or edge inputs in period capture.")
-    kernel_kwargs = {**kernel_kwargs, "next_edge_to_V_arr": MappingProxyType({})}
-    if kernel_kwargs["selected_artifact_keys"] or any(
+    kernel_kwargs = dataclasses.replace(
+        kernel_kwargs, next_edge_to_V_arr=frozendict({})
+    )
+    if kernel_kwargs.selected_artifact_keys or any(
         core.donated_arguments for core in compiled_cores.values()
     ):
         raise ValueError(
@@ -228,40 +240,48 @@ def capture_public_entry(
         compiled_cores=compiled_cores,
         next_value_templates=next_value_templates,
     )
-    call_policy = get_run_policy(kernel_kwargs["logger"])
-    metadata = {
-        "identity": context.identity,
-        "regime": kernel_kwargs["regime_name"],
-        "period": period,
-        "age": age_at(ages=kernel_kwargs["ages"], step=period),
-        "layouts": plain_metadata(layouts),
-        "widths": {
-            name: dict(core.tile_widths) for name, core in compiled_cores.items()
-        },
-        "admission": plain_metadata(admission),
-        "optimized_hlo": optimized_hlo_records(compiled_cores=compiled_cores),
-        "retain_replay": kernel_kwargs["retain_replay"],
-        "call_policy": {
-            "log_level": call_policy["log_level"],
-            "runtime_checks": call_policy["runtime_checks"],
-        },
-    }
+    call_policy = get_run_policy(kernel_kwargs.logger)
+    metadata = frozendict(
+        {
+            "identity": context.identity,
+            "regime": kernel_kwargs.regime_name,
+            "period": period,
+            "age": age_at(ages=kernel_kwargs.ages, step=period),
+            "layouts": plain_metadata(layouts),
+            "widths": frozendict(
+                {name: core.tile_widths for name, core in compiled_cores.items()}
+            ),
+            "admission": plain_metadata(admission),
+            "optimized_hlo": plain_metadata(
+                optimized_hlo_records(compiled_cores=compiled_cores)
+            ),
+            "retain_replay": kernel_kwargs.retain_replay,
+            "call_policy": frozendict(
+                {
+                    "log_level": call_policy.log_level,
+                    "runtime_checks": call_policy.runtime_checks,
+                }
+            ),
+        }
+    )
     next_values = padded_next_values(
-        next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"],
+        next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr,
         templates=next_value_templates,
     )
-    arrays = {
-        **{
-            f"next_regime_to_V_arr/{name}": np.asarray(value)
-            if isinstance(value, jax.Array)
-            else np.zeros(value.shape, dtype=value.dtype)
-            for name, value in next_values.items()
-        },
-        **{
-            f"period_solution/{name}": np.asarray(array)
-            for name, array in kernel_kwargs["period_solution"].items()
-        },
-    }
+    arrays = frozendict(
+        {
+            **{
+                f"next_regime_to_V_arr/{name}": np.asarray(value)
+                if isinstance(value, jax.Array)
+                else np.zeros(value.shape, dtype=value.dtype)
+                for name, value in next_values.items()
+            },
+            **{
+                f"period_solution/{name}": np.asarray(array)
+                for name, array in kernel_kwargs.period_solution.items()
+            },
+        }
+    )
     directory = context.request.directory / f"{metadata['regime']}@{period}"
     directory.parent.mkdir(parents=True, exist_ok=True)
     directory.mkdir()
@@ -278,13 +298,15 @@ def complete_public_capture(
     array = np.asarray(value)
     write_period_archive(
         path=entry.directory / "completed.h5",
-        metadata={"entry_sha256": entry.digest, "seconds": seconds},
-        arrays={
-            "value": array,
-            "nan": np.isnan(array),
-            "positive_inf": np.isposinf(array),
-            "negative_inf": np.isneginf(array),
-        },
+        metadata=frozendict({"entry_sha256": entry.digest, "seconds": seconds}),
+        arrays=frozendict(
+            {
+                "value": array,
+                "nan": np.isnan(array),
+                "positive_inf": np.isposinf(array),
+                "negative_inf": np.isneginf(array),
+            }
+        ),
     )
 
 
@@ -315,77 +337,127 @@ def load_period_capture(*, directory: Path) -> PeriodCaptureRecord:
             raise ValueError("Invalid completed reference timing.")
         reference.flags.writeable = False
     return PeriodCaptureRecord(
-        metadata=MappingProxyType(metadata),
+        metadata=metadata,
         reference=reference,
         in_context_seconds=seconds,
     )
 
 
 def optimized_hlo_records(
-    *, compiled_cores: Mapping[str, PlannedCore]
-) -> dict[str, dict[str, str]]:
+    *, compiled_cores: frozendict[str, PlannedCore]
+) -> frozendict[str, frozendict[str, str]]:
     """Require compiler evidence and identify complete optimized HLO modules."""
     options = _hlo.HloPrintOptions.canonical()
-    options.canonicalize_computations = True
-    options.print_ids = False
-    options.print_large_constants = True
-    options.print_backend_config = True
-    records = {}
-    for name, core in compiled_cores.items():
-        if not isinstance(core.compiled, jax.stages.Compiled):
-            raise TypeError("Period capture requires a compiled JAX executable.")
-        executable = core.compiled.runtime_executable()
-        if executable is None:
-            raise ValueError(f"Core {name!r} exposes no runtime executable.")
-        if any(device.platform == "gpu" for device in executable.local_devices()):
-            if not any(
-                isinstance(leaf, jax.ShapeDtypeStruct)
-                and math.prod(leaf.shape) > 0
-                and jax.dtypes.issubdtype(leaf.dtype, np.number)
-                for leaf in jax.tree.leaves(core.compiled.out_info)
-            ):
-                raise ValueError(
-                    f"Core {name!r}: GPU period capture/replay requires a nonempty "
-                    "numeric output."
-                )
-            analysis = core.compiled.memory_analysis()
-            assignment = getattr(analysis, "serialized_buffer_assignment_proto", None)
-            if not isinstance(assignment, bytes) or not assignment:
-                raise ValueError(
-                    f"Core {name!r}: GPU memory_analysis."
-                    "serialized_buffer_assignment_proto is unavailable. Public "
-                    "period capture/replay requires actual buffer-assignment "
-                    "metadata. Start a fresh process with "
-                    "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
-                    "debug/HLO metadata. Cache-off does not guarantee that the "
-                    "runtime exposes this metadata."
-                )
-            memory = compiler_memory_reservation(
-                compiled=core.compiled, widths=core.tile_widths
-            )
-            if any(record.output_bytes == 0 for record in memory.records):
-                raise ValueError(
-                    f"Core {name!r}: unsupported GPU output layout; every compiler "
-                    "memory record must report positive output allocation."
-                )
-            if any(record.peak_bytes == 0 for record in memory.records):
-                raise ValueError(
-                    f"Core {name!r}: compiler memory metadata is unavailable or "
-                    "inconsistent for a nonempty output. Start a fresh process with "
-                    "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
-                    "debug/HLO metadata."
-                )
-        modules = executable.hlo_modules()
-        canonical = _canonicalize_optimized_hlo(
-            "\n".join(module.to_string(options) for module in modules)
-        )
-        if not canonical:
-            raise ValueError(f"Core {name!r} exposes no optimized HLO.")
-        records[name] = {
-            "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
-            "text": canonical,
+    options.canonicalize_computations = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
+    options.print_ids = False  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
+    options.print_large_constants = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
+    options.print_backend_config = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
+    compiled_by_core = frozendict(
+        {
+            name: compiled
+            for name, core in compiled_cores.items()
+            if isinstance(compiled := core.compiled, jax.stages.Compiled)
         }
-    return records
+    )
+    if len(compiled_by_core) != len(compiled_cores):
+        raise TypeError("Period capture requires a compiled JAX executable.")
+    executables = frozendict(
+        {
+            name: executable
+            for name, compiled in compiled_by_core.items()
+            if (executable := compiled.runtime_executable()) is not None
+        }
+    )
+    refusals = tuple(
+        refusal
+        for name in in_message_order(compiled_by_core)
+        if (
+            refusal := f"Core {name!r} exposes no runtime executable."
+            if name not in executables
+            else _gpu_capture_refusal(
+                name=name,
+                compiled=compiled_by_core[name],
+                tile_widths=compiled_cores[name].tile_widths,
+            )
+            if any(
+                device.platform == "gpu" for device in executables[name].local_devices()
+            )
+            else None
+        )
+        is not None
+    )
+    if refusals:
+        raise ValueError(format_messages(refusals))
+    canonical_by_core = frozendict(
+        {
+            name: _canonicalize_optimized_hlo(
+                "\n".join(
+                    module.to_string(options) for module in executable.hlo_modules()
+                )
+            )
+            for name, executable in executables.items()
+        }
+    )
+    empty = tuple(
+        f"Core {name!r} exposes no optimized HLO."
+        for name in in_message_order(canonical_by_core)
+        if not canonical_by_core[name]
+    )
+    if empty:
+        raise ValueError(format_messages(empty))
+    return frozendict(
+        {
+            name: frozendict(
+                {
+                    "sha256": hashlib.sha256(canonical.encode()).hexdigest(),
+                    "text": canonical,
+                }
+            )
+            for name, canonical in canonical_by_core.items()
+        }
+    )
+
+
+def _gpu_capture_refusal(
+    *, name: str, compiled: jax.stages.Compiled, tile_widths: frozendict[str, int]
+) -> str | None:
+    """Name why a GPU executable's compiler evidence is unusable, if it is."""
+    if not any(
+        isinstance(leaf, jax.ShapeDtypeStruct)
+        and math.prod(leaf.shape) > 0
+        and jax.dtypes.issubdtype(leaf.dtype, np.number)
+        for leaf in jax.tree.leaves(compiled.out_info)
+    ):
+        return (
+            f"Core {name!r}: GPU period capture/replay requires a nonempty "
+            "numeric output."
+        )
+    analysis = compiled.memory_analysis()
+    assignment = getattr(analysis, "serialized_buffer_assignment_proto", None)
+    if not isinstance(assignment, bytes) or not assignment:
+        return (
+            f"Core {name!r}: GPU memory_analysis."
+            "serialized_buffer_assignment_proto is unavailable. Public "
+            "period capture/replay requires actual buffer-assignment "
+            "metadata. Start a fresh process with "
+            "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
+            "debug/HLO metadata. Cache-off does not guarantee that the "
+            "runtime exposes this metadata."
+        )
+    memory = compiler_memory_reservation(compiled=compiled, widths=tile_widths)
+    if any(record.output_bytes == 0 for record in memory.records):
+        return (
+            f"Core {name!r}: unsupported GPU output layout; every compiler "
+            "memory record must report positive output allocation."
+        )
+    if any(record.peak_bytes == 0 for record in memory.records):
+        return (
+            f"Core {name!r}: compiler memory metadata is unavailable or "
+            "inconsistent for a nonempty output. Start a fresh process with "
+            "JAX_ENABLE_COMPILATION_CACHE=false and retain compiler "
+            "debug/HLO metadata."
+        )
+    return None
 
 
 class _BackendJsonNumber(str):
@@ -395,15 +467,15 @@ class _BackendJsonNumber(str):
 
 
 def _backend_json_object(
-    pairs: list[tuple[str, JSONValue]],
-) -> dict[str, JSONValue]:
+    pairs: list[tuple[str, JSONValue]],  # noqa: IMM001 - JSON: the pair list `json.loads` hands its object hook
+) -> frozendict[str, JSONValue]:
     """Reject ambiguous members, including differently escaped duplicate keys."""
     result = {}
     for key, value in pairs:
         if key in result:
             raise ValueError(f"Duplicate backend JSON member: {key!r}")
         result[key] = value
-    return result
+    return frozendict(result)
 
 
 def _reject_backend_json_constant(value: str) -> NoReturn:
@@ -415,7 +487,7 @@ def _encode_backend_json(value: JSONValue) -> str:
     """Order members while retaining numeric tokens and array order."""
     if isinstance(value, _BackendJsonNumber):
         return str(value)
-    if isinstance(value, dict):
+    if isinstance(value, frozendict):
         members = (
             f"{json.dumps(key)}:{_encode_backend_json(value[key])}"
             for key in sorted(value)
@@ -468,20 +540,24 @@ def _canonicalize_optimized_hlo(text: str) -> str:
     return "\n".join(line.rstrip() for line in "".join(pieces).splitlines()).rstrip()
 
 
-def plain_metadata(value: _Metadata) -> JSONValue:
-    """Convert known metadata containers into non-executable JSON values."""
+def plain_metadata(value: _Metadata) -> FrozenJSONValue:
+    """Convert known metadata containers into non-executable frozen JSON values."""
     if isinstance(value, enum.Enum):
         return plain_metadata(value.value)
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return {
-            field.name: plain_metadata(getattr(value, field.name))
-            for field in dataclasses.fields(value)
-        }
-    if isinstance(value, Mapping):
-        return {str(key): plain_metadata(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list, set, frozenset)):
-        items = sorted(value) if isinstance(value, (set, frozenset)) else value
-        return [plain_metadata(item) for item in items]
+        return frozendict(
+            {
+                field.name: plain_metadata(getattr(value, field.name))
+                for field in dataclasses.fields(value)
+            }
+        )
+    if isinstance(value, frozendict):
+        return frozendict(
+            {str(key): plain_metadata(item) for key, item in value.items()}
+        )
+    if isinstance(value, (tuple, frozenset)):
+        items = sorted(value) if isinstance(value, frozenset) else value
+        return tuple(plain_metadata(item) for item in items)
     if not isinstance(value, type) and (
         value is None or type(value) in (str, bool, int, float)
     ):

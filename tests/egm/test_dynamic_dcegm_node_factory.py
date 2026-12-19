@@ -299,9 +299,13 @@ def _observe_node_factory(
     assert node_axis.coordinate_names == ("kind",)
     assert node_axis.coordinate_extents == (3,)
     output = kernel(
-        compiled_cores={
-            "main": functools.partial(program.function, **{node_axis.width_keyword: 2})
-        },
+        compiled_cores=frozendict(
+            {
+                "main": functools.partial(
+                    program.function, **{node_axis.width_keyword: 2}
+                )
+            }
+        ),
         **context,
         logger=logging.getLogger(__name__),
     )
@@ -359,10 +363,12 @@ def test_actual_feature_factory_folds_three_distinct_nodes_in_width_two(
     assert absent.corner_continuation is data.corner_continuation
     changed_context: OracleContext = {
         **context,
-        "next_regime_to_continuation": {
-            **context["next_regime_to_continuation"],
-            "child": replace(child, query_data=absent),
-        },
+        "next_regime_to_continuation": frozendict(
+            {
+                **context["next_regime_to_continuation"],
+                "child": replace(child, query_data=absent),
+            }
+        ),
     }
     output, nodes, folds = _observe_node_factory(
         kernel=kernel, context=changed_context, monkeypatch=monkeypatch

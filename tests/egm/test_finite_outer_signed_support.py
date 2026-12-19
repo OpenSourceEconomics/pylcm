@@ -88,7 +88,7 @@ def _dc_component() -> _Component:
     # retaining constant V1 while the separate ordinary native marginal stays7.
     return _Component(
         query=query,
-        pool={**pool, "liquid": jnp.asarray(1.0 / 8.0)},
+        pool=frozendict({**pool, "liquid": jnp.asarray(1.0 / 8.0)}),
         bank=bank,
         coordinate=11.0 / 8.0,
     )
@@ -106,13 +106,15 @@ def _nb_component() -> _Component:
     assert query.model.authority.outer_capacity == 2
     return _Component(
         query=query,
-        pool={
-            "liquid": jnp.asarray(1.0),
-            "stock": jnp.asarray(0.0),
-            "floor_scale": jnp.asarray(0.0),
-            "bonus": jnp.asarray(-10.0),
-            "discount_factor": jnp.asarray(1.0),
-        },
+        pool=frozendict(
+            {
+                "liquid": jnp.asarray(1.0),
+                "stock": jnp.asarray(0.0),
+                "floor_scale": jnp.asarray(0.0),
+                "bonus": jnp.asarray(-10.0),
+                "discount_factor": jnp.asarray(1.0),
+            }
+        ),
         bank=bank,
         coordinate=1.0,
     )
@@ -180,7 +182,7 @@ def _assert_original_support(*, component: _Component, passive: float) -> None:
     np.testing.assert_array_equal(data.corner_kind[0], QueryNodeKind.ECONOMIC_MINUS_INF)
     for cell in range(2):
         source_floor, source_nodes, source_status = query.evaluate_floor(
-            pool={**pool, "stock": jnp.asarray(float(cell))}
+            pool=frozendict({**pool, "stock": jnp.asarray(float(cell))})
         )
         assert not bool(source_status.nonfinite_floor)
         assert not bool(source_status.invalid_shifted_grid)
@@ -194,7 +196,9 @@ def _assert_original_support(*, component: _Component, passive: float) -> None:
             identity = (
                 passive if outer_index == 0 else outer.outer_nodes[outer_index - 1]
             )
-            chosen = {**pool, outer.outer_post_decision: jnp.asarray(identity)}
+            chosen = frozendict(
+                {**pool, outer.outer_post_decision: jnp.asarray(identity)}
+            )
             resources = _evaluate(function=reader.resources, pool=chosen)
             for predicate in reader.predicates:
                 assert bool(_evaluate(function=predicate, pool=chosen))
@@ -285,7 +289,7 @@ def test_finite_outer_signed_economic_support(
     """Economic support blends only through nonnegative active passive weights."""
     component = _dc_component() if family == "finite-dc" else _nb_component()
     component = component._replace(
-        pool={**component.pool, "stock": jnp.asarray(passive)},
+        pool=frozendict({**component.pool, "stock": jnp.asarray(passive)}),
         bank=_with_economic_node(bank=component.bank),
     )
     factors, active, negative = _passive_weights(

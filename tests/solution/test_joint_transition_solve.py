@@ -1,6 +1,7 @@
 """A joint transition prices one shared support node in backward induction."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
@@ -11,7 +12,6 @@ from _lcm.transition_plans import (
     TransitionLotteryInfo,
     TransitionOutputInfo,
 )
-from _lcm.typing import PytreeValue
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -33,6 +33,7 @@ from lcm.exceptions import (
     InvalidStateTransitionProbabilitiesError,
     RegimeInitializationError,
 )
+from lcm.transition import LiteralJointSupport
 from lcm.typing import (
     ContinuousState,
     DiscreteAction,
@@ -40,6 +41,7 @@ from lcm.typing import (
     FloatND,
     IntND,
     ScalarInt,
+    UserFunction,
     UserParams,
 )
 from tests.conftest import DECIMAL_PRECISION
@@ -71,11 +73,13 @@ def _nonfinite_joint_probabilities() -> FloatND:
     return jnp.asarray([jnp.nan, 0.5])
 
 
-def _wrong_sized_support() -> Mapping[str, FloatND]:
-    return {
-        "wealth": jnp.asarray([0.0, 0.5, 1.0]),
-        "income": jnp.asarray([0.0, 0.5, 1.0]),
-    }
+def _wrong_sized_support() -> frozendict[str, FloatND]:
+    return frozendict(
+        {
+            "wealth": jnp.asarray([0.0, 0.5, 1.0]),
+            "income": jnp.asarray([0.0, 0.5, 1.0]),
+        }
+    )
 
 
 _SUPPORT = {
@@ -84,11 +88,11 @@ _SUPPORT = {
 }
 
 
-def _next_wealth(match: Mapping[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _next_income(match: Mapping[str, FloatND]) -> FloatND:
+def _next_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 
@@ -104,10 +108,17 @@ def _build_model(
     *,
     enable_jit: bool,
     probabilities: Callable[[], FloatND] = _joint_probabilities,
-    support: PytreeValue | Callable[..., PytreeValue] = _SUPPORT,
+    support: LiteralJointSupport | UserFunction = _SUPPORT,
 ) -> Model:
     return Model(
         regimes={
+            "target": Regime(
+                states={
+                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
+                },
+                functions={"utility": _target_utility},
+            ),
             "source": Regime(
                 functions={"utility": _zero_utility},
                 joint_transitions={
@@ -120,16 +131,10 @@ def _build_model(
                                 "wealth": _next_wealth,
                                 "income": _next_income,
                             },
+                            output_order=("wealth", "income"),
                         )
                     }
                 },
-            ),
-            "target": Regime(
-                states={
-                    "wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                    "income": LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
-                },
-                functions={"utility": _target_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
@@ -177,6 +182,17 @@ def test_joint_transition_rejects_probability_vector_with_wrong_length() -> None
         InvalidStateTransitionProbabilitiesError,
         match=r"match.*shape \(3,\).*expected \(2,\).*support_size is 2",
     ):
+        model.solve(params=_params(), log_level="debug")
+
+
+def test_callable_joint_support_rejects_a_mutable_mapping() -> None:
+    """Literal support is frozen on declaration, callable support must arrive frozen."""
+
+    def mutable_support() -> frozendict[str, FloatND]:
+        return cast("frozendict[str, FloatND]", _SUPPORT)
+
+    model = _build_model(enable_jit=False, support=mutable_support)
+    with pytest.raises(TypeError, match=r"support.*frozendict"):
         model.solve(params=_params(), log_level="debug")
 
 
@@ -245,9 +261,10 @@ def test_joint_transition_lowers_to_one_lottery_and_two_outputs() -> None:
     plan = model._regimes["source"].solution.transition_plans["target"]
 
     assert isinstance(plan, TargetTransitionPlan)
-    assert list(plan.lotteries) == ["match"]
+    assert plan.lottery_order == ("match",)
+    assert plan.lotteries.keys() == {"match"}
     assert isinstance(plan.lotteries["match"], TransitionLotteryInfo)
-    assert list(plan.outputs) == ["wealth", "income"]
+    assert plan.outputs.keys() == {"wealth", "income"}
     assert all(
         isinstance(output, TransitionOutputInfo) for output in plan.outputs.values()
     )
@@ -304,19 +321,19 @@ def _bdy_probabilities_with_size(support_size: int) -> Callable[[], FloatND]:
 
 
 def _bdy_next_wealth(
-    *, wealth: ContinuousState, partner_match: Mapping[str, FloatND | IntND]
+    *, wealth: ContinuousState, partner_match: frozendict[str, FloatND | IntND]
 ) -> FloatND:
     return wealth + partner_match["partner_wealth"]
 
 
 def _bdy_next_ybar_p(
-    partner_match: Mapping[str, FloatND | IntND],
+    partner_match: frozendict[str, FloatND | IntND],
 ) -> FloatND:
     return partner_match["ybar_p"]
 
 
 def _bdy_next_eps_p(
-    partner_match: Mapping[str, FloatND | IntND],
+    partner_match: frozendict[str, FloatND | IntND],
 ) -> IntND:
     return partner_match["eps_p"].astype(jnp.int32)
 
@@ -398,6 +415,7 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                                 "ybar_p": _bdy_next_ybar_p,
                                 "eps_p": _bdy_next_eps_p,
                             },
+                            output_order=("wealth", "ybar_p", "eps_p"),
                         )
                     }
                 },
@@ -418,9 +436,10 @@ def _bdy_model(*, enable_jit: bool, support_size: int = 2) -> Model:
                 functions={
                     "utility": CollectiveUtility(
                         utilities={
-                            "f": _bdy_couple_utility_f,
                             "m": _bdy_couple_utility_m,
-                        }
+                            "f": _bdy_couple_utility_f,
+                        },
+                        tie_order=("f", "m"),
                     )
                 },
             ),

@@ -6,7 +6,7 @@ title: Installation
 
 ## Prerequisites
 
-pylcm requires **Python 3.14+**. We recommend [pixi](https://pixi.sh/) or
+pylcm requires **Python 3.15+**. We recommend [pixi](https://pixi.sh/) or
 [uv](https://docs.astral.sh/uv/) for environment management.
 
 ## Install with pixi
@@ -199,7 +199,7 @@ import lcm
 
 ## Troubleshooting
 
-- **Python version too old**: pylcm requires Python 3.14+. Check with
+- **Python version too old**: pylcm requires Python 3.15+. Check with
   `python --version`.
 - **`No C++ compiler found` during install** (`No MSVC C++ compiler found` on Windows):
   install one — on Windows, activate an MSVC developer environment so `cl.exe` is on the

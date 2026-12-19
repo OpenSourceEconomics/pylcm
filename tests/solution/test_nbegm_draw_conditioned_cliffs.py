@@ -28,7 +28,7 @@ import pytest
 import lcm
 from _lcm.egm.carry import EGMCarry
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -202,7 +202,7 @@ def _solved_seam(*, model: Model, params: UserParams) -> _Seam:
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     replay = core_program_graph(kernel=kernel)["replay"]
     materialized = materialize_core_program(
-        program=replay, context=CoreBuildContext(**context)
+        program=replay, context=SolveBuildContext(**context)
     )
     kwargs = dict(materialized.arguments)
     kwargs.update(getattr(replay.function, "keywords", None) or {})
@@ -248,7 +248,7 @@ def _targets(
             regime_name="alive",
             statics=statics,
             child_carry=child_carry,
-            combo_pool={**param_pool, **cell},
+            combo_pool=frozendict({**param_pool, **cell}),
             savings_grid=jnp.asarray(kernel.savings_grid),
             dtype=dtype,
         )

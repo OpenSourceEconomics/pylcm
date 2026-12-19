@@ -18,7 +18,6 @@ the invariant-state work checks the engine against.
 
 import math
 from collections.abc import Mapping, Sequence
-from types import MappingProxyType
 
 import jax.numpy as jnp
 
@@ -50,7 +49,7 @@ AGES = AgeGrid(start=0, inclusive_stop=3, step="Y")
 DISCOUNT_FACTOR = 0.9
 
 # Per-type utility parameters, indexed by preference-type code.
-TYPE_PARAMS = MappingProxyType(
+TYPE_PARAMS = frozendict(
     {
         "weight": (1.0, 1.7, 0.6),
         "exponent": (0.5, 0.3, 0.8),
@@ -132,7 +131,7 @@ def get_model() -> Model:
         regimes={"working": working, "terminal": terminal},
         ages=AGES,
         regime_id_class=RegimeId,
-        initial_nodes=((AGES.exact_values[0], "working"),),
+        initial_nodes={AGES.exact_values[0]: "working"},
         edges={
             "working": {
                 "working": AGES.exact_values[:-2],

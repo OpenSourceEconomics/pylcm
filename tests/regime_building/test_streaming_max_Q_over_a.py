@@ -5,7 +5,6 @@ import inspect
 import math
 import re
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, cast
 
 import jax
@@ -17,6 +16,7 @@ from jax.core import ShapedArray
 from jax.extend.core import Jaxpr
 from numpy.testing import assert_allclose, assert_array_equal
 
+import _lcm.regime_building.max_Q_over_a as max_Q_over_a_module
 from _lcm.engine import StateActionSpace
 from _lcm.regime_building.collective import ParetoWeights, build_pareto_weights
 from _lcm.regime_building.max_Q_over_a import (
@@ -25,13 +25,14 @@ from _lcm.regime_building.max_Q_over_a import (
     get_max_Q_over_a,
     get_streaming_max_Q_over_a,
 )
-from _lcm.regime_building.Q_and_F import _expected_continuation_over_nodes
+from _lcm.regime_building.Q_and_F import QAndFParts, _expected_continuation_over_nodes
 from _lcm.solution.action_streaming import build_streaming_collective_max_Q_over_a
 from _lcm.solution.collective_action_reduction import (
     COLLECTIVE_HARD_MAX_REDUCTION,
     CollectiveHardMaxResult,
 )
 from _lcm.solution.contract import SolverBuildContext
+from _lcm.solution.feasibility import BoundedResult
 from _lcm.solution.grid_search import (
     _ActionStreamingDisposition,
     _classify_action_streaming,
@@ -69,13 +70,11 @@ from tests.single_member import SELF, SELF_PARETO_WEIGHTS, with_member_axis
 
 class _KernelKwargs(TypedDict):
     Q_and_F: Callable[..., tuple[FloatND, BoolND]]
-    batch_sizes: dict[StateName, int]
+    batch_sizes: frozendict[StateName, int]
     action_names: tuple[ActionName, ...]
     state_names: tuple[StateName, ...]
     co_map_state_names: NotRequired[tuple[StateName, ...]]
-    co_map_v_arr_in_axes: NotRequired[
-        tuple[MappingProxyType[RegimeName, int | None], ...]
-    ]
+    co_map_v_arr_in_axes: NotRequired[tuple[frozendict[RegimeName, int | None], ...]]
     members: tuple[str, ...]
     pareto_weights: ParetoWeights
     cell_width_keyword: NotRequired[str | None]
@@ -98,11 +97,11 @@ class _RouteOverrides(TypedDict, total=False):
 def _single(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...] = (),
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...] = (),
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...] = (),
 ) -> _KernelKwargs:
     """Kernel arguments of a single: the household of the one member `"self"`."""
     return {
@@ -129,7 +128,7 @@ def _Q_and_F(
     second: IntND,
     row: IntND,
     shift: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     offset: FloatND,
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
@@ -150,13 +149,13 @@ def test_full_V_streaming_matches_dense_over_states_and_partial_action_tail(
 ) -> None:
     action_names = ("first", "second")
     state_names = ("row", "shift")
-    batch_sizes = {"row": 2, "shift": 0}
+    batch_sizes = frozendict({"row": 2, "shift": 0})
     arguments = {
         "first": jnp.array([0, 1]),
         "second": jnp.array([0, 1, 2]),
         "row": jnp.array([0, 1, 2]),
         "shift": jnp.array([-0.5, 0.75]),
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "offset": jnp.float32(0.25),
     }
     kernel_kwargs = _single(
@@ -188,7 +187,7 @@ def _feasible_nan_Q_and_F(
     first: IntND,
     second: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     value = jnp.where((row == 0) & (first == 1) & (second == 7), jnp.nan, 0.0)
@@ -205,7 +204,7 @@ def test_feasible_nan_survives_a_large_whole_product_block(*, block_width: int) 
     raw_streamed = get_streaming_max_Q_over_a(
         **_single(
             Q_and_F=_feasible_nan_Q_and_F,
-            batch_sizes={"row": 0},
+            batch_sizes=frozendict({"row": 0}),
             action_names=("first", "second"),
             state_names=("row",),
         )
@@ -217,7 +216,7 @@ def test_feasible_nan_survives_a_large_whole_product_block(*, block_width: int) 
             first=jnp.arange(3),
             second=jnp.arange(20),
             row=jnp.arange(100),
-            next_regime_to_V_arr=MappingProxyType({}),
+            next_regime_to_V_arr=frozendict({}),
         )
     )
 
@@ -226,7 +225,7 @@ def test_feasible_nan_survives_a_large_whole_product_block(*, block_width: int) 
 
 
 def _signed_zero_Q_and_F(
-    *, action: IntND, next_regime_to_V_arr: Mapping[RegimeName, FloatND]
+    *, action: IntND, next_regime_to_V_arr: frozendict[RegimeName, FloatND]
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     value = jnp.where(action == 0, -0.0, 0.0)
@@ -242,11 +241,11 @@ def test_full_V_streaming_matches_dense_signed_zero_across_width_one_blocks() ->
     """
     arguments = {
         "action": jnp.array([0, 1], dtype=jnp.int32),
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
     }
     kernel_kwargs = _single(
         Q_and_F=_signed_zero_Q_and_F,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("action",),
         state_names=(),
     )
@@ -267,7 +266,7 @@ def _collective_Q_and_F(
     first: IntND,
     second: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     global_id = first * 3 + second
@@ -276,9 +275,11 @@ def _collective_Q_and_F(
     return jnp.stack((member_f, member_m)), row != 0
 
 
-def _collective_weights(*, row: IntND, base_weight: FloatND) -> dict[str, FloatND]:
+def _collective_weights(
+    *, row: IntND, base_weight: FloatND
+) -> frozendict[str, FloatND]:
     weight_f = base_weight + 0.5 * (row == 2)
-    return {"f": weight_f, "m": 1.0 - weight_f}
+    return frozendict({"f": weight_f, "m": 1.0 - weight_f})
 
 
 _PARETO_WEIGHTS = ParetoWeights(
@@ -296,12 +297,12 @@ def test_collective_full_V_streaming_matches_dense_with_one_household_winner(
 ) -> None:
     action_names = ("first", "second")
     state_names = ("row",)
-    batch_sizes = {"row": 0}
+    batch_sizes = frozendict({"row": 0})
     arguments = {
         "first": jnp.array([0, 1], dtype=jnp.int32),
         "second": jnp.array([0, 1, 2], dtype=jnp.int32),
         "row": jnp.array([0, 1, 2], dtype=jnp.int32),
-        "next_regime_to_V_arr": MappingProxyType({}),
+        "next_regime_to_V_arr": frozendict({}),
         "base_weight": jnp.float32(0.25),
     }
     dense = get_max_Q_over_a(
@@ -342,14 +343,14 @@ def _tied_shares_Q_and_F(
     a: FloatND,
     b: FloatND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del row, next_regime_to_V_arr
     return jnp.stack((a, b)), a + b == 1.0
 
 
-def _equal_weights() -> dict[str, FloatND]:
-    return {"f": jnp.asarray(0.5), "m": jnp.asarray(0.5)}
+def _equal_weights() -> frozendict[str, FloatND]:
+    return frozendict({"f": jnp.asarray(0.5), "m": jnp.asarray(0.5)})
 
 
 _EQUAL_PARETO_WEIGHTS = ParetoWeights(
@@ -376,7 +377,7 @@ def test_tied_household_objective_goes_to_the_first_member_at_every_width(
     shares = jnp.asarray([0.0, 0.25, 0.5, 0.75, 1.0])
     raw_streamed = get_streaming_max_Q_over_a(
         Q_and_F=_tied_shares_Q_and_F,
-        batch_sizes={"row": 0},
+        batch_sizes=frozendict({"row": 0}),
         action_names=action_order,
         state_names=("row",),
         members=("f", "m"),
@@ -388,7 +389,7 @@ def test_tied_household_objective_goes_to_the_first_member_at_every_width(
         a=shares,
         b=shares,
         row=jnp.array([0], dtype=jnp.int32),
-        next_regime_to_V_arr=MappingProxyType({}),
+        next_regime_to_V_arr=frozendict({}),
     )
 
     assert_array_equal(values, jnp.array([[1.0, 0.0]]))
@@ -402,34 +403,38 @@ _FULL_WIDTH_ROUTES: dict[str, tuple[_KernelKwargs, QAndFKwargs]] = {
     "single": (
         _single(
             Q_and_F=_Q_and_F,
-            batch_sizes={"row": 0, "shift": 0},
+            batch_sizes=frozendict({"row": 0, "shift": 0}),
             action_names=("first", "second"),
             state_names=("row", "shift"),
         ),
-        {
-            "first": jnp.array([0, 1]),
-            "second": jnp.array([0, 1, 2]),
-            "row": jnp.array([0, 1, 2]),
-            "shift": jnp.array([-0.5, 0.75]),
-            "next_regime_to_V_arr": MappingProxyType({}),
-            "offset": jnp.float32(0.25),
-        },
+        frozendict(
+            {
+                "first": jnp.array([0, 1]),
+                "second": jnp.array([0, 1, 2]),
+                "row": jnp.array([0, 1, 2]),
+                "shift": jnp.array([-0.5, 0.75]),
+                "next_regime_to_V_arr": frozendict({}),
+                "offset": jnp.float32(0.25),
+            }
+        ),
     ),
     "household": (
         {
             "Q_and_F": _tied_shares_Q_and_F,
-            "batch_sizes": {"row": 0},
+            "batch_sizes": frozendict({"row": 0}),
             "action_names": ("a", "b"),
             "state_names": ("row",),
             "members": ("f", "m"),
             "pareto_weights": _EQUAL_PARETO_WEIGHTS,
         },
-        {
-            "a": _SHARES,
-            "b": _SHARES,
-            "row": jnp.array([0, 1], dtype=jnp.int32),
-            "next_regime_to_V_arr": MappingProxyType({}),
-        },
+        frozendict(
+            {
+                "a": _SHARES,
+                "b": _SHARES,
+                "row": jnp.array([0, 1], dtype=jnp.int32),
+                "next_regime_to_V_arr": frozendict({}),
+            }
+        ),
     ),
 }
 
@@ -466,7 +471,7 @@ def _co_mapped_Q_and_F(
     kind: IntND,
     region: IntND,
     row: IntND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     carrying_both = next_regime_to_V_arr["carrying_both"][row]
     carrying_kind = next_regime_to_V_arr["carrying_kind"][row]
@@ -491,7 +496,7 @@ class _CoMapArguments(TypedDict):
     kind: IntND
     region: IntND
     row: IntND
-    next_regime_to_V_arr: MappingProxyType[RegimeName, FloatND]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
 
 
 def _co_map_arguments() -> _CoMapArguments:
@@ -500,7 +505,7 @@ def _co_map_arguments() -> _CoMapArguments:
         "kind": jnp.arange(2, dtype=jnp.int32),
         "region": jnp.arange(2, dtype=jnp.int32),
         "row": jnp.arange(3, dtype=jnp.int32),
-        "next_regime_to_V_arr": MappingProxyType(
+        "next_regime_to_V_arr": frozendict(
             {
                 "carrying_both": jnp.asarray(
                     [
@@ -518,17 +523,17 @@ def _co_map_arguments() -> _CoMapArguments:
     }
 
 
-def _co_map_kernels() -> tuple[
-    MaxQOverAFunction[BoundedMaxOutput], MaxQOverAFunction[BoundedMaxOutput]
-]:
+def _co_map_kernels(
+    *, reverse_target: bool = False
+) -> tuple[MaxQOverAFunction[BoundedMaxOutput], MaxQOverAFunction[BoundedMaxOutput]]:
     kwargs = _single(
         Q_and_F=_co_mapped_Q_and_F,
-        batch_sizes={"kind": 0, "region": 0, "row": 0},
+        batch_sizes=frozendict({"kind": 0, "region": 0, "row": 0}),
         action_names=("action",),
         state_names=("kind", "region", "row"),
         co_map_state_names=("kind", "region"),
         co_map_v_arr_in_axes=(
-            MappingProxyType(
+            frozendict(
                 {
                     "carrying_both": 0,
                     "carrying_kind": 0,
@@ -536,7 +541,7 @@ def _co_map_kernels() -> tuple[
                     "passed_through": None,
                 }
             ),
-            MappingProxyType(
+            frozendict(
                 {
                     "carrying_both": 0,
                     "carrying_kind": None,
@@ -546,17 +551,38 @@ def _co_map_kernels() -> tuple[
             ),
         ),
     )
-    return get_max_Q_over_a(**kwargs), get_streaming_max_Q_over_a(**kwargs)
+    target_states = None
+    if reverse_target:
+        target_states = frozendict(
+            {
+                "carrying_both": ("region", "kind", "row"),
+                "carrying_kind": ("kind", "row"),
+                "carrying_region": ("region", "row"),
+                "passed_through": ("row",),
+            }
+        )
+        kwargs["co_map_v_arr_in_axes"] = max_Q_over_a_module.continuation_in_axes(
+            co_map_state_names=("kind", "region"), target_states=target_states
+        )
+    return get_max_Q_over_a(**kwargs), get_streaming_max_Q_over_a(
+        **kwargs, co_map_target_states=target_states
+    )
 
 
 @pytest.mark.parametrize("block_width", [3])
 @pytest.mark.parametrize("execution", ["aot"])
+@pytest.mark.parametrize("reverse_target", [False, True])
 def test_co_mapped_full_V_streaming_matches_dense_and_preserves_state_axes(
-    *, block_width: int, execution: str
+    *, block_width: int, execution: str, reverse_target: bool
 ) -> None:
-    dense, raw_streamed = _co_map_kernels()
+    dense, raw_streamed = _co_map_kernels(reverse_target=reverse_target)
     streamed = functools.partial(raw_streamed, _lcm_action_block_width=block_width)
     arguments = _co_map_arguments()
+    if reverse_target:
+        leaves = arguments["next_regime_to_V_arr"]
+        arguments["next_regime_to_V_arr"] = frozendict(
+            {**leaves, "carrying_both": jnp.swapaxes(leaves["carrying_both"], 0, 1)}
+        )
 
     def evaluate(func: Callable[..., BoundedMaxOutput]) -> BoundedMaxOutput:
         if execution == "eager":
@@ -591,10 +617,10 @@ def test_streaming_co_map_state_and_continuation_axis_sizes_must_align() -> None
     _, streamed = _co_map_kernels()
     arguments = dict(_co_map_arguments())
     continuation = dict(
-        cast("MappingProxyType[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
+        cast("frozendict[RegimeName, FloatND]", arguments["next_regime_to_V_arr"])
     )
     continuation["carrying_both"] = jnp.zeros((3, 2, 3))
-    arguments["next_regime_to_V_arr"] = MappingProxyType(continuation)
+    arguments["next_regime_to_V_arr"] = frozendict(continuation)
 
     with pytest.raises(ValueError, match="inconsistent sizes"):
         streamed(**arguments, _lcm_action_block_width=3)
@@ -607,29 +633,29 @@ def test_streaming_co_map_state_and_continuation_axis_sizes_must_align() -> None
             ("row", "kind", "region"),
             ("kind", "region"),
             (
-                MappingProxyType({"carrying": 0, "passed": None}),
-                MappingProxyType({"carrying": 0, "passed": None}),
+                frozendict({"carrying": 0, "passed": None}),
+                frozendict({"carrying": 0, "passed": None}),
             ),
             "leading axes",
         ),
         (
             ("kind", "region", "row"),
             ("kind", "region"),
-            (MappingProxyType({"carrying": 0}),),
+            (frozendict({"carrying": 0}),),
             "same length",
         ),
         (
             ("kind", "region", "row"),
             ("kind", "region"),
-            (MappingProxyType({}), MappingProxyType({})),
+            (frozendict({}), frozendict({})),
             "at least one target",
         ),
         (
             ("kind", "region", "row"),
             ("kind", "region"),
             (
-                MappingProxyType({"carrying": 0, "passed": None}),
-                MappingProxyType({"carrying": 0}),
+                frozendict({"carrying": 0, "passed": None}),
+                frozendict({"carrying": 0}),
             ),
             "same target keys",
         ),
@@ -637,8 +663,8 @@ def test_streaming_co_map_state_and_continuation_axis_sizes_must_align() -> None
             ("kind", "region", "row"),
             ("kind", "region"),
             (
-                MappingProxyType({"carrying": 1}),
-                MappingProxyType({"carrying": 0}),
+                frozendict({"carrying": 1}),
+                frozendict({"carrying": 0}),
             ),
             "only 0 or None",
         ),
@@ -655,14 +681,14 @@ def test_streaming_co_map_layout_fails_closed(
     *,
     state_names: tuple[StateName, ...],
     co_map_state_names: tuple[StateName, ...],
-    co_map_v_arr_in_axes: tuple[MappingProxyType[RegimeName, int | None], ...],
+    co_map_v_arr_in_axes: tuple[frozendict[RegimeName, int | None], ...],
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
         get_streaming_max_Q_over_a(
             **_single(
                 Q_and_F=_co_mapped_Q_and_F,
-                batch_sizes={"kind": 0, "region": 0, "row": 0},
+                batch_sizes=frozendict({"kind": 0, "region": 0, "row": 0}),
                 action_names=("action",),
                 state_names=state_names,
                 co_map_state_names=co_map_state_names,
@@ -689,15 +715,18 @@ def _action_streaming_route_context(
     }
     discrete_action_names = frozenset(discrete_actions)
     state_action_space = StateActionSpace(
-        states=MappingProxyType({}),
-        discrete_actions=MappingProxyType(
+        continuous_action_names=tuple(
+            name for name in action_names if name not in discrete_action_names
+        ),
+        states=frozendict({}),
+        discrete_actions=frozendict(
             {
                 name: nodes
                 for name, nodes in action_nodes.items()
                 if name in discrete_action_names
             }
         ),
-        continuous_actions=MappingProxyType(
+        continuous_actions=frozendict(
             {
                 name: nodes
                 for name, nodes in action_nodes.items()
@@ -715,13 +744,10 @@ def _action_streaming_route_context(
     context = object.__new__(SolverBuildContext)
     attributes = {
         "state_action_space": state_action_space,
-        "Q_and_F_functions": MappingProxyType({0: Q_and_F}),
+        "Q_and_F_functions": frozendict({0: Q_and_F}),
         "has_taste_shocks": has_taste_shocks,
         "enable_jit": enable_jit,
         "co_map_state_names": co_map_state_names,
-        "co_map_v_arr_in_axes": tuple(
-            MappingProxyType({"target": 0}) for _ in co_map_state_names
-        ),
         "edge_reference_regimes": edge_reference_regimes,
         "edge_target_regimes": edge_target_regimes,
     }
@@ -734,7 +760,7 @@ def _width_collision_Q_and_F(
     *,
     action: IntND,
     _lcm_action_block_width: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[IntND, BoolND]:
     del _lcm_action_block_width, next_regime_to_V_arr
     return action, jnp.ones((), dtype=bool)
@@ -880,7 +906,7 @@ def _parameter_width_collision_Q_and_F(
     *,
     action: IntND,
     _lcm_action_block_width: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     del next_regime_to_V_arr
     return _lcm_action_block_width + action, jnp.ones((), dtype=bool)
@@ -892,7 +918,7 @@ def test_streaming_width_keyword_collision_fails_closed() -> None:
         get_streaming_max_Q_over_a(
             **_single(
                 Q_and_F=_parameter_width_collision_Q_and_F,
-                batch_sizes={},
+                batch_sizes=frozendict({}),
                 action_names=("action",),
                 state_names=(),
             )
@@ -907,7 +933,7 @@ def test_streaming_width_keyword_stays_separate_from_Q_parameter(
     selected_width_keyword = "_lcm_action_block_width_1"
     kernel_kwargs = _single(
         Q_and_F=_parameter_width_collision_Q_and_F,
-        batch_sizes={},
+        batch_sizes=frozendict({}),
         action_names=("action",),
         state_names=(),
     )
@@ -926,11 +952,13 @@ def test_streaming_width_keyword_stays_separate_from_Q_parameter(
         raw_streamed,
         **{selected_width_keyword: block_width},
     )
-    arguments = {
-        "action": jnp.arange(4, dtype=jnp.int32),
-        "_lcm_action_block_width": jnp.asarray(7.5),
-        "next_regime_to_V_arr": MappingProxyType({}),
-    }
+    arguments = frozendict(
+        {
+            "action": jnp.arange(4, dtype=jnp.int32),
+            "_lcm_action_block_width": jnp.asarray(7.5),
+            "next_regime_to_V_arr": frozendict({}),
+        }
+    )
 
     expected = _evaluate_kernel(func=dense, arguments=arguments, execution=execution)
     actual = _evaluate_kernel(
@@ -977,7 +1005,9 @@ def _next_wealth(
 
 def _width_regime(*, household: bool, terminal: bool) -> Regime:
     utility = (
-        CollectiveUtility(utilities={"f": _utility_f, "m": _utility_m})
+        CollectiveUtility(
+            utilities={"m": _utility_m, "f": _utility_f}, tie_order=("f", "m")
+        )
         if household
         else _utility_f
     )
@@ -999,10 +1029,10 @@ def _solve_and_simulate_at_action_width(
     """Solve and simulate a couple and a single, both on the household kernels."""
     model = Model(
         regimes={
-            "couple": _width_regime(household=True, terminal=False),
-            "couple_terminal": _width_regime(household=True, terminal=True),
-            "single": _width_regime(household=False, terminal=False),
             "single_terminal": _width_regime(household=False, terminal=True),
+            "single": _width_regime(household=False, terminal=False),
+            "couple_terminal": _width_regime(household=True, terminal=True),
+            "couple": _width_regime(household=True, terminal=False),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_WidthRegimeId,
@@ -1095,8 +1125,8 @@ _COUPLE = ("f", "m")
 def _interpolated_Q_and_F(
     *,
     consumption: FloatND,
-    wealth: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    wealth: ContinuousState,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Log consumption plus a continuation interpolated linearly on a wealth grid."""
     v_arr = next_regime_to_V_arr["next"]
@@ -1110,8 +1140,8 @@ def _interpolated_Q_and_F(
 def _interpolated_couple_Q_and_F(
     *,
     consumption: FloatND,
-    wealth: FloatND,
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+    wealth: ContinuousState,
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
 ) -> tuple[FloatND, BoolND]:
     """Two members' values of the interpolated kernel, on a trailing member axis."""
     value, feasible = _interpolated_Q_and_F(
@@ -1128,7 +1158,7 @@ def _interpolated_arguments(
     return {
         "consumption": jnp.linspace(0.01, 10.0, n_actions),
         "wealth": jnp.linspace(0.1, 10.0, _N_CELLS),
-        "next_regime_to_V_arr": MappingProxyType({"next": jnp.linspace(0.0, 1.0, 50)}),
+        "next_regime_to_V_arr": frozendict({"next": jnp.linspace(0.0, 1.0, 50)}),
     }
 
 
@@ -1136,13 +1166,13 @@ def _interpolated_kernel_kwargs(*, household: bool) -> _KernelKwargs:
     if not household:
         return _single(
             Q_and_F=_interpolated_Q_and_F,
-            batch_sizes={"wealth": 0},
+            batch_sizes=frozendict({"wealth": 0}),
             action_names=("consumption",),
             state_names=("wealth",),
         )
     return {
         "Q_and_F": _interpolated_couple_Q_and_F,
-        "batch_sizes": {"wealth": 0},
+        "batch_sizes": frozendict({"wealth": 0}),
         "action_names": ("consumption",),
         "state_names": ("wealth",),
         "members": _COUPLE,
@@ -1193,7 +1223,9 @@ def _decision_kernel(
 
     # keyword-only-exempt: library-callback=jax.vmap
     def decide(
-        wealth: FloatND, consumption: FloatND, V_arr: Mapping[RegimeName, FloatND]
+        wealth: ContinuousState,
+        consumption: FloatND,
+        V_arr: Mapping[RegimeName, FloatND],
     ) -> tuple[IntND, FloatND]:
         result = cast(
             "CollectiveHardMaxResult",
@@ -1305,7 +1337,7 @@ _N_WEALTH_NODES = 50
 # keyword-only-exempt: library-callback=jax.vmap
 def _lottery_action_value(
     consumption: FloatND,
-    wealth: FloatND,
+    wealth: ContinuousState,
     transition_row: IntND,
     next_values: FloatND,
     transition_probs: FloatND,
@@ -1335,7 +1367,7 @@ def _lottery_action_value(
 
 # keyword-only-exempt: library-callback=jax.vmap
 def _lottery_cell_value(
-    wealth: FloatND,
+    wealth: ContinuousState,
     transition_row: IntND,
     consumption: FloatND,
     next_values: FloatND,
@@ -1389,3 +1421,18 @@ def test_lottery_expectation_stores_no_integer_per_cell_action_and_node() -> Non
     per_node = n_cells * n_actions * math.prod(_LOTTERY_NODES)
 
     assert per_node not in _materialized_integer_sizes(hlo_text=hlo_text)
+
+
+def test_a_reducer_refuses_a_kernel_output_that_is_not_values_and_feasibility() -> None:
+    """Only a pair of values and feasibility, bare or bounded, reaches a reducer."""
+    Q = jnp.zeros(3)
+    F = jnp.ones(3, dtype=bool)
+    assert max_Q_over_a_module._value_and_feasibility((Q, F)) == (Q, F)
+    assert max_Q_over_a_module._value_and_feasibility(
+        BoundedResult(output=(Q, F), bound_status=())
+    ) == (Q, F)
+    for output in (QAndFParts(U=Q, F=F, CE=Q, Q=Q), (Q, F, jnp.zeros(3, dtype=int))):
+        with pytest.raises(TypeError, match="not its values and feasibility"):
+            max_Q_over_a_module._value_and_feasibility(
+                BoundedResult(output=output, bound_status=())
+            )

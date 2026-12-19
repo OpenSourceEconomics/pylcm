@@ -11,12 +11,14 @@ import numpy.typing as npt
 import pytest
 
 from _lcm.regime_building.Q_and_F import (
-    _bitonic_value_order_network,
-    _compare_swap_values,
     _normalized_regime_mixture,
     _sum_regime_mixture,
 )
-from _lcm.zero_safe import zero_safe_weighted_term
+from _lcm.zero_safe import (
+    compare_swap_values,
+    value_order_network,
+    zero_safe_weighted_term,
+)
 from lcm.typing import FloatND
 
 _K_SWEEP = (1, 2, 3, 5, 8, 16)
@@ -40,7 +42,7 @@ def _bits(values: npt.ArrayLike) -> npt.NDArray[np.uint32 | np.uint64]:
 
 def _apply_python_network(values: list[int]) -> list[int]:
     out = list(values)
-    for left, right, ascending in _bitonic_value_order_network(len(out)):
+    for left, right, ascending in value_order_network(len(out)):
         should_swap = out[left] > out[right] if ascending else out[left] < out[right]
         if should_swap:
             out[left], out[right] = out[right], out[left]
@@ -50,7 +52,7 @@ def _apply_python_network(values: list[int]) -> list[int]:
 @pytest.mark.parametrize("k", _K_SWEEP)
 def test_bitonic_network_sweep_is_correct_and_subquadratic(k: int) -> None:
     """The static trace uses the advertised bounded comparison network."""
-    network = _bitonic_value_order_network(k)
+    network = value_order_network(k)
     assert len(network) == _EXPECTED_NETWORK_COMPARISONS[k]
     assert _apply_python_network(list(reversed(range(k)))) == list(range(k))
 
@@ -70,8 +72,8 @@ def test_compare_swap_network_matches_jax_total_order(precision: str) -> None:
             dtype=dtype,
         )
         ordered = [values[i] for i in range(values.size)]
-        for left, right, ascending in _bitonic_value_order_network(len(ordered)):
-            ordered[left], ordered[right] = _compare_swap_values(
+        for left, right, ascending in value_order_network(len(ordered)):
+            ordered[left], ordered[right] = compare_swap_values(
                 left=ordered[left], right=ordered[right], ascending=ascending
             )
 
@@ -89,7 +91,7 @@ def test_compare_swap_preserves_one_nan_and_one_finite_operand() -> None:
     maximum = jnp.maximum(nan, finite)
     assert bool(jnp.isnan(minimum) & jnp.isnan(maximum))
 
-    lower, upper = _compare_swap_values(left=nan, right=finite, ascending=True)
+    lower, upper = compare_swap_values(left=nan, right=finite, ascending=True)
     assert float(lower) == 1.0
     assert bool(jnp.isnan(upper))
 
@@ -98,7 +100,7 @@ def test_compare_swap_preserves_two_distinct_nan_payloads() -> None:
     """The invalid NaN class may reorder, but no payload is duplicated or lost."""
     payload_bits = jnp.asarray([0x7FC00001, 0x7FC00002], dtype=jnp.uint32)
     payloads = jax.lax.bitcast_convert_type(payload_bits, jnp.float32)
-    lower, upper = _compare_swap_values(
+    lower, upper = compare_swap_values(
         left=payloads[0], right=payloads[1], ascending=True
     )
     got = np.sort(_bits(jnp.stack([lower, upper])))
@@ -137,7 +139,7 @@ def test_no_stack_reduction_is_permutation_invariant_and_within_roundoff(
 
     def production(*, probability: FloatND, value: FloatND) -> FloatND:
         terms = [(f"r{i}", probability[i], value[i]) for i in range(k)]
-        return _sum_regime_mixture(mixture_terms=terms, like=value[0])
+        return _sum_regime_mixture(mixture_terms=tuple(terms), like=value[0])
 
     def oracle(*, probability: FloatND, value: FloatND) -> FloatND:
         # Literal pre-repair spelling: stack the unmultiplied operands, form one
@@ -193,10 +195,10 @@ def test_two_target_reduction_preserves_stored_product_bits() -> None:
         [4.4386952338486274e-14, 7.219655679768875e-15], dtype=jnp.float32
     )
     got = _sum_regime_mixture(
-        mixture_terms=[
+        mixture_terms=(
             ("r0", probabilities[0], values[0]),
             ("r1", probabilities[1], values[1]),
-        ],
+        ),
         like=values[0],
     )
     expected = jnp.sum(
@@ -238,20 +240,20 @@ def test_two_target_value_order_is_invariant_across_separate_compilations(
         @jax.jit
         def forward(*, probability: FloatND, value: FloatND) -> FloatND:
             return _sum_regime_mixture(
-                mixture_terms=[
+                mixture_terms=(
                     ("r0", probability[0], value[0]),
                     ("r1", probability[1], value[1]),
-                ],
+                ),
                 like=value[0],
             )
 
         @jax.jit
         def reverse(*, probability: FloatND, value: FloatND) -> FloatND:
             return _sum_regime_mixture(
-                mixture_terms=[
+                mixture_terms=(
                     ("r1", probability[1], value[1]),
                     ("r0", probability[0], value[0]),
-                ],
+                ),
                 like=value[0],
             )
 
@@ -276,11 +278,11 @@ def test_two_target_value_order_is_invariant_across_separate_compilations(
 
 def test_invalid_nan_and_negative_probability_fail_visibly() -> None:
     live_nan = _sum_regime_mixture(
-        mixture_terms=[
+        mixture_terms=(
             ("finite", jnp.asarray(0.5), jnp.asarray(2.0)),
             ("nan", jnp.asarray(0.5), jnp.asarray(jnp.nan)),
             ("other", jnp.asarray(0.0), jnp.asarray(-jnp.inf)),
-        ],
+        ),
         like=jnp.asarray(0.0),
     )
     assert bool(jnp.isnan(live_nan))
@@ -299,7 +301,7 @@ def test_subnormal_regime_weight_keeps_its_finite_contribution() -> None:
         weight = jnp.asarray(2.0**-128, dtype=jnp.float32)
         value = jnp.asarray(2.0**126, dtype=jnp.float32)
         got = _sum_regime_mixture(
-            mixture_terms=[("rare", weight, value)],
+            mixture_terms=(("rare", weight, value),),
             like=jnp.asarray(0.0, dtype=jnp.float32),
         )
         assert float(got) == pytest.approx(0.25)
@@ -317,7 +319,7 @@ def test_optimized_hlo_has_no_materialized_target_axis() -> None:
         probabilities = args[:k]
         values = args[k:]
         terms = [(f"r{i}", probabilities[i], values[i]) for i in range(k)]
-        return _sum_regime_mixture(mixture_terms=terms, like=values[0])
+        return _sum_regime_mixture(mixture_terms=tuple(terms), like=values[0])
 
     compiled = jax.jit(kernel).lower(*([abstract] * (2 * k))).compile()
     optimized_hlo = compiled.as_text()
@@ -352,7 +354,7 @@ def test_full_shape_mixture_stays_within_profile_temporary_memory_budget() -> No
         probabilities = args[:k]
         values = args[k:]
         terms = [(f"r{i}", probabilities[i], values[i]) for i in range(k)]
-        return _sum_regime_mixture(mixture_terms=terms, like=values[0])
+        return _sum_regime_mixture(mixture_terms=tuple(terms), like=values[0])
 
     compiled = jax.jit(kernel).lower(*([abstract] * (2 * k))).compile()
     memory_analysis = compiled.memory_analysis()

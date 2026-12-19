@@ -9,9 +9,8 @@ and `dags` see the function they stand in for.
 """
 
 import inspect
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import TypeIs, TypeVar, cast
 
 import jax.numpy as jnp
@@ -43,7 +42,7 @@ _WRAPPER_ASSIGNMENTS: tuple[str, ...] = (
 
 
 def call_with_declared_arguments[T](
-    *, function: Callable[..., T], operands: Mapping[ReferenceName, PytreeValue]
+    *, function: Callable[..., T], operands: frozendict[ReferenceName, PytreeValue]
 ) -> T:
     """Call a bound helper using exactly its declared named operands."""
     return function(
@@ -66,7 +65,7 @@ class NamedOperand:
 class ComposedProjection:
     """Apply a bound helper after mapped states and its producing physical frame."""
 
-    projection: Mapping[ReferenceName, Callable[..., PytreeValue]]
+    projection: frozendict[ReferenceName, Callable[..., PytreeValue]]
     """Complete mapped state helpers consumed by this callback."""
     function: Callable[..., PytreeValue]
     """The canonically bound callback, preserving captured authored state."""
@@ -76,19 +75,31 @@ class ComposedProjection:
     """Reserved operand holding producing-context physical frames."""
 
     def __call__(self, **operands: PytreeValue) -> UserFunctionResult:
+        frozen = frozendict(operands)
         mapped = {
-            name: call_with_declared_arguments(function=helper, operands=operands)
-            for name, helper in self.projection.items()
+            name: call_with_declared_arguments(
+                function=self.projection[name], operands=frozen
+            )
+            for name in inspect.signature(self.function).parameters
+            if name in self.projection
         }
-        contexts = cast(
-            "Mapping[str, Mapping[ReferenceName, PytreeValue]]",
-            operands.get(self.context_argument, {}),
+        contexts = operands.get(self.context_argument, frozendict())
+        source_context = (
+            contexts.get(self.source, frozendict())
+            if isinstance(contexts, frozendict)
+            else None
         )
+        if not isinstance(source_context, frozendict):
+            msg = (
+                f"The physical contexts in {self.context_argument!r} must map each "
+                "producing query to a frozendict of its operands."
+            )
+            raise TypeError(msg)
         return cast(
             "UserFunctionResult",
             call_with_declared_arguments(
                 function=self.function,
-                operands={**operands, **mapped, **contexts.get(self.source, {})},
+                operands=frozendict({**operands, **mapped, **source_context}),
             ),
         )
 
@@ -112,7 +123,8 @@ def allow_only_kwargs(
 
     # Create new signature without positional-only arguments
     new_parameters = [
-        p.replace(kind=inspect.Parameter.KEYWORD_ONLY) for p in parameters.values()
+        p.replace(kind=inspect.Parameter.KEYWORD_ONLY)
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 
@@ -126,10 +138,10 @@ def allow_only_kwargs(
         "Callable[..., ReturnType]",
         _KeywordOnlyAdapter(
             func=func,
-            signature_parameter_names=tuple(parameters),
+            signature_parameter_names=tuple(parameters),  # noqa: MOR002 - explicit signature order
             keyword_only_names=tuple(
                 p.name
-                for p in parameters.values()
+                for p in parameters.values()  # noqa: MOR002 - explicit signature order
                 if p.kind == inspect.Parameter.KEYWORD_ONLY
             ),
             enforce=enforce,
@@ -144,7 +156,7 @@ def _split_bound_arguments[T](
     n_positional: int,
     original_signature: inspect.Signature,
     adapted_signature: inspect.Signature,
-) -> tuple[tuple[T, ...], MappingProxyType[ReferenceName, T]]:
+) -> tuple[tuple[T, ...], frozendict[ReferenceName, T]]:
     """Preserve how positional-or-keyword values reached the adapter."""
     positional_origins: set[str] = set()
     remaining_positional = n_positional
@@ -163,8 +175,11 @@ def _split_bound_arguments[T](
 
     forwarded_args: list[T] = []
     forwarded_kwargs: dict[ReferenceName, T] = {}
-    for name, value in bound.arguments.items():
-        kind = original_signature.parameters[name].kind
+    for name, parameter in original_signature.parameters.items():  # noqa: MOR002 - explicit signature order
+        if name not in bound.arguments:
+            continue
+        value = bound.arguments[name]
+        kind = parameter.kind
         if kind == inspect.Parameter.VAR_POSITIONAL:
             forwarded_args.extend(value)
         elif kind == inspect.Parameter.VAR_KEYWORD:
@@ -177,7 +192,7 @@ def _split_bound_arguments[T](
         else:
             forwarded_kwargs[name] = value
 
-    return tuple(forwarded_args), MappingProxyType(forwarded_kwargs)
+    return tuple(forwarded_args), frozendict(forwarded_kwargs)
 
 
 def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
@@ -207,7 +222,7 @@ def allow_args(func: Callable[..., ReturnType]) -> Callable[..., ReturnType]:
             if p.kind == inspect.Parameter.KEYWORD_ONLY
             else p
         )
-        for p in parameters.values()
+        for p in parameters.values()  # noqa: MOR002 - explicit signature order
     ]
     new_signature = signature.replace(parameters=new_parameters)
 
@@ -287,28 +302,21 @@ def array_result(value: UserFunctionResult) -> ValueND:
     raise TypeError(msg)
 
 
-def get_union_of_args[R](
-    list_of_functions: Sequence[Callable[..., R]],
-) -> frozenset[str]:
-    """Return the union of arguments of a list of functions.
-
-    Args:
-        list_of_functions: A list of functions.
-
-    Returns:
-        The union of arguments of all functions in list_of_functions.
-
-    """
-    arguments = [inspect.signature(f).parameters for f in list_of_functions]
-    return frozenset(set().union(*arguments))
+def get_union_of_args[R](*functions: Callable[..., R]) -> frozenset[str]:
+    """Return the union of the argument names of `functions`."""
+    return frozenset(
+        name
+        for function in functions
+        for name in inspect.signature(function).parameters
+    )
 
 
 def all_as_kwargs[T](
     *,
     args: tuple[T, ...],
-    kwargs: dict[ReferenceName, T],
-    arg_names: list[ReferenceName],
-) -> MappingProxyType[ReferenceName, T]:
+    kwargs: frozendict[ReferenceName, T],
+    arg_names: tuple[ReferenceName, ...],
+) -> frozendict[ReferenceName, T]:
     """Return kwargs dictionary containing all arguments.
 
     Args:
@@ -320,19 +328,17 @@ def all_as_kwargs[T](
         A dictionary of all arguments.
 
     """
-    return MappingProxyType(
-        dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs
-    )
+    return frozendict(dict(zip(arg_names[: len(args)], args, strict=True)) | kwargs)
 
 
 def convert_kwargs_to_args[T](
-    *, kwargs: dict[ReferenceName, T], arg_names: list[ReferenceName]
+    *, kwargs: frozendict[ReferenceName, T], arg_names: tuple[ReferenceName, ...]
 ) -> tuple[T, ...]:
     """Convert kwargs to args in the order of arg_names.
 
     Args:
         kwargs: Keyword arguments.
-        arg_names: List of argument names in the order they should be.
+        arg_names: Tuple of argument names in the order they should be.
 
     Returns:
         List of arguments in the order of arg_names.
@@ -340,7 +346,9 @@ def convert_kwargs_to_args[T](
     """
     unknown = set(kwargs).difference(arg_names)
     if unknown:
-        raise ValueError(f"Arguments {sorted(unknown)} are not among {arg_names}.")
+        raise ValueError(
+            f"Arguments {sorted(unknown)} are not among {list(arg_names)}."
+        )
     return tuple(kwargs[name] for name in arg_names if name in kwargs)
 
 
@@ -399,30 +407,32 @@ class _KeywordOnlyAdapter[R](_WrappedCallable[R]):
             if extra:
                 raise ValueError(
                     f"Expected arguments: {list(self.signature_parameter_names)}, "
-                    f"got extra: {extra}",
+                    f"got extra: {sorted(extra)}",
                 )
 
         missing = set(self.signature_parameter_names).difference(kwargs)
         if missing:
             raise ValueError(
                 f"Expected arguments: {list(self.signature_parameter_names)}, "
-                f"missing: {missing}",
+                f"missing: {sorted(missing)}",
             )
 
         # Retrieve keyword-only arguments
         kw_only_kwargs = {k: kwargs[k] for k in self.keyword_only_names}
 
         # Get kwargs that must be converted to positional arguments
-        positional_kwargs = {
-            k: v
-            for k, v in kwargs.items()
-            if (k not in self.keyword_only_names)
-            and (k in self.signature_parameter_names)
-        }
+        positional_kwargs = frozendict(
+            {
+                k: v
+                for k, v in kwargs.items()
+                if (k not in self.keyword_only_names)
+                and (k in self.signature_parameter_names)
+            }
+        )
 
         # Collect all positional arguments in correct order
         positional = convert_kwargs_to_args(
-            kwargs=positional_kwargs, arg_names=list(self.signature_parameter_names)
+            kwargs=positional_kwargs, arg_names=self.signature_parameter_names
         )
 
         return self.func(*positional, **kw_only_kwargs)

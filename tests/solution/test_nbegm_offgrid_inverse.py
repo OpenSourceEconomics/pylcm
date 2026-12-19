@@ -91,7 +91,7 @@ def test_multi_interval_step_drops_off_grid_inverse_at_the_upper_boundary() -> N
     coh_intercepts = jnp.asarray([base, base + rate * exemption])
     breakpoints = jnp.asarray([exemption])
 
-    value, _marginal, _policy = nbegm_multi_interval_step(
+    (value, _marginal, _policy), _ = nbegm_multi_interval_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,
@@ -155,7 +155,7 @@ def test_unified_step_drops_off_grid_inverse_at_the_upper_boundary() -> None:
     coh_intercepts = jnp.asarray([base + subsidy, base])
     breakpoints = jnp.asarray([cliff])
 
-    value, _marginal, _policy = nbegm_unified_step(
+    (value, _marginal, _policy), _ = nbegm_unified_step(
         next_value=next_value_of_liquid(liquid_grid),
         next_marginal=next_marginal_of_liquid(liquid_grid),
         liquid_grid=liquid_grid,

@@ -9,12 +9,12 @@ consumer asks for while a model exercising every root slot is built.
 
 # Which regime is asked for its roots, in which phase.
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import Literal
 
 import jax.numpy as jnp
 import pytest
 
+import _lcm.regime_building.processing as processing_consumer
 from _lcm import model_processing
 from _lcm.regime_building import broadcast
 from _lcm.regime_law import RegimeLaws
@@ -176,7 +176,7 @@ def _record_root_calls(
 
     def make_spy(
         consumer: str,
-    ) -> Callable[..., MappingProxyType[FunctionName, UserFunction]]:
+    ) -> Callable[..., frozendict[FunctionName, UserFunction]]:
         def spy(
             *,
             regime_name: RegimeName,
@@ -184,7 +184,7 @@ def _record_root_calls(
             laws: RegimeLaws,
             phase: Literal["solve", "simulate"],
             koopmans_aggregator: UserFunction | None = None,
-        ) -> MappingProxyType[str, UserFunction]:
+        ) -> frozendict[str, UserFunction]:
             roots = original(
                 regime_name=regime_name,
                 regime=regime,
@@ -198,6 +198,7 @@ def _record_root_calls(
         return spy
 
     monkeypatch.setattr(broadcast, "root_functions", make_spy("pruning"))
+    monkeypatch.setattr(processing_consumer, "root_functions", make_spy("pruning"))
     monkeypatch.setattr(model_processing, "root_functions", make_spy("usage"))
 
     Model(
@@ -232,9 +233,10 @@ def _make_regimes() -> dict[str, Regime]:
             "wage_group": _wage_group,
             "utility": CollectiveUtility(
                 utilities={
-                    "f": _utility_f_with_group,
                     "m": Phased(solve=_utility_m_solve, simulate=_utility_m_simulate),
-                }
+                    "f": _utility_f_with_group,
+                },
+                tie_order=("f", "m"),
             ),
         },
         derived_categoricals={"wage_group": DiscreteGrid(category_class=WageGroup)},
@@ -246,7 +248,8 @@ def _make_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_collective, "m": _utility_collective}
+                utilities={"m": _utility_collective, "f": _utility_collective},
+                tie_order=("f", "m"),
             )
         },
     )
@@ -255,7 +258,8 @@ def _make_regimes() -> dict[str, Regime]:
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_collective, "m": _utility_collective}
+                utilities={"m": _utility_collective, "f": _utility_collective},
+                tie_order=("f", "m"),
             )
         },
     )

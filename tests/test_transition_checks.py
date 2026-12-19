@@ -6,17 +6,18 @@ Enabled runtime checks raise independently of console verbosity.
 """
 
 import inspect
+import json
 import logging
 import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, NotRequired, Unpack
 from unittest.mock import Mock
 
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 from typing_extensions import TypedDict
 
 from _lcm import transition_checks as transition_checks_module
@@ -41,6 +42,7 @@ from _lcm.typing import (
     InitialConditions,
     RegimeNamesToIds,
     StateOrActionName,
+    read_only_host_array,
 )
 from _lcm.utils.logging import LogLevel
 from lcm import (
@@ -759,7 +761,7 @@ def test_state_validator_rejects_invalid_law_reading_function_output() -> None:
         model.solve(log_level="debug", params={"discount_factor": 0.95})
 
 
-def _half() -> FloatND:
+def _half() -> ContinuousState:
     return jnp.asarray(0.5)
 
 
@@ -962,11 +964,11 @@ def test_solve_fixed_inventory_charges_derived_categorical_codes(
     model = _budgeted_model_with_derived_law(phased=phased)
     codes = _derived_code_footprint(model=model, phased=phased)
     trees: list[FootprintTree] = []
-    original: Callable[..., MappingProxyType[int, int]] = (
+    original: Callable[..., frozendict[int, int]] = (
         backward_induction_module.concrete_device_bytes
     )
 
-    def record(*, tree: FootprintTree) -> MappingProxyType[int, int]:
+    def record(*, tree: FootprintTree) -> frozendict[int, int]:
         trees.append(tree)
         return original(tree=tree)
 
@@ -992,7 +994,7 @@ class _PreflightKwargs(TypedDict, closed=True):
     producers: NotRequired[ProfiledSimulationOperations | None]
     initial_conditions: InitialConditions
     flat_params: FlatParams
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     regime_names_to_ids: RegimeNamesToIds
     ages: TimeAxis
 
@@ -1401,7 +1403,7 @@ def _age_grid_next_wealth(*, wealth: ContinuousState) -> FloatND:
     return wealth + 10.0
 
 
-def _age_grid_health_from_draw(draw: dict[str, ScalarInt]) -> ScalarInt:
+def _age_grid_health_from_draw(draw: frozendict[str, ScalarInt]) -> ScalarInt:
     return draw["health"]
 
 
@@ -1644,7 +1646,7 @@ def test_validate_transitions_reports_an_unvalidated_law(
             function_params=function_params,
             inputs=inputs,
         )
-        return transition, MappingProxyType(
+        return transition, frozendict(
             {
                 name: value
                 for name, value in regime_params.items()
@@ -1668,3 +1670,60 @@ def test_validate_transitions_leaves_the_shared_logger_level() -> None:
         params={"discount_factor": 0.95}
     )
     assert shared.level == logging.WARNING
+
+
+def test_an_engine_hint_violation_in_the_speculative_pass_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An engine bug in the summarised pass is raised, not retried serially.
+
+    The serial retry exists to report a user law's first failure in order. A
+    pylcm function refusing its own hints is not a user law's failure.
+    """
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def refusing_summary_read(
+        self: transition_checks_module._ValidationSummary,
+        *,
+        memory: SimulationMemory | None,
+    ) -> tuple[bool, SimulationMemory | None]:
+        del self
+        read_only_host_array(value=json.loads('"not an array"'))
+        return True, memory
+
+    def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001
+        return jnp.array([0.4, 0.6])
+
+    monkeypatch.setattr(
+        transition_checks_module._ValidationSummary, "valid", refusing_summary_read
+    )
+    model = _model_with_state_probs(valid_probs)
+
+    with pytest.raises(BeartypeCallHintViolation, match="read_only_host_array"):
+        model.validate_transitions(params={"discount_factor": 0.95})
+
+
+def test_a_speculative_failure_the_serial_pass_does_not_reproduce_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed summarised pass is raised when the serial pass finds nothing."""
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def failing_summary_read(
+        self: transition_checks_module._ValidationSummary,
+        *,
+        memory: SimulationMemory | None,
+    ) -> tuple[bool, SimulationMemory | None]:
+        del self, memory
+        raise RuntimeError("speculative sentinel")
+
+    def valid_probs(health: DiscreteState) -> FloatND:  # noqa: ARG001
+        return jnp.array([0.4, 0.6])
+
+    monkeypatch.setattr(
+        transition_checks_module._ValidationSummary, "valid", failing_summary_read
+    )
+    model = _model_with_state_probs(valid_probs)
+
+    with pytest.raises(RuntimeError, match="speculative sentinel"):
+        model.validate_transitions(params={"discount_factor": 0.95})

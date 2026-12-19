@@ -10,7 +10,12 @@ serves as the reference route.
 """
 
 import dataclasses
+import os
+import subprocess
+import sys
+import textwrap
 from collections.abc import Callable, Hashable, Mapping
+from pathlib import Path
 from typing import Any, cast
 
 import jax
@@ -23,6 +28,9 @@ import _lcm.simulation.simulate as simulation
 import lcm_examples.iskhakov_et_al_2017 as iskhakov
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import host_operations
+from _lcm.simulation.dissolution_route import DissolutionFallback
+from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.value_reads import PeriodSimulationReads
 from _lcm.typing import PytreeValue, StatesPerRegime
 from lcm import (
     AgeGrid,
@@ -63,6 +71,7 @@ from tests.test_models.deterministic.dcegm_variants import (
 pytestmark = pytest.mark.slow
 
 _N_PERIODS = 4
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _EGM_REGIMES = ("working_life", "retirement")
 
 
@@ -78,7 +87,7 @@ def _model(*, replay: str, execution_config: ExecutionConfig | None = None) -> M
         },
         ages=ages,
         regime_id_class=base.RegimeId,
-        initial_nodes=((40, "working_life"), (40, "retirement")),
+        initial_nodes={40: ("working_life", "retirement")},
         execution_config=ExecutionConfig()
         if execution_config is None
         else execution_config,
@@ -98,7 +107,7 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     running: list[str] = []
     executed: list[str] = []
     run_regime = simulation._simulate_regime_in_period
-    run_program = simulation.execute_simulation_program
+    run_program = simulation.execute_unit_program
 
     def record_regime(
         **kwargs: Any,  # noqa: PAN002 - forwards whatever the regime step receives
@@ -111,6 +120,9 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         Int1D,
         Int1D | None,
         Int1D | None,
+        tuple[DissolutionFallback, ...],
+        PeriodSimulationReads,
+        SimulationMemory | None,
     ]:
         running.append(kwargs["regime_name"])
         try:
@@ -122,13 +134,13 @@ def _decision_program_owners(*, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         *,
         family: str,
         **kwargs: Any,  # noqa: PAN002 - forwards whatever the program receives
-    ) -> PytreeValue:
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
         if family == "decision":
             executed.append(running[-1])
         return run_program(family=family, **kwargs)
 
     monkeypatch.setattr(simulation, "_simulate_regime_in_period", record_regime)
-    monkeypatch.setattr(simulation, "execute_simulation_program", record_program)
+    monkeypatch.setattr(simulation, "execute_unit_program", record_program)
     return executed
 
 
@@ -408,13 +420,13 @@ def _node_state_model(
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states=done_states,
                 functions={
                     "utility": _health_bequest if with_health else _node_bequest
                 },
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -539,8 +551,8 @@ def _work_branch_model(*, work_cost: float = 0.1) -> Model:
     alive = ConsumptionSavingsRegime(
         states={"wealth": LinSpacedGrid(start=1.0, stop=5.0, n_points=5)},
         actions={
-            "consumption": LinSpacedGrid(start=0.5, stop=6.0, n_points=12),
             "work": DiscreteGrid(category_class=_Work),
+            "consumption": LinSpacedGrid(start=0.5, stop=6.0, n_points=12),
         },
         functions={
             "utility": _work_utility,
@@ -559,11 +571,11 @@ def _work_branch_model(*, work_cost: float = 0.1) -> Model:
     )
     return Model(
         regimes={
-            "alive": alive,
             "done": Regime(
                 states={"wealth": _NODE_SAVINGS_GRID},
                 functions={"utility": _node_bequest},
             ),
+            "alive": alive,
         },
         n_periods=2,
         initial_nodes=InitialNodes(by_period={0: "alive"}),
@@ -647,9 +659,9 @@ def _producer_identity(regime: object) -> Hashable:  # noqa: PAN001 - any bound 
 def test_a_regime_bound_to_another_executor_keys_the_same_producer() -> None:
     """A dispatch copy differing only in its executor shares the producer key.
 
-    `_bind_unit_executor` rebinds every dispatched regime to its unit executor;
-    a producer that binds that copy must still find the model regime's
-    executable. Any other difference keeps the keys apart.
+    A runtime regime bound for another compile width is such a copy; a producer
+    that binds it must still find the model regime's executable. Any other
+    difference keeps the keys apart.
     """
     model = _node_state_model()
     regime = model._regimes["alive"]
@@ -714,3 +726,87 @@ def test_constrained_segment_below_the_row_is_read_without_the_grid_argmax(
         # rounds, and `R - floor` is exact against the stored value.
         held = float(near_floor["wealth"].iloc[0])
         np.testing.assert_allclose(consumption, held - 1.0 - 0.5, rtol=1e-6)
+
+
+_TARGET_PARAMS_SCRIPT = textwrap.dedent(
+    """
+    import sys
+
+    import jax
+    import numpy as np
+
+    from lcm import ExecutionConfig
+    from tests.simulation.test_egm_policy_first_replay import (
+        _IN_SUPPORT_WEALTH,
+        _model,
+        _simulate,
+    )
+
+    n_devices, out = int(sys.argv[1]), sys.argv[2]
+    assert jax.device_count() == n_devices, jax.devices()
+
+    model = _model(
+        replay="candidate",
+        execution_config=ExecutionConfig(device_memory_bytes=2**30),
+    )
+    placed = {
+        name: model._regimes[name].solution.submesh_device_ids
+        for name in ("working_life", "retirement")
+    }
+    if n_devices > 1:
+        # The condition under test: `working_life` reads the params of its
+        # transition target `retirement`, which sits on another device.
+        assert placed["working_life"] != placed["retirement"], placed
+    frame = _simulate(model=model, wealth=np.append(_IN_SUPPORT_WEALTH, 1000.0))
+
+    def comparable(column):
+        return column.astype(str) if column.dtype == object else column
+
+    np.savez(
+        out,
+        **{column: comparable(frame[column].to_numpy()) for column in frame.columns},
+    )
+    print("TARGET-PARAMS-OK", placed)
+    """
+)
+
+
+def _budgeted_simulation(*, n_devices: int, out: Path) -> dict[str, np.ndarray]:
+    env = {
+        **os.environ,
+        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+        "JAX_NUM_CPU_DEVICES": str(n_devices),
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _TARGET_PARAMS_SCRIPT, str(n_devices), str(out)],
+        capture_output=True,
+        text=True,
+        cwd=_REPO_ROOT,
+        env=env,
+        check=False,
+        timeout=600,
+    )
+    assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-2000:]
+    assert "TARGET-PARAMS-OK" in result.stdout, result.stdout[-2000:]
+    with np.load(out, allow_pickle=False) as stored:
+        return {key: stored[key] for key in stored.files}
+
+
+def test_budgeted_reader_of_target_params_on_another_device_matches_one_device(
+    tmp_path: Path,
+) -> None:
+    """A DC-EGM regime reads its transition target's params across devices.
+
+    Under a device-memory budget every parameter root is committed to its
+    regime's devices. `working_life` evaluates `retirement`'s transition law,
+    so it needs `retirement`'s params on its own device: they must arrive as an
+    admitted copy in its parameter view, and the simulated panel is bitwise the
+    one-device panel.
+    """
+    reference = _budgeted_simulation(n_devices=1, out=tmp_path / "one-device.npz")
+    placed = _budgeted_simulation(n_devices=2, out=tmp_path / "two-devices.npz")
+
+    assert placed.keys() == reference.keys()
+    for key, expected in reference.items():
+        np.testing.assert_array_equal(placed[key], expected, err_msg=key)

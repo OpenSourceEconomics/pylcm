@@ -174,3 +174,20 @@ def test_final_manifest_check_does_not_reuse_discovery_bytes() -> None:
         manifest.write_text("{}")
         with pytest.raises(ValueError, match="manifest changed"):
             check_capture_chunks(source, reads=reads)
+
+
+def test_frozen_document_owns_its_observed_json(tmp_path: Path) -> None:
+    """Neither a discovery alias nor a caller may rewrite the observed document."""
+    from _lcm_regime_finder.input_reads import ReadDiscovery
+
+    source = tmp_path / "input.json"
+    source.write_text('{"a": {"b": [1]}}')
+    discovery = ReadDiscovery()
+    alias = discovery.document(source)
+    reads = discovery.freeze()
+    alias["a"]["b"][0] = 2
+    assert reads.document(source) == {"a": {"b": [1]}}
+    reads.document(source)["a"]["b"].append(3)
+    source.write_text('{"a": {"b": [4]}}')
+    assert reads.document(source) == {"a": {"b": [1]}}
+    assert reads.document(source, fresh=True) == {"a": {"b": [4]}}

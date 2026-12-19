@@ -14,7 +14,7 @@ user-declared constraint.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from dags import get_annotations, with_signature
 from dags.annotations import ensure_annotations_are_strings
@@ -31,14 +31,9 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from lcm.solvers import DCEGM, EGM, NBEGM, NEGM, NNBEGM
-
-if TYPE_CHECKING:
-    from _lcm.solution.nbegm import _BoundNBEGM
-    from _lcm.solution.nnbegm import _BoundNNBEGM
-else:
-    _BoundNBEGM = NBEGM
-    _BoundNNBEGM = NNBEGM
 from lcm.typing import BoolND, FloatND
+lazy from _lcm.solution.nbegm import _BoundNBEGM
+lazy from _lcm.solution.nnbegm import _BoundNNBEGM
 
 # Solvers whose 1-D liquid step enforces the borrowing limit intrinsically.
 INTRINSIC_BUDGET_SOLVERS = (EGM, DCEGM, NEGM, NBEGM, NNBEGM)
@@ -111,9 +106,8 @@ def get_intrinsic_budget_constraint(
 
     constraint = with_signature(
         args={
-            action_name: _find_annotation_of_arg(
-                functions=functions, arg_name=action_name
-            ),
+            # The endogenous-grid solvers' margin is a continuous action.
+            action_name: "ContinuousAction",
             resources_name: ensure_annotations_are_strings(
                 get_annotations(_representative(functions[resources_name]))
             )["return"],
@@ -177,23 +171,3 @@ def _representative(func: EconFunction) -> EconFunction:
     if isinstance(func, PeriodizedEconFunction):
         return func.representative
     return func
-
-
-def _find_annotation_of_arg(
-    *,
-    functions: EconFunctionsMapping,
-    arg_name: StateOrActionName,
-) -> str:
-    """Return the annotation the regime's functions use for one argument.
-
-    The DAG's annotation-consistency check requires every consumer of a leaf
-    to agree on its annotation, so the synthesized constraint copies it from
-    the first regime function that declares the argument. Falls back to
-    `"FloatND"` when no function annotates it.
-    """
-    for func in functions.values():
-        annotations = ensure_annotations_are_strings(get_annotations(func))
-        annotation = annotations.get(arg_name, "no_annotation_found")
-        if annotation != "no_annotation_found":
-            return annotation
-    return "FloatND"

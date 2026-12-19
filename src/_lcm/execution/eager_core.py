@@ -1,10 +1,8 @@
 """Place eager inputs and mapped computations before executing a numerical core."""
 
 import functools
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import cast
+from collections.abc import Callable
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -20,9 +18,9 @@ def make_eager_core(
     *,
     program: ResolvedCoreProgram,
     execution_sharding: jax.sharding.Sharding,
-    internal_input_templates: Mapping[
+    internal_input_templates: frozendict[
         ReferenceName, PytreeValue | ShapeDtypePytree
-    ] = MappingProxyType({}),
+    ] = frozendict({}),
 ) -> Callable[..., PytreeValue]:
     """Bind the same function and static widths, retaining only input descriptors."""
     if any(
@@ -63,18 +61,26 @@ def make_eager_core(
     )
     return _EagerCore(
         function=functools.partial(program.function, **program.static_kwargs),
-        # Both trees were checked above to hold only shape descriptors.
-        arguments=cast(
-            "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(program.arguments)),
-        ),
-        internal_input_templates=cast(
-            "Mapping[ReferenceName, ShapeDtypePytree]",
-            MappingProxyType(dict(internal_input_templates)),
-        ),
+        arguments=_shape_trees(trees=program.arguments),
+        internal_input_templates=_shape_trees(trees=internal_input_templates),
         device=devices[0],
         mesh=mesh,
     )
+
+
+def _shape_trees[Tree](
+    *, trees: frozendict[ReferenceName, Tree]
+) -> frozendict[ReferenceName, ShapeDtypePytree]:
+    """Return `trees`, each leaf checked to be a shape descriptor."""
+    return frozendict(
+        {name: jax.tree.map(_shape_leaf, tree) for name, tree in trees.items()}
+    )
+
+
+def _shape_leaf[Leaf](leaf: Leaf) -> jax.ShapeDtypeStruct:
+    if not isinstance(leaf, jax.ShapeDtypeStruct):
+        raise ExecutionPlanningError("An eager core requires abstract input layouts.")
+    return leaf
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -83,9 +89,9 @@ class _EagerCore:
 
     function: Callable[..., PytreeValue]
     """Original numerical body with its declared static widths bound."""
-    arguments: Mapping[ReferenceName, ShapeDtypePytree]
+    arguments: frozendict[ReferenceName, ShapeDtypePytree]
     """Input descriptor tree; no concrete runtime operands are retained."""
-    internal_input_templates: Mapping[ReferenceName, ShapeDtypePytree]
+    internal_input_templates: frozendict[ReferenceName, ShapeDtypePytree]
     """Producer metadata; absent sharding preserves the guarded producer layout."""
     device: jax.Device
     """Default device for eager constants in this core."""
@@ -93,11 +99,37 @@ class _EagerCore:
     """Equivalent Explicit mesh for mapped-axis propagation, when sharded."""
 
     def __call__(self, **arguments: PytreeValue) -> PytreeValue:
-        """Place operands first and return the numerical function's exact tree."""
-        placement = _EagerPlacement(core=self)
+        """Place operands first and return the numerical function's exact tree.
+
+        One placement per original identity and complete destination descriptor
+        is shared within the call; the memo is local and emptied at exit.
+        """
+        results: dict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = {}
+
+        # keyword-only-exempt: library-callback=jax.tree.map
+        def place(value: PytreeValue, template: jax.ShapeDtypeStruct) -> jax.Array:
+            """Share placements while validating each occurrence's metadata."""
+            key = (id(value), template)
+            if key not in results:
+                results[key] = self.place_operand(value=value, template=template)
+            placed = results[key]
+            if (
+                placed.shape != template.shape
+                or placed.dtype != template.dtype
+                or placed.weak_type != template.weak_type
+            ):
+                raise ExecutionPlanningError(
+                    "An eager operand changed its planned shape, dtype or weak typing."
+                )
+            return placed
+
+        # keyword-only-exempt: library-callback=jax.tree.map
+        def internal(value: PytreeValue, template: jax.ShapeDtypeStruct) -> jax.Array:
+            return place(value, _internal_template(value=value, template=template))
+
         try:
             placed = jax.tree.map(
-                placement,
+                place,
                 {
                     name: value
                     for name, value in arguments.items()
@@ -107,7 +139,7 @@ class _EagerCore:
             )
             placed.update(
                 jax.tree.map(
-                    placement.internal,
+                    internal,
                     {name: arguments[name] for name in self.internal_input_templates},
                     dict(self.internal_input_templates),
                 )
@@ -115,10 +147,30 @@ class _EagerCore:
             with jax.default_device(self.device):
                 if self.mesh is not None:
                     with jax.set_mesh(self.mesh):
-                        return self.function(**placed)
-                return self.function(**placed)
+                        output = self.function(**placed)
+                else:
+                    output = self.function(**placed)
         finally:
-            placement.results.clear()
+            results.clear()
+        # A leaf the body built from constants alone is born uncommitted on the
+        # default device, and JAX would move it to whatever committed operand it
+        # meets later: commit it to the core's placement, so it never leaves
+        # without a declared read.
+        if not any(
+            isinstance(leaf, jax.Array) and not leaf.committed
+            for leaf in jax.tree.leaves(output)
+        ):
+            return output
+        return jax.tree.map(self._committed, output)
+
+    def _committed[Leaf](self, leaf: Leaf) -> Leaf | jax.Array:
+        """Return `leaf` committed to the core's placement, replicated on a mesh."""
+        if not isinstance(leaf, jax.Array) or leaf.committed:
+            return leaf
+        return jax.device_put(
+            leaf,
+            self.device if self.mesh is None else jax.NamedSharding(self.mesh, jax.P()),
+        )
 
     def place_operand(
         self, *, value: PytreeValue, template: jax.ShapeDtypeStruct
@@ -179,52 +231,25 @@ class _EagerCore:
         )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _EagerPlacement:
-    """Transient tree callback; its concrete memo is cleared at every call exit."""
+def _internal_template(
+    *, value: PytreeValue, template: jax.ShapeDtypeStruct
+) -> jax.ShapeDtypeStruct:
+    """Use an internal producer's actual guarded layout when tracing omitted it.
 
-    core: _EagerCore
-    """Immutable numerical callable and layout metadata for this invocation."""
-    results: dict[tuple[int, jax.ShapeDtypeStruct], jax.Array] = field(
-        default_factory=dict
+    PlannedCore checks the producer's output placement before its consumer
+    runs. The abstract trace supplies shape, dtype and weak typing, but may
+    omit sharding. Only these declared producer inputs use their live layout;
+    ordinary arguments always require an explicit planned input layout.
+    """
+    if template.sharding is not None:
+        return template
+    if not isinstance(value, jax.Array):
+        raise ExecutionPlanningError(
+            "An eager internal input requires an actual JAX producer array."
+        )
+    return jax.ShapeDtypeStruct(
+        template.shape,
+        template.dtype,
+        weak_type=template.weak_type,
+        sharding=value.sharding,
     )
-    """One placement per original identity and complete destination descriptor."""
-
-    # keyword-only-exempt: library-callback=jax.tree.map
-    def internal(self, value: PytreeValue, template: jax.ShapeDtypeStruct) -> jax.Array:
-        """Use an internal producer's actual guarded layout when tracing omitted it.
-
-        PlannedCore checks the producer's output placement before its consumer
-        runs. The abstract trace supplies shape, dtype and weak typing, but may
-        omit sharding. Only these declared producer inputs use their live layout;
-        ordinary arguments always require an explicit planned input layout.
-        """
-        if template.sharding is None:
-            if not isinstance(value, jax.Array):
-                raise ExecutionPlanningError(
-                    "An eager internal input requires an actual JAX producer array."
-                )
-            template = jax.ShapeDtypeStruct(
-                template.shape,
-                template.dtype,
-                weak_type=template.weak_type,
-                sharding=value.sharding,
-            )
-        return self(value, template)
-
-    # keyword-only-exempt: library-callback=jax.tree.map
-    def __call__(self, value: PytreeValue, template: jax.ShapeDtypeStruct) -> jax.Array:
-        """Share placements while validating each occurrence's numerical metadata."""
-        key = (id(value), template)
-        if key not in self.results:
-            self.results[key] = self.core.place_operand(value=value, template=template)
-        placed = self.results[key]
-        if (
-            placed.shape != template.shape
-            or placed.dtype != template.dtype
-            or placed.weak_type != template.weak_type
-        ):
-            raise ExecutionPlanningError(
-                "An eager operand changed its planned shape, dtype or weak typing."
-            )
-        return placed

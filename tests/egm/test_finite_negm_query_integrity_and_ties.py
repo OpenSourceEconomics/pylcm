@@ -150,11 +150,12 @@ def test_nonfinite_actual_resources_are_not_economic_emptiness(
     """Invalid actual budgets retain a mandatory query error across predicate masks."""
     query, pool = make_canonical_query(false_predicate=false_predicate)
     assert len(query.predicates) == int(false_predicate)
-    pool = {**pool, "liquid": jnp.asarray(resource)}
+    pool = frozendict({**pool, "liquid": jnp.asarray(resource)})
     if false_predicate:
         assert not bool(_evaluate(function=query.predicates[0], pool=pool))
     actual = _evaluate(
-        function=query.resources, pool={**pool, "new_stock": jnp.asarray(0.0)}
+        function=query.resources,
+        pool=frozendict({**pool, "new_stock": jnp.asarray(0.0)}),
     )
     if math.isnan(resource):
         assert bool(jnp.isnan(actual))
@@ -170,7 +171,8 @@ def test_false_predicate_with_finite_resources_is_economically_empty() -> None:
     assert len(query.predicates) == 1
     assert not bool(_evaluate(function=query.predicates[0], pool=pool))
     actual = _evaluate(
-        function=query.resources, pool={**pool, "new_stock": jnp.asarray(0.0)}
+        function=query.resources,
+        pool=frozendict({**pool, "new_stock": jnp.asarray(0.0)}),
     )
     np.testing.assert_array_equal(actual, 1.25)
     result = _read(query=query, pool=pool, bank=_bank(query=query, keeper_row=False))
@@ -236,7 +238,7 @@ def test_mixed_corner_exact_tie_keeps_canonical_keeper_row(
 ) -> None:
     """A maximum tie with an actual corner preserves keeper row identity and M."""
     query, pool = make_canonical_query(flow_utility=flow_utility)
-    adjusted = {**pool, "new_stock": jnp.asarray(1.0)}
+    adjusted = frozendict({**pool, "new_stock": jnp.asarray(1.0)})
     resources = _evaluate(function=query.resources, pool=adjusted)
     np.testing.assert_array_equal(resources, 1.0)
     corner = query.build_preferences(adjusted).utility(resources)
@@ -255,7 +257,7 @@ def test_mixed_corner_exact_tie_keeps_canonical_keeper_row(
 def test_same_outer_row_precedes_its_exact_corner_tie() -> None:
     """An ordinary tuple keeps its associated M when its own corner has equal V."""
     query, pool = make_canonical_query()
-    chosen = {**pool, "new_stock": jnp.asarray(0.0)}
+    chosen = frozendict({**pool, "new_stock": jnp.asarray(0.0)})
     resources = _evaluate(function=query.resources, pool=chosen)
     keeper_value = query.build_preferences(chosen).utility(resources)
     bank = _bank(query=query, keeper_row=True, keeper_value=keeper_value)
@@ -282,7 +284,7 @@ def test_multiple_exact_corner_ties_follow_canonical_outer_order(
     values = []
     marginals = []
     for outer in (0.0, 1.0, 2.0):
-        chosen = {**pool, "new_stock": jnp.asarray(outer)}
+        chosen = frozendict({**pool, "new_stock": jnp.asarray(outer)})
         resources = _evaluate(function=query.resources, pool=chosen)
         preferences = query.build_preferences(chosen)
         values.append(preferences.utility(resources))
@@ -362,7 +364,7 @@ def test_full_three_jet_mixed_tie_uses_canonical_pointwise_owner(
     assert bool(raw.ordinary.supported)
     np.testing.assert_array_equal(raw.ordinary.value, 0.0)
     np.testing.assert_array_equal(raw.ordinary.marginal, 35.0 / 32.0)
-    adjusted = {**pool, "new_stock": jnp.asarray(1.0)}
+    adjusted = frozendict({**pool, "new_stock": jnp.asarray(1.0)})
     preferences = query.build_preferences(adjusted)
     np.testing.assert_array_equal(preferences.utility(jnp.asarray(1.0)), 0.0)
     np.testing.assert_array_equal(
@@ -421,7 +423,7 @@ def test_tied_corner_presence_survives_its_local_row_priority(
         owner_id=data.owner_id.at[:, 1].set(second.owner_id),
         side_id=data.side_id.at[:, 1].set(second.side_id),
     )
-    adjusted = {**pool, "new_stock": jnp.asarray(1.0)}
+    adjusted = frozendict({**pool, "new_stock": jnp.asarray(1.0)})
     np.testing.assert_array_equal(
         query.build_preferences(adjusted).utility(jnp.asarray(1.0)), 0.0
     )
@@ -441,7 +443,7 @@ def test_tied_corner_presence_survives_its_local_row_priority(
 def test_pointwise_corner_tie_keeps_signed_passive_marginal_algebra() -> None:
     """Each node's canonical tuple is chosen before signed passive extrapolation."""
     query, pool = make_canonical_query()
-    pool = {**pool, "stock": jnp.asarray(-0.5)}
+    pool = frozendict({**pool, "stock": jnp.asarray(-0.5)})
     grid, value, marginal, data = _bank(query=query, keeper_row=True)
     marginal = marginal.at[1, 0].set(jnp.where(jnp.isfinite(grid[1, 0]), 19.0, jnp.nan))
     floor, _, bound_status = query.evaluate_floor(pool=pool)
@@ -451,7 +453,7 @@ def test_pointwise_corner_tie_keeps_signed_passive_marginal_algebra() -> None:
     # set per node: W_r = -u(resources_r - floor).
     nodes = []
     for stock in (0.0, 1.0):
-        adjusted = {**pool, "stock": jnp.asarray(stock), "new_stock": 1.0}
+        adjusted = frozendict({**pool, "stock": jnp.asarray(stock), "new_stock": 1.0})
         resources = _evaluate(function=query.resources, pool=adjusted)
         nodes.append(query.build_preferences(adjusted).utility(resources - floor))
     corners = jnp.stack(nodes)

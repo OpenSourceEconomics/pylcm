@@ -6,8 +6,10 @@ from pathlib import Path
 from networkx import DiGraph
 
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue
+from _lcm.utils.containers import freeze_json
 from _lcm_regime_finder.layout_search import analyze_layouts as _analyze_layouts
+from _lcm_regime_finder.records import JSONValue
 from lcm.model import Model
 from lcm.regime_analysis import (
     FactsBackend,
@@ -21,6 +23,8 @@ from lcm.regime_analysis import (
 )
 from lcm.regime_analysis import result_from_report as _result_from_report
 from lcm.typing import Phase
+lazy from _lcm_regime_finder import find_regimes as analyze
+lazy from _lcm_regime_finder.production_render import write_production_report
 
 __all__ = [
     "LinearRegimeCostModel",
@@ -37,10 +41,9 @@ __all__ = [
 ]
 
 
-# keyword-only-exempt: primary-argument=model
 def analyze_regime_structure(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
     cost_model: LinearRegimeCostModel | None = None,
 ) -> RegimeAnalysisResult:
@@ -65,8 +68,6 @@ def analyze_regime_structure(
         The typed analysis result.
 
     """
-    from _lcm_regime_finder import find_regimes as analyze  # noqa: PLC0415
-
     selected_cost = LinearRegimeCostModel() if cost_model is None else cost_model
     report = analyze(
         model,
@@ -74,11 +75,10 @@ def analyze_regime_structure(
         recommendation=selected_cost.as_recommendation(),
     )
     report["cost_model"] = selected_cost.as_recommendation()
-    return _result_from_report(report, cost_model=selected_cost)
+    return _result_from_report(report=report, cost_model=selected_cost)
 
 
-# keyword-only-exempt: primary-argument=model
-def digraph(model: Model, *, phase: Phase | None = None) -> DiGraph:
+def digraph(*, model: Model, phase: Phase | None = None) -> DiGraph:
     """Return an independent view of effective next-period regime transitions.
 
     Nodes are `(age, regime_name)` pairs using exact age labels, or
@@ -162,13 +162,12 @@ def digraph(model: Model, *, phase: Phase | None = None) -> DiGraph:
     return result
 
 
-# keyword-only-exempt: primary-argument=model
 def find_regimes(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
     output: Path | None = None,
-) -> dict[str, JSONValue]:
+) -> frozendict[str, FrozenJSONValue]:
     """Search and check the layout curve of a constructed model.
 
     The search uses the original solve and simulate declarations and grid sizes.
@@ -184,34 +183,28 @@ def find_regimes(
         output: Optional new directory for the HTML and JSON reports.
 
     Returns:
-        The analysis report: the layout curve, its check and the recommendation.
+        The analysis report: the layout curve, its check and the recommendation, as
+        a frozen JSON tree (`frozendict` objects, `tuple` arrays). `json.dumps`
+        serializes it as it is.
 
     Raises:
         FileExistsError: If the requested report directory already exists.
 
     """
-    # Import the analysis engine only when explicitly requested.
-    from _lcm_regime_finder import find_regimes as analyze  # noqa: PLC0415
-
     report = analyze(model, facts_backend=facts_backend)
     if output is not None:
-        from _lcm_regime_finder.production_render import (  # noqa: PLC0415
-            write_production_report,
-        )
-
         output.mkdir(parents=True)
         write_production_report(report, output)
-    return report
+    return freeze_json(report)
 
 
-# keyword-only-exempt: primary-argument=model
 def layout_curve(
-    model: Model,
     *,
+    model: Model,
     facts_backend: FactsBackend,
-    limits: Mapping[str, JSONValue] | None = None,
+    limits: Mapping[str, int | float] | None = None,
     price: Iterable[dict[str, JSONValue]] = (),
-) -> dict[str, JSONValue]:
+) -> frozendict[str, FrozenJSONValue]:
     """Run the Supplement's layout search alone and return its layout curve.
 
     There is no source check, no layout check and no recommendation; use
@@ -230,9 +223,11 @@ def layout_curve(
             `statuses`.
 
     Returns:
-        The `supplement-layout-curve/v1` record with its phase timings.
+        The `supplement-layout-curve/v1` record with its phase timings, as a frozen
+        JSON tree (`frozendict` objects, `tuple` arrays). `json.dumps` serializes it
+        as it is.
 
     """
-    return _analyze_layouts(
-        model, facts_backend=facts_backend, limits=limits, price=price
+    return freeze_json(
+        _analyze_layouts(model, facts_backend=facts_backend, limits=limits, price=price)
     )

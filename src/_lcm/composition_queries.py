@@ -4,9 +4,8 @@ import hashlib
 import inspect
 import math
 from collections.abc import Callable, Hashable, Mapping
-from dataclasses import dataclass, field, fields, is_dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from itertools import product
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -20,6 +19,7 @@ from _lcm.composition_actions import (
     compares_at_optimum,
     composition_action_for_phase,
     composition_action_functions,
+    resolved_projection,
 )
 from _lcm.current_iid import CurrentIIDPlan
 from _lcm.engine import Regime
@@ -49,7 +49,8 @@ from _lcm.renegotiation import (
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.solution.grid_search import GridSearch
 from _lcm.time import landing_step, period_of_step
-from _lcm.typing import PytreeValue, QualifiedName
+from _lcm.typing import PytreeValue, QualifiedName, QueryKey
+from _lcm.utils.containers import by_position, in_message_order, unique_in_order
 from _lcm.utils.functools import (
     ComposedProjection,
     NamedOperand,
@@ -57,6 +58,7 @@ from _lcm.utils.functools import (
 from _lcm.utils.functools import (
     call_with_declared_arguments as _call,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.composition_actions import (
     CompositionAction,
     Consent,
@@ -78,6 +80,14 @@ from lcm.typing import (
     StateName,
     UserFunction,
 )
+lazy from _lcm.model_graph import _composition_action_is_statically_unavailable
+lazy from _lcm.query_information import (
+    _composition_action_available,
+    _frame_shocks,
+    stay_read_shocks,
+)
+lazy from _lcm.regime_building.processing import _rename_params_to_qnames
+lazy from _lcm.shock_projection import _law_record, validate_observed_laws
 
 # Whether the solve's composition action graphs mark the outside reads proved aligned.
 # Read once per lowering when the model is built; simulation and participation graphs
@@ -94,7 +104,7 @@ _COLLAPSE_UNAVAILABLE_NODES: bool = True
 def _predicate(
     *,
     function: Callable[..., PytreeValue],
-    operands: Mapping[ReferenceName, PytreeValue],
+    operands: frozendict[ReferenceName, PytreeValue],
 ) -> BoolND:
     """Return a scalar Boolean, without reducing undeclared axes."""
     value = jnp.asarray(_call(function=function, operands=operands))
@@ -118,9 +128,9 @@ class _CompositionReducer:
     """Canonical source tuple order, or self for a singleton."""
     declaration: CompositionAction | None
     """The regime's composition action in the current phase, or None."""
-    targets: Mapping[MemberName, tuple[str, int]]
+    targets: frozendict[MemberName, tuple[str, int]]
     """Member to producer operand and destination member index."""
-    adjustments: Mapping[MemberName, Callable[..., PytreeValue]]
+    adjustments: frozendict[MemberName, Callable[..., PytreeValue]]
     """Source-context utility adjustments, evaluated once in each payoff."""
     available: Callable[..., PytreeValue] | None
     """Source-context predicate; None means available."""
@@ -142,16 +152,38 @@ class _CompositionReducer:
             raise RegimeInitializationError(
                 "Composition action alternatives must fit stable int32 IDs."
             )
-        for name in ("targets", "adjustments"):
-            object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
+
+    def operand_order(self) -> tuple[str, ...]:
+        """Visit members, consent reads and candidate grids in declaration order.
+
+        Several operands can share a producer, so its ordinal alone cannot
+        distinguish their names.
+        """
+        targets = (
+            (self.targets,)
+            if self.transfer is None
+            else (self.targets, *self.transfer.targets)
+        )
+        return unique_in_order(
+            (
+                *(
+                    row[member][0]
+                    for row in targets
+                    for member in self.members
+                    if member in row
+                ),
+                *(() if self.consent_read is None else self.consent_read[:2]),
+                *(() if self.renegotiation is None else self.renegotiation.operands),
+            )
+        )
 
     def composition_actions(
         self,
-    ) -> dict[
+    ) -> frozendict[
         int,
         tuple[
-            Mapping[MemberName, tuple[str, int]],
-            Mapping[MemberName, Callable[..., PytreeValue]],
+            frozendict[MemberName, tuple[str, int]],
+            frozendict[MemberName, Callable[..., PytreeValue]],
         ],
     ]:
         """Each composition action ID with its members' reads and adjustments.
@@ -159,29 +191,33 @@ class _CompositionReducer:
         The composition action at the default takes the ID after the stay actions; a
         separation at candidate transfer `k` takes the `k`-th ID after that.
         """
-        composition_actions = {self.n_actions: (self.targets, self.adjustments)}
-        if self.transfer is not None:
-            composition_actions.update(
-                {
-                    self.n_actions + 1 + index: pair
-                    for index, pair in enumerate(
-                        zip(
-                            self.transfer.targets,
-                            self.transfer.adjustments,
-                            strict=True,
+        return frozendict(
+            {
+                self.n_actions: (self.targets, self.adjustments),
+                **(
+                    {}
+                    if self.transfer is None
+                    else {
+                        self.n_actions + 1 + index: pair
+                        for index, pair in enumerate(
+                            zip(
+                                self.transfer.targets,
+                                self.transfer.adjustments,
+                                strict=True,
+                            )
                         )
-                    )
-                }
-            )
-        return composition_actions
+                    }
+                ),
+            }
+        )
 
     def _payoffs(
         self,
         *,
-        operands: Mapping[ReferenceName, PytreeValue],
-        targets: Mapping[MemberName, tuple[str, int]] | None = None,
-        adjustments: Mapping[MemberName, Callable[..., PytreeValue]] | None = None,
-    ) -> tuple[dict[str, FloatND], BoolND, dict[str, BoolND]]:
+        operands: frozendict[ReferenceName, PytreeValue],
+        targets: frozendict[MemberName, tuple[str, int]] | None = None,
+        adjustments: frozendict[MemberName, Callable[..., PytreeValue]] | None = None,
+    ) -> tuple[frozendict[str, FloatND], BoolND, frozendict[str, BoolND]]:
         """Each member's outside payoff, by default at the composition action's reads.
 
         Also returns whether each member's payoff is resolved: true where the
@@ -222,7 +258,7 @@ class _CompositionReducer:
                 value = value + adjustment
             payoffs[member] = value
             resolved[member] = ~active | (answer[3] & ~jnp.isnan(value))
-        return payoffs, active, resolved
+        return frozendict(payoffs), active, frozendict(resolved)
 
     def keep(self, **operands: PytreeValue) -> BoolND:
         """Apply built-in dissolution thresholds before the common stay argmax.
@@ -235,12 +271,17 @@ class _CompositionReducer:
         if not isinstance(rule, PCOnActions):
             return jnp.asarray(a=True)
         q = cast("FloatND", operands["q"])
-        payoffs, active, _ = self._payoffs(operands=operands)
+        frozen = frozendict(operands)
+        payoffs, active, _ = self._payoffs(operands=frozen)
         threshold = jnp.stack(tuple(payoffs[member] for member in self.members))
         comparisons = q >= threshold if rule.tie == "stay" else q > threshold
-        return ~active | jnp.all(comparisons | self._undefined(operands=operands))
+        return ~active | jnp.all(comparisons | self._undefined(operands=frozen))
 
-    def _undefined(self, *, operands: Mapping[ReferenceName, PytreeValue]) -> BoolND:
+    def _undefined(
+        self,
+        *,
+        operands: frozendict[ReferenceName, PytreeValue],
+    ) -> BoolND:
         """Mark each member whose destination has no feasible action.
 
         Such a member's value of the outside option is `-inf`. It accepts every
@@ -257,18 +298,19 @@ class _CompositionReducer:
     def __call__(self, **operands: PytreeValue) -> PolicyAnswer:
         """Route weak dissolution or strict consent, preserving common tuple/ID."""
         stay = cast("PolicyAnswer", operands["answer"])
-        payoffs, active, resolved = self._payoffs(operands=operands)
-        valid = jnp.all(jnp.stack((*resolved.values(), stay[3])))
+        frozen = frozendict(operands)
+        payoffs, active, resolved = self._payoffs(operands=frozen)
+        valid = jnp.all(jnp.stack((*resolved.values(), stay[3])))  # noqa: MOR003 - reduced by `jnp.all`, order-free
         if self.renegotiation is not None:
             return self._renegotiated(
-                operands=operands, payoffs=payoffs, active=active, valid=valid
+                operands=frozen, payoffs=payoffs, active=active, valid=valid
             )
         if compares_at_optimum(cast("CompositionAction", self.declaration).rule):
             return self._at_optimum(
-                operands=operands, payoffs=payoffs, active=active, valid=valid
+                operands=frozen, payoffs=payoffs, active=active, valid=valid
             )
         eligible, integrity = self._eligible(
-            operands=operands, payoffs=payoffs, active=active
+            operands=frozen, payoffs=payoffs, active=active
         )
         move = eligible & (self.kind is QueryKind.FULL)
         if not isinstance(cast("CompositionAction", self.declaration).rule, Consent):
@@ -285,8 +327,8 @@ class _CompositionReducer:
     def _renegotiated(
         self,
         *,
-        operands: Mapping[ReferenceName, PytreeValue],
-        payoffs: Mapping[str, FloatND],
+        operands: frozendict[ReferenceName, PytreeValue],
+        payoffs: frozendict[str, FloatND],
         active: BoolND,
         valid: BoolND,
     ) -> PolicyAnswer:
@@ -320,8 +362,8 @@ class _CompositionReducer:
     def _at_optimum(
         self,
         *,
-        operands: Mapping[ReferenceName, PytreeValue],
-        payoffs: Mapping[str, FloatND],
+        operands: frozendict[ReferenceName, PytreeValue],
+        payoffs: frozendict[str, FloatND],
         active: BoolND,
         valid: BoolND,
     ) -> PolicyAnswer:
@@ -391,7 +433,9 @@ class _CompositionReducer:
                                 jnp.stack(
                                     tuple(
                                         cast("PolicyAnswer", operands[key])[2]
-                                        for key, _ in targets.values()
+                                        for member in self.members
+                                        if member in targets
+                                        for key, _ in (targets[member],)
                                     )
                                 )
                             )
@@ -422,11 +466,12 @@ class _CompositionReducer:
     def updated_state(self, **operands: PytreeValue) -> FloatND | IntND:
         """Carry the selected stay coordinate alongside its action and value."""
         adjustment = cast("RenegotiationQueries", self.renegotiation)
-        payoffs, active, _ = self._payoffs(operands=operands)
+        frozen = frozendict(operands)
+        payoffs, active, _ = self._payoffs(operands=frozen)
         index, kept = adjustment.select(
-            arguments=operands,
+            arguments=frozen,
             outside=jnp.stack(tuple(payoffs[member] for member in self.members)),
-            undefined=self._undefined(operands=operands),
+            undefined=self._undefined(operands=frozen),
             active=active,
         )
         return jnp.where(kept, index, cast("IntND", operands[adjustment.state]))
@@ -434,8 +479,8 @@ class _CompositionReducer:
     def _eligible(
         self,
         *,
-        operands: Mapping[ReferenceName, PytreeValue],
-        payoffs: Mapping[str, FloatND],
+        operands: frozendict[ReferenceName, PytreeValue],
+        payoffs: frozendict[str, FloatND],
         active: BoolND,
     ) -> tuple[BoolND, BoolND]:
         """Share composition action support and strict common-policy consent."""
@@ -462,7 +507,9 @@ class _CompositionReducer:
             jnp.stack(
                 tuple(
                     cast("PolicyAnswer", operands[operand])[2]
-                    for operand, _ in self.targets.values()
+                    for member in self.members
+                    if member in self.targets
+                    for operand, _ in (self.targets[member],)
                 )
                 or (jnp.asarray(a=False),)
             )
@@ -490,32 +537,30 @@ def bind_composition_reducer(
 
 def _compose(
     *,
-    projection: Mapping[StateName, Callable[..., PytreeValue]],
+    projection: frozendict[StateName, Callable[..., PytreeValue]],
     function: Callable[..., PytreeValue],
     source: ReferenceName,
     physical_names: frozenset[str] = frozenset(),
 ) -> Callable[..., PytreeValue]:
-    projection = {
-        name: helper
-        for name, helper in projection.items()
-        if name in inspect.signature(function).parameters
-    }
+    parameters = inspect.signature(function).parameters
+    projection = frozendict(
+        {name: projection[name] for name in parameters if name in projection}
+    )
     physical_reads = physical_names & inspect.signature(function).parameters.keys()
-    names = tuple(
-        dict.fromkeys(
-            (
-                *(
-                    name
-                    for helper in projection.values()
-                    for name in inspect.signature(helper).parameters
-                ),
-                *((_PHYSICAL_CONTEXTS,) if physical_reads else ()),
-                *(
-                    name
-                    for name in inspect.signature(function).parameters
-                    if name not in projection and name not in physical_names
-                ),
-            )
+    names = unique_in_order(
+        (
+            *(
+                name
+                for parameter in parameters
+                if parameter in projection
+                for name in inspect.signature(projection[parameter]).parameters
+            ),
+            *((_PHYSICAL_CONTEXTS,) if physical_reads else ()),
+            *(
+                name
+                for name in inspect.signature(function).parameters  # noqa: MOR002 - explicit signature order
+                if name not in projection and name not in physical_names
+            ),
         )
     )
     return with_signature(
@@ -538,8 +583,9 @@ class _Available:
 
     def __call__(self, **operands: PytreeValue) -> BoolND:
         active = jnp.asarray(a=True)
+        frozen = frozendict(operands)
         for predicate in self.predicates:
-            active &= _predicate(function=predicate, operands=operands)
+            active &= _predicate(function=predicate, operands=frozen)
         return active
 
 
@@ -548,8 +594,8 @@ def _guard(
 ) -> Callable[..., BoolND] | None:
     if not predicates:
         return None
-    names = tuple(
-        dict.fromkeys(
+    names = unique_in_order(
+        tuple(
             name
             for helper in predicates
             for name in inspect.signature(helper).parameters
@@ -560,38 +606,69 @@ def _guard(
     )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _QueryGraphBuilder:
-    """Expand one call-local public policy graph into canonical typed nodes."""
+# A bound callable and what identifies it (see `_projection_identity`).
+type _DeclaredCallable = tuple[Callable[..., PytreeValue], Hashable]
 
-    contexts: Mapping[RegimeName, SolverBuildContext]
-    """All actual phase/period action problems."""
-    canonical_regimes: Mapping[RegimeName, Regime]
-    """Parameter namespaces and fixed operands with their real owners."""
-    period: int
-    """Exact current computational period."""
-    phase: Phase
-    """Actual law/projection phase."""
-    aliases: Mapping[tuple[RegimeName, QualifiedName], ReferenceName]
-    """Collision-safe native names for source-owned parameter paths."""
-    operand_paths: Mapping[ReferenceName, tuple[RegimeName, QualifiedName]]
-    """Inverse address map consumed by canonical argument builders."""
-    nodes: dict[str, QueryNode] = field(default_factory=dict)
-    """Transient graph under construction; frozen by the caller on completion."""
-    keys: list[str] = field(default_factory=list)
-    """Construction-local identities reserved before recursive descent."""
-    outside_reads: dict[str, tuple[RegimeName, str]] = field(default_factory=dict)
+
+@dataclass(frozen=True, kw_only=True)
+class _BoundGraph:
+    """A bound part of a query graph: its nodes, bound callables and outside reads.
+
+    Each binding method returns the part it binds, and its caller joins the parts in
+    the order it binds them. A read reserves its ordinal before it binds its own reads,
+    which take the following ordinals; `n_keys` counts the ordinals a part reserves.
+    """
+
+    nodes: frozendict[QueryKey, QueryNode] = frozendict()
+    """The nodes in the order they are finished: each after the reads it consumes."""
+    declared: frozendict[int, _DeclaredCallable] = frozendict()
+    """Each callable the binding created, by its id, with what identifies it: the
+    owner, the model's own function and the parameters it reads (see
+    `_projection_identity`). A model function bound unchanged is not declared: it
+    reads nothing of its owner and identifies itself, so one function bound for two
+    owners has one identity, and each id here belongs to exactly one binding."""
+    outside_reads: frozendict[str, tuple[RegimeName, str]] = frozendict()
     """Reads of a destination's problem: the deciding source and the member priced.
 
     The destinations of every composition action that needs no consent, at any
     depth, and the counterparty of a formation by consent. A consent destination and
     the reads of the source's own problem are not outside reads.
     """
-    declared: dict[int, tuple[Callable[..., PytreeValue], Hashable]] = field(
-        default_factory=dict
-    )
-    """Each bound callable, by its id, with what identifies it: the owner, the
-    model's own function and the parameters it reads (see `_projection_identity`)."""
+    n_keys: int = 0
+    """The number of ordinals reserved, including those of landing reads."""
+
+    def joined(self, other: _BoundGraph) -> _BoundGraph:
+        """This part followed by `other`, which must reserve the following ordinals."""
+        if (
+            (self.nodes.keys() & other.nodes.keys())
+            or (self.declared.keys() & other.declared.keys())
+            or (self.outside_reads.keys() & other.outside_reads.keys())
+        ):
+            raise ValueError("Two parts of a query graph bind the same entry.")
+        return _BoundGraph(
+            nodes=self.nodes | other.nodes,
+            declared=self.declared | other.declared,
+            outside_reads=self.outside_reads | other.outside_reads,
+            n_keys=self.n_keys + other.n_keys,
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _QueryGraphBuilder:
+    """Expand one call-local public policy graph into canonical typed nodes."""
+
+    contexts: frozendict[RegimeName, SolverBuildContext]
+    """All actual phase/period action problems."""
+    canonical_regimes: frozendict[RegimeName, Regime]
+    """Parameter namespaces and fixed operands with their real owners."""
+    period: int
+    """Exact current computational period."""
+    phase: Phase
+    """Actual law/projection phase."""
+    aliases: frozendict[tuple[RegimeName, QualifiedName], ReferenceName]
+    """Collision-safe native names for source-owned parameter paths."""
+    operand_paths: frozendict[ReferenceName, tuple[RegimeName, QualifiedName]]
+    """Inverse address map consumed by canonical argument builders."""
 
     def bound(
         self,
@@ -599,14 +676,16 @@ class _QueryGraphBuilder:
         owner: RegimeName,
         path: tuple[str, ...],
         function: Callable[..., PytreeValue],
-    ) -> Callable[..., PytreeValue]:
-        """Reuse the phase helper DAG and its exact public parameter namespace."""
-        from _lcm.regime_building.processing import (  # noqa: PLC0415 - post-all-context cycle
-            _process_one_function,
-        )
+    ) -> tuple[Callable[..., PytreeValue], _BoundGraph]:
+        """Reuse the phase helper DAG and its exact public parameter namespace.
 
+        Returns the bound callable and the part of the graph that declares it, empty
+        when the model's function is bound unchanged (see `_BoundGraph.declared`).
+        """
         context = self.contexts[owner]
-        renamed = _process_one_function(
+        # A projection returns one state value. Preserve the identity of a
+        # leaf function so that it does not capture an unrelated helper DAG.
+        renamed = _rename_params_to_qnames(
             func=cast("UserFunction", function),
             regime_params_template=self.canonical_regimes[owner].regime_params_template,
             param_key=qname_from_tree_path(path),
@@ -629,31 +708,73 @@ class _QueryGraphBuilder:
             if (owner, name) in self.aliases
         }
         result = rename_arguments(combined, mapper=mapper) if mapper else combined
-        self.declared[id(result)] = (result, (owner, function, tuple(sorted(mapper))))
-        return result
+        if result is function:
+            return result, _BoundGraph()
+        return result, _BoundGraph(
+            declared=frozendict(
+                {id(result): (result, (owner, function, frozenset(mapper)))}
+            )
+        )
+
+    def _ordered_helpers(
+        self,
+        *,
+        owner: RegimeName,
+        declaration: CompositionAction | None,
+        functions: frozendict[tuple[str, ...], Callable[..., PytreeValue]],
+    ) -> tuple[Callable[..., PytreeValue], ...]:
+        """Bind the reducer signature by member and destination state axes."""
+        if declaration is None:
+            return ()
+        prefix = ("composition_action",)
+        paths = [(*prefix, "available")]
+        for member in self.contexts[owner].members:
+            destination = declaration.destinations[member]
+            base = (*prefix, "destinations", member)
+            paths.append((*base, "utility_adjustment"))
+            paths.extend(
+                (*base, "projection", state)
+                for state in self.contexts[
+                    destination.regime
+                ].state_action_space.state_names
+            )
+        if isinstance(declaration.rule, Consent):
+            target = declaration.rule.counterparty.regime
+            paths.extend(
+                (*prefix, "counterparty", "projection", state)
+                for state in self.contexts[target].state_action_space.state_names
+            )
+        paths.append((*prefix, "transfer", "default"))
+        if functions.keys() - set(paths):
+            raise ValueError("A composition helper has no declared operand position.")
+        return tuple(functions[path] for path in paths if path in functions)
 
     def make(
         self,
         *,
         kind: QueryKind,
         owner: RegimeName,
-        projection: Mapping[StateName, Callable[..., PytreeValue]],
+        projection: frozendict[StateName, Callable[..., PytreeValue]],
         guards: tuple[Callable[..., PytreeValue], ...],
         ancestry: tuple[tuple[QueryKind, str], ...],
         role: str = "",
         ancestors: tuple[str, ...] = (),
         price_information: frozenset[str] = frozenset(),
-        source_projection: Mapping[StateName, Callable[..., PytreeValue]] | None = None,
+        source_projection: frozendict[StateName, Callable[..., PytreeValue]]
+        | None = None,
         composition_action_source: RegimeName | None = None,
-    ) -> str:
+        ordinal: int,
+    ) -> tuple[str, _BoundGraph]:
         """Bind a demanded typed read and reject genuine recursive policy cycles.
+
+        The read takes `ordinal`, and the reads it consumes take the following ones.
+        Returns its key and the part of the graph it binds: the nodes of the reads it
+        consumes, then its own.
 
         With `composition_action_source`, the read is the landing of that regime's
         composition action, and each projected state follows its destination grid's
         `off_grid` rule in this period (`ProjectedGridRule`).
         """
-        from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
         if kind not in {QueryKind.RAW, QueryKind.PARTICIPATING, QueryKind.FULL}:
             raise ValueError(
                 "The policy graph builder requires Raw, Participating or Full."
@@ -668,8 +789,7 @@ class _QueryGraphBuilder:
                 f"Destination {owner!r} has no active policy at period "
                 f"{period_of_step(ages=context.ages, step=self.period)}."
             )
-        key = f"query_{len(self.keys)}"
-        self.keys.append(key)
+        key = f"query_{ordinal}"
         axes = self.canonical_regimes[owner].solution.period_state_axes
         grid_rules = (
             ()
@@ -677,57 +797,65 @@ class _QueryGraphBuilder:
             else projected_grid_rules(
                 source=composition_action_source,
                 target=owner,
-                states=tuple(projection),
+                states=tuple(
+                    name
+                    for name in context.state_action_space.state_names
+                    if name in projection
+                ),
                 grids=context.grids,
-                nodes={
-                    **context.state_action_space.states,
-                    **({} if axes is None else axes.get(occurrence, {})),
-                },
+                nodes=frozendict(
+                    {
+                        **context.state_action_space.states,
+                        **({} if axes is None else axes.get(occurrence, {})),
+                    }
+                ),
             )
         )
         projection = clip_projection(projection=projection, rules=grid_rules)
+        read_projection = projection
+        source = read_projection if source_projection is None else source_projection
         if occurrence != self.period:
             # Only the landing feasibility check uses the destination's draw.
             # The source's policy query must have no information about that draw.
             plan = context.current_iid_plans.get(occurrence)
             context = replace(
                 context,
-                current_iid_plans=MappingProxyType(
+                current_iid_plans=frozendict(
                     {} if plan is None else {occurrence: plan}
                 ),
             )
-            self.nodes[key] = QueryNode(
+            node = QueryNode(
+                ordinal=ordinal,
                 read=QueryRead(
                     kind=kind,
                     target=owner,
                     phase=self.phase,
                     period=self.period,
                     role=role,
-                    projection=cast("Mapping[StateName, UserFunction]", projection),
+                    projection=read_projection,
                     state_inputs=frozenset(context.state_action_space.state_names),
                     physical_inputs=frozenset(),
-                    operand_paths={
-                        name: path
-                        for name, path in self.operand_paths.items()
-                        if any(
-                            name in inspect.signature(function).parameters
-                            for function in (*projection.values(), *guards)
-                        )
-                    },
+                    operand_paths=frozendict(
+                        {
+                            name: path
+                            for name, path in self.operand_paths.items()
+                            if any(
+                                name in inspect.signature(function).parameters
+                                for function in (*projection.values(), *guards)
+                            )
+                        }
+                    ),
                     policy_information=frozenset(),
                     price_information=price_information,
                 ),
                 context=context,
                 available=_guard(guards),
                 ancestors=ancestors,
-                source_projection=cast(
-                    "Mapping[StateName, UserFunction]",
-                    projection if source_projection is None else source_projection,
-                ),
+                source_projection=source,
                 grid_rules=grid_rules,
                 landing=occurrence,
             )
-            return key
+            return key, _BoundGraph(nodes=frozendict({key: node}), n_keys=1)
         declaration = composition_action_for_phase(
             declaration=context.user_regimes_at(period=self.period)[
                 owner
@@ -756,13 +884,21 @@ class _QueryGraphBuilder:
             and self.phase == "solve"
             else None
         )
-        functions = {
-            path: self.bound(owner=owner, path=path, function=function)
-            for path, function in composition_action_functions(
-                declaration=declaration, phase=self.phase
-            ).items()
-            if not inactive or path[-1] == "available"
-        }
+        bindings = frozendict(
+            {
+                path: self.bound(owner=owner, path=path, function=function)
+                for path, function in composition_action_functions(
+                    declaration=declaration, phase=self.phase
+                ).items()
+                if not inactive or path[-1] == "available"
+            }
+        )
+        functions = frozendict(
+            {path: function for path, (function, _) in bindings.items()}
+        )
+        own = _BoundGraph(n_keys=1)
+        for _, part in bindings.values():
+            own = own.joined(part)
         physical_names = {
             shock
             for candidate in self.contexts.values()
@@ -807,9 +943,9 @@ class _QueryGraphBuilder:
                 )
             )
             context = replace(
-                context, current_iid_plans=MappingProxyType({self.period: plan})
+                context, current_iid_plans=frozendict({self.period: plan})
             )
-        inputs, reducer = self._expand_composition_action(
+        inputs, reducer, consumed = self._expand_composition_action(
             kind=kind,
             owner=owner,
             projection=projection,
@@ -820,49 +956,74 @@ class _QueryGraphBuilder:
             source_key=key,
             ancestors=(*ancestors, key),
             policy_information=policy_information,
+            ordinal=ordinal + 1,
         )
-        needed_aliases = {
-            name
-            for function in (*projection.values(), *guards, *functions.values())
-            for name in inspect.signature(function).parameters
-            if name in self.operand_paths
-        }
+        helpers = (
+            *(
+                projection[state]
+                for state in context.state_action_space.state_names
+                if state in projection
+            ),
+            *guards,
+            *self._ordered_helpers(
+                owner=owner, declaration=declaration, functions=functions
+            ),
+        )
+        needed_aliases = unique_in_order(
+            tuple(
+                name
+                for function in helpers
+                for name in inspect.signature(function).parameters
+                if name in self.operand_paths
+            )
+        )
         operand_paths = {
             name: path
             for name, path in self.operand_paths.items()
             if name in needed_aliases
         }
-        names = tuple(
-            dict.fromkeys(
-                (
-                    *inputs,
-                    *operand_paths,
-                    *context.state_action_space.state_names,
-                    *context.state_action_space.action_names,
-                    *physical_inputs,
-                    _PHYSICAL_CONTEXTS,
-                    "period",
-                    "age",
-                )
+        input_order = reducer.operand_order()
+        if frozenset(input_order) != inputs.keys():
+            raise RegimeInitializationError(
+                "Composition reads disagree with the declared operands."
+            )
+        names = unique_in_order(
+            (
+                *input_order,
+                *needed_aliases,
+                *context.state_action_space.state_names,
+                *context.state_action_space.action_names,
+                *(
+                    name
+                    for function in (context.Q_and_F_functions[self.period], *helpers)
+                    for name in inspect.signature(function).parameters
+                    if name in physical_inputs
+                ),
+                _PHYSICAL_CONTEXTS,
+                "period",
+                "age",
             )
         )
         keep, decide = bind_composition_reducer(reducer=reducer, operand_names=names)
-        self.nodes[key] = QueryNode(
+        actions = frozendict() if declaration is None else reducer.composition_actions()
+        node = QueryNode(
+            ordinal=ordinal,
             read=QueryRead(
                 kind=kind,
                 target=owner,
                 phase=self.phase,
                 period=self.period,
                 role=role,
-                projection=cast("Mapping[StateName, UserFunction]", projection),
+                projection=read_projection,
                 state_inputs=frozenset(context.state_action_space.state_names),
                 physical_inputs=physical_inputs,
-                operand_paths=operand_paths,
+                operand_paths=frozendict(operand_paths),
                 policy_information=policy_information,
                 price_information=price_information,
             ),
             context=context,
-            inputs=inputs,
+            inputs=frozendict(inputs),
+            input_order=input_order,
             own_raw=(
                 None
                 if reducer.consent_read is None
@@ -870,88 +1031,97 @@ class _QueryGraphBuilder:
             ),
             participation=None if declaration is None else keep,
             decision=None if declaration is None else decide,
-            state_updates={}
-            if reducer.renegotiation is None
-            else {
-                reducer.renegotiation.state: with_signature(
-                    reducer.updated_state, args=list(names), enforce=False
-                )
-            },
-            gated_channels={
-                target: tuple(
-                    index
-                    for index, _ in enumerate(self.contexts[target].members)
-                    if any(
-                        landing_member_index(
-                            members=self.contexts[target].members,
-                            role=route.target_member,
-                        )
-                        == index
-                        for route in context.laws[owner]
-                        .gated_edges[target]
-                        .legs.values()
+            state_updates=frozendict(
+                {}
+                if reducer.renegotiation is None
+                else {
+                    reducer.renegotiation.state: with_signature(
+                        reducer.updated_state, args=list(names), enforce=False
                     )
-                )
-                for target in gated_query_targets(context=context, period=self.period)
-            },
+                }
+            ),
+            gated_channels=frozendict(
+                {
+                    target: tuple(
+                        index
+                        for index, _ in enumerate(self.contexts[target].members)
+                        if any(
+                            landing_member_index(
+                                members=self.contexts[target].members,
+                                role=route.target_member,
+                            )
+                            == index
+                            for route in context.laws[owner]
+                            .gated_edges[target]
+                            .legs.values()
+                        )
+                    )
+                    for target in gated_query_targets(
+                        context=context, period=self.period
+                    )
+                }
+            ),
             available=_guard(guards),
             ancestors=ancestors,
-            source_projection=cast(
-                "Mapping[StateName, UserFunction]",
-                projection if source_projection is None else source_projection,
-            ),
-            composition_action_targets={}
-            if declaration is None
-            else {
-                identifier: {
-                    member: inputs[operand] for member, (operand, _) in targets.items()
+            source_projection=source,
+            composition_action_targets=frozendict(
+                {
+                    identifier: frozendict(
+                        {
+                            member: inputs[operand]
+                            for member, (operand, _) in targets.items()
+                        }
+                    )
+                    for identifier, (targets, _) in actions.items()
                 }
-                for identifier, (targets, _) in reducer.composition_actions().items()
-            },
-            composition_action_adjustments={}
-            if declaration is None
-            else {
-                identifier: adjustments
-                for identifier, (
-                    _,
-                    adjustments,
-                ) in reducer.composition_actions().items()
-            },
+            ),
+            composition_action_adjustments=frozendict(
+                {
+                    identifier: frozendict(adjustments)
+                    for identifier, (_, adjustments) in actions.items()
+                }
+            ),
             sample=None if rule is None else (rule, ()),
             composition_action_availability=reducer.available,
             grid_rules=grid_rules,
         )
-        return key
+        return key, own.joined(consumed).joined(
+            _BoundGraph(nodes=frozendict({key: node}))
+        )
 
     def _expand_composition_action(
         self,
         *,
         kind: QueryKind,
         owner: RegimeName,
-        projection: Mapping[StateName, Callable[..., PytreeValue]],
+        projection: frozendict[StateName, Callable[..., PytreeValue]],
         guards: tuple[Callable[..., PytreeValue], ...],
         ancestry: tuple[tuple[QueryKind, str], ...],
         declaration: CompositionAction | None,
-        functions: Mapping[tuple[str, ...], Callable[..., PytreeValue]],
+        functions: frozendict[tuple[str, ...], Callable[..., PytreeValue]],
         source_key: str,
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
-    ) -> tuple[dict[str, str], _CompositionReducer]:
-        """Expand only declared benchmarks and consent Raw reads."""
-        from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
+        ordinal: int,
+    ) -> tuple[frozendict[str, str], _CompositionReducer, _BoundGraph]:
+        """Expand only declared benchmarks and consent Raw reads.
 
+        The reads take ordinals from `ordinal` on; returns the part of the graph they
+        bind as the last item.
+        """
         context = self.contexts[owner]
         current_plan = context.current_iid_plans.get(self.period)
         physical_names = (
             frozenset() if current_plan is None else current_plan.physical_names
         )
-        inputs = {}
-        targets = {}
-        adjustments = {}
+        inputs: frozendict[str, str] = frozendict()
+        targets: frozendict[MemberName, tuple[str, int]] = frozendict()
+        adjustments: frozendict[MemberName, Callable[..., PytreeValue]] = frozendict()
         consent_read = None
         predicate = None
         renegotiation = None
         transfer_queries = None
+        consumed = _BoundGraph()
         if declaration is not None:
             predicate = functions.get(("composition_action", "available"))
             child_guards = guards + (
@@ -983,14 +1153,14 @@ class _QueryGraphBuilder:
                         transfer=transfer, declaration=declaration, functions=functions
                     )
                 )
-                inputs, targets, adjustments, consent_read = (
+                inputs, targets, adjustments, consent_read, consumed = (
                     self._composition_action_reads(
                         owner=owner,
                         declaration=declaration,
                         projection=projection
                         if transfer is None or default is None
-                        else {
-                            **projection,
+                        else projection
+                        | {
                             transfer.name: _compose(
                                 projection=projection,
                                 function=default,
@@ -1005,52 +1175,61 @@ class _QueryGraphBuilder:
                         ancestors=ancestors,
                         policy_information=policy_information,
                         physical_names=physical_names,
+                        ordinal=ordinal,
                     )
                 )
                 if transfer is not None and default is not None:
-                    settled, adjustments, transfer_queries = self._transfer_reads(
-                        transfer=transfer,
-                        default=default,
-                        targets=targets,
-                        adjustments=adjustments,
-                        owner=owner,
-                        declaration=declaration,
-                        projection=projection,
-                        guards=child_guards,
-                        ancestry=ancestry,
-                        functions=functions,
-                        source_key=source_key,
-                        ancestors=ancestors,
-                        policy_information=policy_information,
-                        physical_names=physical_names,
+                    settled, adjustments, transfer_queries, transferred = (
+                        self._transfer_reads(
+                            transfer=transfer,
+                            favoured=context.members.index(transfer.increasing_favours),
+                            default=default,
+                            targets=targets,
+                            adjustments=adjustments,
+                            owner=owner,
+                            declaration=declaration,
+                            projection=projection,
+                            guards=child_guards,
+                            ancestry=ancestry,
+                            functions=functions,
+                            source_key=source_key,
+                            ancestors=ancestors,
+                            policy_information=policy_information,
+                            physical_names=physical_names,
+                            ordinal=ordinal + consumed.n_keys,
+                        )
                     )
-                    inputs.update(settled)
+                    inputs |= settled
+                    consumed = consumed.joined(transferred)
                 if (
                     isinstance(declaration.rule, PCOnWeight)
                     and declaration.rule.state is not None
                 ):
                     state = declaration.rule.state
                     nodes = context.state_action_space.states[state]
-                    names = []
-                    for index in range(nodes.size):
-                        operand = f"_lcm_renegotiate_{index}"
-                        names.append(operand)
-                        inputs[operand] = self.make(
+                    names = tuple(
+                        f"_lcm_renegotiate_{index}" for index in range(nodes.size)
+                    )
+                    for index, operand in enumerate(names):
+                        read, part = self.make(
                             kind=QueryKind.RAW,
                             owner=owner,
-                            projection={
-                                **projection,
-                                state: FixedNode(value=index),
-                            },
+                            projection=projection | {state: FixedNode(value=index)},
                             guards=guards,
                             ancestry=ancestry,
                             ancestors=ancestors,
                             price_information=policy_information,
+                            ordinal=ordinal + consumed.n_keys,
                         )
+                        inputs |= {operand: read}
+                        consumed = consumed.joined(part)
                     renegotiation = RenegotiationQueries(
                         state=state,
                         n_nodes=nodes.size,
-                        operands=tuple(names),
+                        favoured=context.members.index(
+                            cast("MemberName", declaration.rule.increasing_favours)
+                        ),
+                        operands=names,
                         tie=declaration.rule.tie,
                     )
         members = context.members
@@ -1068,50 +1247,62 @@ class _QueryGraphBuilder:
                 value.size for value in context.state_action_space.actions.values()
             ),
         )
-        return inputs, reducer
+        return inputs, reducer, consumed
 
     def _composition_action_reads(
         self,
         *,
         owner: RegimeName,
         declaration: CompositionAction,
-        projection: Mapping[StateName, Callable[..., PytreeValue]],
+        projection: frozendict[StateName, Callable[..., PytreeValue]],
         guards: tuple[Callable[..., PytreeValue], ...],
         ancestry: tuple[tuple[QueryKind, str], ...],
-        functions: Mapping[tuple[str, ...], Callable[..., PytreeValue]],
+        functions: frozendict[tuple[str, ...], Callable[..., PytreeValue]],
         source_key: str,
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
         physical_names: frozenset[str],
+        ordinal: int,
     ) -> tuple[
-        dict[str, str],
-        dict[MemberName, tuple[str, int]],
-        dict[MemberName, Callable[..., PytreeValue]],
+        frozendict[str, str],
+        frozendict[MemberName, tuple[str, int]],
+        frozendict[MemberName, Callable[..., PytreeValue]],
         tuple[str, str, str, int, int, int] | None,
+        _BoundGraph,
     ]:
-        """Expand an available decision's benchmarks and, for consent, its Raw reads."""
+        """Expand an available decision's benchmarks and, for consent, its Raw reads.
+
+        The reads take ordinals from `ordinal` on; returns the part of the graph they
+        bind as the last item.
+        """
         context = self.contexts[owner]
         prefix = ("composition_action",)
         inputs = {}
         targets = {}
         adjustments = {}
         consent_read = None
-        for member, target in declaration.destinations.items():
+        consumed = _BoundGraph()
+        for member in context.members:
+            if member not in declaration.destinations:
+                continue
+            target = declaration.destinations[member]
             if not isinstance(target.projection, Mapping):
                 raise TypeError(
                     "Composition action query requires phase-resolved projections."
                 )
-            target_projection = {
-                state: _compose(
-                    projection=projection,
-                    function=functions[
-                        *prefix, "destinations", member, "projection", state
-                    ],
-                    source=source_key,
-                    physical_names=physical_names,
-                )
-                for state in target.projection
-            }
+            target_projection = frozendict(
+                {
+                    state: _compose(
+                        projection=projection,
+                        function=functions[
+                            *prefix, "destinations", member, "projection", state
+                        ],
+                        source=source_key,
+                        physical_names=physical_names,
+                    )
+                    for state in target.projection
+                }
+            )
             operand = f"composition_action_{member}"
             # An agent changes its composition at most once per step, so a target of
             # the same step is read as its problem, without its own composition
@@ -1119,7 +1310,7 @@ class _QueryGraphBuilder:
             # a later stage is read at its occurrence, including its own. A formed
             # couple keeps its rule for staying. The values of its outside options
             # are again problems.
-            producer = self.make(
+            producer, part = self.make(
                 kind=QueryKind.PARTICIPATING
                 if isinstance(declaration.rule, Consent)
                 else QueryKind.RAW,
@@ -1130,20 +1321,30 @@ class _QueryGraphBuilder:
                 role=target.role or "",
                 ancestors=ancestors,
                 price_information=policy_information | frozenset(declaration.observes),
-                source_projection={
-                    state: functions[
-                        *prefix, "destinations", member, "projection", state
-                    ]
-                    for state in target.projection
-                },
+                source_projection=frozendict(
+                    {
+                        state: functions[
+                            *prefix, "destinations", member, "projection", state
+                        ]
+                        for state in target.projection
+                    }
+                ),
                 composition_action_source=owner,
+                ordinal=ordinal + consumed.n_keys,
             )
+            consumed = consumed.joined(part)
             inputs[operand] = producer
             if (
                 not isinstance(declaration.rule, Consent)
-                and self.nodes[producer].landing is None
+                and part.nodes[producer].landing is None
             ):
-                self.outside_reads[producer] = (owner, f"member {member!r}")
+                consumed = consumed.joined(
+                    _BoundGraph(
+                        outside_reads=frozendict(
+                            {producer: (owner, f"member {member!r}")}
+                        )
+                    )
+                )
             targets[member] = (
                 operand,
                 landing_member_index(
@@ -1165,7 +1366,7 @@ class _QueryGraphBuilder:
                 raise TypeError(
                     "Counterparty query requires a phase-resolved projection."
                 )
-            inputs["own_raw"] = self.make(
+            inputs["own_raw"], part = self.make(
                 kind=QueryKind.RAW,
                 owner=owner,
                 projection=projection,
@@ -1173,42 +1374,57 @@ class _QueryGraphBuilder:
                 ancestry=ancestry,
                 ancestors=ancestors,
                 price_information=policy_information,
-                source_projection={
-                    state: with_signature(
-                        NamedOperand(name=state),
-                        args=[state],
-                        enforce=False,
-                    )
-                    for state in context.state_action_space.state_names
-                },
+                source_projection=frozendict(
+                    {
+                        state: with_signature(
+                            NamedOperand(name=state),
+                            args=[state],
+                            enforce=False,
+                        )
+                        for state in context.state_action_space.state_names
+                    }
+                ),
+                ordinal=ordinal + consumed.n_keys,
             )
-            inputs["counterparty_raw"] = self.make(
+            consumed = consumed.joined(part)
+            inputs["counterparty_raw"], part = self.make(
                 kind=QueryKind.RAW,
                 owner=counterparty.regime,
-                projection={
-                    state: _compose(
-                        projection=projection,
-                        function=functions[
-                            *prefix, "counterparty", "projection", state
-                        ],
-                        source=source_key,
-                        physical_names=physical_names,
-                    )
-                    for state in counterparty.projection
-                },
+                projection=frozendict(
+                    {
+                        state: _compose(
+                            projection=projection,
+                            function=functions[
+                                *prefix, "counterparty", "projection", state
+                            ],
+                            source=source_key,
+                            physical_names=physical_names,
+                        )
+                        for state in counterparty.projection
+                    }
+                ),
                 guards=guards,
                 ancestry=ancestry,
                 ancestors=ancestors,
                 price_information=policy_information | frozenset(declaration.observes),
-                source_projection={
-                    state: functions[*prefix, "counterparty", "projection", state]
-                    for state in counterparty.projection
-                },
+                source_projection=frozendict(
+                    {
+                        state: functions[*prefix, "counterparty", "projection", state]
+                        for state in counterparty.projection
+                    }
+                ),
                 composition_action_source=owner,
+                ordinal=ordinal + consumed.n_keys,
             )
-            self.outside_reads[inputs["counterparty_raw"]] = (owner, "the counterparty")
+            consumed = consumed.joined(part).joined(
+                _BoundGraph(
+                    outside_reads=frozendict(
+                        {inputs["counterparty_raw"]: (owner, "the counterparty")}
+                    )
+                )
+            )
             couple_operand = targets["self"][0]
-            participating = self.nodes[inputs[couple_operand]]
+            participating = consumed.nodes[inputs[couple_operand]]
             hidden = participating.read.policy_information - (
                 policy_information | frozenset(declaration.observes)
             )
@@ -1230,14 +1446,20 @@ class _QueryGraphBuilder:
                     members=self.contexts[counterparty.regime].members, role=None
                 ),
             )
-        return inputs, targets, adjustments, consent_read
+        return (
+            frozendict(inputs),
+            frozendict(targets),
+            frozendict(adjustments),
+            consent_read,
+            consumed,
+        )
 
     def _transfer_default(
         self,
         *,
         transfer: Transfer,
         declaration: CompositionAction,
-        functions: Mapping[tuple[str, ...], Callable[..., PytreeValue]],
+        functions: frozendict[tuple[str, ...], Callable[..., PytreeValue]],
     ) -> Callable[..., PytreeValue]:
         """Bind the source-context default, clipped to the candidates' range."""
         shocks = {
@@ -1263,27 +1485,33 @@ class _QueryGraphBuilder:
         self,
         *,
         transfer: Transfer,
+        favoured: int,
         default: Callable[..., PytreeValue],
-        targets: Mapping[MemberName, tuple[str, int]],
-        adjustments: Mapping[MemberName, Callable[..., PytreeValue]],
+        targets: frozendict[MemberName, tuple[str, int]],
+        adjustments: frozendict[MemberName, Callable[..., PytreeValue]],
         owner: RegimeName,
         declaration: CompositionAction,
-        projection: Mapping[StateName, Callable[..., PytreeValue]],
+        projection: frozendict[StateName, Callable[..., PytreeValue]],
         guards: tuple[Callable[..., PytreeValue], ...],
         ancestry: tuple[tuple[QueryKind, str], ...],
-        functions: Mapping[tuple[str, ...], Callable[..., PytreeValue]],
+        functions: frozendict[tuple[str, ...], Callable[..., PytreeValue]],
         source_key: str,
         ancestors: tuple[str, ...],
         policy_information: frozenset[str],
         physical_names: frozenset[str],
+        ordinal: int,
     ) -> tuple[
-        dict[str, str], dict[MemberName, Callable[..., PytreeValue]], TransferQueries
+        frozendict[str, str],
+        frozendict[MemberName, Callable[..., PytreeValue]],
+        TransferQueries,
+        _BoundGraph,
     ]:
         """Read each member's value of the outside option at every candidate transfer.
 
         A member whose projection does not read the transfer keeps its read at
         the default; only its adjustment changes with the candidate. Returns the
-        candidate reads, the adjustments at the default and the candidates' rule.
+        candidate reads, the adjustments at the default, the candidates' rule and the
+        part of the graph the reads bind, which take ordinals from `ordinal` on.
         """
         moving = {
             member: target
@@ -1299,21 +1527,22 @@ class _QueryGraphBuilder:
                     ],
                     name=transfer.name,
                 )
-                for state in cast("Mapping[StateName, UserFunction]", target.projection)
+                for state in resolved_projection(target)
             )
         }
         inputs = {}
         node_targets = []
         node_adjustments = []
+        consumed = _BoundGraph()
         points = _transfer_points(transfer)
         for index, point in enumerate(points):
             fixed = with_signature(FixedTransfer(value=point), args=[], enforce=False)
             node = dict(targets)
             if moving:
-                reads, moved, _, _ = self._composition_action_reads(
+                reads, moved, _, _, part = self._composition_action_reads(
                     owner=owner,
                     declaration=replace(declaration, destinations=moving),
-                    projection={**projection, transfer.name: fixed},
+                    projection=projection | {transfer.name: fixed},
                     guards=guards,
                     ancestry=ancestry,
                     functions=functions,
@@ -1321,14 +1550,19 @@ class _QueryGraphBuilder:
                     ancestors=ancestors,
                     policy_information=policy_information,
                     physical_names=physical_names,
+                    ordinal=ordinal + consumed.n_keys,
                 )
-                for member, (operand, slot) in moved.items():
+                consumed = consumed.joined(part)
+                for member in self.contexts[owner].members:
+                    if member not in moved:
+                        continue
+                    operand, slot = moved[member]
                     key = f"_lcm_transfer_{index}_{member}"
                     inputs[key] = reads[operand]
                     node[member] = (key, slot)
-            node_targets.append(MappingProxyType(node))
+            node_targets.append(frozendict(node))
             node_adjustments.append(
-                MappingProxyType(
+                frozendict(
                     {
                         member: _bind_transfer(
                             function=adjustment,
@@ -1341,23 +1575,27 @@ class _QueryGraphBuilder:
                 )
             )
         return (
-            inputs,
-            {
-                member: _bind_transfer(
-                    function=adjustment,
-                    name=transfer.name,
-                    helper=default,
-                    source=source_key,
-                )
-                for member, adjustment in adjustments.items()
-            },
+            frozendict(inputs),
+            frozendict(
+                {
+                    member: _bind_transfer(
+                        function=adjustment,
+                        name=transfer.name,
+                        helper=default,
+                        source=source_key,
+                    )
+                    for member, adjustment in adjustments.items()
+                }
+            ),
             TransferQueries(
                 points=points,
+                favoured=favoured,
                 default=default,
                 targets=tuple(node_targets),
                 adjustments=tuple(node_adjustments),
                 tie=cast("MutualConsent", declaration.rule).tie,
             ),
+            consumed,
         )
 
 
@@ -1380,21 +1618,23 @@ def _bind_transfer(
     """Evaluate a source-context callback at the transfer `helper` gives."""
     if not _reads(function=function, name=name):
         return function
-    return _compose(projection={name: helper}, function=function, source=source)
+    return _compose(
+        projection=frozendict({name: helper}), function=function, source=source
+    )
 
 
 def bind_composition_query_graph(
     *,
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    canonical_regimes: Mapping[RegimeName, Regime],
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    canonical_regimes: frozendict[RegimeName, Regime],
     root: RegimeName,
     period: int,
     phase: Phase = "solve",
     kind: QueryKind = QueryKind.FULL,
     stored_outside_reads: bool = False,
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     collapse_unavailable_nodes: bool = False,
-) -> tuple[Mapping[str, QueryNode], str]:
+) -> tuple[frozendict[QueryKey, QueryNode], QueryKey]:
     """Bind demanded public reads after every actual canonical context exists.
 
     With `stored_outside_reads`, each outside read proved aligned carries its
@@ -1405,59 +1645,62 @@ def bind_composition_query_graph(
     composition action is available, and one more (`_bind_available_nodes`).
     """
     aliases = {
-        (owner, name): f"_lcm_composition_operand_{index}"
-        for index, (owner, name) in enumerate(
-            (owner, name)
-            for owner, context in contexts.items()
-            for name in sorted(context.flat_param_names)
-        )
+        (
+            owner,
+            name,
+        ): f"_lcm_composition_operand_{owner.encode().hex()}_{name.encode().hex()}"
+        for owner, context in contexts.items()
+        for name in context.flat_param_names
     }
     builder = _QueryGraphBuilder(
         contexts=contexts,
         canonical_regimes=canonical_regimes,
         period=period,
         phase=phase,
-        aliases=aliases,
-        operand_paths={alias: path for path, alias in aliases.items()},
+        aliases=frozendict(aliases),
+        operand_paths=frozendict({alias: path for path, alias in aliases.items()}),
     )
-    projection = {
-        name: with_signature(NamedOperand(name=name), args=[name], enforce=False)
-        for name in contexts[root].state_action_space.state_names
-    }
-    root_key = builder.make(
-        kind=kind, owner=root, projection=projection, guards=(), ancestry=()
+    projection = frozendict(
+        {
+            name: with_signature(NamedOperand(name=name), args=[name], enforce=False)
+            for name in contexts[root].state_action_space.state_names
+        }
     )
-    _bind_observation_sources(
-        nodes=builder.nodes, period=period, declared=builder.declared
+    root_key, graph = builder.make(
+        kind=kind, owner=root, projection=projection, guards=(), ancestry=(), ordinal=0
     )
-    _validate_query_projection_bindings(
-        nodes=builder.nodes, period=period, declared=builder.declared
+    declared = graph.declared
+    nodes = _bind_observation_sources(
+        nodes=graph.nodes, period=period, declared=declared
     )
-    _bind_sample(nodes=builder.nodes, root=root_key)
+    _validate_query_projection_bindings(nodes=nodes, period=period, declared=declared)
+    nodes |= {root_key: _bind_sample(nodes=nodes, root=root_key)}
     if collapse_unavailable_nodes:
-        _bind_available_nodes(nodes=builder.nodes, root=root_key)
+        nodes |= {root_key: _bind_available_nodes(nodes=nodes, root=root_key)}
     if stored_outside_reads:
-        _bind_outside_reads(
-            nodes=builder.nodes,
-            outside_reads=builder.outside_reads,
+        nodes = _bind_outside_reads(
+            nodes=nodes,
+            outside_reads=graph.outside_reads,
             canonical_regimes=canonical_regimes,
-            value_periods_by_regime={
-                name: regime.active_periods
-                for name, regime in canonical_regimes.items()
-            }
+            value_periods_by_regime=frozendict(
+                {
+                    name: regime.active_periods
+                    for name, regime in canonical_regimes.items()
+                }
+            )
             if value_periods_by_regime is None
             else value_periods_by_regime,
         )
-    return MappingProxyType(builder.nodes), root_key
+    return nodes, root_key
 
 
 def _bind_outside_reads(
     *,
-    nodes: dict[str, QueryNode],
-    outside_reads: Mapping[str, tuple[RegimeName, str]],
-    canonical_regimes: Mapping[RegimeName, Regime],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]],
-) -> None:
+    nodes: frozendict[QueryKey, QueryNode],
+    outside_reads: frozendict[str, tuple[RegimeName, str]],
+    canonical_regimes: frozendict[RegimeName, Regime],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
+) -> frozendict[QueryKey, QueryNode]:
     """Mark the outside reads proved aligned; refuse reads of non-grid-search problems.
 
     A problem solved on an endogenous grid publishes no stored array and cannot be
@@ -1475,7 +1718,8 @@ def _bind_outside_reads(
             node=node, alignment=alignment, source=source, member=member
         )
         if isinstance(alignment, OutsideValueRead):
-            nodes[key] = replace(node, outside_value=alignment)
+            nodes |= {key: replace(node, outside_value=alignment)}
+    return nodes
 
 
 def _fail_if_endogenous_grid_read(
@@ -1513,9 +1757,9 @@ def _fail_if_endogenous_grid_read(
 
 def acting_kinds(
     *,
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    readers: tuple[tuple[RegimeName, Mapping[str, QueryNode], str, int], ...],
-) -> Mapping[tuple[RegimeName, int], QueryKind]:
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    readers: tuple[tuple[RegimeName, frozendict[QueryKey, QueryNode], str, int], ...],
+) -> frozendict[tuple[RegimeName, int], QueryKind]:
     """Return the problem each member who leaves acts in: its decision's price.
 
     Each reader is a source with a composition action, its simulated query graph, the
@@ -1552,7 +1796,7 @@ def acting_kinds(
                 "its composition action, and by another decision on the composition, "
                 "which reads it without."
             )
-    return MappingProxyType(
+    return frozendict(
         {
             key: QueryKind.PARTICIPATING
             if QueryKind.PARTICIPATING in kinds
@@ -1571,8 +1815,6 @@ def _participating_read_keeps_composition_action(
     composition action needs consent or is unavailable at every state of the period; a
     Raw read never applies it.
     """
-    from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
     declaration = composition_action_for_phase(
         declaration=context.user_regimes_at(period=period)[owner].composition_action,
         phase="simulate",
@@ -1586,7 +1828,7 @@ def _participating_read_keeps_composition_action(
     )
 
 
-def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
+def _bind_sample(*, nodes: frozendict[QueryKey, QueryNode], root: str) -> QueryNode:
     """Keep the root's stay-read groups as a product; every other axis is drawn.
 
     A stay problem whose shock reads are not attributable keeps every own group. A root
@@ -1594,22 +1836,20 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
     composition action is available only on some nodes of one drawn group, that group is
     drawn among those nodes (`QueryNode.draw_condition`).
     """
-    from _lcm.query_information import _frame_shocks, stay_read_shocks  # noqa: PLC0415
-
     node = nodes[root]
     if node.sample is None:
-        return
+        return node
     plan = node.context.current_iid_plans.get(node.read.period)
     bindings = () if plan is None else plan.bindings
-    shocks = stay_read_shocks(name=root, definitions=nodes)
+    definitions = nodes
+    shocks = stay_read_shocks(name=root, definitions=definitions)
     kept = tuple(
         position
         for position, (_, binding, _) in enumerate(bindings)
         if shocks is None or shocks & binding.group.shocks.keys()
     )
     if len(kept) == len(bindings) and not node.observation_sources:
-        nodes[root] = replace(node, sample=None)
-        return
+        return replace(node, sample=None)
     context = node.context
     if plan is not None:
         indices = jnp.asarray(
@@ -1625,17 +1865,17 @@ def _bind_sample(*, nodes: dict[str, QueryNode], root: str) -> None:
         )
         context = replace(
             context,
-            current_iid_plans=MappingProxyType(
+            current_iid_plans=frozendict(
                 {node.read.period: replace(plan, indices=indices)}
             ),
         )
-    nodes[root] = replace(
+    return replace(
         node,
         context=context,
         sample=(node.sample[0], kept),
         draw_condition=_draw_condition(
             predicate=node.composition_action_availability,
-            frame_shocks=_frame_shocks(key=root, definitions=nodes),
+            frame_shocks=_frame_shocks(key=root, definitions=definitions),
             groups=tuple(
                 frozenset(binding.group.shocks) if position not in kept else None
                 for position, (_, binding, _) in enumerate(bindings)
@@ -1669,7 +1909,9 @@ def _draw_condition(
     return owners[0] if reads and len(owners) == 1 else None
 
 
-def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
+def _bind_available_nodes(
+    *, nodes: frozendict[QueryKey, QueryNode], root: str
+) -> QueryNode:
     """Enumerate the root's decision at the nodes where its decision is available.
 
     It applies when the root enumerates its rows, updates no state (no Pareto weight
@@ -1680,16 +1922,11 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
     keeps the available nodes and the first unavailable one, which stands for all of
     them (`QueryNode.available_nodes`). A predicate true at every node changes nothing.
     """
-    from _lcm.query_information import (  # noqa: PLC0415
-        _composition_action_available,
-        _frame_shocks,
-        stay_read_shocks,
-    )
-
     node = nodes[root]
     predicate = node.composition_action_availability
     plan = node.context.current_iid_plans.get(node.read.period)
-    shocks = stay_read_shocks(name=root, definitions=nodes)
+    definitions = nodes
+    shocks = stay_read_shocks(name=root, definitions=definitions)
     if (
         predicate is None
         or plan is None
@@ -1697,10 +1934,10 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
         or node.sample is not None
         or node.state_updates
     ):
-        return
+        return node
     column = _draw_condition(
         predicate=predicate,
-        frame_shocks=_frame_shocks(key=root, definitions=nodes),
+        frame_shocks=_frame_shocks(key=root, definitions=definitions),
         groups=tuple(
             None
             if shocks & binding.group.shocks.keys()
@@ -1709,21 +1946,21 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
         ),
     )
     if column is None:
-        return
+        return node
     _, binding, support = plan.bindings[column]
     names = tuple(inspect.signature(predicate).parameters)
     if not all(isinstance(binding.group.shocks.get(name), Discrete) for name in names):
-        return
+        return node
     available = np.asarray(
         _composition_action_available(
             predicate=predicate,
-            arguments={},
-            physical={name: support.discrete_codes[name] for name in names},
+            arguments=frozendict(),
+            physical=frozendict({name: support.discrete_codes[name] for name in names}),
         ),
         dtype=bool,
     )
     if available.all():
-        return
+        return node
     kept = (*np.flatnonzero(available).tolist(), int(np.flatnonzero(~available)[0]))
     indices = jnp.asarray(
         tuple(
@@ -1736,11 +1973,11 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
         ),
         dtype=jnp.int32,
     )
-    nodes[root] = replace(
+    return replace(
         node,
         context=replace(
             node.context,
-            current_iid_plans=MappingProxyType(
+            current_iid_plans=frozendict(
                 {node.read.period: replace(plan, indices=indices)}
             ),
         ),
@@ -1750,12 +1987,13 @@ def _bind_available_nodes(*, nodes: dict[str, QueryNode], root: str) -> None:
 
 def _bind_observation_sources(
     *,
-    nodes: dict[str, QueryNode],
+    nodes: frozendict[QueryKey, QueryNode],
     period: int,
-    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
-) -> None:
+    declared: frozendict[int, tuple[Callable[..., PytreeValue], Hashable]],
+) -> frozendict[QueryKey, QueryNode]:
     """Locate declared target-only observations at their producing query context."""
-    for key, node in tuple(nodes.items()):
+    bound = dict(nodes)
+    for key, node in nodes.items():  # noqa: MOR002 - producers are appended per node in `node.input_order`; the walk fills `bound` by key
         plan = node.context.current_iid_plans.get(period)
         supplied = frozenset() if plan is None else plan.physical_names
         missing = node.read.policy_information - supplied
@@ -1763,22 +2001,33 @@ def _bind_observation_sources(
         sources = {}
         aliases = {}
         counts = {}
+        positions: dict[ShockGroupName, tuple[int, int]] = {}
         operands = {}
-        for operand, producer in node.inputs.items():
+        for operand in node.input_order:
+            producer = node.inputs[operand]
             operands.setdefault(producer, operand)
-            target = nodes[producer]
+            target = bound[producer]
             target_plan = target.context.current_iid_plans.get(period)
             if target_plan is None:
                 continue
             for group, binding, support in target_plan.bindings:
                 if requested & binding.group.shocks.keys():
+                    # Each group occupies one axis even when several landings
+                    # produce it. Rank by ID and the full shock declaration.
+                    position = (
+                        node.context.regime_names_by_id.index(target.read.target),
+                        target.context.user_regimes_at(period=period)[
+                            target.read.target
+                        ].shocks.index(group),
+                    )
+                    positions[group] = min(position, positions.get(group, position))
                     if group in sources:
                         reason = (
                             "the group has a different number of nodes at the two "
                             "landings"
                             if counts[group] != support.weights.size
                             else _observation_context_difference(
-                                source=nodes[sources[group]],
+                                source=bound[sources[group]],
                                 target=target,
                                 group=group,
                                 shocks=frozenset(
@@ -1802,7 +2051,7 @@ def _bind_observation_sources(
                                     landings=(
                                         (
                                             operands[sources[group]],
-                                            nodes[sources[group]],
+                                            bound[sources[group]],
                                         ),
                                         (operand, target),
                                     ),
@@ -1820,14 +2069,20 @@ def _bind_observation_sources(
                 f"Policy query {key!r} has no producing context for observed "
                 f"physical inputs {sorted(missing)!r}."
             )
-        nodes[key] = replace(
+        bound[key] = replace(
             node,
-            observation_sources=MappingProxyType(sources),
-            observation_aliases=MappingProxyType(
+            observation_sources=frozendict(sources),
+            observation_aliases=frozendict(
                 {group: tuple(producers) for group, producers in aliases.items()}
             ),
-            observation_counts=tuple(counts.values()),
+            observation_axes=tuple(
+                (group, counts[group])
+                for group in by_position(
+                    items=frozenset(positions), position=positions.__getitem__
+                )
+            ),
         )
+    return frozendict(bound)
 
 
 def _unequal_observed_law_message(
@@ -1919,7 +2174,7 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
     group: ShockGroupName,
     shocks: frozenset[ShockName],
     period: int,
-    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+    declared: frozendict[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> str | None:
     """Why equal producing operands are not proved, or None when they are.
 
@@ -1933,8 +2188,6 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
     Both reads belong to one builder, which reads every node in its one phase and
     period, so the phases and periods of the two reads never differ.
     """
-    from _lcm.shock_projection import _law_record  # noqa: PLC0415
-
     if source is target:
         return None
     source_plan = source.context.current_iid_plans.get(period)
@@ -1950,7 +2203,10 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
     for shock in sorted(shocks):
         records = [
             _law_record(
-                shock=shock, group=group, binding=bound[group], parameter_paths={}
+                shock=shock,
+                group=group,
+                binding=bound[group],
+                parameter_paths=frozendict(),
             )
             for bound in bindings
         ]
@@ -1998,12 +2254,13 @@ def _observation_context_difference(  # noqa: PLR0911 - one refusal per failed p
 def _projection_identity(
     *,
     function: Callable[..., PytreeValue],
-    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+    declared: frozendict[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> Hashable:
     """Identify a projection by the model's own functions it is built from.
 
-    A callable bound by `_QueryGraphBuilder.bound` is identified by its owner, the
-    model's own function and the parameters it reads. A pylcm adapter such as a
+    A callable `_QueryGraphBuilder.bound` creates is identified by its owner, the
+    model's own function and the parameters it reads; a model function it binds
+    unchanged identifies itself, whichever owner binds it. A pylcm adapter such as a
     `ComposedProjection`, which `with_signature` wraps (its public `__wrapped__`),
     is identified by its type and fields, each callable among them in turn. Any
     other callable identifies itself. The fingerprint stops at a dependency's
@@ -2021,12 +2278,12 @@ def _projection_identity(
         return function
 
     def identify(
-        value: Mapping[str, Callable[..., PytreeValue]]
+        value: frozendict[str, Callable[..., PytreeValue]]
         | Callable[..., PytreeValue]
         | Hashable,
     ) -> Hashable:
         if isinstance(value, Mapping):
-            return tuple((name, identify(value[name])) for name in sorted(value))
+            return frozendict({name: identify(item) for name, item in value.items()})
         if callable(value):
             return _projection_identity(
                 function=cast("Callable[..., PytreeValue]", value), declared=declared
@@ -2044,13 +2301,11 @@ def _projection_identity(
 
 def _validate_query_projection_bindings(
     *,
-    nodes: Mapping[str, QueryNode],
+    nodes: frozendict[QueryKey, QueryNode],
     period: int,
-    declared: Mapping[int, tuple[Callable[..., PytreeValue], Hashable]],
+    declared: frozendict[int, tuple[Callable[..., PytreeValue], Hashable]],
 ) -> None:
     """Prove one law for every shock a caller sees and its query reads."""
-    from _lcm.shock_projection import validate_observed_laws  # noqa: PLC0415
-
     for node in nodes.values():
         if not node.ancestors:
             continue
@@ -2063,21 +2318,21 @@ def _validate_query_projection_bindings(
             physical_inputs=node.read.policy_information,
             source_physical_inputs=parent.read.policy_information,
             projection=node.source_projection,
-            source_bindings={}
+            source_bindings=frozendict()
             if source is None
-            else {name: binding for name, binding, _ in source.bindings},
-            target_bindings={}
+            else frozendict({name: binding for name, binding, _ in source.bindings}),
+            target_bindings=frozendict()
             if target is None
-            else {name: binding for name, binding, _ in target.bindings},
-            source_domains=parent.context.user_regimes_at(period=period)[
-                parent.read.target
-            ].states,
-            target_domains=node.context.user_regimes_at(period=period)[
-                node.read.target
-            ].states,
+            else frozendict({name: binding for name, binding, _ in target.bindings}),
+            source_domains=frozendict(
+                parent.context.user_regimes_at(period=period)[parent.read.target].states
+            ),
+            target_domains=frozendict(
+                node.context.user_regimes_at(period=period)[node.read.target].states
+            ),
         )
-        for group, producer in parent.observation_sources.items():
-            origin = nodes[producer]
+        for group in in_message_order(parent.observation_sources):
+            origin = nodes[parent.observation_sources[group]]
             origin_plan = origin.context.current_iid_plans[period]
             if origin_plan is None:
                 raise RegimeInitializationError(
@@ -2115,34 +2370,38 @@ def _validate_query_projection_bindings(
                 target=node.read.target,
                 physical_inputs=shared,
                 source_physical_inputs=shared,
-                projection={
-                    state: with_signature(
-                        NamedOperand(name=state),
-                        args=[state],
-                        enforce=False,
-                    )
-                    for state in origin.read.projection
-                },
-                source_bindings={group: binding},
-                target_bindings={}
+                projection=frozendict(
+                    {
+                        state: with_signature(
+                            NamedOperand(name=state),
+                            args=[state],
+                            enforce=False,
+                        )
+                        for state in origin.read.projection
+                    }
+                ),
+                source_bindings=frozendict({group: binding}),
+                target_bindings=frozendict()
                 if target is None
-                else {name: item for name, item, _ in target.bindings},
-                source_domains=origin.context.user_regimes_at(period=period)[
-                    origin.read.target
-                ].states,
-                target_domains=node.context.user_regimes_at(period=period)[
-                    node.read.target
-                ].states,
+                else frozendict({name: item for name, item, _ in target.bindings}),
+                source_domains=frozendict(
+                    origin.context.user_regimes_at(period=period)[
+                        origin.read.target
+                    ].states
+                ),
+                target_domains=frozendict(
+                    node.context.user_regimes_at(period=period)[node.read.target].states
+                ),
             )
 
 
 def lower_composition_queries(
     *,
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    canonical_regimes: Mapping[RegimeName, Regime],
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    canonical_regimes: frozendict[RegimeName, Regime],
     root: RegimeName,
     period: int,
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> _PolicyQueryKernel:
     """Lower a bound Full graph into the existing native publication schedule.
 
@@ -2178,10 +2437,10 @@ def lower_composition_queries(
         chunk_size=root_context.axis_widths.get(
             "query_cell", default_chunk_size(definitions=nodes)
         ),
-        outside_tables=MappingProxyType(tables),
+        outside_tables=frozendict(tables),
     )
     return kernel.with_fixed_params(
-        fixed_flat_params=MappingProxyType(
+        fixed_flat_params=frozendict(
             {
                 owner: regime.solution.resolved_fixed_params
                 for owner, regime in canonical_regimes.items()
@@ -2192,10 +2451,10 @@ def lower_composition_queries(
 
 def install_composition_policy_queries(
     *,
-    canonical_regimes: Mapping[RegimeName, Regime],
-    contexts: Mapping[RegimeName, SolverBuildContext],
-    value_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-) -> MappingProxyType[RegimeName, Regime]:
+    canonical_regimes: frozendict[RegimeName, Regime],
+    contexts: frozendict[RegimeName, SolverBuildContext],
+    value_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+) -> frozendict[RegimeName, Regime]:
     """Install Full roots for the periods of regimes that declare a composition action.
 
     Periods of one regime whose query graphs trace the same programs run the
@@ -2203,19 +2462,22 @@ def install_composition_policy_queries(
     signature, so one lowering serves all of them.
     """
     updated = dict(canonical_regimes)
-    for owner, context in contexts.items():
+    for owner, context in contexts.items():  # noqa: MOR002 - `groups` is per owner and filled in sorted period order; owners are written by key
         solution = canonical_regimes[owner].solution
         kernels = dict(solution.period_kernels)
         # ponytail: linear scan over a regime's distinct structures; index them by
         # a hashable digest if a regime ever carries more than a handful.
         groups: list[
             tuple[
-                _Structure, int, dict[tuple[str, int, int], Callable[..., PytreeValue]]
+                _Structure,
+                int,
+                SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
             ]
         ] = []
         traced_at: dict[int, int] = {}
         attached = False
-        for period, period_kernel in tuple(kernels.items()):
+        for period in sorted(solution.period_kernels):
+            period_kernel = solution.period_kernels[period]
             if (
                 value_periods_by_regime is not None
                 and period not in value_periods_by_regime.get(owner, ())
@@ -2249,7 +2511,7 @@ def install_composition_policy_queries(
                         for known, first, functions in groups
                         if _is_same_structure(left=known, right=structure)
                     ),
-                    (period, {}),
+                    (period, SharedCache()),
                 )
                 if first == period:
                     groups.append((structure, period, functions))
@@ -2262,8 +2524,8 @@ def install_composition_policy_queries(
                 canonical_regimes[owner],
                 solution=replace(
                     solution,
-                    period_kernels=MappingProxyType(kernels),
-                    solver_period_group_keys=MappingProxyType(
+                    period_kernels=frozendict(kernels),
+                    solver_period_group_keys=frozendict(
                         {
                             period: getattr(
                                 kernels.get(period), "period_group_key", key
@@ -2279,18 +2541,18 @@ def install_composition_policy_queries(
                 canonical_regimes[owner],
                 solution=replace(
                     solution,
-                    period_kernels=MappingProxyType(kernels),
+                    period_kernels=frozendict(kernels),
                     # Grid search, the one solver a query admits, keys each period
                     # with a law plan apart. A query kernel takes the plan's nodes
                     # as operands and its structure holds the rest of the plan, so
                     # the group shares one key.
-                    solver_period_group_keys=MappingProxyType(
+                    solver_period_group_keys=frozendict(
                         {
                             period: solver_keys[traced_at.get(period, period)]
                             for period in solver_keys
                         }
                     ),
-                    period_signatures=MappingProxyType(
+                    period_signatures=frozendict(
                         {
                             period: (
                                 signature,
@@ -2308,7 +2570,7 @@ def install_composition_policy_queries(
                     ),
                 ),
             )
-    return MappingProxyType(updated)
+    return frozendict(updated)
 
 
 type _Structure = tuple[object, ...]  # noqa: PAN001 - a query node's fields share only object
@@ -2328,8 +2590,8 @@ def _traced_structure(*, kernel: _PolicyQueryKernel) -> _Structure:
         chunks.chunks,
         dict(chunks.raw_sources),
         tuple(
-            (name, _node_structure(node=node))
-            for name, node in kernel.definitions.items()
+            (step.name, _node_structure(node=kernel.definitions[step.name]))
+            for step in chunks.schedule
         ),
     )
 
@@ -2360,7 +2622,7 @@ def _node_structure(*, node: QueryNode) -> _Structure:
         value = getattr(node, item.name)
         if item.name == "read":
             value = tuple(
-                tuple(getattr(value, part.name))
+                frozenset(getattr(value, part.name))
                 if part.name == "projection"
                 else getattr(value, part.name)
                 for part in fields(value)
@@ -2376,13 +2638,15 @@ def _node_structure(*, node: QueryNode) -> _Structure:
         }:
             value = value is not None
         elif item.name == "source_projection":
-            value = tuple(value)
+            value = frozenset(value)
         elif item.name == "landing" and value is not None:
             value -= node.read.period
         elif item.name == "composition_action_adjustments":
-            value = tuple(
-                (composition_action_id, tuple(members))
-                for composition_action_id, members in value.items()
+            value = frozendict(
+                {
+                    identifier: frozenset(members)
+                    for identifier, members in value.items()
+                }
             )
         parts = (*parts, value)
     return parts
@@ -2395,8 +2659,6 @@ def _context_structure(*, node: QueryNode) -> _Structure:
     its bindings and the content of its node arrays, because every period holds
     a plan of its own.
     """
-    from _lcm.model_graph import _composition_action_is_statically_unavailable  # noqa: PLC0415
-
     context, period = node.context, node.read.period
     shared = tuple(
         id(getattr(context, item.name))
@@ -2453,13 +2715,11 @@ def _content_digest(*, tree: PytreeValue) -> str:
 
 def _validate_consent_context(
     *,
-    contexts: Mapping[RegimeName, SolverBuildContext],
+    contexts: frozendict[RegimeName, SolverBuildContext],
     source: RegimeName,
     declaration: CompositionAction,
 ) -> None:
     """Do not omit a member or invent an ambiguous counterparty Raw channel."""
-    from lcm.exceptions import RegimeInitializationError  # noqa: PLC0415
-
     counterparty = cast("Consent", declaration.rule).counterparty
     if contexts[source].members != ("self",) or contexts[
         counterparty.regime

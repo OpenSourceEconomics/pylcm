@@ -8,6 +8,8 @@ from _lcm.simulation.initial_conditions import (
     initial_conditions_feasibility_mask,
     validate_initial_conditions,
 )
+from _lcm.simulation.memory import SimulationMemory
+from _lcm.transition_checks import _ValidationSummary
 from lcm import IrregSpacedGrid, LinSpacedGrid
 from lcm.exceptions import InvalidInitialConditionsError
 from tests.params._process_params import process_params
@@ -130,11 +132,13 @@ def test_constraint_not_checked_for_unused_regime() -> None:
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions={
-            "age": jnp.array([2.0]),
-            "wealth": jnp.array([40.0]),
-            "regime_id": jnp.array([_dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([2.0]),
+                "wealth": jnp.array([40.0]),
+                "regime_id": jnp.array([_dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -153,11 +157,13 @@ def test_constraint_checked_for_starting_regime() -> None:
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0]),
-                "wealth": jnp.array([40.0]),
-                "regime_id": jnp.array([_alive]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0]),
+                    "wealth": jnp.array([40.0]),
+                    "regime_id": jnp.array([_alive]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -180,11 +186,13 @@ def test_mixed_regimes_constraint_only_checked_for_starting_regime() -> None:
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([0.0, 2.0]),
-                "wealth": jnp.array([40.0, 40.0]),
-                "regime_id": jnp.array([_alive, _dead]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([0.0, 2.0]),
+                    "wealth": jnp.array([40.0, 40.0]),
+                    "regime_id": jnp.array([_alive, _dead]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -203,11 +211,13 @@ def test_action_free_regime_state_only_constraint_rejects_violating_agent() -> N
     assert model.ages is not None
     with pytest.raises(InvalidInitialConditionsError, match="infeasible"):
         validate_initial_conditions(
-            initial_conditions={
-                "age": jnp.array([2.0, 2.0]),
-                "wealth": jnp.array([-1.0, 5.0]),
-                "regime_id": jnp.array([_dead, _dead]),
-            },
+            initial_conditions=frozendict(
+                {
+                    "age": jnp.array([2.0, 2.0]),
+                    "wealth": jnp.array([-1.0, 5.0]),
+                    "regime_id": jnp.array([_dead, _dead]),
+                }
+            ),
             regimes=model._regimes,
             regime_names_to_ids=model.regime_names_to_ids,
             flat_params=flat_params,
@@ -230,14 +240,14 @@ def test_action_free_regime_state_only_constraint_accepts_satisfying_agents() ->
 
     assert model.ages is not None
     validate_initial_conditions(
-        initial_conditions=initial,
+        initial_conditions=frozendict(initial),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
         ages=model.ages,
     )
     mask = initial_conditions_feasibility_mask(
-        initial_conditions=initial,
+        initial_conditions=frozendict(initial),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -310,11 +320,13 @@ def test_feasibility_mask_marks_each_agent_in_caller_order() -> None:
 
     assert model.ages is not None
     mask = initial_conditions_feasibility_mask(
-        initial_conditions={
-            "age": jnp.array([0.0, 0.0, 0.0, 0.0]),
-            "wealth": jnp.array([0.25, 5.0, 0.3, 7.0]),
-            "regime_id": jnp.array([_working_life] * 4),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 0.0, 0.0, 0.0]),
+                "wealth": jnp.array([0.25, 5.0, 0.3, 7.0]),
+                "regime_id": jnp.array([_working_life] * 4),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -335,11 +347,13 @@ def test_feasibility_mask_scatters_regime_verdicts_into_interleaved_rows() -> No
 
     assert model.ages is not None
     mask = initial_conditions_feasibility_mask(
-        initial_conditions={
-            "age": jnp.array([0.0, 2.0, 1.0, 2.0]),
-            "wealth": jnp.array([0.5, -1.0, 60.0, 5.0]),
-            "regime_id": jnp.array([_alive, _dead, _alive, _dead]),
-        },
+        initial_conditions=frozendict(
+            {
+                "age": jnp.array([0.0, 2.0, 1.0, 2.0]),
+                "wealth": jnp.array([0.5, -1.0, 60.0, 5.0]),
+                "regime_id": jnp.array([_alive, _dead, _alive, _dead]),
+            }
+        ),
         regimes=model._regimes,
         regime_names_to_ids=model.regime_names_to_ids,
         flat_params=flat_params,
@@ -347,3 +361,35 @@ def test_feasibility_mask_scatters_regime_verdicts_into_interleaved_rows() -> No
     )
 
     assert mask.tolist() == [False, False, True, True]
+
+
+def test_a_fast_route_failure_the_serial_route_does_not_reproduce_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed summary pass is raised when the serial diagnostics find nothing."""
+    original = _ValidationSummary.valid
+    calls: list[None] = []
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def fails_once(
+        self: _ValidationSummary, *, memory: SimulationMemory | None
+    ) -> tuple[bool, SimulationMemory | None]:
+        if not calls:
+            calls.append(None)
+            raise RuntimeError("speculative sentinel")
+        return original(self, memory=memory)
+
+    monkeypatch.setattr(_ValidationSummary, "valid", fails_once)
+    model = make_state_only_constraint_model(device_memory_bytes=2**24)
+    _dead = model.regime_names_to_ids["dead"]
+
+    with pytest.raises(RuntimeError, match="speculative sentinel"):
+        model.simulate(
+            log_level="debug",
+            params={"discount_factor": 0.95},
+            initial_conditions={
+                "age": jnp.array([2.0, 2.0]),
+                "wealth": jnp.array([1.0, 5.0]),
+                "regime_id": jnp.array([_dead, _dead]),
+            },
+        )

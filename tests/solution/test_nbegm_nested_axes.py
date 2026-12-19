@@ -16,8 +16,8 @@ import pytest
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     CoreExecutionDisposition,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -163,7 +163,7 @@ def test_inner_core_records_are_cell_width_invariant_at_a_fixed_node() -> None:
         model=model, params={"discount_factor": 0.95}, period=0
     )
     assert isinstance(kernel, _NNBEGMPeriodKernel)
-    node_context = CoreBuildContext(
+    node_context = SolveBuildContext(
         state_action_space=context["state_action_space"],
         next_regime_to_V_arr=context["next_regime_to_V_arr"],
         next_regime_to_continuation=context["next_regime_to_continuation"],

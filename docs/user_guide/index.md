@@ -16,6 +16,7 @@ If you have not solved the tiny model yet, start with
 - [Write economics, not glue code](write_economics.ipynb) introduces named-function
   composition.
 - [Defining models](defining_models.md) assembles the model-wide objects.
+- [Migrating a model to Python 3.15](migrating_to_py315.md) covers existing projects.
 - [Periods and temporal parameters](period_time.md) defines a horizon without ages and
   aligns parameter profiles by their labels.
 - [Regimes](regimes.ipynb) covers qualitatively different decision problems.

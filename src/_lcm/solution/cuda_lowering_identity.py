@@ -5,38 +5,40 @@ which header bytes produced a previously built or cached native library.
 """
 
 import csv
+import functools
 import hashlib
 import os
 import shutil
 import subprocess
-from collections.abc import Mapping
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 
 import jax
 
 from _lcm.solution.fingerprint import _semantic_fingerprint
-from _lcm.typing import JSONValue
+from _lcm.typing import FrozenJSONValue, JSONValue
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError
 
 _PROC_MAPS_FIELD_COUNT = 6
 _NVIDIA_SMI_FIELD_COUNT = 5
 
 #: CUDA package digests per installed inventory of `(name, version, location)`.
-_CUDA_PACKAGE_DIGESTS: dict[
+#: Lowering identities captured on several threads at once hash the packages once.
+_CUDA_PACKAGE_DIGESTS: SharedCache[
     tuple[tuple[str, str, str], ...],
-    tuple[MappingProxyType[str, tuple[tuple[str, str], ...]], frozenset[Path]],
-] = {}
+    tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]],
+] = SharedCache()
 
 
 def capture_cuda_lowering_identity(
     *,
     root: Path,
     native_directory: Path,
-    manifest: Mapping[str, JSONValue],
+    manifest: frozendict[str, FrozenJSONValue],
     hatch_build: ModuleType,
-) -> Mapping[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Bind actual single-device CUDA placement, loaded plugin and native bytes."""
     try:
         devices = tuple(jax.devices())
@@ -53,16 +55,16 @@ def capture_cuda_lowering_identity(
         if manifest["inputs"] != hatch_build.native_build_inputs(root=root):
             raise ExecutionPlanningError("Current native build inputs do not match.")
         libraries = manifest["libraries"]
-        if not isinstance(libraries, list) or not all(
+        if not isinstance(libraries, tuple) or not all(
             isinstance(name, str) for name in libraries
         ):
             raise ExecutionPlanningError("Native library inventory is invalid.")
         if "libcertified_affine_ffi_cuda.so" not in libraries:
             raise ExecutionPlanningError("Native payload has no CUDA library.")
         inputs = manifest["inputs"]
-        if not isinstance(inputs, Mapping):
+        if not isinstance(inputs, frozendict):
             raise ExecutionPlanningError("Native build inputs are not a mapping.")
-        return MappingProxyType(
+        return frozendict(
             {
                 "gpu_identity": _capture_cuda_runtime(
                     native_directory=native_directory
@@ -125,7 +127,7 @@ def _tool_identity(command: JSONValue) -> tuple[str, str, str, str]:
     return command, str(origin), str(real_file), _sha256(real_file)
 
 
-def _capture_cuda_runtime(*, native_directory: Path) -> Mapping[str, JSONValue]:
+def _capture_cuda_runtime(*, native_directory: Path) -> frozendict[str, JSONValue]:
     packages, pjrt_libraries = _capture_cuda_packages()
     loaded_paths = _loaded_libraries()
     native_cuda = (native_directory / "libcertified_affine_ffi_cuda.so").resolve(
@@ -154,7 +156,7 @@ def _capture_cuda_runtime(*, native_directory: Path) -> Mapping[str, JSONValue]:
     kernel_version = Path("/proc/driver/nvidia/version").read_text()
     if not kernel_version.strip():
         raise ExecutionPlanningError("NVIDIA kernel driver identity is empty.")
-    return MappingProxyType(
+    return frozendict(
         {
             "profile": "cuda12-source-checkout-v1",
             "package_files": package_bytes,
@@ -211,7 +213,7 @@ def _physical_device() -> tuple[tuple[str, ...], ...]:
 
 
 def _capture_cuda_packages() -> tuple[
-    dict[str, tuple[tuple[str, str], ...]], set[Path]
+    frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]
 ]:
     """Identify installed CUDA package bytes and actual PJRT library paths.
 
@@ -223,15 +225,14 @@ def _capture_cuda_packages() -> tuple[
         (str(package.metadata["Name"]), package.version, str(package.locate_file("")))
         for package in installed
     )
-    if inventory not in _CUDA_PACKAGE_DIGESTS:
-        _CUDA_PACKAGE_DIGESTS[inventory] = _hash_cuda_packages(packages=installed)
-    packages, pjrt_libraries = _CUDA_PACKAGE_DIGESTS[inventory]
-    return dict(packages), set(pjrt_libraries)
+    return _CUDA_PACKAGE_DIGESTS.get_or_build(
+        key=inventory, build=functools.partial(_hash_cuda_packages, packages=installed)
+    )
 
 
 def _hash_cuda_packages(
     *, packages: tuple[Distribution, ...]
-) -> tuple[MappingProxyType[str, tuple[tuple[str, str], ...]], frozenset[Path]]:
+) -> tuple[frozendict[str, tuple[tuple[str, str], ...]], frozenset[Path]]:
     """Hash the files of the installed CUDA packages."""
     digests = {}
     pjrt_libraries = set()
@@ -266,4 +267,4 @@ def _hash_cuda_packages(
         for name in digests
     ):
         raise ExecutionPlanningError("Lowering requires the CUDA12 plugin profile.")
-    return MappingProxyType(digests), frozenset(pjrt_libraries)
+    return frozendict(digests), frozenset(pjrt_libraries)

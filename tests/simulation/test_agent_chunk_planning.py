@@ -1,14 +1,14 @@
 """Execution widths bound the complete forward population dispatched at once."""
 
 import inspect
-from typing import Unpack
 
 import jax.numpy as jnp
 import pytest
 
 import _lcm.simulation.simulate as simulation
+from _lcm.simulation.memory import SimulationMemory
 from lcm import ExecutionConfig, LinSpacedGrid, Model
-from tests.simulation._callback_types import ChunkResults, SimulationChunkInputs
+from tests.simulation._callback_types import ChunkResults
 from tests.test_models.deterministic.regression import (
     RegimeId,
     get_model,
@@ -40,15 +40,17 @@ def test_a_fixed_agent_width_bounds_complete_dispatched_chunks(
     windows: list[tuple[int, int]] = []
     run_chunk = simulation._simulate_agent_chunk
 
-    def observe_chunk(**kwargs: Unpack[SimulationChunkInputs]) -> ChunkResults:
-        chunks.append(int(kwargs["initial_regime_ids"].shape[0]))
-        window = kwargs["agent_slice"]
+    def observe_chunk(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> ChunkResults:
+        chunks.append(inputs.width)
+        window = inputs.agent_slice
         assert isinstance(window, slice)
         assert isinstance(window.start, int)
         assert isinstance(window.stop, int)
         windows.append((window.start, window.stop))
-        assert kwargs["original_n_agents"] == 7
-        return run_chunk(**kwargs)
+        assert inputs.original_n_agents == 7
+        return run_chunk(inputs=inputs, memory=memory)
 
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", observe_chunk)
     result = model.simulate(

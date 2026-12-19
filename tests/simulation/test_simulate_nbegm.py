@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 
 import jax.numpy as jnp
 import numpy as np
@@ -95,7 +94,7 @@ def _model(*, hand_written: bool = False) -> Model:
         functions={"utility": terminal_utility},
     )
     return Model(
-        regimes={"alive": alive, "dead": dead},
+        regimes={"dead": dead, "alive": alive},
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=RegimeId,
         initial_nodes={0: "alive"},
@@ -125,9 +124,9 @@ def test_nbegm_simulation_evaluates_a_phase_resolved_savings_bound(
     model = _model(hand_written=declaration_kind == "hand_written")
     params = _filled_params(model)
     solution = model.solve(params=params, log_level="off")
-    zeroed_values = MappingProxyType(
+    zeroed_values = frozendict(
         {
-            period: MappingProxyType(
+            period: frozendict(
                 {name: jnp.zeros_like(arr) for name, arr in regime_to_V.items()}
             )
             for period, regime_to_V in solution.values.items()

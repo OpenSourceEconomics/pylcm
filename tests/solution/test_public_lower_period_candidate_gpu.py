@@ -12,7 +12,6 @@ import sys
 from collections.abc import Callable, Hashable, Mapping
 from importlib.metadata import distribution, distributions
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import jax
@@ -42,7 +41,6 @@ from tests.solution.test_public_lower_period_candidate import (
     _describe,
     _DispatchAddress,
     _DispatchCallback,
-    _FallbackKwargs,
     _forbid_candidate_execution,
     _KernelKwargs,
     _LowerCallback,
@@ -181,7 +179,6 @@ def _run_gpu_reference(
     observed: _Observed = []
     dispatched: set[_DispatchAddress] = set()
     prepare = lcm.Model._prepare_solution
-    bind_fallbacks = engine._LazyCandidateFrontier.bind_fallbacks
     wave_fanout: dict[str, int] = {}
     lowered_ids: dict[str, int] = {}
     compiled_keys: dict[int, str] = {}
@@ -190,8 +187,8 @@ def _run_gpu_reference(
 
     def observe_prepare(
         self: lcm.Model, **kwargs: Unpack[_PrepareKwargs]
-    ) -> _SolutionPreparation:
-        result = prepare(self, **kwargs)
+    ) -> tuple[_SolutionPreparation, None]:
+        result, owner = prepare(self, **kwargs)
         authority.update(
             model_identity=result.model_fingerprint,
             program_identity=result.program_fingerprint,
@@ -200,7 +197,7 @@ def _run_gpu_reference(
             ),
             artifact_refs=_describe(result.persistable_artifact_refs),
         )
-        return result
+        return result, owner
 
     resolve = engine._resolve_output_layouts_and_lowering_keys
 
@@ -208,15 +205,12 @@ def _run_gpu_reference(
         # Keep ordinary GPU admission enabled. This is a budgeted profile, unlike
         # the unchanged CPU witness whose default device budget resolves to None.
         assert kwargs["execution_widths"].device_memory_bytes is not None
-        return _observe_context(resolve=resolve, contexts=contexts, **kwargs)
-
-    def observe_fallbacks(
-        self: engine._LazyCandidateFrontier, **kwargs: Unpack[_FallbackKwargs]
-    ) -> None:
-        result = bind_fallbacks(self, **kwargs)
-        for candidate, key in kwargs["fallback_keys"].items():
-            fallback_contexts[candidate] = _semantic_fingerprint(_describe(key))
-        return result
+        return _observe_context(
+            resolve=resolve,
+            contexts=contexts,
+            fallback_contexts=fallback_contexts,
+            **kwargs,
+        )
 
     observe_wave = functools.partial(
         _observe_wave,
@@ -269,9 +263,6 @@ def _run_gpu_reference(
         reference.setattr(
             engine, "_resolve_output_layouts_and_lowering_keys", observe_context
         )
-        reference.setattr(
-            engine._LazyCandidateFrontier, "bind_fallbacks", observe_fallbacks
-        )
         reference.setattr(engine, "_lower_and_compile_wave", observe_wave)
         reference.setattr(engine, "_lower_resolved_candidate", observe_lower)
         reference.setattr(engine, "_compile_and_log", observe_compile)
@@ -301,7 +292,7 @@ def _observe_gpu_lower(
         lowered_ids[_manifest_text(manifest=manifest, key="dedup_key")] = id(result)
         # Public contract: actual wave count is unavailable precompile under
         # a configured budget. Keep the real observed integer separately.
-        observed[-1] = (MappingProxyType({**manifest, "dedup_fanout": None}), ir)
+        observed[-1] = (frozendict({**manifest, "dedup_fanout": None}), ir)
     return result
 
 
@@ -409,7 +400,7 @@ def _capture_gpu_source_runtime_identity() -> Mapping[str, JSONValue]:
     assert tuple(jax.devices()) == tuple(jax.devices("cuda"))
     assert jax.devices("cpu"), "The ordinary retention backend must be available"
     gpu_identity = _capture_cuda_identity()
-    return MappingProxyType(
+    return frozendict(
         {
             "source_files": sources,
             "source_identity": _semantic_fingerprint(sources),
@@ -489,7 +480,7 @@ def _capture_cuda_identity() -> Mapping[str, JSONValue]:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     assert visible in (None, "0", rows[0][0])
     assert jax.devices()[0].local_hardware_id == 0
-    return MappingProxyType(
+    return frozendict(
         {
             "profile": "cuda12-source-checkout-v1",
             "package_files": package_bytes,

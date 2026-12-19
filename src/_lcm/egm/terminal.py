@@ -27,6 +27,7 @@ rather than the output of an EGM step. Two cases:
 """
 
 import functools
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
@@ -45,7 +46,6 @@ from _lcm.typing import (
     FunctionName,
     StateName,
 )
-from _lcm.utils.functools import get_union_of_args
 from lcm.typing import FloatND, IntND, ReferenceName, ScalarFloat
 
 # Static row count of a stateless terminal carry: two grid slots suffice to
@@ -128,11 +128,11 @@ def get_terminal_wealth_carry_producer(
 
     """
     utility_func = concatenate_felicity(functions=functions, utility_name=utility_name)
+    supplied = frozenset((state_name, *discrete_state_names, *passive_state_names))
     utility_extra_arg_names = tuple(
-        get_union_of_args([utility_func])
-        - {state_name}
-        - set(discrete_state_names)
-        - set(passive_state_names),
+        name
+        for name in inspect.signature(utility_func).parameters
+        if name not in supplied
     )
     return _TerminalWealthCarryProducer(
         utility_func=utility_func,
@@ -177,9 +177,8 @@ class _TerminalWealthCarryProducer:
             jnp.asarray(kwargs[name], dtype=dtype) for name in self.passive_state_names
         )
         # The utility's further arguments are flat params, `period` and `age`.
-        extra = cast(
-            "EconFunctionKwargs",
-            {name: kwargs[name] for name in self.utility_extra_arg_names},
+        extra = frozendict(
+            {name: kwargs[name] for name in self.utility_extra_arg_names}
         )
         discrete_grids = tuple(
             cast("FloatND | IntND", kwargs[name]) for name in self.discrete_state_names
@@ -233,7 +232,7 @@ def _euler_gradient_at_combo(
     Returns a `(passive…, Euler)` block — the gradient evaluated over the mesh
     of passive node values (leading) and the Euler grid (trailing).
     """
-    discrete_kwargs = dict(zip(discrete_state_names, discrete_codes, strict=True))
+    discrete_kwargs = frozendict(zip(discrete_state_names, discrete_codes, strict=True))
     utility_at_point = functools.partial(
         _terminal_utility_at_point,
         utility_func=utility_func,
@@ -259,7 +258,7 @@ def _terminal_utility_at_point(
     utility_func: Callable[..., ScalarFloat],
     state_name: StateName,
     passive_state_names: tuple[StateName, ...],
-    discrete_kwargs: dict[StateName, IntND],
+    discrete_kwargs: frozendict[StateName, IntND],
     extra: EconFunctionKwargs,
 ) -> ScalarFloat:
     """Terminal utility at one Euler-state value and one passive node tuple."""

@@ -12,7 +12,6 @@ nothing is planned for it — which is what keeps the attributed refusal a custo
 solver already gets from turning into a generic failure.
 """
 
-from types import MappingProxyType
 from typing import cast
 
 from _lcm.constraints.dispositions import (
@@ -34,7 +33,8 @@ from lcm.typing import BoolND, ContinuousState
 from tests.test_models import dcegm_paper_twin, negm_kinked_toy
 
 _VARIABLES = Variables(
-    info=MappingProxyType(
+    order=("work_choice", "wealth", "housing", "retire", "consumption"),
+    info=frozendict(
         {
             "work_choice": VariableInfo(
                 kind="state", topology="discrete", is_process=False
@@ -52,11 +52,12 @@ _VARIABLES = Variables(
                 kind="action", topology="continuous", is_process=False
             ),
         }
-    )
+    ),
 )
 
 _NEGM_VARIABLES = Variables(
-    info=MappingProxyType(
+    order=("wealth", "illiquid", "consumption", "illiquid_investment"),
+    info=frozendict(
         {
             "wealth": VariableInfo(
                 kind="state", topology="continuous", is_process=False
@@ -71,7 +72,7 @@ _NEGM_VARIABLES = Variables(
                 kind="action", topology="continuous", is_process=False
             ),
         }
-    )
+    ),
 )
 _NEGM_REGIME = negm_kinked_toy.build_alive_regime()
 
@@ -80,7 +81,7 @@ def _route_context(*, phase: str = "solve") -> ConstraintRouteContext:
     return ConstraintRouteContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        functions=MappingProxyType({}),
+        functions=frozendict(),
         variables=_VARIABLES,
         flat_param_names=frozenset({"interest_rate"}),
         active_periods=(0, 1, 2),
@@ -91,7 +92,7 @@ def _constraint_context(*, phase: str = "solve") -> ConstraintContext:
     return ConstraintContext(
         regime_name="working",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({}),
+        grids=frozendict(),
         function_names=frozenset(),
         param_names=frozenset({"interest_rate"}),
     )
@@ -103,7 +104,7 @@ def _negm_route_context(*, phase: str) -> ConstraintRouteContext:
         phase=phase,  # ty: ignore[invalid-argument-type]
         functions=cast(
             "EconFunctionsMapping",
-            MappingProxyType(dict(_NEGM_REGIME.functions)),
+            frozendict(_NEGM_REGIME.functions),
         ),
         variables=_NEGM_VARIABLES,
         flat_param_names=frozenset(),
@@ -115,7 +116,7 @@ def _negm_constraint_context(*, phase: str) -> ConstraintContext:
     return ConstraintContext(
         regime_name="alive",
         phase=phase,  # ty: ignore[invalid-argument-type]
-        grids=MappingProxyType({}),
+        grids=frozendict(),
         function_names=frozenset(_NEGM_REGIME.functions),
         param_names=frozenset(),
     )
@@ -169,7 +170,8 @@ def _disposition(
     """Plan one constraint over `solver`'s routes for one phase."""
     routes = _routes_of(solver=solver, phase=phase)
     plan = plan_constraints(
-        constraints=normalize_constraints(constraints={"c": constraint}),
+        constraint_order=("c",),
+        constraints=normalize_constraints(constraints=frozendict({"c": constraint})),
         routes=routes,
         context=_constraint_context(phase=phase),
     )
@@ -361,7 +363,7 @@ def test_negm_evaluates_housing_bounds_on_all_three_candidate_routes() -> None:
     """The adjuster, keeper, and simulation each honour the outer-stock bound."""
     solver = _NEGM_REGIME.solver
     normalized = normalize_constraints(
-        constraints={"housing_stays_in_bounds": housing_stays_in_bounds}
+        constraints=frozendict({"housing_stays_in_bounds": housing_stays_in_bounds})
     )
     observed = {}
     for phase in ("solve", "simulate"):
@@ -370,6 +372,7 @@ def test_negm_evaluates_housing_bounds_on_all_three_candidate_routes() -> None:
         )
         assert routes is not None
         plan = plan_constraints(
+            constraint_order=("housing_stays_in_bounds",),
             constraints=normalized,
             routes=routes,
             context=_negm_constraint_context(phase=phase),
@@ -392,7 +395,7 @@ def test_negm_evaluates_an_inner_savings_bound_on_the_simulate_route() -> None:
     """The inner grid proves its bound only on NEGM's two solve routes."""
     solver = _NEGM_REGIME.solver
     normalized = normalize_constraints(
-        constraints={"borrowing_limit": ref("liquid_savings") >= -5.0}
+        constraints=frozendict({"borrowing_limit": ref("liquid_savings") >= -5.0})
     )
     routes = solver.build_constraint_routes(
         context=_negm_route_context(phase="simulate")
@@ -400,6 +403,7 @@ def test_negm_evaluates_an_inner_savings_bound_on_the_simulate_route() -> None:
     assert routes is not None
 
     plan = plan_constraints(
+        constraint_order=("borrowing_limit",),
         constraints=normalized,
         routes=routes,
         context=_negm_constraint_context(phase="simulate"),

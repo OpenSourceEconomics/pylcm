@@ -10,20 +10,29 @@ continuation leaf.
 
 import dataclasses
 import logging
-from types import MappingProxyType
-from typing import Unpack, cast
+from collections.abc import Hashable
+from typing import TypedDict, Unpack, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.execution.scheduler import BufferRegistry, shard_identities
-from _lcm.execution.value_transfer import ValueArtifactKind
+from _lcm.execution.liveness import PlannedInputLiveness
+from _lcm.execution.scheduler import (
+    BeforeArrayDelete,
+    BufferRegistry,
+    ReleaseLedger,
+    ReleaseOutcome,
+    shard_identities,
+)
+from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.grids.base import Grid
 from _lcm.solution import backward_induction
 from _lcm.solution.kernel_output import ConsumedKernelOutput
+from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
+from _lcm.typing import ValueTemplate
 from lcm import (
     AgeGrid,
     AgeSpecializedGrid,
@@ -48,6 +57,19 @@ from tests.regime_building.test_gated_edges_collective_solve import (
     _with_full_topology_laws,
 )
 from tests.solution._callback_types import ConsumeOutputKwargs
+
+
+class _ReleaseKwargs(TypedDict, total=False):
+    """Keyword arguments of `release_closed_artifacts`."""
+
+    ledger: ReleaseLedger
+    registry: BufferRegistry
+    artifacts: tuple[Hashable, ...]
+    arrays_by_artifact: frozendict[Hashable, jax.Array]
+    pending_outputs: tuple[jax.Array, ...]
+    closing_dispatch: Hashable
+    logger: logging.Logger
+    before_delete: BeforeArrayDelete | None
 
 
 def _params() -> dict[str, float]:
@@ -112,6 +134,69 @@ def test_a_gated_continuation_is_released_by_the_source_that_reads_it() -> None:
         dispatch == (artifact.period - 1, artifact.regime)
         for artifact, dispatch in released
     )
+
+
+def test_closed_keys_are_released_in_the_order_their_commits_list_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release walks the candidates as given, never sorted by their own text.
+
+    The candidates are what `PlannedInputLiveness.with_committed` listed, commit
+    after commit, each commit in its dispatch's declared access order. Here one
+    dispatch closed regime `b`'s value before regime `a`'s: the release receives
+    them in that order.
+    """
+    first, second = (
+        ValueArtifactAddress(
+            kind=ValueArtifactKind.REGIME_VALUE, period=1, regime=regime
+        )
+        for regime in ("b", "a")
+    )
+    dispatch = (0, "source")
+    release_calls: list[tuple[Hashable, ...]] = []
+    registry = BufferRegistry()
+
+    def _a_buffer_for_the_inputs_only(
+        *,
+        inputs: SolveInputMappings[FloatND] | SolveInputMappings[ValueTemplate],
+        artifact: ValueArtifactAddress,  # noqa: ARG001
+    ) -> FloatND | None:
+        return jnp.zeros(1) if inputs is rolling else None
+
+    def _recording_release(**kwargs: Unpack[_ReleaseKwargs]) -> ReleaseOutcome:
+        release_calls.append(kwargs["artifacts"])
+        return ReleaseOutcome(records=(), registry=kwargs["registry"])
+
+    rolling: SolveInputMappings[FloatND] = SolveInputMappings(
+        next_regime_to_V_arr=frozendict(),
+        next_regime_to_continuation=frozendict(),
+        next_edge_to_V_arr=frozendict(),
+    )
+    monkeypatch.setattr(
+        backward_induction, "locate_artifact", _a_buffer_for_the_inputs_only
+    )
+    monkeypatch.setattr(
+        backward_induction, "release_closed_artifacts", _recording_release
+    )
+
+    backward_induction._release_closed_period_inputs(
+        ledger=PlannedInputLiveness.declared(
+            dispatch_accesses=frozendict({dispatch: (first, second)})
+        ),
+        registry=registry,
+        candidates=((first, dispatch), (second, dispatch)),
+        inputs=rolling,
+        templates=SolveInputMappings(
+            next_regime_to_V_arr=frozendict(),
+            next_regime_to_continuation=frozendict(),
+            next_edge_to_V_arr=frozendict(),
+        ),
+        pending_outputs=(),
+        logger=logging.getLogger("lcm"),
+        release_enabled=True,
+    )
+
+    assert release_calls == [(first, second)]
 
 
 def test_no_regime_value_is_ever_released() -> None:
@@ -335,7 +420,7 @@ def test_a_replay_payload_sharing_a_continuation_leaf_survives_the_solve(
         published.append(leaf)
         return dataclasses.replace(
             result,
-            replay_artifacts=MappingProxyType({_ALIASED_REPLAY_KEY: leaf}),
+            replay_artifacts=frozendict({_ALIASED_REPLAY_KEY: leaf}),
         )
 
     monkeypatch.setattr(
@@ -371,7 +456,7 @@ def test_a_retained_dissolution_flag_is_declared_on_its_own_buffer() -> None:
     registry = BufferRegistry()
     flag = jnp.zeros((3,), dtype=jnp.bool_)
 
-    registry.declare_not_produced(tree=({"couple": flag},))
+    registry = registry.with_not_produced(tree=(frozendict({"couple": flag}),))
 
     assert registry.is_not_produced(array=flag)
 
@@ -382,7 +467,7 @@ def test_a_retained_diagnostic_payload_is_declared_on_its_own_buffers() -> None:
     leaf = jnp.arange(3.0)
     payload = {"working": _diagnostics_carrying(leaf=leaf)}
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=tuple(payload.values()))
     )
 
@@ -433,7 +518,7 @@ def test_a_replay_payload_sharing_a_continuation_leaf_keeps_its_values(
         published.append((leaf, np.asarray(leaf).copy()))
         return dataclasses.replace(
             result,
-            replay_artifacts=MappingProxyType({_ALIASED_REPLAY_KEY: leaf}),
+            replay_artifacts=frozendict({_ALIASED_REPLAY_KEY: leaf}),
         )
 
     monkeypatch.setattr(
@@ -471,7 +556,7 @@ def test_every_diagnostics_field_is_declared_before_a_release_or_donation() -> N
     registry = BufferRegistry()
     payload = _diagnostics_with_distinct_leaves()
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
 
@@ -486,8 +571,8 @@ def test_both_diagnostic_routes_declare_the_same_buffers() -> None:
     payload = _diagnostics_with_distinct_leaves()
     walked, enumerated = BufferRegistry(), BufferRegistry()
 
-    walked.declare_not_produced(tree=({"working": payload},))
-    enumerated.declare_not_produced(
+    walked = walked.with_not_produced(tree=(frozendict({"working": payload}),))
+    enumerated = enumerated.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
 
@@ -508,11 +593,26 @@ def test_both_diagnostic_routes_leave_one_declaration_per_buffer() -> None:
     registry = BufferRegistry()
     payload = _diagnostics_with_distinct_leaves()
 
-    registry.declare_not_produced(
+    registry = registry.with_not_produced(
         tree=backward_induction._diagnostic_arrays(diagnostics=(payload,))
     )
-    registry.declare_not_produced(tree=({"working": payload},))
+    registry = registry.with_not_produced(tree=(frozendict({"working": payload}),))
 
-    assert [len(declaring) for declaring in registry._unproduced_shards.values()] == [
+    assert [len(declaring) for declaring in registry.unproduced_shards.values()] == [
         1
     ] * len(dataclasses.fields(payload))
+
+
+def test_a_key_closed_again_keeps_its_first_closer() -> None:
+    """Newly closed keys are appended in order; a listed key is not listed twice."""
+    first, second = (
+        ValueArtifactAddress(kind=ValueArtifactKind.REGIME_VALUE, period=1, regime=name)
+        for name in ("alive", "retired")
+    )
+    earlier, later = (0, "alive"), (0, "retired")
+    candidates = backward_induction._with_newly_closed(
+        candidates=((first, earlier),),
+        newly_closed=(first, second),
+        dispatch=later,
+    )
+    assert candidates == ((first, earlier), (second, later))

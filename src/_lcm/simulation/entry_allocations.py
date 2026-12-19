@@ -12,29 +12,31 @@ Artifact and arbitrary lazy materializers require separate allocation profiles.
 """
 
 import dataclasses
-import weakref
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from functools import partial
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast
+from typing import Literal, Self, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
-from _lcm.engine import Regime
+from _lcm.engine import Regime, phase_process_grid_requests
 from _lcm.execution.core_program import core_program_graph
 from _lcm.grids import Grid
 from _lcm.grids.materialization import admitted_grid_extent, materialize_original_grid
-from _lcm.params.edges import EDGES, flat_namespaces
+from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
 
 # Load the query module before a simulation owns a model and its buffers.
 from _lcm.policy_queries import query_parameter_namespaces
 from _lcm.processes.base import _ContinuousStochasticProcess
-from _lcm.simulation.entry_inputs import SimulationEntryInputs, SolutionResultBoundary
+from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
-from _lcm.simulation.operand_placement import place_simulation_arguments
+from _lcm.simulation.operand_placement import (
+    place_simulation_arguments,
+    placed_array,
+    placed_flat_regime_params,
+)
 from _lcm.simulation.process_grids import SimulationProcessGrids
 from _lcm.simulation.replay_inputs import PreparedReplayReader
 from _lcm.simulation.residency import (
@@ -44,42 +46,75 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.solution_copies import copy_solution_leaf
+from _lcm.solution.continuation_target import TransitionTargetParamsReader
+from _lcm.solution.host_values import StoredPolicies, StoredValues
 from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
     FlatRegimeParams,
     FootprintTree,
     InitialConditions,
-    PytreeByPeriod,
     PytreeValue,
     RegimeName,
-    SimulationPolicy,
+    SolutionResultBoundary,
+    read_only_host_array,
 )
-from lcm.typing import Float1D, FloatND, Int1D
+from _lcm.utils.containers import (
+    by_position,
+    in_message_order,
+    unique_in_order,
+    values_by_position,
+)
+from lcm.typing import Float1D, Int1D
+lazy from _lcm.constraints.dynamic_bound import _literal_bound_isfinite
+lazy from _lcm.egm.validation_materialization import (
+    _validation_bound_disagrees,
+    _validation_grid_first,
+    _validation_grid_max,
+)
+lazy from _lcm.egm.validation_stages import (
+    ValidationCaptureHasher,
+    prepare_validation_recipe,
+    validation_identity,
+)
+lazy from _lcm.grids.materialization import (
+    _grid_concatenate,
+    _grid_index,
+    _grid_linspace,
+    _grid_log,
+    _grid_logspace,
+    _grid_placeholder,
+    _grid_set_endpoint,
+)
+lazy from _lcm.simulation.eager_stages import run_eager_stage
+lazy from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
+lazy from _lcm.simulation.process_grids import _aval_schema, _read_process_operand
+lazy from _lcm.solution.generation import canonical_generation_roots
+lazy from _lcm.solution.model_authority import _zeros_for_template
+lazy from lcm.exceptions import ExecutionPlanningError
 
 # The replay inputs resolved from a solution, keyed by period and regime: values,
 # simulation policies and replay readers, each `None` when
 # the solution provides none; empty before any solution is resolved.
-if TYPE_CHECKING:
-    type _ResolvedInputs = (
-        tuple[
-            Mapping[int, Mapping[RegimeName, FloatND]] | None,
-            Mapping[int, Mapping[RegimeName, SimulationPolicy]] | None,
-            Mapping[int, Mapping[RegimeName, PreparedReplayReader]] | None,
-        ]
-        | tuple[()]
-    )
-else:
-    # A runtime check samples one entry of each mapping, and sampling a view of
-    # values kept off the device copies that value onto the device.
-    type _ResolvedInputs = object
+type _ResolvedInputs = (
+    tuple[
+        StoredValues | None,
+        StoredPolicies | None,
+        frozendict[int, frozendict[RegimeName, PreparedReplayReader]] | None,
+    ]
+    | tuple[()]
+)
 
 
-@dataclasses.dataclass(kw_only=True, eq=False)
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class SimulationEntryAllocations:
-    """Call-local mutable owners; none is retained in an executable cache."""
+    """Call-local owners of the live entry state; none is retained in a cache.
 
-    original_inputs: SimulationEntryInputs | None
+    A frozen value: every step returns the next owner, which its one caller
+    threads. The buffers live as long as some value that holds them is reachable.
+    """
+
+    original_inputs: SimulationEntryInputs
     """Original caller buffers retained until the public call returns."""
     solution: SolutionResultBoundary | None
     """Currently resolved value, policy and replay-artifact owners."""
@@ -95,52 +130,85 @@ class SimulationEntryAllocations:
     """Abstract signatures and executable profiles, without array owners."""
     retained_generation_roots: Callable[[], tuple[PytreeValue, ...]] | None = None
     """Live initial/cache/owned-view generations, including evicted result owners."""
-    _stages: dict[str, PytreeValue] = dataclasses.field(
-        default_factory=dict, init=False
-    )
+    stages: frozendict[str, PytreeValue] = frozendict()
     """Complete parameter and initial-condition mappings at the current stage."""
-    _pending: list[jax.Array] = dataclasses.field(default_factory=list, init=False)
+    pending: tuple[jax.Array, ...] = ()
     """Ready outputs not yet handed to a complete stage mapping."""
-    _resolved_inputs: _ResolvedInputs = dataclasses.field(default=(), init=False)
+    resolved_inputs: _ResolvedInputs = ()
     """Validated value/policy/flag/reader trees beside the original solution."""
-    _foreign_copies: list[jax.Array] = dataclasses.field(
-        default_factory=list, init=False
-    )
+    foreign_copies: tuple[jax.Array, ...] = ()
     """Ready private copies retained until foreign resolution commits or fails."""
-    process_grid_resolver: SimulationProcessGrids = dataclasses.field(init=False)
-    """Call-owned runtime support admitted before any authority or solve reads it."""
+    process_supports: SimulationProcessGrids | None = None
+    """Call-owned runtime supports; `None` until the first one is admitted."""
 
-    _grid_roots: list[jax.Array] = dataclasses.field(default_factory=list, init=False)
+    grid_roots: tuple[jax.Array, ...] = ()
     """Actual original declaration operands retained before any grid dispatch."""
-    _grid_bindings: dict[tuple[int, str, bool], tuple[Grid, Float1D | Int1D]] = (
-        dataclasses.field(default_factory=dict, init=False)
+    grid_bindings: frozendict[tuple[int, str, bool], tuple[Grid, Float1D | Int1D]] = (
+        frozendict()
     )
     """Strong original declarations and their call-owned completed supports."""
 
-    _validation_capture_roots: list[jax.Array] = dataclasses.field(
-        default_factory=list, init=False
-    )
+    validation_capture_roots: tuple[jax.Array, ...] = ()
     """Actual referenced callback buffers, distinct from array-free cached code."""
-    _validation_stage_roots: FootprintTree = dataclasses.field(default=(), init=False)
+    validation_stage_roots: FootprintTree = ()
     """The complete active original recipe environment before each stage."""
 
-    solve_parameter_views: Mapping[RegimeName, FlatParams] = dataclasses.field(
-        default_factory=lambda: MappingProxyType({}), init=False
-    )
+    solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict()
     """Call-owned root-consumer params shared by query lowering and dispatch."""
 
-    def __post_init__(self) -> None:
-        """Bind grid admission to the complete entry ownership inventory."""
-        self.process_grid_resolver = SimulationProcessGrids(
-            live_footprint=_EntryFootprint(owner=weakref.ref(self)),
-            devices=self.devices,
-            budget_bytes=self.budget_bytes,
-        )
+    @property
+    def process_grid_resolver(self) -> SimulationProcessGrids:
+        """Runtime supports admitted before any authority or solve reads them."""
+        if self.process_supports is None:
+            return SimulationProcessGrids(
+                devices=self.devices, budget_bytes=self.budget_bytes
+            )
+        return self.process_supports
+
+    def replaced(self, **changes: object) -> Self:  # noqa: PAN001 - one field value each
+        """Return the next owner with `changes` applied."""
+        return dataclasses.replace(self, **changes)
+
+    def with_process_supports(
+        self, *, regimes: frozendict[RegimeName, Regime], flat_params: FlatParams
+    ) -> Self:
+        """Admit every runtime process support the solve phases read, then seal.
+
+        Regimes are visited in regime-id order and each regime's grids in
+        declaration order, each
+        support against every buffer the call owns by then: the supports admitted
+        before it are charged by the value that admits the next one. Later
+        consumers read the sealed supports and admit nothing.
+        """
+        owner = self
+        for regime_name in _regimes_by_id(regimes):
+            for request in phase_process_grid_requests(
+                phase=regimes[regime_name].solution,
+                regime_params=regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime_name
+                ),
+                process_grid_resolver=owner.process_grid_resolver,
+            ):
+                owner = owner.replaced(
+                    process_supports=owner.process_grid_resolver.with_support(
+                        spec=request.spec,
+                        parameters=request.parameters,
+                        required=request.required,
+                        live_footprint=owner.snapshot,
+                    )
+                )
+        return owner.replaced(process_supports=owner.process_grid_resolver.with_seal())
+
+    def with_model_roots(self, *, roots: tuple[PytreeValue, ...]) -> Self:
+        """Hold further materialized model roots beside the ones already held."""
+        return self.replaced(model_roots=(*self.model_roots, *roots))
+
+    def with_original_inputs(self, *, original_inputs: SimulationEntryInputs) -> Self:
+        """Hold `original_inputs` as the caller buffers of this call."""
+        return self.replaced(original_inputs=original_inputs)
 
     def snapshot(self) -> DeviceBufferFootprint:
         """Observe original, completed and intermediate owners without allocating."""
-        if self.original_inputs is None:
-            raise RuntimeError("Simulation entry allocation owner is closed.")
         return union_buffer_footprints(
             footprints=(
                 self.original_inputs.footprint(solution=self.solution),
@@ -148,14 +216,14 @@ class SimulationEntryAllocations:
                     tree=(
                         self.model_roots,
                         self._retained_generation_roots(),
-                        tuple(self._stages.values()),
-                        tuple(self._pending),
-                        self._resolved_inputs,
-                        tuple(self._foreign_copies),
-                        tuple(self._grid_roots),
-                        tuple(value for _, value in self._grid_bindings.values()),
-                        tuple(self._validation_capture_roots),
-                        self._validation_stage_roots,
+                        tuple(self.stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
+                        self.pending,
+                        self.resolved_inputs,
+                        self.foreign_copies,
+                        self.grid_roots,
+                        tuple(value for _, value in self.grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
+                        self.validation_capture_roots,
+                        self.validation_stage_roots,
                         self.process_grid_resolver.array_roots,
                     )
                 ),
@@ -170,37 +238,35 @@ class SimulationEntryAllocations:
             else self.retained_generation_roots()
         )
 
-    def solve_input_roots(self) -> tuple[tuple[PytreeByPeriod, ...], ...]:
+    def solve_input_roots(self) -> tuple[tuple[FootprintTree, ...], ...]:
         """Keep original and normalized inputs charged during an automatic solve.
 
         These are actual array owners, not a byte total: the solve inventory must
         union them with its own parameters and grids by physical storage. The
         returned tuple belongs to this invocation and never enters a code cache.
         """
-        if self.original_inputs is None:
-            raise RuntimeError("Simulation entry allocation owner is closed.")
         return (
             self.original_inputs.arrays,
             self.model_roots,
             self._retained_generation_roots(),
-            tuple(self._stages.values()),
-            tuple(self._pending),
-            self._resolved_inputs,
-            tuple(self._foreign_copies),
-            tuple(self._grid_roots),
-            tuple(value for _, value in self._grid_bindings.values()),
-            tuple(self._validation_capture_roots),
+            tuple(self.stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
+            self.pending,
+            self.resolved_inputs,
+            self.foreign_copies,
+            self.grid_roots,
+            tuple(value for _, value in self.grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
+            self.validation_capture_roots,
             tuple(
                 value
-                for value in jax.tree.leaves(self._validation_stage_roots)
+                for value in jax.tree.leaves(self.validation_stage_roots)
                 if isinstance(value, jax.Array)
             ),
             self.process_grid_resolver.array_roots,
         )
 
-    def place_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
-    ) -> FlatParams:
+    def with_solve_parameters(
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
+    ) -> tuple[FlatParams, Self]:
         """Admit replicated parameters on each consuming solve regime's devices.
 
         Entry staging and caller inputs remain owned alongside every completed
@@ -209,16 +275,21 @@ class SimulationEntryAllocations:
         """
         placed: dict[RegimeName, FlatRegimeParams | FlatEdgeParams] = {}
         placed_edges: dict[RegimeName, FlatRegimeParams] = {}
-        self._stages["solve_params"] = placed
+        owner = self.with_stage(name="solve_params", tree=frozendict())
         # A source's edge slots are read by the source's kernels, so they go
         # where the source runs.
-        for path, parameters in flat_namespaces(flat_params):
+        for path, parameters in _namespaces_in_placement_order(
+            flat_params=flat_params, regimes=regimes
+        ):
             phases = (
                 (regimes[path[-1]].solution,)
                 if path[-1] in regimes
                 else tuple(
                     regime.solution
-                    for regime in regimes.values()
+                    for regime in values_by_position(
+                        mapping=regimes,
+                        position=lambda item: item.regime_id,
+                    )
                     if any(
                         name == path[-1]
                         for plan in regime.solution.current_iid_plans.values()
@@ -227,8 +298,8 @@ class SimulationEntryAllocations:
                     )
                 )
             )
-            devices = tuple(
-                dict.fromkeys(
+            devices = unique_in_order(
+                tuple(
                     device
                     for phase in phases
                     for device in (
@@ -242,48 +313,65 @@ class SimulationEntryAllocations:
                 raise RuntimeError(
                     f"Solve parameter root {path!r} has no declared consumer."
                 )
-            live = self.snapshot()
+            live = owner.snapshot()
             arguments = place_simulation_arguments(
-                arguments={"solve_params": parameters},
+                arguments=frozendict({"solve_params": parameters}),
                 agent_arg_names=(),
                 value_reads=(),
                 devices=devices,
                 budget_bytes=self.budget_bytes,
                 live_footprint=live,
-                budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                budget_devices=unique_in_order((*self.devices, *live.devices)),
             )
-            on_devices = arguments["solve_params"]
+            on_devices = placed_flat_regime_params(arguments["solve_params"])
             if path[0] == EDGES:
-                # A live view, so each placed source counts toward the next
+                # Recorded at once, so each placed source counts toward the next
                 # placement's footprint.
-                placed.setdefault(EDGES, MappingProxyType(placed_edges))
                 placed_edges[path[-1]] = on_devices
+                placed[EDGES] = frozendict(placed_edges)
             else:
                 placed[path[0]] = on_devices
-        flat = MappingProxyType(placed)
-        self._place_query_solve_parameters(flat_params=flat, regimes=regimes)
-        return flat
+            owner = owner.with_stage(name="solve_params", tree=frozendict(placed))
+        flat = frozendict(placed)
+        return flat, owner.with_query_solve_parameters(
+            flat_params=flat, regimes=regimes
+        )
 
-    def _place_query_solve_parameters(
-        self, *, flat_params: FlatParams, regimes: Mapping[RegimeName, Regime]
-    ) -> None:
+    def with_query_solve_parameters(
+        self, *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
+    ) -> Self:
         """Admit only actual query consumers' copies, retaining every source."""
-        views: dict[RegimeName, FlatParams] = {}
-        self.solve_parameter_views = MappingProxyType(views)
-        self._stages["query_solve_params"] = views
-        for owner, regime in regimes.items():
-            namespaces = frozenset(
+        owner = self.replaced(solve_parameter_views=frozendict()).with_stage(
+            name="query_solve_params", tree=frozendict()
+        )
+        for consumer in _regimes_by_id(regimes):
+            regime = regimes[consumer]
+            query_namespaces = frozenset(
                 name
                 for kernel in regime.solution.period_kernels.values()
                 for program in core_program_graph(kernel=kernel).values()
                 for name in query_parameter_namespaces(builder=program.argument_builder)
             )
+            devices = _parameter_devices(regime=regime)
+            # A reader of its transition targets' params needs each target's
+            # root on its own devices; a target placed elsewhere is copied here.
+            target_namespaces = frozenset(
+                name
+                for kernel in regime.solution.period_kernels.values()
+                for program in core_program_graph(kernel=kernel).values()
+                if isinstance(
+                    builder := program.argument_builder, TransitionTargetParamsReader
+                )
+                for name in builder.transition_target_names
+                if _parameter_devices(regime=regimes[name]) != devices
+            )
+            namespaces = query_namespaces | target_namespaces
             if not namespaces:
                 continue
             parameters = dict(flat_params)
             namespace_values = dict(flat_namespaces(flat_params))
-            for name in namespaces & regimes.keys():
-                parameters[name] = MappingProxyType(
+            for name in query_namespaces & regimes.keys():
+                parameters[name] = frozendict(
                     {
                         **regimes[name].solution.resolved_fixed_params,
                         **namespace_values.get((name,), {}),
@@ -294,35 +382,63 @@ class SimulationEntryAllocations:
                 for path, values in namespace_values.items()
                 if path[0] == EDGES
             }
-            if edges:
-                parameters[EDGES] = MappingProxyType(edges)
-            view = MappingProxyType(parameters)
-            # Publish the live containers before transfers. A later refusal keeps
-            # originals and completed copies owned until the public call closes.
-            views[owner] = view
-            devices = regime.solution.placed_devices()
-            if not regime.solution.sharded_state_names:
-                devices = devices[:1]
-            for path, values in flat_namespaces(view):
+            # Publish the originals before the transfers and each copy as it
+            # completes. A later refusal drops this value with its frames: the
+            # originals and completed copies stay owned until the error is released.
+            originals, owner = owner.with_query_view(
+                consumer=consumer,
+                parameters=frozendict(parameters),
+                edges=frozendict(edges),
+            )
+            for path, values in _namespaces_in_placement_order(
+                flat_params=originals, regimes=regimes
+            ):
                 if path[-1] not in namespaces:
                     continue
-                live = self.snapshot()
-                copied = place_simulation_arguments(
-                    arguments={"query_solve_params": values},
-                    agent_arg_names=(),
-                    value_reads=(),
-                    devices=devices,
-                    budget_bytes=self.budget_bytes,
-                    live_footprint=live,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
-                )["query_solve_params"]
+                live = owner.snapshot()
+                copied = placed_flat_regime_params(
+                    place_simulation_arguments(
+                        arguments=frozendict({"query_solve_params": values}),
+                        agent_arg_names=(),
+                        value_reads=(),
+                        devices=devices,
+                        budget_bytes=self.budget_bytes,
+                        live_footprint=live,
+                        budget_devices=unique_in_order((*self.devices, *live.devices)),
+                    )["query_solve_params"]
+                )
                 if path[0] == EDGES:
                     edges[path[-1]] = copied
                 else:
                     parameters[path[0]] = copied
+                _, owner = owner.with_query_view(
+                    consumer=consumer,
+                    parameters=frozendict(parameters),
+                    edges=frozendict(edges),
+                )
+        return owner
 
-    def copy_solution_leaf(self, *, leaf: jax.Array, label: str) -> jax.Array:
-        """Admit and own a private copy in its original source layout."""
+    def with_query_view(
+        self,
+        *,
+        consumer: RegimeName,
+        parameters: frozendict[str, FlatRegimeParams | FlatEdgeParams],
+        edges: frozendict[RegimeName, FlatRegimeParams],
+    ) -> tuple[FlatParams, Self]:
+        """Record one consumer's parameters as they stand and return them."""
+        view = cast(
+            "FlatParams",
+            frozendict({**parameters, **({EDGES: edges} if edges else {})}),
+        )
+        views = frozendict({**self.solve_parameter_views, consumer: view})
+        return view, self.replaced(solve_parameter_views=views).with_stage(
+            name="query_solve_params", tree=views
+        )
+
+    def with_copied_leaf(
+        self, *, leaf: jax.Array, label: str
+    ) -> tuple[jax.Array, Self]:
+        """Admit a private copy in its original source layout and hold it."""
         del label  # The caller owns its exact copy-validation error labels.
         result = copy_solution_leaf(
             leaf=leaf,
@@ -331,28 +447,31 @@ class SimulationEntryAllocations:
             budget_devices=self.devices,
             budget_bytes=self.budget_bytes,
         )
-        self._foreign_copies.append(result)
-        return result
+        return result, self.replaced(foreign_copies=(*self.foreign_copies, result))
 
-    def release_foreign_copies(self) -> None:
+    def without_foreign_copies(self) -> Self:
         """Release temporary copy owners after resolution hands off or fails."""
-        self._foreign_copies.clear()
+        return self.replaced(foreign_copies=())
 
-    def __call__(
+    def with_written(
         self, *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
-    ) -> jax.Array:
+    ) -> tuple[jax.Array, Self]:
         """Admit one validated leaf before creating its canonical device payload."""
-        # Integer/float helpers already supplied their host-validated arrays.
-        # Boolean JAX leaves retain the existing no-host-roundtrip fast path.
+        # A verified archive leaf has immutable bytes as its immediate base.
+        # A read-only view or a locked NumPy owner alone cannot prove this.
         canonical = (
             value
-            if isinstance(value, jax.Array) and value.dtype == dtype
-            else np.asarray(value, dtype=dtype)
+            if value.dtype == dtype
+            and (
+                isinstance(value, jax.Array)
+                or (type(value) is np.ndarray and type(value.base) is bytes)
+            )
+            else read_only_host_array(value=value, dtype=dtype)
         )
         live = self.snapshot()
-        budget_devices = tuple(dict.fromkeys((*self.devices, *live.spans)))
+        budget_devices = unique_in_order((*self.devices, *live.devices))
         placed = place_simulation_arguments(
-            arguments=MappingProxyType({name: canonical}),
+            arguments=frozendict({name: canonical}),
             agent_arg_names=(),
             value_reads=(),
             devices=(self.devices[0],),
@@ -360,151 +479,154 @@ class SimulationEntryAllocations:
             live_footprint=live,
             budget_devices=budget_devices,
         )
-        result = cast("jax.Array", placed[name])
-        self._pending.append(result)
-        return result
+        result = placed_array(placed[name])
+        return result, self.replaced(pending=(*self.pending, result))
 
-    def materialize_grid(
+    def with_materialized_grid(
         self, *, spec: Grid, placeholder: bool = False
-    ) -> Float1D | Int1D:
+    ) -> tuple[Float1D | Int1D, Self]:
         """Retain original operands before the same admitted grid factories run."""
-        from _lcm.grids.materialization import _grid_placeholder  # noqa: PLC0415
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         count = admitted_grid_extent(spec=spec)
         key = (id(spec), np.dtype(canonical_float_dtype()).str, placeholder)
-        if key in self._grid_bindings:
-            return self._grid_bindings[key][1]
-        self._grid_roots.extend(canonical_generation_roots(declarations=(spec,)))
+        if key in self.grid_bindings:
+            return self.grid_bindings[key][1], self
+        owner = self.replaced(
+            grid_roots=(
+                *self.grid_roots,
+                *canonical_generation_roots(declarations=(spec,)),
+            )
+        )
+        result: Float1D | Int1D
         if isinstance(spec, _ContinuousStochasticProcess):
-            if not self.process_grid_resolver.supports(spec):
+            if not owner.process_grid_resolver.supports(spec):
                 raise ExecutionPlanningError(
                     "Cold dated process has no admitted original support route."
                 )
             if not spec.is_fully_specified:
-                result = self.produce(
+                result, owner = owner.with_produced(
                     function=partial(_grid_placeholder, n_points=count),
-                    arguments={},
+                    arguments=frozendict({}),
                 )
             else:
-                result = self.process_grid_resolver(
-                    spec=spec,
-                    parameters={},
-                    required=jax.sharding.make_single_device_sharding(self.devices[0]),
+                required = jax.sharding.make_single_device_sharding(self.devices[0])
+                owner = owner.replaced(
+                    process_supports=owner.process_grid_resolver.with_support(
+                        spec=spec,
+                        parameters=frozendict({}),
+                        required=required,
+                        live_footprint=owner.snapshot,
+                    )
+                )
+                result = owner.process_grid_resolver(
+                    spec=spec, parameters=frozendict({}), required=required
                 )
         else:
-            result = materialize_original_grid(
-                owner=self, spec=spec, placeholder=placeholder
+            result, owner = materialize_original_grid(
+                owner=owner, spec=spec, placeholder=placeholder
             )
-        self._grid_bindings[key] = (spec, result)
-        return result
+        return result, owner.replaced(
+            grid_bindings=owner.grid_bindings | {key: (spec, result)}
+        )
 
-    def evaluate_validation[T: PytreeValue](
+    def with_validation[T: PytreeValue](
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
-    ) -> T:
+        arguments: frozendict[str, PytreeValue],
+    ) -> tuple[T, Self]:
         """Replay original pure callback stages with their real captures retained."""
-        from _lcm.egm.validation_stages import (  # noqa: PLC0415
-            ValidationCaptureHasher,
-            prepare_validation_recipe,
-            validation_identity,
-        )
-        from _lcm.simulation.eager_stages import run_eager_stage  # noqa: PLC0415
-        from _lcm.simulation.process_grids import (  # noqa: PLC0415
-            _aval_schema,
-            _read_process_operand,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         # This is the existing exact referenced-binding walk, not a module scan.
-        recorder = ValidationCaptureHasher(
-            array_recorder=self._validation_capture_roots.append
-        )
+        captures: list[jax.Array] = []
+        recorder = ValidationCaptureHasher(array_recorder=captures.append)
         recorder.visit(value=function)
         recipe = prepare_validation_recipe(function=function, arguments=arguments)
-        environment = list(recipe.initial_values)
-        self._validation_stage_roots = tuple(environment)
+        environment = recipe.initial_values
+        owner = self.replaced(
+            validation_capture_roots=(*self.validation_capture_roots, *captures),
+            validation_stage_roots=environment,
+        )
         required = jax.sharding.make_single_device_sharding(self.devices[0])
-        try:
-            for stage, operands, outputs in recipe.stages:
-                result = run_eager_stage(
-                    function=stage,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": _read_process_operand(
-                                operand=operand, environment=environment
-                            )
-                            for i, operand in enumerate(operands)
-                        }
-                    },
-                    static_arguments=MappingProxyType({}),
-                    operations=self.operations,
-                    devices=self.devices,
-                    required=required,
-                    budget_bytes=self.budget_bytes,
-                    live_footprint=self.snapshot,
-                    program_identity=stage.identity,
-                    layout_identity=("original_validator_eager_stage", required),
-                )
-                if len(result) != len(outputs):
-                    raise ExecutionPlanningError(
-                        "Validator stage changed its output arity."
-                    )
-                for value, variable in zip(result, outputs, strict=True):
-                    actual = jax.typeof(value)
-                    if (
-                        actual.shape,
-                        str(actual.dtype),
-                        actual.weak_type,
-                    ) != _aval_schema(variable):
-                        raise ExecutionPlanningError(
-                            "Validator stage changed original shape, dtype "
-                            "or weak type."
+        for stage, operands, outputs in recipe.stages:
+            result = run_eager_stage(
+                function=stage,
+                arguments=frozendict(
+                    {
+                        "parameters": frozendict(
+                            {
+                                f"operand_{i}": _read_process_operand(
+                                    operand=operand, environment=environment
+                                )
+                                for i, operand in enumerate(operands)
+                            }
                         )
-                environment.extend(result)
-                self._validation_stage_roots = tuple(environment)
-            leaves = tuple(
-                _read_process_operand(operand=operand, environment=environment)
-                for operand in recipe.output_operands
+                    }
+                ),
+                static_arguments=frozendict({}),
+                operations=self.operations,
+                devices=self.devices,
+                required=required,
+                budget_bytes=self.budget_bytes,
+                live_footprint=owner.snapshot,
+                program_identity=stage.identity,
+                layout_identity=("original_validator_eager_stage", required),
             )
-            if any(not isinstance(value, jax.Array) for value in leaves):
-                leaves = run_eager_stage(
-                    function=validation_identity,
-                    arguments={
-                        "parameters": {
-                            f"operand_{i}": value for i, value in enumerate(leaves)
-                        }
-                    },
-                    static_arguments=MappingProxyType({}),
-                    operations=self.operations,
-                    devices=self.devices,
-                    required=required,
-                    budget_bytes=self.budget_bytes,
-                    live_footprint=self.snapshot,
-                    program_identity=validation_identity,
-                    layout_identity=("original_validator_literal_outputs", required),
+            if len(result) != len(outputs):
+                raise ExecutionPlanningError(
+                    "Validator stage changed its output arity."
                 )
-            for value, expected in zip(leaves, recipe.output_contracts, strict=True):
+            for value, variable in zip(result, outputs, strict=True):
                 actual = jax.typeof(value)
-                if (actual.shape, str(actual.dtype), actual.weak_type) != expected:
+                if (
+                    actual.shape,
+                    str(actual.dtype),
+                    actual.weak_type,
+                ) != _aval_schema(variable):
                     raise ExecutionPlanningError(
-                        "Validator output changed original shape, dtype or weak type."
+                        "Validator stage changed original shape, dtype or weak type."
                     )
-            result_tree = recipe.output_tree.unflatten(leaves)
-            self._pending.extend(jax.tree.leaves(result_tree))
-            return cast("T", result_tree)
-        finally:
-            self._validation_stage_roots = ()
+            environment = (*environment, *result)
+            owner = owner.replaced(validation_stage_roots=environment)
+        leaves = tuple(
+            _read_process_operand(operand=operand, environment=environment)
+            for operand in recipe.output_operands
+        )
+        if any(not isinstance(value, jax.Array) for value in leaves):
+            leaves = run_eager_stage(
+                function=validation_identity,
+                arguments=frozendict(
+                    {
+                        "parameters": frozendict(
+                            {f"operand_{i}": value for i, value in enumerate(leaves)}
+                        )
+                    }
+                ),
+                static_arguments=frozendict({}),
+                operations=self.operations,
+                devices=self.devices,
+                required=required,
+                budget_bytes=self.budget_bytes,
+                live_footprint=owner.snapshot,
+                program_identity=validation_identity,
+                layout_identity=("original_validator_literal_outputs", required),
+            )
+        for value, expected in zip(leaves, recipe.output_contracts, strict=True):
+            actual = jax.typeof(value)
+            if (actual.shape, str(actual.dtype), actual.weak_type) != expected:
+                raise ExecutionPlanningError(
+                    "Validator output changed original shape, dtype or weak type."
+                )
+        result_tree = recipe.output_tree.unflatten(leaves)
+        return cast("T", result_tree), owner.replaced(
+            pending=(*owner.pending, *jax.tree.leaves(result_tree)),
+            validation_stage_roots=(),
+        )
 
-    def produce[T: PytreeValue](
+    def with_produced[T: PytreeValue](
         self,
         *,
         function: Callable[..., T],
-        arguments: Mapping[str, PytreeValue],
-    ) -> T:
+        arguments: frozendict[str, PytreeValue],
+    ) -> tuple[T, Self]:
         """Materialize a pure array factory under the complete current inventory.
 
         Each numerical operand is explicit. Refusing numeric captures prevents
@@ -512,33 +634,6 @@ class SimulationEntryAllocations:
         The existing producer path admits the actual enclosing compiler record;
         the same entry retains the completed leaves before another factory runs.
         """
-        from _lcm.constraints.dynamic_bound import (  # noqa: PLC0415
-            _literal_bound_isfinite,
-        )
-        from _lcm.egm.validation_materialization import (  # noqa: PLC0415
-            _validation_bound_disagrees,
-            _validation_grid_first,
-            _validation_grid_max,
-        )
-        from _lcm.grids.materialization import (  # noqa: PLC0415
-            _grid_concatenate,
-            _grid_index,
-            _grid_linspace,
-            _grid_log,
-            _grid_logspace,
-            _grid_placeholder,
-            _grid_set_endpoint,
-        )
-        from _lcm.simulation.memory import (  # noqa: PLC0415
-            SimulationMemory,
-            run_simulation_producer,
-        )
-        from _lcm.solution.generation import canonical_generation_roots  # noqa: PLC0415
-        from _lcm.solution.model_authority import (  # noqa: PLC0415
-            _zeros_for_template,
-        )
-        from lcm.exceptions import ExecutionPlanningError  # noqa: PLC0415
-
         source = function.func if type(function) is partial else function
         if not any(
             source is candidate
@@ -568,7 +663,7 @@ class SimulationEntryAllocations:
                 "not captured device buffers."
             )
         live = self.snapshot()
-        memory = SimulationMemory(
+        memory = SimulationMemory.open(
             budget_bytes=self.budget_bytes,
             devices=resolve_budget_devices(execution_devices=self.devices, live=live),
             agent_devices=(self.devices[0],),
@@ -576,78 +671,62 @@ class SimulationEntryAllocations:
             producers=self.operations,
             inputs=live,
         )
-        result = run_simulation_producer(
+        result, _ = run_simulation_producer(
             memory=memory, function=function, arguments=arguments
         )
-        self._pending.extend(jax.tree.leaves(result))
-        return result
+        return result, self.replaced(pending=(*self.pending, *jax.tree.leaves(result)))
 
-    def publish(
+    def with_published(
         self, *, stage: Literal["params", "initial"], tree: PytreeValue
-    ) -> None:
+    ) -> Self:
         """Hand completed outputs to their fully constructed mapping owner."""
-        self._stages[stage] = tree
-        self._pending.clear()
+        return self.with_stage(name=stage, tree=tree).replaced(pending=())
 
-    def pad(
+    def with_padded(
         self, *, initial_conditions: InitialConditions, multiple: int
-    ) -> tuple[InitialConditions, int]:
+    ) -> tuple[InitialConditions, int, Self]:
         """Profile exact last-row padding before allocating each completed leaf.
 
         The canonical input mapping and earlier padded leaves remain owned for
         the whole loop. The caller publishes the returned mapping at handoff.
         """
-        original_n_agents = len(next(iter(initial_conditions.values())))
+        (original_n_agents,) = {len(array) for array in initial_conditions.values()}
         if multiple <= 1 or original_n_agents % multiple == 0:
-            return initial_conditions, original_n_agents
+            return initial_conditions, original_n_agents, self
         pad = multiple - original_n_agents % multiple
-        self._stages["initial"] = initial_conditions
+        owner = self.with_stage(name="initial", tree=initial_conditions)
         padded: dict[str, jax.Array] = {}
         for name, array in initial_conditions.items():
-            live = self.snapshot()
+            live = owner.snapshot()
             result = cast(
                 "jax.Array",
-                self.operations.dispatch(
+                owner.operations.dispatch(
                     function=_pad_initial_leaf,
-                    arguments={"array": array},
-                    static_arguments={"pad": pad},
+                    arguments=frozendict({"array": array}),
+                    static_arguments=frozendict({"pad": pad}),
                     agent_arg_names=(),
                     devices=(self.devices[0],),
-                    live_footprint=self.snapshot,
-                    budget_devices=tuple(dict.fromkeys((*self.devices, *live.spans))),
+                    live_footprint=owner.snapshot,
+                    budget_devices=unique_in_order((*self.devices, *live.devices)),
                     budget_bytes=self.budget_bytes,
                 ),
             )
-            self._pending.append(result)
+            owner = owner.replaced(pending=(*owner.pending, result))
             padded[name] = result
-        return cast("InitialConditions", MappingProxyType(padded)), original_n_agents
+        return frozendict(padded), original_n_agents, owner
 
-    def update_solution(
+    def with_stage(self, *, name: str, tree: PytreeValue) -> Self:
+        """Hold `tree` as the stage's current complete mapping."""
+        return self.replaced(stages=self.stages | {name: tree})
+
+    def with_solution(
         self,
         *,
         solution: SolutionResultBoundary | None,
         resolved_inputs: _ResolvedInputs,
-    ) -> None:
+    ) -> Self:
         """Observe newly retained result views without claiming their admission."""
-        self.solution = solution
-        self._resolved_inputs = resolved_inputs
-
-    def close(self) -> None:
-        """Release auxiliary owners after the receiving scope owns their trees."""
-        self._stages.clear()
-        self.solve_parameter_views = MappingProxyType({})
-        self._pending.clear()
-        self.solution = None
-        self.model_roots = ()
-        self.retained_generation_roots = None
-        self._resolved_inputs = ()
-        self._foreign_copies.clear()
-        self._grid_roots.clear()
-        self._grid_bindings.clear()
-        self._validation_capture_roots.clear()
-        self._validation_stage_roots = ()
-        self.original_inputs = None
-        self.process_grid_resolver.close()
+        return self.replaced(solution=solution, resolved_inputs=resolved_inputs)
 
 
 def _pad_initial_leaf(*, array: jax.Array, pad: int) -> jax.Array:
@@ -656,14 +735,54 @@ def _pad_initial_leaf(*, array: jax.Array, pad: int) -> jax.Array:
     return jnp.concatenate([array, pad_block], axis=0)
 
 
-@dataclasses.dataclass(frozen=True, kw_only=True)
-class _EntryFootprint:
-    """Read current residency without retaining the entry scope through a cycle."""
+def _parameter_devices(*, regime: Regime) -> tuple[jax.Device, ...]:
+    """Return the devices a regime's parameter roots are committed to."""
+    devices = regime.solution.placed_devices()
+    return devices if regime.solution.sharded_state_names else devices[:1]
 
-    owner: weakref.ReferenceType[SimulationEntryAllocations]
 
-    def __call__(self) -> DeviceBufferFootprint:
-        owner = self.owner()
-        if owner is None:
-            raise RuntimeError("Simulation entry allocation owner is closed.")
-        return owner.snapshot()
+def _regimes_by_id(regimes: frozendict[RegimeName, Regime]) -> tuple[RegimeName, ...]:
+    """The regime names in the order of their ids."""
+    return by_position(
+        items=frozenset(regimes), position=lambda name: regimes[name].regime_id
+    )
+
+
+def _namespaces_in_placement_order(
+    *, flat_params: FlatParams, regimes: frozendict[RegimeName, Regime]
+) -> tuple[tuple[tuple[str, ...], FlatRegimeParams], ...]:
+    """Every namespace of `flat_params` in the order its placements are charged.
+
+    The regimes' own namespaces in regime-id order, then each source's edge slots in
+    regime-id order, then the shock groups in the order the regimes, in regime-id
+    order, bind them in their current-IID plans of ascending periods.
+
+    Raises:
+        RuntimeError: A namespace is none of these, so no regime consumes it.
+    """
+    namespaces = frozendict(flat_namespaces(flat_params))
+    order = _regimes_by_id(regimes)
+    groups = unique_in_order(
+        tuple(
+            name
+            for regime_name in order
+            for period in sorted(regimes[regime_name].solution.current_iid_plans)
+            if (plan := regimes[regime_name].solution.current_iid_plans[period])
+            is not None
+            for name, _, _ in plan.bindings
+        )
+    )
+    paths = (
+        *((name,) for name in order),
+        *((EDGES, name) for name in order),
+        *((name,) for name in groups if name not in regimes),
+    )
+    unplaced = frozenset(namespaces) - frozenset(paths)
+    if unplaced:
+        msg = (
+            "Solve parameter roots "
+            f"{', '.join(repr(path) for path in in_message_order(unplaced))} have no "
+            "declared consumer."
+        )
+        raise RuntimeError(msg)
+    return tuple((path, namespaces[path]) for path in paths if path in namespaces)

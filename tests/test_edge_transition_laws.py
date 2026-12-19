@@ -117,7 +117,7 @@ def _model(*, edges: ModelEdges) -> Model:
         ages=AGES,
         regime_id_class=RegimeId,
         edges=edges,
-        initial_nodes=((60, "working"),),
+        initial_nodes={60: "working"},
     )
 
 

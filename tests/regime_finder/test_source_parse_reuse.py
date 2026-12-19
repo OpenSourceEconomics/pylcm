@@ -7,12 +7,12 @@ from typing import TypedDict
 type PythonSource = str
 
 
-class ConstantObject(TypedDict):
+class ConstantObject(TypedDict, closed=True):
     type: str
     fields: dict[str, int]
 
 
-class ConstantCallable(TypedDict):
+class ConstantCallable(TypedDict, closed=True):
     bound_self: ConstantObject
     capture_contract: str
     arguments: list[str]
@@ -22,7 +22,9 @@ class ConstantCallable(TypedDict):
     source: PythonSource
 
 
-class ConstantCapture(ConstantObject):
+class ConstantCapture(TypedDict, closed=True):
+    type: str
+    fields: dict[str, int]
     callable: ConstantCallable
 
 

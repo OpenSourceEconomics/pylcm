@@ -1,5 +1,3 @@
-from types import MappingProxyType
-
 import jax
 import jax.numpy as jnp
 
@@ -35,13 +33,13 @@ def test_get_next_state_function_with_solve_target() -> None:
             "dead": None,
         }
     )
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(idx) for idx, name in enumerate(user_regimes.keys())}
+    regime_names_to_ids = frozendict(
+        {name: jnp.int32(idx) for idx, name in enumerate(("working_life", "dead"))}
     )
     finalized_user_regimes = finalize_regimes(
-        user_regimes=user_regimes,
+        user_regimes=frozendict(user_regimes),
         laws=laws,
-        derived_categoricals={},
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
     )
@@ -51,7 +49,14 @@ def test_get_next_state_function_with_solve_target() -> None:
         regime_names_to_ids=regime_names_to_ids,
         enable_jit=True,
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized_user_regimes, laws=laws, ages=ages
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized_user_regimes,
+            laws=laws,
+            ages=ages,
         ),
     )
 
@@ -77,6 +82,7 @@ def test_get_next_state_function_with_solve_target() -> None:
         age=jnp.asarray(1.0),
         **flat_regime_params,
     )
+    assert isinstance(got, frozendict)
     assert got == {"next_wealth": 1.05 * (20 - 10)}
 
 
@@ -100,19 +106,18 @@ def test_get_next_state_function_with_simulate_target() -> None:
         cat_0: ScalarInt
         cat_1: ScalarInt
 
-    all_grids = MappingProxyType(
-        {"mock": MappingProxyType({"b": DiscreteGrid(category_class=MockCategory)})}
+    all_grids = frozendict(
+        {"mock": frozendict({"b": DiscreteGrid(category_class=MockCategory)})}
     )
-    transitions = MappingProxyType(
-        {"mock": MappingProxyType({"next_a": f_a, "next_b": f_b})}
-    )
-    functions = MappingProxyType({"utility": lambda: 0})
+    transitions = frozendict({"mock": frozendict({"next_a": f_a, "next_b": f_b})})
+    functions = frozendict({"utility": lambda: 0})
 
     got_func = get_next_state_function_for_simulation(
         transitions=transitions,  # ty: ignore[invalid-argument-type]
         functions=functions,  # ty: ignore[invalid-argument-type]
         all_grids=all_grids,
         transition_plans=_build_transition_plans(
+            carried_order=frozendict({"mock": ("a",)}),
             source_regime_name="source",
             transitions=transitions,  # ty: ignore[invalid-argument-type]
             processed_functions=functions,
@@ -120,13 +125,16 @@ def test_get_next_state_function_with_simulate_target() -> None:
             entered_processes=frozenset(),
             explicit_entry_processes=frozenset(),
             support_index_processes=frozenset(),
-            joint_transitions={},
+            joint_transitions=frozendict(),
+            state_order_by_regime=frozendict({"mock": ("b",)}),
             phase_name="simulation",
         ),
     )
 
     got = got_func(state=jnp.array([1.0, 2.0]))
 
+    assert isinstance(got, frozendict)
+    assert isinstance(got["mock"], frozendict)
     assert set(got.keys()) == {"mock"}
     assert set(got["mock"].keys()) == {"next_a", "next_b"}
     assert jnp.array_equal(got["mock"]["next_a"], jnp.array([2.0, 4.0]))

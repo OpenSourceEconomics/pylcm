@@ -70,7 +70,7 @@ def _model(
         regime_id_class=_RegimeId,
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         edges={"A": Transition(targets={"A": 0, "B": a_to_b_ages, "C": 1}, law=law)},
-        initial_nodes=((0, "A"),),
+        initial_nodes={0: "A"},
         fixed_params={"discount_factor": 1.0},
     )
 

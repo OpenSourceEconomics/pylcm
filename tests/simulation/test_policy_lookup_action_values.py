@@ -13,7 +13,6 @@ import gc
 import itertools
 import weakref
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import Any, NoReturn, cast
 
 import cloudpickle
@@ -33,7 +32,7 @@ from _lcm.simulation.program_types import (
     DECISION_VALUE,
     FLOW_UTILITY,
 )
-from _lcm.simulation.programs import with_kept_action_parts
+from _lcm.simulation.programs import KeptPartsPrograms, with_kept_action_parts
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.typing import PytreeValue
 from lcm import (
@@ -45,6 +44,7 @@ from lcm import (
     PowerMean,
     categorical,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.regime import Regime
 from lcm.result import PolicyLookup
@@ -146,8 +146,9 @@ def assert_same_decision(*, got: PolicyLookup, expected: PolicyLookup) -> None:
     """
     assert got.actions is not None
     assert expected.actions is not None
-    assert tuple(got.actions) == tuple(expected.actions)
-    for name in expected.actions:
+    assert got.action_names == expected.action_names
+    assert got.actions.keys() == expected.actions.keys()
+    for name in expected.action_names:
         np.testing.assert_array_equal(
             np.asarray(got.actions[name]), np.asarray(expected.actions[name])
         )
@@ -198,7 +199,7 @@ def test_kept_parts_program_publishes_only_the_kept_parts(solved: Solved) -> Non
     model, _, _ = solved
     program = model._regimes["working_life"].simulation.programs.action_values[0]
     kept = with_kept_action_parts(
-        program=program, roles=frozenset({CONTINUATION_CE}), cache={}
+        program=program, roles=frozenset({CONTINUATION_CE}), cache=SharedCache()
     )
     assert kept.output_roles == (ACTION_INDEX, DECISION_VALUE, CONTINUATION_CE)
 
@@ -240,7 +241,8 @@ def test_action_values_cover_the_action_grid_with_a_leading_row_axis(
     assert got.Q is not None
     assert got.F is not None
     n_rows = len(got.value)
-    action_shape = tuple(len(ACTION_GRIDS[name]) for name in got.actions)
+    assert got.actions.keys() == set(got.action_names)
+    action_shape = tuple(len(ACTION_GRIDS[name]) for name in got.action_names)
     assert (got.Q.shape, got.F.shape, got.F.dtype) == (
         (n_rows, *action_shape, 1),
         (n_rows, *action_shape),
@@ -269,11 +271,12 @@ def test_actions_are_the_argmax_of_feasible_action_values(
     _, flat = masked_max_and_argmax(Q=np.asarray(got.Q)[..., 0], F=np.asarray(got.F))
     indices = np.unravel_index(flat, got.Q.shape[1:-1])
     chosen = {
-        name: ACTION_GRIDS[name][indices[axis]] for axis, name in enumerate(got.actions)
+        name: ACTION_GRIDS[name][indices[axis]]
+        for axis, name in enumerate(got.action_names)
     }
     np.testing.assert_array_equal(
-        np.stack([np.asarray(got.actions[name]) for name in got.actions]),
-        np.stack(list(chosen.values())),
+        np.stack([np.asarray(got.actions[name]) for name in got.action_names]),
+        np.stack([chosen[name] for name in got.action_names]),
     )
 
 
@@ -357,7 +360,7 @@ def test_restricted_action_grid_restricts_the_action_values(
     )
     assert got.actions is not None
     assert got.Q is not None
-    labor_axis = list(got.actions).index("labor_supply")
+    labor_axis = got.action_names.index("labor_supply")
     expected, _ = masked_max_and_argmax(
         Q=np.asarray(got.Q)[..., 0], F=np.asarray(got.F)
     )
@@ -401,7 +404,7 @@ def test_a_household_keeps_each_members_action_values(
         states=states,
         keep_intermediates=ALL_INTERMEDIATES,
     )
-    actions = cast("MappingProxyType[str, jax.Array]", got.actions)
+    actions = cast("frozendict[str, jax.Array]", got.actions)
     chosen = np.asarray(actions["work"]).astype(int)
     assert tuple(np.asarray(part).shape for part in (got.Q, got.U, got.CE, got.F)) == (
         (2, 2, 2),
@@ -413,9 +416,7 @@ def test_a_household_keeps_each_members_action_values(
         np.stack([chosen, *np.asarray(got.value).T]),
         np.stack(
             [
-                np.asarray(
-                    cast("MappingProxyType[str, jax.Array]", plain.actions)["work"]
-                ),
+                np.asarray(cast("frozendict[str, jax.Array]", plain.actions)["work"]),
                 *np.asarray(plain.value).T,
             ]
         ),
@@ -449,7 +450,7 @@ def test_budgeted_lookup_returns_the_feasibility_of_each_action() -> None:
         keep_intermediates=ALL_INTERMEDIATES,
     )
     assert got.actions is not None
-    assert tuple(got.actions) == ("labor_supply", "consumption")
+    assert got.action_names == ("labor_supply", "consumption")
     np.testing.assert_array_equal(
         np.asarray(got.F), np.array([[[True, True, False], [True, True, False]]])
     )
@@ -630,7 +631,7 @@ def test_restricted_action_grid_restricts_flow_utility_and_continuation(
         keep_intermediates=ALL_INTERMEDIATES,
     )
     assert full.actions is not None
-    labor_axis = 1 + list(full.actions).index("labor_supply")
+    labor_axis = 1 + full.action_names.index("labor_supply")
     position = int(np.flatnonzero(ACTION_GRIDS["labor_supply"] == branch)[0])
     expected = np.stack(
         [
@@ -927,6 +928,10 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
     model = Model(
         edges={"alive": {"done": 40}},
         regimes={
+            "done": Regime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
+                functions={"utility": _zero_bequest},
+            ),
             "alive": Regime(
                 states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
                 state_transitions={"wealth": _next_wealth_with_key},
@@ -936,10 +941,6 @@ def test_action_values_keep_an_action_named_taste_shock_key() -> None:
                 },
                 constraints={"budget": _budget},
                 functions={"utility": _utility_with_key},
-            ),
-            "done": Regime(
-                states={"wealth": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
-                functions={"utility": _zero_bequest},
             ),
         },
         ages=AgeGrid(start=40, inclusive_stop=41, step="Y"),
@@ -1069,7 +1070,7 @@ def lookup_deriving(
 
 def only_derived_entry(*, model: Model, kind: str) -> tuple[CoreProgram, CoreProgram]:
     """The one `(source, derived)` pair the model's `kind` cache holds."""
-    ((key, (source, derived)),) = getattr(model, DERIVED_CACHES[kind]).items()
+    ((key, (source, derived)),) = getattr(model, DERIVED_CACHES[kind]).entries.items()
     assert key[0] == id(source)
     assert derived is not source
     return source, derived
@@ -1132,7 +1133,7 @@ def test_programs_sharing_a_function_derive_distinct_programs() -> None:
     source = model._regimes["working_life"].simulation.programs.action_values[0]
     twin = dataclasses.replace(source, name=f"{source.name}_twin")
     roles = frozenset({ACTION_VALUES, ACTION_FEASIBILITY})
-    cache = {}
+    cache: KeptPartsPrograms = SharedCache()
     derived = with_kept_action_parts(program=source, roles=roles, cache=cache)
     derived_twin = with_kept_action_parts(program=twin, roles=roles, cache=cache)
     assert twin.function is source.function
@@ -1141,14 +1142,14 @@ def test_programs_sharing_a_function_derive_distinct_programs() -> None:
     twin_id = id(twin)
     del twin, derived_twin
     gc.collect()
-    assert id(cache[(twin_id, roles)][0]) == twin_id
+    assert id(cache.entries[(twin_id, roles)][0]) == twin_id
 
 
 def test_each_proper_subset_of_parts_derives_one_program() -> None:
     model, _, _ = solve_small_model()
     source = model._regimes["working_life"].simulation.programs.action_values[0]
     parts = (ACTION_VALUES, ACTION_FEASIBILITY, FLOW_UTILITY, CONTINUATION_CE)
-    cache = {}
+    cache: KeptPartsPrograms = SharedCache()
     for size in (1, 2, 3):
         for subset in itertools.combinations(parts, size):
             roles = frozenset(subset)
@@ -1171,7 +1172,7 @@ def test_a_restored_model_starts_with_empty_derived_caches() -> None:
     for attribute in DERIVED_CACHES.values():
         assert attribute not in state
         assert getattr(model, attribute)
-        assert getattr(restored, attribute) == {}
+        assert getattr(restored, attribute).entries == frozendict()
 
 
 @pytest.mark.parametrize("kind", DERIVED_CACHES)
@@ -1200,3 +1201,16 @@ def test_derived_program_is_chosen_under_the_model_lock_and_dispatched_outside_i
     monkeypatch.setattr(SimulationRuntime, "dispatch", observed_dispatch)
     lookup_deriving(solved=solved, kind=kind)
     assert (locked_when_derived, set(locked_when_dispatched)) == ([True], {False})
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [jnp.zeros(2), (jnp.zeros(2), np.float64(0.0)), ((jnp.zeros(2),),)],
+    ids=["array", "host_scalar_item", "nested_tuple"],
+)
+def test_a_lookup_program_output_that_is_no_flat_tuple_of_arrays_is_refused(
+    outputs: PytreeValue,
+) -> None:
+    """The lookup reads its programs' outputs positionally, so it refuses others."""
+    with pytest.raises(TypeError, match="flat tuple of arrays"):
+        lcm.model._array_outputs(outputs)

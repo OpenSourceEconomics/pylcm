@@ -29,6 +29,10 @@ A shock drawn and used within one period can instead be declared as a named `Sho
 is solved as the IID node states described here, while its published values integrate
 the nodes; see
 [Named current-IID shocks in endogenous-grid regimes](../reference/solvers.md#current-iid-egm).
+A group with two or more shocks names their order in `order`, a tuple of the shock
+names: it sets the base columns and the rows of `correlation`, while the order in which
+the `shocks` keys are written means nothing. See
+[IID shock declarations](../reference/shocks.md).
 
 ## Simulation draws
 
@@ -324,6 +328,12 @@ its own transition:
 
 ```python
 from lcm import LinSpacedGrid, NormalIIDProcess, Regime
+from lcm.typing import ContinuousState, FloatND
+
+
+def earnings(*, wage: FloatND, income_shock: ContinuousState) -> FloatND:
+    return wage * jnp.exp(income_shock)
+
 
 working = Regime(
     states={
@@ -343,7 +353,7 @@ working = Regime(
     actions={...},
     functions={
         "utility": utility,
-        "earnings": lambda wage, income_shock: wage * jnp.exp(income_shock),
+        "earnings": earnings,
     },
 )
 ```
@@ -406,13 +416,16 @@ wealth, is the typical case. Declare it as an IID process state, or as a `ShockG
 ```python
 from lcm import Regime
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
+from lcm.typing import ContinuousAction, ContinuousState, FloatND
 
 
-def medical_bill(next_xi):
+def medical_bill(next_xi: FloatND) -> FloatND:
     return 0.4 * jnp.exp(0.5 * next_xi)
 
 
-def next_wealth(*, wealth, consumption, medical_bill):
+def next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, medical_bill: FloatND
+) -> ContinuousState:
     return wealth - consumption - medical_bill
 
 

@@ -252,8 +252,8 @@ THREE_PERIOD_EDGES = {
 def dict_of_vectors_to_matrix(
     d: Mapping[str, NDArray[np.integer]],
 ) -> NDArray[np.integer]:
-    """Transform a dict of vectors into a matrix."""
-    return np.column_stack(list(d.values()))
+    """Stack the two policy columns in the matrix convention of this toy."""
+    return np.column_stack((d["consumption"], d["labor_supply"]))
 
 
 @pytest.mark.parametrize("discount_factor", [0.0, 0.5, 0.9, 1.0])

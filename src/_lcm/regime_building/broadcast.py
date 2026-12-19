@@ -31,10 +31,9 @@ identity.
 """
 
 import inspect
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Literal, TypedDict, cast, no_type_check
+from typing import Literal, cast, no_type_check
 
 from dags import get_ancestors
 
@@ -48,7 +47,6 @@ from _lcm.regime_building.age_specialization import resolve_node
 from _lcm.regime_building.collective import member_name, member_slots
 from _lcm.regime_building.conditional_actions import (
     add_conditional_action_pins,
-    bind_specialized_annotations,
 )
 from _lcm.regime_building.fixed_process_laws import StateDeclaration
 from _lcm.regime_building.phases import (
@@ -94,7 +92,7 @@ from lcm.transition import (
 from lcm.typing import UserFunction
 
 # Which `Phased` side each `PhasedRegimeSpec` slice is built from.
-_PHASE_OF_SLICE: Mapping[PhaseName, Literal["solve", "simulate"]] = MappingProxyType(
+_PHASE_OF_SLICE: frozendict[PhaseName, Literal["solve", "simulate"]] = frozendict(
     {"solution": "solve", "simulation": "simulate"}
 )
 
@@ -104,25 +102,36 @@ type SlotEntry = (
 )
 
 
-class ModelSlots(TypedDict, total=False):
+@dataclass(frozen=True, kw_only=True)
+class ModelSlotOrder:
+    """Authored layouts for the three model slots with positional semantics."""
+
+    states: tuple[StateName, ...] = ()
+    actions: tuple[ActionName, ...] = ()
+    constraints: tuple[FunctionName, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ModelSlots:
     """The model-level slots, each with the type its `Model` argument declares."""
 
-    functions: Mapping[FunctionName, FunctionEntry]
-    constraints: Mapping[FunctionName, ConstraintEntry]
-    states: Mapping[StateName, StateEntry]
-    state_transitions: Mapping[StateName, StateTransitionEntry]
-    actions: Mapping[ActionName, ActionEntry]
+    functions: frozendict[FunctionName, FunctionEntry] = frozendict()
+    constraints: frozendict[FunctionName, ConstraintEntry] = frozendict()
+    states: frozendict[StateName, StateEntry] = frozendict()
+    state_transitions: frozendict[StateName, StateTransitionEntry] = frozendict()
+    actions: frozendict[ActionName, ActionEntry] = frozendict()
 
 
 def merge_model_slots(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
     model_slots: ModelSlots,
+    model_order: ModelSlotOrder,
     output_only_functions: tuple[FunctionName, ...] = (),
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, frozenset[StateOrActionName]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozenset[StateOrActionName]],
 ]:
     """Merge model-level slots into every regime.
 
@@ -130,6 +139,7 @@ def merge_model_slots(
         user_regimes: Mapping of regime names to user-provided `Regime`
             instances.
         laws: Each regime's law, which says whether it is terminal.
+        model_order: Names captured before freezing the model slots.
         model_slots: Mapping of slot names (`functions`, `constraints`,
             `states`, `state_transitions`, `actions`) to model-level entries.
         output_only_functions: Reporting targets declared at model level.
@@ -140,116 +150,141 @@ def merge_model_slots(
 
     Raises:
         ModelInitializationError: If a name is defined at both levels, or a
-            regime masks a name no model-level slot provides.
+            regime masks a name no model-level slot provides; one error names
+            every such failure, by regime name. Raised first.
+        RegimeInitializationError: If regimes do not define their
+            `output_only_functions`; one error names every such regime, in name
+            order.
 
     """
-    errors: list[str] = []
+    # Filed by regime: the message lists them by regime name, whatever the
+    # order the regimes were written in.
+    errors_by_regime: dict[RegimeName, tuple[str, ...]] = {}
+    undefined_outputs_by_regime: dict[RegimeName, str] = {}
     merged_regimes: dict[RegimeName, UserRegime] = {}
     broadcast_variables: dict[RegimeName, frozenset[StateOrActionName]] = {}
     resolved_outputs: set[FunctionName] = set()
-
     for regime_name, user_regime in user_regimes.items():
         household = _names_the_household_writes(user_regime=user_regime)
         # A masked state's broadcast law is dropped with it.
         masked_states = frozenset(
             name
             for name, value in user_regime.states.items()
-            if value is None and name in model_slots.get("states", {})
+            if value is None and name in model_slots.states
         )
         functions, function_errors = _merged_slot(
             slot_name="functions",
             regime_name=regime_name,
-            regime_slot=user_regime.functions,
+            regime_slot=frozendict(user_regime.functions),
             # A collective utility names its own member utilities. A
             # model-level entry under one of those names is there for the
             # regimes without a collective utility, so it does not reach this
             # one.
-            model_slot={
-                name: value
-                for name, value in model_slots.get("functions", {}).items()
-                if name not in household
-            },
+            model_slot=frozendict(
+                {
+                    name: value
+                    for name, value in model_slots.functions.items()
+                    if name not in household
+                }
+            ),
         )
         constraints, constraint_errors = _merged_slot(
             slot_name="constraints",
             regime_name=regime_name,
-            regime_slot=user_regime.constraints,
-            model_slot=model_slots.get("constraints", {}),
+            regime_slot=frozendict(user_regime.constraints),
+            model_slot=model_slots.constraints,
         )
         states, state_errors = _merged_slot(
             slot_name="states",
             regime_name=regime_name,
-            regime_slot=user_regime.states,
-            model_slot=model_slots.get("states", {}),
+            regime_slot=frozendict(user_regime.states),
+            model_slot=model_slots.states,
         )
         state_transitions, state_transition_errors = _merged_slot(
             slot_name="state_transitions",
             regime_name=regime_name,
-            regime_slot=user_regime.state_transitions,
+            regime_slot=frozendict(user_regime.state_transitions),
             # Terminal regimes consume no laws of motion; broadcast laws are
             # inert there and must not violate the empty-transitions rule.
             model_slot=(
-                {}
+                frozendict()
                 if laws[regime_name].terminal
-                else model_slots.get("state_transitions", {})
+                else model_slots.state_transitions
             ),
             dropped=masked_states,
         )
         actions, action_errors = _merged_slot(
             slot_name="actions",
             regime_name=regime_name,
-            regime_slot=user_regime.actions,
-            model_slot=model_slots.get("actions", {}),
+            regime_slot=frozendict(user_regime.actions),
+            model_slot=model_slots.actions,
         )
-        constraints, pin_errors = add_conditional_action_pins(
+        state_order = tuple(
+            name
+            for name in (*model_order.states, *user_regime.state_order)
+            if name in states
+        )
+        action_order = tuple(
+            name
+            for name in (*model_order.actions, *user_regime.action_order)
+            if name in actions
+        )
+        constraint_order = tuple(
+            name
+            for name in (*model_order.constraints, *user_regime.constraint_order)
+            if name in constraints
+        )
+        constraints, pin_names, pin_errors = add_conditional_action_pins(
             regime_name=regime_name,
+            action_order=action_order,
             actions=actions,
             constraints=constraints,
-            readers=(
-                *functions.values(),
-                *constraints.values(),
-                *state_transitions.values(),
-            ),
         )
-        errors.extend(
+        defined = set(functions) | set(constraints)
+        duplicate = set(output_only_functions) & set(user_regime.output_only_functions)
+        duplicate_errors = (
             (
-                *function_errors,
-                *constraint_errors,
-                *state_errors,
-                *state_transition_errors,
-                *action_errors,
-                *pin_errors,
+                (
+                    f"Ambiguous output_only_functions {sorted(duplicate)} in "
+                    f"regime '{regime_name}': declared at model level and regime "
+                    "level. Remove one."
+                ),
             )
+            if duplicate
+            else ()
         )
-        if not errors:
-            defined = set(functions) | set(constraints)
-            duplicate = set(output_only_functions) & set(
-                user_regime.output_only_functions
+        errors_by_regime[regime_name] = (
+            *function_errors,
+            *constraint_errors,
+            *state_errors,
+            *state_transition_errors,
+            *action_errors,
+            *pin_errors,
+            *duplicate_errors,
+        )
+        missing = set(user_regime.output_only_functions) - defined
+        if missing:
+            undefined_outputs_by_regime[regime_name] = (
+                f"Regime '{regime_name}' does not define output_only_functions "
+                f"{sorted(missing)}."
             )
-            if duplicate:
-                raise ModelInitializationError(
-                    f"Ambiguous output_only_functions {sorted(duplicate)} in regime "
-                    f"'{regime_name}': declared at model level and regime level. "
-                    "Remove one."
-                )
-            missing = set(user_regime.output_only_functions) - defined
-            if missing:
-                raise RegimeInitializationError(
-                    f"Regime '{regime_name}' does not define output_only_functions "
-                    f"{sorted(missing)}."
-                )
+        # A regime is built only while no regime has been refused.
+        if not any(errors_by_regime.values()) and not undefined_outputs_by_regime:
             broadcast_outputs = tuple(
                 name for name in output_only_functions if name in defined
             )
             resolved_outputs.update(broadcast_outputs)
             # A joint process may arrive from the model level, so the engine
             # form is taken after the merge.
-            merged = user_regime.replace(
+            merged = user_regime.rebuild(
                 functions=functions,
                 constraints=constraints,
+                constraint_order=(*constraint_order, *pin_names),
                 states=states,
+                state_order=state_order,
                 state_transitions=state_transitions,
                 actions=actions,
+                action_order=action_order,
                 output_only_functions=(
                     *user_regime.output_only_functions,
                     *broadcast_outputs,
@@ -257,15 +292,26 @@ def merge_model_slots(
             ).lower_joint_normal_processes()
             merged_regimes[regime_name] = merged
             broadcast_variables[regime_name] = frozenset(
-                (
-                    set(model_slots.get("states", {}))
-                    | set(model_slots.get("actions", {}))
-                )
+                (set(model_slots.states) | set(model_slots.actions))
                 & (set(merged.states) | set(merged.actions))
             )
 
+    errors = tuple(
+        message
+        for regime_name in sorted(errors_by_regime)
+        for message in errors_by_regime[regime_name]
+    )
     if errors:
         raise ModelInitializationError(format_messages(errors))
+    if undefined_outputs_by_regime:
+        raise RegimeInitializationError(
+            format_messages(
+                tuple(
+                    undefined_outputs_by_regime[regime_name]
+                    for regime_name in sorted(undefined_outputs_by_regime)
+                )
+            )
+        )
     missing_outputs = set(output_only_functions) - resolved_outputs
     if missing_outputs:
         raise ModelInitializationError(
@@ -273,25 +319,24 @@ def merge_model_slots(
             "by any regime."
         )
 
-    return MappingProxyType(merged_regimes), MappingProxyType(broadcast_variables)
+    return frozendict(merged_regimes), frozendict(broadcast_variables)
 
 
 def prune_broadcast_variables(
     *,
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    broadcast_variables: Mapping[RegimeName, frozenset[StateOrActionName]],
+    broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     discrete_names: frozenset[str] = frozenset(),
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, frozenset[StateOrActionName]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozenset[StateOrActionName]],
 ]:
     """Weed broadcast states and actions per regime by DAG reachability.
 
@@ -321,9 +366,6 @@ def prune_broadcast_variables(
             `AgeSpecializedFunction` markers to a representative age so a
             broadcast variable read only through a marker is not misread as
             unused. `None` skips resolution (no marker can appear then).
-        visited_periods_by_regime: The periods agents can be in each regime,
-            where conditional-action pins build their simulation readers. `None`
-            builds them at the first solved period.
         discrete_names: Every discrete variable of the model, declared in a
             regime, at model level or as a derived categorical. A read of
             `<name>_code` is a read of `<name>`.
@@ -332,14 +374,6 @@ def prune_broadcast_variables(
         Tuple of the pruned regimes and, per regime, the pruned names.
 
     """
-    # Pins of conditional actions copy their readers' annotations; a reader built
-    # per age or period is only a callable once the time axis is known, here.
-    user_regimes = bind_specialized_annotations(
-        user_regimes=user_regimes,
-        ages=ages,
-        active_periods_by_regime=active_periods_by_regime,
-        visited_periods_by_regime=visited_periods_by_regime,
-    )
     all_regime_names = frozenset(user_regimes)
     kept = compute_kept_variables(
         current_iid_state_inputs=current_iid_state_inputs,
@@ -354,10 +388,12 @@ def prune_broadcast_variables(
     reachable_targets = _reachable_targets(user_regimes=user_regimes, laws=laws)
 
     pruned_regimes: dict[RegimeName, UserRegime] = {}
-    pruned_variables = {
-        regime_name: frozenset(broadcast_variables[regime_name] - kept[regime_name])
-        for regime_name in user_regimes
-    }
+    pruned_variables = frozendict(
+        {
+            regime_name: frozenset(broadcast_variables[regime_name] - kept[regime_name])
+            for regime_name in user_regimes
+        }
+    )
     for regime_name, declared_regime in user_regimes.items():
         pruned = pruned_variables[regime_name]
         composition_action_declaration = composition_action_without_pruned_states(
@@ -387,39 +423,41 @@ def prune_broadcast_variables(
             )
             if retained is not None:
                 state_transitions[name] = retained
-        pruned_regimes[regime_name] = user_regime.replace(
+        pruned_regimes[regime_name] = user_regime.rebuild(
             states={
-                name: grid
-                for name, grid in user_regime.states.items()
+                name: user_regime.states[name]
+                for name in user_regime.state_order
                 if name not in pruned
             },
             actions={
-                name: grid
-                for name, grid in user_regime.actions.items()
+                name: user_regime.actions[name]
+                for name in user_regime.action_order
                 if name not in pruned
             },
             state_transitions=state_transitions,
         )
 
-    return MappingProxyType(pruned_regimes), MappingProxyType(pruned_variables)
+    return frozendict(pruned_regimes), pruned_variables
 
 
 def compute_kept_variables(
     *,
-    current_iid_state_inputs: Mapping[
-        RegimeName, frozenset[StateName]
-    ] = MappingProxyType({}),
-    user_regimes: Mapping[RegimeName, UserRegime],
+    current_iid_state_inputs: frozendict[RegimeName, frozenset[StateName]] = frozendict(
+        {}
+    ),
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None = None,
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Close each regime's kept states and actions under use.
 
     Every declared variable that is not a candidate is kept. A candidate is kept
@@ -466,22 +504,30 @@ def compute_kept_variables(
         declaration plus the candidates in use.
 
     """
-    specs = {
-        regime_name: normalize_regime_phases(user_regime, law=laws[regime_name])
-        for regime_name, user_regime in user_regimes.items()
-    }
-    candidates_by_regime = {
-        regime_name: candidates.get(regime_name, frozenset())
-        for regime_name in user_regimes
-    }
-    declared_kept = {
-        regime_name: frozenset(
-            (set(user_regime.states) | set(user_regime.actions))
-            - candidates_by_regime[regime_name]
-            | current_iid_state_inputs.get(regime_name, frozenset())
-        )
-        for regime_name, user_regime in user_regimes.items()
-    }
+    specs = frozendict(
+        {
+            regime_name: normalize_regime_phases(
+                user_regime=user_regime, law=laws[regime_name]
+            )
+            for regime_name, user_regime in user_regimes.items()
+        }
+    )
+    candidates_by_regime = frozendict(
+        {
+            regime_name: candidates.get(regime_name, frozenset())
+            for regime_name in user_regimes
+        }
+    )
+    declared_kept = frozendict(
+        {
+            regime_name: frozenset(
+                (set(user_regime.states) | set(user_regime.actions))
+                - candidates_by_regime[regime_name]
+                | current_iid_state_inputs.get(regime_name, frozenset())
+            )
+            for regime_name, user_regime in user_regimes.items()
+        }
+    )
     return _joint_phase_closure(
         specs=specs,
         user_regimes=user_regimes,
@@ -499,8 +545,8 @@ def compute_kept_variables(
 
 
 def _reachable_targets(
-    *, user_regimes: Mapping[RegimeName, UserRegime], laws: RegimeLaws
-) -> MappingProxyType[RegimeName, frozenset[RegimeName]]:
+    *, user_regimes: frozendict[RegimeName, UserRegime], laws: RegimeLaws
+) -> frozendict[RegimeName, frozenset[RegimeName]]:
     """Collect each regime's candidate targets, in either phase slice.
 
     The candidates are read off each phase slice's lowered regime transition.
@@ -508,14 +554,16 @@ def _reachable_targets(
     any other callable names every regime.
     """
     all_regime_names = frozenset(user_regimes)
-    return MappingProxyType(
+    return frozendict(
         {
             regime_name: frozenset(
                 target
                 for phase_name in ("solution", "simulation")
                 for target in candidate_targets_from_transition(
                     transition=getattr(
-                        normalize_regime_phases(user_regime, law=laws[regime_name]),
+                        normalize_regime_phases(
+                            user_regime=user_regime, law=laws[regime_name]
+                        ),
                         phase_name,
                     ).regime_transition,
                     all_regime_names=all_regime_names,
@@ -528,15 +576,15 @@ def _reachable_targets(
 
 def split_post_decision_states(
     *,
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     discrete_names: frozenset[str],
     laws: RegimeLaws,
     koopmans_aggregator: UserFunction,
     ages: TimeAxis | None = None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None = None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> tuple[
-    MappingProxyType[RegimeName, UserRegime],
-    MappingProxyType[RegimeName, MappingProxyType[StateName, _IIDProcess]],
+    frozendict[RegimeName, UserRegime],
+    frozendict[RegimeName, frozendict[StateName, _IIDProcess]],
 ]:
     """Take IID process states that only a transition reads out of the state space.
 
@@ -569,13 +617,13 @@ def split_post_decision_states(
 
     """
     specs = {
-        name: normalize_regime_phases(regime, law=laws[name])
+        name: normalize_regime_phases(user_regime=regime, law=laws[name])
         for name, regime in user_regimes.items()
     }
     targets_by_source = _reachable_targets(user_regimes=user_regimes, laws=laws)
-    every_state_kept = {
-        name: frozenset(regime.states) for name, regime in user_regimes.items()
-    }
+    every_state_kept = frozendict(
+        {name: frozenset(regime.states) for name, regime in user_regimes.items()}
+    )
     post_decision_states: dict[RegimeName, dict[StateName, _IIDProcess]] = {}
     for name, regime in user_regimes.items():
         candidates = {
@@ -612,10 +660,10 @@ def split_post_decision_states(
             post_decision_states[name] = unread
 
     regimes = {
-        name: regime.replace(
+        name: regime.rebuild(
             states={
-                state: grid
-                for state, grid in regime.states.items()
+                state: regime.states[state]
+                for state in regime.state_order
                 if state not in post_decision_states.get(name, {})
             }
         )
@@ -623,11 +671,8 @@ def split_post_decision_states(
         else regime
         for name, regime in user_regimes.items()
     }
-    return MappingProxyType(regimes), MappingProxyType(
-        {
-            name: MappingProxyType(shocks)
-            for name, shocks in post_decision_states.items()
-        }
+    return frozendict(regimes), frozendict(
+        {name: frozendict(shocks) for name, shocks in post_decision_states.items()}
     )
 
 
@@ -638,7 +683,7 @@ def root_functions(
     laws: RegimeLaws,
     phase: Literal["solve", "simulate"],
     koopmans_aggregator: UserFunction | None = None,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Collect one regime's root computations, keyed under reserved names.
 
     A root is a computation the model evaluates on *this* regime's grid, so
@@ -683,7 +728,7 @@ def root_functions(
         Immutable mapping of reserved root name to the callable it roots.
 
     """
-    return MappingProxyType(
+    return frozendict(
         _valuation_roots(
             regime=regime,
             law=laws[regime_name],
@@ -723,7 +768,7 @@ def _valuation_roots(
     law: RegimeLaw,
     phase: Literal["solve", "simulate"],
     koopmans_aggregator: UserFunction | None,
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the payoff side of the regime — utility, categoricals, constraints, W."""
     functions = {
         name: cast("UserFunction", _for_phase(value=func, phase=phase))
@@ -765,12 +810,12 @@ def _valuation_roots(
         objective = regime.get_objective_aggregator(phase=phase)
         if objective is not None:
             roots["__koopmans_aggregator__objective"] = objective
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _transition_roots(
     *, regime: UserRegime, law: RegimeLaw, phase: Literal["solve", "simulate"]
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key regime routing plus every edge-local joint probability and output law."""
     roots: dict[str, UserFunction] = {}
     transition = _for_phase(value=law.decomposed_transition, phase=phase)
@@ -792,18 +837,18 @@ def _transition_roots(
                 f"__joint_output__{target_name}__{state_name}": output
                 for state_name, output in kernel.outputs.items()
             }
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
-def _pareto_weight_roots(*, regime: UserRegime) -> MappingProxyType[str, UserFunction]:
+def _pareto_weight_roots(*, regime: UserRegime) -> frozendict[str, UserFunction]:
     """Key a collective regime's Pareto weights declared as functions.
 
     A weight is evaluated on this regime's grid at every cell, so a state it
     reads is as much an input of the regime as one the utility reads.
     """
     if regime.pareto_objective is None:
-        return MappingProxyType({})
-    return MappingProxyType(
+        return frozendict({})
+    return frozendict(
         {
             f"__pareto_weight__{name}": cast("UserFunction", weight)
             for name, weight in regime.pareto_objective.weights.items()
@@ -814,7 +859,7 @@ def _pareto_weight_roots(*, regime: UserRegime) -> MappingProxyType[str, UserFun
 
 def _incoming_edge_roots(
     *, regime_name: RegimeName, laws: RegimeLaws
-) -> MappingProxyType[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key the gated-edge functions other regimes evaluate on this regime's grid."""
     roots: dict[str, UserFunction] = {}
     for source_name, law in laws.items():
@@ -836,7 +881,7 @@ def _incoming_edge_roots(
             )
             for state_name, projection in ref.projection.items()
         }
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _for_phase[T](*, value: T | Phased[T, T], phase: Literal["solve", "simulate"]) -> T:
@@ -848,21 +893,23 @@ def _for_phase[T](*, value: T | Phased[T, T], phase: Literal["solve", "simulate"
 
 def _joint_phase_closure(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None,
     phase_order: tuple[PhaseName, ...] = ("solution", "simulation"),
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Grow the kept-sets to the least fixed point of both phase operators.
 
     The two phase slices feed each other: a target that keeps a state only
@@ -876,7 +923,7 @@ def _joint_phase_closure(
     Being the least fixed point of both operators, the result is the same for
     either `phase_order`.
     """
-    grown = MappingProxyType(dict(kept))
+    grown = frozendict(kept)
     while True:
         before = grown
         for phase_name in phase_order:
@@ -901,21 +948,23 @@ def _joint_phase_closure(
 
 def _phase_fixed_point(
     *,
-    specs: Mapping[RegimeName, PhasedRegimeSpec],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    specs: frozendict[RegimeName, PhasedRegimeSpec],
+    user_regimes: frozendict[RegimeName, UserRegime],
     laws: RegimeLaws,
-    candidates: Mapping[RegimeName, frozenset[StateOrActionName]],
+    candidates: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction | None,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     phase_name: PhaseName,
     all_regime_names: frozenset[RegimeName],
     ages: TimeAxis | None,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    targets_by_phase: Mapping[PhaseName, Mapping[RegimeName, frozenset[RegimeName]]]
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    targets_by_phase: frozendict[
+        PhaseName, frozendict[RegimeName, frozenset[RegimeName]]
+    ]
     | None,
     discrete_names: frozenset[str] = frozenset(),
-) -> MappingProxyType[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Grow the kept-sets to this phase slice's least fixed point.
 
     Per iteration, each regime's needed-set is the DAG ancestry of its root
@@ -942,13 +991,18 @@ def _phase_fixed_point(
     grown = dict(kept)
     while True:
         changed = False
+        # A sweep reads the kept-sets as they stood when it began, so no regime
+        # sees another's growth from the same sweep.
         handed_to = (
-            grown
+            frozendict(grown)
             if targets_by_phase is None
-            else {
-                name: names & frozenset(getattr(specs[name], phase_name).grid_states)
-                for name, names in grown.items()
-            }
+            else frozendict(
+                {
+                    name: names
+                    & frozenset(getattr(specs[name], phase_name).grid_states)
+                    for name, names in grown.items()
+                }
+            )
         )
         for regime_name, user_regime in user_regimes.items():
             open_candidates = candidates[regime_name] - grown[regime_name]
@@ -990,36 +1044,38 @@ def _phase_fixed_point(
                 grown[regime_name] = grown[regime_name] | newly_kept
                 changed = True
         if not changed:
-            return MappingProxyType(grown)
+            return frozendict(grown)
 
 
 def _without_joint_outputs(
     *,
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     phase_slice: RegimePhaseSpec,
-) -> dict[RegimeName, frozenset[StateOrActionName]]:
+) -> frozendict[RegimeName, frozenset[StateOrActionName]]:
     """Drop from each target the states a joint transition of the source produces.
 
     A joint transition owns its output cells toward its target, so the source's
     ordinary law for such a state never runs on that edge and hands nothing over.
     """
-    return {
-        target: names
-        - frozenset(
-            output
-            for kernel in phase_slice.joint_transitions.get(target, {}).values()
-            for output in kernel.outputs
-        )
-        for target, names in kept.items()
-    }
+    return frozendict(
+        {
+            target: names
+            - frozenset(
+                output
+                for kernel in phase_slice.joint_transitions.get(target, {}).values()
+                for output in kernel.outputs
+            )
+            for target, names in kept.items()
+        }
+    )
 
 
 def _representative_periods(
     *,
     regime_name: RegimeName,
     phase_name: PhaseName,
-    active_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
-    visited_periods_by_regime: Mapping[RegimeName, tuple[int, ...]] | None,
+    active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None,
 ) -> tuple[int, ...] | None:
     """Return the periods whose first one a phase slice is resolved at.
 
@@ -1039,7 +1095,7 @@ def _state_conditioned_names(
     *,
     user_regime: UserRegime,
     reachable_targets: frozenset[RegimeName],
-    user_regimes: Mapping[RegimeName, UserRegime],
+    user_regimes: frozendict[RegimeName, UserRegime],
     candidates: frozenset[StateOrActionName],
     grown_here: frozenset[StateOrActionName],
 ) -> frozenset[StateName]:
@@ -1087,7 +1143,7 @@ def _state_conditioned_names(
 
 
 def states_read_through_their_draw(
-    *, regime: UserRegime, reads: Collection[str]
+    *, regime: UserRegime, reads: frozenset[str]
 ) -> frozenset[StateName]:
     """Collect the random states whose next-period draw is among `reads`.
 
@@ -1136,10 +1192,10 @@ def _is_markov_law(law: StateTransitionEntry) -> bool:
 
 def _resolved_at_representative_age(
     *,
-    mapping: Mapping[str, UserFunction],
+    mapping: frozendict[str, UserFunction],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
-) -> Mapping[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Resolve `AgeSpecializedFunction` markers in `mapping` at a representative age.
 
     The dependency structure `get_ancestors` needs is age-invariant, so any active
@@ -1156,10 +1212,12 @@ def _resolved_at_representative_age(
     ):
         return mapping
     representative_age = specialization_coordinate_at(ages=ages, step=active_periods[0])
-    return {
-        name: resolve_node(node=value, age=representative_age)
-        for name, value in mapping.items()
-    }
+    return frozendict(
+        {
+            name: resolve_node(node=value, age=representative_age)
+            for name, value in mapping.items()
+        }
+    )
 
 
 def _needed_names(
@@ -1171,7 +1229,7 @@ def _needed_names(
     phase_name: PhaseName,
     koopmans_aggregator: UserFunction | None,
     candidate_targets: frozenset[RegimeName],
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
     ages: TimeAxis | None,
     active_periods: tuple[int, ...] | None,
     discrete_names: frozenset[str],
@@ -1197,8 +1255,8 @@ def _needed_names(
     """
     pool: dict[str, UserFunction] = dict(phase_slice.functions)
 
-    pool |= _composed_resources_edge(user_regime=user_regime, pool=pool)
-    pool |= _code_edges(discrete_names=discrete_names, pool=pool)
+    pool |= _composed_resources_edge(user_regime=user_regime, pool=frozendict(pool))
+    pool |= _code_edges(discrete_names=discrete_names, pool=frozendict(pool))
 
     roots = dict(
         root_functions(
@@ -1218,23 +1276,26 @@ def _needed_names(
         return frozenset()
     while True:
         resolved_pool = _resolved_at_representative_age(
-            mapping=pool, ages=ages, active_periods=active_periods
+            mapping=frozendict(pool), ages=ages, active_periods=active_periods
         )
-        needed = set(
-            get_ancestors(resolved_pool, targets=list(roots), include_targets=True)
+        needed = get_ancestors(
+            resolved_pool,
+            targets=list(roots),  # noqa: MOR002 - the ancestors form a set, whatever the order of the targets
+            include_targets=True,
+            return_immutables=True,
         )
         draw_roots = _draw_law_roots(
             phase_slice=phase_slice, regime=user_regime, reads=needed
         )
         if draw_roots.keys() <= roots.keys():
-            return frozenset(needed)
+            return needed
         roots |= draw_roots
         pool |= draw_roots
 
 
 def _draw_law_roots(
-    *, phase_slice: RegimePhaseSpec, regime: UserRegime, reads: Collection[str]
-) -> MappingProxyType[str, UserFunction]:
+    *, phase_slice: RegimePhaseSpec, regime: UserRegime, reads: frozenset[str]
+) -> frozendict[str, UserFunction]:
     """Key the Markov laws whose draws `reads` contains as pruning roots.
 
     A draw toward a target that does not carry the state is taken from the
@@ -1242,7 +1303,7 @@ def _draw_law_roots(
     values, so every name that law reads is read here. A per-target law cell
     feeds only a target carrying the state; `_law_roots` roots it there.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             f"__draw_law_{name}": cast("UserFunction", law)
             for name in states_read_through_their_draw(regime=regime, reads=reads)
@@ -1254,8 +1315,8 @@ def _draw_law_roots(
 
 
 def _code_edges(
-    *, discrete_names: frozenset[str], pool: Mapping[str, UserFunction]
-) -> MappingProxyType[str, UserFunction]:
+    *, discrete_names: frozenset[str], pool: frozendict[str, UserFunction]
+) -> frozendict[str, UserFunction]:
     """Supply the edge from each discrete variable's code `<name>_code` to `<name>`.
 
     Model finalization adapts every user function to receive `<name>_code` as
@@ -1265,7 +1326,7 @@ def _code_edges(
     derived categorical read only through its code. Like the composed
     resources, the stub carries the argument name and no body.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             code: cast("UserFunction", _ArgumentEdge(reads=(name,), name="code"))
             for name in sorted(discrete_names)
@@ -1275,8 +1336,8 @@ def _code_edges(
 
 
 def _composed_resources_edge(
-    *, user_regime: UserRegime, pool: Mapping[str, UserFunction]
-) -> MappingProxyType[str, UserFunction]:
+    *, user_regime: UserRegime, pool: frozendict[str, UserFunction]
+) -> frozendict[str, UserFunction]:
     """Supply the resources node a `NetOfAdjustmentCost` regime composes later.
 
     Model finalization installs `<resources> = <before_cost> - <cost>`, but
@@ -1288,9 +1349,9 @@ def _composed_resources_edge(
     """
     resources = getattr(getattr(user_regime, "liquid", None), "resources", None)
     if not isinstance(resources, NetOfAdjustmentCost) or resources.output in pool:
-        return MappingProxyType({})
+        return frozendict({})
 
-    return MappingProxyType(
+    return frozendict(
         {
             resources.output: cast(
                 "UserFunction",
@@ -1384,8 +1445,8 @@ def _law_roots(
     *,
     phase_slice: RegimePhaseSpec,
     candidate_targets: frozenset[RegimeName],
-    kept: Mapping[RegimeName, frozenset[StateOrActionName]],
-) -> MappingProxyType[str, UserFunction]:
+    kept: frozendict[RegimeName, frozenset[StateOrActionName]],
+) -> frozendict[str, UserFunction]:
     """Key the laws of motion that rescue a state as pruning roots.
 
     A law counts only toward a candidate target that currently keeps the
@@ -1408,17 +1469,17 @@ def _law_roots(
                 roots[f"__law_{state_name}_{target_regime_name}"] = cast(
                     "UserFunction", law
                 )
-    return MappingProxyType(roots)
+    return frozendict(roots)
 
 
 def _merged_slot[V: SlotEntry](
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, V],
-    model_slot: Mapping[str, V],
+    regime_slot: frozendict[str, V],
+    model_slot: frozendict[str, V],
     dropped: frozenset[str] = frozenset(),
-) -> tuple[dict[str, V], tuple[str, ...]]:
+) -> tuple[frozendict[str, V], tuple[str, ...]]:
     """Merge one slot of one regime under the exactly-one-level rule.
 
     Args:
@@ -1441,19 +1502,21 @@ def _merged_slot[V: SlotEntry](
         model_slot=model_slot,
     )
     merged = {**model_slot, **regime_slot}
-    return {
-        name: value
-        for name, value in merged.items()
-        if value is not None and name not in dropped
-    }, errors
+    return frozendict(
+        {
+            name: value
+            for name, value in merged.items()
+            if value is not None and name not in dropped
+        }
+    ), errors
 
 
 def _merge_one_slot(
     *,
     slot_name: str,
     regime_name: RegimeName,
-    regime_slot: Mapping[str, SlotEntry],
-    model_slot: Mapping[str, SlotEntry],
+    regime_slot: frozendict[str, SlotEntry],
+    model_slot: frozendict[str, SlotEntry],
 ) -> tuple[str, ...]:
     """Apply the exactly-one-level rule to one slot of one regime.
 
@@ -1468,7 +1531,7 @@ def _merge_one_slot(
 
     """
     errors: list[str] = []
-    for name, value in regime_slot.items():
+    for name, value in sorted(regime_slot.items()):
         if value is None:
             if name not in model_slot:
                 errors.append(
@@ -1516,18 +1579,18 @@ def _model_slot_value_errors(*, model_slots: ModelSlots) -> tuple[str, ...]:
     is validated when the merged regimes are constructed; only the
     merge-specific vocabulary is checked here.
     """
-    slots: tuple[tuple[str, Mapping[str, SlotEntry]], ...] = (
-        ("functions", model_slots.get("functions", {})),
-        ("constraints", model_slots.get("constraints", {})),
-        ("states", model_slots.get("states", {})),
-        ("state_transitions", model_slots.get("state_transitions", {})),
-        ("actions", model_slots.get("actions", {})),
+    slots: tuple[tuple[str, frozendict[str, SlotEntry]], ...] = (
+        ("functions", model_slots.functions),
+        ("constraints", model_slots.constraints),
+        ("states", model_slots.states),
+        ("state_transitions", model_slots.state_transitions),
+        ("actions", model_slots.actions),
     )
     return tuple(
         f"Model-level {slot_name}['{name}'] cannot be `None` — masks are regime-level."
         for slot_name, slot in slots
-        for name, value in slot.items()
-        if value is None
+        for name in sorted(slot)
+        if slot[name] is None
     )
 
 

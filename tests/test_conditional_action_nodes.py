@@ -225,7 +225,7 @@ def _assert_pin_is_node_identity(
         expected = np.array(
             [[d == 1 or j == inactive_index for j in range(len(nodes))] for d in (0, 1)]
         )
-    names = tuple(kwargs)
+    names = ("labor", "shift", "hours") if with_shift else ("labor", "hours")
 
     def evaluate_cell(*values: FloatND | IntND) -> BoolND:
         return pin(**dict(zip(names, values, strict=True)))

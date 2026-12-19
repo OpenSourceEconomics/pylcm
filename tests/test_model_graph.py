@@ -1,7 +1,7 @@
 """Explicit model topology separates admissible edges from transition kernels."""
 
+import itertools
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -13,9 +13,12 @@ from lcm import (
     AgeGrid,
     ByAge,
     DeterministicTransition,
+    Gate,
     LinSpacedGrid,
+    MemberRoute,
     Model,
     Phased,
+    ProjectedRegimeValue,
     StochasticTransition,
     Transition,
     categorical,
@@ -27,7 +30,16 @@ from lcm.exceptions import (
 from lcm.initial_nodes import UserInitialNodes
 from lcm.regime import Regime
 from lcm.transition import ModelEdges
-from lcm.typing import FloatND, RegimeName, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DataclassInstance,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+)
+from tests.hash_seed import run_with_hash_seed
 from tests.test_models import n_nbegm_toy
 
 
@@ -38,23 +50,23 @@ class _GraphRegimeId:
     realized: ScalarInt
 
 
-def _invest(investment: float) -> float:
+def _invest(investment: ContinuousAction) -> FloatND:
     return investment
 
 
-def _keep_wealth(wealth: float) -> float:
+def _keep_wealth(wealth: ContinuousState) -> ContinuousState:
     return wealth
 
 
-def _zero_wealth_utility(wealth: float) -> float:
+def _zero_wealth_utility(wealth: ContinuousState) -> FloatND:
     return 0.0 * wealth
 
 
-def _wealth_utility(wealth: float) -> float:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
     return wealth
 
 
-def _negative_wealth_utility(wealth: float) -> float:
+def _negative_wealth_utility(wealth: ContinuousState) -> FloatND:
     return -wealth
 
 
@@ -133,7 +145,7 @@ def test_model_requires_explicit_edge_topology() -> None:
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
         )
 
 
@@ -149,7 +161,7 @@ def test_graph_unknown_names_are_rejected_even_at_final_source_age(
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges=Phased(
                 solve={"work": {"perceived": 0}, source: {target: 1}},
                 simulate={"work": {"realized": 0}},
@@ -177,7 +189,7 @@ def test_graph_snapshot_owns_immutable_source_age_selectors() -> None:
         regimes=_graph_regimes(),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((1, "work"),),
+        initial_nodes={1: "work"},
         edges=edges,
         enable_jit=False,
     )
@@ -199,7 +211,7 @@ def test_fixed_zero_graph_edge_keeps_declared_topology_and_pruning_reason() -> N
         regimes=_graph_regimes(),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((0, "work"),),
+        initial_nodes={0: "work"},
         edges={
             "work": Transition(
                 targets={"perceived": 0, "realized": 0},
@@ -234,7 +246,7 @@ def test_scalar_probability_mapping_cannot_extend_declared_graph() -> None:
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges={
                 "work": Transition(
                     targets={"perceived": 0, "work": 0},
@@ -265,7 +277,7 @@ def test_scalar_probability_mapping_naming_fewer_targets_than_supplied_is_refuse
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges={
                 "work": Transition(
                     targets={"perceived": 0, "realized": 0},
@@ -288,7 +300,7 @@ def test_kernel_cannot_select_destination_outside_current_source_age_edges(
         regimes=_graph_regimes(),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((1, "work"),),
+        initial_nodes={1: "work"},
         edges={
             "work": Transition(
                 targets={"perceived": 0, "realized": (0, 1)},
@@ -320,7 +332,7 @@ def test_value_only_node_needs_only_its_perceived_graph_continuation() -> None:
         regimes=regimes,
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((0, "work"),),
+        initial_nodes={0: "work"},
         edges=Phased(
             solve={"work": {"perceived": 0}, "perceived": {"realized": 1}},
             simulate={"work": {"realized": 0}},
@@ -334,19 +346,6 @@ def test_value_only_node_needs_only_its_perceived_graph_continuation() -> None:
     assert model.graph.simulation.targets(step=1, source="perceived") == ()
     solution = model.solve(params={"discount_factor": 1.0}, log_level="debug")
     np.testing.assert_array_equal(solution.values[0]["work"][..., 0], jnp.ones(2))
-
-
-def test_explicit_initial_pair_requires_one_exact_age() -> None:
-    """An explicit node pair cannot hide an age selector's Cartesian expansion."""
-    with pytest.raises(ModelInitializationError, match="age"):
-        Model(
-            regimes=_graph_regimes(),
-            ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-            regime_id_class=_GraphRegimeId,
-            initial_nodes=(((0, 1), "perceived"),),  # ty: ignore[invalid-argument-type]
-            edges={},
-            enable_jit=False,
-        )
 
 
 def test_graph_destination_order_preserves_nnbegm_phase_invariance() -> None:
@@ -390,7 +389,7 @@ def test_required_age_without_an_edge_out_names_the_missing_edge() -> None:
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges={"work": {"work": 0}},
             enable_jit=False,
         )
@@ -406,7 +405,7 @@ def test_edge_whose_only_source_age_is_the_final_age_is_rejected() -> None:
             regimes=_graph_regimes(),
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges={"work": {"perceived": 0, "realized": 1}},
             enable_jit=False,
         )
@@ -442,7 +441,7 @@ def _declaration_model(*, edges: ModelEdges, enable_jit: bool) -> Model:
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((0, "work"),),
+        initial_nodes={0: "work"},
         edges=edges,
         enable_jit=enable_jit,
     )
@@ -458,7 +457,7 @@ def test_declared_edges_snapshot_reconstructs_original_value(
     targets = {"perceived": 0}
     edges = {"work": targets}
     declaration = (
-        MappingProxyType(edges)
+        frozendict(edges)
         if container == "proxy"
         else Phased(solve=edges, simulate=edges)
         if container == "phased"
@@ -490,7 +489,7 @@ def test_transition_snapshots_nested_laws_at_construction(wrapper: str) -> None:
     probabilities = {"perceived": low, "realized": high}
     laws = {
         "plain": probabilities,
-        "proxy": MappingProxyType(probabilities),
+        "proxy": frozendict(probabilities),
         "case": ByAge(cases={0: probabilities}),
         "default": ByAge(cases={}, default=probabilities),
         "until": ByAge.until(
@@ -541,7 +540,9 @@ def test_declared_edge_mapping_is_read_only() -> None:
         cast("dict[str, dict[str, int]]", model.edges)["work"]["realized"] = 0
 
 
-def _pension_wealth_utility(*, wealth: float, pension: float) -> float:
+def _pension_wealth_utility(
+    *, wealth: ContinuousState, pension: ContinuousState
+) -> FloatND:
     return wealth + pension
 
 
@@ -562,7 +563,7 @@ def test_law_for_a_state_no_target_carries_is_refused() -> None:
             regimes=regimes,
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=_GraphRegimeId,
-            initial_nodes=((0, "work"),),
+            initial_nodes={0: "work"},
             edges={
                 "work": Transition(
                     targets={"perceived": 0, "realized": 0},
@@ -591,7 +592,7 @@ def test_law_whose_only_carrier_is_fixed_at_zero_probability_is_kept() -> None:
         regimes=regimes,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_GraphRegimeId,
-        initial_nodes=((0, "work"),),
+        initial_nodes={0: "work"},
         edges={
             "work": Transition(
                 targets={"perceived": 0, "realized": 0},
@@ -605,3 +606,189 @@ def test_law_whose_only_carrier_is_fixed_at_zero_probability_is_kept() -> None:
         enable_jit=False,
     )
     assert model.graph.solution.targets(step=0, source="work") == ("realized",)
+
+
+@categorical(ordered=False)
+class _ManyTargetsRegimeId:
+    work: ScalarInt
+    delta: ScalarInt
+    alpha: ScalarInt
+    charlie: ScalarInt
+    bravo: ScalarInt
+    realized: ScalarInt
+
+
+_PRUNED_TARGETS = ("delta", "alpha", "charlie", "bravo")
+
+
+@categorical(ordered=False)
+class _ManyTargetsRegimeIdWithoutBravo:
+    work: ScalarInt
+    delta: ScalarInt
+    alpha: ScalarInt
+    charlie: ScalarInt
+    realized: ScalarInt
+
+
+def _many_pruned_targets_model(
+    *, regime_id_class: type[DataclassInstance] = _ManyTargetsRegimeId
+) -> Model:
+    """A source whose four fixed-zero targets are declared out of name order."""
+    regimes = _graph_regimes()
+    return Model(
+        regimes={
+            "work": regimes["work"],
+            **dict.fromkeys(_PRUNED_TARGETS, regimes["perceived"]),
+            "realized": regimes["realized"],
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=regime_id_class,
+        initial_nodes={0: "work"},
+        edges={
+            "work": Transition(
+                targets={**dict.fromkeys(_PRUNED_TARGETS, 0), "realized": 0},
+                law={
+                    **{
+                        name: StochasticTransition(func=_mass)
+                        for name in _PRUNED_TARGETS
+                    },
+                    "realized": StochasticTransition(func=_probability_one),
+                },
+            )
+        },
+        fixed_params={"mass": 0.0},
+        enable_jit=False,
+    )
+
+
+def test_a_removed_target_the_regime_ids_do_not_name_is_refused_with_both_lists() -> (
+    None
+):
+    """The graph stage places such a target last; the model is then refused.
+
+    So the place it took never reaches a user, and the refusal lists the fields
+    of the id class next to the regime names.
+    """
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"regime_id_cls fields must match regime names\.\nGot:\n"
+            r"regime_id_cls fields:\n"
+            r"    \['alpha', 'charlie', 'delta', 'realized', 'work'\]\n"
+            r"regime names:\n"
+            r"    \['alpha', 'bravo', 'charlie', 'delta', 'realized', 'work'\]\."
+        ),
+    ):
+        _many_pruned_targets_model(regime_id_class=_ManyTargetsRegimeIdWithoutBravo)
+
+
+@pytest.mark.parametrize("hash_seed", [1, 2])
+def test_pruned_edges_list_targets_in_declared_regime_order(hash_seed: int) -> None:
+    """The removed targets of one source follow the regime ids in every process."""
+    builder = _many_pruned_targets_model.__name__
+    script = (
+        f"from tests.test_model_graph import {builder}\n"
+        f"graph = {builder}().graph\n"
+        "report({side: [list(edge) for edge in graph.pruned_edges[side]]"
+        " for side in ('solve', 'simulate')})\n"
+    )
+    expected = [[0, "work", target] for target in _PRUNED_TARGETS]
+
+    got = run_with_hash_seed(script=script, hash_seed=hash_seed)
+
+    assert got == {"solve": expected, "simulate": expected}
+
+
+@categorical(ordered=False)
+class _GateChainRegimeId:
+    s: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+
+
+def _gate_open() -> BoolND:
+    return jnp.ones((), dtype=bool)
+
+
+def _certain_mass() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _zero_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _gate_falling_back_to(name: RegimeName) -> Gate:
+    return Gate(
+        predicate=_gate_open,
+        routes={
+            "self": MemberRoute(
+                fallback=ProjectedRegimeValue(regime=name, projection={})
+            )
+        },
+    )
+
+
+def _gate_chain_model(
+    *,
+    fallbacks: tuple[tuple[RegimeName, RegimeName], ...],
+    targets: Mapping[RegimeName, int | tuple[int, ...]] | None,
+) -> Model:
+    """`s` moves to `a` at age 0 and to `b` at age 1; each gate target falls back."""
+    names = ("s", "a", "b", "c", "d")
+    mass = StochasticTransition(func=_certain_mass)
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regimes={name: Regime(functions={"utility": _zero_utility}) for name in names},
+        regime_id_class=_GateChainRegimeId,
+        initial_nodes={0: "s", 1: names, 2: names[1:]},
+        edges={
+            "s": Transition(
+                law=ByAge(cases={0: {"a": mass}, 1: {"b": mass}}),
+                gates={
+                    target: _gate_falling_back_to(fallback)
+                    for target, fallback in fallbacks
+                },
+                targets=targets,
+            )
+        },
+        enable_jit=False,
+    )
+
+
+_GATE_CHAINS = {
+    "two-links": (
+        (("a", "b"), ("b", "c")),
+        {"a": (0,), "b": (0, 1), "c": (0, 1)},
+    ),
+    "three-links": (
+        (("a", "b"), ("b", "c"), ("c", "d")),
+        {"a": (0,), "b": (0, 1), "c": (0, 1), "d": (0, 1)},
+    ),
+    # `a` falls back to `b` and `b` to `a`, but the gate into `a` lands at age 1
+    # and the gate into `b` at age 2, so no single age carries a cycle.
+    "both-ways-at-different-ages": (
+        (("a", "b"), ("b", "a")),
+        {"a": (0, 1), "b": (0, 1)},
+    ),
+}
+
+
+@pytest.mark.parametrize("explicit_targets", [False, True])
+@pytest.mark.parametrize("chain", list(_GATE_CHAINS))
+def test_gate_fallback_support_does_not_depend_on_gate_order(
+    *, chain: str, explicit_targets: bool
+) -> None:
+    """A fallback is admitted at every age its gate target is, in any gate order."""
+    fallbacks, expected = _GATE_CHAINS[chain]
+    for order in itertools.permutations(fallbacks):
+        model = _gate_chain_model(
+            fallbacks=order, targets=expected if explicit_targets else None
+        )
+        for phase in ("solve", "simulate"):
+            edges = getattr(model.graph.edges, phase)["s"]
+            assert {name: tuple(sorted(ages)) for name, ages in edges.items()} == (
+                expected
+            ), (order, phase)

@@ -53,12 +53,11 @@ def exhaustive_scalar_feasibility(
         regime_name = str(row["regime_name"])
         regime = model.user_regimes[regime_name]
         agent = _agent_kwargs(model=model, regime_name=regime_name, row=row)
-        action_grids = {
-            name: _grid_points(grid) for name, grid in regime.actions.items()
-        }
+        names = regime.action_order
+        grids = [_grid_points(regime.actions[name]) for name in names]
         combos: list[dict[ReferenceName, UserParamsLeaf]] = [
-            dict(zip(action_grids, values, strict=True))
-            for values in itertools.product(*action_grids.values())
+            dict(zip(names, values, strict=True))
+            for values in itertools.product(*grids)
         ]
         verdicts.append(
             any(

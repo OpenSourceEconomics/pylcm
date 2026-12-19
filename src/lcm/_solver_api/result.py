@@ -1,12 +1,12 @@
 """Solution metadata, artifact-contract comparison, and the labelled solution result."""
 
 import ast
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
+    Self,
+    TypeGuard,
 )
 
 import numpy as np
@@ -23,39 +23,52 @@ from lcm._solver_api.contract import (
     OmissionReason,
     SolutionMetadata,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm._solver_api.stores import (
     ArtifactStore,
+    ArtifactStoreBoundary,
     ValueStore,
-    _FloatValueBoundary,
     _require_exact_artifact_ref,
     _traverse_public_mapping_items,
 )
 from lcm.typing import FloatND, RegimeName
+lazy from lcm.persistence import save_solution
 
 if TYPE_CHECKING:
     from _lcm.solution.artifacts import OwnedSolutionView
     from lcm.model import _ResolvedSolution
 
-    type _SolutionValuesInput = Mapping[int, Mapping[RegimeName, FloatND]] | ValueStore
-    type _SolutionOmissionsInput = Mapping[ArtifactRef, OmissionReason]
     type _EngineView = OwnedSolutionView
-    # Engine replay inputs a consuming model resolved from this result, keyed by
-    # that model's instance and the parameter fingerprint it consumed under. The
-    # model fills this memo as it consumes the result, so it is a mutable dict.
-    type _ConsumedViews = dict[tuple[str, str], _ResolvedSolution]
+    type _ConsumedViews = SharedCache[tuple[str, str], _ResolvedSolution]
+    type _SolutionValuesInput = (
+        frozendict[int, frozendict[RegimeName, FloatND]] | ValueStore
+    )
+    type _SolutionOmissionsInput = frozendict[ArtifactRef, OmissionReason]
 else:
-    # The public static contract stays precise above. At runtime the package-wide
-    # beartype claw must not traverse these mappings: a ValueStore can contain lazy
-    # archive entries whose checksum and payload validation belong to explicit
-    # materialization, while omission validation belongs to result/save preflight.
+    # Beartype evaluates dataclass fields even with init=False. Importing the
+    # engine or model here would re-enter the partially initialized solver API.
+    type _EngineView = object
+    type _ConsumedViews = object
+    # Inspect the exact container before a type checker can read a lazy value or
+    # hash an unvalidated omission key.
     type _SolutionValuesInput = object
     type _SolutionOmissionsInput = object
-    # The engine's view class lives in the engine, which the solver API does not
-    # import at runtime.
-    type _EngineView = object
-    # The resolved replay inputs are defined by the model, which imports the solver
-    # API.
-    type _ConsumedViews = object
+
+
+def _is_value_table(
+    values: _SolutionValuesInput,
+) -> TypeGuard[frozendict[int, frozendict[RegimeName, FloatND]]]:
+    """Return whether `values` is exactly the nested table form of the input.
+
+    `ValueStore` is a `Mapping`, so the checker cannot rule it out of an exact
+    `frozendict` check by itself.
+    """
+    return type(values) is frozendict
+
+
+# Name of the attribute under which a result published without node axes carries
+# the node-axis result it replays. Not a field: a copy does not carry it.
+_NODE_AXIS_SOLUTION = "_lcm_node_axis_solution"
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -73,18 +86,18 @@ class SolutionResult:
     """
     metadata: SolutionMetadata
     """Identity, retention, and schema facts of the solve."""
-    retained_continuations: ArtifactStore = field(default_factory=ArtifactStore)
+    retained_continuations: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Continuation payloads kept for persistence, addressed by cell and key."""
-    replay_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    replay_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Payloads simulation replays decisions from, addressed by cell and key."""
-    auxiliary_artifacts: ArtifactStore = field(default_factory=ArtifactStore)
+    auxiliary_artifacts: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Additional solver-published payloads, addressed by cell and key."""
-    omissions: _SolutionOmissionsInput = MappingProxyType({})
+    omissions: _SolutionOmissionsInput = frozendict({})
     """Why each accounted-for artifact that is absent was left out."""
-    diagnostics: ArtifactStore = field(default_factory=ArtifactStore)
+    diagnostics: ArtifactStoreBoundary = field(default_factory=ArtifactStore)
     """Solver diagnostics kept according to the solve's log level."""
-    _artifact_authority: MappingProxyType[ArtifactRef, ArtifactAuthority] = field(
-        default=MappingProxyType({}),
+    _artifact_authority: frozendict[ArtifactRef, ArtifactAuthority] = field(
+        default=frozendict({}),
         init=False,
         repr=False,
         compare=False,
@@ -99,13 +112,15 @@ class SolutionResult:
     built it in this process; `None` for every other provenance and for any
     copy made through `dataclasses.replace`."""
     _consumed_views: _ConsumedViews = field(
-        default_factory=dict,
+        default_factory=SharedCache,
         init=False,
         repr=False,
         compare=False,
     )
     """Validated engine views keyed by the consuming model and parameters, so a
-    result from elsewhere is validated and materialized once per consumer."""
+    result from elsewhere is validated and materialized once per consumer. Each
+    entry can be rebuilt by validating again; a pickle or a
+    `dataclasses.replace` starts with none."""
 
     def __post_init__(self) -> None:
         for field_name, store in (
@@ -118,10 +133,11 @@ class SolutionResult:
                 raise TypeError(
                     f"SolutionResult.{field_name} must be an exact ArtifactStore."
                 )
-        values = (
-            self.values if type(self.values) is ValueStore else ValueStore(self.values)
-        )
-        object.__setattr__(self, "values", values)
+        values = self.values
+        if _is_value_table(values):
+            object.__setattr__(self, "values", ValueStore(values))
+        elif type(values) is not ValueStore:
+            raise TypeError("SolutionResult.values must be a ValueStore or frozendict.")
         omissions: dict[ArtifactRef, OmissionReason] = {}
         for raw_ref, reason in _traverse_public_mapping_items(
             mapping=self.omissions, label="SolutionResult omissions"
@@ -137,14 +153,76 @@ class SolutionResult:
                     f"SolutionResult omission address {ref!r} appears twice."
                 )
             omissions[ref] = reason
-        object.__setattr__(self, "omissions", MappingProxyType(omissions))
+        object.__setattr__(self, "omissions", frozendict(omissions))
+
+    @classmethod
+    def _built_by_engine(
+        cls,
+        *,
+        values: _SolutionValuesInput,
+        metadata: SolutionMetadata,
+        artifact_authority: frozendict[ArtifactRef, ArtifactAuthority],
+        retained_continuations: ArtifactStoreBoundary | None = None,
+        replay_artifacts: ArtifactStoreBoundary | None = None,
+        auxiliary_artifacts: ArtifactStoreBoundary | None = None,
+        omissions: _SolutionOmissionsInput = frozendict({}),
+        diagnostics: ArtifactStoreBoundary | None = None,
+        engine_view: _EngineView | None = None,
+        node_axis_solution: Self | None = None,
+    ) -> Self:
+        """Build a result as the engine publishes it, complete when it is returned.
+
+        The public constructor takes the published fields only. The engine also
+        sets the artifacts' authority, its own by-reference view of the result
+        and, for a result published without node axes, the node-axis result it
+        replays. None of them is a constructor argument, so a copy made through
+        `dataclasses.replace` carries none of them.
+
+        Args:
+            values: As the public constructor takes them.
+            metadata: As the public constructor takes it.
+            artifact_authority: The authority of every published artifact.
+            retained_continuations: As the public constructor, empty by default.
+            replay_artifacts: As the public constructor, empty by default.
+            auxiliary_artifacts: As the public constructor, empty by default.
+            omissions: As the public constructor takes them.
+            diagnostics: As the public constructor, empty by default.
+            engine_view: The producing model's by-reference view, or `None`.
+            node_axis_solution: The node-axis result a published result
+                replays, or `None`.
+
+        """
+        result = cls.__new__(cls)
+        cls.__init__(
+            result,
+            values=values,
+            metadata=metadata,
+            retained_continuations=(
+                ArtifactStore()
+                if retained_continuations is None
+                else retained_continuations
+            ),
+            replay_artifacts=(
+                ArtifactStore() if replay_artifacts is None else replay_artifacts
+            ),
+            auxiliary_artifacts=(
+                ArtifactStore() if auxiliary_artifacts is None else auxiliary_artifacts
+            ),
+            omissions=omissions,
+            diagnostics=ArtifactStore() if diagnostics is None else diagnostics,
+        )
+        object.__setattr__(result, "_artifact_authority", artifact_authority)
+        object.__setattr__(result, "_engine_view", engine_view)
+        if node_axis_solution is not None:
+            object.__setattr__(result, _NODE_AXIS_SOLUTION, node_axis_solution)
+        return result
 
     def value(
         self,
         *,
         step: int,
         regime: RegimeName,
-    ) -> _FloatValueBoundary:
+    ) -> FloatND:
         """Return one value-function array by its step and regime.
 
         `Model.step_of(period=..., regime_name=...)` gives the step of a period.
@@ -153,8 +231,6 @@ class SolutionResult:
 
     def save(self, *, path: Path) -> Path:
         """Persist this complete result atomically to a versioned archive."""
-        from lcm.persistence import save_solution  # noqa: PLC0415
-
         return save_solution(solution=self, path=path)
 
     def value_array(

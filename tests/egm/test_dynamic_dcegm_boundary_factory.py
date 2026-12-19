@@ -332,7 +332,7 @@ def test_actual_factory_retains_binding_switch_interior_and_empty_queries(
         changed: OracleContext = {
             **context,
             "flat_params": model._process_params(
-                {
+                params={
                     **params,
                     "parent": {
                         "koopmans_aggregator": {"discount_factor": 0.5},

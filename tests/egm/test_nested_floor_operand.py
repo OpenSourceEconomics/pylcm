@@ -88,7 +88,7 @@ def test_nested_floor_selects_actual_unordered_codes_and_rebuilds_local_grid(
             ("category", jnp.array([2, 0, 1], dtype=jnp.int32)),
             ("stock", jnp.array([0.0, 1.0])),
         ),
-        pool={"category": jnp.int32(category), "stock": jnp.asarray(1.0)},
+        pool=frozendict({"category": jnp.int32(category), "stock": jnp.asarray(1.0)}),
     )
     expected_floor = category / 8.0 + 0.25
     np.testing.assert_array_equal(floor, expected_floor)
@@ -106,7 +106,7 @@ def test_nested_floor_off_axis_identity_preserves_invalid_input_status() -> None
             ("category", jnp.array([2, 0, 1], dtype=jnp.int32)),
             ("stock", jnp.array([0.0, 1.0])),
         ),
-        pool={"category": jnp.int32(7), "stock": jnp.asarray(1.0)},
+        pool=frozendict({"category": jnp.int32(7), "stock": jnp.asarray(1.0)}),
     )
     assert not bool(status.nonfinite_floor)
     assert bool(status.invalid_shifted_grid)
@@ -124,7 +124,7 @@ def test_nested_floor_without_current_axes_has_one_scalar_operand() -> None:
         prepared=prepared,
         offsets=jnp.array([0.0, 0.25, 1.0]),
         axes=(),
-        pool={},
+        pool=frozendict({}),
     )
     np.testing.assert_array_equal(floor, 0.25)
     np.testing.assert_array_equal(nodes, [0.25, 0.5, 1.25])

@@ -43,7 +43,14 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.typing import FloatND, ScalarFloat, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -57,11 +64,11 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _shock_utility(shock: ScalarFloat) -> FloatND:
+def _shock_utility(shock: ContinuousState) -> FloatND:
     return shock
 
 
-def _squared_shock_utility(shock: ScalarFloat) -> FloatND:
+def _squared_shock_utility(shock: ContinuousState) -> FloatND:
     return shock**2
 
 
@@ -110,12 +117,12 @@ def _build_model(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={"shock": process},
                 functions={"utility": target_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),
@@ -306,7 +313,7 @@ def test_the_entry_law_decides_the_action() -> None:
     absorb the difference because the two answers are a finite distance apart.
     """
 
-    def _stay_utility(wealth: ScalarFloat) -> FloatND:
+    def _stay_utility(wealth: ContinuousState) -> FloatND:
         return 1.5 + 0.0 * wealth
 
     stay = Regime(
@@ -326,7 +333,7 @@ def test_the_entry_law_decides_the_action() -> None:
         stay: ScalarInt
         enter: ScalarInt
 
-    def _choose(go: ScalarInt) -> ScalarInt:
+    def _choose(go: ContinuousAction) -> ScalarInt:
         return jnp.where(go == 1, _ThreeRegimeId.enter, _ThreeRegimeId.stay)
 
     source_law = DeterministicTransition(func=_choose)
@@ -429,10 +436,6 @@ def _build_explicit_entry_model(
     return Model(
         edges={"source": {"target": (20, 21)}},
         regimes={
-            "source": Regime(
-                state_transitions={"shock": {"target": _enter_at}},
-                functions={"utility": _zero_utility},
-            ),
             "target": Regime(
                 states={
                     "shock": NormalIIDProcess(
@@ -444,6 +447,10 @@ def _build_explicit_entry_model(
                     )
                 },
                 functions={"utility": _squared_shock_utility},
+            ),
+            "source": Regime(
+                state_transitions={"shock": {"target": _enter_at}},
+                functions={"utility": _zero_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=22, step="Y"),

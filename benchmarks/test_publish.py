@@ -64,16 +64,21 @@ _PYTHON = "/runner/.pixi/envs/benchmarks-cuda12/bin/python"
 
 
 def _write_result(
-    *, machine_dir: Path, commit: str, ram: str, results: dict[str, list[JSONValue]]
+    *,
+    machine_dir: Path,
+    commit: str,
+    ram: str,
+    results: dict[str, list[JSONValue]],
+    python: str = _PYTHON,
 ) -> Path:
     params = {key: val for key, val in _MACHINE.items() if key != "version"}
-    params.update(ram=ram, python=_PYTHON)
+    params.update(ram=ram, python=python)
     data = {
         "commit_hash": commit * 5,
         "env_name": "existing-py",
         "date": 1_790_000_000_000,
         "params": params,
-        "python": _PYTHON,
+        "python": python,
         "requirements": {},
         "env_vars": {},
         "result_columns": _COLUMNS,
@@ -246,3 +251,37 @@ def test_retired_aca_gpu_memory_profiles_leave_the_published_history(
 
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert list(stored["results"]) == [debug_log]
+
+
+def test_runner_rename_preserves_graph_series_and_interpreter_provenance(
+    tmp_path: Path,
+) -> None:
+    """Only the project runner rename should change the graph parameter."""
+    results_dir = _results_dir(tmp_path)
+    machine_dir = results_dir / "gpu-01"
+    suffix = "_work/pylcm/pylcm/.pixi/envs/benchmarks-cuda12/bin/python"
+    previous = f"/runner/actions-runner/{suffix}"
+    current = f"/runner/actions-runner-main/{suffix}"
+    other = current.replace("benchmarks-cuda12", "other")
+    paths = [
+        _write_result(
+            machine_dir=machine_dir,
+            commit=commit,
+            ram="134807396352",
+            results={},
+            python=python,
+        )
+        for commit, python in (
+            ("cccccccc", previous),
+            ("dddddddd", current),
+            ("eeeeeeee", other),
+        )
+    ]
+
+    publish._normalise_results(results_dir)
+
+    stored = [asv.results.Results.load(str(path)) for path in paths]
+    assert [row.params["python"] for row in stored] == [previous, previous, other]
+    assert [
+        json.loads(path.read_text(encoding="utf-8"))["python"] for path in paths
+    ] == [previous, current, other]

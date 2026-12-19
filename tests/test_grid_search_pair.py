@@ -3,11 +3,11 @@
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from copy import deepcopy
 from logging import Logger
 from pathlib import Path
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Never, NotRequired, Unpack
 
 import numpy as np
@@ -270,7 +270,7 @@ def test_parser_pins_external_harness_and_selects_requested_rows(
 
 
 def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
-    assert tuple(SCENARIOS) == (
+    assert set(SCENARIOS) == {
         "singleton-hard-max",
         "singleton-ev1",
         "collective-gs-vd",
@@ -281,7 +281,7 @@ def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
         "aca-a6-c16",
         "aca-a6-c64",
         "aca-a6-c256",
-    )
+    }
     assert SCENARIOS["distributed-co-map"].topology == "cpu-4"
     assert SCENARIOS["distributed-co-map"].expected_distributed
     assert SCENARIOS["collective-gs-vd"].expected_collective
@@ -510,7 +510,7 @@ def test_executed_float_dtype_rejects_published_arrays_of_another_precision() ->
         )
 
 
-def test_block_result_descends_mapping_proxy_trees() -> None:
+def test_block_result_descends_frozendict_trees() -> None:
     class PendingLeaf:
         def __init__(self) -> None:
             self.calls = 0
@@ -521,8 +521,8 @@ def test_block_result_descends_mapping_proxy_trees() -> None:
     value = PendingLeaf()
     dissolution = PendingLeaf()
     result = (
-        MappingProxyType({0: MappingProxyType({"working": value})}),
-        MappingProxyType({0: MappingProxyType({"working": dissolution})}),
+        frozendict({0: frozendict({"working": value})}),
+        frozendict({0: frozendict({"working": dissolution})}),
     )
 
     _block_result(result)
@@ -548,8 +548,8 @@ def test_block_result_projects_solution_result_dissolution_artifacts() -> None:
         regime = "working"
 
     class SolutionResult:
-        values = MappingProxyType({0: MappingProxyType({"working": PendingLeaf()})})
-        replay_artifacts = MappingProxyType({ArtifactRef(): PendingLeaf()})
+        values = frozendict({0: frozendict({"working": PendingLeaf()})})
+        replay_artifacts = frozendict({ArtifactRef(): PendingLeaf()})
 
     result = SolutionResult()
     _block_result(result)
@@ -559,10 +559,10 @@ def test_block_result_projects_solution_result_dissolution_artifacts() -> None:
 
 
 class _MetadataKernelArguments(TypedDict, closed=True):
-    compiled_cores: Mapping[str, Callable[..., PytreeValue]]
+    compiled_cores: frozendict[str, Callable[..., PytreeValue]]
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis

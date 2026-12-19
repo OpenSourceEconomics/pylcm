@@ -184,22 +184,22 @@ def analyze_production(original, *, facts_backend, limits=None, recommendation=N
     """Analyze a model: certify its facts against the source and search its layout curve."""
     if facts_backend not in FACTS_BACKENDS:
         raise ValueError('facts_backend must be one of ' + ', '.join(FACTS_BACKENDS))
+    if analysis_scope not in {'graph', 'full_semantics'}:
+        raise ValueError('Unknown analysis scope: '+str(analysis_scope))
     started = time.perf_counter()
     phase_timings = {}
     active_phase = 'normalization'
     phase_started = started
-    from .declarations import normalize_declarations
+    from .declarations import normalize_declarations, read_stored_declarations
     try:
         if not isinstance(original, dict):
             from .model_snapshot import read_model
             original = read_model(original)
         if isinstance(original, dict) and original.get('schema') == 'regime-declarations/v1':
-            declarations = deepcopy(original)
+            declarations = read_stored_declarations(original)
         else:
             declarations = normalize_declarations(original, production_contract=production_contract)
         from .graph_scope import apply_scope
-        if analysis_scope not in {'graph', 'full_semantics'}:
-            raise ValueError('Unknown analysis scope: '+str(analysis_scope))
         if analysis_scope == 'graph':
             declarations = apply_scope(original, declarations)
         phase_timings['normalization_seconds'] = time.perf_counter() - phase_started
@@ -211,7 +211,9 @@ def analyze_production(original, *, facts_backend, limits=None, recommendation=N
         metadata = MetadataAnalysis(declarations, limits, facts_backend=facts_backend)
         analysis = metadata.run()
         phase_timings['metadata_analysis_seconds'] = time.perf_counter() - phase_started
-    except (TimeoutError, ValueError, KeyError, TypeError, ArithmeticError) as exc:
+    # A budget or a refused declaration (every finder refusal is a ValueError)
+    # becomes an unresolved report; anything else is a defect and propagates.
+    except (TimeoutError, ValueError) as exc:
         phase_timings.setdefault(active_phase + '_seconds', time.perf_counter() - phase_started)
         return {'schema': 'regime-production-result/v2',
                 'status': 'INCOMPLETE' if isinstance(exc, TimeoutError) else 'UNRESOLVED',

@@ -33,22 +33,42 @@ def _uses_health(health: DiscreteState) -> FloatND:
 
 def test_a_name_takes_the_return_annotation_of_the_function_producing_it() -> None:
     """A computed name is annotated as its producer returns it."""
-    assert annotation_of(pool={"savings": _savings}, name="savings") == "FloatND"
+    assert (
+        annotation_of(
+            pool=frozendict({"savings": _savings}), name="savings", roles=frozendict()
+        )
+        == "FloatND"
+    )
 
 
 def test_a_discrete_name_keeps_its_discrete_annotation() -> None:
     """An integer-coded state is not silently reported as continuous."""
-    assert annotation_of(pool={"health": _health}, name="health") == "DiscreteState"
+    assert (
+        annotation_of(
+            pool=frozendict({"health": _health}), name="health", roles=frozendict()
+        )
+        == "DiscreteState"
+    )
 
 
-def test_a_name_only_consumed_takes_the_annotation_its_consumer_declares() -> None:
-    """A name nothing produces is annotated as the first consumer declares it."""
-    assert annotation_of(pool={"uses": _uses_health}, name="health") == "DiscreteState"
+def test_a_name_only_consumed_takes_the_annotation_its_consumers_agree_on() -> None:
+    """A name nothing produces is annotated as its consumers declare it."""
+    assert (
+        annotation_of(
+            pool=frozendict({"uses": _uses_health}), name="health", roles=frozendict()
+        )
+        == "DiscreteState"
+    )
 
 
-def test_a_name_the_pool_says_nothing_about_falls_back_to_continuous() -> None:
-    """A name supplied at runtime rather than computed is a continuous value."""
-    assert annotation_of(pool={"savings": _savings}, name="wage") == "FloatND"
+def test_a_name_the_pool_says_nothing_about_is_a_continuous_parameter() -> None:
+    """A name no function produces or reads and no state or action is a parameter."""
+    assert (
+        annotation_of(
+            pool=frozendict({"savings": _savings}), name="wage", roles=frozendict()
+        )
+        == "FloatND"
+    )
 
 
 def test_the_built_function_adopts_the_pool_annotation() -> None:
@@ -57,10 +77,14 @@ def test_the_built_function_adopts_the_pool_annotation() -> None:
     Annotating it continuously would make the DAG reject the pair, so this is
     what lets a discrete-only constraint be declared at all.
     """
-    processed = normalize_constraints(constraints={"hale": ref("health") == 1})
+    processed = normalize_constraints(
+        constraints=frozendict({"hale": ref("health") == 1})
+    )
 
     built = as_constraint_function(
-        constraint=processed["hale"], pool={"health": _health}
+        constraint=processed["hale"],
+        pool=frozendict({"health": _health}),
+        roles=frozendict(),
     )
 
     annotation = inspect.signature(built).parameters["health"].annotation
@@ -74,10 +98,14 @@ def test_the_built_function_keeps_the_constraint_name() -> None:
     onto the function is what makes a traceback or a DAG diagnostic name the
     constraint the author wrote rather than a generic wrapper.
     """
-    processed = normalize_constraints(constraints={"hale": ref("health") == 1})
+    processed = normalize_constraints(
+        constraints=frozendict({"hale": ref("health") == 1})
+    )
 
     built = as_constraint_function(
-        constraint=processed["hale"], pool={"health": _health}
+        constraint=processed["hale"],
+        pool=frozendict({"health": _health}),
+        roles=frozendict(),
     )
 
     # `ConstraintFunction` is a Protocol and does not declare `__name__`,
@@ -87,10 +115,26 @@ def test_the_built_function_keeps_the_constraint_name() -> None:
 
 def test_the_built_function_evaluates_as_the_constraint_does() -> None:
     """Adopting an annotation does not change what the constraint admits."""
-    processed = normalize_constraints(constraints={"solvent": ref("savings") >= 0.0})
+    processed = normalize_constraints(
+        constraints=frozendict({"solvent": ref("savings") >= 0.0})
+    )
 
     built = as_constraint_function(
-        constraint=processed["solvent"], pool={"savings": _savings}
+        constraint=processed["solvent"],
+        pool=frozendict({"savings": _savings}),
+        roles=frozendict(),
     )
 
     assert_array_equal(built(savings=jnp.array([-1.0, 1.0])), jnp.array([False, True]))
+
+
+def test_a_state_takes_its_role_alias_even_when_no_function_reads_it() -> None:
+    """A state read only by the condition carries the alias of its role and kind."""
+    assert (
+        annotation_of(
+            pool=frozendict({"savings": _savings}),
+            name="health",
+            roles=frozendict({"health": "DiscreteState"}),
+        )
+        == "DiscreteState"
+    )

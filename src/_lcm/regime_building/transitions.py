@@ -11,7 +11,7 @@ separate lets this module stay free of any dependency on the user-facing
 `Regime`.
 """
 
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from typing import Literal, TypeAliasType, cast
 
 from dags.tree import QNAME_DELIMITER
@@ -20,6 +20,8 @@ from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.processes.joint_normal_lowering import JointStateEntry
 from _lcm.typing import RegimeName, StateName, TransitionFunctionName
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import (
     RegimeInitializationError,
 )
@@ -27,16 +29,20 @@ from lcm.grids import DiscreteGrid
 from lcm.phased import Phased
 from lcm.typing import ContinuousState, DiscreteState, UserFunction
 
-type _StateLaw = UserFunction | Phased | Mapping[RegimeName, UserFunction | Phased]
+type _StateLaw = UserFunction | Phased | frozendict[RegimeName, UserFunction | Phased]
+# A regime's states and state laws as declared: the public `Regime` fields, or
+# the same slots of any regime-like declaration the params template walks.
+type RegimeStates = frozendict[StateName, JointStateEntry]
+type RegimeStateTransitions = frozendict[StateName, _StateLaw | None]
 
 
 def collect_state_transitions(
     *,
-    states: Mapping[StateName, JointStateEntry],
-    state_transitions: Mapping[StateName, _StateLaw | None],
-    joint_output_names: Collection[StateName] = (),
+    states: RegimeStates,
+    state_transitions: RegimeStateTransitions,
+    joint_output_names: frozenset[StateName] = frozenset(),
     phase: Literal["solve", "simulate"] | None = None,
-) -> dict[TransitionFunctionName, UserFunction | Phased]:
+) -> frozendict[TransitionFunctionName, UserFunction | Phased]:
     """Collect state transition functions from `state_transitions`.
 
     For each state, produces entries keyed as `f"next_{name}"`:
@@ -54,24 +60,29 @@ def collect_state_transitions(
     rejected by validation there, so only callables, StochasticTransition, and
     per-target dicts remain.
 
+    Raises:
+        RegimeInitializationError: If states have no entry in `state_transitions`;
+            one error names every such state, in name order.
+
     """
+    missing = tuple(
+        f"State '{name}' has no entry in state_transitions. "
+        "Use `fixed_transition(state_name)` for fixed states."
+        for name in in_message_order(states)
+        if not _is_process_state(states[name])
+        and name not in state_transitions
+        and name not in joint_output_names
+    )
+    if missing:
+        raise RegimeInitializationError(format_messages(missing))
+
     transitions: dict[TransitionFunctionName, UserFunction | Phased] = {}
     for name, grid in states.items():
         # Process transitions built directly in _process_regime_core
-        if isinstance(grid, _ContinuousStochasticProcess) or (
-            isinstance(grid, Phased)
-            and isinstance(grid.solve, _ContinuousStochasticProcess)
-        ):
+        if _is_process_state(grid):
             continue
-
         if name not in state_transitions:
-            if name in joint_output_names:
-                continue
-            msg = (
-                f"State '{name}' has no entry in state_transitions. "
-                "Use `fixed_transition(state_name)` for fixed states."
-            )
-            raise RegimeInitializationError(msg)
+            continue
 
         raw = _select_phase(law=state_transitions[name], phase=phase)
         if isinstance(raw, _IdentityTransition):
@@ -80,16 +91,24 @@ def collect_state_transitions(
                 state_name=name, annotation=ann
             )
         elif raw is not None:
-            _add_raw_transition(transitions=transitions, name=name, raw=raw)
+            transitions |= _raw_transitions(name=name, raw=raw)
 
     # Second pass: target-only states (in state_transitions but not in states).
     for name, raw in state_transitions.items():
         if name not in states and raw is not None:
             selected = _select_phase(law=raw, phase=phase)
             if selected is not None:
-                _add_raw_transition(transitions=transitions, name=name, raw=selected)
+                transitions |= _raw_transitions(name=name, raw=selected)
 
-    return transitions
+    return frozendict(transitions)
+
+
+def _is_process_state(grid: JointStateEntry) -> bool:
+    """Whether a state's transition is built from its process, not declared."""
+    return isinstance(grid, _ContinuousStochasticProcess) or (
+        isinstance(grid, Phased)
+        and isinstance(grid.solve, _ContinuousStochasticProcess)
+    )
 
 
 def _select_phase(
@@ -97,7 +116,8 @@ def _select_phase(
 ) -> _StateLaw | None:
     """Select one phase for evaluation, or retain both for parameter discovery."""
     if isinstance(law, Phased) and phase is not None:
-        return law.solve if phase == "solve" else law.simulate
+        selected = law.solve if phase == "solve" else law.simulate
+        return frozendict(selected) if isinstance(selected, Mapping) else selected
     return law
 
 
@@ -108,13 +128,10 @@ def _make_identity_fn(
     return _IdentityTransition(state_name=state_name, annotation=annotation)
 
 
-def _add_raw_transition(
-    *,
-    transitions: dict[TransitionFunctionName, UserFunction | Phased],
-    name: StateName,
-    raw: _StateLaw,
-) -> None:
-    """Add a single raw transition entry to the transitions dict.
+def _raw_transitions(
+    *, name: StateName, raw: _StateLaw
+) -> frozendict[TransitionFunctionName, UserFunction | Phased]:
+    """Return the transition entries of a single raw law, keyed by function name.
 
     A `Phased` entry is registered as-is; consumers that need a single
     callable resolve it for their phase (`Regime.get_all_functions`), while
@@ -147,18 +164,27 @@ def _add_raw_transition(
             if isinstance(side, Mapping)
             for target in side
         )
-        for target_regime_name in targets:
-            key = f"next_{name}{QNAME_DELIMITER}{target_regime_name}"
-            transitions[key] = Phased(
-                solve=_phase_cell(side=raw.solve, target=target_regime_name),
-                simulate=_phase_cell(side=raw.simulate, target=target_regime_name),
-            )
-    elif callable(raw) or isinstance(raw, Phased):
-        transitions[f"next_{name}"] = cast("UserFunction", raw)
-    elif isinstance(raw, Mapping):
-        for target_regime_name, law in raw.items():
-            key = f"next_{name}{QNAME_DELIMITER}{target_regime_name}"
-            transitions[key] = cast("UserFunction", law)
+        return frozendict(
+            {
+                f"next_{name}{QNAME_DELIMITER}{target_regime_name}": Phased(
+                    solve=_phase_cell(side=raw.solve, target=target_regime_name),
+                    simulate=_phase_cell(side=raw.simulate, target=target_regime_name),
+                )
+                for target_regime_name in targets
+            }
+        )
+    if callable(raw) or isinstance(raw, Phased):
+        return frozendict({f"next_{name}": cast("UserFunction", raw)})
+    if isinstance(raw, Mapping):
+        return frozendict(
+            {
+                f"next_{name}{QNAME_DELIMITER}{target_regime_name}": cast(
+                    "UserFunction", law
+                )
+                for target_regime_name, law in raw.items()
+            }
+        )
+    return frozendict()
 
 
 def _phase_cell(*, side: _StateLaw | None, target: RegimeName) -> UserFunction | None:

@@ -4,7 +4,6 @@ import dataclasses
 import inspect
 import logging
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -30,7 +29,6 @@ from lcm.typing import BoolND, FloatND, Int1D
 from tests.simulation._callback_types import (
     DiagnosticEnrichment,
     DiagnosticInputs,
-    MemoryCreation,
     PeriodValidation,
 )
 from tests.simulation.test_budget_lifecycle import (
@@ -71,24 +69,12 @@ def public_simulation() -> Callable[..., SimulationResult]:
     return run
 
 
-def _capture_memory(monkeypatch: pytest.MonkeyPatch) -> list[SimulationMemory]:
-    memories: list[SimulationMemory] = []
-
-    def create(**arguments: Unpack[MemoryCreation]) -> SimulationMemory:
-        memory = SimulationMemory(**arguments)
-        memories.append(memory)
-        return memory
-
-    monkeypatch.setattr(simulation, "SimulationMemory", create)
-    return memories
-
-
 @pytest.mark.parametrize(
     "operation",
     [
         "_validate_period_values",
         "_validate_simulated_value",
-        "log_regime_transition_counts",
+        "profiled_transition_counts",
     ],
 )
 def test_public_diagnostic_refuses_before_concrete_allocation(
@@ -98,13 +84,14 @@ def test_public_diagnostic_refuses_before_concrete_allocation(
     operation: str,
 ) -> None:
     """A real completed period reaches admission before any diagnostic dispatch."""
-    memories = _capture_memory(monkeypatch)
     original = getattr(simulation, operation)
     reached: list[str] = []
     if operation == "_validate_simulated_value":
         period_validation = simulation._validate_period_values
 
-        def inject_nan(**arguments: Unpack[PeriodValidation]) -> None:
+        def inject_nan(
+            **arguments: Unpack[PeriodValidation],
+        ) -> SimulationMemory | None:
             rows = arguments["period_results"]
             arguments["period_results"] = tuple(
                 (
@@ -113,13 +100,16 @@ def test_public_diagnostic_refuses_before_concrete_allocation(
                 )
                 for name, data in rows
             )
-            period_validation(**arguments)
+            return period_validation(**arguments)
 
         monkeypatch.setattr(simulation, "_validate_period_values", inject_nan)
 
     def inspect_admission(**arguments: Unpack[DiagnosticInputs]) -> None:
         reached.append(operation)
-        memories[-1].budget_bytes = 1
+        memory = arguments["memory"]
+        assert memory is not None
+        # The operation admits against the memory it is handed.
+        arguments["memory"] = dataclasses.replace(memory, budget_bytes=1)
         with monkeypatch.context() as guard:
             flags = simulation.non_finite_by_regime
             where = jnp.where
@@ -171,14 +161,13 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
     The transition counts start from the period's final current membership, so
     the array they read is the `agent_regime_ids` resident at validation.
     """
-    memories = _capture_memory(monkeypatch)
     original = simulation._validate_period_values
     original_counts = simulation.log_regime_transition_counts
     inspected: list[bool] = []
     validated_memberships: list[Int1D] = []
     counted_memberships: list[Int1D] = []
 
-    def observe(**arguments: Unpack[PeriodValidation]) -> None:
+    def observe(**arguments: Unpack[PeriodValidation]) -> SimulationMemory | None:
         frame = inspect.currentframe()
         assert frame is not None
         assert frame.f_back is not None
@@ -197,14 +186,16 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
             )
         )
         expected = measure_buffer_footprint(tree=roots)
-        observed = memories[-1].snapshot()
+        memory = arguments["memory"]
+        assert memory is not None
+        observed = memory.snapshot()
         missing = resident_bytes_by_device(
-            live=expected, arguments=observed, devices=memories[-1].devices
+            live=expected, arguments=observed, devices=memory.devices
         )
         assert not any(missing.values()), missing
         inspected.append(True)
         validated_memberships.append(caller["agent_regime_ids"])
-        original(**arguments)
+        return original(**arguments)
 
     def count(
         *,
@@ -212,7 +203,7 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
         prev_regime_ids: Int1D,
         new_regime_ids: Int1D,
         regime_ids_to_names: RegimeIdsToNames,
-        counts_factory: Callable[[], list[list[int]]] | None = None,
+        counts: tuple[tuple[int, ...], ...] | None = None,
     ) -> None:
         counted_memberships.append(prev_regime_ids)
         original_counts(
@@ -220,7 +211,7 @@ def test_period_diagnostics_charge_new_carry_after_last_unit_closes(
             prev_regime_ids=prev_regime_ids,
             new_regime_ids=new_regime_ids,
             regime_ids_to_names=regime_ids_to_names,
-            counts_factory=counts_factory,
+            counts=counts,
         )
 
     monkeypatch.setattr(simulation, "_validate_period_values", observe)
@@ -245,14 +236,14 @@ def test_profiled_value_flags_and_count_preserve_owned_rows(
         value = value[:, 0]
     mask = jnp.asarray([True, False, True])
     memory = _memory(inputs=(value, mask), budget=1_000_000)
-    flags = memory.run(
+    flags, _ = memory.run(
         function=diagnostics.period_value_flags,
-        arguments={"values": (value,), "in_regime": (mask,)},
+        arguments=frozendict({"values": (value,), "in_regime": (mask,)}),
         agent_arg_names=("values", "in_regime"),
     )
-    count = memory.run(
+    count, _ = memory.run(
         function=diagnostics.owned_value_nan_count,
-        arguments={"value": value, "in_regime": mask},
+        arguments=frozendict({"value": value, "in_regime": mask}),
         agent_arg_names=("value", "in_regime"),
     )
     np.testing.assert_array_equal(flags, [[collective], [True]])
@@ -285,15 +276,15 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
 ) -> None:
     previous = jnp.asarray([5, -1, 2, 5, 2], dtype=jnp.int32)
     current = jnp.asarray([2, 2, 5, 5, 2], dtype=jnp.int32)
-    names = MappingProxyType({5: "five", 2: "two"})
+    names = frozendict({5: "five", 2: "two"})
     memory = _memory(inputs=(previous, current), budget=1_000_000)
-    counts = diagnostics.profiled_transition_counts(
+    counts, _ = diagnostics.profiled_transition_counts(
         memory=memory,
         prev_regime_ids=previous,
         new_regime_ids=current,
         sorted_ids=(2, 5),
     )
-    assert counts == [[1, 1], [1, 1]]
+    assert counts == ((1, 1), (1, 1))
     logger = get_logger(log_level="debug")
     with caplog.at_level(logging.DEBUG, logger="lcm"):
         log_regime_transition_counts(
@@ -307,7 +298,7 @@ def test_profiled_transition_counts_keep_exact_sorted_messages(
             prev_regime_ids=previous,
             new_regime_ids=current,
             regime_ids_to_names=names,
-            counts_factory=lambda: counts,
+            counts=counts,
         )
     messages = [record.getMessage() for record in caplog.records]
     assert (
@@ -333,8 +324,8 @@ def test_period_diagnostic_levels_and_error_order_are_preserved(
             name,
             PeriodRegimeSimulationData(
                 V_arr=value,
-                actions=MappingProxyType({}),
-                states=MappingProxyType({}),
+                actions=frozendict({}),
+                states=frozendict({}),
                 in_regime=mask,
                 own_member=jnp.full(3, -1, dtype=jnp.int32),
                 nested_policy_fallback=jnp.zeros(3, dtype=bool),
@@ -383,7 +374,7 @@ def test_period_diagnostic_levels_and_error_order_are_preserved(
 def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    payload = MappingProxyType({})
+    payload = frozendict({})
     seen: list[InvalidValueFunctionError] = []
 
     def enrich(**arguments: Unpack[DiagnosticEnrichment]) -> None:
@@ -400,12 +391,12 @@ def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
             age=20.0,
             regime_name="alive",
             partial_solution=payload,
-            entered_process_names=("z", "a"),
-            compute_intermediates=dict,
+            entered_process_names=frozenset({"z", "a"}),
+            compute_intermediates=frozendict,
             state_action_space=simulation.StateActionSpace(
-                states=MappingProxyType({}),
-                discrete_actions=MappingProxyType({}),
-                continuous_actions=MappingProxyType({}),
+                states=frozendict({}),
+                discrete_actions=frozendict({}),
+                continuous_actions=frozendict({}),
                 state_and_discrete_action_names=(),
             ),
         )
@@ -415,7 +406,7 @@ def test_host_nan_report_keeps_exception_payload_and_enrichment_order(
         age=20.0,
         regime_name="alive",
         partial_solution=payload,
-        entered_process_names=("z", "a"),
+        entered_process_names=frozenset({"z", "a"}),
     )
     assert type(caught.value) is type(expected) is InvalidValueFunctionError
     assert str(caught.value) == str(expected)
@@ -482,6 +473,22 @@ def test_diagnostic_bindings_lower_actual_operations_without_allocating(
     with pytest.raises(ExecutionPlanningError, match="abstract"):
         diagnostics.DiagnosticBinding(
             function=diagnostics.owned_value_nan_count,
-            arguments=MappingProxyType({"value": value, "in_regime": mask}),
+            arguments=frozendict({"value": value, "in_regime": mask}),
             agent_arg_names=("value", "in_regime"),
         )
+
+
+def test_budgeted_transition_counts_are_indexed_by_ascending_regime_id() -> None:
+    """Row and column `i` of the counts belong to the `i`-th smallest regime id."""
+    prev = jnp.asarray([0, 0, 1], dtype=jnp.int32)
+    new = jnp.asarray([1, 1, 1], dtype=jnp.int32)
+    logger = logging.getLogger("lcm.test_transition_counts")
+    logger.setLevel(logging.DEBUG)
+    counts, _memory_after = simulation._transition_counts(
+        logger=logger,
+        prev_regime_ids=prev,
+        new_regime_ids=new,
+        regime_ids_to_names=frozendict({1: "retired", 0: "working"}),
+        memory=_memory(inputs=(prev, new), budget=1_000_000),
+    )
+    assert counts == ((0, 2), (0, 1))

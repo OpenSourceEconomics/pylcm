@@ -4,9 +4,29 @@ title: IID shock declarations
 
 # IID shock declarations
 
-`lcm.shocks` separates a probability law from its numerical integration rule. A group
-owns named base innovations and maps them into physical values at the current state. The
-declarations and numerical helpers are independent of model consumers.
+Use `ShockGroup` to describe shocks that occur together. For example, suppose a worker's
+income and bonus have a correlation of 0.4. The example below uses five integration
+points for income and three for the bonus.
+
+For two or more shocks, list each name once in `order`. PyLCM uses this order for the
+columns of the draws, the rows and columns of the correlation matrix, and the columns of
+the `Product` rule. Here income comes first, even though the dictionary lists the bonus
+first. For one shock you can omit `order`. An incomplete or invalid order raises
+`ShockDeclarationError`.
+
+```python
+from lcm import shocks as sh
+
+joint = sh.ShockGroup(
+    shocks={
+        "bonus": sh.Normal(mu=0.0, sigma=0.1),
+        "income": sh.Normal(mu=0.0, sigma=0.2),
+    },
+    order=("income", "bonus"),
+    nodes=sh.Product(income=sh.GaussHermite(5), bonus=sh.GaussHermite(3)),
+    correlation=((1.0, 0.4), (0.4, 1.0)),
+)
+```
 
 ```python
 from lcm import shocks as sh
@@ -62,22 +82,23 @@ quantile carries no derivative rule.
 
 Omitted `correlation` means independent base coordinates. Explicit `correlation=None`
 requests runtime `corr` in the group namespace. A matrix fixes Gaussian correlation in
-shock order. It is restricted to normal-base continuous shocks; there is no copula or
-cross-group realised-draw conditioning declaration. Exact represented PSD validation
-retains singular support. For a compiled runtime-correlation call, first use
-`bind_correlation` to prepare its exact pivot support. This binds the support, retaining
-matrix values as traced runtime parameters and preserving their interior derivatives.
-The host boundary must call `validate_runtime_correlation` for each invocation; support
-changes require rebinding. An unprepared traced matrix is refused. Rounded Schur
-residuals cannot certify an exact zero pivot, so the exact host check owns singular
-support. The rounded matrix is also checked at the active precision before its factor is
-formed.
+the shock order that `order` names. It is restricted to normal-base continuous shocks;
+there is no copula or cross-group realised-draw conditioning declaration. Exact
+represented PSD validation retains singular support. For a compiled runtime-correlation
+call, first use `bind_correlation` to prepare its exact pivot support. This binds the
+support, retaining matrix values as traced runtime parameters and preserving their
+interior derivatives. The host boundary must call `validate_runtime_correlation` for
+each invocation; support changes require rebinding. An unprepared traced matrix is
+refused. Rounded Schur residuals cannot certify an exact zero pivot, so the exact host
+check owns singular support. The rounded matrix is also checked at the active precision
+before its factor is formed.
 
 ## Integration rules
 
-`Product(**rules)` supplies one compatible rule per continuous shock. Shock declaration
-order determines columns; the last coordinate varies fastest in the tensor product.
-Discrete variables are independently enumerated exactly beside the continuous rule.
+`Product(**rules)` supplies one compatible rule per continuous shock, keyed by name. The
+group's `order` determines columns; the last coordinate varies fastest in the tensor
+product. Discrete variables are independently enumerated exactly beside the continuous
+rule.
 
 - `GaussHermite(n)` integrates the standard-normal measure. Hermite coordinates are
   multiplied by `sqrt(2)` and weights divided by `sqrt(pi)`; its analytic polynomial
@@ -106,8 +127,9 @@ encoding. Their solve seed is independent of simulation randomness. Fingerprints
 rule declarations, group and column order, exact time, numerical algorithm and library
 versions, endpoint handling and the resolved point/weight bytes. Physical-law identity
 is separate from node-rule identity: `has_same_laws_as` ignores the node declaration.
-Joint-law comparison conservatively retains named column order and fingerprints callable
-captured semantics; a reorder cannot reinterpret correlation rows silently.
+Joint-law comparison conservatively retains the column order named in `order` and
+fingerprints callable captured semantics; a reorder cannot reinterpret correlation rows
+silently.
 
 ## Typed draw inputs
 
@@ -352,7 +374,7 @@ model = Model(
     regime_id_class=Status,
     regimes={
         "alive": Regime(
-            actions={"work": DiscreteGrid(Work)},
+            actions={"work": DiscreteGrid(category_class=Work)},
             functions={
                 "utility": utility,
                 "p_good": Phased(solve=p_good_perceived, simulate=p_good_actual),

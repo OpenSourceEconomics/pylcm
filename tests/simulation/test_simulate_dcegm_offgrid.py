@@ -21,7 +21,11 @@ import pytest
 
 from lcm import AgeGrid, LinSpacedGrid, LogSpacedGrid, Model, Phased, fixed_transition
 from lcm.regime import Regime as UserRegime
-from lcm.typing import ContinuousState, FloatND
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+)
 from lcm_examples.iskhakov_et_al_2017 import WEALTH_GRID, next_wealth_from_savings
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
 from tests.envelope_configs import envelope_config
@@ -150,7 +154,7 @@ def _skill_bequest_utility(
 
 
 def _skill_alive_utility(
-    *, consumption: ContinuousState, skill: ContinuousState
+    *, consumption: ContinuousAction, skill: ContinuousState
 ) -> FloatND:
     # The zero-weight `skill` term keeps the FOC at `1/c` while satisfying the
     # every-state-is-used model validation; `skill` matters through the
@@ -237,11 +241,11 @@ def test_passive_state_regime_keeps_the_grid_consumption_path() -> None:
     np.testing.assert_allclose(node_distance, 0.0, atol=1e-12)
 
 
-def _phased_alive_utility_solve(consumption: ContinuousState) -> FloatND:
+def _phased_alive_utility_solve(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _phased_alive_utility_simulate(consumption: ContinuousState) -> FloatND:
+def _phased_alive_utility_simulate(consumption: ContinuousAction) -> FloatND:
     return 2.0 * jnp.log(consumption)
 
 

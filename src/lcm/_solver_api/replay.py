@@ -1,8 +1,6 @@
 """Replay routes, their snapshots and build contexts, and kernel output."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import (
     Protocol,
     runtime_checkable,
@@ -10,12 +8,12 @@ from typing import (
 
 import jax
 import numpy as np
-import numpy.typing as npt
-from jaxtyping import Float
+from beartype import beartype
 
 from lcm._solver_api.authority import (
     ArtifactAuthority,
 )
+from lcm._solver_api.beartype_conf import SOLVER_API_CONF
 from lcm._solver_api.contract import (
     ReplayMode,
     SolutionMetadata,
@@ -26,10 +24,12 @@ from lcm._solver_api.identity import (
     ArtifactRuntimeType,
     ReplayRouteIdentity,
     SolverIdentity,
+    UncheckedArtifact,
 )
 from lcm.typing import (
     ActionName,
     BoolND,
+    DataclassInstance,
     FloatND,
     IntND,
     RegimeName,
@@ -49,9 +49,9 @@ class ReplayRouteSnapshot:
     exact placed snapshot and context again immediately before building its reader.
     """
 
-    artifacts: MappingProxyType[ArtifactKey, ArtifactPayload]
+    artifacts: frozendict[ArtifactKey, ArtifactPayload]
     """Materialized payloads of the cell, keyed by artifact key."""
-    authorities: MappingProxyType[ArtifactKey, ArtifactAuthority]
+    authorities: frozendict[ArtifactKey, ArtifactAuthority]
     """Model-built authority of each payload."""
     metadata: SolutionMetadata
     """Descriptive metadata of the consumed result."""
@@ -76,10 +76,10 @@ class ReplayModelContext:
     action_names: tuple[ActionName, ...]
     """Solution-action names in canonical product-map order."""
 
-    state_nodes: MappingProxyType[str, FloatND | IntND]
+    state_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``state_names``."""
 
-    action_nodes: MappingProxyType[str, FloatND | IntND]
+    action_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``action_names``."""
 
     def __post_init__(self) -> None:
@@ -127,10 +127,10 @@ class SimulationBuildContext:
     action_names: tuple[ActionName, ...]
     """Solution-action names in canonical product-map order."""
 
-    state_nodes: MappingProxyType[str, FloatND | IntND]
+    state_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``state_names``."""
 
-    action_nodes: MappingProxyType[str, FloatND | IntND]
+    action_nodes: frozendict[str, FloatND | IntND]
     """Period-specific grid nodes keyed exactly by ``action_names``."""
 
     def __post_init__(self) -> None:
@@ -138,18 +138,25 @@ class SimulationBuildContext:
         object.__setattr__(self, "action_names", tuple(self.action_names))
 
 
+@beartype(conf=SOLVER_API_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ActionOutput:
     """Named action arrays returned by an external replay reader."""
 
-    # Callers pass any mapping; `__post_init__` stores a read-only copy.
-    actions: Mapping[
-        ActionName, ValueND | npt.NDArray[np.generic] | np.generic | float | int | bool
-    ]
-    """Immutable mapping of action names to their scalar or per-agent values."""
+    actions: frozendict[ActionName, ValueND]
+    """One JAX array per action. Use a zero-dimensional array for a scalar."""
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "actions", MappingProxyType(dict(self.actions)))
+        if type(self.actions) is not frozendict:
+            raise TypeError("ActionOutput.actions must be a frozendict.")
+        for name, value in self.actions.items():
+            if not isinstance(name, str):
+                raise TypeError("ActionOutput.actions keys must be action names.")
+            if not isinstance(value, jax.Array):
+                raise TypeError(
+                    f"ActionOutput.actions[{name!r}] must be a JAX array. "
+                    "Use jnp.asarray for scalar actions."
+                )
 
 
 @runtime_checkable
@@ -159,10 +166,10 @@ class ReplayReader(Protocol):
     def __call__(
         self,
         *,
-        states: Mapping[StateName, FloatND | IntND],
-        fallback_actions: Mapping[ActionName, ValueND],
+        states: frozendict[StateName, FloatND | IntND],
+        fallback_actions: frozendict[ActionName, ValueND],
     ) -> ActionOutput:
-        """Return each named action as a scalar or per-agent-broadcastable array.
+        """Return a JAX array per action that broadcasts to one value per agent.
 
         ``states`` contains the regime's full per-agent simulation state, including
         any carried-only states omitted from ``SimulationBuildContext``.
@@ -220,21 +227,19 @@ class ReplayRoute(Protocol):
 
 
 # Durable identity of each built-in route, by replay mode and consumer route.
-_BUILT_IN_ROUTE_IDS: MappingProxyType[tuple[ReplayMode, str | None], str] = (
-    MappingProxyType(
-        {
-            (ReplayMode.VALID_RECOMPUTATION, None): "pylcm.grid_recomputation",
-            (ReplayMode.UNSUPPORTED, None): "pylcm.replay_unsupported",
-            (ReplayMode.EXACT_REPLAY, "egm_off_grid"): "pylcm.egm_off_grid",
-            (ReplayMode.EXACT_REPLAY, "nbegm_grid"): "pylcm.nbegm_grid",
-            (ReplayMode.EXACT_REPLAY, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.EXACT_REPLAY, "nnbegm_nested"): "pylcm.nnbegm_nested",
-            (ReplayMode.VALID_RECOMPUTATION, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.VALID_RECOMPUTATION, "nnbegm_nested"): "pylcm.nnbegm_nested",
-            (ReplayMode.UNSUPPORTED, "nnbegm_finite"): "pylcm.nnbegm_finite",
-            (ReplayMode.UNSUPPORTED, "nnbegm_nested"): "pylcm.nnbegm_nested",
-        }
-    )
+_BUILT_IN_ROUTE_IDS: frozendict[tuple[ReplayMode, str | None], str] = frozendict(
+    {
+        (ReplayMode.VALID_RECOMPUTATION, None): "pylcm.grid_recomputation",
+        (ReplayMode.UNSUPPORTED, None): "pylcm.replay_unsupported",
+        (ReplayMode.EXACT_REPLAY, "egm_off_grid"): "pylcm.egm_off_grid",
+        (ReplayMode.EXACT_REPLAY, "nbegm_grid"): "pylcm.nbegm_grid",
+        (ReplayMode.EXACT_REPLAY, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.EXACT_REPLAY, "nnbegm_nested"): "pylcm.nnbegm_nested",
+        (ReplayMode.VALID_RECOMPUTATION, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.VALID_RECOMPUTATION, "nnbegm_nested"): "pylcm.nnbegm_nested",
+        (ReplayMode.UNSUPPORTED, "nnbegm_finite"): "pylcm.nnbegm_finite",
+        (ReplayMode.UNSUPPORTED, "nnbegm_nested"): "pylcm.nnbegm_nested",
+    }
 )
 
 
@@ -295,11 +300,11 @@ class ExecutableReplayRoute(ReplayRoute, Protocol):
 
 
 @runtime_checkable
-class ContinuationArtifact(Protocol):
+class ContinuationArtifact(DataclassInstance, Protocol):
     """A payload a period kernel publishes for the previous period's kernels.
 
-    The engine stores and rolls it opaquely under its `artifact_key`; only a
-    parent solver that declares the same key reads its fields.
+    A frozen dataclass supplies the fields and its versioned `artifact_key`.
+    Only a parent solver declaring the same key reads its fields.
     """
 
     @property
@@ -348,7 +353,7 @@ class ContinuationReader(Protocol):
         """Return the marginal of the continuation in `state` at `query`."""
         ...
 
-    def leaves(self) -> Mapping[tuple[str, ...], ContinuationLeaf]:
+    def leaves(self) -> frozendict[tuple[str, ...], ContinuationLeaf]:
         """Return original arrays, or ShapeDtypeStruct leaves for abstract templates.
 
         Concrete payload/storage and receiving buffer registries require actual
@@ -365,52 +370,41 @@ class ContinuationReader(Protocol):
         ...
 
 
+@beartype(conf=SOLVER_API_CONF)
 @dataclass(frozen=True, kw_only=True)
 class KernelOutput:
     """One solver kernel's value and explicitly typed artifact channels.
 
     This is the dependency-safe producer envelope for solver extensions. Artifact
     identity is carried by :class:`ArtifactKey`, while the engine decides which
-    declared artifacts it understands and consumes. The mappings are copied at
-    construction and exposed as immutable views so a producer cannot mutate a
-    published kernel result after returning it.
+    declared artifacts it understands and consumes. Each channel is a frozendict
+    supplied by the solver.
 
     Numerical diagnostics are kept outside this producer envelope. In-tree solvers
     that publish ``SolverDiagnostics`` use the engine-private result representation
     until that payload is represented as a public artifact.
     """
 
-    value: FloatND | Float[np.ndarray, "*shape"]
-    """The regime's value-function array on its exogenous state grid."""
+    value: FloatND
+    """Floating JAX array on the regime's exogenous state grid."""
 
-    continuations: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    continuations: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Cross-period artifacts required while backward induction is running."""
 
-    solve_time_artifacts: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    solve_time_artifacts: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Other artifacts consumed by the solve before the period rolls."""
 
-    replay: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    replay: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Artifacts a later simulation or policy replay may consume."""
 
-    auxiliary: Mapping[ArtifactKey, ArtifactPayload] = MappingProxyType({})
+    auxiliary: frozendict[ArtifactKey, UncheckedArtifact] = frozendict({})
     """Optional, solver-defined artifacts for inspection or persistence."""
 
     def __post_init__(self) -> None:
-        if not hasattr(self.value, "shape") or not hasattr(self.value, "dtype"):
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf."
-            )
-        try:
-            value_dtype = np.dtype(self.value.dtype)
-        except TypeError as error:
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf."
-            ) from error
-        if not np.issubdtype(value_dtype, np.floating):
-            raise TypeError(
-                "KernelOutput.value must be one floating JAX or NumPy array leaf; "
-                f"got dtype {value_dtype}."
-            )
+        if not isinstance(self.value, jax.Array) or not np.issubdtype(
+            self.value.dtype, np.floating
+        ):
+            raise TypeError("KernelOutput.value must be a floating JAX array.")
 
         key_to_channel: dict[ArtifactKey, str] = {}
         for field_name in (
@@ -419,7 +413,9 @@ class KernelOutput:
             "replay",
             "auxiliary",
         ):
-            entries = dict(getattr(self, field_name))
+            entries = getattr(self, field_name)
+            if type(entries) is not frozendict:
+                raise TypeError(f"KernelOutput.{field_name} must be a frozendict.")
             if not all(type(key) is ArtifactKey for key in entries):
                 raise TypeError(f"KernelOutput.{field_name} keys must be ArtifactKey.")
             for key in entries:
@@ -432,4 +428,3 @@ class KernelOutput:
                         "to exactly one semantic channel."
                     )
                 key_to_channel[key] = field_name
-            object.__setattr__(self, field_name, MappingProxyType(entries))

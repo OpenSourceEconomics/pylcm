@@ -394,7 +394,7 @@ def create_model(
         states={"assets": assets_grid, "disutility": disutility_grid},
         state_transitions={"assets": next_assets, "disutility": next_disutility},
         actions={
-            "labor_supply": DiscreteGrid(LaborSupply),
+            "labor_supply": DiscreteGrid(category_class=LaborSupply),
             "consumption": consumption_grid,
         },
         constraints={"borrowing_constraint": borrowing_constraint},
@@ -462,11 +462,10 @@ def create_model(
         },
         # Admit the realized working or retired state at any supported news date.
         # Population weights and assets remain supplied by the simulation caller.
-        initial_nodes=tuple(
-            (age, regime)
+        initial_nodes={
+            age: ("working_life", "retirement")
             for age in range(cal.entry_age, cal.terminal_age + 1)
-            for regime in ("working_life", "retirement")
-        ),
+        },
         regime_id_class=RegimeId,
         description=(
             "Fetter & Lockwood (2018) OAA life-cycle labor-supply model, normalized by "
@@ -574,11 +573,13 @@ def create_news_model(model: Model, *, learn_age: int) -> Model:
                 },
             },
         ),
-        initial_nodes=tuple(
-            (age, ("pre_" if age < learn_age else "") + regime)
+        initial_nodes={
+            age: tuple(
+                ("pre_" if age < learn_age else "") + regime
+                for regime in ("working_life", "retirement")
+            )
             for age in range(entry_age, terminal_age + 1)
-            for regime in ("working_life", "retirement")
-        ),
+        },
         regime_id_class=NewsRegimeId,
         fixed_params=model.fixed_params,
         enable_jit=model.enable_jit,

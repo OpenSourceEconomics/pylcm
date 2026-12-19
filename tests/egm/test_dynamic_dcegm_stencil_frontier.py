@@ -97,12 +97,14 @@ def test_named_passive_axes_preserve_an_asymmetric_signed_corner_stencil(
         row_gradients=jnp.full(shape, 10.0),
         passive_values=tuple(values[name] for name in names),
         passive_grids=tuple(grids[name] for name in names),
-        pool={
-            "wealth": jnp.asarray(0.0),
-            **values,
-            "discount_factor": jnp.asarray(1.0),
-            "eligibility": jnp.asarray(a=True),
-        },
+        pool=frozendict(
+            {
+                "wealth": jnp.asarray(0.0),
+                **values,
+                "discount_factor": jnp.asarray(1.0),
+                "eligibility": jnp.asarray(a=True),
+            }
+        ),
         resource_gradient=jnp.asarray(10.0),
     )
     reference = Fraction(3, 2) * (Fraction(3, 4) * 2 + Fraction(1, 4) * 3)

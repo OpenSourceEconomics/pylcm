@@ -11,8 +11,6 @@ model build.
 import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from functools import cached_property
-from types import MappingProxyType
 from typing import ClassVar, Literal, TypedDict, Unpack, cast
 
 from beartype import beartype
@@ -20,15 +18,15 @@ from beartype import beartype
 import lcm.solvers as _solvers
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.constraints.processed import ConstraintLike
+from _lcm.entry_validation import check_fields_first, fail_if_fields_mistyped
 from _lcm.grids import Grid
 from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.processes.joint_normal_lowering import lower_joint_normal_processes
 from _lcm.regime_building.transitions import collect_state_transitions
 from _lcm.regime_law import RegimeLaw
 from _lcm.typing import ActionName, FunctionName, RegimeName, StateName
-from _lcm.user_regime_validation import validate_regime
-from _lcm.utils.containers import ensure_containers_are_immutable
-from _lcm.utils.error_messages import path_segment_name_errors
+from _lcm.utils.containers import ensure_containers_are_immutable, in_message_order
+from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from lcm.certainty_equivalent import CertaintyEquivalent
 from lcm.collective import CollectiveUtility, ParetoObjective
 from lcm.composition_actions import CompositionAction
@@ -49,6 +47,14 @@ from lcm.transition import (
     StochasticTransition,
 )
 from lcm.typing import UserFunction
+lazy from _lcm.constraints.dynamic_bound import get_floor_node, get_floor_source
+lazy from _lcm.constraints.processed import (
+    normalize_constraints,
+    resolved_constraint_declarations,
+)
+lazy from _lcm.user_regime_validation import validate_regime
+lazy from lcm._role_annotations import regime_roles
+lazy from lcm.condition import Ref
 
 # One `Regime.states` value; `None` masks a model-level state of the same name.
 type StateEntry = (
@@ -83,7 +89,7 @@ type FunctionEntry = UserFunction | Phased | CollectiveUtility | None
 type ConstraintEntry = ConstraintLike | Phased | None
 
 
-class _SlotsBesideFunctions(TypedDict, total=False):
+class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**other_slots` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
     """The replaceable slots other than `functions`, each with its declared type.
 
     `Regime.with_engine_functions` writes `functions` itself and takes these
@@ -91,6 +97,9 @@ class _SlotsBesideFunctions(TypedDict, total=False):
     """
 
     states: Mapping[StateName, StateEntry]
+    state_order: tuple[StateName, ...]
+    action_order: tuple[ActionName, ...]
+    constraint_order: tuple[FunctionName, ...]
     state_transitions: Mapping[StateName, StateTransitionEntry]
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition | Phased]]
     actions: Mapping[ActionName, ActionEntry]
@@ -108,7 +117,12 @@ class _SlotsBesideFunctions(TypedDict, total=False):
     description: str
 
 
-class RegimeReplacement(_SlotsBesideFunctions, total=False):
+# The attribute under which a regime holds its decomposed functions. Not a
+# field: equality, hashing, `dataclasses.replace` and fingerprints do not see it.
+_DECOMPOSED_FUNCTIONS = "_decomposed_functions"
+
+
+class RegimeReplacement(_SlotsBesideFunctions, total=False):  # noqa: IMM005 - types `**kwargs` of `Regime.replace` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
     """The slots `Regime.replace` may replace, each with its declared type.
 
     These are the slots a regime is constructed from. The derived slots
@@ -119,6 +133,39 @@ class RegimeReplacement(_SlotsBesideFunctions, total=False):
     functions: Mapping[FunctionName, FunctionEntry]
 
 
+def _declaration_order[V](
+    *, slot: frozendict[str, V], order: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Use an explicit layout on any mapping, or capture a fresh declaration."""
+    if not order:
+        return tuple(slot)  # noqa: MOR002 - public declaration boundary
+    if len(order) != len(slot) or set(order) != slot.keys():
+        raise RegimeInitializationError(
+            f"Declaration order {order!r} must name each slot entry exactly once."
+        )
+    return order
+
+
+# The mapping and tuple fields whose every entry is held to its annotation.
+ENTRY_CHECKED_FIELDS = (
+    "states",
+    "state_transitions",
+    "joint_transitions",
+    "actions",
+    "functions",
+    "constraints",
+    "output_only_functions",
+    "derived_categoricals",
+    "koopmans_aggregator",
+    "certainty_equivalent",
+    "shocks",
+    "state_order",
+    "action_order",
+    "constraint_order",
+)
+
+
+@check_fields_first(fields=ENTRY_CHECKED_FIELDS, error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Regime:
@@ -144,7 +191,7 @@ class Regime:
     _accepts_margin_solver: ClassVar[bool] = False
 
     states: Mapping[StateName, StateEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of state variable names to grids or phase-variant declarations.
 
@@ -166,7 +213,7 @@ class Regime:
     """
 
     state_transitions: Mapping[StateName, StateTransitionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of state names to transition functions or per-target dicts.
 
@@ -183,7 +230,7 @@ class Regime:
     """
 
     joint_transitions: Mapping[RegimeName, Mapping[str, JointTransition | Phased]] = (
-        field(default_factory=lambda: MappingProxyType({}))
+        field(default_factory=lambda: frozendict({}))
     )
     """Correlated finite-support transitions owned by explicit target edges.
 
@@ -204,12 +251,12 @@ class Regime:
     """
 
     actions: Mapping[ActionName, ActionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of action variable names to grid objects."""
 
     functions: Mapping[FunctionName, FunctionEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of function names to callables; must include 'utility'.
 
@@ -220,7 +267,7 @@ class Regime:
     """
 
     constraints: Mapping[FunctionName, ConstraintEntry] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Mapping of constraint names to constraints.
 
@@ -242,7 +289,7 @@ class Regime:
     """
 
     derived_categoricals: Mapping[FunctionName, DiscreteGrid] = field(
-        default_factory=lambda: MappingProxyType({})
+        default_factory=lambda: frozendict({})
     )
     """Categorical grids for DAG function outputs not in states/actions."""
 
@@ -358,6 +405,15 @@ class Regime:
     description: str = ""
     """Description of the regime."""
 
+    state_order: tuple[StateName, ...] = ()
+    """State declaration order, before grouping by topology and sharding."""
+
+    action_order: tuple[ActionName, ...] = ()
+    """Action declaration order, including the tie-breaking layout."""
+
+    constraint_order: tuple[FunctionName, ...] = ()
+    """Constraint declaration order, before removing broadcast masks."""
+
     members: tuple[str, ...] = field(init=False, default=("self",))
     """Names of the members whose individual values this regime carries.
 
@@ -365,7 +421,7 @@ class Regime:
     trailing axis over them. A regime declared with a plain utility function
     has the one member `"self"`. A regime with several members, such as a
     couple, is declared with a `CollectiveUtility`, whose `utilities` keys are
-    its members in the order they are written. The members solve one argmax of
+    its members, in the order its `tie_order` names. The members solve one argmax of
     the Pareto-weighted sum of their values and read off each member's own value
     there; the regime's composition action compares each member's value
     (consent, divorce).
@@ -401,12 +457,30 @@ class Regime:
     on a state, or to estimate them.
     """
 
-    def _make_field_immutable(self, *, name: str) -> None:
+    @property
+    def _certainty_equivalent(
+        self,
+    ) -> CertaintyEquivalent | frozendict[str, CertaintyEquivalent] | None:
+        """Read the member declarations during validation and after freezing."""
+        declared = self.certainty_equivalent
+        return frozendict(declared) if isinstance(declared, Mapping) else declared
+
+    def _init_immutable_field(self, *, name: str) -> None:
         """Replace the named mapping field with its immutable form."""
         value = ensure_containers_are_immutable(getattr(self, name))
         object.__setattr__(self, name, value)
 
     def __post_init__(self) -> None:
+        # A subclass's `@dataclass` writes its own `__init__`, which the check above
+        # does not wrap: every regime kind passes here.
+        fail_if_fields_mistyped(
+            cls=type(self),
+            fields=ENTRY_CHECKED_FIELDS,
+            arguments=frozendict(
+                {name: getattr(self, name) for name in ENTRY_CHECKED_FIELDS}
+            ),
+            error=RegimeInitializationError,
+        )
         if len(set(self.shocks)) != len(self.shocks) or any(
             not name.isidentifier()
             or path_segment_name_errors(kind="Shock group", names=(name,))
@@ -415,8 +489,28 @@ class Regime:
             raise RegimeInitializationError(
                 "shocks must contain unique ordinary group names."
             )
-        self._lower_collective_utility()
+        object.__setattr__(
+            self,
+            "state_order",
+            _declaration_order(slot=frozendict(self.states), order=self.state_order),
+        )
+        object.__setattr__(
+            self,
+            "action_order",
+            _declaration_order(slot=frozendict(self.actions), order=self.action_order),
+        )
+        object.__setattr__(
+            self,
+            "constraint_order",
+            _declaration_order(
+                slot=frozendict(self.constraints), order=self.constraint_order
+            ),
+        )
+        self._init_collective_members()
         self._fail_if_egm_solver_has_no_margin_declaration()
+        # An attribute rather than a field: equality, hashing and fingerprints
+        # read the declaration it is computed from.
+        object.__setattr__(self, _DECOMPOSED_FUNCTIONS, self._decompose_functions())
         # What depends on the law is validated once the model binds it from
         # `Model(edges=...)`; completeness (a `utility` entry, aggregator
         # injection, transition coverage) is validated when the model finalizes
@@ -425,13 +519,13 @@ class Regime:
         # which constructing that form does.
         if self.lower_joint_normal_processes() is self:
             validate_regime(self)
-        self._make_field_immutable(name="functions")
-        self._make_field_immutable(name="states")
-        self._make_field_immutable(name="state_transitions")
-        self._make_field_immutable(name="joint_transitions")
-        self._make_field_immutable(name="actions")
-        self._make_field_immutable(name="constraints")
-        self._make_field_immutable(name="derived_categoricals")
+        self._init_immutable_field(name="functions")
+        self._init_immutable_field(name="states")
+        self._init_immutable_field(name="state_transitions")
+        self._init_immutable_field(name="joint_transitions")
+        self._init_immutable_field(name="actions")
+        self._init_immutable_field(name="constraints")
+        self._init_immutable_field(name="derived_categoricals")
         # A slot keyed by member is held in member order, the order of the
         # member axis it is applied along.
         for name in ("koopmans_aggregator", "certainty_equivalent"):
@@ -440,9 +534,7 @@ class Regime:
                 object.__setattr__(
                     self,
                     name,
-                    MappingProxyType(
-                        {member: declared[member] for member in self.members}
-                    ),
+                    frozendict({member: declared[member] for member in self.members}),
                 )
 
     def lower_joint_normal_processes(self) -> Regime:
@@ -467,20 +559,30 @@ class Regime:
             isinstance(state, JointNormalIIDProcess) for state in self.states.values()
         ):
             return self
-        states, functions = lower_joint_normal_processes(
-            states=self.states,
-            functions=self.functions,
+        states, functions, state_order = lower_joint_normal_processes(
+            state_order=self.state_order,
+            states=frozendict(self.states),
+            functions=frozendict(self.functions),
             other_names=frozenset(self.actions)
             | frozenset(self.constraints)
             | frozenset(self.state_transitions),
         )
-        return self.replace(states=states, functions=functions)
+        return self.rebuild(states=states, state_order=state_order, functions=functions)
 
-    @cached_property
+    @property
     def decomposed_functions(
         self,
-    ) -> Mapping[FunctionName, UserFunction | Phased | None]:
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
         """`functions` with any `CollectiveUtility` taken apart.
+
+        Computed when the regime is built; see `_decompose_functions`.
+        """
+        return vars(self)[_DECOMPOSED_FUNCTIONS]
+
+    def _decompose_functions(
+        self,
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
+        """Return `functions` with any `CollectiveUtility` taken apart.
 
         A `CollectiveUtility` under `"utility"` is replaced by one
         `utility_<s>` entry per member, in the order the declaration
@@ -494,42 +596,46 @@ class Regime:
         `CollectiveUtility` is returned unchanged, and reading the view never
         changes the regime.
         """
-        from _lcm.constraints.dynamic_bound import get_floor_node  # noqa: PLC0415
-        from _lcm.constraints.processed import normalize_constraints  # noqa: PLC0415
-        from lcm.condition import Ref  # noqa: PLC0415
-
         functions = dict(decompose_functions(self.functions))
-        for name, constraint in self.constraints.items():
-            if isinstance(constraint, _PostDecisionLowerBound) and callable(
-                constraint.lower_bound
-            ):
-                target = f"{name}_lower"
-                occupied = (
-                    set(functions)
-                    | set(self.constraints)
-                    | set(self.states)
-                    | set(self.actions)
-                    | set(self.derived_categoricals)
-                )
-                occupied |= {
-                    f"{prefix}_{state}"
-                    for state in set(self.states) | set(self.state_transitions)
-                    for prefix in ("next", "support_next", "weight_next", "key_next")
-                }
-                if target in occupied:
-                    raise RegimeInitializationError(
-                        f"Borrowing bound '{name}' generates '{target}', which "
-                        f"collides with a declared node."
-                    )
-                functions[target] = get_floor_node(
-                    function=cast("UserFunction", constraint.lower_bound),
-                    constraint_name=name,
-                )
+        # Each bound generates its own `<name>_lower`, so no two collide with each
+        # other and every collision is with a declared node.
+        occupied = (
+            set(functions)
+            | set(self.constraints)
+            | set(self.states)
+            | set(self.actions)
+            | set(self.derived_categoricals)
+            | {
+                f"{prefix}_{state}"
+                for state in set(self.states) | set(self.state_transitions)
+                for prefix in ("next", "support_next", "weight_next", "key_next")
+            }
+        )
+        bounds = frozendict(
+            {
+                name: cast("UserFunction", constraint.lower_bound)
+                for name, constraint in self.constraints.items()
+                if isinstance(constraint, _PostDecisionLowerBound)
+                and callable(constraint.lower_bound)
+            }
+        )
+        errors = tuple(
+            f"Borrowing bound '{name}' generates '{name}_lower', which collides "
+            "with a declared node."
+            for name in in_message_order(bounds)
+            if f"{name}_lower" in occupied
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        for name, lower_bound in bounds.items():
+            functions[f"{name}_lower"] = get_floor_node(
+                function=lower_bound, constraint_name=name
+            )
         margin = getattr(self, "liquid", None)
         if margin is not None:
             normalized = normalize_constraints(
-                constraints=cast(
-                    "Mapping[FunctionName, ConstraintLike]", self.decomposed_constraints
+                constraints=resolved_constraint_declarations(
+                    constraints=self.decomposed_constraints
                 )
             )
             for name, constraint in normalized.items():
@@ -571,12 +677,12 @@ class Regime:
                     functions[target] = get_floor_node(
                         function=producer, constraint_name=name
                     )
-        return MappingProxyType(functions)
+        return frozendict(functions)
 
     @property
     def decomposed_constraints(
         self,
-    ) -> MappingProxyType[FunctionName, ConstraintLike | Phased | None]:
+    ) -> frozendict[FunctionName, ConstraintLike | Phased | None]:
         """`constraints` in the form the engine evaluates.
 
         A post-decision lower bound whose bound is a function names the target
@@ -585,26 +691,26 @@ class Regime:
         """
         return decompose_constraints(self.constraints)
 
-    def _lower_collective_utility(self) -> None:
+    def _init_collective_members(self) -> None:
         """Derive member metadata from `functions["utility"]`."""
         declaration = self.functions.get("utility")
         if not isinstance(declaration, CollectiveUtility):
             return
-        for member, utility in declaration.utilities.items():
-            entry = f"utility_{member}"
-            # A delegated body may still arrive from the model level. Whether
-            # one ever does is completeness, which the model reports once its
-            # regimes are merged.
-            if utility is None:
-                continue
-            if entry in self.functions and self.functions[entry] is not utility:
-                raise RegimeInitializationError(
-                    f"The member {member!r} of this regime's "
-                    f"`CollectiveUtility` and the function {entry!r} would both "
-                    f"supply {member}'s utility. Declare it once, in the "
-                    "`CollectiveUtility`."
-                )
-        object.__setattr__(self, "members", tuple(declaration.utilities))
+        # A delegated (`None`) body may still arrive from the model level.
+        # Whether one ever does is completeness, which the model reports once its
+        # regimes are merged.
+        errors = tuple(
+            f"The member {member!r} of this regime's `CollectiveUtility` and the "
+            f"function 'utility_{member}' would both supply {member}'s utility. "
+            "Declare it once, in the `CollectiveUtility`."
+            for member in declaration.tie_order
+            if (utility := declaration.utilities[member]) is not None
+            and f"utility_{member}" in self.functions
+            and self.functions[f"utility_{member}"] is not utility
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        object.__setattr__(self, "members", declaration.tie_order)
         if declaration.objective is not None:
             object.__setattr__(self, "pareto_objective", declaration.objective)
 
@@ -625,7 +731,7 @@ class Regime:
     def get_koopmans_aggregator(
         self,
         phase: Literal["solve", "simulate"] = "solve",
-    ) -> UserFunction | MappingProxyType[str, UserFunction] | None:
+    ) -> UserFunction | frozendict[str, UserFunction] | None:
         """Get the Bellman aggregator this phase runs.
 
         Args:
@@ -661,13 +767,12 @@ class Regime:
         )
         return objective
 
-    # keyword-only-exempt: primary-argument=phase
     def get_all_functions(
         self,
-        phase: Literal["solve", "simulate"] = "solve",
         *,
+        phase: Literal["solve", "simulate"] = "solve",
         law: RegimeLaw | None = None,
-    ) -> MappingProxyType[str, UserFunction]:
+    ) -> frozendict[str, UserFunction]:
         """Get all regime functions including utility, constraints, and transitions.
 
         Collect functions from four sources:
@@ -708,7 +813,7 @@ class Regime:
                 result[name] = cast("UserFunction", spec.solve)
         result |= cast("Mapping[str, UserFunction]", self.decomposed_constraints)
         if law is None or not law.terminal:
-            joint_output_names = {
+            joint_output_names = frozenset(
                 state_name
                 for kernels in self.joint_transitions.values()
                 for raw in kernels.values()
@@ -718,10 +823,15 @@ class Regime:
                     else raw,
                 )
                 for state_name in cast("JointTransition", joint).outputs
-            }
+            )
             collected = collect_state_transitions(
-                states=self.states,
-                state_transitions=self.state_transitions,
+                states=frozendict(self.states),
+                state_transitions=frozendict(
+                    {
+                        state: frozendict(law) if isinstance(law, Mapping) else law
+                        for state, law in self.state_transitions.items()
+                    }
+                ),
                 joint_output_names=joint_output_names,
                 phase=phase,
             )
@@ -743,33 +853,32 @@ class Regime:
                     )
             elif transition is not None:
                 result["next_regime"] = cast("UserFunction", transition)
-        from _lcm.constraints.processed import normalize_constraints  # noqa: PLC0415
-
         normalized = normalize_constraints(
-            constraints=cast(
-                "Mapping[FunctionName, ConstraintLike]", self.decomposed_constraints
+            constraints=resolved_constraint_declarations(
+                constraints=self.decomposed_constraints
             )
         )
         for name, constraint in normalized.items():
             if isinstance(constraint.declaration, _PostDecisionLowerBound) and callable(
                 constraint.declaration.lower_bound
             ):
-                result[name] = constraint.as_function(pool=result)
-        return MappingProxyType(result)
+                result[name] = constraint.as_function(
+                    pool=frozendict(result),
+                    roles=regime_roles(regime=self, phase=phase),
+                )
+        return frozendict(result)
 
     def _augment_phase_functions(
-        self, functions: dict[FunctionName, UserFunction]
-    ) -> dict[FunctionName, UserFunction]:
+        self, functions: frozendict[FunctionName, UserFunction]
+    ) -> frozendict[FunctionName, UserFunction]:
         """Add internal functions required by a specialized regime declaration."""
         return functions
 
     def _restore_floor_sources(
         self,
-        engine_functions: Mapping[FunctionName, UserFunction | Phased | None],
-    ) -> Mapping[FunctionName, UserFunction | Phased | None]:
+        engine_functions: frozendict[FunctionName, UserFunction | Phased | None],
+    ) -> frozendict[FunctionName, UserFunction | Phased | None]:
         """Keep original declarations behind the engine's scalar checked views."""
-        from _lcm.constraints.dynamic_bound import get_floor_source  # noqa: PLC0415
-
         restored = dict(engine_functions)
         for name, producer in engine_functions.items():
             raw = self.functions.get(name)
@@ -793,7 +902,7 @@ class Regime:
                 )
             ):
                 restored[name] = raw
-        return MappingProxyType(restored)
+        return frozendict(restored)
 
     def with_engine_functions(
         self,
@@ -826,7 +935,7 @@ class Regime:
                 or does not reproduce what the resulting regime decomposes to.
         """
         declaration = self.functions.get("utility")
-        engine_functions = self._restore_floor_sources(engine_functions)
+        engine_functions = self._restore_floor_sources(frozendict(engine_functions))
         expected_function_names = frozenset(engine_functions)
         generated = {
             f"{name}_lower"
@@ -834,7 +943,8 @@ class Regime:
             if isinstance(constraint, _PostDecisionLowerBound)
             and callable(constraint.lower_bound)
         }
-        for target in generated:
+        # Which bound is refused first: sorted at the message boundary.
+        for target in sorted(generated):
             if (
                 target in engine_functions
                 and engine_functions[target] is not self.decomposed_functions[target]
@@ -843,7 +953,7 @@ class Regime:
                     f"Borrowing bound '{target.removesuffix('_lower')}' owns "
                     f"'{target}'; the engine mapping supplies a different producer."
                 )
-        engine_functions = MappingProxyType(
+        engine_functions = frozendict(
             {
                 name: func
                 for name, func in engine_functions.items()
@@ -851,39 +961,46 @@ class Regime:
             }
         )
         if not isinstance(declaration, CollectiveUtility):
-            return self.replace(functions=engine_functions, **other_slots)
+            return self.rebuild(functions=engine_functions, **other_slots)
 
-        declared_bodies = {
-            f"utility_{member}": body
-            for member, body in declaration.utilities.items()
-            if body is not None
-        }
-        overlay: dict[FunctionName, UserFunction | Phased | None] = {}
-        for name, func in engine_functions.items():
-            if name == "utility":
-                raise RegimeInitializationError(
-                    "The engine mapping supplies a plain 'utility' for a regime "
-                    "whose utility is a `CollectiveUtility`. Writing it back "
-                    "would replace the members' utilities by a single utility."
-                )
-            if name in declared_bodies:
-                if func is not declared_bodies[name]:
-                    raise RegimeInitializationError(
-                        f"The engine mapping supplies a different body for "
-                        f"{name!r}, which this regime's `CollectiveUtility` "
-                        f"declares. A member's utility is hers to declare."
-                    )
-                continue
-            overlay[name] = func
+        if "utility" in engine_functions:
+            raise RegimeInitializationError(
+                "The engine mapping supplies a plain 'utility' for a regime "
+                "whose utility is a `CollectiveUtility`. Writing it back "
+                "would replace the members' utilities by a single utility."
+            )
+        declared_bodies = frozendict(
+            {
+                f"utility_{member}": body
+                for member in declaration.tie_order
+                if (body := declaration.utilities[member]) is not None
+            }
+        )
+        errors = tuple(
+            f"The engine mapping supplies a different body for {name!r}, which "
+            "this regime's `CollectiveUtility` declares. A member's utility is "
+            "hers to declare."
+            for name in (f"utility_{member}" for member in declaration.tie_order)
+            if name in declared_bodies
+            and name in engine_functions
+            and engine_functions[name] is not declared_bodies[name]
+        )
+        if errors:
+            raise RegimeInitializationError(format_messages(errors))
+        overlay = frozendict(
+            {
+                name: func
+                for name, func in engine_functions.items()
+                if name not in declared_bodies
+            }
+        )
 
         raw = {
             name: func
             for name, func in self.functions.items()
             if name not in declared_bodies
         }
-        written = self.replace(
-            functions=MappingProxyType({**raw, **overlay}), **other_slots
-        )
+        written = self.rebuild(functions=frozendict({**raw, **overlay}), **other_slots)
         disagreement = sorted(
             expected_function_names ^ set(written.decomposed_functions)
         )
@@ -896,8 +1013,62 @@ class Regime:
             )
         return written
 
+    def rebuild(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
+        """Rebuild engine declarations, filtering removed names in the saved layout.
+
+        A transformation adding names supplies their full layout. Validate it
+        before the new regime can run any nested lowering or validation.
+        """
+        layouts: RegimeReplacement = {
+            **self._rebuilt_states(kwargs),
+            **self._rebuilt_actions(kwargs),
+            **self._rebuilt_constraints(kwargs),
+        }
+        return dataclasses.replace(self, **{**kwargs, **layouts})
+
+    def _rebuilt_states(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt states and their layout, if `kwargs` replaces the states."""
+        if "states" not in kwargs:
+            return {}
+        states, order = _rebuilt_layout(
+            slot=frozendict(kwargs["states"]),
+            order=kwargs.get("state_order"),
+            previous=self.state_order,
+            kind="states",
+        )
+        return {"states": states, "state_order": order}
+
+    def _rebuilt_actions(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt actions and their layout, if `kwargs` replaces the actions."""
+        if "actions" not in kwargs:
+            return {}
+        actions, order = _rebuilt_layout(
+            slot=frozendict(kwargs["actions"]),
+            order=kwargs.get("action_order"),
+            previous=self.action_order,
+            kind="actions",
+        )
+        return {"actions": actions, "action_order": order}
+
+    def _rebuilt_constraints(self, kwargs: RegimeReplacement) -> RegimeReplacement:
+        """The rebuilt constraints and their layout, if `kwargs` replaces them."""
+        if "constraints" not in kwargs:
+            return {}
+        constraints, order = _rebuilt_layout(
+            slot=frozendict(kwargs["constraints"]),
+            order=kwargs.get("constraint_order"),
+            previous=self.constraint_order,
+            kind="constraints",
+        )
+        return {"constraints": constraints, "constraint_order": order}
+
     def replace(self, **kwargs: Unpack[RegimeReplacement]) -> Regime:
         """Replace the attributes of the regime.
+
+        A new states, actions or constraints mapping declares a new order unless
+        a nonempty layout is supplied alongside it. Direct `dataclasses.replace`
+        inherits the previous layout. When changing keys, use this method or
+        pass the corresponding order to `dataclasses.replace` as well.
 
         Replacing a slot that carries a `CollectiveUtility` replaces the
         declaration itself, and the members are derived again from what the
@@ -912,17 +1083,45 @@ class Regime:
             A new regime with the replaced attributes.
 
         """
+        # A new mapping declares a new order unless a layout is supplied with it.
+        fresh_layouts: RegimeReplacement = {
+            **({"state_order": ()} if "states" in kwargs else {}),
+            **({"action_order": ()} if "actions" in kwargs else {}),
+            **({"constraint_order": ()} if "constraints" in kwargs else {}),
+        }
         try:
-            return dataclasses.replace(self, **kwargs)
+            return dataclasses.replace(self, **{**fresh_layouts, **kwargs})
         except (TypeError, ValueError) as e:
             raise RegimeInitializationError(
                 f"Failed to replace attributes of the regime. The error was: {e}"
             ) from e
 
 
+def _rebuilt_layout[V](
+    *,
+    slot: frozendict[str, V],
+    order: tuple[str, ...] | None,
+    previous: tuple[str, ...],
+    kind: str,
+) -> tuple[frozendict[str, V], tuple[str, ...]]:
+    """Return a rebuilt slot and its layout, keeping the saved order of its names.
+
+    Without a supplied `order`, the names of `previous` still in `slot` keep
+    their place; a name it lacks makes the layout incomplete.
+    """
+    layout = (
+        tuple(name for name in previous if name in slot) if order is None else order
+    )
+    if len(layout) != len(slot):
+        raise RegimeInitializationError(
+            f"Rebuilding {kind} requires a complete layout."
+        )
+    return slot, layout
+
+
 def decompose_functions(
     functions: Mapping[FunctionName, FunctionEntry],
-) -> Mapping[FunctionName, UserFunction | Phased | None]:
+) -> frozendict[FunctionName, UserFunction | Phased | None]:
     """Replace a `CollectiveUtility` by one utility entry per member.
 
     Args:
@@ -931,23 +1130,29 @@ def decompose_functions(
     Returns:
         The same mapping with any `CollectiveUtility` under `"utility"`
         replaced by one `utility_<s>` entry per member, emitted in the
-        order the declaration names them so that the result does not depend on
+        declaration's `tie_order` so that the result does not depend on
         the order the entries reached the regime in. A member whose body
         is delegated keeps the entry the mapping already carries. A mapping
-        declaring no `CollectiveUtility` is returned unchanged, which makes the
-        transformation idempotent.
+        declaring no `CollectiveUtility` is returned with the same entries, which
+        makes the transformation idempotent.
     """
     declaration = functions.get("utility")
     if not isinstance(declaration, CollectiveUtility):
-        return cast("Mapping[FunctionName, UserFunction | Phased | None]", functions)
+        return frozendict(
+            {
+                name: cast("UserFunction | Phased | None", func)
+                for name, func in functions.items()
+            }
+        )
     member_entries = {f"utility_{member}" for member in declaration.utilities}
     decomposed: dict[FunctionName, UserFunction | Phased | None] = {
         name: cast("UserFunction | Phased | None", func)
         for name, func in functions.items()
         if name != "utility" and name not in member_entries
     }
-    for member, utility in declaration.utilities.items():
+    for member in declaration.tie_order:
         entry = f"utility_{member}"
+        utility = declaration.utilities[member]
         if utility is None:
             # A delegated body that never arrived leaves no entry at all, so
             # completeness reports it by name when the model finalizes.
@@ -957,12 +1162,12 @@ def decompose_functions(
                 )
             continue
         decomposed[entry] = cast("UserFunction | Phased | None", utility)
-    return MappingProxyType(decomposed)
+    return frozendict(decomposed)
 
 
 def decompose_constraints(
     constraints: Mapping[FunctionName, ConstraintEntry],
-) -> MappingProxyType[FunctionName, ConstraintLike | Phased | None]:
+) -> frozendict[FunctionName, ConstraintLike | Phased | None]:
     """Return a regime's constraints in the form the engine evaluates.
 
     Args:
@@ -972,7 +1177,7 @@ def decompose_constraints(
         The same constraints, with every post-decision lower bound whose bound
         is a function naming the target `<name>_lower` that publishes it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: (
                 dataclasses.replace(constraint, lower_target=f"{name}_lower")

@@ -132,7 +132,7 @@ def test_native_capture_owned_packed_numpy_fixed_params(tmp_path: Path) -> None:
             n_periods=1,
             regime_id_class=Regimes,
             regimes={"terminal": Regime(
-                states={"x": DiscreteGrid(Binary)}, functions={"utility": utility},
+                states={"x": DiscreteGrid(category_class=Binary)}, functions={"utility": utility},
             )},
             initial_nodes=InitialNodes(by_period={0: "terminal"}),
             edges={}, fixed_params={"table": table}, enable_jit=False,

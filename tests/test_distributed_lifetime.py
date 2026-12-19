@@ -13,8 +13,7 @@ import dataclasses
 import functools
 import logging
 import operator
-from collections.abc import Callable, Mapping
-from types import MappingProxyType
+from collections.abc import Callable
 from typing import Literal, TypeGuard
 
 import jax
@@ -58,9 +57,11 @@ from lcm.solvers import (
     DeclaredReplay,
     OutputRole,
     SolutionKernels,
+    SolveBuildContext,
     Solver,
     SolverBuildContext,
     StateAxesLeading,
+    solve_context,
 )
 from lcm.typing import (
     ContinuousState,
@@ -148,9 +149,9 @@ class _Carry:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 @jax.tree_util.register_dataclass
@@ -179,9 +180,9 @@ class _TwoLeafCarry:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the two addressable arrays of this payload."""
-        return MappingProxyType({("count",): self.count, ("echo",): self.echo})
+        return frozendict({("count",): self.count, ("echo",): self.echo})
 
 
 def _state_sum(*, states: tuple[FloatND, ...]) -> FloatND:
@@ -218,38 +219,59 @@ def _value_from_two_counts(
     return _state_sum(states=states) + count + echo
 
 
-def _terminal_arguments(build: CoreBuildContext) -> dict[ReferenceName, PytreeValue]:
+def _terminal_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids to the terminal program."""
-    assert build.state_action_space is not None
-    return {"states": tuple(build.state_action_space.states.values())}
+    build = solve_context(build)
+    return frozendict(
+        {
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            )
+        }
+    )
 
 
-def _reading_arguments(build: CoreBuildContext) -> dict[ReferenceName, PytreeValue]:
+def _reading_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and the target's published count to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _Carry)
     count = payload.count
     _READ_INPUTS.append(count)
-    assert build.state_action_space is not None
-    return {
-        "states": tuple(build.state_action_space.states.values()),
-        "count": count,
-    }
+    return frozendict(
+        {
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            ),
+            "count": count,
+        }
+    )
 
 
 def _two_leaf_reading_arguments(
     build: CoreBuildContext,
-) -> dict[ReferenceName, PytreeValue]:
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grids and both published leaves to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["dead"]
     assert isinstance(payload, _TwoLeafCarry)
     _READ_INPUTS.append(payload.count)
-    assert build.state_action_space is not None
-    return {
-        "states": tuple(build.state_action_space.states.values()),
-        "count": payload.count,
-        "echo": payload.echo,
-    }
+    return frozendict(
+        {
+            "states": tuple(
+                build.state_action_space.states[name]
+                for name in build.state_action_space.state_names
+            ),
+            "count": payload.count,
+            "echo": payload.echo,
+        }
+    )
 
 
 def _placed_zeros(
@@ -280,6 +302,7 @@ def _placed_zeros(
 
     zeros = jnp.zeros(shape)
     plan = _build_regime_sharding(
+        state_order=context.state_action_space.state_names,
         grids=context.grids,
         sharded_state_names=context.sharded_state_names,
         devices=placed_devices_for_ids(submesh_device_ids=context.submesh_device_ids),
@@ -291,11 +314,14 @@ def _placed_zeros(
 
 def _terminal_template(*, context: SolverBuildContext) -> _Carry:
     """The solve-lifetime payload of the publishing regime, on its own mesh."""
-    states = tuple(context.state_action_space.states.values())
+    states = tuple(
+        context.state_action_space.states[name]
+        for name in context.state_action_space.state_names
+    )
     return _Carry(
         count=_placed_zeros(
             shape=(*(int(node.size) for node in states), 1),
-            state_names=tuple(context.state_action_space.states),
+            state_names=context.state_action_space.state_names,
             context=context,
         )
     )
@@ -339,20 +365,20 @@ class _TerminalCarrySolver(Solver):
                 OutputRole.VALUE,
                 _Carry(
                     count=StateAxesLeading(  # ty: ignore[invalid-argument-type]
-                        state_names=tuple(context.state_action_space.states)
+                        state_names=context.state_action_space.state_names
                     )
                 ),
             ),
         )
         kernels = {
             period: _GraphKernel(
-                programs=MappingProxyType({"main": program}),
+                programs=frozendict({"main": program}),
                 continuation_key=_COUNTER,
             )
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_terminal_template(context=context), artifact_key=_COUNTER
             ),
@@ -364,9 +390,9 @@ class _TerminalCarrySolver(Solver):
 class _AliasingKernel:
     """Publish this period's value array itself as its continuation payload."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner consumes."""
         return self.programs
 
@@ -377,10 +403,10 @@ class _AliasingKernel:
     def __call__[Ignored](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -388,7 +414,7 @@ class _AliasingKernel:
         **_unused: Ignored,
     ) -> KernelOutput:
         """Dispatch the value program and publish that array on both channels."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -400,7 +426,9 @@ class _AliasingKernel:
             **self.programs["main"].argument_builder(context)
         )
         assert isinstance(value, jax.Array)
-        return KernelOutput(value=value, continuations={_COUNTER: _Carry(count=value)})
+        return KernelOutput(
+            value=value, continuations=frozendict({_COUNTER: _Carry(count=value)})
+        )
 
 
 class _AliasingTerminalSolver(Solver):
@@ -420,11 +448,11 @@ class _AliasingTerminalSolver(Solver):
         """Declare one dense value program per active period."""
         program = _terminal_program(function=_state_sum, output_roles=OutputRole.VALUE)
         kernels = {
-            period: _AliasingKernel(programs=MappingProxyType({"main": program}))
+            period: _AliasingKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_terminal_template(context=context), artifact_key=_COUNTER
             ),
@@ -436,9 +464,9 @@ class _AliasingTerminalSolver(Solver):
 class _SharedLeafKernel:
     """Publish one array the executable produced under both leaf paths."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner consumes."""
         return self.programs
 
@@ -449,10 +477,10 @@ class _SharedLeafKernel:
     def __call__[Ignored](
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -460,7 +488,7 @@ class _SharedLeafKernel:
         **_unused: Ignored,
     ) -> KernelOutput:
         """Dispatch the program and put its second output under both paths."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -478,7 +506,7 @@ class _SharedLeafKernel:
         assert isinstance(leaf, jax.Array)
         return KernelOutput(
             value=value,
-            continuations={_COUNTER: _TwoLeafCarry(count=leaf, echo=leaf)},
+            continuations=frozendict({_COUNTER: _TwoLeafCarry(count=leaf, echo=leaf)}),
         )
 
 
@@ -501,16 +529,16 @@ class _SharedLeafTerminalSolver(Solver):
             function=_value_and_shared_leaf,
             output_roles=(
                 OutputRole.VALUE,
-                StateAxesLeading(state_names=tuple(context.state_action_space.states)),
+                StateAxesLeading(state_names=context.state_action_space.state_names),
             ),
         )
         zeros = _terminal_template(context=context).count
         kernels = {
-            period: _SharedLeafKernel(programs=MappingProxyType({"main": program}))
+            period: _SharedLeafKernel(programs=frozendict({"main": program}))
             for period in context.regimes_to_active_periods[context.regime_name]
         }
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(
                 template=_TwoLeafCarry(count=zeros, echo=zeros),
                 artifact_key=_COUNTER,
@@ -523,9 +551,11 @@ def _reading_kernels(
     *,
     context: SolverBuildContext,
     function: Callable[..., PytreeValue],
-    argument_builder: Callable[[CoreBuildContext], Mapping[ReferenceName, PytreeValue]],
+    argument_builder: Callable[
+        [CoreBuildContext], frozendict[ReferenceName, PytreeValue]
+    ],
     template: _Carry | _TwoLeafCarry,
-    argument_by_leaf: Mapping[tuple[str, ...], str],
+    argument_by_leaf: frozendict[tuple[str, ...], str],
     donation_candidates: tuple[str, ...],
 ) -> SolutionKernels:
     """One dense reading program per active period, over the declared leaves.
@@ -557,9 +587,9 @@ def _reading_kernels(
             disposition_reason="one_row_per_state_node",
             donation_candidates=donation_candidates,
         )
-        kernels[period] = _GraphKernel(programs=MappingProxyType({"main": program}))
+        kernels[period] = _GraphKernel(programs=frozendict({"main": program}))
     return SolutionKernels(
-        period_kernels=MappingProxyType(kernels),
+        period_kernels=frozendict(kernels),
         replay_route=DeclaredReplay.GRID_RECOMPUTATION,
     )
 
@@ -591,7 +621,7 @@ class _ReadingSolver(Solver):
             function=_value_from_count,
             argument_builder=_reading_arguments,
             template=_Carry(count=jnp.zeros(())),
-            argument_by_leaf={("count",): "count"},
+            argument_by_leaf=frozendict({("count",): "count"}),
             donation_candidates=self.donation_candidates,
         )
 
@@ -612,7 +642,7 @@ class _TwoLeafReadingSolver(_ReadingSolver):
             function=_value_from_two_counts,
             argument_builder=_two_leaf_reading_arguments,
             template=_TwoLeafCarry(count=jnp.zeros(()), echo=jnp.zeros(())),
-            argument_by_leaf={("count",): "count", ("echo",): "echo"},
+            argument_by_leaf=frozendict({("count",): "count", ("echo",): "echo"}),
             donation_candidates=self.donation_candidates,
         )
 

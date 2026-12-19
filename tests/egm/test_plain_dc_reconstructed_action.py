@@ -181,20 +181,20 @@ def _capture_period(
         scoped.setenv("LCM_CAPTURE_DIR", str(directory))
         model.solve(params=params, runtime_checks=False, log_level="off")
     payload = _load_capture_payload(directory=directory / f"parent@{period}")
-    inputs = payload["kernel_kwargs"]
+    inputs = payload.kernel_kwargs
     kernel = model._regimes["parent"].solution.period_kernels[period]
     assert isinstance(kernel, _EGMPeriodKernel)
     assert kernel.source_period == period
     assert kernel.continuation_target == "child"
     return kernel, {
-        "state_action_space": inputs["state_action_space"],
+        "state_action_space": inputs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=inputs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=inputs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": inputs["next_regime_to_continuation"],
-        "flat_params": inputs["flat_params"],
-        "period": inputs["period"],
-        "ages": inputs["ages"],
+        "next_regime_to_continuation": inputs.next_regime_to_continuation,
+        "flat_params": inputs.flat_params,
+        "period": inputs.period,
+        "ages": inputs.ages,
     }
 
 
@@ -272,7 +272,7 @@ def test_feature_dc_euler_and_valuation_share_one_actual_floor_preparation(
     original_prepare = DCEGMQuery.evaluate_floor
     original_read = DCEGMQuery._read_at_floor
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_prepare(
         self: DCEGMQuery, *, pool: EconFunctionKwargs
     ) -> tuple[ScalarFloat, Float1D, BoundInputStatus]:
@@ -379,7 +379,7 @@ def test_dc_valuation_coverage_stays_in_its_owned_masked_target_slot(
         calls.append((arguments["floor_state"], result, returned))
         return returned
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def observe_guard(
         self: _RegimeMassGuardedCore,
         *,
@@ -675,7 +675,9 @@ def _run(
 ) -> KernelOutput:
     function = kernel.core_programs()["main"].function
     return kernel(
-        compiled_cores={"main": jax.jit(function) if compiled else function},
+        compiled_cores=frozendict(
+            {"main": jax.jit(function) if compiled else function}
+        ),
         **context,
         logger=logging.getLogger(__name__),
     )

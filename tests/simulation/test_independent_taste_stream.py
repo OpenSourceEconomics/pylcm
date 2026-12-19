@@ -1,7 +1,6 @@
 """A taste seed couples counterfactual draws without fixing their state stream."""
 
 import importlib
-from collections.abc import Mapping
 from typing import Literal, cast
 
 import jax
@@ -10,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.random import canonicalize_simulation_seed
 from _lcm.simulation.random_address import RandomAddress
@@ -25,10 +25,26 @@ from lcm import (
 )
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.taste_shocks import ExtremeValueTasteShocks
-from lcm.typing import ReferenceName, UserSeed
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    FloatND,
+    ReferenceName,
+    UserSeed,
+)
 from tests.test_models import taste_shocks_toy
 
 simulation = importlib.import_module("_lcm.simulation.simulate")
+
+
+def _shock_utility(shock: ContinuousState) -> FloatND:
+    return shock
+
+
+def _shock_plus_work_utility(
+    *, shock: ContinuousState, work: DiscreteAction
+) -> FloatND:
+    return shock + work
 
 
 def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
@@ -38,15 +54,17 @@ def test_taste_toggle_keeps_scheduled_named_shock_draws() -> None:
     for enabled in (False, True):
         model = Model(
             regimes={
-                "alive": Regime(
-                    states={"shock": process},
-                    actions={"work": DiscreteGrid(taste_shocks_toy.WorkChoice)},
-                    functions={"utility": lambda shock, work: shock + work},
-                    taste_shocks=ExtremeValueTasteShocks() if enabled else None,
-                ),
                 "done": Regime(
                     states={"shock": process},
-                    functions={"utility": lambda shock: shock},
+                    functions={"utility": _shock_utility},
+                ),
+                "alive": Regime(
+                    states={"shock": process},
+                    actions={
+                        "work": DiscreteGrid(category_class=taste_shocks_toy.WorkChoice)
+                    },
+                    functions={"utility": _shock_plus_work_utility},
+                    taste_shocks=ExtremeValueTasteShocks() if enabled else None,
                 ),
             },
             n_periods=2,
@@ -82,16 +100,17 @@ def _initial_conditions(*, count: int = 24) -> dict[str, jax.Array]:
 
 def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarray]:
     captured: list[np.ndarray] = []
-    original = simulation.execute_simulation_program
+    original = simulation.execute_unit_program
 
     def record(
         *,
         programs: SimulationPrograms,
         family: str,
         period: int,
-        arguments: Mapping[ReferenceName, PytreeValue | ShapeDtypePytree],
+        arguments: frozendict[ReferenceName, PytreeValue | ShapeDtypePytree],
         n_agents: int,
-    ) -> PytreeValue:
+        memory: SimulationMemory | None,
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
         if family == "decision" and "taste_shock_key" in arguments:
             captured.append(
                 np.array(
@@ -107,9 +126,10 @@ def _capture_decision_keys(*, monkeypatch: pytest.MonkeyPatch) -> list[np.ndarra
             period=period,
             arguments=arguments,
             n_agents=n_agents,
+            memory=memory,
         )
 
-    monkeypatch.setattr(simulation, "execute_simulation_program", record)
+    monkeypatch.setattr(simulation, "execute_unit_program", record)
     return captured
 
 

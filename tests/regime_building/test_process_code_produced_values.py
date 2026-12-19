@@ -159,14 +159,14 @@ def _entry_model(
     entry = law or (_entry_on_node if on_node else _entry_off_node)
     return Model(
         regimes={
-            "source": Regime(
-                functions={"utility": _zero},
-                state_transitions={"z": {"target": entry}},
-            ),
             "target": Regime(
                 states={"z": _process()},
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={"utility": _code_utility if code else _value_utility},
+            ),
+            "source": Regime(
+                functions={"utility": _zero},
+                state_transitions={"z": {"target": entry}},
             ),
         },
         edges={"source": {"target": 0}},
@@ -248,7 +248,9 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
         regimes={
             "source": Regime(
                 functions={
-                    "utility": CollectiveUtility(utilities={"f": _zero, "m": _zero})
+                    "utility": CollectiveUtility(
+                        utilities={"m": _zero, "f": _zero}, tie_order=("f", "m")
+                    )
                 },
                 state_transitions={"z": {"a": _entry_zero}},
             ),
@@ -257,7 +259,8 @@ def _dissolution_model(*, on_node: bool, enable_jit: bool) -> Model:
                 actions={"work": work},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _code_utility, "m": _code_utility}
+                        utilities={"m": _code_utility, "f": _code_utility},
+                        tie_order=("f", "m"),
                     )
                 },
                 constraints={"feasible": _off_middle_node},
@@ -290,7 +293,7 @@ def _two_period_model(*, enable_jit: bool) -> Model:
         )
 
     return Model(
-        regimes={"a": reading(), "b": reading()},
+        regimes={"b": reading(), "a": reading()},
         edges={"a": {"b": 0}},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         initial_nodes={0: "a"},
@@ -516,8 +519,8 @@ def test_foreign_discrete_declaration_leaves_process_reads_local(
 ) -> None:
     model = Model(
         regimes={
-            "a": Regime(states={"z": _process()}, functions={"utility": reader}),
             "b": _foreign_regime(kind),
+            "a": Regime(states={"z": _process()}, functions={"utility": reader}),
         },
         edges={},
         ages=AgeGrid(exact_values=(0,)),
@@ -559,12 +562,13 @@ def test_held_process_code_check_refuses_only_an_off_node_holder(
     *, held: tuple[float, ...], refused: bool
 ) -> None:
     """Only holders count: the non-holder's `1/4` never trips the check."""
-    states = {"z": jnp.asarray((*held, _OFF_NODE))}
+    states = frozendict({"z": jnp.asarray((*held, _OFF_NODE))})
     holders = jnp.asarray((True, True, True, False))
     try:
         fail_if_a_held_process_code_is_off_node(
             states=states,
-            processes={"z": _process()},
+            processes=frozendict({"z": _process()}),
+            state_order=("z",),
             holders=holders,
             where="in regime 'target' at period 0",
             memory=None,

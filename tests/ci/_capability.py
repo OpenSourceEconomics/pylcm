@@ -16,6 +16,7 @@ from pathlib import Path
 import jax
 
 from _lcm.egm.upper_envelope._exact_affine import ffi
+from lcm._solver_api.shared_cache import SharedCache
 
 
 def nonexistent_directory(*, prefix: str) -> Path:
@@ -35,7 +36,7 @@ def point_at(*, cpu_library: Path, cuda_library: Path) -> None:
     """Repoint the kernel locations and drop this process's registration."""
     ffi._CPU_LIBRARY = cpu_library
     ffi._CUDA_LIBRARY = cuda_library
-    ffi._REGISTERED = False
+    ffi._REGISTRATION = SharedCache()
 
 
 def kernel_built() -> bool:

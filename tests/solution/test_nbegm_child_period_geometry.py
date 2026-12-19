@@ -36,7 +36,7 @@ from numpy.typing import ArrayLike
 import lcm
 from _lcm.egm.carry import EGMCarry
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -221,7 +221,7 @@ _CASES = {
 }
 
 
-@pytest.fixture(scope="module", params=tuple(_CASES), ids=tuple(_CASES))
+@pytest.fixture(scope="module", params=tuple(_CASES))
 def seam(request: pytest.FixtureRequest) -> _Seam:
     kind, parameter = _CASES[request.param]
     centres = (
@@ -245,7 +245,7 @@ def _build_seam(
     assert isinstance(kernel, _RideAlongNBEGMPeriodKernel)
     replay = core_program_graph(kernel=kernel)["replay"]
     materialized = materialize_core_program(
-        program=replay, context=CoreBuildContext(**context)
+        program=replay, context=SolveBuildContext(**context)
     )
     kwargs = dict(materialized.arguments)
     kwargs.update(getattr(replay.function, "keywords", None) or {})
@@ -308,7 +308,7 @@ def _segment_centres(
     )
 
 
-@pytest.fixture(scope="module", params=tuple(_NODE_STEPS), ids=tuple(_NODE_STEPS))
+@pytest.fixture(scope="module", params=tuple(_NODE_STEPS))
 def node_seam(request: pytest.FixtureRequest) -> _Seam:
     persistence = _node_persistence(_NODE_STEPS[request.param])
     query = Fraction(persistence) * 4
@@ -323,14 +323,14 @@ def node_seam(request: pytest.FixtureRequest) -> _Seam:
     return seam
 
 
-def _combo_pool(*, seam: _Seam) -> dict[str, EconFunctionArg]:
+def _combo_pool(*, seam: _Seam) -> frozendict[str, EconFunctionArg]:
     statics = seam["kernel"].statics
     params = {
         key: _economic_argument(value)
         for key, value in seam["kwargs"].items()
         if key not in statics.state_names and key != "next_regime_to_continuation"
     }
-    return {**params, **seam["cell"]}
+    return frozendict({**params, **seam["cell"]})
 
 
 def _live_rows(raw: ArrayLike) -> np.ndarray:
@@ -524,7 +524,7 @@ def test_period_kernel_at_a_child_node_agrees_with_the_oracle(
         (0, (6.0, 10.0), (10.0, 12.0)),
         (1, (6.0, 10.0), (10.0, 12.0)),
     ],
-    ids=tuple(_NODE_STEPS),
+    ids=("below-node", "on-node", "above-node"),
 )
 def test_node_reference_centres(
     *,

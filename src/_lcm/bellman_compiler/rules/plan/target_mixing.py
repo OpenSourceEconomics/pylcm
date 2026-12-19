@@ -12,7 +12,6 @@ probabilities depend on different states can make the shared expectation larger 
 the separate ones. So the rule offers both plans and the cost model picks.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 
 from _lcm.bellman_compiler.ir.graph import BellmanIR, FactorId, VarName
@@ -31,7 +30,9 @@ NAME: RuleName = "target_mixing"
 type Part = tuple[RegimeName, tuple[FactorId, ...], tuple[VarName, ...]]
 
 # Per target: the common tables, and every mixed target's part.
-type MixingGroups = dict[RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]]
+type MixingGroups = frozendict[
+    RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -40,7 +41,7 @@ class MixCandidate:
 
     ir: BellmanIR
     blocks: tuple[RegimeName, ...]
-    tables: Mapping[RegimeName, tuple[FactorId, ...]]
+    tables: frozendict[RegimeName, tuple[FactorId, ...]]
     """Each target's weights and reads, by the table ids `shared_table_id` gives."""
 
     @property
@@ -94,38 +95,45 @@ CONDITIONS: tuple[Condition[MixCandidate], ...] = (
 )
 
 
-def _candidates(ir: BellmanIR) -> list[MixCandidate]:
+def _candidates(ir: BellmanIR) -> tuple[MixCandidate, ...]:
     """Match the pattern: the targets summing each set of draws."""
     by_draws: dict[frozenset[VarName], list[RegimeName]] = {}
-    for r, draws in ir.blocks.items():
+    groups: list[list[RegimeName]] = []
+    for r in ir.target_order:
+        draws = frozenset(ir.blocks[r])
         if draws:
-            by_draws.setdefault(frozenset(draws), []).append(r)
-    return [
+            if draws not in by_draws:
+                by_draws[draws] = []
+                groups.append(by_draws[draws])
+            by_draws[draws].append(r)
+    return tuple(
         MixCandidate(
             ir=ir,
             blocks=tuple(blocks),
-            tables={
-                b: tuple(
-                    shared_table_id(ir=ir, factor=f)
-                    for f in ir.factors
-                    if f.block == b and f.kind in ("weight", "read")
-                )
-                for b in blocks
-            },
+            tables=frozendict(
+                {
+                    b: tuple(
+                        shared_table_id(ir=ir, factor=f)
+                        for f in ir.factors
+                        if f.block == b and f.kind in ("weight", "read")
+                    )
+                    for b in blocks
+                }
+            ),
         )
-        for blocks in by_draws.values()
-    ]
+        for blocks in groups
+    )
 
 
-def groups(*, ir: BellmanIR, enabled: set[RuleName]) -> MixingGroups:
+def groups(*, ir: BellmanIR, enabled: frozenset[RuleName]) -> MixingGroups:
     """Return the targets the rule mixes: each with the common tables and the parts.
 
     Table ids are as `shared_table_id` gives them, so the rule needs `shared_draws`;
     the shared rest is summed one draw at a time, so it needs `early_expectation`.
     """
     if not {NAME, "shared_draws", "early_expectation"} <= enabled:
-        return {}
-    out: MixingGroups = {}
+        return frozendict()
+    out: dict[RegimeName, tuple[tuple[FactorId, ...], tuple[Part, ...]]] = {}
     for c in _candidates(ir):
         if first_failure(conditions=CONDITIONS, target=c):
             continue
@@ -134,19 +142,19 @@ def groups(*, ir: BellmanIR, enabled: set[RuleName]) -> MixingGroups:
             continue
         for b in c.blocks:
             out[b] = (c.common, parts)
-    return out
+    return frozendict(out)
 
 
 def alternatives(
-    *, enabled: set[RuleName], force: frozenset[RuleName]
-) -> list[set[RuleName]]:
+    *, enabled: frozenset[RuleName], force: frozenset[RuleName]
+) -> tuple[frozenset[RuleName], ...]:
     """Return the rule sets the search builds a plan for: mixed and separate.
 
     Mixing is not always cheaper, so both are offered unless an override forces it.
     """
     if NAME in enabled and NAME not in force:
-        return [enabled, enabled - {NAME}]
-    return [enabled]
+        return (enabled, enabled - {NAME})
+    return (enabled,)
 
 
 def decide(mixing: MixingGroups) -> Decision:

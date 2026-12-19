@@ -10,6 +10,7 @@ twin, at the active precision.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Protocol, cast
 
 import jax.numpy as jnp
@@ -39,6 +40,11 @@ from lcm import (
     post_decision_lower_bound,
     ref,
 )
+from lcm.certainty_equivalent import (
+    CertaintyEquivalent,
+    LinearExpectation,
+    PowerMean,
+)
 from lcm.collective import CollectiveUtility
 from lcm.composition_actions import PCOnActions
 from lcm.exceptions import InvalidFunctionOutputError, InvalidValueFunctionError
@@ -51,6 +57,7 @@ from lcm.typing import (
     DiscreteAction,
     DiscreteState,
     FloatND,
+    IntND,
     ScalarInt,
     UserFunction,
     UserFunctionResult,
@@ -239,7 +246,8 @@ def test_integer_collective_felicities_match_their_float_twins() -> None:
             "couple_terminal": couple_terminal.replace(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _integer_utility_f, "m": _integer_utility_m}
+                        utilities={"m": _integer_utility_m, "f": _integer_utility_f},
+                        tie_order=("f", "m"),
                     )
                 }
             ),
@@ -499,7 +507,7 @@ def _source_utility() -> FloatND:
     return jnp.asarray(1.0)
 
 
-def _stay(*, wealth: FloatND) -> FloatND:
+def _stay(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -631,12 +639,15 @@ def test_boolean_composition_action_projection_is_refused() -> None:
     def no_adjustment() -> FloatND:
         return jnp.asarray(0.0)
 
-    model = _composition_action_model(adjustment=no_adjustment, projection=projection)
+    # The outside read's alignment analysis evaluates the projection when the
+    # model is built, so the refusal can come from the build or the solve.
     with pytest.raises(
         InvalidFunctionOutputError,
         match=r"^The projection of state 'wealth' returned dtype 'bool'",
     ):
-        model.solve(params={}, log_level="off")
+        _composition_action_model(
+            adjustment=no_adjustment, projection=projection
+        ).solve(params={}, log_level="off")
 
 
 class _Solved(Protocol):
@@ -718,7 +729,7 @@ def test_constant_composition_action_availability(
     def constant() -> BoolND:
         return raw  # ty: ignore[invalid-explicit-return]
 
-    def by_state(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
+    def by_state(*, wealth: ContinuousState) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(
@@ -733,7 +744,7 @@ def test_numeric_composition_action_availability_is_refused(*, form: str) -> Non
     """An availability `1` is a number, not a Boolean, and is refused."""
     raw = _constant(form=form, value=1)
 
-    def availability(*, wealth: FloatND) -> BoolND:  # noqa: ARG001
+    def availability(*, wealth: ContinuousState) -> BoolND:  # noqa: ARG001
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _composition_action_model(adjustment=_no_adjustment, available=availability)
@@ -762,7 +773,12 @@ def _ten_plus_wealth(*, wealth: ContinuousState) -> FloatND:
     return wealth + 10.0
 
 
-def _gate_model(*, predicate: UserFunction, fallback: UserFunction = _stay) -> Model:
+def _gate_model(
+    *,
+    predicate: UserFunction,
+    fallback: UserFunction = _stay,
+    certainty_equivalent: CertaintyEquivalent | None = None,
+) -> Model:
     route = MemberRoute(
         fallback=ProjectedRegimeValue(
             regime="fallback", projection={"wealth": fallback}
@@ -775,6 +791,7 @@ def _gate_model(*, predicate: UserFunction, fallback: UserFunction = _stay) -> M
                 states={"wealth": _GATE_WEALTH},
                 state_transitions={"wealth": fixed_transition("wealth")},
                 functions={"utility": _zero_array_utility},
+                certainty_equivalent=certainty_equivalent,
             ),
             "target": Regime(
                 states={"wealth": _GATE_WEALTH}, functions={"utility": _ten_plus_wealth}
@@ -919,7 +936,7 @@ class JointRegimeId:
     target: ScalarInt
 
 
-def _matched_income(match: Mapping[str, FloatND]) -> FloatND:
+def _matched_income(match: frozendict[str, FloatND]) -> FloatND:
     return match["income"]
 
 
@@ -938,6 +955,7 @@ def _joint_model(
                             support={"income": jnp.asarray([0.0, 1.0])},
                             probabilities=probabilities,
                             outputs={"wealth": wealth, "income": _matched_income},
+                            output_order=("wealth", "income"),
                         )
                     }
                 },
@@ -992,7 +1010,7 @@ def test_constant_joint_transition_output(*, form: str) -> None:
     """A joint output `1` lands every agent on wealth 1.0."""
     raw = _constant(form=form, value=1)
 
-    def wealth() -> FloatND:
+    def wealth() -> ContinuousState:
         return raw  # ty: ignore[invalid-explicit-return]
 
     model = _joint_model(wealth=wealth, probabilities=_uniform_match)
@@ -1152,6 +1170,59 @@ def test_numeric_constraint_is_refused(*, form: str) -> None:
         InvalidFunctionOutputError, match=r"^Constraint 'allowed' returned dtype"
     ):
         model.solve(params=_PARAMS, log_level="off")
+
+
+@dataclass(frozen=True, kw_only=True)
+class _HarmonicExpectation(LinearExpectation):
+    """A subclass of the linear expectation that states the harmonic mean."""
+
+    def aggregate(
+        self,
+        *,
+        values: FloatND,
+        weights: FloatND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate(
+            values=values,
+            weights=weights,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+    def aggregate_scaled(
+        self,
+        *,
+        values: FloatND,
+        coefficients: FloatND,
+        shifts: IntND,
+        params: frozendict[str, FloatND],  # noqa: ARG002
+    ) -> FloatND:
+        return PowerMean().aggregate_scaled(
+            values=values,
+            coefficients=coefficients,
+            shifts=shifts,
+            params=frozendict({"risk_aversion": jnp.asarray(2.0)}),
+        )
+
+
+def _always(*, wealth: ContinuousState) -> BoolND:
+    return wealth >= 0.0
+
+
+@pytest.mark.parametrize(
+    "certainty_equivalent",
+    [PowerMean(), _HarmonicExpectation()],
+    ids=["power_mean", "subclass_with_its_own_mean"],
+)
+def test_a_gated_source_with_a_nonlinear_certainty_equivalent_is_refused(
+    certainty_equivalent: CertaintyEquivalent,
+) -> None:
+    """A gated edge from a regime with a nonlinear mean is refused when built.
+
+    A subclass of `LinearExpectation` that restates its mean is a nonlinear one.
+    """
+    with pytest.raises(NotImplementedError, match="certainty-equivalent source"):
+        _gate_model(predicate=_always, certainty_equivalent=certainty_equivalent)
 
 
 @pytest.mark.parametrize("form", ["python_int", "int_array"])

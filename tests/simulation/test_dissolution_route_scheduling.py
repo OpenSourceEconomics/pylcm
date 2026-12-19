@@ -5,7 +5,9 @@ dissolution route and acts in the fallback regime in the same period. Two
 schedules have to hold for that:
 
 - A fallback runs after every target it serves, whatever order the regimes are
-  declared in, so any acyclic arrangement of targets and fallbacks simulates.
+  declared in, so any acyclic arrangement of targets and fallbacks simulates. Gates
+  whose targets and fallbacks form a cycle within one period are refused when the
+  model is built.
 - A gate may name its own target as the fallback, at a projected state. A
   household landing where the gate closes, which here is where the target has no
   feasible action, then decides in the same regime at the projected state, and its
@@ -33,7 +35,7 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.exceptions import NoFeasibleActionError
+from lcm.exceptions import ModelInitializationError, NoFeasibleActionError
 from lcm.result import SimulationResult
 from lcm.solver_api import SolutionResult
 from lcm.transition import StochasticTransition
@@ -46,6 +48,7 @@ from lcm.typing import (
     UserFunction,
 )
 from tests.simulation.test_dissolution_route_provenance import (
+    RouteId,
     Work,
     build_chain_model,
     reference_action,
@@ -99,18 +102,58 @@ def test_a_fallback_declared_first_still_receives_its_rerouted_rows(
     ]
 
 
-def test_targets_and_fallbacks_in_a_cycle_simulate_when_no_household_is_rerouted() -> (
-    None
-):
-    """`a` falls back to `b` and `b` to `a`; every landing is feasible."""
+@categorical(ordered=False)
+class BFirstRouteId:
+    source: ScalarInt
+    b: ScalarInt
+    a: ScalarInt
+    c: ScalarInt
+
+
+@pytest.mark.parametrize("constrain_b", [False, True])
+@pytest.mark.parametrize(
+    ("regime_id_class", "in_id_order"),
+    [(RouteId, "'a', 'b'"), (BFirstRouteId, "'b', 'a'")],
+    ids=["a-before-b", "b-before-a"],
+)
+def test_gates_falling_back_to_each_other_in_one_period_are_refused_at_build(
+    *,
+    regime_id_class: type[RouteId | BFirstRouteId],
+    in_id_order: str,
+    constrain_b: bool,
+) -> None:
+    """`a` falls back to `b` and `b` to `a`, both landing at age 1: no order works.
+
+    Both regime-id orders are refused with the same message, which names the
+    regimes in id order, whether or not any landing would be rerouted.
+    """
+    with pytest.raises(ModelInitializationError) as refusal:
+        build_chain_model(
+            order=("source", "a", "b", "c"),
+            regime_id_class=regime_id_class,
+            close_a=False,
+            constrain_b=constrain_b,
+            b_fallback="a",
+        )
+    assert str(refusal.value).startswith(
+        f"The gates into {in_id_order} fall back to one another in a cycle at age 1."
+    )
+
+
+def test_a_gate_falling_back_to_its_own_target_is_not_a_cycle() -> None:
+    """`a` falls back to `b`, and `b` to `b` itself, both landing at age 1.
+
+    The self-fallback decides again inside `b`, so it imposes no order and the
+    model builds and simulates.
+    """
     model = build_chain_model(
         order=("source", "a", "b", "c"),
         close_a=False,
         constrain_b=False,
-        b_fallback="a",
+        b_fallback="b",
     )
     result = simulate_chain(
-        model=model, wages=np.array([1.0, 3.0]), runtime_checks=False
+        model=model, wages=np.array([1.0, 3.0]), runtime_checks=True
     )
     panel = result.to_dataframe(use_categorical_codes=True)
     rows = panel.loc[panel["period"] == 1].sort_values("agent_id")
@@ -118,20 +161,6 @@ def test_targets_and_fallbacks_in_a_cycle_simulate_when_no_household_is_rerouted
         ("a", 1.0),
         ("b", 3.0),
     ]
-
-
-def test_a_reroute_into_a_regime_that_already_ran_this_period_raises() -> None:
-    """`a` runs before `b` in the cycle; an empty landing in `b` cannot act in `a`."""
-    model = build_chain_model(
-        order=("source", "a", "b", "c"),
-        close_a=False,
-        constrain_b=True,
-        b_fallback="a",
-    )
-    with pytest.raises(
-        NoFeasibleActionError, match=r"'b', period 1.*'a', which already ran"
-    ):
-        simulate_chain(model=model, wages=np.array([2.25]), runtime_checks=False)
 
 
 @categorical(ordered=False)
@@ -211,7 +240,7 @@ def _self_route_model(
                 actions={"work": DiscreteGrid(category_class=Work)},
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"f": _utility, "m": _utility}
+                        utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                     )
                 },
                 constraints={"feasible": feasible},
@@ -307,25 +336,182 @@ def test_a_self_route_decides_again_at_its_clipped_projected_state() -> None:
     )
 
 
-def test_a_forward_reroute_inside_a_cycle_acts_in_a_fallback_that_has_not_run() -> None:
-    """`a` and `b` fall back to each other; `b` is declared first and runs first.
+def _open(*, wage: ContinuousState) -> BoolND:
+    return wage >= 0.0
 
-    An empty landing in `b` is routed forward into `a`, which has not run yet
-    this period, so the household acts there at its realised wage.
-    """
-    model = build_chain_model(
-        order=("source", "b", "a", "c"),
-        close_a=False,
-        constrain_b=True,
-        b_fallback="a",
+
+def _gate_into_fallback(fallback: str) -> Gate:
+    return Gate(
+        predicate=_open,
+        routes={
+            "only": MemberRoute(
+                fallback=ProjectedRegimeValue(
+                    regime=fallback, projection={"wage": _identity}
+                )
+            )
+        },
     )
-    result = simulate_chain(
-        model=model, wages=np.array([1.0, 2.25, 3.0]), runtime_checks=True
+
+
+def _gates_landing_in_different_periods_model(
+    *, regime_id_class: type[RouteId | BFirstRouteId]
+) -> Model:
+    """The gate into `a` lands at period 1 only, the gate into `b` at period 2 only.
+
+    `a` falls back to `b` and `b` to `a`, but no single period carries both gates,
+    so no period's targets and fallbacks form a cycle.
+    """
+    grid = IrregSpacedGrid(points=np.array([1.0, 3.0]))
+    work = {"work": DiscreteGrid(category_class=Work)}
+    return Model(
+        regimes={
+            "source": Regime(
+                states={"wage": grid},
+                state_transitions={"wage": _identity},
+                functions={"utility": _source_utility},
+            ),
+            "a": Regime(
+                states={"wage": grid}, actions=work, functions={"utility": _utility}
+            ),
+            "b": Regime(
+                states={"wage": grid},
+                actions=work,
+                functions={"utility": _utility},
+                constraints={"feasible": _feasible},
+            ),
+            "c": Regime(
+                states={"wage": grid}, actions=work, functions={"utility": _utility}
+            ),
+        },
+        edges={
+            "source": Transition(
+                law=ByAge(
+                    cases={
+                        0: {"a": StochasticTransition(func=_certain)},
+                        1: {"b": StochasticTransition(func=_certain)},
+                    }
+                ),
+                gates={"a": _gate_into_fallback("b"), "b": _gate_into_fallback("a")},
+            )
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        initial_nodes={0: "source", 1: "source"},
+        regime_id_class=regime_id_class,
+    )
+
+
+@pytest.mark.parametrize(
+    "regime_id_class", [RouteId, BFirstRouteId], ids=["a-before-b", "b-before-a"]
+)
+def test_gates_landing_in_different_periods_are_not_a_cycle(
+    *, regime_id_class: type[RouteId | BFirstRouteId]
+) -> None:
+    """An empty landing in `b` at period 2 acts in `a`, whatever the regime ids.
+
+    Only the gate into `b` lands at period 2, so `b` runs before its fallback `a`
+    there, and the household is not refused for a cycle that no period has.
+    """
+    model = _gates_landing_in_different_periods_model(regime_id_class=regime_id_class)
+    params = {
+        name: {"koopmans_aggregator": {"discount_factor": 1.0}}
+        if name == "source"
+        else {}
+        for name in model.regime_names_to_ids
+    }
+    result = model.simulate(
+        params=params,
+        solution=model.solve(params=params, log_level="off"),
+        initial_conditions={
+            "wage": jnp.asarray([2.25]),
+            "age": jnp.ones(1),
+            "regime_id": jnp.full(1, model.regime_names_to_ids["source"], jnp.int32),
+        },
+        seed=0,
+        log_level="off",
+        runtime_checks=True,
     )
     panel = result.to_dataframe(use_categorical_codes=True)
-    rows = panel.loc[panel["period"] == 1].sort_values("agent_id")
+    rows = panel.loc[panel["period"] == 2]
     assert list(zip(rows["regime_name"], rows["wage"], rows["work"], strict=True)) == [
-        ("a", 1.0, reference_action(wage=1.0, constrained=False)),
-        ("a", 2.25, reference_action(wage=2.25, constrained=False)),
-        ("b", 3.0, reference_action(wage=3.0, constrained=True)),
+        ("a", 2.25, reference_action(wage=2.25, constrained=False))
     ]
+
+
+@categorical(ordered=False)
+class LoopId:
+    source: ScalarInt
+    a: ScalarInt
+    b: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+
+
+def _quarter(*, wage: ContinuousState) -> FloatND:
+    return 0.25 + 0.0 * wage
+
+
+def _gate_loop_model(*, fallbacks: tuple[tuple[str, str], ...]) -> Model:
+    """`source` reaches `a` to `d` at age 0; each gate target falls back as given."""
+    grid = IrregSpacedGrid(points=np.array([1.0, 3.0]))
+    targets = ("a", "b", "c", "d")
+    return Model(
+        regimes={
+            "source": Regime(
+                states={"wage": grid},
+                state_transitions={"wage": _identity},
+                functions={"utility": _source_utility},
+            ),
+            **{
+                name: Regime(
+                    states={"wage": grid},
+                    actions={"work": DiscreteGrid(category_class=Work)},
+                    functions={"utility": _utility},
+                )
+                for name in targets
+            },
+        },
+        edges={
+            "source": Transition(
+                law=ByAge(
+                    cases={
+                        0: {
+                            name: StochasticTransition(func=_quarter)
+                            for name in targets
+                        }
+                    }
+                ),
+                gates={
+                    target: _gate_into_fallback(fallback)
+                    for target, fallback in fallbacks
+                },
+            )
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "source"},
+        regime_id_class=LoopId,
+    )
+
+
+def test_a_three_regime_loop_is_refused_at_build() -> None:
+    """`a` falls back to `b`, `b` to `c` and `c` to `a`, all landing at age 1."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"^The gates into 'a', 'b', 'c' fall back to one another in a cycle "
+        r"at age 1\.",
+    ):
+        _gate_loop_model(fallbacks=(("c", "a"), ("a", "b"), ("b", "c")))
+
+
+def test_every_cycle_of_a_model_is_named_in_one_refusal() -> None:
+    """`a` and `b` form one cycle, `c` and `d` another; both are named, by id."""
+    with pytest.raises(ModelInitializationError) as refusal:
+        _gate_loop_model(fallbacks=(("d", "c"), ("c", "d"), ("b", "a"), ("a", "b")))
+    message = str(refusal.value)
+    first = message.index("The gates into 'a', 'b' fall back")
+    second = message.index("The gates into 'c', 'd' fall back")
+    assert first < second
+
+
+def test_an_acyclic_set_of_gates_in_one_period_builds() -> None:
+    """A chain `a` to `b` to `c` to `d` in one period is no cycle."""
+    _gate_loop_model(fallbacks=(("c", "d"), ("a", "b"), ("b", "c")))

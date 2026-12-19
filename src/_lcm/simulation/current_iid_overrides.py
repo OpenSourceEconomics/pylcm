@@ -1,37 +1,47 @@
 """Normalize tagged current innovations and gather their original dated rows."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Literal
 
 import jax
 import numpy as np
 import pandas as pd
-from jaxtyping import Int
 
 from _lcm.engine import Regime
 from _lcm.shock_overrides import CurrentIIDOverride
-from _lcm.simulation.agent_groups import AgentRows
+from _lcm.simulation.agent_groups import AgentRows, read_only
 from _lcm.simulation.composition_actions import query_producing_bindings
 from _lcm.time import TimeAxis
-from _lcm.typing import RegimeNamesToIds
+from _lcm.typing import (
+    ReadOnlyBoolHostArray,
+    ReadOnlyHostArray,
+    RegimeNamesToIds,
+    frozen_host_array,
+)
+from _lcm.utils.containers import in_message_order
+from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import InvalidInitialConditionsError, InvalidSimulationInputError
-from lcm.shocks import BaseInnovations, PhysicalValues, ShockName, ShockOverride
+from lcm.shocks import (
+    BaseInnovations,
+    PhysicalValues,
+    ShockName,
+    ShockOverride,
+    ShockPathsInput,
+    SimulationInitialConditionsInput,
+)
 from lcm.typing import (
+    FloatND,
+    IntND,
     RegimeName,
     StateName,
     UserInitialConditions,
     UserInitialConditionsInput,
 )
+lazy from _lcm.simulation.initial_conditions import resolve_initial_periods
+lazy from _lcm.simulation.shock_paths import _agent_occupancy
 
-type SimulationInitialConditionsInput = Mapping[
-    StateName,
-    jax.Array | np.ndarray | pd.Series | pd.Categorical | ShockOverride,
-]
-type ShockPathsInput = Mapping[StateName, jax.Array | np.ndarray | ShockOverride]
-type CurrentIIDOverrideSchema = tuple[
-    tuple[ShockName, Literal["base", "physical"], str], ...
+type CurrentIIDOverrideSchema = frozendict[
+    ShockName, tuple[Literal["base", "physical"], str]
 ]
 
 
@@ -39,39 +49,44 @@ type CurrentIIDOverrideSchema = tuple[
 class CurrentIIDOverrides:
     """Host-owned call inputs; only gathered cells cross the native boundary."""
 
-    entries: Mapping[ShockName, ShockOverride]
+    entries: frozendict[ShockName, ShockOverride]
     """Entry-only vectors, with their original scientific tags."""
-    paths: Mapping[ShockName, ShockOverride]
+    paths: frozendict[ShockName, ShockOverride]
     """Common or original-row paths, superseding entry values by name."""
-    starts: Int[np.ndarray, "..."]  # noqa: UP037 - jaxtyping shape string
+    starts: ReadOnlyHostArray
     """Actual computational entry periods in original caller order."""
 
     @property
     def schema(self) -> CurrentIIDOverrideSchema:
         """Return array-free tag/dtype identity for exact native prototypes."""
-        return tuple(
-            (
-                name,
-                "base" if isinstance(value, BaseInnovations) else "physical",
-                value.values.dtype.str,  # noqa: PD011 - tagged numeric record
-            )
-            for name, value in sorted((dict(self.entries) | dict(self.paths)).items())
+        return frozendict(
+            {
+                name: (
+                    "base" if isinstance(value, BaseInnovations) else "physical",
+                    value.values.dtype.str,  # noqa: PD011 - tagged numeric record
+                )
+                for name, value in (self.entries | self.paths).items()
+            }
         )
 
 
-def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path boundaries
+def split_current_iid_inputs(
     *,
     initial: SimulationInitialConditionsInput | pd.DataFrame,
     paths: ShockPathsInput | None,
     names: frozenset[ShockName],
 ) -> tuple[
     UserInitialConditionsInput | pd.DataFrame,
-    Mapping[ShockName, ShockOverride],
-    Mapping[ShockName, ShockOverride],
-    Mapping[StateName, jax.Array | np.ndarray],
+    frozendict[ShockName, ShockOverride],
+    frozendict[ShockName, ShockOverride],
+    frozendict[StateName, jax.Array | np.ndarray],
 ]:
-    """Extract current tags before state encoding, refusing ambiguous raw values."""
-    entries = {}
+    """Extract current tags before state encoding, refusing ambiguous raw values.
+
+    A named shock must carry a tag and only a named shock may carry one. Every
+    entry refusal is raised before any path refusal.
+    """
+    entries: frozendict[ShockName, ShockOverride] = frozendict()
     if isinstance(initial, pd.DataFrame):
         if names & set(initial.columns):
             raise InvalidInitialConditionsError(
@@ -80,62 +95,72 @@ def split_current_iid_inputs(  # noqa: C901, PLR0912 - distinct entry/path bound
             )
         ordinary = initial
     else:
-        ordinary = {}
-        for name, value in initial.items():
-            if name in names:
-                if not isinstance(value, BaseInnovations | PhysicalValues):
-                    raise InvalidInitialConditionsError(
-                        f"Current-IID entry {name!r} requires BaseInnovations "
-                        "or PhysicalValues."
-                    )
-                entries[name] = value
-            elif isinstance(value, BaseInnovations | PhysicalValues):
-                raise InvalidInitialConditionsError(
-                    f"Tagged entry {name!r} is not a named current-IID shock."
-                )
-            else:
-                ordinary[name] = value
-    current_paths, state_paths = {}, {}
-    for name, value in (paths or {}).items():
-        if name in names:
-            if not isinstance(value, BaseInnovations | PhysicalValues):
-                raise InvalidSimulationInputError(
-                    f"Current-IID path {name!r} requires BaseInnovations "
-                    "or PhysicalValues."
-                )
-            current_paths[name] = value
-        elif isinstance(value, BaseInnovations | PhysicalValues):
-            raise InvalidSimulationInputError(
-                f"Tagged path {name!r} is not a named current-IID shock."
-            )
-        else:
-            state_paths[name] = value
+        entry_errors = tuple(
+            f"Current-IID entry {name!r} requires BaseInnovations or PhysicalValues."
+            if name in names
+            else f"Tagged entry {name!r} is not a named current-IID shock."
+            for name in in_message_order(frozenset(initial))
+            if (name in names)
+            != isinstance(initial[name], BaseInnovations | PhysicalValues)
+        )
+        if entry_errors:
+            raise InvalidInitialConditionsError(format_messages(entry_errors))
+        # Past the check, a value carries a tag exactly when it names a shock.
+        ordinary = {
+            name: value
+            for name, value in initial.items()
+            if not isinstance(value, BaseInnovations | PhysicalValues)
+        }
+        entries = frozendict(
+            {
+                name: value
+                for name, value in initial.items()
+                if isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        )
+    supplied_paths = paths or frozendict()
+    path_errors = tuple(
+        f"Current-IID path {name!r} requires BaseInnovations or PhysicalValues."
+        if name in names
+        else f"Tagged path {name!r} is not a named current-IID shock."
+        for name in in_message_order(frozenset(supplied_paths))
+        if (name in names)
+        != isinstance(supplied_paths[name], BaseInnovations | PhysicalValues)
+    )
+    if path_errors:
+        raise InvalidSimulationInputError(format_messages(path_errors))
     return (
         ordinary,
-        MappingProxyType(entries),
-        MappingProxyType(current_paths),
-        MappingProxyType(state_paths),
+        entries,
+        frozendict(
+            {
+                name: value
+                for name, value in supplied_paths.items()
+                if isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        ),
+        frozendict(
+            {
+                name: value
+                for name, value in supplied_paths.items()
+                if not isinstance(value, BaseInnovations | PhysicalValues)
+            }
+        ),
     )
 
 
 def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded periods
     *,
-    entries: Mapping[ShockName, ShockOverride],
-    paths: Mapping[ShockName, ShockOverride],
+    entries: frozendict[ShockName, ShockOverride],
+    paths: frozendict[ShockName, ShockOverride],
     initial: UserInitialConditions,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     ages: TimeAxis,
     regime_names_to_ids: RegimeNamesToIds,
 ) -> CurrentIIDOverrides | None:
     """Validate dated shapes and demanded coverage without uploading full banks."""
     if not entries and not paths:
         return None
-
-    # Entry frames import this module while the shared validator is initializing.
-    from _lcm.simulation.initial_conditions import (  # noqa: PLC0415
-        resolve_initial_periods,
-    )
-    from _lcm.simulation.shock_paths import _agent_occupancy  # noqa: PLC0415
 
     readers = {}
     for regime_name, regime in regimes.items():
@@ -188,28 +213,25 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
         raise InvalidInitialConditionsError(
             "Current-IID entry times must be on the model clock."
         )
-    normalized_entries, normalized_paths = {}, {}
-    for source, target, dated in (
-        (entries, normalized_entries, False),
-        (paths, normalized_paths, True),
-    ):
-        for name, item in source.items():
-            values = np.asarray(item.values)
-            if dated:
-                valid_shape = (values.ndim == 1 and values.size > 0) or (
-                    values.ndim == 2  # noqa: PLR2004 - row-by-period path matrix
-                    and values.shape[0] == count
-                    and values.shape[-1] > 0
-                )
-            else:
-                valid_shape = values.ndim == 1 and values.shape[0] == count
-            if not valid_shape:
-                shape = "(periods,) or (agents, periods)" if dated else "(agents,)"
-                raise InvalidSimulationInputError(
-                    f"Current-IID {'path' if dated else 'entry'} {name!r} "
-                    f"requires shape {shape} in original row order; got {values.shape}."
-                )
-            target[name] = type(item)(values=values)
+    shape_errors = tuple(
+        f"Current-IID {'path' if dated else 'entry'} {name!r} requires shape "
+        f"{'(periods,) or (agents, periods)' if dated else '(agents,)'} in original "
+        f"row order; got {np.shape(source[name].values)}."
+        for source, dated in ((entries, False), (paths, True))
+        for name in in_message_order(source)
+        if not has_valid_override_shape(
+            shape=np.shape(source[name].values), dated=dated, n_rows=count
+        )
+    )
+    if shape_errors:
+        raise InvalidSimulationInputError(format_messages(shape_errors))
+    normalized_entries, normalized_paths = (
+        {
+            name: type(item)(values=np.asarray(item.values))
+            for name, item in source.items()
+        }
+        for source in (entries, paths)
+    )
     occupancy, starts = _agent_occupancy(
         initial_ages=initial["age"],
         regime_ids=np.asarray(initial["regime_id"]),
@@ -231,22 +253,39 @@ def resolve_current_iid_overrides(  # noqa: C901, PLR0912 - shapes and demanded 
                         f"in regime {regime_name!r}."
                     )
     return CurrentIIDOverrides(
-        entries=MappingProxyType(normalized_entries),
-        paths=MappingProxyType(normalized_paths),
-        starts=starts,
+        entries=frozendict(normalized_entries),
+        paths=frozendict(normalized_paths),
+        starts=read_only(starts),
+    )
+
+
+def has_valid_override_shape(
+    *, shape: tuple[int, ...], dated: bool, n_rows: int
+) -> bool:
+    """Whether a tagged entry (`dated=False`) or path (`dated=True`) has a valid shape.
+
+    An entry holds one value per original row. A path is a common bank with one value
+    per period, or a row-by-period matrix with one row per original row.
+    """
+    if not dated:
+        return shape == (n_rows,)
+    return (len(shape) == 1 and shape[0] > 0) or (
+        len(shape) == 2  # noqa: PLR2004 - row-by-period path matrix
+        and shape[0] == n_rows
+        and shape[1] > 0
     )
 
 
 def gather_current_iid_overrides(
     *,
     bank: CurrentIIDOverrides | None,
-    names: tuple[ShockName, ...],
+    names: frozenset[ShockName],
     period: int,
     agent_slice: slice | AgentRows,
-) -> Mapping[ShockName, CurrentIIDOverride]:
+) -> frozendict[ShockName, CurrentIIDOverride]:
     """Gather original rows, repeating the final real row only for inert padding."""
     if bank is None:
-        return MappingProxyType({})
+        return frozendict({})
     rows = (
         agent_slice.rows
         if isinstance(agent_slice, AgentRows)
@@ -274,12 +313,17 @@ def gather_current_iid_overrides(
             item = bank.entries[name]
             values = item.values[rows]  # noqa: PD011 - tagged numeric record
             active = bank.starts[rows] == period
+        # A host gather is a fresh array; a device gather stays on its device.
+        gathered: FloatND | IntND | ReadOnlyHostArray = (
+            frozen_host_array(values) if isinstance(values, np.ndarray) else values
+        )
+        active_rows: ReadOnlyBoolHostArray = frozen_host_array(active)
         result[name] = CurrentIIDOverride(
             kind="base" if isinstance(item, BaseInnovations) else "physical",
-            values=values,
-            active=active,
+            values=gathered,
+            active=active_rows,
         )
-    return MappingProxyType(result)
+    return frozendict(result)
 
 
 def current_iid_override_prototype(
@@ -288,18 +332,18 @@ def current_iid_override_prototype(
     names: tuple[ShockName, ...],
     n_agents: int,
     sharding: jax.sharding.Sharding,
-) -> Mapping[ShockName, CurrentIIDOverride]:
+) -> frozendict[ShockName, CurrentIIDOverride]:
     """Build exact array-free native operands without public input constructors."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: CurrentIIDOverride(
-                kind=kind,
+                kind=schema[name][0],
                 values=jax.ShapeDtypeStruct(
-                    (n_agents,), np.dtype(dtype), sharding=sharding
+                    (n_agents,), np.dtype(schema[name][1]), sharding=sharding
                 ),
                 active=jax.ShapeDtypeStruct((n_agents,), np.bool_, sharding=sharding),
             )
-            for name, kind, dtype in schema
-            if name in names
+            for name in names
+            if name in schema
         }
     )

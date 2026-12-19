@@ -15,6 +15,16 @@ $$
 Q_t = H\left(u_t,\operatorname{CE}_t(V_{t+1});\theta_H\right).
 $$
 
+(interpolation-is-not-a-lottery)=
+
+The lottery consists of the genuine draws and the target regimes only. Every
+deterministic next-state coordinate is interpolated first, at each draw. Interpolation
+weights sum to one, but they are not probabilities, and a nonlinear certainty equivalent
+that treated them as such would return a different number. With values 1 and 4 on two
+nodes and a next state halfway between them, the value is 2.5; the harmonic mean of the
+two node values, which a power mean at risk aversion 2 would take over a lottery, is
+1.6.
+
 The callable signatures declare their parameters. There is no separate list of parameter
 names to synchronize.
 

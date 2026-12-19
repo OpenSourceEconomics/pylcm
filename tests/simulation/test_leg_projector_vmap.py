@@ -15,9 +15,13 @@ population's whole state column instead. An elementwise projection cannot tell
 those two evaluations apart, so only a non-elementwise one pins the contract.
 """
 
+import gc
+import weakref
 from dataclasses import replace
-from types import MappingProxyType
+from functools import partial
 
+import cloudpickle
+import jax
 import jax.numpy as jnp
 import numpy as np
 from numpy.testing import assert_array_almost_equal as aaae
@@ -39,6 +43,8 @@ from _lcm.simulation.gated_routing import (
     substitute_gated_edge_continuations,
 )
 from _lcm.solution.backward_induction import solve
+from _lcm.solution.contract import values_not_on_disk
+from _lcm.solution.fingerprint import _semantic_fingerprint
 from _lcm.typing import PeriodToRegimeToVArr, QualifiedName, RegimeNamesToIds
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
@@ -207,42 +213,50 @@ def _laws() -> RegimeLaws:
     )
 
 
-def _flat_params() -> MappingProxyType[
-    RegimeName, MappingProxyType[QualifiedName, FloatND]
-]:
-    return MappingProxyType(
+def _flat_params() -> frozendict[RegimeName, frozendict[QualifiedName, FloatND]]:
+    return frozendict(
         {
-            "src": MappingProxyType(
+            "src": frozendict(
                 {"koopmans_aggregator__discount_factor": jnp.asarray(_BETA)}
             ),
-            "target": MappingProxyType({}),
-            "fallback": MappingProxyType({}),
+            "target": frozendict(),
+            "fallback": frozendict(),
         }
     )
 
 
 def _solve_fixture() -> tuple[
-    MappingProxyType[RegimeName, EngineRegime],
+    frozendict[RegimeName, EngineRegime],
     RegimeNamesToIds,
-    MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     PeriodToRegimeToVArr,
 ]:
     """Process and solve the three regimes, kernel-level."""
     regimes_dict = _make_regimes()
     laws = _laws()
-    regime_names_to_ids = MappingProxyType(
-        {name: jnp.int32(index) for index, name in enumerate(regimes_dict)}
+    regime_names_to_ids = frozendict(
+        {
+            name: jnp.int32(index)
+            for index, name in enumerate(("src", "target", "fallback"))
+        }
     )
     finalized = finalize_regimes(
-        user_regimes=regimes_dict,
-        derived_categoricals={},
+        user_regimes=frozendict(regimes_dict),
+        derived_categoricals=frozendict(),
         koopmans_aggregator=LinearAggregator(),
         certainty_equivalent=LinearExpectation(),
         laws=laws,
     )
     regimes = process_regimes(
         prepared_structure=build_prepared_structure(
-            user_regimes=finalized, laws=laws, ages=_AGES
+            regime_order=tuple(
+                sorted(
+                    regime_names_to_ids, key=lambda name: int(regime_names_to_ids[name])
+                )
+            ),
+            user_regimes=finalized,
+            laws=laws,
+            ages=_AGES,
         ),
         user_regimes=finalized,
         ages=_AGES,
@@ -258,17 +272,16 @@ def _solve_fixture() -> tuple[
         logger=get_logger(log_level="off"),
         enable_jit=False,
     ).value_functions
+    assert values_not_on_disk(solution)
     return regimes, regime_names_to_ids, flat_params, solution
 
 
 def _fold_output(
     *,
-    regimes: MappingProxyType[RegimeName, EngineRegime],
-    flat_params: MappingProxyType[RegimeName, MappingProxyType[QualifiedName, FloatND]],
+    regimes: frozendict[RegimeName, EngineRegime],
+    flat_params: frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
     solution: PeriodToRegimeToVArr,
-) -> tuple[
-    FloatND, MappingProxyType[RegimeName, MappingProxyType[RegimeName, FloatND]]
-]:
+) -> tuple[FloatND, frozendict[RegimeName, frozendict[RegimeName, FloatND]]]:
     """The edge's `Wbar` at the target's own nodes, and the value mappings.
 
     The substituted leaf holds the edge's operand channels, which the source
@@ -284,22 +297,29 @@ def _fold_output(
         regime_name="src",
         regimes=regimes,
         period=0,
-        next_regime_to_V_arr=solution[1],
-        base_state_action_spaces=base_state_action_spaces,
+        next_regime_to_V_arr=frozendict(solution[1]),
+        base_state_action_spaces=frozendict(base_state_action_spaces),
         period_to_regime_to_V_arr=solution,
         flat_params=flat_params,
     )
     edge = regimes["src"].gated_edges["target"]
-    supplied = {
-        **base_state_action_spaces["target"].states,
-        **flat_params["src"],
-        "period": jnp.int32(1),
-        "age": jnp.asarray(_AGES.period_to_age(1)),
-    }
+    # The engine folds on the target's device, where its declared reads bring
+    # every operand; with several devices the regimes' values sit on different
+    # ones, so this hand-assembled fold brings its operands there itself.
+    (target_device,) = substituted["target"].sharding.device_set
+    supplied = jax.device_put(
+        {
+            **base_state_action_spaces["target"].states,
+            **flat_params["src"],
+            "period": jnp.int32(1),
+            "age": jnp.asarray(_AGES.period_to_age(1)),
+        },
+        target_device,
+    )
     engine_values = {
         **supplied,
-        EDGE_REF_V_ARG: MappingProxyType(dict(solution[1])),
-        EDGE_REF_PARAMS_ARG: flat_params,
+        EDGE_REF_V_ARG: jax.device_put(frozendict(solution[1]), target_device),
+        EDGE_REF_PARAMS_ARG: jax.device_put(flat_params, target_device),
     }
     edge_fold = edge.fold_at(period=1).combine
     combine = edge_fold.combine
@@ -315,30 +335,34 @@ def _fold_output(
             reader=productmap(
                 func=reader.reader,
                 variables=reader.state_args,
-                batch_sizes=dict.fromkeys(reader.state_args, 0),
+                batch_sizes=frozendict.fromkeys(reader.state_args, 0),
             ),
         )
         for reader in edge_fold.projected_readers
     )
     projected = evaluate_projected_readers(
         readers=mapped_readers,
-        landing_states={
-            arg: supplied[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.state_args
-        },
-        other_values={
-            arg: engine_values[arg]
-            for reader in edge_fold.projected_readers
-            for arg in reader.other_args
-        },
+        landing_states=frozendict(
+            {
+                arg: supplied[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.state_args
+            }
+        ),
+        other_values=frozendict(
+            {
+                arg: engine_values[arg]
+                for reader in edge_fold.projected_readers
+                for arg in reader.other_args
+            }
+        ),
     )
     wbar = combine(
         **{EDGE_CHANNELS_ARG: substituted["target"]},
         **projected,
         **{
             name: supplied[name]
-            for name in get_union_of_args([combine])
+            for name in get_union_of_args(combine)
             if name != EDGE_CHANNELS_ARG and name not in projected
         },
     )
@@ -377,14 +401,12 @@ def test_router_writes_each_agent_its_own_projected_fallback_state() -> None:
     wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     states, _routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -421,14 +443,12 @@ def test_router_sends_every_dissolving_household_to_the_fallback_regime() -> Non
     _wbar, mappings = _fold_output(
         regimes=regimes, flat_params=flat_params, solution=solution
     )
-    next_states = MappingProxyType(
+    next_states = frozendict(
         {
-            "target": MappingProxyType(
+            "target": frozendict(
                 {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
             ),
-            "fallback": MappingProxyType(
-                {"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}
-            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
         }
     )
     _states, routed_ids, _routed_roles, _closed_masks = route_gated_edges(
@@ -451,3 +471,74 @@ def test_router_sends_every_dissolving_household_to_the_fallback_regime() -> Non
         np.asarray(routed_ids),
         np.full((2,), int(regime_names_to_ids["fallback"])),
     )
+
+
+def _route_both_households(
+    *,
+    regimes: frozendict[RegimeName, EngineRegime],
+    regime_names_to_ids: RegimeNamesToIds,
+    flat_params: frozendict[RegimeName, frozendict[QualifiedName, FloatND]],
+    mappings: frozendict[RegimeName, frozendict[RegimeName, FloatND]],
+) -> None:
+    next_states = frozendict(
+        {
+            "target": frozendict(
+                {"health": jnp.array([Health.frail, Health.robust], dtype=jnp.int32)}
+            ),
+            "fallback": frozendict({"transfer": jnp.full((2,), _UNWRITTEN_SETTLEMENT)}),
+        }
+    )
+    route_gated_edges(
+        fold_period=1,
+        regime=regimes["src"],
+        same_period_mappings=mappings,
+        next_states=next_states,
+        regime_names_to_ids=regime_names_to_ids,
+        new_agent_regime_ids=jnp.full(
+            (2,), regime_names_to_ids["target"], dtype=jnp.int32
+        ),
+        agents_in_regime=jnp.array([True, True]),
+        flat_params=flat_params,
+        own_member=jnp.full((2,), NO_ROLE, dtype=jnp.int32),
+        new_own_member=jnp.full((2,), NO_ROLE, dtype=jnp.int32),
+    )
+
+
+def test_the_edge_owns_its_population_calls_and_releases_them() -> None:
+    """The gate's and the leg's compiled calls live on the edge and die with it.
+
+    A second routing over the same population reuses both calls instead of
+    compiling them again, and dropping the edge frees them.
+    """
+    regimes, regime_names_to_ids, flat_params, solution = _solve_fixture()
+    _wbar, mappings = _fold_output(
+        regimes=regimes, flat_params=flat_params, solution=solution
+    )
+    edge = regimes["src"].gated_edges["target"]
+    identity = (_semantic_fingerprint(edge), hash(edge))
+    twin = replace(edge)
+    route = partial(
+        _route_both_households,
+        regimes=regimes,
+        regime_names_to_ids=regime_names_to_ids,
+        flat_params=flat_params,
+        mappings=mappings,
+    )
+    route()
+    built = edge.population_calls.entries
+    assert {key[0] for key in built} == {
+        edge.simulate_gate_evaluator_at(period=1),
+        edge.legs[0].fallback_state_projector,
+    }
+    route()
+    assert edge.population_calls.entries == built
+    assert (_semantic_fingerprint(edge), hash(edge)) == (identity)
+    assert edge == twin
+    assert replace(edge).population_calls.entries == frozendict()
+    restored = cloudpickle.loads(cloudpickle.dumps(edge))
+    assert restored.population_calls.entries == frozendict()
+
+    released = [weakref.ref(call) for call in built.values()]
+    del regimes, edge, route, built, mappings, solution
+    gc.collect()
+    assert all(ref() is None for ref in released)

@@ -82,8 +82,8 @@ def _bonus_model(constraints: dict[FunctionName, UserFunction] | None = None) ->
         solver=solver,
         liquid=dataclasses.replace(dcegm_retirement.liquid, resources="resources"),
         actions={
-            "consumption": dcegm_retirement.actions["consumption"],
             "take_bonus": DiscreteGrid(category_class=BonusChoice),
+            "consumption": dcegm_retirement.actions["consumption"],
         },
         functions={
             "utility": _bonus_utility,

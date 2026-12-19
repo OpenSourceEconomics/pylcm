@@ -25,10 +25,9 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final, cast
 
 import h5py
@@ -43,7 +42,15 @@ from _lcm.persistence.solution import (
     _require_nonnegative_exact_int,
     _require_positive_exact_int,
 )
-from _lcm.typing import JSONValue, RegimeName
+from _lcm.typing import (
+    FrozenJSONValue,
+    JSONValue,
+    ReadOnlyHostArray,
+    ReadOnlyRowHostArray,
+    RegimeName,
+    frozen_host_array,
+)
+from _lcm.utils.containers import freeze_json, thaw_json
 from lcm.exceptions import SolutionIntegrityError
 
 PLAN_FILE: Final = "plan.json"
@@ -73,20 +80,20 @@ class FragmentPanel:
     agent_batch_size: int
     """Rows of every chunk the job dispatched."""
 
-    rows: np.ndarray
+    rows: ReadOnlyRowHostArray
     """Original rows the job simulated, ascending."""
 
     regimes: tuple[tuple[RegimeName, tuple[int, ...]], ...]
     """Each regime of the raw results and its periods, in their order."""
 
-    leaves: MappingProxyType[LeafAddress, np.ndarray]
+    leaves: frozendict[LeafAddress, ReadOnlyHostArray]
     """Per `(regime, period, field, key)`, the rows of one raw-result leaf.
 
     `key` names an entry of a mapping field (`actions`, `states`) and is `None`
     for an array field. Leaves are in raw-result order.
     """
 
-    layouts: MappingProxyType[LeafAddress, MappingProxyType[str, JSONValue]]
+    layouts: frozendict[LeafAddress, frozendict[str, JSONValue]]
     """Per leaf, the JSON description of the device layout the job produced it on.
 
     Devices are positions in the model's selected devices, never device ids.
@@ -112,17 +119,17 @@ class Fragment:
     plan_id: str
     """Identifier of the plan the job ran."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """The model, parameter and build identity the job reproduced."""
 
-    execution: MappingProxyType[str, JSONValue]
+    execution: frozendict[str, JSONValue]
     """Backend, devices and budget the job ran on."""
 
     coordinates: tuple[Coordinate, ...]
     """Every solved `(period, regime)`, in the order the solve published them."""
 
-    values: MappingProxyType[int, MappingProxyType[Coordinate, np.ndarray]]
-    """Per code, its value block at each coordinate, in `coordinates` order."""
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]]
+    """Per code, its value blocks indexed by solved coordinate."""
 
     panel: FragmentPanel | None
     """The job's simulated rows, or `None` when the plan does not simulate."""
@@ -213,18 +220,20 @@ class _BytesWriter:
         path.write_bytes(self.payload)
 
 
-def array_checksum(*, identity: Mapping[str, JSONValue], array: np.ndarray) -> str:
+def array_checksum(
+    *, identity: frozendict[str, FrozenJSONValue], array: np.ndarray
+) -> str:
     """Hash one array together with its logical address and representation."""
-    return _array_checksum(identity=dict(identity), array=np.ascontiguousarray(array))
+    return _array_checksum(identity=identity, array=np.ascontiguousarray(array))
 
 
 @dataclass(frozen=True, kw_only=True)
 class _FragmentWriter:
     """Write one fragment without retaining its arrays in a function closure."""
 
-    header: Mapping[str, JSONValue]
+    header: frozendict[str, JSONValue]
     coordinates: tuple[Coordinate, ...]
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]]
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]]
     panel: FragmentPanel | None
 
     def __call__(self, path: Path) -> None:
@@ -241,9 +250,9 @@ class _FragmentWriter:
 def write_fragment(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Publish one job's fragment at `path` through an atomic rename.
@@ -287,12 +296,20 @@ def read_fragment(*, path: Path) -> Fragment:
         raise SolutionIntegrityError(msg) from error
 
 
+def _fragment_codes(raw: JSONValue) -> tuple[int, ...]:
+    """Read the job's declared block order on either side of the file boundary."""
+    return tuple(
+        _require_nonnegative_exact_int(value=code, label="fragment code")
+        for code in _require_exact_list(value=raw, label="fragment codes")
+    )
+
+
 def _write_fragment_file(
     *,
     path: Path,
-    header: Mapping[str, JSONValue],
+    header: frozendict[str, JSONValue],
     coordinates: tuple[Coordinate, ...],
-    values: Mapping[int, Mapping[Coordinate, np.ndarray]],
+    values: frozendict[int, frozendict[Coordinate, ReadOnlyHostArray]],
     panel: FragmentPanel | None,
 ) -> None:
     """Write the complete fragment to a path that is not yet public."""
@@ -307,15 +324,28 @@ def _write_fragment_file(
     with h5py.File(path, "w") as file:
         value_group = file.create_group(_VALUES)
         value_entries = cast("list[JSONValue]", manifest["values"])
-        for code, blocks in values.items():
-            for (period, regime), block in blocks.items():
+        codes = _fragment_codes(header["codes"])
+        if len(codes) != len(values) or set(codes) != values.keys():
+            raise SolutionIntegrityError(
+                "Fragment blocks must cover the declared codes."
+            )
+        for code in codes:
+            blocks = values[code]
+            if len(coordinates) != len(blocks) or set(coordinates) != blocks.keys():
+                raise SolutionIntegrityError(
+                    f"Code {code} must cover the declared fragment coordinates."
+                )
+            for period, regime in coordinates:
+                block = blocks[period, regime]
                 address = f"{len(value_entries):06d}"
-                identity = {
-                    "kind": "value",
-                    "code": int(code),
-                    "step": int(period),
-                    "regime": str(regime),
-                }
+                identity = frozendict(
+                    {
+                        "kind": "value",
+                        "code": int(code),
+                        "step": int(period),
+                        "regime": str(regime),
+                    }
+                )
                 value_entries.append(
                     _write_leaf(
                         group=value_group,
@@ -335,7 +365,7 @@ def _write_fragment_file(
                 "rows": _write_leaf(
                     group=panel_group,
                     address="rows",
-                    identity={"kind": "rows"},
+                    identity=frozendict({"kind": "rows"}),
                     array=panel.rows,
                 ),
                 "leaves": [
@@ -343,13 +373,15 @@ def _write_fragment_file(
                         **_write_leaf(
                             group=panel_group,
                             address=f"{index:06d}",
-                            identity={
-                                "kind": "panel",
-                                "regime": regime,
-                                "step": period,
-                                "field": field_name,
-                                "key": key,
-                            },
+                            identity=frozendict(
+                                {
+                                    "kind": "panel",
+                                    "regime": regime,
+                                    "step": period,
+                                    "field": field_name,
+                                    "key": key,
+                                }
+                            ),
                             array=array,
                         ),
                         "layout": dict(
@@ -357,7 +389,7 @@ def _write_fragment_file(
                         ),
                     }
                     for index, ((regime, period, field_name, key), array) in enumerate(
-                        panel.leaves.items()
+                        panel.leaves.items()  # noqa: MOR004 - payload addresses enter the fragment manifest
                     )
                 ],
             }
@@ -373,19 +405,21 @@ def _write_leaf(
     *,
     group: h5py.Group,
     address: str,
-    identity: Mapping[str, JSONValue],
+    identity: frozendict[str, JSONValue],
     array: np.ndarray,
-) -> dict[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Write one array and return its manifest entry."""
     contiguous = np.ascontiguousarray(array)
     group.create_dataset(address, data=contiguous)
-    return {
-        "dataset": f"{group.name.lstrip('/')}/{address}",
-        "identity": dict(identity),
-        "shape": list(contiguous.shape),
-        "dtype": contiguous.dtype.str,
-        "sha256": array_checksum(identity=identity, array=contiguous),
-    }
+    return frozendict(
+        {
+            "dataset": f"{group.name.lstrip('/')}/{address}",
+            "identity": dict(identity),
+            "shape": list(contiguous.shape),
+            "dtype": contiguous.dtype.str,
+            "sha256": _array_checksum(identity=freeze_json(identity), array=contiguous),
+        }
+    )
 
 
 def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
@@ -404,12 +438,12 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
             )
         )
     )
-    codes = tuple(
-        _require_nonnegative_exact_int(value=code, label="fragment code")
-        for code in _require_exact_list(value=manifest["codes"], label="fragment codes")
-    )
-    blocks: dict[int, dict[Coordinate, np.ndarray]] = {code: {} for code in codes}
-    for entry in cast("list[dict[str, JSONValue]]", manifest["values"]):
+    codes = _fragment_codes(manifest["codes"])
+    blocks: dict[int, dict[Coordinate, ReadOnlyHostArray]] = {
+        code: {} for code in codes
+    }
+    listed_coordinates: dict[int, list[Coordinate]] = {code: [] for code in codes}
+    for entry in _exact_objects(value=manifest["values"], label="fragment values"):
         identity = _require_exact_dict(
             value=entry["identity"], label=f"fragment {path.name} value address"
         )
@@ -441,27 +475,32 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
                 f"{(code, *coordinate)!r}."
             )
             raise SolutionIntegrityError(msg)
+        listed_coordinates[code].append(coordinate)
+        name = str(entry["dataset"])
+        if name in listed:
+            raise _listed_twice(path=path, name=name)
+        listed.add(name)
         blocks[code][coordinate] = _read_leaf(
-            path=path, file=file, entry=entry, listed=listed
+            path=path, file=file, name=name, entry=entry
         )
-    for code, code_blocks in blocks.items():
-        if tuple(code_blocks) != coordinates:
+    for code in codes:
+        if tuple(listed_coordinates[code]) != coordinates:
             msg = (
                 f"Fragment {path.name} lists the values of code {code} at "
-                f"{tuple(code_blocks)!r}, not at its coordinates {coordinates!r}."
+                f"{tuple(listed_coordinates[code])!r}, "
+                f"not at its coordinates {coordinates!r}."
             )
             raise SolutionIntegrityError(msg)
     panel_entry = manifest["panel"]
-    panel = (
-        None
-        if panel_entry is None
-        else _read_panel(
+    panel = None
+    if panel_entry is not None:
+        panel, panel_names = _read_panel(
             path=path,
             file=file,
-            entry=cast("dict[str, JSONValue]", panel_entry),
-            listed=listed,
+            entry=_require_exact_dict(value=panel_entry, label="fragment panel"),
+            listed=frozenset(listed),
         )
-    )
+        listed |= panel_names
     stored = _dataset_names(file=file) - {_MANIFEST}
     if stored != listed:
         msg = (
@@ -476,14 +515,15 @@ def _read_fragment_file(*, path: Path, file: h5py.File) -> Fragment:
         codes=codes,
         plan_sha256=str(manifest["plan_sha256"]),
         plan_id=str(manifest["plan_id"]),
-        identity=MappingProxyType(cast("dict[str, JSONValue]", manifest["identity"])),
-        execution=MappingProxyType(cast("dict[str, JSONValue]", manifest["execution"])),
+        identity=freeze_json(
+            _require_exact_dict(value=manifest["identity"], label="fragment identity")
+        ),
+        execution=_require_exact_dict(
+            value=manifest["execution"], label="fragment execution"
+        ),
         coordinates=coordinates,
-        values=MappingProxyType(
-            {
-                code: MappingProxyType(code_blocks)
-                for code, code_blocks in blocks.items()
-            }
+        values=frozendict(
+            {code: frozendict(code_blocks) for code, code_blocks in blocks.items()}
         ),
         panel=panel,
     )
@@ -506,8 +546,8 @@ _MANIFEST_KEYS: Final = frozenset(
 )
 
 
-def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
-    """Verify and parse a fragment's manifest."""
+def _read_manifest(*, path: Path, file: h5py.File) -> frozendict[str, FrozenJSONValue]:
+    """Verify and parse a fragment's manifest into frozen JSON."""
     dataset = file[_MANIFEST]
     if not isinstance(dataset, h5py.Dataset):
         msg = f"Fragment {path.name} has no manifest dataset."
@@ -534,18 +574,27 @@ def _read_manifest(*, path: Path, file: h5py.File) -> dict[str, JSONValue]:
             f"version {FORMAT_VERSION}."
         )
         raise SolutionIntegrityError(msg)
-    return manifest
+    return freeze_json(manifest)
+
+
+def _exact_objects(
+    *, value: JSONValue, label: str
+) -> tuple[frozendict[str, JSONValue], ...]:
+    """Return one exact JSON list of exact JSON objects."""
+    return tuple(
+        _require_exact_dict(value=item, label=label)
+        for item in _require_exact_list(value=value, label=label)
+    )
 
 
 def _read_leaf(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
-) -> np.ndarray:
-    """Read one listed array and verify its shape, dtype and checksum."""
-    name = str(entry["dataset"])
-    if name in listed:
-        msg = f"Fragment {path.name} references dataset {name!r} twice."
-        raise SolutionIntegrityError(msg)
-    listed.add(name)
+    *,
+    path: Path,
+    file: h5py.File,
+    name: str,
+    entry: frozendict[str, JSONValue],
+) -> ReadOnlyHostArray:
+    """Read the listed array `name` and verify its shape, dtype and checksum."""
     dataset = file[name]
     if not isinstance(dataset, h5py.Dataset):
         msg = f"Fragment {path.name} lists {name!r}, which is not a dataset."
@@ -561,34 +610,51 @@ def _read_leaf(
         or not isinstance(checksum, str)
         or len(checksum) != _SHA256_HEX_LENGTH
         or array_checksum(
-            identity=cast("Mapping[str, JSONValue]", entry["identity"]), array=array
+            identity=freeze_json(
+                _require_exact_dict(value=entry["identity"], label="leaf identity")
+            ),
+            array=array,
         )
         != checksum
     ):
         msg = (
             f"Fragment {path.name} fails the checksum of {name!r} "
-            f"({entry['identity']!r})."
+            f"({thaw_json(entry['identity'])!r})."
         )
         raise SolutionIntegrityError(msg)
+    # The verified bytes are what every reader of the fragment shares.
+    array.flags.writeable = False
     return array
 
 
+def _listed_twice(*, path: Path, name: str) -> SolutionIntegrityError:
+    """The error for a dataset two entries of one fragment list."""
+    msg = f"Fragment {path.name} references dataset {name!r} twice."
+    return SolutionIntegrityError(msg)
+
+
 def _read_panel(
-    *, path: Path, file: h5py.File, entry: Mapping[str, JSONValue], listed: set[str]
-) -> FragmentPanel:
-    """Read and verify a fragment's simulated rows."""
-    rows = _read_leaf(
-        path=path,
-        file=file,
-        entry=cast("dict[str, JSONValue]", entry["rows"]),
-        listed=listed,
-    )
-    if rows.ndim != 1 or rows.dtype != np.dtype(np.int64):
+    *,
+    path: Path,
+    file: h5py.File,
+    entry: frozendict[str, JSONValue],
+    listed: frozenset[str],
+) -> tuple[FragmentPanel, frozenset[str]]:
+    """Read and verify a fragment's simulated rows and the datasets they use."""
+    rows_entry = _require_exact_dict(value=entry["rows"], label="raw rows")
+    name = str(rows_entry["dataset"])
+    if name in listed:
+        raise _listed_twice(path=path, name=name)
+    claimed = {name}
+    stored_rows = _read_leaf(path=path, file=file, name=name, entry=rows_entry)
+    if stored_rows.ndim != 1 or stored_rows.dtype != np.dtype(np.int64):
         msg = f"Fragment {path.name} requires one-dimensional int64 original rows."
         raise SolutionIntegrityError(msg)
-    leaves: dict[LeafAddress, np.ndarray] = {}
-    layouts: dict[LeafAddress, MappingProxyType[str, JSONValue]] = {}
-    for leaf in cast("list[dict[str, JSONValue]]", entry["leaves"]):
+    # Already int64, so `astype` returns the same read-only array.
+    rows = frozen_host_array(stored_rows.astype(np.int64, copy=False))
+    leaves: dict[LeafAddress, ReadOnlyHostArray] = {}
+    layouts: dict[LeafAddress, frozendict[str, JSONValue]] = {}
+    for leaf in _exact_objects(value=entry["leaves"], label="raw leaves"):
         identity = _require_exact_dict(value=leaf["identity"], label="raw leaf address")
         if (
             set(identity) != {"kind", "regime", "step", "field", "key"}
@@ -608,11 +674,15 @@ def _read_panel(
         if address in leaves:
             msg = f"Fragment {path.name} publishes duplicate panel address {address!r}."
             raise SolutionIntegrityError(msg)
-        leaves[address] = _read_leaf(path=path, file=file, entry=leaf, listed=listed)
-        layouts[address] = MappingProxyType(
+        name = str(leaf["dataset"])
+        if name in listed or name in claimed:
+            raise _listed_twice(path=path, name=name)
+        claimed.add(name)
+        leaves[address] = _read_leaf(path=path, file=file, name=name, entry=leaf)
+        layouts[address] = frozendict(
             _require_exact_dict(value=leaf["layout"], label="raw leaf layout")
         )
-    return FragmentPanel(
+    panel = FragmentPanel(
         n_agents=_require_nonnegative_exact_int(
             value=entry["n_agents"], label="raw population count"
         ),
@@ -630,33 +700,31 @@ def _read_panel(
                     )
                 ),
             )
-            for regime, periods in cast("list[list[JSONValue]]", entry["regimes"])
+            for regime, periods in (
+                _require_exact_list(value=pair, label="raw regime")
+                for pair in _require_exact_list(
+                    value=entry["regimes"], label="raw regimes"
+                )
+            )
         ),
-        leaves=MappingProxyType(leaves),
-        layouts=MappingProxyType(layouts),
+        leaves=frozendict(leaves),
+        layouts=frozendict(layouts),
     )
+    return panel, frozenset(claimed)
 
 
-def _dataset_names(*, file: h5py.File) -> set[str]:
+def _dataset_names(*, file: h5py.File) -> frozenset[str]:
     """Return the path of every dataset in the file."""
-    collector = _DatasetNames(names=set())
-    file.visititems(collector)
-    return collector.names
-
-
-@dataclass(frozen=True, kw_only=True)
-class _DatasetNames:
-    """Collect dataset addresses during one HDF5 traversal."""
-
-    names: set[str]
+    names: set[str] = set()
 
     # keyword-only-exempt: library-callback=h5py.Group.visititems
-    def __call__(
-        self, name: str, item: h5py.Group | h5py.Dataset | h5py.Datatype
-    ) -> None:
+    def collect(name: str, item: h5py.Group | h5py.Dataset | h5py.Datatype) -> None:
         """Record the addresses of numerical datasets."""
         if isinstance(item, h5py.Dataset):
-            self.names.add(name)
+            names.add(name)
+
+    file.visititems(collect)
+    return frozenset(names)
 
 
 def _fsync_directory(*, directory: Path) -> None:

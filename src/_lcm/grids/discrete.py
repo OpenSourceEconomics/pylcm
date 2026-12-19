@@ -5,6 +5,7 @@ a strictly ascending sequence of numbers, whose positions are the codes. Stochas
 movement over the codes is declared with `StochasticTransition`, not here.
 """
 
+import functools
 import itertools
 import math
 from fractions import Fraction
@@ -24,6 +25,7 @@ from _lcm.grids.categorical import (
     _validate_discrete_grid,
     get_category_codes,
 )
+from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import GridInitializationError
 from lcm.typing import (
     BoolND,
@@ -54,21 +56,47 @@ class _DiscreteGrid(Grid):
     below, so a grid is either a category-class grid or a value grid.
     """
 
+    def __init__(
+        self,
+        *,
+        category_class: type[DataclassInstance] | None,
+        values: UserVector | None,
+        tolerance: float,
+    ) -> None:
+        """Build a category-class grid or a value grid, never both."""
+        if values is not None:
+            if category_class is not None:
+                raise GridInitializationError(
+                    "DiscreteGrid takes either `category_class` or `values`, not both."
+                )
+            self._init_from_values(values=values, tolerance=tolerance)
+            return
+        if category_class is None:
+            msg = "DiscreteGrid requires either `category_class` or `values`."
+            raise TypeError(msg)
+        if tolerance != 0.0:
+            raise GridInitializationError(
+                "`tolerance` applies only to a grid declared with float `values`."
+            )
+        self._init_from_category_class(category_class)
+
     def _init_from_category_class(
         self, category_class: type[DataclassInstance]
     ) -> None:
         """Validate and store a category class's names, codes and ordering."""
         _validate_discrete_grid(category_class)
         category_codes = get_category_codes(category_class)
-        self.__categories = tuple(category_codes)
+        self.__categories = tuple(
+            sorted(category_codes, key=lambda name: int(category_codes[name]))
+        )
         # Coerce `ScalarInt` codes to Python `int` for the `codes` property.
         # `codes` is the Python-side API (the tuple flows into dict/set
         # operations that need hashable members); the JAX-side representation
         # comes from `to_jax()`.
-        self.__codes = tuple(int(code) for code in category_codes.values())
+        self.__codes = tuple(int(category_codes[name]) for name in self.__categories)
         self.__ordered: bool = getattr(category_class, "_ordered", False)
         self.__values: _DeclaredValues | None = None
-        self.__nodes_by_dtype: dict[np.dtype, _Nodes] = {}
+        self.__nodes_by_dtype: SharedCache[np.dtype, _Nodes] = SharedCache()
         self.__tolerance = 0.0
         self.__holds_integers = False
 
@@ -95,7 +123,7 @@ class _DiscreteGrid(Grid):
         self.__values = declared
         self.__tolerance = tolerance
         self.__holds_integers = is_integer
-        self.__nodes_by_dtype = {}
+        self.__nodes_by_dtype = SharedCache()
         # Validated at the precision in force now; `values_to_jax` and every
         # other read build and validate the nodes again at a later precision.
         self.__nodes()
@@ -116,7 +144,7 @@ class _DiscreteGrid(Grid):
     @property
     def materialized_array_roots(self) -> tuple[_Nodes, ...]:
         """Expose only already materialized dtype-specific numerical cache roots."""
-        return tuple(self.__nodes_by_dtype.values())
+        return tuple(self.__nodes_by_dtype.entries.values())  # noqa: MOR002 - buffer roots for memory accounting
 
     @property
     def ordered(self) -> bool:
@@ -242,11 +270,15 @@ class _DiscreteGrid(Grid):
         dtype = np.dtype(
             jnp.int32 if self.__holds_integers else canonical_float_dtype()
         )
-        if dtype not in self.__nodes_by_dtype:
-            self.__nodes_by_dtype[dtype] = _build_nodes(
-                declared=self.__values, tolerance=self.__tolerance, dtype=dtype
-            )
-        return self.__nodes_by_dtype[dtype]
+        return self.__nodes_by_dtype.get_or_build(
+            key=dtype,
+            build=functools.partial(
+                _build_nodes,
+                declared=self.__values,
+                tolerance=self.__tolerance,
+                dtype=dtype,
+            ),
+        )
 
 
 class _Nodes(NamedTuple):

@@ -13,23 +13,14 @@ preserved within the sharded and unsharded parts of each group.
 """
 
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from _lcm.engine import VariableInfo, Variables
 from _lcm.grids import ContinuousGrid, Grid
 from _lcm.processes import _ContinuousStochasticProcess
-from _lcm.typing import StateName, StateOrActionName
+from _lcm.typing import ActionName, StateName, StateOrActionName
 from lcm.phased import Phased
-
-if TYPE_CHECKING:
-    from lcm.regime import Regime as UserRegime
-
-    type _RegimeClass = type[UserRegime]
-else:
-    # `lcm.__init__` binds `UserRegime` by calling `_bind_forward_refs`, so the
-    # class is not yet resolvable when that call is checked.
-    type _RegimeClass = object
+lazy from lcm.regime import Regime as UserRegime
 
 
 def from_regime(
@@ -52,18 +43,19 @@ def from_regime(
     """
     raw_info = _raw_variable_info(user_regime)
     ordered_names = _ordered_state_action_names(
-        info=raw_info, sharded_state_names=sharded_state_names
+        info=raw_info,
+        state_order=user_regime.state_order,
+        action_order=user_regime.action_order,
+        sharded_state_names=sharded_state_names,
     )
-    return Variables(
-        info=MappingProxyType({name: raw_info[name] for name in ordered_names})
-    )
+    return Variables(info=raw_info, order=ordered_names)
 
 
 def get_grids(
     *,
     user_regime: UserRegime,
     sharded_state_names: frozenset[StateName] = frozenset(),
-) -> MappingProxyType[StateOrActionName, Grid]:
+) -> frozendict[StateOrActionName, Grid]:
     """Create a mapping of grid objects for each variable in the regime.
 
     Args:
@@ -80,7 +72,7 @@ def get_grids(
         user_regime=user_regime, sharded_state_names=sharded_state_names
     )
     raw_variables = _grid_states(user_regime) | dict(user_regime.actions)
-    return MappingProxyType(
+    return frozendict(
         {name: grid for name in variables if (grid := raw_variables[name]) is not None}
     )
 
@@ -105,10 +97,16 @@ def simulate_variables_from_regime(
         )
         for name, grid in carried_state_grids(user_regime).items()
     }
-    return Variables(info=MappingProxyType({**solve_variables.info, **carried_info}))
+    return Variables(
+        info=frozendict({**solve_variables.info, **carried_info}),
+        order=(
+            *solve_variables.order,
+            *(name for name in user_regime.state_order if name in carried_info),
+        ),
+    )
 
 
-def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:
+def carried_state_grids(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     """Return the simulate-phase grids of the regime's carried states.
 
     Carried states — declared via `Phased(solve=..., simulate=Grid)` — are
@@ -116,47 +114,38 @@ def carried_state_grids(user_regime: UserRegime) -> dict[StateName, Grid]:
     is the simulate-phase domain used to seed, classify, and validate the
     carried-forward value.
     """
-    return {
-        name: cast("Grid", spec.simulate)
-        for name, spec in user_regime.states.items()
-        if isinstance(spec, Phased) and callable(spec.solve)
-    }
+    return frozendict(
+        {
+            name: cast("Grid", spec.simulate)
+            for name, spec in user_regime.states.items()
+            if isinstance(spec, Phased) and callable(spec.solve)
+        }
+    )
 
 
-def _bind_forward_refs(*, regime_cls: _RegimeClass) -> None:
-    """Bind `UserRegime` into this module's globals.
-
-    The package claw rewrites string annotations on `from_regime`,
-    `get_grids`, and similar helpers into runtime forward references
-    resolved against this module's globals. `lcm.__init__` calls this
-    helper once the user-facing `Regime` is loaded so the refs resolve
-    at call time without depending on an ad-hoc assignment from outside
-    the module.
-    """
-    globals()["UserRegime"] = regime_cls
-
-
-def _grid_states(user_regime: UserRegime) -> dict[StateName, Grid]:
+def _grid_states(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     """Return the regime's states that are plain grids, excluding carried states.
 
     A carried state (declared via `Phased(solve=..., simulate=Grid)`) is a
     derived function in the solve phase, not a grid dimension, so it is
     omitted from the solve-phase state grids and variable info.
     """
-    return {
-        name: spec.solve if isinstance(spec, Phased) else spec
-        for name, spec in user_regime.states.items()
-        if isinstance(spec, Grid)
-        or (
-            isinstance(spec, Phased)
-            and isinstance(spec.solve, _ContinuousStochasticProcess)
-        )
-    }
+    return frozendict(
+        {
+            name: spec.solve if isinstance(spec, Phased) else spec
+            for name, spec in user_regime.states.items()
+            if isinstance(spec, Grid)
+            or (
+                isinstance(spec, Phased)
+                and isinstance(spec.solve, _ContinuousStochasticProcess)
+            )
+        }
+    )
 
 
 def _raw_variable_info(
     user_regime: UserRegime,
-) -> dict[StateOrActionName, VariableInfo]:
+) -> frozendict[StateOrActionName, VariableInfo]:
     """Derive `VariableInfo` for every state and action variable."""
     variables = _grid_states(user_regime) | dict(user_regime.actions)
     info: dict[StateOrActionName, VariableInfo] = {}
@@ -169,14 +158,16 @@ def _raw_variable_info(
             topology="continuous" if is_continuous else "discrete",
             is_process=is_process,
         )
-    return info
+    return frozendict(info)
 
 
 def _ordered_state_action_names(
     *,
-    info: dict[StateOrActionName, VariableInfo],
+    info: frozendict[StateOrActionName, VariableInfo],
+    state_order: tuple[StateName, ...],
+    action_order: tuple[ActionName, ...],
     sharded_state_names: frozenset[StateName],
-) -> list[StateOrActionName]:
+) -> tuple[StateOrActionName, ...]:
     """Order variables: discrete states, continuous states, actions.
 
     Each state topology group puts explicitly sharded states first and keeps
@@ -189,23 +180,22 @@ def _ordered_state_action_names(
     discrete_states = sorted(
         (
             name
-            for name, var_info in info.items()
-            if var_info.kind == "state" and var_info.topology == "discrete"
+            for name in state_order
+            if name in info and info[name].topology == "discrete"
         ),
         key=state_sort_key,
     )
     continuous_states = sorted(
         (
             name
-            for name, var_info in info.items()
-            if var_info.kind == "state" and var_info.topology == "continuous"
+            for name in state_order
+            if name in info and info[name].topology == "continuous"
         ),
         key=state_sort_key,
     )
-    actions = [name for name, var_info in info.items() if var_info.kind == "action"]
 
-    ordered = [*discrete_states, *continuous_states, *actions]
-    if set(ordered) != set(info):
+    ordered = (*discrete_states, *continuous_states, *action_order)
+    if len(ordered) != len(info) or set(ordered) != set(info):
         raise ValueError("Order and index do not match.")
     return ordered
 

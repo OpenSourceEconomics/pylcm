@@ -12,8 +12,8 @@ user's functions; JAX traces it and XLA compiles it. The compiler never writes j
   stream over the action it reduces (`lax.fori_loop` with a running max).
 """
 
+import dataclasses
 import math
-from collections.abc import Iterable, Mapping
 
 import jax
 import jax.numpy as jnp
@@ -21,16 +21,16 @@ import numpy as np
 
 from _lcm.bellman_compiler.backend.planner import BellmanPlan
 from _lcm.bellman_compiler.frontend.context import ModelContext
-from _lcm.bellman_compiler.ir import params
 from _lcm.bellman_compiler.ir.graph import (
     FactorFunction,
     Period,
     VarName,
     carries_member_axis,
+    read_only_grid,
 )
-from _lcm.bellman_compiler.ir.params import FlatParamsView
+from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step, StepId
-from _lcm.bellman_compiler.primitives import EvalContext
+from _lcm.bellman_compiler.primitives import PRIMITIVES, EvalContext
 from _lcm.bellman_compiler.primitives import run_step as run_step_by_rule
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.bellman_compiler.primitives.env import (
@@ -44,7 +44,7 @@ from _lcm.bellman_compiler.primitives.env import (
 from _lcm.bellman_compiler.primitives.env import as_table as _table
 from _lcm.bellman_compiler.primitives.env import slice_table as _slice_obj
 from _lcm.bellman_compiler.primitives.env import value_of as _value
-from _lcm.typing import ArgumentTree
+from _lcm.typing import ArgumentTree, ReadOnlyHostArray
 from lcm.typing import (
     FloatND,
     RegimeName,
@@ -62,17 +62,22 @@ class Program:
     def __init__(self, *, plan: BellmanPlan) -> None:
         self.plan = plan
         self.ir = plan.ir
-        self.order = tuple(self.ir.vars)
+        self.order = self.ir.axis_order
         self.schedule = plan.schedule
         self.depth = plan.placement()
-        self.consumers: dict[StepId, list[StepId]] = {}
+        consumers: dict[StepId, list[StepId]] = {}
         for s in plan.steps:
             for i in s.inputs:
-                self.consumers.setdefault(i, []).append(s.id)
+                consumers.setdefault(i, []).append(s.id)
+        self.consumers: frozendict[StepId, tuple[StepId, ...]] = frozendict(
+            {i: tuple(c) for i, c in consumers.items()}
+        )
         # numpy, made jax arrays at each call: an array made while some caller traces
         # (the first call may run inside one) belongs to that trace, and a later trace
         # reusing this program would take it as an input JAX does not account for
-        self.full_grids = {v: np.asarray(var.values) for v, var in self.ir.vars.items()}
+        self.full_grids: frozendict[VarName, ReadOnlyHostArray] = frozendict(
+            {v: read_only_grid(var.values) for v, var in self.ir.vars.items()}
+        )
 
     def __call__(
         self,
@@ -94,7 +99,7 @@ class Program:
             period=period,
             next_regime_to_V_arr=next_regime_to_V_arr,
             flat_params=flat_params,
-            grids=self._grids(grids),
+            grids=self._grids(frozendict(grids)),
         )
         return _value(_table(env["V"]))
 
@@ -118,11 +123,13 @@ class Program:
         )
         return _table(env["V"])
 
-    def _grids(self, grids: Grids) -> dict[VarName, ValueND]:
-        return {
-            **{v: jnp.asarray(x) for v, x in self.full_grids.items()},
-            **{k: jnp.asarray(grids[k]) for k in self.ir.states + self.ir.actions},
-        }
+    def _grids(self, grids: Grids) -> Grids:
+        return frozendict(
+            {
+                **{v: jnp.asarray(x) for v, x in self.full_grids.items()},
+                **{k: jnp.asarray(grids[k]) for k in self.ir.states + self.ir.actions},
+            }
+        )
 
     def _run_all(
         self,
@@ -132,29 +139,37 @@ class Program:
         flat_params: FlatParamsView,
         grids: Grids,
     ) -> Env:
-        with params.runtime(flat_params):
-            return self._run(
-                level=0,
-                steps=list(self.plan.steps),
-                env={},
-                grids=grids,
-                blocks={},
-                period=period,
-                v_next=next_regime_to_V_arr,
-            )
+        return self._run(
+            level=0,
+            steps=self.plan.steps,
+            env=frozendict(),
+            grids=grids,
+            blocks=frozendict(),
+            period=period,
+            v_next=next_regime_to_V_arr,
+            params=Params(flat=flat_params),
+        )
 
     def _run(
         self,
         *,
         level: int,
-        steps: list[Step],
+        steps: tuple[Step, ...],
         env: Env,
         grids: Grids,
         blocks: Blocks,
         period: Period,
         v_next: ValueInputs,
+        params: Params,
     ) -> Env:
+        """Return `env` and the tables of `steps`, run in the loops from `level` on.
+
+        The tables fill a working dict step by step; each step reads only its own
+        inputs' tables, taken from it as they stand.
+        """
         ir, depth = self.ir, self.depth
+        # working table of this level, filled step by step and frozen on return
+        table = dict(env)
 
         ctx = EvalContext(
             ir=ir,
@@ -164,46 +179,58 @@ class Program:
             period=period,
             v_next=v_next,
             schedule=self.schedule,
+            params=params,
         )
 
         def run_step(s: Step) -> EnvTable:
-            return run_step_by_rule(ctx=ctx, step=s, env=env)
+            return run_step_by_rule(
+                primitives=PRIMITIVES,
+                ctx=ctx,
+                step=s,
+                env=frozendict({i: table[i] for i in s.inputs}),
+            )
 
         if level == len(self.schedule.loops):
             for s in steps:
-                env[s.id] = run_step(s)
-            return env
+                table[s.id] = run_step(s)
+            return frozendict(table)
         axis, width = self.schedule.loops[level]
         outer = [s for s in steps if depth[s.id] == level]
-        inner = [s for s in steps if depth[s.id] > level]
+        inner = tuple(s for s in steps if depth[s.id] > level)
         inner_ids = {s.id for s in inner}
         for s in outer:
             if any(i in inner_ids for i in s.inputs):
                 msg = f"{s.id} reads a table built inside the loop over {axis}"
                 raise ValueError(msg)
-            env[s.id] = run_step(s)
+            table[s.id] = run_step(s)
+        outer_env = frozendict(table)
         needed = [
             s.id
             for s in inner
             if s.id == "V"
-            or any(c not in inner_ids for c in self.consumers.get(s.id, []))
+            or any(c not in inner_ids for c in self.consumers.get(s.id, ()))
         ]
         out_axes: dict[StepId, tuple[tuple[VarName, ...], bool]] = {}
 
-        def body(b: ScalarInt) -> list[tuple[ValueND, ValueND]]:
+        def body(b: ScalarInt) -> tuple[tuple[ValueND, ValueND], ...]:
             start = b * width
-            here = {axis: (start, width)}
+            here = frozendict({axis: (start, width)})
             out = self._run(
                 level=level + 1,
                 steps=inner,
-                env={k: _slice_obj(obj=v, blocks=here) for k, v in env.items()},
-                grids={
-                    **grids,
-                    axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width),
-                },
-                blocks={**blocks, **here},
+                env=frozendict(
+                    {k: _slice_obj(obj=v, blocks=here) for k, v in outer_env.items()}
+                ),
+                grids=frozendict(
+                    {
+                        **grids,
+                        axis: jax.lax.dynamic_slice_in_dim(grids[axis], start, width),
+                    }
+                ),
+                blocks=frozendict({**blocks, **here}),
                 period=period,
                 v_next=v_next,
+                params=params,
             )
             res = []
             for i in needed:
@@ -215,7 +242,7 @@ class Program:
                         tab.feas if tab.feas is not None else jnp.zeros((), bool),
                     )
                 )
-            return res
+            return tuple(res)
 
         stacked = jax.lax.map(
             body, jnp.arange(ir.vars[axis].size // width, dtype=jnp.int32)
@@ -223,12 +250,12 @@ class Program:
         for i, (value, feas) in zip(needed, stacked, strict=True):
             axes, has_feas = out_axes[i]
             k = axes.index(axis)
-            env[i] = tb.Table(
+            table[i] = tb.Table(
                 _merge(x=value, axis=k),
                 axes,
                 _merge(x=feas, axis=k) if has_feas else None,
             )
-        return env
+        return frozendict(table)
 
 
 def emit(plan: BellmanPlan) -> Program:
@@ -256,7 +283,7 @@ def _abstract(tree: ArgumentTree) -> ArgumentTree:
 def compile_and_measure(
     *,
     fn: Program,
-    v_specs: Mapping[RegimeName, jax.ShapeDtypeStruct],
+    v_specs: frozendict[RegimeName, jax.ShapeDtypeStruct],
     example: ProgramArguments,
 ) -> tuple[jax.stages.Compiled, int]:
     """Compile for the example's input shapes; return it and the bytes it needs.
@@ -265,10 +292,15 @@ def compile_and_measure(
     (`arguments`), so it serves every parameter vector of the same shapes.
     """
     jitted = jax.jit(lambda kw: fn(**kw))
-    specs = jax.tree.map(
-        lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype), example
+    specs = frozendict(
+        {
+            **jax.tree.map(
+                lambda x: jax.ShapeDtypeStruct(np.shape(x), jnp.asarray(x).dtype),
+                example,
+            ),
+            "next_regime_to_V_arr": v_specs,
+        }
     )
-    specs["next_regime_to_V_arr"] = dict(v_specs)
     compiled = jitted.lower(specs).compile()
     mem = compiled.memory_analysis()
     need = (
@@ -281,14 +313,16 @@ def arguments(
     *, ctx: ModelContext, period: int, v_next: ValueInputs
 ) -> ProgramArguments:
     """Return the program's inputs, laid out like GridSearch's CoreProgram's."""
-    return {
-        **{name: jnp.asarray(ctx.grids[name]) for name in ctx.state_names},
-        **{name: jnp.asarray(ctx.grids[name]) for name in ctx.action_names},
-        "next_regime_to_V_arr": dict(v_next),
-        "flat_params": ctx.flat,
-        "period": jnp.asarray(period, jnp.int32),
-        "age": jnp.asarray(ctx.ages[period]),
-    }
+    return frozendict(
+        {
+            **{name: jnp.asarray(ctx.grids[name]) for name in ctx.state_names},
+            **{name: jnp.asarray(ctx.grids[name]) for name in ctx.action_names},
+            "next_regime_to_V_arr": v_next,
+            "flat_params": ctx.flat,
+            "period": jnp.asarray(period, jnp.int32),
+            "age": jnp.asarray(ctx.ages[period]),
+        }
+    )
 
 
 def without_members_axis(*, v: FloatND, rank: int, target: RegimeName) -> FloatND:
@@ -307,8 +341,8 @@ def without_members_axis(*, v: FloatND, rank: int, target: RegimeName) -> FloatN
 
 
 def v_specs(
-    *, ctx: ModelContext, targets: Iterable[RegimeName]
-) -> dict[RegimeName, jax.ShapeDtypeStruct]:
+    *, ctx: ModelContext, targets: tuple[RegimeName, ...]
+) -> frozendict[RegimeName, jax.ShapeDtypeStruct]:
     """Return each target's next-period value shape: its states, then its members.
 
     A target of one member is read without its member axis.
@@ -321,12 +355,12 @@ def v_specs(
             (*(np.shape(target.grids[s])[0] for s in target.state_names), *members),
             jnp.result_type(float),
         )
-    return out
+    return frozendict(out)
 
 
 # Measured chunk workspaces of one regime and period group, by factor source,
 # interpolation and scope.
-type ChunkWorkspaces = dict[tuple[str, bool, tuple[VarName, ...]], int]
+type ChunkWorkspaces = frozendict[tuple[str, bool, tuple[VarName, ...]], int]
 
 
 def attach_chunk_workspace(
@@ -335,22 +369,25 @@ def attach_chunk_workspace(
     ctx: ModelContext,
     period: int,
     workspaces: ChunkWorkspaces,
-) -> None:
+) -> tuple[BellmanPlan, ChunkWorkspaces]:
     """Measure, with XLA, the memory of one chunk of every build evaluated in chunks.
 
     A chunked build (`_evaluate`, more than `EVAL_CHUNK` points) holds one chunk of its
     body's intermediates at a time; how many XLA keeps alive depends on the body (what
     fuses), so it is measured rather than guessed: one small compile per build. The
-    measurements are kept in `workspaces`, which the caller shares between the
-    candidate plans of one context (one regime and period group) only, so a body is
-    never planned with another model's measurement. The planner reads the result from
-    `ir.hooks.chunk_workspace`.
+    measurements already taken are passed in `workspaces`, and the function returns
+    them with its own added; the caller shares them between the candidate plans of
+    one context (one regime and period group) only, so a body is never planned with
+    another model's measurement. Returns the plan with its steps' workspaces
+    (`BellmanPlan.chunk_workspace`, which the cost model reads) and the measurements;
+    `plan` itself, and every other candidate, keeps its estimate.
     """
     ir = plan.ir
     if ir.hooks is None:
-        return
-    ws = ir.hooks.chunk_workspace
-    args = arguments(ctx=ctx, period=period, v_next={})
+        return plan, workspaces
+    ws = dict(plan.chunk_workspace)
+    measured = dict(workspaces)
+    args = arguments(ctx=ctx, period=period, v_next=frozendict())
     full = {v: jnp.asarray(var.values) for v, var in ir.vars.items()}
     for s in plan.steps:
         f = s.factor
@@ -364,7 +401,7 @@ def attach_chunk_workspace(
         if n <= EVAL_CHUNK:
             continue
         key = (f.source, f.interp, scope)
-        if key not in workspaces:
+        if key not in measured:
             fn = f.fn
 
             def chunk(
@@ -377,18 +414,24 @@ def attach_chunk_workspace(
                 sizes: tuple[int, ...] = sizes,
                 n: int = n,
             ) -> ValueND:
-                with params.runtime(flat_params):
-                    g = {**full, **grids}
-                    ids = jnp.minimum(jnp.arange(EVAL_CHUNK), n - 1)
-                    idx = jnp.unravel_index(ids, sizes)
-                    xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
-                    return jax.vmap(
-                        lambda *x: jnp.asarray(
-                            fn(values=dict(zip(scope, x, strict=True)), period=period)
+                params = Params(flat=flat_params)
+                g = {**full, **grids}
+                ids = jnp.minimum(jnp.arange(EVAL_CHUNK), n - 1)
+                idx = jnp.unravel_index(ids, sizes)
+                xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
+                return jax.vmap(
+                    lambda *x: jnp.asarray(
+                        fn(
+                            values=frozendict(zip(scope, x, strict=True)),
+                            period=period,
+                            params=params,
                         )
-                    )(*xs)
+                    )
+                )(*xs)
 
-            grids = {k: args[k] for k in ir.states + ir.actions if k in args}
+            grids = frozendict(
+                {k: args[k] for k in ir.states + ir.actions if k in args}
+            )
             compiled = (
                 jax.jit(chunk)
                 .lower(
@@ -399,7 +442,10 @@ def attach_chunk_workspace(
                 .compile()
             )
             m = compiled.memory_analysis()
-            workspaces[key] = (
+            measured[key] = (
                 int(m.temp_size_in_bytes + m.output_size_in_bytes) if m else 0
             )
-        ws[s.id] = workspaces[key]
+        ws[s.id] = measured[key]
+    return dataclasses.replace(plan, chunk_workspace=frozendict(ws)), frozendict(
+        measured
+    )

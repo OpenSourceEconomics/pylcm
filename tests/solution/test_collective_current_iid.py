@@ -40,7 +40,16 @@ from lcm.composition_actions import PCOnActions
 from lcm.exceptions import ExecutionPlanningError, RegimeInitializationError
 from lcm.shocks import Discrete, Normal, ShockGroup, UserNodes
 from lcm.solver_api import SolutionResult
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 from tests.solution import test_composition_action_reference_household as reference
 from tests.solution import test_public_composition_action_queries as public
@@ -77,11 +86,13 @@ def _wage_value(wage_node_code: IntND) -> FloatND:
     return 2.0 * wage_node_code - 1.0
 
 
-def _female(*, action: IntND, eps: FloatND, wealth: FloatND) -> FloatND:
+def _female(
+    *, action: DiscreteAction, eps: FloatND, wealth: ContinuousState
+) -> FloatND:
     return wealth + jnp.where(action == 0, 5.0 + 5 * eps, 6.0)
 
 
-def _male(*, action: IntND, eps: FloatND, wealth: FloatND) -> FloatND:
+def _male(*, action: DiscreteAction, eps: FloatND, wealth: ContinuousState) -> FloatND:
     return wealth + jnp.where(action == 0, 5.0 - 5 * eps, 2.0)
 
 
@@ -119,6 +130,7 @@ def _model(
                     objective=ParetoObjective(weights={"f": 1.0, "m": 0.0})
                     if zero_weight
                     else None,
+                    tie_order=("m", "f") if reverse else ("f", "m"),
                 )
             },
             shocks=("innovation",),
@@ -196,54 +208,58 @@ def test_common_policy_is_routed_before_current_node_integration(
     )
 
 
-def _single_f(*, experience: IntND, work: IntND, z: FloatND) -> FloatND:
+def _single_f(
+    *, experience: DiscreteState, work: DiscreteAction, z: FloatND
+) -> FloatND:
     return 1 + work * (2 + experience + z) + 2.5 * (1 - work)
 
 
-def _single_m(*, experience: IntND, work: IntND, z: FloatND) -> FloatND:
+def _single_m(
+    *, experience: DiscreteState, work: DiscreteAction, z: FloatND
+) -> FloatND:
     return 1 + work * (3 + experience + z) + 2.5 * (1 - work)
 
 
 def _consumption(
     *,
-    experience_f: IntND,
-    experience_m: IntND,
-    work_f: IntND,
-    work_m: IntND,
+    experience_f: DiscreteState,
+    experience_m: DiscreteState,
+    work_f: DiscreteAction,
+    work_m: DiscreteAction,
     z: FloatND,
-) -> FloatND:
+) -> ContinuousAction:
     return 1 + work_f * (2 + experience_f + z) + work_m * (3 + experience_m + z)
 
 
-def _couple_f(*, consumption: FloatND, work_f: IntND) -> FloatND:
+def _couple_f(*, consumption: ContinuousAction, work_f: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.5 * (1 - work_f) + 1
 
 
-def _couple_m(*, consumption: FloatND, work_m: IntND) -> FloatND:
+def _couple_m(*, consumption: ContinuousAction, work_m: DiscreteAction) -> FloatND:
     return consumption / 2 + 2.5 * (1 - work_m) + 1
 
 
-def _experience(experience: IntND) -> IntND:
+def _experience(experience: DiscreteState) -> IntND:
     return experience
 
 
-def _experience_f(experience_f: IntND) -> IntND:
+def _experience_f(experience_f: DiscreteState) -> IntND:
     return experience_f
 
 
-def _experience_m(experience_m: IntND) -> IntND:
+def _experience_m(experience_m: DiscreteState) -> IntND:
     return experience_m
 
 
-def _next_experience(*, experience: IntND, work: IntND) -> IntND:
+def _next_experience(*, experience: DiscreteState, work: DiscreteAction) -> IntND:
     return jnp.minimum(experience + work, 2)
 
 
-def _next_f(*, experience_f: IntND, work_f: IntND) -> IntND:
+def _next_f(*, experience_f: DiscreteState, work_f: DiscreteAction) -> IntND:
     return jnp.minimum(experience_f + work_f, 2)
 
 
-def _next_m(*, experience_m: IntND, work_m: IntND) -> IntND:
+def _next_m(*, experience_m: DiscreteState, work_m: DiscreteAction) -> IntND:
     return jnp.minimum(experience_m + work_m, 2)
 
 
@@ -285,16 +301,16 @@ def _household_model() -> Model:
     regimes = {
         **singles,
         "couple": Regime(
-            states={"experience_f": experience, "experience_m": experience},
-            actions={"work_f": work, "work_m": work},
+            states={"experience_m": experience, "experience_f": experience},
+            actions={"work_m": work, "work_f": work},
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _couple_f, "m": _couple_m}
+                    utilities={"m": _couple_m, "f": _couple_f}, tie_order=("f", "m")
                 ),
                 "consumption": _consumption,
                 "z": _wage_value,
             },
-            state_transitions={"experience_f": _next_f, "experience_m": _next_m},
+            state_transitions={"experience_m": _next_m, "experience_f": _next_f},
             shocks=("wage",),
             composition_action=CompositionAction(
                 destinations={
@@ -509,7 +525,7 @@ def _check_household_replay(
     assert moves == {"marry", "divorce"}
 
 
-def _hidden_target(*, action: IntND, x: FloatND, y: FloatND) -> FloatND:
+def _hidden_target(*, action: DiscreteAction, x: FloatND, y: FloatND) -> FloatND:
     return 2.0 + action * (x + y)
 
 
@@ -529,6 +545,7 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
     """Caller observations preserve independent hidden rows or refuse conditioning."""
     joint = ShockGroup(
         shocks={"x": Normal(mu=0, sigma=1), "y": Normal(mu=0, sigma=1)},
+        order=("y", "x"),
         **({"correlation": ((1.0, 0.5), (0.5, 1.0))} if correlated else {}),
         nodes=UserNodes(
             nodes=np.asarray([[-1.0, -1.0], [1.0, 1.0]]), weights=np.asarray([0.5, 0.5])
@@ -542,7 +559,8 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
                         utilities=dict.fromkeys(
                             ("f", "m"),
                             _observing_source if observed else _hidden_source,
-                        )
+                        ),
+                        tie_order=("f", "m"),
                     )
                 },
                 shocks=("innovation", "joint") if observed else ("innovation",),
@@ -708,13 +726,21 @@ def test_collective_native_budget_includes_member_banks() -> None:
 
 
 def _female_offer(
-    *, action: IntND, wealth: FloatND, married_last_period: IntND, offer_f_code: IntND
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+    offer_f_code: IntND,
 ) -> FloatND:
     return 20.0 - 14.0 * action + offer_f_code + 0 * wealth + 0 * married_last_period
 
 
 def _male_offer(
-    *, action: IntND, wealth: FloatND, married_last_period: IntND, offer_m_code: IntND
+    *,
+    action: DiscreteAction,
+    wealth: ContinuousState,
+    married_last_period: DiscreteState,
+    offer_m_code: IntND,
 ) -> FloatND:
     return 4.0 + 2.0 * action + offer_m_code + 0 * wealth + 0 * married_last_period
 
@@ -740,7 +766,8 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
             shocks=("offers",),
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _female_offer, "m": _male_offer}
+                    utilities={"m": _male_offer, "f": _female_offer},
+                    tie_order=("f", "m"),
                 )
             },
         ),
@@ -753,8 +780,9 @@ def test_formation_shares_both_current_offers_at_mapped_marital_history(
                 "offers": ShockGroup(
                     shocks={
                         name: Discrete(categories=public._Offer, probs=(0.5, 0.5))
-                        for name in ("offer_f", "offer_m")
-                    }
+                        for name in ("offer_m", "offer_f")
+                    },
+                    order=("offer_f", "offer_m"),
                 )
             },
             n_periods=1,
@@ -798,24 +826,30 @@ class _CoupleRegimes:
     couple_terminal: ScalarInt
 
 
-def _iid_income(*, work: IntND, eps: FloatND) -> FloatND:
+def _iid_income(*, work: DiscreteAction, eps: FloatND) -> FloatND:
     return work * (1.0 + 0.5 * eps)
 
 
-def _iid_female(*, consumption: FloatND, work: IntND, eps: FloatND) -> FloatND:
+def _iid_female(
+    *, consumption: ContinuousAction, work: DiscreteAction, eps: FloatND
+) -> FloatND:
     return jnp.log(consumption) + 1.2 * (1 - work) + 0.3 * eps * work
 
 
-def _iid_male(*, consumption: FloatND, work: IntND, eps: FloatND) -> FloatND:
+def _iid_male(
+    *, consumption: ContinuousAction, work: DiscreteAction, eps: FloatND
+) -> FloatND:
     return jnp.sqrt(consumption) - 0.2 * eps * work + 0.1 * work
 
 
-def _iid_budget(*, consumption: FloatND, wealth: FloatND, income: FloatND) -> BoolND:
+def _iid_budget(
+    *, consumption: ContinuousAction, wealth: ContinuousState, income: FloatND
+) -> BoolND:
     return consumption <= wealth + income
 
 
 def _iid_next_wealth(
-    *, wealth: FloatND, consumption: FloatND, income: FloatND
+    *, wealth: ContinuousState, consumption: ContinuousAction, income: FloatND
 ) -> FloatND:
     return wealth + income - consumption
 
@@ -839,7 +873,8 @@ def _iid_household(*, unavailable_composition_action: bool) -> Model:
             },
             functions={
                 "utility": CollectiveUtility(
-                    utilities={"f": _iid_female, "m": _iid_male},
+                    utilities={"m": _iid_male, "f": _iid_female},
+                    tie_order=("f", "m"),
                     objective=ParetoObjective(weights={"f": 0.4, "m": 0.6}),
                 ),
                 "income": _iid_income,

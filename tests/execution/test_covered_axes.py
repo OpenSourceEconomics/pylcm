@@ -55,7 +55,9 @@ def test_bootstrap_widths_covers_a_named_axis_the_power_of_two_leaves_a_remainde
 ) -> None:
     """A covered axis seeds at its extent exactly when the power of two leaves a
     remainder and the extent is within the bootstrap cap."""
-    widths = bootstrap_widths(axes=(_axis(extent=extent),), covered_axes=("cell",))
+    widths = bootstrap_widths(
+        axes=(_axis(extent=extent),), covered_axes=frozenset({"cell"})
+    )
 
     assert widths["cell"] == expected
 
@@ -64,8 +66,8 @@ def test_bootstrap_widths_lets_a_ceiling_below_the_extent_win() -> None:
     """A ceiling below the extent bounds a covered axis at the ceiling."""
     widths = bootstrap_widths(
         axes=(_axis(extent=10),),
-        width_ceilings={"cell": 6},
-        covered_axes=("cell",),
+        width_ceilings=frozendict({"cell": 6}),
+        covered_axes=frozenset({"cell"}),
     )
 
     assert widths["cell"] == 6
@@ -74,7 +76,9 @@ def test_bootstrap_widths_lets_a_ceiling_below_the_extent_win() -> None:
 def test_bootstrap_widths_lets_a_fixed_width_win() -> None:
     """A fixed width binds a covered axis at that width."""
     widths = bootstrap_widths(
-        axes=(_axis(extent=10),), fixed_widths={"cell": 2}, covered_axes=("cell",)
+        axes=(_axis(extent=10),),
+        fixed_widths=frozendict({"cell": 2}),
+        covered_axes=frozenset({"cell"}),
     )
 
     assert widths["cell"] == 2
@@ -84,7 +88,7 @@ def test_bootstrap_widths_leaves_an_unnamed_axis_at_its_power_of_two() -> None:
     """Only the axes `covered_axes` names are covered."""
     widths = bootstrap_widths(
         axes=(_axis(extent=10), _axis(extent=10, name="other")),
-        covered_axes=("cell",),
+        covered_axes=frozenset({"cell"}),
     )
 
     assert dict(widths) == {"cell": 10, "other": 8}
@@ -94,7 +98,7 @@ def test_bootstrap_widths_without_covered_axes_keeps_the_power_of_two_seed() -> 
     """An empty `covered_axes` seeds every extent at its largest power of two below."""
     extents = (2, 3, 5, 8, 10, 20, 63, 64, 65, 100)
     widths = tuple(
-        bootstrap_widths(axes=(_axis(extent=extent),), covered_axes=())["cell"]
+        bootstrap_widths(axes=(_axis(extent=extent),), covered_axes=frozenset())["cell"]
         for extent in extents
     )
 
@@ -105,14 +109,14 @@ def _refusing_walk(*, extent: int) -> list[int]:
     """Refuse every proposal of a bounded search over one covered axis."""
     selector = BoundedWidthSelector(
         axes=(_axis(extent=extent),),
-        fixed_widths={},
-        covered_axes=("cell",),
+        fixed_widths=frozendict({}),
+        covered_axes=frozenset({"cell"}),
         policy=WidthSearchPolicy(kind=WidthSearch.BOUNDED, max_evaluations=10),
     )
     walk: list[int] = []
     while (widths := selector.propose()) is not None:
         walk.append(widths["cell"])
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=1,
             resident_bytes=0,
@@ -136,14 +140,14 @@ def test_bounded_width_selector_does_not_refine_back_toward_a_refused_cover() ->
     """A cover refused at the extent stops at the admitted power-of-two width."""
     selector = BoundedWidthSelector(
         axes=(_axis(extent=20),),
-        fixed_widths={},
-        covered_axes=("cell",),
+        fixed_widths=frozendict({}),
+        covered_axes=frozenset({"cell"}),
         policy=WidthSearchPolicy(kind=WidthSearch.BOUNDED, max_evaluations=10),
     )
     walk: list[int] = []
     while (widths := selector.propose()) is not None:
         walk.append(widths["cell"])
-        selector.record(
+        selector = selector.record(
             widths=widths,
             reservation_bytes=1,
             resident_bytes=0,

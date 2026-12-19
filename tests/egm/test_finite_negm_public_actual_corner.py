@@ -140,17 +140,17 @@ def make_model(
 
     def nested(*, child: bool) -> NestedConsumptionSavingsRegime:
         return NestedConsumptionSavingsRegime(
-            states={"liquid": liquid, "stock": child_stock if child else parent_stock},
+            states={"stock": child_stock if child else parent_stock, "liquid": liquid},
             actions={
+                "investment": IrregSpacedGrid(
+                    points=jnp.array((-1.0, -0.5, 0.0, 0.5, 1.0))
+                ),
                 "consumption": IrregSpacedGrid(
                     points=jnp.array(
                         child_consumption_points
                         if child
                         else (0.125, 0.5, 1.0, 2.0, 4.0, 16.0)
                     )
-                ),
-                "investment": IrregSpacedGrid(
-                    points=jnp.array((-1.0, -0.5, 0.0, 0.5, 1.0))
                 ),
             },
             functions={
@@ -171,8 +171,8 @@ def make_model(
                 )
             },
             state_transitions={
-                "liquid": _next_liquid if child else _parent_next_liquid,
                 "stock": _next_stock,
+                "liquid": _next_liquid if child else _parent_next_liquid,
             },
             liquid=margin,
             outer_continuous=OuterContinuousMargin(
@@ -192,7 +192,7 @@ def make_model(
             "parent": nested(child=False),
             "child": nested(child=True),
             "done": Regime(
-                states={"liquid": liquid, "stock": child_stock},
+                states={"stock": child_stock, "liquid": liquid},
                 functions={"utility": _terminal},
             ),
         },

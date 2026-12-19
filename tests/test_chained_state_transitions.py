@@ -20,7 +20,15 @@ from lcm import (
     categorical,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.typing import DiscreteAction, DiscreteState, FloatND, Period, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    Period,
+    ScalarInt,
+)
 
 
 @categorical(ordered=False)
@@ -35,17 +43,19 @@ class _RegimeId:
     dead: ScalarInt
 
 
-def _next_aime(*, aime: float, labor_supply: DiscreteAction) -> FloatND:
+def _next_aime(*, aime: ContinuousState, labor_supply: DiscreteAction) -> FloatND:
     """AIME accumulates by 1 unit when working, 0 otherwise."""
     return aime + jnp.where(labor_supply == _LaborSupply.work, 1.0, 0.0)
 
 
-def _next_wealth(*, wealth: float, consumption: float, next_aime: FloatND) -> FloatND:
+def _next_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction, next_aime: FloatND
+) -> FloatND:
     """Next-period wealth depends on next-period AIME (the chained transition)."""
     return wealth - consumption + 0.1 * next_aime
 
 
-def _utility(*, consumption: float, labor_supply: DiscreteAction) -> FloatND:
+def _utility(*, consumption: ContinuousAction, labor_supply: DiscreteAction) -> FloatND:
     disutility = jnp.where(labor_supply == _LaborSupply.work, 0.5, 0.0)
     return jnp.log(jnp.maximum(consumption, 1e-6)) - disutility
 

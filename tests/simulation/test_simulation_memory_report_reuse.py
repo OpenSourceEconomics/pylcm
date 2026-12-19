@@ -9,9 +9,8 @@ operations (see `host_operations._operation_memory`).
 """
 
 from collections import Counter
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from contextlib import contextmanager
-from types import MappingProxyType
 from typing import Never
 
 import jax
@@ -62,7 +61,7 @@ def _count_memory_reads(*, monkeypatch: pytest.MonkeyPatch) -> Generator[Counter
     original = workspace_planning.compiler_memory_reservation
 
     def counted(
-        *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+        *, compiled: jax.stages.Compiled, widths: frozendict[str, int]
     ) -> CompilerMemoryReservation:
         counts["reservation_reads"] += 1
         if any(previous is compiled for previous in read):
@@ -98,7 +97,7 @@ def _executable_cache_size(*, model: Model) -> int:
     gives the total distinct-executable count a complete cold dispatch reads
     memory for exactly once.
     """
-    (regimes,) = model._simulate_runtime_regimes.values()
+    (regimes,) = model._simulate_runtime_regimes.entries.values()
     regime = next(iter(regimes.values()))
     executor = regime.simulation.programs.executor
     assert isinstance(executor, runtime.SimulationRuntime)
@@ -186,8 +185,8 @@ def test_changed_shape_produces_a_fresh_report(
 def test_malformed_memory_lookup_fails_loud() -> None:
     """A `None` cached record (uncompiled candidate) raises rather than reusing 0."""
     program = runtime.CompiledSimulationProgram(
-        executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        executable=lambda **kwargs: frozendict(kwargs),
+        static_kwargs=frozendict({}),
         memory=None,
     )
     with pytest.raises(ExecutionPlanningError, match="compiled executable"):
@@ -200,8 +199,8 @@ def test_cached_memory_is_returned_without_recomputation(
     """`_simulation_memory` reads the retained record; it never recomputes it."""
     memory = synthetic_memory(2**20)
     program = runtime.CompiledSimulationProgram(
-        executable=lambda **kwargs: kwargs,
-        static_kwargs=MappingProxyType({}),
+        executable=lambda **kwargs: frozendict(kwargs),
+        static_kwargs=frozendict({}),
         memory=memory,
     )
 
@@ -255,12 +254,12 @@ def _axis_width_case(
     parameters = {"mu": 0.1415, "sigma": 1.876, "n_std": 3.2}
     model = Model(
         regimes={
+            "done": Regime(functions={"utility": _terminal_utility}),
             "alive": Regime(
                 states={"income": NormalIIDProcess(n_points=5, gauss_hermite=False)},
                 actions={"saving": LinSpacedGrid(start=0, stop=1, n_points=2)},
                 functions={"utility": _utility},
             ),
-            "done": Regime(functions={"utility": _terminal_utility}),
         },
         regime_id_class=_LifecycleRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -327,13 +326,13 @@ def _find_top_first_descent_budget() -> int | None:
         *,
         profiler: chunk_admission._ChunkProfiler,
         n_agents: int,
-        widths: Mapping[str, int],
-        attempts: list[chunk_admission.ChunkCandidateReceipt],
-    ) -> chunk_admission.SimulationChunkPlan | None:
+        widths: frozendict[str, int],
+    ) -> tuple[
+        chunk_admission.SimulationChunkPlan | None,
+        chunk_admission.ChunkCandidateReceipt,
+    ]:
         visited.append(n_agents)
-        return original(
-            profiler=profiler, n_agents=n_agents, widths=widths, attempts=attempts
-        )
+        return original(profiler=profiler, n_agents=n_agents, widths=widths)
 
     with pytest.MonkeyPatch.context() as observe:
         observe.setattr(chunk_admission, "_profile_independent_candidate", counted)

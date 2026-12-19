@@ -9,28 +9,27 @@ profile and the call-local resident-bytes ledger.
 
 The cache is bounded in aggregate across every `SimulationRuntime` a model
 builds for its distinct `_simulate_runtime_regimes` shapes, not merely within
-one runtime: entries carry each runtime's private `ProfileCacheToken`, and
-eviction (LRU by entry count, then by an aggregate metadata-byte budget)
-operates over one process-wide table.
+one runtime: each key holds a weak reference to its runtime's private
+`ProfileCacheToken`, and eviction (LRU by entry count, then by an aggregate
+metadata-byte budget) operates over one process-wide table.
 
 Entries do not outlive the runtime that produced them. A cached profile holds
-compiled executables, so the registry watches each token with a weak
-reference and releases that token's entries as soon as the owning runtime
-becomes unreachable, instead of holding executables until LRU eviction. The
-release is deferred rather than performed inside the weak-reference callback,
-which can run at an arbitrary point during garbage collection and must
-therefore not take this registry's lock; every entry point drains the pending
-releases first, so a dropped runtime's entries are gone before any lookup can
-observe them.
+compiled executables, so every entry point of the registry first drops the
+entries whose token reference has died, instead of holding executables until
+LRU eviction. No callback runs during garbage collection and no watch is
+registered per token or per build. A dead reference compares equal only to
+itself, so a dead runtime's entry can never match a new runtime's token, even
+one at the same address.
+
+The table is a `SharedCache`: a profile is a pure function of its key and is
+rebuilt on a miss, so a copy or a pickle of the registry starts empty.
 """
 
-import threading
 import weakref
-from collections import OrderedDict
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass
 
 from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from lcm._solver_api.shared_cache import SharedCache
 
 # Capacity policy: documented, fixed bounds shared by every model runtime in
 # this process. Both bounds are enforced together; either one being exceeded
@@ -51,7 +50,7 @@ class ProfileCacheToken:
     __slots__ = ("__weakref__",)
 
 
-def _estimate_metadata_bytes[ProfileT](*, profile: ProfileT) -> int:
+def _metadata_bytes[ProfileT](profile: ProfileT) -> int:
     """Approximate this profile's own bookkeeping footprint, not device bytes.
 
     This sizes the cached Python/metadata object graph (stage count, device
@@ -74,76 +73,51 @@ def _estimate_metadata_bytes[ProfileT](*, profile: ProfileT) -> int:
     )
 
 
-@dataclass(frozen=True, kw_only=True)
-class _ProfileCacheEntry[ProfileT]:
-    profile: ProfileT
-    metadata_bytes: int
+type _ProfileKey = tuple[weakref.ReferenceType[ProfileCacheToken], Hashable]
 
 
 class ChunkProfileCacheRegistry[ProfileT]:
     """Process-wide, aggregate-bounded LRU shared by every `SimulationRuntime`.
 
-    Keys are `(token_id, canonical_key)` pairs, where `token_id` is the
-    identity of the owning runtime's `ProfileCacheToken` (never a caller
+    Keys are `(token_ref, canonical_key)` pairs, where `token_ref` is a weak
+    reference to the owning runtime's `ProfileCacheToken` (never a caller
     array), so profiles built under different runtimes (different execution
     configs, devices, or JIT dispositions) never collide even if their
-    canonical keys happen to coincide.
+    canonical keys happen to coincide. Two live references compare by their
+    token; a dead one compares equal only to itself.
 
-    Reusing a token's identity is safe because a dead token's entries are
-    always released before the next lookup runs: the identity of a live token
-    cannot equal that of a token which died before the live one was built.
+    The profiles live in one `SharedCache` carrying both bounds; the registry
+    itself holds nothing else.
     """
 
+    __slots__ = ("_profiles",)
+
     def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._entries: OrderedDict[
-            tuple[int, Hashable], _ProfileCacheEntry[ProfileT]
-        ] = OrderedDict()
-        self._metadata_bytes = 0
-        self._in_flight: dict[tuple[int, Hashable], threading.Event] = {}
-        self._watched_token_ids: set[int] = set()
-        self._released_token_ids: list[int] = []
+        self._profiles: SharedCache[_ProfileKey, ProfileT] = SharedCache(
+            max_entries=PROFILE_CACHE_MAX_ENTRIES,
+            max_weight=PROFILE_CACHE_MAX_METADATA_BYTES,
+            weight=_metadata_bytes,
+        )
 
     def clear(self) -> None:
         """Drop every cached profile; used only by tests and explicit resets."""
-        with self._lock:
-            self._entries.clear()
-            self._metadata_bytes = 0
-            self._watched_token_ids.clear()
-            self._released_token_ids.clear()
+        self._profiles.discard(selected=_every_key)
 
     def __len__(self) -> int:
         self._release_dropped_runtimes()
-        with self._lock:
-            return len(self._entries)
+        return len(self._profiles)
 
     @property
     def metadata_bytes(self) -> int:
         """Aggregate estimated metadata footprint of every live entry."""
         self._release_dropped_runtimes()
-        with self._lock:
-            return self._metadata_bytes
+        return sum(
+            _metadata_bytes(profile) for profile in self._profiles.entries.values()
+        )
 
     def _release_dropped_runtimes(self) -> None:
-        """Drop the entries of every runtime whose token has become unreachable.
-
-        `list.pop` under the GIL is the only mutation a weak-reference
-        callback performs, so this can take the registry lock safely while a
-        collection is in progress.
-        """
-        pending: list[int] = []
-        while True:
-            try:
-                pending.append(self._released_token_ids.pop())
-            except IndexError:
-                break
-        if not pending:
-            return
-        dropped = set(pending)
-        with self._lock:
-            self._watched_token_ids -= dropped
-            for full_key in [k for k in self._entries if k[0] in dropped]:
-                self._metadata_bytes -= self._entries.pop(full_key).metadata_bytes
+        """Drop the entries of every runtime whose token has become unreachable."""
+        self._profiles.discard(selected=_owned_by_dead_token)
 
     def get_or_build(
         self,
@@ -152,13 +126,14 @@ class ChunkProfileCacheRegistry[ProfileT]:
         key: Hashable,
         build: Callable[[], ProfileT],
     ) -> ProfileT:
-        """Resolve one immutable profile under single-flight, keyed by identity.
+        """Resolve one immutable profile, keyed by identity.
 
-        Concurrent callers requesting the same runtime and `key` share one
-        build and observe the same immutable profile object. A failed build
-        publishes nothing at all, so a waiter never adopts a partial entry; it
-        retries, which either finds a profile another caller published or
-        makes the waiter the next builder and surfaces the failure to it.
+        A build runs without the cache's lock, so a request for any other
+        profile never waits for it. Concurrent callers requesting the same
+        runtime and `key` may each build; the first profile published is kept
+        and every caller observes that one object, the others being dropped. A
+        failed build publishes nothing at all, and the failure surfaces to the
+        caller whose build it was.
 
         A published entry was produced by a builder invoked under the same
         `(runtime_token, key)`, and the key carries the runtime's own identity
@@ -166,62 +141,20 @@ class ChunkProfileCacheRegistry[ProfileT]:
         this caller's own builder would have returned.
         """
         self._release_dropped_runtimes()
-        full_key = (id(runtime_token), key)
-        while True:
-            with self._lock:
-                cached = self._entries.get(full_key)
-                if cached is not None:
-                    self._entries.move_to_end(full_key)
-                    return cached.profile
-                event = self._in_flight.get(full_key)
-                if event is None:
-                    event = threading.Event()
-                    self._in_flight[full_key] = event
-                    owns_build = True
-                else:
-                    owns_build = False
-            if not owns_build:
-                event.wait()
-                # Either the entry is now published, or the builder failed and
-                # published nothing; retry resolves both.
-                continue
-            try:
-                profile = build()
-            except BaseException:
-                with self._lock:
-                    del self._in_flight[full_key]
-                event.set()
-                raise
-            self._watch(runtime_token=runtime_token)
-            with self._lock:
-                self._publish(full_key=full_key, profile=profile)
-                del self._in_flight[full_key]
-            event.set()
-            return profile
-
-    def _watch(self, *, runtime_token: ProfileCacheToken) -> None:
-        """Arrange for this token's entries to be released when it dies."""
-        token_id = id(runtime_token)
-        with self._lock:
-            if token_id in self._watched_token_ids:
-                return
-            self._watched_token_ids.add(token_id)
-        weakref.finalize(runtime_token, self._released_token_ids.append, token_id)
-
-    def _publish(self, *, full_key: tuple[int, Hashable], profile: ProfileT) -> None:
-        """Insert one entry and evict LRU entries until both bounds hold."""
-        metadata_bytes = _estimate_metadata_bytes(profile=profile)
-        self._entries[full_key] = _ProfileCacheEntry(
-            profile=profile, metadata_bytes=metadata_bytes
+        return self._profiles.get_or_build_outside_lock(
+            key=(weakref.ref(runtime_token), key), build=build
         )
-        self._entries.move_to_end(full_key)
-        self._metadata_bytes += metadata_bytes
-        while self._entries and (
-            len(self._entries) > PROFILE_CACHE_MAX_ENTRIES
-            or self._metadata_bytes > PROFILE_CACHE_MAX_METADATA_BYTES
-        ):
-            _, evicted = self._entries.popitem(last=False)
-            self._metadata_bytes -= evicted.metadata_bytes
+
+
+def _owned_by_dead_token(key: _ProfileKey) -> bool:
+    """Tell whether a cache key's runtime token has become unreachable."""
+    return key[0]() is None
+
+
+def _every_key(key: _ProfileKey) -> bool:
+    """Select every cache key."""
+    del key
+    return True
 
 
 _REGISTRY = ChunkProfileCacheRegistry[SimulationChunkProfile]()

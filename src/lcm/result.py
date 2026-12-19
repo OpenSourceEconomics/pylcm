@@ -1,13 +1,12 @@
 """User-facing `SimulationResult` with deferred DataFrame computation."""
 
-import gc
-import operator
+import copy
+import inspect
 import sys
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import cloudpickle
 import jax
@@ -17,7 +16,7 @@ import orbax.checkpoint as ocp
 import pandas as pd
 
 from _lcm.engine import PERSISTED_FIELD_NAMES, PeriodRegimeSimulationData, Regime
-from _lcm.regime_building.collective import NO_ROLE
+from _lcm.entry_validation import checked_first, fail_if_mistyped
 from _lcm.simulation.additional_targets import (
     _collect_all_available_targets,
     _resolve_targets,
@@ -30,35 +29,53 @@ from _lcm.simulation.result_dataframe import (
 )
 from _lcm.simulation.result_metadata import ResultMetadata, _compute_metadata
 from _lcm.time import TimeAxis
-from _lcm.typing import ActionName, ArrayTree, FlatParams, RegimeName, StateName
+from _lcm.typing import (
+    ActionName,
+    ArrayTree,
+    FlatParams,
+    PeriodToRegimeToVArr,
+    ReadOnlyHostArray,
+    RegimeName,
+    StateName,
+    read_only_host_array,
+)
 from lcm._solver_api.entries import _LazyEntry
-from lcm._solver_api.stores import ValueStore, _ValueStoreBoundary
+from lcm._solver_api.stores import ValueStore, ValueStoreBoundary
 from lcm.typing import BoolND, FloatND, FunctionName
-
-if TYPE_CHECKING:
-    from lcm.solver_api import SolutionResult
-
-    type _PeriodValuesBoundary = Mapping[int, Mapping[RegimeName, FloatND]]
-    type _SolutionResultBoundary = SolutionResult
-else:
-    # A block-major simulation holds a `ValueStore` whose values are assembled
-    # only when read; the runtime annotation check must not read them all.
-    type _PeriodValuesBoundary = object
-    # The solution a simulation keeps is the caller-visible result it replayed,
-    # whose lazy contents the runtime annotation check must not inspect.
-    type _SolutionResultBoundary = object
+lazy from lcm.exceptions import IncompatibleSolutionError, InvalidAdditionalTargetsError
+lazy from lcm.solver_api import SolutionResult
 
 # Version of the directory layout `SimulationResult.save` writes and its readers
 # read, stored in the file `_FORMAT_VERSION_FILE` at the directory root.
-_SAVED_RESULT_FORMAT_VERSION = 1
+_SAVED_RESULT_FORMAT_VERSION = 2
 _FORMAT_VERSION_FILE = "format_version"
+
+
+def _fail_if_a_target_name_is_mistyped(
+    *,
+    arguments: frozendict[str, object],  # noqa: PAN001 - any supplied values
+    signature: inspect.Signature,
+) -> None:
+    """Refuse a wrong target name, before beartype samples one."""
+    del signature  # the target names have one declared type
+    for name in ("additional_targets", "df_additional_targets"):
+        if name in arguments:
+            fail_if_mistyped(
+                label=name,
+                value=arguments[name],
+                hint=Sequence[FunctionName],
+                error=InvalidAdditionalTargetsError,
+            )
 
 
 @dataclass(frozen=True, kw_only=True)
 class PolicyLookup:
     """The optimal choice and value at caller-supplied states of one regime-period."""
 
-    actions: MappingProxyType[ActionName, FloatND] | None
+    action_names: tuple[ActionName, ...]
+    """Action axes of the queried grid, including when taste shocks hide the choice."""
+
+    actions: frozendict[ActionName, FloatND] | None
     """Argmax action value per action name, one entry per queried state row.
 
     `None` in a regime with taste shocks, where the discrete choice is random.
@@ -75,7 +92,8 @@ class PolicyLookup:
     including the selected centered shock. This is generally not a logsum of
     `Qc`: the choice probabilities come from the objective profile.
 
-    The trailing axis is the regime's members, in member order: one entry,
+    The trailing axis is the regime's members, in member order (the
+    `CollectiveUtility.tie_order` of a regime with several members): one entry,
     `"self"`, for a regime declared with a plain utility function. In a regime
     with several members and taste shocks, the deciding member's entry is its
     smoothed maximum. Every other member's entry is its mean action value under
@@ -85,7 +103,7 @@ class PolicyLookup:
     Q: FloatND | None = None
     """Action values over the queried action grid, or `None` unless requested.
 
-    One leading row axis, then one axis per action in the order of `actions`,
+    One leading row axis, then one axis per action in `action_names` order,
     then the member axis. Raw and unmasked: an infeasible entry holds the value
     the action would have,
     which may exceed `value`; only `F` excludes it from the maximization.
@@ -148,7 +166,7 @@ class PolicyLookup:
     whose `value` is `-inf`.
     """
 
-    conditional_actions: MappingProxyType[ActionName, FloatND] | None = None
+    conditional_actions: frozendict[ActionName, FloatND] | None = None
     """Conditional continuous choices, one array of the shape of `Qc` each.
 
     With `Decoupled`, these maximize the objective and `Qc` reads the value
@@ -166,17 +184,21 @@ class SimulationResult:
     def __init__(
         self,
         *,
-        raw_results: MappingProxyType[
-            RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
+        raw_results: frozendict[
+            RegimeName, frozendict[int, PeriodRegimeSimulationData]
         ],
-        regimes: MappingProxyType[RegimeName, Regime],
+        regimes: frozendict[RegimeName, Regime],
         flat_params: FlatParams,
-        step_to_regime_to_V_arr: _PeriodValuesBoundary,
+        step_to_regime_to_V_arr: PeriodToRegimeToVArr,
         ages: TimeAxis,
-        simulation_output_dtypes: Mapping[str, pd.CategoricalDtype],
+        simulation_output_dtypes: frozendict[str, pd.CategoricalDtype],
         agent_batch_size: int | None = None,
         nested_policy_regimes: frozenset[RegimeName] = frozenset(),
-        randomness: Mapping[str, str] = MappingProxyType({}),
+        randomness: frozendict[str, str] = frozendict({}),
+        plan_summary: SimulationPlanSummary | None = None,
+        dissolution_fallbacks: tuple[DissolutionFallback, ...] = (),
+        agent_rows: ReadOnlyHostArray | None = None,
+        solution: SolutionResult | None = None,
     ) -> None:
         self._raw_results = raw_results
         self._regimes = regimes
@@ -187,13 +209,14 @@ class SimulationResult:
         self._step_to_regime_to_V_arr = step_to_regime_to_V_arr
         self._ages = ages
         self._agent_batch_size = agent_batch_size
-        self._solution: _SolutionResultBoundary | None = None
+        self._solution = solution
         self._durable_identity = True
-        self._plan_summary: SimulationPlanSummary | None = None
-        self._dissolution_fallbacks: tuple[DissolutionFallback, ...] = ()
+        # Diagnostics of the call that built this result; not saved.
+        self._plan_summary = plan_summary
+        self._dissolution_fallbacks = dissolution_fallbacks
         # The original rows of a simulation of selected codes, which holds
         # those rows alone; `None` for a simulation of the whole population.
-        self._agent_rows: np.ndarray | None = None
+        self._agent_rows = agent_rows
         self._metadata = _compute_metadata(
             regimes=regimes,
             raw_results=raw_results,
@@ -204,17 +227,33 @@ class SimulationResult:
         )
         self._available_targets = tuple(sorted(_collect_all_available_targets(regimes)))
 
+    def _with_provenance(
+        self,
+        *,
+        regimes: frozendict[RegimeName, Regime],
+        solution: SolutionResult | None,
+        durable_identity: bool,
+    ) -> SimulationResult:
+        """Return this result as the model publishes it.
+
+        The copy holds the model's canonical regimes, the solution it was
+        simulated from and the model's identity; this result is left unchanged.
+        """
+        published = copy.copy(self)
+        published._regimes = regimes  # noqa: SLF001
+        published._solution = solution  # noqa: SLF001
+        published._durable_identity = durable_identity  # noqa: SLF001
+        return published
+
     @property
-    def randomness(self) -> MappingProxyType[str, str]:
+    def randomness(self) -> frozendict[str, str]:
         """Random-address version, PRNG implementations and precision of the run."""
         return self._metadata.randomness
 
     @property
     def raw_results(
         self,
-    ) -> MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ]:
+    ) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
         """Raw simulation results by regime and step.
 
         A step is one stage of one period, `Model.step_of`; without `stages` the
@@ -232,7 +271,7 @@ class SimulationResult:
         return self._flat_params
 
     @property
-    def step_to_regime_to_V_arr(self) -> _PeriodValuesBoundary:
+    def step_to_regime_to_V_arr(self) -> PeriodToRegimeToVArr:
         """Value function arrays from the solution, keyed by step then regime.
 
         A block-major simulation holds the solution's `ValueStore`, which
@@ -241,7 +280,7 @@ class SimulationResult:
         return self._step_to_regime_to_V_arr
 
     @property
-    def solution(self) -> _SolutionResultBoundary | None:
+    def solution(self) -> SolutionResult | None:
         """The complete `SolutionResult` this simulation replayed.
 
         The result `Model.simulate` consumed, whether the caller passed it or
@@ -283,12 +322,22 @@ class SimulationResult:
 
     @property
     def state_names(self) -> tuple[StateName, ...]:
-        """Names of all state variables (union across regimes)."""
+        """Names of all state variables, in declared order.
+
+        A regime lists its states as it declares them: model-level states first,
+        then its own in `Regime.state_order`. The regimes are read in the order of
+        their ids (`regime_names`), and a name that several regimes declare keeps
+        the place of its first occurrence. A result read back with `load` has
+        the names it was saved with.
+        """
         return self._metadata.state_names
 
     @property
     def action_names(self) -> tuple[ActionName, ...]:
-        """Names of all action variables (union across regimes)."""
+        """Names of all action variables, in declared order.
+
+        The rule of `state_names`, with `Regime.action_order`.
+        """
         return self._metadata.action_names
 
     @property
@@ -306,11 +355,13 @@ class SimulationResult:
         """Names of all available additional targets.
 
         These can be passed to `to_dataframe(additional_targets=...)`. Includes utility
-        functions, auxiliary functions, and constraints from all regimes.
+        functions, auxiliary functions, and constraints from all regimes, sorted
+        by name: a regime declares no order for its functions.
 
         """
         return self._available_targets
 
+    @checked_first(_fail_if_a_target_name_is_mistyped)
     def to_dataframe(
         self,
         *,
@@ -324,7 +375,8 @@ class SimulationResult:
             additional_targets: Targets to compute. Can be:
                 - None (default): No additional targets
                 - Sequence[FunctionName]: Specific target names to compute
-                - "all": Compute all available targets (see `available_targets`)
+                - "all": Compute all available targets (see `available_targets`);
+                  their columns are sorted by name
                 Targets can be any function defined in a regime. Each target is
                 computed for the regimes where it exists; rows from regimes without
                 that target will have NaN. The result's saved outer chunk extent
@@ -345,11 +397,18 @@ class SimulationResult:
                 - `"all"`: emit every solved period (the absorbing representation).
 
         Returns:
-            DataFrame with simulation results.
+            DataFrame with simulation results. Its columns are, in this order:
+            `agent_id`, `period`, `stage` (a model with stages), `regime_name`,
+            `own_member` (a model with a collective regime), `value`, the
+            `value_<member>` columns, the states in `state_names` order, the
+            actions in `action_names` order, then the further columns such as
+            `nested_policy_fallback` and `age`, and last the additional targets.
+            Targets that one regime computes keep the order in which they were
+            requested. Select columns by name, not by position.
 
         """
         resolved_targets = _resolve_targets(
-            additional_targets=additional_targets,
+            additional_targets=_frozen_targets(additional_targets),
             available_targets=self.available_targets,
         )
 
@@ -374,6 +433,7 @@ class SimulationResult:
 
         return df
 
+    @checked_first(_fail_if_a_target_name_is_mistyped)
     def save(
         self,
         *,
@@ -423,29 +483,20 @@ class SimulationResult:
             The directory the result was written to.
 
         Notes:
-            `save` consumes the in-memory result: on exit both
-            `self.step_to_regime_to_V_arr` and `self._regimes` are
-            empty mappings. The grid V-array (largest device-resident
-            artifact) and the regimes' compiled `simulation` /
-            `solution` phases (which pin XLA program workspaces on the
-            device) are released before orbax stages the per-agent
-            tree; otherwise the post-V-array D2H allocations exhaust
-            the device on smaller GPUs. Callers needing further
-            in-memory access after `save` must reload via
-            `SimulationResult.load`. `to_dataframe` and `metadata.pkl`
-            are produced upfront so the regimes are still available
-            for their construction.
+            `save` only writes: the result is unchanged and stays usable.
+            It keeps its value arrays and the compiled programs of its
+            regimes on the device while it writes. To free that device
+            memory, drop the result (`del result`) once it is saved; a
+            saved result is read back with `SimulationResult.load`.
 
         """
         if not self._durable_identity:
-            from lcm.exceptions import IncompatibleSolutionError  # noqa: PLC0415
-
             raise IncompatibleSolutionError(
                 "An ephemeral simulation result cannot be persisted; "
                 "export its dataframe instead."
             )
         df_additional_targets = _resolve_targets(
-            additional_targets=df_additional_targets,
+            additional_targets=_frozen_targets(df_additional_targets),
             available_targets=self.available_targets,
         )
         target = directory.resolve()
@@ -453,20 +504,10 @@ class SimulationResult:
         # The version is written last, so a save that stops midway is refused.
         (target / _FORMAT_VERSION_FILE).unlink(missing_ok=True)
 
-        # Save the solution and then drop the in-memory grid immediately. The
-        # post-V-array D2H transfers (`to_dataframe`, orbax staging) need the
-        # device pool the V-array was occupying.
         _save_period_to_regime_to_V_arr(
             period_to_regime_to_V_arr=self._step_to_regime_to_V_arr,
             output_dir=target / "V_arr",
         )
-        self._step_to_regime_to_V_arr = MappingProxyType({})
-        self._solution = None
-        gc.collect()
-
-        # Snapshot metadata while `self._regimes` is still populated;
-        # the on-disk pickle captures the regime objects so the
-        # in-memory copy can be released afterwards.
         metadata = _SavedMetadata(
             regimes=self._regimes,
             flat_params=self._flat_params,
@@ -478,17 +519,6 @@ class SimulationResult:
         )
         with (target / "metadata.pkl").open("wb") as fh:
             cloudpickle.dump(metadata, fh)
-
-        # Drop the compiled `simulation` / `solution` phases
-        # programs inside `self._regimes`; their XLA workspaces stay
-        # live until the Python refs go, and the per-period D2H gathers
-        # inside `to_dataframe` need a near-empty pool. When
-        # `df_additional_targets` is set, the targets DAG needs the
-        # compiled programs, so the drop is deferred until after the
-        # dataframe is built.
-        if df_additional_targets is None:
-            self._regimes = MappingProxyType({})
-            gc.collect()
 
         # Defer the arrow write until after orbax succeeds so a partial
         # save doesn't leave stale per-agent data on disk.
@@ -502,11 +532,7 @@ class SimulationResult:
         for name in df.select_dtypes(include=["object"]).columns:
             df[name] = df[name].map(_coerce_jax_scalar_for_arrow)
 
-        if self._regimes:
-            self._regimes = MappingProxyType({})
-            gc.collect()
-
-        small_array_tree = {
+        small_array_tree: dict[str, _CheckpointTree] = {
             "raw_results": _raw_results_to_array_tree(self._raw_results),
         }
         _log_top_array_tree_leaves(
@@ -529,7 +555,7 @@ class SimulationResult:
     @classmethod
     def load_solution(
         cls, *, directory: Path
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+    ) -> frozendict[int, frozendict[RegimeName, FloatND]]:
         """Read only the solution from a directory produced by `save`.
 
         Restores `V_arr/` and nothing else. A consumer that compares or reuses
@@ -587,17 +613,14 @@ class SimulationResult:
         instance._flat_params = metadata.flat_params  # noqa: SLF001
         instance._step_to_regime_to_V_arr = period_to_regime_to_V_arr  # noqa: SLF001
         instance._ages = metadata.ages  # noqa: SLF001
-        # An archive may hold the name listings as lists; loading freezes them.
-        saved_names = metadata.result_metadata
-        instance._metadata = replace(  # noqa: SLF001
-            saved_names,
-            regime_names=tuple(saved_names.regime_names),
-            state_names=tuple(saved_names.state_names),
-            action_names=tuple(saved_names.action_names),
-        )
-        instance._available_targets = tuple(metadata.available_targets)  # noqa: SLF001
+        instance._metadata = metadata.result_metadata  # noqa: SLF001
+        instance._available_targets = metadata.available_targets  # noqa: SLF001
         instance._agent_batch_size = metadata.agent_batch_size  # noqa: SLF001
-        instance._agent_rows = metadata.agent_rows  # noqa: SLF001
+        instance._agent_rows = (  # noqa: SLF001
+            None
+            if metadata.agent_rows is None
+            else read_only_host_array(value=metadata.agent_rows)
+        )
         instance._solution = None  # noqa: SLF001
         instance._durable_identity = True  # noqa: SLF001
         instance._plan_summary = None  # noqa: SLF001
@@ -620,7 +643,7 @@ class SimulationResult:
 class _SavedMetadata:
     """Non-array data persisted alongside the orbax array checkpoint."""
 
-    regimes: MappingProxyType[RegimeName, Regime]
+    regimes: frozendict[RegimeName, Regime]
     """Canonical regimes used to assemble the original result."""
 
     flat_params: FlatParams
@@ -637,10 +660,10 @@ class _SavedMetadata:
     available_targets: tuple[FunctionName, ...]
     """Names of all additional targets exposed via `to_dataframe`."""
 
-    agent_batch_size: int | None = None
+    agent_batch_size: int | None
     """Agent chunk size from `simulate`, reused to bound `to_dataframe` targets."""
 
-    agent_rows: np.ndarray | None = None
+    agent_rows: np.ndarray | None  # noqa: IMM011 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
     """Original rows of a simulation of selected codes; `None` for the whole
     population."""
 
@@ -656,8 +679,6 @@ def _fail_if_saved_in_another_format(*, directory: Path) -> None:
     path = directory / _FORMAT_VERSION_FILE
     version = path.read_text(encoding="utf-8") if path.is_file() else None
     if version != str(_SAVED_RESULT_FORMAT_VERSION):
-        from lcm.exceptions import IncompatibleSolutionError  # noqa: PLC0415
-
         raise IncompatibleSolutionError(
             f"The simulation result in {directory} was saved in format version "
             f"{version!r}; this pylcm reads format version "
@@ -707,46 +728,56 @@ def _coerce_jax_scalar_for_arrow[T](value: T) -> T | bool | int | float:
     return value
 
 
+# The tree orbax saves and restores: plain dicts with array leaves, read as
+# mappings.
+type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]  # noqa: IMM002 - orbax saves and restores plain-dict trees
+
+
 def _collect_array_tree_leaf_sizes(
     *,
-    tree: Mapping[str, ArrayTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - orbax saves and restores plain-dict trees
 ) -> tuple[_ArrayTreeLeaf, ...]:
     """Walk `tree` and return one `_ArrayTreeLeaf` per `jax.Array` leaf.
 
-    Results come back sorted by `n_bytes` descending so callers can log the
-    biggest offenders first. Non-array leaves are skipped silently — orbax
-    serialises only the array entries.
+    Results come back sorted by `n_bytes` descending, equal sizes by path, so
+    callers can log the biggest offenders first. Non-array leaves are skipped
+    silently — orbax serialises only the array entries.
     """
-    leaves: list[_ArrayTreeLeaf] = []
-    _walk_tree(node=tree, path_parts=(), leaves=leaves)
-    return tuple(sorted(leaves, key=operator.attrgetter("n_bytes"), reverse=True))
+    leaves = _walk_tree(node=tree, path_parts=())
+    return tuple(sorted(leaves, key=_size_then_path))  # noqa: MOR006 - ties are broken by the unique path
+
+
+def _size_then_path(leaf: _ArrayTreeLeaf) -> tuple[int, str]:
+    return -leaf.n_bytes, leaf.path
 
 
 def _walk_tree(
-    *,
-    node: ArrayTree,
-    path_parts: tuple[str, ...],
-    leaves: list[_ArrayTreeLeaf],
-) -> None:
-    """Recursively collect `jax.Array` leaves into `leaves`."""
+    *, node: _CheckpointTree, path_parts: tuple[str, ...]
+) -> frozenset[_ArrayTreeLeaf]:
+    """Return the `jax.Array` leaves below `node`; each has its own path."""
     if isinstance(node, jax.Array):
-        leaves.append(
-            _ArrayTreeLeaf(
-                path=".".join(path_parts),
-                shape=tuple(node.shape),
-                dtype=node.dtype,
-                n_bytes=int(node.size) * node.dtype.itemsize,
-            )
+        return frozenset(
+            {
+                _ArrayTreeLeaf(
+                    path=".".join(path_parts),
+                    shape=tuple(node.shape),
+                    dtype=node.dtype,
+                    n_bytes=int(node.size) * node.dtype.itemsize,
+                )
+            }
         )
-        return
     if isinstance(node, Mapping):
-        for key, value in node.items():
-            _walk_tree(node=value, path_parts=(*path_parts, str(key)), leaves=leaves)
+        return frozenset(
+            leaf
+            for key, value in node.items()
+            for leaf in _walk_tree(node=value, path_parts=(*path_parts, str(key)))
+        )
+    return frozenset()
 
 
 def _log_top_array_tree_leaves(
     *,
-    tree: Mapping[str, ArrayTree],
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - orbax saves and restores plain-dict trees
     top_k: int,
     label: str,
 ) -> None:
@@ -778,7 +809,7 @@ def _log_top_array_tree_leaves(
 
 def _save_period_to_regime_to_V_arr(
     *,
-    period_to_regime_to_V_arr: _PeriodValuesBoundary,
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
     output_dir: Path,
 ) -> None:
     """Persist the solution as a single orbax checkpoint.
@@ -805,7 +836,7 @@ def _save_period_to_regime_to_V_arr(
 def _load_period_to_regime_to_V_arr(
     *,
     input_dir: Path,
-) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_save_period_to_regime_to_V_arr`.
 
     Each leaf is restored onto its saved sharding, including CPU leaves when
@@ -815,7 +846,7 @@ def _load_period_to_regime_to_V_arr(
     return _array_tree_to_period_V(array_tree)
 
 
-def _restore_array_tree(*, input_dir: Path) -> Mapping[str, ArrayTree]:
+def _restore_array_tree(*, input_dir: Path) -> Mapping[str, _CheckpointTree]:  # noqa: IMM001 - orbax restores a plain-dict tree
     """Restore recorded placements using explicit CPU backend device lookup."""
     checkpointer = ocp.StandardCheckpointer()
 
@@ -853,10 +884,8 @@ def _restore_array_tree(*, input_dir: Path) -> Mapping[str, ArrayTree]:
 
 
 def _raw_results_to_array_tree(
-    raw_results: MappingProxyType[
-        RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]
-    ],
-) -> dict[RegimeName, dict[str, dict[str, ArrayTree]]]:
+    raw_results: frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+) -> dict[str, _CheckpointTree]:  # noqa: IMM001 - orbax saves plain-dict trees
     """Convert raw results into a plain-dict tree of JAX arrays.
 
     Periods are stringified so orbax can use them as path components.
@@ -879,12 +908,12 @@ def _raw_results_to_array_tree(
 
 
 def _array_tree_to_raw_results(
-    tree: ArrayTree,
-) -> MappingProxyType[RegimeName, MappingProxyType[int, PeriodRegimeSimulationData]]:
+    tree: _CheckpointTree,
+) -> frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]]:
     """Inverse of `_raw_results_to_array_tree`."""
-    return MappingProxyType(
+    return frozendict(
         {
-            regime_name: MappingProxyType(
+            regime_name: frozendict(
                 {
                     int(period): _restored_period_data(_restored_level(period_tree))
                     for period, period_tree in _restored_level(regime_tree).items()
@@ -895,31 +924,24 @@ def _array_tree_to_raw_results(
     )
 
 
-def _restored_period_data(tree: Mapping[str, ArrayTree]) -> PeriodRegimeSimulationData:
-    """Rebuild one period's simulation data from its restored checkpoint level.
-
-    A checkpoint without the member or fallback leaves gets the values a
-    singleton regime without nested replay records.
-    """
-    in_regime = _restored_array(tree["in_regime"])
-    own_member = tree.get(PERSISTED_FIELD_NAMES["own_member"])
-    nested_policy_fallback = tree.get("nested_policy_fallback")
+def _restored_period_data(
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - a level of the plain-dict tree orbax restores
+) -> PeriodRegimeSimulationData:
+    """Rebuild one period's simulation data from its restored checkpoint level."""
     return PeriodRegimeSimulationData(
         V_arr=_restored_array(tree["V_arr"]),
         actions=_restored_arrays(tree["actions"]),
         states=_restored_arrays(tree["states"]),
         shocks=_restored_arrays(tree.get("shocks", {})),
-        in_regime=in_regime,
-        own_member=jnp.full_like(in_regime, NO_ROLE, dtype=jnp.int32)
-        if own_member is None
-        else _restored_array(own_member),
-        nested_policy_fallback=jnp.zeros_like(in_regime, dtype=bool)
-        if nested_policy_fallback is None
-        else _restored_array(nested_policy_fallback),
+        in_regime=_restored_array(tree["in_regime"]),
+        own_member=_restored_array(tree[PERSISTED_FIELD_NAMES["own_member"]]),
+        nested_policy_fallback=_restored_array(tree["nested_policy_fallback"]),
     )
 
 
-def _restored_level(node: ArrayTree) -> Mapping[str, ArrayTree]:
+def _restored_level(
+    node: _CheckpointTree,
+) -> Mapping[str, _CheckpointTree]:  # noqa: IMM001 - a level of the plain-dict tree orbax restores
     """Return one mapping level of a restored checkpoint tree."""
     if not isinstance(node, Mapping):
         msg = f"Checkpoint holds {type(node).__name__} where a mapping was saved"
@@ -927,7 +949,7 @@ def _restored_level(node: ArrayTree) -> Mapping[str, ArrayTree]:
     return node
 
 
-def _restored_array(node: ArrayTree) -> jax.Array:
+def _restored_array(node: _CheckpointTree) -> jax.Array:
     """Return one array leaf of a restored checkpoint tree."""
     if not isinstance(node, jax.Array):
         msg = f"Checkpoint holds {type(node).__name__} where an array was saved"
@@ -935,16 +957,16 @@ def _restored_array(node: ArrayTree) -> jax.Array:
     return node
 
 
-def _restored_arrays(node: ArrayTree) -> MappingProxyType[str, jax.Array]:
+def _restored_arrays(node: _CheckpointTree) -> frozendict[str, jax.Array]:
     """Return a restored mapping level whose values are array leaves."""
-    return MappingProxyType(
+    return frozendict(
         {name: _restored_array(leaf) for name, leaf in _restored_level(node).items()}
     )
 
 
 def _period_V_to_array_tree(
-    period_to_regime_to_V_arr: _PeriodValuesBoundary,
-) -> dict[str, dict[RegimeName, FloatND]]:
+    period_to_regime_to_V_arr: PeriodToRegimeToVArr,
+) -> dict[str, dict[RegimeName, FloatND]]:  # noqa: IMM001 - orbax saves plain-dict trees
     """Convert the per-period V-array dict into orbax-friendly form.
 
     Periods are stringified so orbax can use them as path components. A value
@@ -972,7 +994,7 @@ def _period_V_to_array_tree(
 
 def _host_or_device_value(
     *,
-    store: _ValueStoreBoundary,
+    store: ValueStoreBoundary,
     period: int,
     regime: RegimeName,
     host: jax.Device,
@@ -986,12 +1008,19 @@ def _host_or_device_value(
 
 
 def _array_tree_to_period_V(
-    tree: Mapping[str, ArrayTree],
-) -> MappingProxyType[int, MappingProxyType[RegimeName, FloatND]]:
+    tree: Mapping[str, _CheckpointTree],  # noqa: IMM001 - the plain-dict tree orbax restores
+) -> frozendict[int, frozendict[RegimeName, FloatND]]:
     """Inverse of `_period_V_to_array_tree`."""
-    return MappingProxyType(
+    return frozendict(
         {
             int(period): _restored_arrays(regime_tree)
             for period, regime_tree in tree.items()
         }
     )
+
+
+def _frozen_targets(
+    targets: Sequence[FunctionName] | Literal["all"] | None,  # noqa: IMM001 - entry freezer: takes the caller's raw value and returns it frozen
+) -> tuple[FunctionName, ...] | str | None:
+    """Freeze a public target sequence; a string or `None` passes unchanged."""
+    return targets if targets is None or isinstance(targets, str) else tuple(targets)

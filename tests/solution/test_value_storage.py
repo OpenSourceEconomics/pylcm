@@ -12,6 +12,7 @@ CPU devices have a pinned host memory kind too, so the copy path runs here as on
 an accelerator.
 """
 
+import copy
 import dataclasses
 import errno
 import filecmp
@@ -25,7 +26,6 @@ import threading
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, Unpack, cast
 
 import h5py
@@ -36,7 +36,7 @@ import pandas as pd
 import pytest
 
 import lcm.model as model_module
-from _lcm.engine import Regime
+from _lcm.engine import PeriodRegimeSimulationData, Regime
 from _lcm.execution.execution_plan import ResolvedExecution
 from _lcm.execution.value_transfer import ValueArtifactAddress, ValueArtifactKind
 from _lcm.execution.workspace_planning import WorkspaceBudgetError
@@ -49,14 +49,19 @@ from _lcm.persistence.solution import (
 )
 from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
+from _lcm.simulation.agent_groups import AgentRows, ComponentProgress
 from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.residency import measure_buffer_footprint
+from _lcm.simulation.simulate import AgentChunkResults
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
 from _lcm.typing import (
+    ArrayTree,
     ArtifactPayload,
     JSONValue,
     PeriodToRegimeToSimulationPolicy,
+    PeriodToRegimeToVArr,
     SimulationPolicy,
 )
 from lcm import ExecutionConfig, InvariantBlockSchedule, Model
@@ -91,6 +96,7 @@ from tests.solution._callback_types import (
     ResidentInventoryResult,
     RunPeriodKernelKwargs,
     RunPeriodKernelResult,
+    WaveRefusals,
 )
 from tests.solution.test_invariant_blocking import _independent_types_model
 from tests.solution.test_period_target_value_reads import (
@@ -113,6 +119,14 @@ _MODELS = pytest.mark.parametrize(
 
 # What a read-through view reads and hands out, for wrappers of its reads.
 type _Stored = jax.Array | SimulationPolicy | DiskValueEntry | DiskPolicyEntry
+
+
+def _has_copy(
+    *, copies: host_values._RecentDeviceCopies, period: int, regime: RegimeName
+) -> bool:
+    """Tell whether a copy of one stored value is kept or being read."""
+    kept = copies._periods.get(period)
+    return kept is not None and kept.get(regime) is not None
 
 
 def _host() -> ExecutionConfig:
@@ -190,7 +204,7 @@ def test_host_storage_publishes_the_device_storage_values(
             )
 
 
-_STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
+_STOCHASTIC_INITIAL_CONDITIONS = frozendict(
     {
         "health": jnp.array([1, 1, 0, 0], dtype=jnp.int32),
         "partner": jnp.array([0, 0, 1, 0], dtype=jnp.int32),
@@ -203,7 +217,7 @@ _STOCHASTIC_INITIAL_CONDITIONS = MappingProxyType(
 
 @pytest.mark.parametrize(
     "widths",
-    [MappingProxyType({}), MappingProxyType({"agent": 1})],
+    [frozendict({}), frozendict({"agent": 1})],
     ids=["one-chunk", "one-agent-per-chunk"],
 )
 def test_every_storage_publishes_and_simulates_the_stochastic_model_alike(
@@ -273,7 +287,7 @@ def test_lookup_policy_reads_only_the_periods_it_needs(
     copied: list[tuple[int, RegimeName]] = []
     read = host_values._RecentDeviceCopies.read
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -281,7 +295,7 @@ def test_lookup_policy_reads_only_the_periods_it_needs(
         regime: RegimeName,
         stored: _Stored,
     ) -> jax.Array | SimulationPolicy:
-        if regime not in self._copies.get(period, {}):
+        if not _has_copy(copies=self, period=period, regime=regime):
             copied.append((period, regime))
         return read(self, period=period, regime=regime, stored=stored)
 
@@ -540,7 +554,7 @@ def test_host_storage_keeps_simulation_policies_in_pinned_host_memory() -> None:
             )
 
 
-_NBEGM_INITIAL_CONDITIONS = MappingProxyType(
+_NBEGM_INITIAL_CONDITIONS = frozendict(
     {
         "regime_id": jnp.array([n_nbegm_toy.RegimeId.alive] * 2),
         "age": jnp.array([20.0, 20.0]),
@@ -559,7 +573,9 @@ def test_disk_storage_writes_simulation_policies_to_the_archive(tmp_path: Path) 
     """
     device_model = _nbegm_model(ExecutionConfig())
     device = device_model.solve(params=_PARAMS, log_level="off")
-    disk = _nbegm_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    disk = _nbegm_model(_disk(directory=tmp_path)).solve(
+        params=_PARAMS, log_level="off"
+    )
     stored = [
         entry
         for ref, entry in disk.replay_artifacts._entries.items()
@@ -596,7 +612,9 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The host-side policy check reads each policy only when it looks it up."""
-    solution = _nbegm_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    solution = _nbegm_model(_disk(directory=tmp_path)).solve(
+        params=_PARAMS, log_level="off"
+    )
     engine_view = solution._engine_view
     assert engine_view is not None
     reads = [0]
@@ -621,23 +639,32 @@ def test_the_stored_form_of_disk_policies_reads_one_policy_per_lookup(
     assert reads[0] == 1
 
 
-def test_a_read_through_view_leaves_the_registry_with_the_view() -> None:
-    """A period kept beyond its view does not keep the view's id registered.
-
-    A new mapping that gets the id of a view gone is not taken for that view.
-    """
+def test_measuring_a_view_does_not_read_its_periods() -> None:
     view = host_values.device_read_view(
-        values={0: copy_values_to_host(period=0, values={"a": _STORED_VALUE})}
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values=frozendict({"a": _STORED_VALUE}))}
+        )
+    )
+    assert not measure_buffer_footprint(tree=view).spans
+    assert isinstance(view, host_values._ViewPeriods)
+    assert view.copies.device_arrays() == ()
+
+
+def test_a_period_kept_beyond_its_view_is_not_a_view() -> None:
+    """A period outlives its view without keeping the view alive or posing as it."""
+    view = host_values.device_read_view(
+        values=frozendict(
+            {0: copy_values_to_host(period=0, values=frozendict({"a": _STORED_VALUE}))}
+        )
     )
     period = view[0]
-    view_id = id(view)
-    assert host_values.device_copies_of_view(view_id=view_id) is not None
+    released = weakref.ref(view)
+    assert host_values.planning_stand_in(period) is period
 
     del view
     gc.collect()
 
-    assert host_values.device_copies_of_view(view_id=view_id) is None
-    assert host_values.device_copies_of_view(view_id=id(period)) is None
+    assert released() is None
     assert len(period) == 1
 
 
@@ -660,7 +687,7 @@ def test_disk_storage_simulates_the_device_storage_policy_panel(
             log_level="off",
         )
         .to_dataframe()
-        for config in (ExecutionConfig(), _disk(tmp_path))
+        for config in (ExecutionConfig(), _disk(directory=tmp_path))
     ]
 
     assert panels[0].equals(panels[1])
@@ -692,7 +719,7 @@ def _stored_reads_while_simulating(
             reads[0] += 1
         return device_put(x, device, **kwargs)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_materialize(
         self: DiskPolicyEntry, *, template: ArtifactPayload | None = None
     ) -> ArtifactPayload:
@@ -706,8 +733,10 @@ def _stored_reads_while_simulating(
         patch.setattr(DiskPolicyEntry, "materialize", _counting_materialize)
         patch.setattr(
             model_module,
-            "simulate",
-            _while_flagged(function=model_module.simulate, flag=simulating),
+            "simulate_with_progress",
+            _while_flagged(
+                function=model_module.simulate_with_progress, flag=simulating
+            ),
         )
         model.simulate(
             params=_PARAMS,
@@ -735,7 +764,7 @@ def test_several_chunks_read_the_stored_policies_a_single_chunk_reads(
                 )
             ),
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert reads[0]
@@ -877,12 +906,12 @@ def _cell_refusal(*, value_storage: Literal["device", "host"]) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage=value_storage,
         ),
@@ -906,9 +935,9 @@ def _compilation_waves(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     waves: list[int] = []
     lower_and_compile_wave = backward_induction._lower_and_compile_wave
 
-    def _count(**kwargs: Unpack[LowerWaveKwargs]) -> None:
+    def _count(**kwargs: Unpack[LowerWaveKwargs]) -> WaveRefusals:
         waves.append(len(kwargs["new_lowerings"]))
-        lower_and_compile_wave(**kwargs)
+        return lower_and_compile_wave(**kwargs)
 
     monkeypatch.setattr(backward_induction, "_lower_and_compile_wave", _count)
     return waves
@@ -1003,12 +1032,12 @@ def _cell_refusal_with_host_storage(*, fits: bool) -> str:
     error = backward_induction._width_selection_failure(
         triple=("a", 0, "core"),
         resident_bytes=200,
-        transfer_scratch_bytes={},
+        transfer_scratch_bytes=frozendict({}),
         budget_bytes=100,
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({}),
+            axis_widths=frozendict({}),
             device_memory_bytes=100,
             value_storage="device",
         ),
@@ -1039,7 +1068,7 @@ def test_a_refusal_says_when_host_storage_does_not_make_the_cell_fit() -> None:
 def _refused_cell(
     *,
     reservation_bytes: int | None = None,
-    reservations_by_width: Mapping[tuple[tuple[str, int], ...], int] | None = None,
+    reservations_by_width: frozendict[frozendict[str, int], int] | None = None,
     core: str = "core",
     host_fits: bool = False,
 ) -> backward_induction._CellBudgetError:
@@ -1080,7 +1109,7 @@ def _planning_passes(
         errors = refusal(chunk)
         if not errors:
             return compile_all_functions(**kwargs)
-        raise backward_induction._CellBudgetRefusalsError(errors)
+        raise backward_induction._CellBudgetRefusalsError(tuple(errors))
 
     monkeypatch.setattr(backward_induction, "_compile_all_functions", _refuse)
     household.get_model(
@@ -1163,10 +1192,12 @@ def test_narrowing_reads_each_compiled_width_on_its_own(
             return []
         return [
             _refused_cell(
-                reservations_by_width={
-                    (("lane", 2),): 80,
-                    (("lane", 1),): 40 * chunk,
-                }
+                reservations_by_width=frozendict(
+                    {
+                        frozendict({"lane": 2}): 80,
+                        frozendict({"lane": 1}): 40 * chunk,
+                    }
+                )
             )
         ]
 
@@ -1197,10 +1228,15 @@ _STORED_VALUE = jnp.ones((4, 2))
 def _host_store(*, budget_bytes: int | None) -> ValueStore:
     """A store of three periods' host-stored values under one budget."""
     return own_value_store(
-        {
-            period: copy_values_to_host(period=period, values={"a": _STORED_VALUE})
-            for period in range(3)
-        },
+        values=frozendict(
+            {
+                period: copy_values_to_host(
+                    period=period, values=frozendict({"a": _STORED_VALUE})
+                )
+                for period in range(3)
+            }
+        ),
+        coordinates=tuple((step, "a") for step in range(3)),
         host_budget_bytes=budget_bytes,
     )
 
@@ -1260,8 +1296,8 @@ def test_a_period_copy_is_dispatched_before_the_next_period_computes(
         return run_period_kernel(**kwargs)
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: frozendict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("copy", len(events)))
         return copy_values_to_host(period=period, values=values)
 
@@ -1308,8 +1344,8 @@ def test_the_transfer_of_a_period_starts_before_the_period_before_it_ends(
         return result
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: frozendict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         events.append(("transfer start", period))
         return copy_values_to_host(period=period, values=values)
 
@@ -1395,9 +1431,8 @@ def test_a_blocked_host_storage_solve_simulates_the_blocked_device_panel() -> No
     assert panels[0].equals(panels[1])
 
 
-# keyword-only-exempt: primary-argument=directory
 def _disk(
-    directory: Path, *, device_memory_bytes: int | None = None
+    *, directory: Path, device_memory_bytes: int | None = None
 ) -> ExecutionConfig:
     return ExecutionConfig(
         value_storage=directory,
@@ -1424,7 +1459,7 @@ def test_disk_storage_publishes_the_device_storage_values(
 ) -> None:
     """Every value read back from disk is bitwise the device-storage value."""
     device = build_model(ExecutionConfig()).solve(params=_PARAMS, log_level="off")
-    disk = build_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+    disk = build_model(_disk(directory=tmp_path)).solve(params=_PARAMS, log_level="off")
 
     assert {p: set(v) for p, v in disk.values.items()} == {
         p: set(v) for p, v in device.values.items()
@@ -1440,7 +1475,7 @@ def test_disk_storage_publishes_the_device_storage_values(
 
 def test_disk_storage_keeps_each_solve_in_a_file_of_its_own(tmp_path: Path) -> None:
     """Two results of one model read from two complete archives."""
-    model = _three_regime_model(_disk(tmp_path))
+    model = _three_regime_model(_disk(directory=tmp_path))
     first = model.solve(params=_PARAMS, log_level="off")
     second = model.solve(params=_PARAMS, log_level="off")
     names = _archives(tmp_path)
@@ -1460,7 +1495,7 @@ def test_disk_storage_keeps_each_solve_in_a_file_of_its_own(tmp_path: Path) -> N
 def test_a_disk_archive_is_deleted_with_the_last_reader_of_its_values(
     tmp_path: Path,
 ) -> None:
-    solution = _three_regime_model(_disk(tmp_path)).solve(
+    solution = _three_regime_model(_disk(directory=tmp_path)).solve(
         params=_PARAMS, log_level="off"
     )
     assert len(_archives(tmp_path)) == 1
@@ -1475,7 +1510,7 @@ def test_saving_a_disk_result_copies_its_archive(tmp_path: Path) -> None:
     """The saved file is the archive the solve wrote, and it outlives the result."""
     storage = tmp_path / "storage"
     storage.mkdir()
-    solution = _three_regime_model(_disk(storage)).solve(
+    solution = _three_regime_model(_disk(directory=storage)).solve(
         params=_PARAMS, log_level="off"
     )
     (archive,) = storage.iterdir()
@@ -1517,7 +1552,7 @@ def test_disk_storage_simulates_the_device_storage_panel(
             log_level="off",
         )
         .to_dataframe()
-        for config in (ExecutionConfig(), _disk(tmp_path))
+        for config in (ExecutionConfig(), _disk(directory=tmp_path))
     ]
 
     assert panels[0].equals(panels[1])
@@ -1533,13 +1568,13 @@ def _host_value_periods_at_each_kernel(
     copy_values_to_host = backward_induction.copy_values_to_host
 
     def _copy(
-        *, period: int, values: Mapping[RegimeName, jax.Array]
-    ) -> MappingProxyType[RegimeName, jax.Array]:
+        *, period: int, values: frozendict[RegimeName, jax.Array]
+    ) -> frozendict[RegimeName, jax.Array]:
         copies = copy_values_to_host(period=period, values=values)
         if values and all(value.ndim >= 2 for value in values.values()):
             period = current[-1]
-            for copy in copies.values():
-                period_of[copy.unsafe_buffer_pointer()] = period
+            for moved in copies.values():
+                period_of[moved.unsafe_buffer_pointer()] = period
         return copies
 
     current: list[int] = []
@@ -1574,7 +1609,7 @@ def test_disk_storage_keeps_at_most_two_unwritten_periods_in_host_memory(
     Under host storage the check fires: every solved period stays in host memory.
     """
     disk = _host_value_periods_at_each_kernel(
-        monkeypatch=monkeypatch, model=_three_regime_model(_disk(tmp_path))
+        monkeypatch=monkeypatch, model=_three_regime_model(_disk(directory=tmp_path))
     )
     host = _host_value_periods_at_each_kernel(
         monkeypatch=monkeypatch, model=_three_regime_model(_host())
@@ -1651,7 +1686,9 @@ def test_a_failed_disk_solve_leaves_an_incomplete_record(
 
     monkeypatch.setattr(backward_induction, "_run_period_kernel", _fail_at_period_1)
     with pytest.raises(RuntimeError, match="injected failure"):
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
 
     (name,) = _archives(tmp_path)
     assert name.startswith("solution-")
@@ -1694,7 +1731,7 @@ def test_a_nan_is_diagnosed_without_reading_stored_values_back(
         read_back.append(value)
         return to_device(value)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_materialize(
         self: DiskValueEntry, *, template: ArtifactPayload | None = None
     ) -> jax.Array:
@@ -1704,7 +1741,7 @@ def test_a_nan_is_diagnosed_without_reading_stored_values_back(
     monkeypatch.setattr(host_values, "to_device", _counting_to_device)
     monkeypatch.setattr(DiskValueEntry, "materialize", _counting_materialize)
     model, params = nan_diagnostics._build_nan_model(
-        execution_config=_host() if storage == "host" else _disk(tmp_path)
+        execution_config=_host() if storage == "host" else _disk(directory=tmp_path)
     )
     with pytest.raises(InvalidValueFunctionError) as stored:
         model.solve(params=params, log_level="off")
@@ -1729,12 +1766,12 @@ def test_a_period_barrier_fetches_its_diagnostics_in_one_transfer(
         return device_get(x)
 
     def _barrier(
-        *, diagnostic_rows: list[diagnostics._DiagnosticRow], period: int, enabled: bool
-    ) -> None:
+        *, period_rows: tuple[diagnostics._DiagnosticRow, ...], enabled: bool
+    ) -> tuple[diagnostics._DiagnosticRow, ...]:
         transfers.append(0)
         inside[0] = True
         try:
-            materialize(diagnostic_rows=diagnostic_rows, period=period, enabled=enabled)
+            return materialize(period_rows=period_rows, enabled=enabled)
         finally:
             inside[0] = False
 
@@ -1788,7 +1825,7 @@ def test_a_failed_disk_write_names_its_period_regime_and_archive(
     """The error names the file, and the archive records the periods written."""
     write_value = StreamedSolutionArchive.write_value
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail_at_period_1(
         self: StreamedSolutionArchive,
         *,
@@ -1814,7 +1851,9 @@ def test_a_failed_disk_write_names_its_period_regime_and_archive(
         ValueStorageError,
         match=rf"step 1, regime '\w+' to {tmp_path}/solution-\S+\.h5\.partial",
     ) as raised:
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
     assert isinstance(raised.value.__cause__, OSError)
     assert raised.value.__cause__.errno == errno.ENOSPC
 
@@ -1841,7 +1880,9 @@ def test_a_failed_flush_of_the_finished_archive_raises_and_keeps_it_loadable(
 
     monkeypatch.setattr(os, "fsync", _fail)
     with pytest.raises(OSError, match="injected fsync failure"):
-        _three_regime_model(_disk(tmp_path)).solve(params=_PARAMS, log_level="off")
+        _three_regime_model(_disk(directory=tmp_path)).solve(
+            params=_PARAMS, log_level="off"
+        )
     monkeypatch.undo()
 
     (name,) = _archives(tmp_path)
@@ -1867,7 +1908,7 @@ def test_a_read_only_storage_directory_raises_a_value_storage_error(
     tmp_path: Path,
 ) -> None:
     """The error names the setting, and the directory stays empty."""
-    model = _three_regime_model(_disk(tmp_path))
+    model = _three_regime_model(_disk(directory=tmp_path))
     tmp_path.chmod(0o500)
     try:
         with pytest.raises(ValueStorageError, match=r"ExecutionConfig\.value_storage"):
@@ -1879,7 +1920,9 @@ def test_a_read_only_storage_directory_raises_a_value_storage_error(
 
 
 def test_a_disk_value_entry_carries_the_solve_budget(tmp_path: Path) -> None:
-    model = _three_regime_model(_disk(tmp_path, device_memory_bytes=_AMPLE_BUDGET))
+    model = _three_regime_model(
+        _disk(directory=tmp_path, device_memory_bytes=_AMPLE_BUDGET)
+    )
     solution = model.solve(params=_PARAMS, log_level="off")
     entries = cast("ValueStore", solution.values)._entries.values()
 
@@ -1889,7 +1932,7 @@ def test_a_disk_value_entry_carries_the_solve_budget(tmp_path: Path) -> None:
 
 
 # One agent per chunk, so every population here runs in several chunks.
-_ONE_AGENT_PER_CHUNK = MappingProxyType({"agent": 1})
+_ONE_AGENT_PER_CHUNK = frozendict({"agent": 1})
 
 
 def _while_flagged[**P, R](
@@ -1927,12 +1970,12 @@ def _value_copies_while_simulating(
     def _record(
         *, copies: host_values._RecentDeviceCopies, period: int, regime: RegimeName
     ) -> None:
-        if simulating[0] != outside_the_loop and regime not in copies._copies.get(
-            period, {}
+        if simulating[0] != outside_the_loop and not _has_copy(
+            copies=copies, period=period, regime=regime
         ):
             copied.append((period, regime))
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -1943,7 +1986,7 @@ def _value_copies_while_simulating(
         _record(copies=self, period=period, regime=regime)
         return read(self, period=period, regime=regime, stored=stored)
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _counting_prefetch(
         self: host_values._RecentDeviceCopies,
         *,
@@ -1960,8 +2003,10 @@ def _value_copies_while_simulating(
         patch.setattr(host_values._RecentDeviceCopies, "prefetch", _counting_prefetch)
         patch.setattr(
             model_module,
-            "simulate",
-            _while_flagged(function=model_module.simulate, flag=simulating),
+            "simulate_with_progress",
+            _while_flagged(
+                function=model_module.simulate_with_progress, flag=simulating
+            ),
         )
         panel = model.simulate(
             params=_PARAMS,
@@ -1997,7 +2042,7 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
     read = host_values._RecentDeviceCopies.read
     activate = simulate_module.activate_agent_membership
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_read(
         self: host_values._RecentDeviceCopies,
         *,
@@ -2006,7 +2051,9 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
         stored: _Stored,
     ) -> jax.Array | SimulationPolicy:
         current = step_period[0]
-        if current is not None and regime not in self._copies.get(period, {}):
+        if current is not None and not _has_copy(
+            copies=self, period=period, regime=regime
+        ):
             copied_in_a_step.append((current, period, regime))
         return read(self, period=period, regime=regime, stored=stored)
 
@@ -2019,7 +2066,7 @@ def test_several_chunks_find_each_later_period_loaded_before_it_starts(
         regime_ids: Int1D,
         own_member: Int1D,
         memory: SimulationMemory | None = None,
-    ) -> tuple[Int1D, Int1D]:
+    ) -> tuple[tuple[Int1D, Int1D], SimulationMemory | None]:
         step_period[0] = period
         return activate(
             period=period,
@@ -2104,7 +2151,7 @@ def test_several_chunks_copy_the_stored_values_a_single_chunk_copies(
                 initial_conditions=initial_conditions(),
             )[0]
         )
-        for widths in (MappingProxyType({}), _ONE_AGENT_PER_CHUNK)
+        for widths in (frozendict({}), _ONE_AGENT_PER_CHUNK)
     ]
 
     assert copies[0]
@@ -2276,13 +2323,86 @@ def test_budgeted_chunks_under_host_storage_simulate_the_device_panel(
     assert host.equals(device)
 
 
+def _window_columns_alive_at_assembly(
+    *, monkeypatch: pytest.MonkeyPatch, keep: bool
+) -> tuple[int, ...]:
+    """Count, at result assembly, the chunk windows whose columns are still alive.
+
+    Several chunks under host storage run period by period. Each window's last
+    column (its starting periods) is tracked weakly, unless `keep` holds them
+    strongly as the positive control.
+    """
+    _one_agent_per_budgeted_chunk(monkeypatch)
+    columns: list[weakref.ReferenceType[jax.Array]] = []
+    kept: list[jax.Array] = []
+    alive: list[int] = []
+    real_windows = simulate_module._population_windows
+    real_assembly = simulate_module._concatenate_chunk_results
+
+    def windows(
+        *,
+        arrays: tuple[jax.Array, ...],
+        window: slice | AgentRows,
+        memory: SimulationMemory | None,
+    ) -> tuple[tuple[jax.Array, ...], SimulationMemory | None]:
+        taken, memory = real_windows(arrays=arrays, window=window, memory=memory)
+        columns.append(weakref.ref(taken[-1]))
+        if keep:
+            kept.append(taken[-1])
+        return taken, memory
+
+    def assembly(
+        *,
+        chunk_results: tuple[AgentChunkResults, ...],
+        regimes: frozendict[RegimeName, Regime],
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, frozendict[int, PeriodRegimeSimulationData]],
+        SimulationMemory | None,
+    ]:
+        gc.collect()
+        alive.append(sum(1 for column in columns if column() is not None))
+        return real_assembly(
+            chunk_results=chunk_results, regimes=regimes, memory=memory
+        )
+
+    monkeypatch.setattr(simulate_module, "_population_windows", windows)
+    monkeypatch.setattr(simulate_module, "_concatenate_chunk_results", assembly)
+    _three_regime_model(_budgeted(value_storage="host")).simulate(
+        params=_PARAMS,
+        initial_conditions=_three_regime_initial_conditions(),
+        seed=3,
+        log_level="off",
+    )
+    assert len(columns) > 1, "the simulation did not run several chunks"
+    return tuple(alive)
+
+
+def test_no_chunk_window_outlives_the_period_by_period_chunks(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once every chunk has run, none of their input windows is still referenced."""
+    assert _window_columns_alive_at_assembly(monkeypatch=monkeypatch, keep=False) == (
+        0,
+    )
+
+
+def test_a_kept_chunk_window_reads_alive_at_assembly(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positive control: every window the observer keeps reads alive."""
+    assert _window_columns_alive_at_assembly(monkeypatch=monkeypatch, keep=True) == (
+        len(_three_regime_initial_conditions()["age"]),
+    )
+
+
 def test_the_planner_reserves_every_agents_state_for_several_chunks() -> None:
     """The reservation covers each initial-condition column of every agent."""
     initial_conditions = _three_regime_initial_conditions()
     devices = (jax.devices()[0],)
 
     reserved = chunk_admission._population_carry_bytes(
-        initial_conditions=initial_conditions, agent_devices=devices
+        initial_conditions=frozendict(initial_conditions), agent_devices=devices
     )
 
     columns = sum(int(column.nbytes) for column in initial_conditions.values())
@@ -2301,7 +2421,7 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     materialize = DiskValueEntry.materialize
     prefetch = simulate_module._prefetch_period_reads
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _recording_materialize(
         self: DiskValueEntry, *, template: ArtifactPayload | None = None
     ) -> jax.Array:
@@ -2315,8 +2435,8 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
     def _flagged_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         inside_prefetch[0] = True
@@ -2365,20 +2485,19 @@ def test_the_planner_reserves_what_one_period_copies_early(
     def _measuring_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> None:
-        before = host_values.device_copies_of_view(view_id=id(values))
+        assert isinstance(values, host_values._ViewPeriods)
+        before = values.copies.device_arrays()
         prefetch(
             period=period,
             active_by_period=active_by_period,
             values=values,
             policies=policies,
         )
-        after = host_values.device_copies_of_view(view_id=id(values))
-        assert before is not None
-        assert after is not None
+        after = values.copies.device_arrays()
         known = {id(copy) for copy in before}
         copied_early.append(
             sum(int(copy.nbytes) for copy in after if id(copy) not in known)
@@ -2421,13 +2540,13 @@ def test_the_runtime_ledger_charges_the_early_copies(
     _one_agent_per_budgeted_chunk(monkeypatch)
     events: list[tuple[str, frozenset[int]]] = []
     prefetch = simulate_module._prefetch_period_reads
-    set_attribute = SimulationMemory.__setattr__
+    with_parked = SimulationMemory.with_parked
 
     def _recording_prefetch(
         *,
         period: int,
-        active_by_period: tuple[MappingProxyType[RegimeName, Regime], ...],
-        values: Mapping[int, Mapping[RegimeName, jax.Array]],
+        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+        values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
     ) -> tuple[jax.Array, ...]:
         early = prefetch(
@@ -2436,31 +2555,33 @@ def test_the_runtime_ledger_charges_the_early_copies(
             values=values,
             policies=policies,
         )
-        copies = host_values.device_copies_of_view(view_id=id(values)) or ()
+        copies = (
+            values.copies.device_arrays()
+            if isinstance(values, host_values._ViewPeriods)
+            else ()
+        )
         events.append(("early", frozenset(id(copy) for copy in copies)))
         return early
 
-    # keyword-only-exempt: library-callback=object.__setattr__
-    def _recording_setattr(
-        self: SimulationMemory,
-        name: str,
-        value: object,  # noqa: PAN001 - wraps __setattr__, which takes any value
-    ) -> None:
-        if name == "parked" and value != ():
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def _recording_parked(
+        self: SimulationMemory, *, tree: ArrayTree
+    ) -> SimulationMemory:
+        if tree != ():
             events.append(
                 (
                     "parked",
                     frozenset(
                         id(leaf)
-                        for leaf in jax.tree.leaves(value)
+                        for leaf in jax.tree.leaves(tree)
                         if isinstance(leaf, jax.Array)
                     ),
                 )
             )
-        set_attribute(self, name, value)
+        return with_parked(self, tree=tree)
 
     monkeypatch.setattr(simulate_module, "_prefetch_period_reads", _recording_prefetch)
-    monkeypatch.setattr(SimulationMemory, "__setattr__", _recording_setattr)
+    monkeypatch.setattr(SimulationMemory, "with_parked", _recording_parked)
     model = _three_regime_model(_budgeted(value_storage="host"))
     solution = model.solve(params=_PARAMS, log_level="off")
     model.simulate(
@@ -2572,6 +2693,114 @@ def _life_cycle(
 
 
 _LIFE_CYCLE_PARAMS = life_cycle._params(typed_dead=True)
+
+
+def test_component_upload_follows_publication_coordinates() -> None:
+    """The host blocks can arrive in the opposite order to the regime IDs."""
+    layout = block_major.ValueLayout(shape=(1,), axis=0, sharding=jnp.ones(1).sharding)
+    owner = block_major.RetainedComponentValues(
+        state_name="kind",
+        codes=(0,),
+        layouts=frozendict({(0, "a"): layout, (0, "z"): layout}),
+        regime_names=("z", "a"),
+        n_steps=1,
+        budget_bytes=None,
+    )
+    owner = owner.retain_host(
+        code=0,
+        blocks=frozendict(
+            {
+                (0, "a"): np.array([1.0], dtype=np.float32),
+                (0, "z"): np.array([2.0], dtype=np.float32),
+            }
+        ),
+        coordinates=((0, "z"), (0, "a")),
+    )
+    uploaded, uploaded_bytes = owner.upload(code=0)
+    assert tuple(uploaded[0]) == ("z", "a")
+    np.testing.assert_array_equal(uploaded[0]["z"], [2.0])
+    assert uploaded_bytes == 8
+
+
+def _one_code_retention() -> block_major.RetainedComponentValues:
+    layout = block_major.ValueLayout(shape=(2,), axis=0, sharding=jnp.ones(2).sharding)
+    owner = block_major.RetainedComponentValues(
+        state_name="kind",
+        codes=(0, 1),
+        layouts=frozendict({(0, "a"): layout}),
+        regime_names=("a",),
+        n_steps=1,
+        budget_bytes=None,
+    )
+    for code in (0, 1):
+        owner = owner.retain_host(
+            code=code,
+            blocks=frozendict({(0, "a"): np.array([float(code)], dtype=np.float32)}),
+            coordinates=((0, "a"),),
+        )
+    return owner
+
+
+def test_a_retained_code_is_written_once() -> None:
+    """A second retention of a code is refused and leaves the first in place."""
+    owner = _one_code_retention()
+    with pytest.raises(ExecutionPlanningError, match="covered twice"):
+        owner.retain_host(
+            code=0,
+            blocks=frozendict({(0, "a"): np.array([5.0], dtype=np.float32)}),
+            coordinates=((0, "a"),),
+        )
+    assert owner.coverage.covered == (0, 1)
+    np.testing.assert_array_equal(
+        owner.assemble_host_value(period=0, regime="a"), [0.0, 1.0]
+    )
+
+
+def test_a_copied_retention_keeps_its_blocks() -> None:
+    """Retained blocks are data, not a cache: a copy holds every one of them.
+
+    The records are deep-copied on their own because a layout's sharding names
+    a device, which refuses a deep copy.
+    """
+    owner = _one_code_retention()
+    for duplicate in (
+        copy.copy(owner),
+        owner.with_retained(retained=copy.deepcopy(owner.retained_codes)),
+    ):
+        assert duplicate.coverage.covered == (0, 1)
+        np.testing.assert_array_equal(
+            duplicate.assemble_host_value(period=0, regime="a"), [0.0, 1.0]
+        )
+
+
+def test_retaining_a_code_leaves_the_retention_it_was_added_to() -> None:
+    """A retention is a value: the loop carries the one that holds the new code."""
+    complete = _one_code_retention()
+    empty = complete.with_retained(retained=frozendict())
+    first = empty.retain_host(
+        code=0,
+        blocks=frozendict({(0, "a"): np.array([0.0], dtype=np.float32)}),
+        coordinates=((0, "a"),),
+    )
+    assert empty.coverage.covered == ()
+    assert first.coverage.covered == (0,)
+    assert complete.coverage.covered == (0, 1)
+
+
+def test_uploaded_components_return_the_progress_their_loop_carries() -> None:
+    """Each acquisition adds its upload bytes; release hands the progress back."""
+    owner = _one_code_retention()
+    source = block_major.UploadedComponentValues(
+        retained=owner, store=owner.value_store()
+    )
+    progress = ComponentProgress()
+    for code in source.codes:
+        acquired = source.acquire(code=code, progress=progress)
+        block = acquired.stored_values[0]["a"]
+        progress = source.release(acquired=acquired)
+        assert block.is_deleted()
+    assert progress.host_to_device_bytes == 8
+    assert progress.codes == ()
 
 
 def _life_cycle_values(solution: SolutionResult) -> dict[tuple[int, str], np.ndarray]:
@@ -2766,8 +2995,8 @@ def test_block_major_disk_storage_keeps_no_block_in_memory(tmp_path: Path) -> No
 
     assert {
         type(block).__name__
-        for blocks in retained._blocks.values()
-        for block in blocks.values()
+        for code in retained.coverage.codes
+        for block in retained._retained_code(code=code).blocks.values()
     } == {"_ArchivedBlock"}
 
 
@@ -2844,7 +3073,7 @@ def test_a_block_major_read_refuses_to_narrow_a_value_solved_in_x64(
         with pytest.raises(IncompatibleSolutionError, match="float64"):
             entry.materialize()
         with pytest.raises(IncompatibleSolutionError, match="float64"):
-            owner.upload(code=owner._coverage.codes[0])
+            owner.upload(code=owner.coverage.codes[0])
     finally:
         jax.config.update("jax_enable_x64", True)  # noqa: FBT003
 
@@ -2852,7 +3081,7 @@ def test_a_block_major_read_refuses_to_narrow_a_value_solved_in_x64(
 def test_a_failed_block_major_disk_write_names_its_code_period_regime_and_archive(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail(
         self: BlockedSolutionArchive,
         *,
@@ -2884,15 +3113,18 @@ def test_a_failed_block_major_disk_solve_records_its_completed_codes(
     solve_component = block_major.ComponentSchedule.solve_component
     solved: list[int] = []
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def _fail_on_the_second_code(
-        self: block_major.ComponentSchedule, *, code: int
-    ) -> MappingProxyType[int, MappingProxyType[RegimeName, jax.Array]]:
+        self: block_major.ComponentSchedule,
+        *,
+        code: int,
+        progress: ComponentProgress,
+    ) -> tuple[Mapping[int, Mapping[RegimeName, jax.Array]], ComponentProgress]:
         if solved:
             msg = "injected failure"
             raise RuntimeError(msg)
         solved.append(code)
-        return solve_component(self, code=code)
+        return solve_component(self, code=code, progress=progress)
 
     monkeypatch.setattr(
         block_major.ComponentSchedule, "solve_component", _fail_on_the_second_code
@@ -2946,3 +3178,29 @@ def test_a_block_major_simulation_whose_solve_fails_records_its_completed_codes(
     (name,) = _archives(tmp_path)
     assert name.endswith(".incomplete")
     assert _record_in(tmp_path / name) == record
+
+
+def test_a_fifth_period_drops_the_copies_of_the_period_read_least_recently() -> None:
+    """The view keeps four periods; re-reading one keeps it ahead of older ones."""
+    stored = frozendict(
+        {period: frozendict({"a": jnp.full(3, float(period))}) for period in range(6)}
+    )
+    view = host_values.device_read_view(values=stored)
+    copies = host_values._copies_of(view)
+    assert copies is not None
+    for period in (0, 1, 2, 3, 0, 4):
+        np.testing.assert_array_equal(view[period]["a"], np.full(3, float(period)))
+    assert [
+        _has_copy(copies=copies, period=period, regime="a") for period in range(6)
+    ] == [
+        True,
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert len(copies.held()) == host_values._CACHED_PERIODS
+    host_values.prefetch_from_view(view=view, period=5, regime="a")
+    assert not _has_copy(copies=copies, period=2, regime="a")
+    assert _has_copy(copies=copies, period=5, regime="a")

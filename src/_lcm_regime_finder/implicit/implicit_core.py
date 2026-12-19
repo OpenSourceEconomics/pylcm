@@ -90,7 +90,7 @@ def pack(value: object) -> JSONValue:
             children.sort(key=lambda x: json.dumps(x, sort_keys=True))
         return [type(value).__name__, children]
     if isinstance(value, dict):
-        return ["dict", [[pack(k), pack(v)] for k, v in value.items()]]
+        return ["dict", [[pack(k), pack(v)] for k, v in value.items()]]  # noqa: MOR002 - capture source entries at the serialization boundary
     if type(value) in (Unknown, Failure, Eval, ReadCertificate, Support):
         return [
             type(value).__name__,
@@ -102,6 +102,14 @@ def pack(value: object) -> JSONValue:
             ],
         ]
     raise TypeError("Unsupported terminal payload type: " + type(value).__name__)
+
+
+type _TerminalCollection = (
+    tuple[object, ...] | list[object] | set[object] | frozenset[object]
+)
+_CONSTRUCTORS: frozendict[str, Callable[[Iterator[object]], _TerminalCollection]] = (
+    frozendict({"tuple": tuple, "list": list, "set": set, "frozenset": frozenset})
+)
 
 
 def unpack(data: JSONValue) -> object:
@@ -123,14 +131,8 @@ def unpack(data: JSONValue) -> object:
         return float.fromhex(value) if tag == "float" else Fraction(value)
     if not isinstance(value, (list, tuple)):
         raise ValueError("Bad terminal field sequence")
-    if tag in ("tuple", "list", "set", "frozenset"):
-        constructors: Mapping[str, Callable[..., object]] = {
-            "tuple": tuple,
-            "list": list,
-            "set": set,
-            "frozenset": frozenset,
-        }
-        return constructors[tag](unpack(item) for item in value)
+    if tag in _CONSTRUCTORS:
+        return _CONSTRUCTORS[tag](unpack(item) for item in value)
     if tag == "dict":
         result: dict[Hashable, object] = {}
         for pair in value:

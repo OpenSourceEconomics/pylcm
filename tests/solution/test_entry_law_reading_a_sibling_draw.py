@@ -31,6 +31,7 @@ from lcm import (
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     ContinuousState,
+    DiscreteState,
     FloatND,
     FunctionName,
     ScalarFloat,
@@ -73,7 +74,9 @@ def _income_from_helper(scaled_draw: ScalarFloat) -> ScalarFloat:
     return scaled_draw
 
 
-def _income_plus_shock(*, income: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _income_plus_shock(
+    *, income: ContinuousState, shock: ContinuousState
+) -> ScalarFloat:
     return income + shock
 
 
@@ -89,13 +92,13 @@ def model(request: pytest.FixtureRequest) -> Model:
 
     return Model(
         regimes={
+            "target": Regime(
+                states={"shock": _THREE_NODES, "income": _THREE_NODES},
+                functions={"utility": _income_plus_shock},
+            ),
             "source": Regime(
                 state_transitions={"income": {"target": income_law}},
                 functions=functions,
-            ),
-            "target": Regime(
-                states={"income": _THREE_NODES, "shock": _THREE_NODES},
-                functions={"utility": _income_plus_shock},
             ),
         },
         ages=_AGES,
@@ -128,13 +131,13 @@ def _wealth_from_fixed_draw(next_shock: ContinuousState) -> ScalarFloat:
     return 2.0 * next_shock
 
 
-def _utility_reading_the_noise(noise: ScalarFloat) -> ScalarFloat:
+def _utility_reading_the_noise(noise: ContinuousState) -> ScalarFloat:
     """Keeps the carried process alive without changing any value."""
     return 0.0 * noise
 
 
 def _wealth_and_shock(
-    *, wealth: ScalarFloat, shock: ScalarFloat, noise: ScalarFloat
+    *, wealth: ContinuousState, shock: ContinuousState, noise: ContinuousState
 ) -> ScalarFloat:
     return wealth + shock + 0.0 * noise
 
@@ -148,11 +151,6 @@ def test_an_unread_runtime_process_does_not_block_a_fixed_draw() -> None:
     """
     model = Model(
         regimes={
-            "source": Regime(
-                states={"noise": _RUNTIME_NOISE},
-                state_transitions={"wealth": {"target": _wealth_from_fixed_draw}},
-                functions={"utility": _utility_reading_the_noise},
-            ),
             "target": Regime(
                 states={
                     "wealth": _WEALTH,
@@ -160,6 +158,11 @@ def test_an_unread_runtime_process_does_not_block_a_fixed_draw() -> None:
                     "noise": _RUNTIME_NOISE,
                 },
                 functions={"utility": _wealth_and_shock},
+            ),
+            "source": Regime(
+                states={"noise": _RUNTIME_NOISE},
+                state_transitions={"wealth": {"target": _wealth_from_fixed_draw}},
+                functions={"utility": _utility_reading_the_noise},
             ),
         },
         ages=_AGES,
@@ -199,7 +202,7 @@ def _income_between_two_nodes(next_shock: ContinuousState) -> ScalarFloat:
     return next_shock + 0.5
 
 
-def _income_only(*, income: ScalarFloat, shock: ScalarFloat) -> ScalarFloat:
+def _income_only(*, income: ContinuousState, shock: ContinuousState) -> ScalarFloat:
     return income + 0.0 * shock
 
 
@@ -215,14 +218,14 @@ def test_a_dependent_entry_is_contracted_as_a_value_not_averaged_as_a_lottery() 
     """
     model = Model(
         regimes={
+            "target": Regime(
+                states={"shock": _OFFSET_SHOCK, "income": _WIDE_INCOME},
+                functions={"utility": _income_only},
+            ),
             "source": Regime(
                 state_transitions={"income": {"target": _income_between_two_nodes}},
                 functions={"utility": _no_utility},
                 certainty_equivalent=PowerMean(),
-            ),
-            "target": Regime(
-                states={"income": _WIDE_INCOME, "shock": _OFFSET_SHOCK},
-                functions={"utility": _income_only},
             ),
         },
         ages=_AGES,
@@ -265,7 +268,7 @@ def _health_probs_from_a_draw(next_shock: ContinuousState) -> FloatND:
     return jnp.stack([1.0 - next_shock / 4.0, next_shock / 4.0])
 
 
-def _health_and_shock(*, health: ScalarInt, shock: ScalarFloat) -> ScalarFloat:
+def _health_and_shock(*, health: DiscreteState, shock: ContinuousState) -> ScalarFloat:
     return health + shock
 
 
@@ -281,16 +284,16 @@ def test_a_draw_conditioned_on_a_sibling_draw_is_rejected() -> None:
     with pytest.raises(ModelInitializationError, match="joint kernel"):
         Model(
             regimes={
+                "target": Regime(
+                    states={
+                        "shock": _THREE_NODES,
+                        "health": DiscreteGrid(category_class=Health),
+                    },
+                    functions={"utility": _health_and_shock},
+                ),
                 "source": Regime(
                     state_transitions={"health": {"target": conditioned}},
                     functions={"utility": _no_utility},
-                ),
-                "target": Regime(
-                    states={
-                        "health": DiscreteGrid(category_class=Health),
-                        "shock": _THREE_NODES,
-                    },
-                    functions={"utility": _health_and_shock},
                 ),
             },
             ages=_AGES,

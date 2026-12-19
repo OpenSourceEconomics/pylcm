@@ -13,7 +13,6 @@ no policy read. The regime stores no axis for it.
 import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
-from types import MappingProxyType
 from typing import ClassVar, Literal, cast
 
 import jax.numpy as jnp
@@ -23,6 +22,7 @@ from _lcm.processes import _IIDProcess
 from _lcm.regime_building.broadcast import root_functions
 from _lcm.regime_law import RegimeLaws
 from _lcm.typing import PRNGKeyND
+from _lcm.utils.containers import unique_in_order
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import ModelInitializationError
 from lcm.phased import Phased
@@ -37,6 +37,7 @@ from lcm.shocks import (
     ShockName,
     Uniform,
     _Independence,
+    _ordered_laws,
 )
 from lcm.typing import (
     Float1D,
@@ -47,22 +48,26 @@ from lcm.typing import (
     UserFunction,
 )
 
-type PostDecisionShocks = MappingProxyType[
-    RegimeName, MappingProxyType[ShockName, PostDecisionShock]
+type PostDecisionShocks = frozendict[
+    RegimeName, frozendict[ShockName, PostDecisionShock]
 ]
 
 
 def lower_post_decision_shocks(
     *,
-    regimes: Mapping[RegimeName, Regime],
+    regimes: frozendict[RegimeName, Regime],
     laws: RegimeLaws,
-    groups: Mapping[ShockGroupName, ShockGroup],
-) -> tuple[MappingProxyType[RegimeName, Regime], PostDecisionShocks]:
+    groups: frozendict[ShockGroupName, ShockGroup],
+) -> tuple[
+    frozendict[RegimeName, Regime],
+    PostDecisionShocks,
+    frozendict[RegimeName, tuple[ShockName, ...]],
+]:
     """Take every group a regime reads only as its draw out of `Regime.shocks`.
 
     Returns:
         Tuple of the regimes without their post-decision groups and, per regime that
-        has any, its post-decision shocks lowered to their nodes.
+        has any, the lowered shock nodes and declared draw order.
 
     Raises:
         ModelInitializationError: If a regime reads a group both as its value and
@@ -74,12 +79,14 @@ def lower_post_decision_shocks(
     which `split_post_decision_states` integrates out per solver.
 
     """
-    post_decision_groups = {
-        name: _post_decision_groups(
-            regime_name=name, regime=regime, laws=laws, groups=groups
-        )
-        for name, regime in regimes.items()
-    }
+    post_decision_groups = frozendict(
+        {
+            name: _post_decision_groups(
+                regime_name=name, regime=regime, laws=laws, groups=groups
+            )
+            for name, regime in regimes.items()
+        }
+    )
     _fail_if_groups_are_unusable(
         regimes=regimes, groups=groups, post_decision_groups=post_decision_groups
     )
@@ -96,32 +103,34 @@ def lower_post_decision_shocks(
         else regime
         for name, regime in regimes.items()
     }
-    return MappingProxyType(stripped), MappingProxyType(
-        {
-            regime_name: MappingProxyType(
-                {
-                    shock: process
-                    for group_name in names
-                    for shock, process in lowered[group_name].items()
-                }
-            )
-            for regime_name, names in post_decision_groups.items()
-            if names
-        }
+    return (
+        frozendict(stripped),
+        frozendict(
+            {
+                regime_name: frozendict(
+                    {
+                        shock: process
+                        for group_name in names
+                        for shock, process in lowered[group_name].items()
+                    }
+                )
+                for regime_name, names in post_decision_groups.items()
+                if names
+            }
+        ),
+        frozendict(
+            {
+                name: tuple(shock for group in names for shock in groups[group].order)
+                for name, names in post_decision_groups.items()
+                if names
+            }
+        ),
     )
 
 
 def _without(
     *, declared: tuple[ShockGroupName, ...], removed: tuple[ShockGroupName, ...]
 ) -> tuple[ShockGroupName, ...]:
-    if isinstance(declared, Phased):
-        return cast(
-            "tuple[ShockGroupName, ...]",
-            Phased(
-                solve=_without(declared=declared.solve, removed=removed),
-                simulate=_without(declared=declared.simulate, removed=removed),
-            ),
-        )
     return tuple(name for name in declared if name not in removed)
 
 
@@ -130,7 +139,7 @@ def _post_decision_groups(
     regime_name: RegimeName,
     regime: Regime,
     laws: RegimeLaws,
-    groups: Mapping[ShockGroupName, ShockGroup],
+    groups: frozendict[ShockGroupName, ShockGroup],
 ) -> tuple[ShockGroupName, ...]:
     """Name the listed groups the regime reads as `next_<shock>` and never as a value.
 
@@ -143,7 +152,7 @@ def _post_decision_groups(
         if isinstance(regime.shocks, Phased)
         else regime.shocks
     )
-    listed = {name: groups[name] for name in dict.fromkeys(names) if name in groups}
+    listed = tuple(name for name in unique_in_order(names) if name in groups)
     if not listed:
         return ()
     reads: set[str] = set()
@@ -158,7 +167,8 @@ def _post_decision_groups(
             reads |= _reads(root_name=root_name, root=root, functions=functions)
     post_decision_groups: list[ShockGroupName] = []
     errors: list[str] = []
-    for group_name, group in listed.items():
+    for group_name in listed:
+        group = groups[group_name]
         values = sorted(shock for shock in group.shocks if shock in reads)
         draws = sorted(
             f"next_{shock}" for shock in group.shocks if f"next_{shock}" in reads
@@ -175,13 +185,13 @@ def _post_decision_groups(
         elif draws:
             post_decision_groups.append(group_name)
     if errors:
-        raise ModelInitializationError(format_messages(errors))
+        raise ModelInitializationError(format_messages(tuple(errors)))
     return tuple(post_decision_groups)
 
 
 def _law_roots(
     *, regime: Regime, phase: Literal["solve", "simulate"]
-) -> dict[str, UserFunction]:
+) -> frozendict[str, UserFunction]:
     """Key every law of motion the regime declares, toward any target."""
     roots: dict[str, UserFunction] = {}
     for state, raw in regime.state_transitions.items():
@@ -199,7 +209,7 @@ def _law_roots(
             )
             if callable(law):
                 roots[f"__law_{state}_{target}"] = cast("UserFunction", law)
-    return roots
+    return frozendict(roots)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -232,10 +242,10 @@ class PostDecisionShock(_IIDProcess):
     def draw_shock(
         self,
         *,
-        params: MappingProxyType[str, ScalarFloat],  # noqa: ARG002
+        params: frozendict[str, ScalarFloat],  # noqa: ARG002
         key: PRNGKeyND,
     ) -> ScalarFloat:
-        ((name, law),) = self.group.shocks.items()
+        ((name, law),) = _ordered_laws(group=self.group)
         base = _draw_base_value(key=key, uniform=isinstance(law, Uniform))
         realisation = self.group.transform(base_nodes=jnp.reshape(base, (1, 1)))
         return realisation.values[name][0]
@@ -243,9 +253,9 @@ class PostDecisionShock(_IIDProcess):
 
 def _fail_if_groups_are_unusable(
     *,
-    regimes: Mapping[RegimeName, Regime],
-    groups: Mapping[ShockGroupName, ShockGroup],
-    post_decision_groups: Mapping[RegimeName, tuple[ShockGroupName, ...]],
+    regimes: frozendict[RegimeName, Regime],
+    groups: frozendict[ShockGroupName, ShockGroup],
+    post_decision_groups: frozendict[RegimeName, tuple[ShockGroupName, ...]],
 ) -> None:
     """Refuse a post-decision group read as a value in another regime, or without a
     fixed node set."""
@@ -259,28 +269,28 @@ def _fail_if_groups_are_unusable(
         )
         if name not in post_decision_groups[regime_name]
     }
-    errors: list[str] = []
+    errors: set[str] = set()
     for regime_name in regimes:
         for group_name in post_decision_groups[regime_name]:
             group = groups[group_name]
             if group_name in current:
-                errors.append(
+                errors.add(
                     f"Shock group '{group_name}' is read only as its draw in regime "
                     f"'{regime_name}' and as its value in another regime. Declare a "
                     "separate group for each timing."
                 )
             elif problem := _unlowerable(group):
-                errors.append(
+                errors.add(
                     f"Shock group '{group_name}', read only as its draw in regime "
                     f"'{regime_name}', {problem}"
                 )
     if errors:
-        raise ModelInitializationError(format_messages(sorted(set(errors))))
+        raise ModelInitializationError(format_messages(tuple(sorted(errors))))
 
 
 def _unlowerable(group: ShockGroup) -> str | None:
     """Explain why a group has no single fixed node set per shock, else `None`."""
-    laws = tuple(group.shocks.values())
+    laws = group.shocks.values()
     problems = (
         (
             any(isinstance(law, Discrete) for law in laws),
@@ -318,10 +328,10 @@ def _unlowerable(group: ShockGroup) -> str | None:
 
 def _lower_group(
     *, group_name: ShockGroupName, group: ShockGroup
-) -> dict[ShockName, PostDecisionShock]:
+) -> frozendict[ShockName, PostDecisionShock]:
     """Realise each shock of an independent group on its own one-dimensional rule."""
     lowered: dict[ShockName, PostDecisionShock] = {}
-    for shock, law in group.shocks.items():
+    for shock, law in _ordered_laws(group=group):
         single = (
             group
             if len(group.shocks) == 1
@@ -341,29 +351,31 @@ def _lower_group(
             nodes=tuple(float(v) for v in realised.values[shock]),
             weights=weights,
         )
-    return lowered
+    return frozendict(lowered)
 
 
 def _phase_functions(
     *, regime: Regime, phase: Literal["solve", "simulate"]
-) -> dict[FunctionName, UserFunction]:
-    return {
-        name: cast(
-            "UserFunction",
-            (func.solve if phase == "solve" else func.simulate)
-            if isinstance(func, Phased)
-            else func,
-        )
-        for name, func in regime.decomposed_functions.items()
-    }
+) -> frozendict[FunctionName, UserFunction]:
+    return frozendict(
+        {
+            name: cast(
+                "UserFunction",
+                (func.solve if phase == "solve" else func.simulate)
+                if isinstance(func, Phased)
+                else func,
+            )
+            for name, func in regime.decomposed_functions.items()
+        }
+    )
 
 
 def _reads(
     *,
     root_name: str,
     root: UserFunction,
-    functions: Mapping[FunctionName, UserFunction],
-) -> set[str]:
+    functions: frozendict[FunctionName, UserFunction],
+) -> frozenset[str]:
     """Collect every argument name `root`'s closure through regime functions reads."""
     found: set[str] = set()
     frontier: list[UserFunction] = [root]
@@ -374,4 +386,4 @@ def _reads(
             if arg in functions and arg not in visited:
                 visited.add(arg)
                 frontier.append(functions[arg])
-    return found
+    return frozenset(found)

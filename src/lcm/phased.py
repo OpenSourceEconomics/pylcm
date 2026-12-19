@@ -6,11 +6,13 @@ A thin leaf module — the class definition only, with no dependency on
 import it without an import cycle.
 """
 
+from dataclasses import dataclass
 from typing import Final
 
 from lcm.exceptions import RegimeInitializationError
 
 
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
 class Phased[S, T]:
     """Phase-specific variants of a regime-slot value.
 
@@ -61,19 +63,17 @@ class Phased[S, T]:
 
     """
 
-    __slots__ = ("simulate", "solve")
+    # Frozen fields are read-only, which makes `Phased` covariant: a `Phased` of
+    # narrower values is a `Phased` of wider ones.
+    solve: Final[S]
+    """The perceived variant."""
+    simulate: Final[T]
+    """The realized variant."""
 
-    def __init__(self, *, solve: S, simulate: T) -> None:
-        if isinstance(solve, Phased) or isinstance(simulate, Phased):
+    def __post_init__(self) -> None:
+        if isinstance(self.solve, Phased) or isinstance(self.simulate, Phased):
             msg = (
                 "Nested `Phased` is not supported: phase is a single broadcast "
                 "dimension, so each variant must be a plain slot value."
             )
             raise RegimeInitializationError(msg)
-        # `Final` keeps both variants read-only, which makes `Phased` covariant:
-        # a `Phased` of narrower values is a `Phased` of wider ones.
-        self.solve: Final[S] = solve
-        self.simulate: Final[T] = simulate
-
-    def __repr__(self) -> str:
-        return f"Phased(solve={self.solve!r}, simulate={self.simulate!r})"

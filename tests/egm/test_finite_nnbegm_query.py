@@ -1,7 +1,6 @@
 """Finite NB reads keep native tuples and nodewise outer ownership."""
 
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Protocol, cast
 
 import jax
@@ -25,7 +24,7 @@ from _lcm.solution.negm import (
     _with_no_adjustment_outer_function,
     _without_outer_post_decision,
 )
-from _lcm.typing import EconFunction, EconFunctionKwargs, EconFunctionsMapping
+from _lcm.typing import EconFunction, EconFunctionsMapping
 from lcm.typing import BoolND, ContinuousAction, ContinuousState, FloatND
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 from tests.egm.test_nbegm_conditional_query_producer import _OwnedQueryStep
@@ -65,7 +64,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
     """Declare native NB interval identity independently of the numerical bank."""
     functions = cast(
         "EconFunctionsMapping",
-        MappingProxyType(
+        frozendict(
             {
                 "resources": _resources,
                 "floor": _floor,
@@ -92,6 +91,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
         declaration_names=("borrowing",),
     )
     recipe = build_nbegm_interval_recipe(
+        budget_target="resources",
         declarations=functions,
         functions=functions,
         liquid_name="liquid",
@@ -116,7 +116,7 @@ def _query(*, actions: bool) -> NBEGMQuery:
             ("outer_post_decision", "new_stock"),
         ),
         functions=functions,
-        functions_by_period=MappingProxyType({0: functions}),
+        functions_by_period=frozendict({0: functions}),
         target_periods=(0,),
         row_topology=EGMRowTopologySpec(
             kind="nb_budget_interval_run",
@@ -167,12 +167,13 @@ def _query(*, actions: bool) -> NBEGMQuery:
                 if purpose != "outer_post_decision"
             ),
             functions=role_pool,
-            functions_by_period=MappingProxyType({0: role_pool}),
+            functions_by_period=frozendict({0: role_pool}),
             target_periods=(0,),
             row_topology=authority.row_topology,
             interval_source_identity=(),
         )
         role_recipe = build_nbegm_interval_recipe(
+            budget_target="resources",
             declarations=role_pool,
             functions=role_pool,
             liquid_name="liquid",
@@ -186,17 +187,17 @@ def _query(*, actions: bool) -> NBEGMQuery:
             koopmans_aggregator=cast("EconFunction", _aggregator),
             offsets=jnp.asarray((0.0, 1.0 / 16.0, 0.5, 4.0)),
             intervals=role_recipe,
-            intervals_by_period=MappingProxyType({0: role_recipe}),
+            intervals_by_period=frozendict({0: role_recipe}),
             passive_state_names=("stock",),
-            functions_by_period=MappingProxyType({0: role_pool}),
+            functions_by_period=frozendict({0: role_pool}),
             retain_nested_feasibility=True,
         )
     parent = replace(
         inners["keeper"],
         authority=authority,
         functions=functions,
-        functions_by_period=MappingProxyType({0: functions}),
-        finite_inner_models=MappingProxyType(inners),
+        functions_by_period=frozendict({0: functions}),
+        finite_inner_models=frozendict(inners),
     )
     query = build_nbegm_query(
         model=parent,
@@ -303,15 +304,14 @@ def _read(
             passive_grids=(jnp.asarray((0.0, 1.0)),),
             action_names=actions,
             action_values=(jnp.asarray((0, 1), dtype=jnp.int32),) if actions else (),
-            pool=cast(
-                "EconFunctionKwargs",
+            pool=frozendict(
                 {
                     "liquid": jnp.asarray(1.0),
                     "stock": jnp.asarray(passive),
                     "floor_scale": jnp.asarray(floor_scale),
                     "bonus": jnp.asarray(bonus),
                     "discount_factor": jnp.asarray(0.0),
-                },
+                }
             ),
             euler_gradient=jnp.asarray(gradient),
             collect_continuation_read_counts=False,

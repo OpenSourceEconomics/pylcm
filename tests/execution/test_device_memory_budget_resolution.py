@@ -9,6 +9,7 @@ never the pool limit itself.
 import logging
 import math
 
+import jax
 import pytest
 
 from _lcm.execution.execution_plan import (
@@ -76,7 +77,9 @@ class _FakeRaisingDevice:
 
     def memory_stats(self) -> dict[str, int]:
         """Raise the way a backend without the query raises."""
-        raise RuntimeError("memory_stats is unsupported on this backend")
+        raise jax.errors.JaxRuntimeError(
+            "UNIMPLEMENTED: memory_stats is unsupported on this backend"
+        )
 
 
 def test_a_request_at_the_pool_limit_is_capped_by_the_headroom() -> None:
@@ -85,10 +88,24 @@ def test_a_request_at_the_pool_limit_is_capped_by_the_headroom() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_bytes == _POOL_LIMIT - 7_200_000_000
+
+
+def test_a_fractional_headroom_is_rounded_up_to_a_whole_byte() -> None:
+    """The kept-free share of a pool never rounds down into the budget."""
+    resolved = resolve_execution_config(
+        config=ExecutionConfig(
+            device_memory_bytes=2_000, device_memory_headroom_fraction=0.15
+        ),
+        visible_device_ids=(0,),
+        state_names=frozenset(),
+        device_pool_limit_bytes=frozendict({0: 1_001}),
+    )
+
+    assert resolved.device_memory_bytes == 1_001 - 151
 
 
 def test_the_capped_request_is_recorded_next_to_the_effective_budget() -> None:
@@ -97,7 +114,7 @@ def test_the_capped_request_is_recorded_next_to_the_effective_budget() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.requested_device_memory_bytes == _POOL_LIMIT
@@ -109,7 +126,7 @@ def test_an_already_conservative_request_is_not_reduced_again() -> None:
         config=ExecutionConfig(device_memory_bytes=1_000_000),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_bytes == 1_000_000
@@ -121,7 +138,7 @@ def test_the_cap_takes_the_smallest_selected_device_limit() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0, 1),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT, 1: 10_000_000_000},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT, 1: 10_000_000_000}),
     )
 
     assert resolved.device_memory_bytes == 8_500_000_000
@@ -133,7 +150,7 @@ def test_an_unselected_device_limit_does_not_bound_the_budget() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT, devices=(0,)),
         visible_device_ids=(0, 1),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT, 1: 10_000_000_000},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT, 1: 10_000_000_000}),
     )
 
     assert resolved.device_memory_bytes == _POOL_LIMIT - 7_200_000_000
@@ -145,7 +162,7 @@ def test_a_device_without_an_allocator_limit_contributes_no_cap() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: None},
+        device_pool_limit_bytes=frozendict({0: None}),
     )
 
     assert resolved.device_memory_bytes == _POOL_LIMIT
@@ -159,7 +176,7 @@ def test_a_zero_headroom_fraction_keeps_the_full_pool_limit() -> None:
         ),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_bytes == _POOL_LIMIT
@@ -171,7 +188,7 @@ def test_an_unbudgeted_request_stays_unbudgeted() -> None:
         config=ExecutionConfig(device_memory_bytes=None),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_bytes is None
@@ -183,7 +200,7 @@ def test_an_unbudgeted_request_records_no_pool_limit() -> None:
         config=ExecutionConfig(device_memory_bytes=None),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert dict(resolved.device_pool_limit_bytes) == {}
@@ -195,7 +212,7 @@ def test_the_selected_pool_limits_are_published_on_the_resolution() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0, 1),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT, 1: None},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT, 1: None}),
     )
 
     assert dict(resolved.device_pool_limit_bytes) == {0: _POOL_LIMIT, 1: None}
@@ -209,7 +226,7 @@ def test_the_resolution_publishes_the_headroom_fraction_it_applied() -> None:
         ),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_headroom_fraction == 0.25
@@ -230,7 +247,7 @@ def test_the_budget_summary_names_the_request_and_the_effective_ceiling() -> Non
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     summary = resolved.device_memory_budget_summary()
@@ -249,7 +266,7 @@ def test_the_budget_summary_reports_an_uncapped_request_as_uncapped() -> None:
         config=ExecutionConfig(device_memory_bytes=1_000_000),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_budget_summary().endswith("no cap applied.")
@@ -277,7 +294,7 @@ def test_a_capped_budget_is_logged_as_a_warning(
             config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
             visible_device_ids=(0,),
             state_names=frozenset(),
-            device_pool_limit_bytes={0: _POOL_LIMIT},
+            device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
         )
 
     assert [record.levelno for record in caplog.records] == [logging.WARNING]
@@ -292,7 +309,7 @@ def test_an_uncapped_budget_is_logged_at_info(
             config=ExecutionConfig(device_memory_bytes=1_000_000),
             visible_device_ids=(0,),
             state_names=frozenset(),
-            device_pool_limit_bytes={0: _POOL_LIMIT},
+            device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
         )
 
     assert [record.levelno for record in caplog.records] == [logging.INFO]
@@ -307,7 +324,7 @@ def test_an_unbudgeted_resolution_logs_nothing(
             config=ExecutionConfig(device_memory_bytes=None),
             visible_device_ids=(0,),
             state_names=frozenset(),
-            device_pool_limit_bytes={0: _POOL_LIMIT},
+            device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
         )
 
     assert caplog.records == []
@@ -329,7 +346,7 @@ def test_the_cap_note_of_an_honoured_request_names_it_and_the_remedies() -> None
         config=ExecutionConfig(device_memory_bytes=1_000_000),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_cap_note() == (
@@ -343,7 +360,7 @@ def test_the_cap_note_names_both_budgets_when_they_differ() -> None:
         config=ExecutionConfig(device_memory_bytes=_POOL_LIMIT),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_cap_note() == (
@@ -418,7 +435,7 @@ def test_the_default_budget_takes_the_smallest_selected_device_limit() -> None:
         config=ExecutionConfig(),
         visible_device_ids=(0, 1),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT, 1: 10_000_000_000},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT, 1: 10_000_000_000}),
     )
 
     assert resolved.device_memory_bytes == 8_500_000_000
@@ -450,7 +467,7 @@ def test_an_explicit_opt_out_records_no_budget_source() -> None:
         config=ExecutionConfig(device_memory_bytes=None),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.budget_source == "none"
@@ -462,7 +479,7 @@ def test_an_explicit_budget_records_its_source() -> None:
         config=ExecutionConfig(device_memory_bytes=1_000_000),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.budget_source == "explicit"
@@ -474,7 +491,7 @@ def test_the_default_budget_summary_names_its_source() -> None:
         config=ExecutionConfig(),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_budget_summary() == (
@@ -493,7 +510,7 @@ def test_a_default_budget_is_logged_at_info(
             config=ExecutionConfig(),
             visible_device_ids=(0,),
             state_names=frozenset(),
-            device_pool_limit_bytes={0: _POOL_LIMIT},
+            device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
         )
 
     assert [record.levelno for record in caplog.records] == [logging.INFO]
@@ -505,7 +522,7 @@ def test_the_default_budget_cap_note_names_its_source_and_the_remedies() -> None
         config=ExecutionConfig(),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.device_memory_cap_note() == (
@@ -534,6 +551,20 @@ def test_visible_device_pool_limits_tolerates_a_failing_query() -> None:
     devices = (_FakeRaisingDevice(device_id=0),)
 
     assert dict(visible_device_pool_limits(devices=devices)) == {0: None}
+
+
+def test_visible_device_pool_limits_propagates_an_unexpected_failure() -> None:
+    """A query failing other than as a backend runtime error is a bug, not `None`."""
+
+    class _BrokenQuery(_FakeMemoryStatsDevice):
+        def memory_stats(self) -> dict[str, int]:
+            """Fail the way a defect in the query path fails."""
+            raise TypeError("unexpected failure inside the allocator query")
+
+    devices = (_BrokenQuery(device_id=0, bytes_limit=_POOL_LIMIT),)
+
+    with pytest.raises(TypeError, match="unexpected failure"):
+        visible_device_pool_limits(devices=devices)
 
 
 def test_visible_device_pool_limits_tolerates_a_missing_counter() -> None:
@@ -570,7 +601,7 @@ def test_model_construction_caps_the_budget_against_the_real_devices(
     base = get_multi_regime_model(n_periods=6, distribution_type="normal")
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: dict.fromkeys(base.execution_devices, _POOL_LIMIT),
+        lambda: frozendict.fromkeys(base.execution_devices, _POOL_LIMIT),
     )
 
     model = Model(
@@ -593,7 +624,7 @@ def test_model_construction_records_the_requested_budget(
     base = get_multi_regime_model(n_periods=6, distribution_type="normal")
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: dict.fromkeys(base.execution_devices, _POOL_LIMIT),
+        lambda: frozendict.fromkeys(base.execution_devices, _POOL_LIMIT),
     )
 
     model = Model(
@@ -619,7 +650,7 @@ def _model_with_pool_limit(
     base = get_multi_regime_model(n_periods=6, distribution_type="normal")
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: dict.fromkeys(base.execution_devices, _POOL_LIMIT),
+        lambda: frozendict.fromkeys(base.execution_devices, _POOL_LIMIT),
     )
     return Model(
         regimes=base.user_regimes,
@@ -768,7 +799,7 @@ def test_an_explicit_budget_is_admitted_without_preallocation(
         config=ExecutionConfig(device_memory_bytes=1_000_000),
         visible_device_ids=(0,),
         state_names=frozenset(),
-        device_pool_limit_bytes={0: _POOL_LIMIT},
+        device_pool_limit_bytes=frozendict({0: _POOL_LIMIT}),
     )
 
     assert resolved.budget_source == "explicit"

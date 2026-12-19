@@ -66,11 +66,15 @@ class Check[T](Protocol):
     def __call__(self, *, target: T) -> str: ...
 
 
+# A graph rule's result: the rewritten IR and what the rule decided.
+type Rewritten = tuple[BellmanIR, tuple[Decision, ...]]
+
+
 @runtime_checkable
 class Rewrite(Protocol):
-    """Rewrite the IR in place and say what changed."""
+    """Return the target's IR rewritten (a new value) and say what changed."""
 
-    def __call__(self, *, target: GraphTarget) -> list[Decision]: ...
+    def __call__(self, *, target: GraphTarget) -> Rewritten: ...
 
 
 @dataclass(frozen=True)
@@ -96,6 +100,7 @@ class GraphRule:
 
     `run` applies it when enabled and every condition holds (in order; the first that
     fails refuses it, with its reason), and otherwise builds the baseline it replaces.
+    Either way it returns a new IR and leaves the target's unchanged.
     """
 
     name: RuleName
@@ -108,13 +113,13 @@ class GraphRule:
 
     conditions: tuple[Condition[GraphTarget], ...] = ()
 
-    def run(self, *, target: GraphTarget) -> list[Decision]:
-        """Apply the rule, or its baseline, to `target`; return the decisions."""
+    def run(self, *, target: GraphTarget) -> Rewritten:
+        """Apply the rule, or its baseline, to `target`; return the IR and decisions."""
         if self.name not in target.enabled:
             return self.off(target=target)
         reason = first_failure(conditions=self.conditions, target=target)
         if reason:
-            return [Decision(self.name, "refused", reason)]
+            return target.ir, (Decision(self.name, "refused", reason),)
         return self.rewrite(target=target)
 
 

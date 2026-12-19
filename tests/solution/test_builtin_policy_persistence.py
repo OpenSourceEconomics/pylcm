@@ -5,7 +5,6 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, cast
 
 import h5py
@@ -17,11 +16,11 @@ from pandas.testing import assert_frame_equal
 
 from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
-from _lcm.simulation.current_iid_overrides import SimulationInitialConditionsInput
 from _lcm.solution.solver_diagnostics import SolverDiagnostics
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.persistence import load_solution, save_solution
+from lcm.shocks import SimulationInitialConditionsInput
 from lcm.solver_api import (
     EGM_CONTINUATION,
     SIMULATION_POLICY,
@@ -150,7 +149,7 @@ def test_builtin_egm_continuation_roundtrips_as_an_independent_lazy_entry(
     expected = jax.tree.leaves(solution.retained_continuations[ref])
     template = solution._artifact_authority[ref].template
     actual = jax.tree.leaves(
-        restored.retained_continuations.materialize(ref, template=template)
+        restored.retained_continuations.materialize(ref=ref, template=template)
     )
     assert len(actual) == len(expected)
     for actual_leaf, expected_leaf in zip(actual, expected, strict=True):
@@ -432,39 +431,46 @@ def test_mixed_route_persistence_is_addressed_by_artifact_ref(
         required=True,
     )
     values = {
-        0: {
-            "finite": jnp.asarray([1.0], dtype=jnp.float32),
-            "adaptive": jnp.asarray([2.0], dtype=jnp.float32),
-        }
+        0: frozendict(
+            {
+                "finite": jnp.asarray([1.0], dtype=jnp.float32),
+                "adaptive": jnp.asarray([2.0], dtype=jnp.float32),
+            }
+        )
     }
     solution = SolutionResult(
-        values=values,
+        values=frozendict(values),
         replay_artifacts=ArtifactStore(
-            {
-                finite_ref: jnp.asarray([10.0], dtype=jnp.float32),
-                adaptive_ref: jnp.asarray([20.0], dtype=jnp.float32),
-            }
+            frozendict(
+                {
+                    finite_ref: jnp.asarray([10.0], dtype=jnp.float32),
+                    adaptive_ref: jnp.asarray([20.0], dtype=jnp.float32),
+                }
+            )
         ),
         metadata=SolutionMetadata(
             retention=ResultRetention.VALUES_AND_REPLAY,
             n_steps=1,
             regime_names=("finite", "adaptive"),
-            solver_types={
-                "finite": "example.FiniteNNBEGM",
-                "adaptive": "example.AdaptiveNNBEGM",
-            },
+            solver_types=frozendict(
+                {
+                    "finite": "example.FiniteNNBEGM",
+                    "adaptive": "example.AdaptiveNNBEGM",
+                }
+            ),
             model_instance_id="mixed-route-model",
             params_fingerprint="0" * 64,
-            value_schemas={
-                (0, regime): ValueArraySchema(
-                    shape=(1,),
-                    dtype="float32",
-                    axis_names=("wealth",),
-                )
-                for regime in ("finite", "adaptive")
-            },
-            artifact_descriptors=cast(
-                "Mapping[ArtifactRef, ArtifactDescriptor]",
+            value_schemas=frozendict(
+                {
+                    (0, regime): ValueArraySchema(
+                        shape=(1,),
+                        dtype="float32",
+                        axis_names=("wealth",),
+                    )
+                    for regime in ("finite", "adaptive")
+                }
+            ),
+            artifact_descriptors=frozendict(
                 {
                     finite_ref: finite_descriptor,
                     adaptive_ref: adaptive_descriptor,
@@ -475,21 +481,23 @@ def test_mixed_route_persistence_is_addressed_by_artifact_ref(
     object.__setattr__(
         solution,
         "_artifact_authority",
-        MappingProxyType(
+        frozendict(
             {
                 finite_ref: ArtifactAuthority(
                     descriptor=finite_descriptor,
                     payload_runtime_type=jax.Array,
                     template=jnp.zeros((1,), dtype=jnp.float32),
-                    leaves={
-                        (): LeafAuthority(
-                            path=(),
-                            runtime_type=jax.Array,
-                            shape=(1,),
-                            dtype="float32",
-                            axis_names=("candidate",),
-                        )
-                    },
+                    leaves=frozendict(
+                        {
+                            (): LeafAuthority(
+                                path=(),
+                                runtime_type=jax.Array,
+                                shape=(1,),
+                                dtype="float32",
+                                axis_names=("candidate",),
+                            )
+                        }
+                    ),
                     axes=(
                         AxisAuthority(
                             name="candidate",
@@ -504,15 +512,17 @@ def test_mixed_route_persistence_is_addressed_by_artifact_ref(
                     descriptor=adaptive_descriptor,
                     payload_runtime_type=jax.Array,
                     template=jnp.zeros((1,), dtype=jnp.float32),
-                    leaves={
-                        (): LeafAuthority(
-                            path=(),
-                            runtime_type=jax.Array,
-                            shape=(1,),
-                            dtype="float32",
-                            axis_names=("adaptive_node",),
-                        )
-                    },
+                    leaves=frozendict(
+                        {
+                            (): LeafAuthority(
+                                path=(),
+                                runtime_type=jax.Array,
+                                shape=(1,),
+                                dtype="float32",
+                                axis_names=("adaptive_node",),
+                            )
+                        }
+                    ),
                     axes=(
                         AxisAuthority(
                             name="adaptive_node",
@@ -632,10 +642,12 @@ def _with_diagnostics_leaves(
         solution,
         metadata=dataclasses.replace(
             solution.metadata,
-            artifact_descriptors={
-                **solution.metadata.artifact_descriptors,
-                ref: rewritten,
-            },
+            artifact_descriptors=frozendict(
+                {
+                    **solution.metadata.artifact_descriptors,
+                    ref: rewritten,
+                }
+            ),
         ),
     )
 

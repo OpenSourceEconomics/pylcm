@@ -10,7 +10,7 @@ import pytest
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.query_data import QueryNodeKind
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     select_programs,
@@ -84,7 +84,7 @@ def test_retained_conditional_reads_survive_publication_rejection(
     )
     program = materialize_core_program(
         program=selected["main"],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
     function: Callable[..., PytreeValue] = program.function
     produced = function(**program.arguments)

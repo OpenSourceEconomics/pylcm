@@ -19,13 +19,13 @@ import json
 from types import (
     FunctionType,
     GenericAlias,
-    MappingProxyType,
     ModuleType,
     UnionType,
 )
 from typing import (
     Literal,
     TypeAliasType,
+    TypeVar,
     cast,
 )
 from unittest.mock import (
@@ -152,8 +152,8 @@ def _native_wrapper(
         "UserFunction",
         ValueAdapter(
             func=_native_history_code_input if code_alias else _native_history_input,
-            decoded=MappingProxyType({}),
-            codes=MappingProxyType({"history_code": "history"} if code_alias else {}),
+            decoded=frozendict({}),
+            codes=frozendict({"history_code": "history"} if code_alias else {}),
             encode=None,
         ),
     )
@@ -168,7 +168,7 @@ def _capture_native_wrapper(
         if declared:
             function = getattr(wrapper, "func", None)
             declared_functions = (wrapper,) if function is None else (wrapper, function)
-            session.declaration_interfaces = MappingProxyType(
+            session.declaration_interfaces = frozendict(
                 {
                     id(item): FunctionDeclaration(
                         function=item, signature=inspect.signature(item)
@@ -247,7 +247,7 @@ def test_native_value_wrapper_rejects_changed_forwarding_fields(field: str) -> N
     if field == "_reads":
         object.__setattr__(wrapper, "_reads", ())
     elif field == "codes":
-        object.__setattr__(wrapper, "codes", MappingProxyType({"history": "x"}))
+        object.__setattr__(wrapper, "codes", frozendict({"history": "x"}))
     else:
         object.__setattr__(wrapper, "func", _native_history_code_input)
     original, native = _native_wrapper_source(wrapper)
@@ -268,7 +268,7 @@ def test_native_wrapper_rejects_a_subclass_that_copies_the_native_name() -> None
         "ValueAdapter", (ValueAdapter,), {"__module__": ValueAdapter.__module__}
     )
     wrapper = copied_name(
-        func=_native_history_input, decoded=MappingProxyType({}), encode=None
+        func=_native_history_input, decoded=frozendict({}), encode=None
     )
     original, native = _native_wrapper_source(wrapper)
     answer = SourceProof(
@@ -909,7 +909,7 @@ def test_native_schedule_wire_retains_actual_value_adapter_grid_and_mapping_form
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -930,7 +930,7 @@ def test_native_schedule_wire_grid_type_and_payload_spelling_must_agree() -> Non
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -995,7 +995,11 @@ def test_native_supported_probability_law_rejects_rebound_array_constructor(
 def test_native_role_wrapper_rejects_an_unapproved_conversion_binding() -> None:
     roles = pytest.importorskip("_lcm.output_roles")
     wrapper = _native_wrapper("role")
-    with patch.dict(roles._ADAPTERS, {roles.OutputRole.FLOAT: _native_history_input}):
+    with patch.object(
+        roles,
+        "_ADAPTERS",
+        frozendict({**roles._ADAPTERS, roles.OutputRole.FLOAT: _native_history_input}),
+    ):
         original, native = _native_wrapper_source(wrapper)
     answer = SourceProof(
         {"utility": {"original": native}},
@@ -1023,7 +1027,7 @@ def test_native_wrapper_rejects_a_forwarded_function_with_an_unreconciled_signat
             "UserFunction",
             ValueAdapter(
                 func=_native_spoofed_input,
-                decoded=MappingProxyType({}),
+                decoded=frozendict({}),
                 encode=None,
             ),
         )
@@ -1244,7 +1248,7 @@ def test_native_value_adapter_accepts_an_authenticated_temporal_free_interface()
         "UserFunction",
         ValueAdapter(
             func=_temporal_wrapper(),
-            decoded=MappingProxyType({}),
+            decoded=frozendict({}),
             encode=None,
         ),
     )
@@ -1982,7 +1986,6 @@ def test_native_first_array_reference_rejects_unbound_or_changed_return_aliases(
 ) -> None:
     import typing
     from operator import or_
-    from typing import TypeAliasType, TypeVar
     from _lcm_regime_finder.current_api_contract import (
         inspect_native_first_array_return,
     )
@@ -2058,7 +2061,7 @@ def test_cached_native_value_nd_class_rejects_mutated_or_extra_predicate_metadat
     cached = alias.__value__
     assert isinstance(cached, type)
     fields = type.__getattribute__(cached, "__dict__")
-    assert isinstance(fields, MappingProxyType)
+    assert type(fields) is type(vars(type))
     existed = field in fields
     before = fields.get(field)
     if mutation == "extra":
@@ -2092,7 +2095,7 @@ def test_cached_native_value_nd_class_rejects_mutated_or_extra_predicate_metadat
             delattr(cached, field)
     assert result is None
     final = type.__getattribute__(cached, "__dict__")
-    assert isinstance(final, MappingProxyType)
+    assert type(final) is type(vars(type))
     assert (field in final) is existed
     if existed:
         assert final[field] is before
@@ -2631,7 +2634,7 @@ def test_native_wire_rejects_mutated_categorical_field_keys_without_hashing(
     grid = DiscreteGrid(values=np.array([1.0, 2.0]))
     wrapper = ValueAdapter(
         func=_native_history_input,
-        decoded=MappingProxyType({"history": grid}),
+        decoded=frozendict({"history": grid}),
         encode=grid,
     )
     _, native, records, _ = _schedule_answer(wrapper)
@@ -2889,7 +2892,7 @@ def test_native_wrapper_contract_restores_all_effective_inputs_when_child_reads_
             "UserFunction",
             ValueAdapter(
                 func=_native_ignored_history_input,
-                decoded=MappingProxyType({}),
+                decoded=frozendict({}),
                 encode=None,
             ),
         )

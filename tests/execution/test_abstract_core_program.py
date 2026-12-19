@@ -1,8 +1,6 @@
 """Abstract core preparation preserves declared transfer authority without copies."""
 
-from collections.abc import Mapping
 from dataclasses import replace
-from types import MappingProxyType
 from typing import Never, cast
 
 import jax
@@ -30,7 +28,7 @@ from lcm.typing import RegimeName
 
 
 def _read_value(
-    *, next_regime_to_V_arr: Mapping[RegimeName, jax.Array], extra: jax.Array
+    *, next_regime_to_V_arr: frozendict[RegimeName, jax.Array], extra: jax.Array
 ) -> jax.Array:
     return next_regime_to_V_arr["future"] + extra
 
@@ -58,8 +56,8 @@ def _inputs() -> tuple[MaterializedCoreProgram, ResolvedValueTransfer]:
     program = MaterializedCoreProgram(
         name="main",
         function=_read_value,
-        arguments=MappingProxyType(
-            {"next_regime_to_V_arr": {"future": value}, "extra": value}
+        arguments=frozendict(
+            {"next_regime_to_V_arr": frozendict({"future": value}), "extra": value}
         ),
         requirements=CoreExecutionRequirements(
             value_reads=(ValueRead(target=target, source=source),)
@@ -111,9 +109,9 @@ def test_abstract_copy_uses_destination_layout_and_keeps_source_cost(
     )
     candidate = replace(
         program,
-        arguments=MappingProxyType(
+        arguments=frozendict(
             {
-                "next_regime_to_V_arr": {"future": descriptor},
+                "next_regime_to_V_arr": frozendict({"future": descriptor}),
                 "extra": program.arguments["extra"],
             }
         ),
@@ -151,11 +149,11 @@ def test_abstract_resolution_rejects_concrete_arguments_everywhere(
     concrete = jnp.zeros(3, dtype=jnp.float32)
     replacement = dict(program.arguments)
     replacement["next_regime_to_V_arr" if argument == "read" else "extra"] = (
-        {"future": concrete} if argument == "read" else concrete
+        frozendict({"future": concrete}) if argument == "read" else concrete
     )
     with pytest.raises(ExecutionPlanningError, match=r"abstract|Abstract"):
         resolve_core_program(
-            program=replace(program, arguments=MappingProxyType(replacement)),
+            program=replace(program, arguments=frozendict(replacement)),
             input_transfer_plan=(transfer,),
             abstract_inputs=True,
         )
@@ -184,9 +182,9 @@ def test_abstract_read_requires_exact_destination_metadata(mismatch: str) -> Non
         resolve_core_program(
             program=replace(
                 program,
-                arguments=MappingProxyType(
+                arguments=frozendict(
                     {
-                        "next_regime_to_V_arr": {"future": wrong},
+                        "next_regime_to_V_arr": frozendict({"future": wrong}),
                         "extra": program.arguments["extra"],
                     }
                 ),

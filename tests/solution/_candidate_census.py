@@ -19,7 +19,6 @@ it labelled a fallback carries no donating candidate.
 import dataclasses
 import logging
 from collections.abc import Hashable, Mapping
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -36,54 +35,55 @@ type Triple = backward_induction._CoreTriple
 
 
 class _WaveKwargs(TypedDict):
-    new_lowerings: Mapping[Hashable, backward_induction._CoreCandidate]
-    resolved_programs: Mapping[
+    new_lowerings: backward_induction._LoweringWave
+    resolved_programs: frozendict[
         backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
     ]
-    all_layouts: Mapping[
+    all_layouts: frozendict[
         backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout
     ]
-    internal_templates: Mapping[
+    internal_templates: frozendict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ]
-    donations: Mapping[
+    donations: frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ]
     ages: backward_induction.TimeAxis
-    n_triples_per_lowering: Mapping[Hashable, int]
+    n_triples_per_lowering: frozendict[Hashable, int]
     log_kernel_memory: bool
     n_workers: int
     logger: logging.Logger
-    compiled: dict[Hashable, jax.stages.Compiled]
-    labels: dict[Hashable, str]
+    cache: backward_induction.ExecutableCache
 
 
 class _ResidencyKwargs(TypedDict):
     compiled: jax.stages.Compiled
     program: backward_induction.ResolvedCoreProgram
-    internal_arguments: Mapping[
+    internal_arguments: frozendict[
         backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
     ]
     inventory: backward_induction.ResidentInventory
 
 
 class _CompilationKwargs(TypedDict):
-    regimes: MappingProxyType[backward_induction.RegimeName, backward_induction.Regime]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
+        frozendict[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     enable_jit: bool
@@ -93,7 +93,7 @@ class _CompilationKwargs(TypedDict):
     max_compilation_workers: int | None
     logger: logging.Logger
     call_id: NotRequired[backward_induction.CallId | None]
-    fixed_input_arrays: NotRequired[backward_induction.PytreeByPeriod]
+    fixed_input_arrays: NotRequired[backward_induction.FootprintTree]
     process_grid_resolver: NotRequired[backward_induction.ProcessGridResolver | None]
     gather_checks: NotRequired[backward_induction.GatherChecks | None]
     executable_cache: NotRequired[backward_induction.ExecutableCache | None]
@@ -102,7 +102,7 @@ class _CompilationKwargs(TypedDict):
         backward_induction.StructuralBlueprintCache | None
     ]
     base_state_action_spaces: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.StateActionSpace]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     collect_continuation_read_counts: NotRequired[bool]
@@ -110,7 +110,7 @@ class _CompilationKwargs(TypedDict):
 
 class _ReservationKwargs(TypedDict):
     compiled: jax.stages.Compiled
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 # Role of the wave call that lowers each triple's donating variant.
@@ -141,7 +141,7 @@ class CandidateRow:
     triple: Triple
     """Regime, period and core the candidate belongs to."""
     widths: WidthKey
-    """Tile widths of the candidate, in axis declaration order."""
+    """Tile widths of the candidate, by axis name."""
     role: str
     """`PRIMARY` or `FALLBACK`, read from the wave call that lowered the key."""
     lowering_key: Hashable
@@ -194,7 +194,7 @@ class Census:
 def donor_pair_model(
     *,
     device_memory_bytes: int | None,
-    axis_widths: Mapping[str, int] = MappingProxyType({}),
+    axis_widths: Mapping[str, int] = frozendict({}),
 ) -> Model:
     """Build the donor-pair fixture under one budget and one width constraint."""
     return nbegm_ride_along_toy.build_model(
@@ -249,10 +249,13 @@ class CensusRecorder:
         compile_all = backward_induction._compile_all_functions
         reservation = backward_induction.compiler_memory_reservation
 
-        def observe_wave(**kwargs: Unpack[_WaveKwargs]) -> None:
+        def observe_wave(
+            **kwargs: Unpack[_WaveKwargs],
+        ) -> frozendict[Hashable, BaseException]:
             role = self._open_call(**kwargs)
-            wave(**kwargs)
+            refused = wave(**kwargs)
             self._close_call(role=role, **kwargs)
+            return refused
 
         def observe_reservation(
             **kwargs: Unpack[_ReservationKwargs],
@@ -321,20 +324,20 @@ class CensusRecorder:
             self._candidate_of_program[id(program)] = candidate
         donations = kwargs["donations"]
         if role == FALLBACK:
-            assert not any(
-                donations.get(c) for c in kwargs["new_lowerings"].values()
-            ), "A call labelled a fallback carried a donating candidate."
+            assert not any(donations.get(c) for _, c in kwargs["new_lowerings"]), (
+                "A call labelled a fallback carried a donating candidate."
+            )
             self._fallback_eligible.update(donations)
-            for key, candidate in kwargs["new_lowerings"].items():
+            for key, candidate in kwargs["new_lowerings"]:
                 self._fallback_key_of_candidate[candidate] = key
         return role
 
     def _close_call(self, *, role: str, **kwargs: Unpack[_WaveKwargs]) -> None:
         """Read back the executables the finished call left behind."""
-        keys = tuple(kwargs["new_lowerings"])
-        candidates = tuple(kwargs["new_lowerings"].values())
+        keys = tuple(k for k, _ in kwargs["new_lowerings"])
+        candidates = tuple(c for _, c in kwargs["new_lowerings"])
         for key in keys:
-            compiled = kwargs["compiled"][key]
+            compiled = kwargs["cache"].compiled[key]
             self._role_of_compiled.setdefault(id(compiled), role)
             self._key_of_compiled.setdefault(id(compiled), key)
         self._calls.append(
@@ -356,7 +359,5 @@ class CensusRecorder:
         self._donation_fallbacks = dict(result.donation_fallbacks)
         for (regime, period), cores in result.executables.items():
             for core_key, planned in cores.items():
-                self._selected_widths[(regime, period, core_key)] = tuple(
-                    planned.tile_widths.items()
-                )
+                self._selected_widths[(regime, period, core_key)] = planned.tile_widths
                 self._selected_cores[(regime, period, core_key)] = planned

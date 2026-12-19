@@ -502,9 +502,7 @@ model reads the current state or `next_<state>`. A current read retains its stat
 a process read only after the choice is integrated in the continuation. Its
 `simulated_draws` setting selects continuous draws or the node lottery. Named shock
 groups are an alternative declaration through `Model(shocks=...)`, with continuous
-simulation draws. See the
-[migration guide](../user_guide/migrating_dated_regimes.md#shock-timing-is-inferred) for
-the retained state interface and direct replacements for removed arguments.
+simulation draws.
 
 Migration preserves the economic law, information available at choice, draw date and
 joint dependence. A current observed shock and a post-action transition-local lottery

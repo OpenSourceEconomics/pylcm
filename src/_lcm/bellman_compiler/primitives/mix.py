@@ -12,7 +12,6 @@ from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
     joint_work,
-    register,
 )
 
 
@@ -27,7 +26,7 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         for p in p_ids:
             x = tb.scale(x=x, w=as_weight(env[p]), order=ctx.order)
         xs.append(x)
-    return tb.esum(xs=xs, order=ctx.order)
+    return tb.esum(xs=tuple(xs), order=ctx.order)
 
 
 def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
@@ -38,4 +37,4 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return joint_work(ir=ir, step=step, inputs=inputs) * len(step.detail.parts)
 
 
-register(Primitive(kind="mix", work=_work, impl=_impl, doc=__doc__ or ""))
+PRIMITIVE = Primitive(kind="mix", work=_work, impl=_impl, doc=__doc__ or "")

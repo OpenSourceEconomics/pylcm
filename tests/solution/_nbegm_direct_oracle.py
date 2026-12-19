@@ -55,8 +55,8 @@ from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan, _ChildRead
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
-    CoreBuildContext,
     MaterializedCoreProgram,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
 )
@@ -84,8 +84,8 @@ type WorkingDType = np.dtype[np.float32] | np.dtype[np.float64]
 
 class OracleContext(TypedDict):
     state_action_space: StateActionSpace
-    next_regime_to_V_arr: Mapping[RegimeName, FloatND]
-    next_regime_to_continuation: Mapping[RegimeName, ContinuationPayload]
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     flat_params: FlatParams
     period: int
     ages: TimeAxis
@@ -220,17 +220,17 @@ def ride_along_kernel(
         payload = _load_capture_payload(
             directory=Path(directory) / f"{regime_name}@{period}"
         )
-    kernel_kwargs = payload["kernel_kwargs"]
+    kernel_kwargs = payload.kernel_kwargs
     kernel = regime.solution.period_kernels[period]
     return kernel, {
-        "state_action_space": kernel_kwargs["state_action_space"],
+        "state_action_space": kernel_kwargs.state_action_space,
         "next_regime_to_V_arr": computed_next_values(
-            next_regime_to_V_arr=kernel_kwargs["next_regime_to_V_arr"]
+            next_regime_to_V_arr=kernel_kwargs.next_regime_to_V_arr
         ),
-        "next_regime_to_continuation": kernel_kwargs["next_regime_to_continuation"],
-        "flat_params": kernel_kwargs["flat_params"],
+        "next_regime_to_continuation": kernel_kwargs.next_regime_to_continuation,
+        "flat_params": kernel_kwargs.flat_params,
         "period": period,
-        "ages": kernel_kwargs["ages"],
+        "ages": kernel_kwargs.ages,
     }
 
 
@@ -300,7 +300,7 @@ def _materialize_replay(
     """Bind the context into the kernel's replay program, the one publishing policy."""
     return materialize_core_program(
         program=core_program_graph(kernel=kernel)["replay"],
-        context=CoreBuildContext(**context),
+        context=SolveBuildContext(**context),
     )
 
 
@@ -868,13 +868,17 @@ def _cliff_savings_targets(
             choices[name] = [upper - 1, upper]
         else:
             choices[name] = [int(np.asarray(next_states[f"next_{name}"]))]
+    draw_names = tuple(
+        name for name in _draw_names(read) if name in read.euler_draw_names
+    )
+    assert frozenset(draw_names) == read.euler_draw_names
     law_nodes = _euler_draw_nodes(read=read, combo_pool=combo_pool)
     rows: list[np.ndarray] = []
     seen: set[bytes] = set()
-    for positions in itertools.product(*choices.values()):
+    for positions in itertools.product(*(choices[name] for name in statics.ride_names)):
         child_cell = {
             name: jnp.asarray(grids[name][position])
-            for name, position in zip(choices, positions, strict=True)
+            for name, position in zip(statics.ride_names, positions, strict=True)
         }
         jumps = _cell_geometry(
             statics=statics,
@@ -884,9 +888,9 @@ def _cliff_savings_targets(
             dtype=dtype,
             action_binding={},
         ).jumps
-        for draws in itertools.product(*law_nodes.values()):
-            draw_values = dict(zip(law_nodes, draws, strict=True))
-            for name, position in zip(choices, positions, strict=True):
+        for draws in itertools.product(*(law_nodes[name] for name in draw_names)):
+            draw_values = dict(zip(draw_names, draws, strict=True))
+            for name, position in zip(statics.ride_names, positions, strict=True):
                 if (
                     f"next_{name}" in draw_values
                     and name in read.stochastic_state_names
@@ -906,10 +910,17 @@ def _cliff_savings_targets(
     return np.concatenate(rows)
 
 
+def _draw_names(read: _ChildRead) -> tuple[str, ...]:
+    return (
+        *(f"next_{name}" for name in read.stochastic_state_names),
+        *read.local_draw_names,
+    )
+
+
 def _euler_draw_nodes(
     *, read: _ChildRead, combo_pool: Mapping[str, EconFunctionArg]
 ) -> dict[str, list[jax.Array]]:
-    """Node values of each draw the Euler-state law reads, sorted by name."""
+    """Node values of each draw the Euler-state law reads."""
     nodes = {
         f"next_{name}": list(values)
         for name, values in zip(
@@ -924,7 +935,7 @@ def _euler_draw_nodes(
                 read.local_draw_names, read.local_support_keys, strict=True
             )
         }
-    return {name: nodes[name] for name in sorted(read.euler_draw_names)}
+    return {name: nodes[name] for name in read.euler_draw_names}
 
 
 def _cliff_targets_at_node(
@@ -1068,10 +1079,7 @@ class _ChildReader:
             self.node_values += [
                 jnp.asarray(supports[key]) for key in read.local_support_keys
             ]
-        draw_names = (
-            *(f"next_{name}" for name in read.stochastic_state_names),
-            *read.local_draw_names,
-        )
+        draw_names = _draw_names(read)
         self.row_values = [jnp.asarray(v).reshape(-1) for v in read.row_values]
         self.weight_vectors: list[np.ndarray] = []
         if read.weights_func is not None:

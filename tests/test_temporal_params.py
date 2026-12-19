@@ -94,9 +94,7 @@ def _model(
             "done": lcm.Regime(functions={"utility": _terminal}),
         },
         regime_id_class=RegimeId,
-        initial_nodes=((40, "work"),)
-        if age
-        else lcm.InitialNodes(by_period={0: "work"}),
+        initial_nodes={40: "work"} if age else lcm.InitialNodes(by_period={0: "work"}),
         edges={"work": {"work": (40,), "done": (41,)}}
         if age
         else {
@@ -248,11 +246,12 @@ def test_labelled_manual_age_index_is_rejected() -> None:
 
 def test_time_varying_values_remain_differentiable_leaves() -> None:
     def total(values: FloatND) -> FloatND:
-        aligned = align_time_varying(
+        aligned, _ = align_time_varying(
             value=lcm.TimeVarying(values=values, periods=(1, 9, 0)),
             ages=ModelTime(n_steps=3),
             required_periods=(0, 1),
             name="wage",
+            array_writer=None,
         )
         return aligned[0] + 2 * aligned[1]
 
@@ -730,6 +729,7 @@ def test_age_profile_mapping_keeps_each_age_with_its_row_in_any_key_order() -> N
         values=jnp.array([3.0, 5.0]), labels=(41, 42), age_to_label={41: 42, 40: 41}
     )
     hand_built = lcm.TimeVarying(values=jnp.array([3.0, 5.0]), ages=(40, 41))
+    assert profile.ages == hand_built.ages
     by_age = dict(zip(profile.ages or (), profile.values.tolist(), strict=True))
     assert by_age == dict(
         zip(hand_built.ages or (), hand_built.values.tolist(), strict=True)
@@ -1040,7 +1040,7 @@ def _joint_output(*, match: FloatND, shift: FloatND) -> FloatND:
     return match + shift
 
 
-def _wealth_value(*, wealth: FloatND) -> FloatND:
+def _wealth_value(*, wealth: ContinuousState) -> FloatND:
     return wealth
 
 
@@ -1507,7 +1507,9 @@ def test_nbegm_temporal_budget_probe_checks_source_period_zero() -> None:
     params["curvature"] = lcm.TimeVarying(values=jnp.array([0.1, 0.0]), periods=(0, 1))
     with pytest.raises(lcm.exceptions.RegimeInitializationError, match="affine"):
         check_solver_params(
-            regimes=model._regimes, flat_params=model._process_params(params)
+            regimes=model._regimes,
+            flat_params=model._process_params(params=params),
+            materializer=None,
         )
 
 
@@ -1521,7 +1523,9 @@ def test_nbegm_temporal_budget_probe_ignores_inactive_periods() -> None:
     )
     params["curvature"] = lcm.TimeVarying(values=jnp.array([0.0, 0.1]), periods=(0, 1))
     check_solver_params(
-        regimes=model._regimes, flat_params=model._process_params(params)
+        regimes=model._regimes,
+        flat_params=model._process_params(params=params),
+        materializer=None,
     )
 
 
@@ -1602,10 +1606,37 @@ def test_nbegm_temporal_probe_respects_specialized_period_groups(
     )
     params["curvature"] = 0.1
     check_solver_params(
-        regimes=model._regimes, flat_params=model._process_params(params)
+        regimes=model._regimes,
+        flat_params=model._process_params(params=params),
+        materializer=None,
     )
 
 
 class _ClockKwargs(TypedDict):
     ages: NotRequired[lcm.AgeGrid]
     n_periods: NotRequired[int]
+
+
+def test_time_varying_keeps_a_read_only_copy_of_a_numpy_array() -> None:
+    """A write to the caller's array cannot reach the record, nor one to its own."""
+    supplied = np.asarray([1.0, 2.0])
+    declared = lcm.TimeVarying(values=supplied, periods=(0, 1))
+    supplied[0] = 5.0
+
+    values = declared.values
+    assert isinstance(values, np.ndarray)
+    np.testing.assert_array_equal(values, [1.0, 2.0])
+    assert supplied.flags.writeable
+    with pytest.raises(ValueError, match="read-only"):
+        values[0] = 3.0
+
+
+def test_time_varying_profile_is_read_only() -> None:
+    """A profile gathered from a NumPy table is stored read-only."""
+    declared = lcm.TimeVarying.from_profile(
+        values=np.asarray([1.0, 2.0]), labels=("a", "b"), period_to_label={0: "b"}
+    )
+
+    values = declared.values
+    assert isinstance(values, np.ndarray)
+    assert not values.flags.writeable

@@ -4,16 +4,23 @@ from .records import JSONValue
 
 SCOPE = 'pylcm-structural-graph/v1'
 SIGNATURE = 'pylcm-declared-inputs/v1'
-ALLOCATION = {'kind': 'per_block', 'status': 'declared',
+ALLOCATION = frozendict({'kind': 'per_block', 'status': 'declared',
               'identity': 'pylcm-regime-domains/v1', 'boundary_unit': 1,
-              'meaning': 'Separate value domains for each declared regime; structural entries, not peak device bytes'}
+              'meaning': 'Separate value domains for each declared regime; structural entries, not peak device bytes'})
 
-IID_TYPES = {'lcm.processes.' + name for name in (
-    'NormalIIDProcess', 'UniformIIDProcess', 'LogNormalIIDProcess', 'NormalMixtureIIDProcess')}
-IID_TYPES.add('_lcm.processes.joint_normal_lowering._JointNormalCoordinate')
-AR1_TYPES = {'lcm.processes.' + name for name in (
-    'TauchenAR1Process', 'RouwenhorstAR1Process', 'TauchenNormalMixtureAR1Process')}
-AR1_TYPES.add('_lcm.processes.ar1_on_nodes._TauchenOnNodesProcess')
+IID_TYPES = frozenset({
+    'lcm.processes.NormalIIDProcess',
+    'lcm.processes.UniformIIDProcess',
+    'lcm.processes.LogNormalIIDProcess',
+    'lcm.processes.NormalMixtureIIDProcess',
+    '_lcm.processes.joint_normal_lowering._JointNormalCoordinate',
+})
+AR1_TYPES = frozenset({
+    'lcm.processes.TauchenAR1Process',
+    'lcm.processes.RouwenhorstAR1Process',
+    'lcm.processes.TauchenNormalMixtureAR1Process',
+    '_lcm.processes.ar1_on_nodes._TauchenOnNodesProcess',
+})
 
 
 def _has_conditioned_law(value: JSONValue) -> bool:

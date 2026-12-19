@@ -311,7 +311,7 @@ def test_get_params_template_omits_fixed_near_miss_parameters() -> None:
 
 
 def _template_threshold_utility(
-    *, abcde: FloatND, abxde: FloatND, abxyf: FloatND
+    *, abcde: ContinuousState, abxde: FloatND, abxyf: FloatND
 ) -> FloatND:
     return abcde + abxde + abxyf
 
@@ -556,8 +556,7 @@ def _runtime_points_params(*, name: StateOrActionName, points: FloatND) -> UserP
 
 @pytest.mark.parametrize(
     ("points", "message"),
-    list(_INVALID_SUPPLIED_POINTS.values()),
-    ids=list(_INVALID_SUPPLIED_POINTS),
+    [pytest.param(*case, id=name) for name, case in _INVALID_SUPPLIED_POINTS.items()],
 )
 def test_solve_refuses_invalid_supplied_state_points(
     *, points: list[float], message: str
@@ -571,8 +570,7 @@ def test_solve_refuses_invalid_supplied_state_points(
 
 @pytest.mark.parametrize(
     ("points", "message"),
-    list(_INVALID_SUPPLIED_POINTS.values()),
-    ids=list(_INVALID_SUPPLIED_POINTS),
+    [pytest.param(*case, id=name) for name, case in _INVALID_SUPPLIED_POINTS.items()],
 )
 def test_simulate_refuses_invalid_supplied_state_points(
     *, points: list[float], message: str

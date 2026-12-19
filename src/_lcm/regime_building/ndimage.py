@@ -28,7 +28,6 @@ neighbouring cells; the continuation's value interpolator is its only caller.
 import functools
 import itertools
 import operator
-from collections.abc import Sequence
 
 import jax.numpy as jnp
 from jax import jit, lax
@@ -42,7 +41,7 @@ from lcm.typing import FloatND, IntND
 def map_coordinates(
     *,
     input: FloatND | IntND,  # noqa: A002
-    coordinates: Sequence[FloatND | IntND] | FloatND | IntND,
+    coordinates: tuple[FloatND | IntND, ...] | FloatND | IntND,
     pinned_axes: tuple[int, ...] = (),
 ) -> FloatND | IntND:
     """Map the input array to new coordinates using linear interpolation.
@@ -79,8 +78,8 @@ def map_coordinates(
 
     Args:
       input: N-dimensional input array from which values are interpolated.
-      coordinates: length-N sequence of arrays specifying the coordinates
-        at which to evaluate the interpolated values
+      coordinates: Length-N tuple of arrays, or an array with leading axis N,
+        specifying the coordinates at which to evaluate the interpolated values
       pinned_axes: Tuple of axis positions whose coordinate names a node
         exactly, so the axis is read at that one node rather than
         interpolated between two.
@@ -138,7 +137,7 @@ def map_coordinates(
             weighted_value = corner_weight * contribution
         interpolation_values.append(weighted_value)
 
-    result = _sum_all(interpolation_values)
+    result = _sum_all(tuple(interpolation_values))
     if jnp.issubdtype(result.dtype, jnp.floating):
         result = jnp.where(
             touches_infeasible, jnp.asarray(-jnp.inf, dtype=result.dtype), result
@@ -152,7 +151,7 @@ def map_coordinates(
 
 def _compute_indices_and_weights(
     *, coordinate: FloatND | IntND, input_size: int
-) -> list[tuple[IntND, FloatND | IntND]]:
+) -> tuple[tuple[IntND, FloatND | IntND], ...]:
     """Compute indices and weights for linear interpolation.
 
     The index and the weights derive from one materialized copy of the
@@ -165,12 +164,12 @@ def _compute_indices_and_weights(
     lower_index = jnp.clip(jnp.floor(coordinate), 0, input_size - 2).astype(jnp.int32)
     upper_weight = coordinate - lower_index
     lower_weight = 1 - upper_weight
-    return [(lower_index, lower_weight), (lower_index + 1, upper_weight)]
+    return ((lower_index, lower_weight), (lower_index + 1, upper_weight))
 
 
 def _compute_pinned_index_and_weight(
     *, coordinate: FloatND | IntND, input_size: int
-) -> list[tuple[IntND, FloatND | IntND]]:
+) -> tuple[tuple[IntND, FloatND | IntND], ...]:
     """Return the single full-weight corner of an axis read at one node.
 
     A coordinate that names no node of such an axis arrives as NaN, which no
@@ -182,16 +181,16 @@ def _compute_pinned_index_and_weight(
     index = jnp.clip(jnp.round(representable), 0, input_size - 1).astype(jnp.int32)
     # Shape and dtype as the interpolated weights of any other axis, so a
     # corner's weight product is formed in the dtype it would be either way.
-    return [(index, jnp.ones_like(coordinate))]
+    return ((index, jnp.ones_like(coordinate)),)
 
 
-def _multiply_all(arrs: Sequence[FloatND | IntND]) -> FloatND | IntND:
-    """Multiply all arrays in the sequence."""
+def _multiply_all(arrs: tuple[FloatND | IntND, ...]) -> FloatND | IntND:
+    """Multiply all arrays in the tuple."""
     return functools.reduce(operator.mul, arrs)
 
 
-def _sum_all(arrs: Sequence[FloatND | IntND]) -> FloatND | IntND:
-    """Sum all arrays in the sequence."""
+def _sum_all(arrs: tuple[FloatND | IntND, ...]) -> FloatND | IntND:
+    """Sum all arrays in the tuple."""
     return functools.reduce(operator.add, arrs)
 
 

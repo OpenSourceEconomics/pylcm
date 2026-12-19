@@ -143,13 +143,13 @@ def _model(*, route: str, code: bool, on_node: bool, enable_jit: bool) -> Model:
     if route == "entry_law":
         return Model(
             regimes={
+                "target": _destination(code=code),
                 "source": Regime(
                     functions={"utility": _zero},
                     state_transitions={
                         "z": {"target": _entry_zero if on_node else _entry_quarter}
                     },
                 ),
-                "target": _destination(code=code),
             },
             edges={"source": {"target": 0}},
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),

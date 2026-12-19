@@ -17,7 +17,14 @@ from lcm.exceptions import (
     UnsupportedOperationError,
 )
 from lcm.shocks import BaseInnovations, MonteCarlo, Normal, PhysicalValues, ShockGroup
-from lcm.typing import BoolND, FloatND, IntND, ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
@@ -26,6 +33,7 @@ def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) 
     """The same executable retains only supplied outputs and fresh law status."""
     group = ShockGroup(
         shocks={"eps": Normal(mu=None, sigma=None), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
@@ -42,9 +50,9 @@ def test_one_compiled_partial_producer_rechecks_identity_and_law(*, base: bool) 
         )
         return supplied_group_values(
             group=group,
-            supplied={"eps": supplied},
-            params={"corr": corr, "eps__mu": location, "eps__sigma": scale},
-            inputs={},
+            supplied=frozendict({"eps": supplied}),
+            params=frozendict({"corr": corr, "eps__mu": location, "eps__sigma": scale}),
+            inputs=frozendict({}),
             admitted_correlation_support=support,
         )
 
@@ -88,24 +96,30 @@ def test_complete_base_frame_still_uses_the_correlated_transform() -> None:
     """Runtime identity support must not reinterpret a complete nonidentity frame."""
     group = ShockGroup(
         shocks={"eps": Normal(mu=2, sigma=3), "other": Normal(mu=0, sigma=1)},
+        order=("other", "eps"),
         correlation=None,
         nodes=MonteCarlo(2, seed=7),
     )
     physical, valid = supplied_group_values(
         group=group,
-        supplied={
-            "eps": BaseInnovations(values=jnp.asarray(3.0)),
-            "other": BaseInnovations(values=jnp.asarray(4.0)),
-        },
-        params={"corr": jnp.asarray([[1.0, 0.25], [0.25, 1.0]])},
-        inputs={},
+        supplied=frozendict(
+            {
+                "eps": BaseInnovations(values=jnp.asarray(3.0)),
+                "other": BaseInnovations(values=jnp.asarray(4.0)),
+            }
+        ),
+        params=frozendict({"corr": jnp.asarray([[1.0, 0.25], [0.25, 1.0]])}),
+        inputs=frozendict({}),
         admitted_correlation_support=jnp.asarray([False, False]),
     )
     assert bool(valid)
     assert set(physical) == {"eps", "other"}
-    np.testing.assert_array_equal(physical["eps"], 11.0)
+    # The declared shock order, `other` then `eps`, orders the correlation rows.
+    np.testing.assert_array_equal(physical["other"], 4.0)
     np.testing.assert_allclose(
-        physical["other"], 0.75 + 4.0 * np.sqrt(1.0 - 0.25**2), rtol=1e-6
+        physical["eps"],
+        2.0 + 3.0 * (0.25 * 4.0 + 3.0 * np.sqrt(1.0 - 0.25**2)),
+        rtol=1e-6,
     )
 
 
@@ -118,16 +132,22 @@ def _location(*, age: FloatND, period: ScalarInt, shift: FloatND) -> FloatND:
     return age + period + shift
 
 
-def _utility(*, consumption: FloatND) -> FloatND:
+def _utility(*, consumption: ContinuousAction) -> FloatND:
     return consumption
 
 
-def _affordable(*, wealth: FloatND, consumption: FloatND, eps: FloatND) -> BoolND:
+def _affordable(
+    *, wealth: ContinuousState, consumption: ContinuousAction, eps: FloatND
+) -> BoolND:
     return consumption <= wealth + eps
 
 
 def _affordable_with_other(
-    *, wealth: FloatND, consumption: FloatND, eps: FloatND, other: FloatND
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    eps: FloatND,
+    other: FloatND,
 ) -> BoolND:
     return consumption <= wealth + eps + other
 
@@ -151,6 +171,7 @@ def _model(*, needs_other: bool = False) -> Model:
                     "eps": Normal(mu=_location, sigma=None),
                     "other": Normal(mu=0, sigma=1),
                 },
+                order=("other", "eps"),
                 correlation=None,
                 nodes=MonteCarlo(2, seed=7),
             )
@@ -203,11 +224,11 @@ def test_public_seedless_partial_frames_keep_original_rows_clock_and_fresh_param
             initial_conditions=initial, params=params
         )
         assert supplied is not None
-        direct = supplied.physical_inputs(
+        direct, _ = supplied.physical_inputs(
             regime=model._regimes["alive"],
             regime_name="alive",
             initial_states=canonical,
-            indices=[3, 1, 0],
+            indices=(3, 1, 0),
             periods=periods,
             ages=model._time,
             needed=frozenset({"eps"}),
@@ -222,7 +243,7 @@ def test_public_seedless_partial_frames_keep_original_rows_clock_and_fresh_param
                 regime=model._regimes["alive"],
                 regime_name="alive",
                 initial_states=canonical,
-                indices=[3, 1, 0],
+                indices=(3, 1, 0),
                 periods=periods,
                 ages=model._time,
                 needed=frozenset({"eps", "other"}),

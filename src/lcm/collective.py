@@ -16,13 +16,17 @@ from typing import Literal
 from beartype import beartype
 
 from _lcm.beartype_conf import REGIME_CONF
+from _lcm.entry_validation import check_fields_first
 from _lcm.typing import RegimeName, StateName
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm.exceptions import GateReadsValueError, RegimeInitializationError
 from lcm.phased import Phased
-from lcm.typing import UserFunction
+from lcm.typing import MemberName, UserFunction
+
+type ParetoNormalization = Literal["pointwise", "none"]
 
 
+@check_fields_first(fields=("weights",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ParetoObjective:
@@ -59,7 +63,7 @@ class ParetoObjective:
     candidate, whose maximizer is a Pareto optimum of no fixed weighting.
     """
 
-    normalization: str = "pointwise"
+    normalization: ParetoNormalization = "pointwise"
     """How the declared weights are turned into the weights actually used.
 
     - `"pointwise"` (the default) divides by the total at each cell, so the
@@ -84,6 +88,7 @@ class ParetoObjective:
             raise ValueError(msg)
 
 
+@check_fields_first(fields=("projection",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class ProjectedRegimeValue:
@@ -125,6 +130,7 @@ class ProjectedRegimeValue:
         )
 
 
+@check_fields_first(fields=("utilities", "tie_order"), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class CollectiveUtility:
@@ -132,9 +138,8 @@ class CollectiveUtility:
 
     Declared as the regime's `functions={"utility": CollectiveUtility(...)}`,
     which is what makes the regime collective: the `utilities` keys ARE its
-    members, in insertion order, and that order fixes the trailing
-    member axis of the regime's value function and of every published
-    array.
+    members. Their order is named once, in `tie_order`; the order in which the
+    `utilities` keys are written means nothing.
 
     The members take one action together. They maximize `objective`
     over the feasible actions and reads off each member's own action value
@@ -166,6 +171,21 @@ class CollectiveUtility:
       undeclared in both places is an error naming the entry that is missing.
     """
 
+    tie_order: tuple[MemberName, ...] = ()
+    """The members in the order that orders the member axis and breaks ties.
+
+    Required with two or more members, and then each member is named exactly
+    once. The order fixes:
+
+    - the trailing member axis of the regime's value function and of every
+      published array;
+    - the tie rule of the members' joint choice: among the maximizers of the
+      objective, the actions the first member values most, then the second,
+      and so on.
+
+    With one member it may be omitted.
+    """
+
     objective: ParetoObjective | None = None
     """How the members' action values are scalarized into one objective.
 
@@ -190,6 +210,12 @@ class CollectiveUtility:
             )
         object.__setattr__(
             self, "utilities", ensure_containers_are_immutable(self.utilities)
+        )
+        if not self.tie_order and len(self.utilities) == 1:
+            (only_member,) = self.utilities
+            object.__setattr__(self, "tie_order", (only_member,))
+        _fail_if_tie_order_is_no_permutation(
+            tie_order=self.tie_order, members=frozenset(self.utilities)
         )
 
 
@@ -254,6 +280,7 @@ class MemberRoute:
         return isinstance(self.fallback, Phased)
 
 
+@check_fields_first(fields=("routes",), error=RegimeInitializationError)
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class Gate:
@@ -330,3 +357,27 @@ class Gate:
             )
             raise GateReadsValueError(msg)
         object.__setattr__(self, "routes", ensure_containers_are_immutable(self.routes))
+
+
+def _fail_if_tie_order_is_no_permutation(
+    *, tie_order: tuple[MemberName, ...], members: frozenset[MemberName]
+) -> None:
+    """Require `tie_order` to name every member of the `utilities` exactly once."""
+    if not tie_order:
+        raise RegimeInitializationError(
+            "A `CollectiveUtility` with several members needs `tie_order`: the "
+            "tuple of its members that orders the member axis and breaks ties in "
+            f"their joint choice. Name each of {sorted(members)!r} once."
+        )
+    problems = []
+    if missing := sorted(members - set(tie_order)):
+        problems.append(f"missing {missing!r}")
+    if unknown := sorted(set(tie_order) - members):
+        problems.append(f"not a member of the `utilities`: {unknown!r}")
+    if repeated := sorted({name for name in tie_order if tie_order.count(name) > 1}):
+        problems.append(f"named more than once: {repeated!r}")
+    if problems:
+        raise RegimeInitializationError(
+            f"`CollectiveUtility.tie_order` {tie_order!r} must name each member of "
+            f"the `utilities` exactly once; {'; '.join(problems)}."
+        )

@@ -10,7 +10,6 @@ as an internal input reads the member's slice of it.
 import functools
 from collections.abc import Callable
 from dataclasses import replace
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -24,7 +23,9 @@ from _lcm.typing import DataclassInstance, PytreeValue
 from lcm.typing import ReferenceName
 
 # The wrapper built for each core, keyed by the core's identity and value input.
-type _Wrappers = dict[tuple[int, ReferenceName | None], Callable[..., PytreeValue]]
+type _Wrappers = frozendict[
+    tuple[int, ReferenceName | None], Callable[..., PytreeValue]
+]
 
 
 def publish_member_axis(
@@ -36,10 +37,26 @@ def publish_member_axis(
     program publishing a value appends the trailing member axis to it.
     """
     # Periods sharing a core share its one wrapper, so they keep one callable.
-    wrappers: _Wrappers = {}
+    member_index = _member_index(members=members)
+    built: dict[tuple[int, ReferenceName | None], Callable[..., PytreeValue]] = {}
+    for kernel in kernels.period_kernels.values():
+        for program in cast("CoreProgramGraphAware", kernel).core_programs().values():
+            if not publishes_value(program=program):
+                continue
+            variant = program.checked_variant
+            for function in (
+                (program.function,)
+                if variant is None
+                else (program.function, variant.function)
+            ):
+                if (id(function), None) not in built:
+                    built[(id(function), None)] = _wrapped(
+                        function=function, member_index=member_index, value_input=None
+                    )
+    wrappers = frozendict(built)
     return replace(
         kernels,
-        period_kernels=MappingProxyType(
+        period_kernels=frozendict(
             {
                 period: _kernel_with_member_axis(
                     kernel=kernel, members=members, wrappers=wrappers
@@ -61,21 +78,23 @@ def with_member_axis(
 
     `value_input` names an internal input holding another program's output whose
     first leaf is that program's value; the wrapped program reads the member's
-    slice of it. `wrappers` holds the wrapper already built for a core, which is
+    slice of it. `wrappers` holds the wrappers already built for cores, which are
     reused. A program publishing no value is returned unchanged.
     """
     if not publishes_value(program=program):
         return program
     member_index = _member_index(members=members)
-    wrappers = {} if wrappers is None else wrappers
+    built: dict[tuple[int, ReferenceName | None], Callable[..., PytreeValue]] = {}
 
     def wrap(function: Callable[..., PytreeValue]) -> Callable[..., PytreeValue]:
         key = (id(function), value_input)
-        if key not in wrappers:
-            wrappers[key] = _wrapped(
+        if wrappers is not None and key in wrappers:
+            return wrappers[key]
+        if key not in built:
+            built[key] = _wrapped(
                 function=function, member_index=member_index, value_input=value_input
             )
-        return wrappers[key]
+        return built[key]
 
     variant = program.checked_variant
     return replace(
@@ -105,7 +124,7 @@ def _kernel_with_member_axis(
         "PeriodKernel",
         replace(
             cast("DataclassInstance", kernel),
-            _core_programs=MappingProxyType(
+            _core_programs=frozendict(
                 {
                     name: with_member_axis(
                         program=program, members=members, wrappers=wrappers

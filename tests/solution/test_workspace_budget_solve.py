@@ -11,7 +11,6 @@ import re
 from collections.abc import Collection, Hashable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import TypedDict, Unpack
 
 import cloudpickle
@@ -119,7 +118,7 @@ def _solve_capturing(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     device_memory_bytes: int | None,
-    axis_widths: Mapping[str, int] = MappingProxyType({}),
+    axis_widths: Mapping[str, int] = frozendict({}),
 ) -> SolutionResult:
     """Solve while capturing the first working-life period."""
     monkeypatch.setenv("LCM_CAPTURE_PERIOD", _CAPTURE_TARGET)
@@ -400,6 +399,22 @@ def test_a_compile_error_other_than_out_of_memory_stops_the_search(
     assert raised.value is error
 
 
+def test_an_unsearched_width_running_out_of_memory_while_compiling_is_raised(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without a budget no width is searched, so no compile may be passed over."""
+    error = jax.errors.JaxRuntimeError(_OUT_OF_MEMORY)
+    _fail_compiles(monkeypatch=monkeypatch, action_widths={4}, error=error)
+
+    with pytest.raises(jax.errors.JaxRuntimeError) as raised:
+        _solve_capturing(
+            monkeypatch=monkeypatch, tmp_path=tmp_path, device_memory_bytes=None
+        )
+
+    assert raised.value is error
+    assert any(note.startswith("while compiling") for note in error.__notes__)
+
+
 def _causes(error: BaseException) -> list[BaseException]:
     """Return `error` and every exception chained below it as a cause."""
     chain: list[BaseException] = []
@@ -455,7 +470,7 @@ def _report_pool_limit(*, monkeypatch: pytest.MonkeyPatch, bytes_limit: int) -> 
     monkeypatch.setenv("XLA_PYTHON_CLIENT_PREALLOCATE", "true")
     monkeypatch.setattr(
         "lcm.model.visible_device_pool_limits",
-        lambda: dict.fromkeys(visible_device_ids(), bytes_limit),
+        lambda: frozendict.fromkeys(visible_device_ids(), bytes_limit),
     )
 
 

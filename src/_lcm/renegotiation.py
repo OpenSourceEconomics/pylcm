@@ -1,6 +1,6 @@
 """Select an adjustment before separation from independently optimized values."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, cast
 
@@ -30,7 +30,9 @@ class RenegotiationQueries:
     state: StateName
     """Canonical discrete source state."""
     n_nodes: int
-    """Canonical code extent, increasing toward the first member."""
+    """Canonical code extent, increasing toward the member at `favoured`."""
+    favoured: int
+    """Position, in member order, of the member whom increasing codes favour."""
     operands: tuple[ReferenceName, ...]
     """Raw stay policy at each node, with the same other current states."""
     tie: Literal["stay", "leave"]
@@ -39,7 +41,7 @@ class RenegotiationQueries:
     def select(
         self,
         *,
-        arguments: Mapping[ReferenceName, PytreeValue],
+        arguments: frozendict[ReferenceName, PytreeValue],
         outside: Float1D,
         undefined: Bool1D,
         active: BoolND,
@@ -57,12 +59,18 @@ class RenegotiationQueries:
         willing &= support[:, None]
         incumbent = jnp.asarray(arguments[self.state], dtype=jnp.int32)
         current = willing[incumbent]
-        direction = jnp.where(current[0], -1, 1)
+        # Moving up favours the member at `favoured`: the walk moves toward the
+        # refusing member, so down when that member is willing.
+        direction = jnp.where(current[self.favoured], -1, 1)
         path = incumbent + direction * jnp.arange(1, self.n_nodes + 1, dtype=jnp.int32)
         inside = (path >= 0) & (path < self.n_nodes)
         bounded = jnp.clip(path, 0, self.n_nodes - 1)
         both = jnp.all(willing[bounded], axis=1)
-        other = jnp.where(direction > 0, willing[bounded, 1], willing[bounded, 0])
+        other = jnp.where(
+            direction > 0,
+            willing[bounded, 1 - self.favoured],
+            willing[bounded, self.favoured],
+        )
         # The first event is acceptance, the other member's veto, or a grid edge.
         first = jnp.argmax(~inside | both | ~other)
         found = inside[first] & both[first]
@@ -77,12 +85,14 @@ class TransferQueries:
     """Read the transfer nearest the default that the stayer accepts."""
 
     points: tuple[float, ...]
-    """Candidate transfers, increasing in favour of the first member."""
+    """Candidate transfers, increasing in favour of the member at `favoured`."""
+    favoured: int
+    """Position, in member order, of the member whom increasing transfers favour."""
     default: Callable[..., PytreeValue]
     """Source-context default transfer, clipped to the candidates' range."""
-    targets: tuple[Mapping[MemberName, tuple[str, int]], ...]
+    targets: tuple[frozendict[MemberName, tuple[str, int]], ...]
     """Per candidate, each member's outside read and destination member index."""
-    adjustments: tuple[Mapping[MemberName, Callable[..., PytreeValue]], ...]
+    adjustments: tuple[frozendict[MemberName, Callable[..., PytreeValue]], ...]
     """Per candidate, each member's source-context adjustment at that transfer."""
     tie: Literal["stay", "leave"]
     """What a member prefers when its stay value equals the value of its outside
@@ -125,7 +135,9 @@ class TransferQueries:
         side = jnp.concatenate(
             (
                 jnp.ones(1, dtype=bool),
-                jnp.where(stayer == 0, candidates > default, candidates < default),
+                jnp.where(
+                    stayer == self.favoured, candidates > default, candidates < default
+                ),
             )
         )
         prefers = outside > inside if self.tie == "stay" else outside >= inside
@@ -158,7 +170,9 @@ class ClippedDefault:
 
     def __call__(self, **operands: PytreeValue) -> FloatND:
         value = jnp.asarray(
-            call_with_declared_arguments(function=self.function, operands=operands)
+            call_with_declared_arguments(
+                function=self.function, operands=frozendict(operands)
+            )
         )
         if value.shape != ():
             raise ValueError("A transfer default must be scalar.")

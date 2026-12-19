@@ -2,7 +2,6 @@
 
 import functools
 from collections.abc import Mapping
-from types import MappingProxyType
 
 import jax
 import jax.numpy as jnp
@@ -12,10 +11,13 @@ import pytest
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import bind_continuation
 from _lcm.egm.step import _EGMStep
-from _lcm.execution.core_program import CoreBuildContext, materialize_core_program
+from _lcm.execution.core_program import (
+    SolveBuildContext,
+    materialize_core_program,
+)
 from _lcm.solution.dcegm import _DCEGMPeriodKernel
 from _lcm.solution.feasibility import BoundedResult, ContinuationReadCounts
-from _lcm.typing import EconFunctionKwargs
+from _lcm.typing import EconFunctionArg
 from lcm import AgeGrid, IrregSpacedGrid, Model, Regime, categorical
 from lcm.solvers import DCEGM, RFCEnvelope
 from lcm.typing import BoolND, ContinuousState, FloatND, ScalarInt
@@ -100,7 +102,7 @@ def _producer_and_read(
     step = program.function.keywords["core"]
     assert isinstance(step, _EGMStep)
     arguments = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     ).arguments
     carries = arguments["next_regime_to_continuation"]
     assert isinstance(carries, Mapping)
@@ -110,7 +112,7 @@ def _producer_and_read(
     for name, payload in carries.items():
         assert isinstance(payload, EGMCarry)
         native_carries[name] = payload
-    pool: EconFunctionKwargs = {}
+    pool: dict[str, EconFunctionArg] = {}
     for name, value in arguments.items():
         if name in {"next_regime_to_continuation", "liquid"}:
             continue
@@ -118,8 +120,8 @@ def _producer_and_read(
         pool[name] = value
     continuation = bind_continuation(
         plan=step.pieces.continuation_plan,
-        combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType(native_carries),
+        combo_pool=frozendict(pool),
+        next_regime_to_continuation=frozendict(native_carries),
         dtype=jnp.asarray(0.0).dtype,
         collect_continuation_read_counts=True,
     )

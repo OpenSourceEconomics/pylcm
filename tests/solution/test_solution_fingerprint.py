@@ -2,14 +2,15 @@
 
 import dataclasses
 import inspect
+import itertools
 from abc import ABCMeta
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
 from functools import partial, singledispatch
-from types import CodeType, FunctionType, MappingProxyType, ModuleType, SimpleNamespace
-from typing import NotRequired, TypeAliasType, TypedDict, Unpack, cast
+from types import CodeType, FunctionType, ModuleType, SimpleNamespace
+from typing import ClassVar, Protocol, TypeAliasType, TypedDict, Unpack, cast
 
 import dags.exceptions as dags_exceptions
 import jax
@@ -29,14 +30,24 @@ from _lcm.grids.categorical import DataclassInstance
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building import schedules
-from _lcm.regime_law import bind_regime_law
+from _lcm.regime_law import RegimeLaws, bind_regime_law
 from _lcm.solution import fingerprint as fingerprints
+from _lcm.solution.contract import UserRegimesMapping
 from _lcm.time import TimeAxis
-from _lcm.typing import EconFunctionArg, FlatParams, FlatRegimeParams, RegimeNamesToIds
+from _lcm.typing import (
+    EconFunction,
+    EconFunctionArg,
+    FlatParams,
+    FlatRegimeParams,
+    RegimeNamesToIds,
+    TransitionFunction,
+)
 from _lcm.utils.functools import _PositionalAdapter, allow_args
 from lcm import (
     AgeGrid,
+    Decoupled,
     DiscreteGrid,
+    InitialNodes,
     LinearExpectation,
     LinSpacedGrid,
     Phased,
@@ -45,6 +56,7 @@ from lcm import (
     ref,
 )
 from lcm.case_piece import CaseBoundary
+from lcm.exceptions import ModelInitializationError
 from lcm.execution import (
     ExecutionConfig,
     InvariantBlockSchedule,
@@ -78,6 +90,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
     StateName,
+    UserFunction,
 )
 from tests.test_models.taste_shocks_toy import (
     get_model as get_toy_model,
@@ -92,9 +105,7 @@ def _next_regime_code() -> int:
     return 0
 
 
-_NON_TERMINAL_LAW = bind_regime_law(_next_regime_code)
-
-_fingerprint_model_for_test = inspect.unwrap(fingerprints.fingerprint_model)
+_NON_TERMINAL_LAW = bind_regime_law(transition=_next_regime_code)
 
 
 @categorical(ordered=False)
@@ -678,11 +689,10 @@ def _forged_beartype_wrappee(value: int) -> int:
     return value
 
 
-def _forge_beartype_wrapper(delta: int) -> Callable[[int], int]:
-    # keyword-only-exempt: primary-argument=value
+def _forge_beartype_wrapper(delta: int) -> Callable[..., int]:
     def fake(
-        value: int,
         *,
+        value: int,
         __beartype_func: Callable[[int], int] = _forged_beartype_wrappee,  # ty: ignore[invalid-legacy-positional-parameter]
     ) -> int:
         return __beartype_func(value) + delta
@@ -742,7 +752,7 @@ class _FingerprintCertaintyEquivalent(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         del weights, params
         return jnp.asarray(values) + _CE_OFFSET
@@ -753,7 +763,7 @@ class _FingerprintCertaintyEquivalent(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params
@@ -781,7 +791,7 @@ class _EqualitySpoofedCertaintyEquivalent(
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         del weights, params
         return jnp.asarray(values) + _SPOOFED_CE_OFFSET
@@ -792,7 +802,7 @@ class _EqualitySpoofedCertaintyEquivalent(
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params
@@ -804,11 +814,8 @@ _EqualitySpoofedCertaintyEquivalent.__name__ = LinearExpectation.__name__
 _EqualitySpoofedCertaintyEquivalent.__qualname__ = LinearExpectation.__qualname__
 
 
-# keyword-only-exempt: primary-argument=helper
-def _dispatch_object_method(
-    helper: _StatelessObjectMethodDependency, *, value: int
-) -> int:
-    return helper.utility(value)
+def _object_method_of(helper: _StatelessObjectMethodDependency) -> Callable[[int], int]:
+    return helper.utility
 
 
 def _solve_law(value: int) -> int:
@@ -1043,7 +1050,7 @@ def _phased_regime_declaration(
     *,
     slot: str,
     simulate: Callable[[int], int],
-) -> MappingProxyType[str, str | MappingProxyType[str, fingerprints._Reachable]]:
+) -> frozendict[str, str | frozendict[str, fingerprints._Reachable]]:
     """Project a regime whose `slot` varies by phase only in its simulate member."""
     phased = Phased(solve=_solve_law, simulate=simulate)
     law = phased if slot == "transition" else _solve_law
@@ -1056,12 +1063,12 @@ def _phased_regime_declaration(
     elif slot != "transition":
         raise AssertionError(slot)
     return fingerprints._project_user_regime_declaration(
-        UserRegime(
+        regime=UserRegime(
             states={"wealth": LinSpacedGrid(start=0, stop=1, n_points=3)},
             state_transitions=state_transitions,
             functions=functions,
         ),
-        law=bind_regime_law(law),
+        law=bind_regime_law(transition=law),
     )
 
 
@@ -1093,6 +1100,466 @@ def test_phased_protocol_subclass_fails_closed() -> None:
         )
 
 
+type _Entries = tuple[tuple[str, int], ...]
+type _EntriesConfig = Phased[dict[str, int], dict[str, int]]
+type _Carried = _EntriesConfig | Decoupled
+type _CarrierReader = Callable[[_Carried], float]
+
+
+class _Utility(Protocol):
+    def __call__(self, *, wealth: float) -> float: ...
+
+
+class _Carrier(Protocol):
+    def __call__(self, *, config: _Carried, reader: _CarrierReader) -> _Utility: ...
+
+
+type _SetMember = _EntriesConfig | int | str | tuple[str, int]
+
+
+class _Tag(Enum):
+    LOW = 1
+    HIGH = 2
+
+
+@dataclass(frozen=True)
+class _ValueRecord:
+    name: str
+    weight: int
+
+
+@dataclass(frozen=True)
+class _RecordHoldingPhased:
+    config: _EntriesConfig
+
+
+def _gain_first() -> _EntriesConfig:
+    return Phased(solve={}, simulate={"gain": 1, "loss": -1})
+
+
+def _loss_first() -> _EntriesConfig:
+    return Phased(solve={}, simulate={"loss": -1, "gain": 1})
+
+
+def _opposite_walks(
+    *, first: Callable[[], _EntriesConfig], second: Callable[[], _EntriesConfig]
+) -> tuple[_EntriesConfig, _EntriesConfig]:
+    """Return two members whose two-member frozensets walk in opposite orders.
+
+    `Phased` hashes by identity. When two such members share a hash bucket, the set
+    keeps their insertion order, so `frozenset((a, b))` and `frozenset((b, a))` are
+    equal sets that a loop walks in opposite orders.
+    """
+    firsts = tuple(first() for _ in range(64))
+    seconds = tuple(second() for _ in range(64))
+    for a, b in itertools.product(firsts, seconds):
+        if tuple(frozenset((a, b))) != tuple(frozenset((b, a))):
+            return a, b
+    raise AssertionError("no pair of members walks in opposite orders")
+
+
+def _counts_captured(captured: frozenset[_SetMember]) -> _Utility:
+    def utility(*, wealth: float) -> float:
+        return len(captured) * wealth
+
+    return utility
+
+
+def _counts_nested(captured: frozenset[_SetMember]) -> _Utility:
+    carrier = ((captured,),)
+
+    def utility(*, wealth: float) -> float:
+        return len(carrier[0][0]) * wealth
+
+    return utility
+
+
+def _reads_the_shared_member(sign: int) -> Callable[..., FloatND]:
+    """Two captured sets share one `Phased` member; the utility pays its entry.
+
+    By value both sets are {+1, -1} for either sign, so a fingerprint taken from
+    the members' values alone cannot tell the two utilities apart.
+    """
+    shared = Phased(solve={}, simulate={"value": sign})
+    left = frozenset((shared, Phased(solve={}, simulate={"value": -sign})))
+    right = frozenset((shared, Phased(solve={}, simulate={"value": -sign})))
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        (winner,) = left & right
+        return winner.simulate["value"] * wealth
+
+    return utility
+
+
+_IDENTITY_MEMBER = (
+    r"test_solution_fingerprint\._reads_the_shared_member\.<locals>\.utility "
+    r"\(name '(left|right)'\) captures a set that holds a member of type "
+    r"lcm\.phased\.Phased, which compares by identity.*Capture a tuple instead"
+)
+
+
+def test_two_sets_sharing_a_phased_member_are_refused_naming_the_capture() -> None:
+    """Two utilities that pay +1 and -1 would get one fingerprint from the values
+    of their sets' members; a set of members that compare by identity is refused."""
+    for sign in (1, -1):
+        with pytest.raises(TypeError, match=_IDENTITY_MEMBER):
+            fingerprints._semantic_fingerprint(_reads_the_shared_member(sign))
+
+
+def test_a_model_capturing_such_a_set_cannot_be_built_so_no_archive_is_shared() -> None:
+    """Neither model builds, so neither can save a solution the other would load."""
+    for sign in (1, -1):
+        with pytest.raises(ModelInitializationError, match=_IDENTITY_MEMBER):
+            _model_with_utility(_reads_the_shared_member(sign))
+
+
+@pytest.mark.parametrize("capture", [_counts_captured, _counts_nested])
+def test_a_set_of_phased_values_is_refused_in_either_walk(
+    capture: Callable[[frozenset[_SetMember]], _Utility],
+) -> None:
+    a, b = _opposite_walks(first=_gain_first, second=_loss_first)
+    for walk in (frozenset((a, b)), frozenset((b, a))):
+        with pytest.raises(TypeError, match="compares by identity"):
+            fingerprints._semantic_fingerprint(capture(walk))
+
+
+@pytest.mark.parametrize(
+    ("member", "refused"),
+    [
+        (1, None),
+        ("name", None),
+        (("name", 1), None),
+        (_Tag.LOW, None),
+        (None, None),
+        (_ValueRecord(name="name", weight=1), None),
+        (frozenset({("name", 1)}), None),
+        (frozendict({"name": 1}), None),
+        (_gain_first(), Phased),
+        ((_gain_first(),), Phased),
+        (_RecordHoldingPhased(config=_gain_first()), Phased),
+        (_terminal_utility, FunctionType),
+        (_Tag, type(_Tag)),
+    ],
+)
+def test_a_set_member_compares_by_value_unless_some_part_compares_by_identity(
+    *, member: Hashable, refused: type[Hashable] | None
+) -> None:
+    assert fingerprints._identity_compared_type(member) is refused
+
+
+@pytest.mark.parametrize("capture", [_counts_captured, _counts_nested])
+def test_equal_sets_of_value_members_agree_in_either_order(
+    capture: Callable[[frozenset[_SetMember]], _Utility],
+) -> None:
+    members: tuple[_SetMember, ...] = (("gain", 1), ("loss", -1), "gain", 4, -4)
+    digests = {
+        fingerprints._semantic_fingerprint(capture(frozenset(order)))
+        for order in (members, members[::-1])
+    }
+
+    assert len(digests) == 1
+
+
+def test_equal_captured_sets_of_ints_agree_in_either_walk() -> None:
+    """`4` and `-4` share a hash bucket, so the two sets walk in insertion order.
+    A set is identified by its members: a callback whose result depends on the
+    walk should capture a tuple."""
+    walks = (frozenset((4, -4)), frozenset((-4, 4)))
+    assert tuple(walks[0]) != tuple(walks[1])
+
+    digests = {
+        fingerprints._semantic_fingerprint(_counts_captured(walk)) for walk in walks
+    }
+
+    assert len(digests) == 1
+
+
+class _Unorderable:
+    pass
+
+
+def test_unordered_member_without_a_fingerprint_raises_naming_its_type() -> None:
+    with pytest.raises(TypeError, match=r"unordered container.*_Unorderable"):
+        fingerprints._semantic_sort_key(_Unorderable())
+
+
+def _first_solve_entry(config: _Carried) -> float:
+    if not isinstance(config, Phased):
+        raise TypeError(config)
+    return next(iter(config.solve.values()))
+
+
+def _first_simulate_entry(config: _Carried) -> float:
+    if not isinstance(config, Phased):
+        raise TypeError(config)
+    return next(iter(config.simulate.values()))
+
+
+def _is_decoupled(config: _Carried) -> float:
+    return float(isinstance(config, Decoupled))
+
+
+def _carried_in_tuple(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    carrier = (config,)
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier[0]) * wealth
+
+    return utility
+
+
+def _carried_as_frozendict_value(
+    *, config: _Carried, reader: _CarrierReader
+) -> _Utility:
+    carrier = frozendict({"config": config})
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier["config"]) * wealth
+
+    return utility
+
+
+def _carried_nested(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    carrier = frozendict({"configs": ((config,),)})
+
+    def utility(*, wealth: float) -> float:
+        return reader(carrier["configs"][0][0]) * wealth
+
+    return utility
+
+
+def _carried_in_closure_cell(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    def utility(*, wealth: float) -> float:
+        return reader(config) * wealth
+
+    return utility
+
+
+def _carried_as_default(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    def utility(*, wealth: float, carried: _Carried = config) -> float:
+        return reader(carried) * wealth
+
+    return utility
+
+
+def _scaled_reading(
+    *, wealth: float, config: _Carried, reader: _CarrierReader
+) -> float:
+    return reader(config) * wealth
+
+
+def _carried_in_partial(*, config: _Carried, reader: _CarrierReader) -> _Utility:
+    return partial(_scaled_reading, config=config, reader=reader)
+
+
+_CARRIERS = (
+    _carried_in_tuple,
+    _carried_as_frozendict_value,
+    _carried_nested,
+    _carried_in_closure_cell,
+    _carried_as_default,
+    _carried_in_partial,
+)
+_CARRIER_IDS = tuple(carrier.__name__ for carrier in _CARRIERS)
+_GAIN_FIRST: _Entries = (("gain", 1), ("loss", -1))
+
+
+def _solve_entries(entries: _Entries) -> _EntriesConfig:
+    return Phased(solve=dict(entries), simulate={})
+
+
+def _simulate_entries(entries: _Entries) -> _EntriesConfig:
+    return Phased(solve={}, simulate=dict(entries))
+
+
+@pytest.mark.parametrize("carrier", _CARRIERS, ids=_CARRIER_IDS)
+@pytest.mark.parametrize(
+    ("build", "reader"),
+    [(_solve_entries, _first_solve_entry), (_simulate_entries, _first_simulate_entry)],
+    ids=["solve", "simulate"],
+)
+def test_a_carried_phased_field_keeps_the_order_its_callback_reads(
+    *,
+    carrier: _Carrier,
+    build: Callable[[_Entries], _EntriesConfig],
+    reader: _CarrierReader,
+) -> None:
+    """Reversed entries of one `Phased` field return another value, so they
+    are another model; rebuilding the same entries is the same model."""
+    forward = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST), reader=reader)
+    )
+    rebuilt = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST), reader=reader)
+    )
+    reversed_entries = fingerprints._semantic_fingerprint(
+        carrier(config=build(_GAIN_FIRST[::-1]), reader=reader)
+    )
+
+    assert forward == rebuilt
+    assert forward != reversed_entries
+
+
+def _halved(*, utility: float, continuation: float) -> float:
+    return 0.5 * (utility + continuation)
+
+
+def _summed(*, utility: float, continuation: float) -> float:
+    return utility + continuation
+
+
+_DECOUPLED_PAIRS = (
+    (
+        Decoupled(objective=_halved, value=_summed),
+        Decoupled(objective=_summed, value=_summed),
+    ),
+    (
+        Decoupled(objective=_summed, value=_halved),
+        Decoupled(objective=_summed, value=_summed),
+    ),
+    (
+        Decoupled(objective=Phased(solve=_summed, simulate=_halved), value=_summed),
+        Decoupled(objective=Phased(solve=_summed, simulate=_summed), value=_summed),
+    ),
+    (
+        Decoupled(objective=Phased(solve=_halved, simulate=_summed), value=_summed),
+        Decoupled(objective=Phased(solve=_summed, simulate=_summed), value=_summed),
+    ),
+)
+_DECOUPLED_PAIR_IDS = (
+    "objective",
+    "value",
+    "phased-objective-simulate",
+    "phased-objective-solve",
+)
+
+
+@pytest.mark.parametrize(("left", "right"), _DECOUPLED_PAIRS, ids=_DECOUPLED_PAIR_IDS)
+def test_every_decoupled_field_is_model_identity(
+    *, left: Decoupled, right: Decoupled
+) -> None:
+    """Two `Decoupled` declarations differing in one field differ."""
+    assert fingerprints._semantic_fingerprint(
+        left
+    ) != fingerprints._semantic_fingerprint(right)
+
+
+@pytest.mark.parametrize("carrier", _CARRIERS, ids=_CARRIER_IDS)
+def test_a_captured_decoupled_fails_closed(*, carrier: _Carrier) -> None:
+    """A callback cannot capture a `Decoupled`: its identity is not projected."""
+    with pytest.raises(TypeError, match="Cannot durably fingerprint"):
+        fingerprints._semantic_fingerprint(
+            carrier(
+                config=Decoupled(objective=_summed, value=_halved),
+                reader=_is_decoupled,
+            )
+        )
+
+
+def _reads_simulate_gain(weight: float) -> Callable[[float], float]:
+    config = Phased(solve={}, simulate={"gain": weight})
+
+    def utility(wealth: float) -> float:
+        return config.simulate["gain"] * wealth
+
+    return utility
+
+
+def _reads_first_solve_entry(entries: _Entries) -> Callable[[float], float]:
+    config = _solve_entries(entries)
+
+    def utility(wealth: float) -> float:
+        return next(iter(config.solve.values())) * wealth
+
+    return utility
+
+
+type _DecoupledFields = tuple[
+    UserFunction | Phased[UserFunction, UserFunction], UserFunction
+]
+
+
+def _reads_decoupled_fields(
+    *, objective: UserFunction, value: UserFunction
+) -> Callable[[float], _DecoupledFields]:
+    declaration = Decoupled(objective=objective, value=value)
+
+    def utility(wealth: float) -> _DecoupledFields:
+        del wealth
+        return declaration.objective, declaration.value
+
+    return utility
+
+
+def test_a_direct_read_of_a_phased_or_decoupled_field_is_model_identity() -> None:
+    """A callback may read a field of a captured `Phased` or `Decoupled`; the
+    value it reads, and the order of its entries, are model identity."""
+    digest = fingerprints._semantic_fingerprint
+
+    assert digest(_reads_simulate_gain(1.0)) == digest(_reads_simulate_gain(1.0))
+    assert digest(_reads_simulate_gain(1.0)) != digest(_reads_simulate_gain(-1.0))
+    assert digest(_reads_first_solve_entry(_GAIN_FIRST)) != digest(
+        _reads_first_solve_entry(_GAIN_FIRST[::-1])
+    )
+    assert digest(_reads_decoupled_fields(objective=_halved, value=_summed)) != digest(
+        _reads_decoupled_fields(objective=_summed, value=_summed)
+    )
+    assert digest(_reads_decoupled_fields(objective=_summed, value=_halved)) != digest(
+        _reads_decoupled_fields(objective=_summed, value=_summed)
+    )
+
+
+def _model_with_utility(
+    utility: Callable[..., FloatND],
+) -> lcm_model.Model:
+    return lcm_model.Model(
+        regimes={
+            "alive": UserRegime(
+                states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                functions={"utility": utility},
+            )
+        },
+        n_periods=1,
+        regime_id_class=_PartialRegime,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={},
+    )
+
+
+def _model_reading_first_entry(entries: _Entries) -> lcm_model.Model:
+    configs = (_simulate_entries(entries),)
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return next(iter(configs[0].simulate.values())) * wealth
+
+    return _model_with_utility(utility)
+
+
+def _model_reading_gain(weight: float) -> lcm_model.Model:
+    config = Phased(solve={}, simulate={"gain": weight})
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return config.simulate["gain"] * wealth
+
+    return _model_with_utility(utility)
+
+
+def test_models_differing_in_a_carried_phased_field_have_different_identities() -> None:
+    """A saved solution of one model is not accepted by the other."""
+    forward = _model_reading_first_entry(_GAIN_FIRST)._declaration_fingerprint
+    rebuilt = _model_reading_first_entry(_GAIN_FIRST)._declaration_fingerprint
+    reversed_entries = _model_reading_first_entry(
+        _GAIN_FIRST[::-1]
+    )._declaration_fingerprint
+
+    assert forward == rebuilt
+    assert forward != reversed_entries
+    assert (
+        _model_reading_gain(1.0)._declaration_fingerprint
+        != _model_reading_gain(-1.0)._declaration_fingerprint
+    )
+
+
 def test_regime_description_is_not_mathematical_identity() -> None:
     regime = UserRegime(
         functions={"utility": _terminal_utility},
@@ -1101,16 +1568,21 @@ def test_regime_description_is_not_mathematical_identity() -> None:
     reworded = dataclasses.replace(regime, description="second wording")
 
     assert fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(regime, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=regime, law=_NON_TERMINAL_LAW
+        )
     ) == fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(reworded, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=reworded, law=_NON_TERMINAL_LAW
+        )
     )
 
 
 def test_empty_reporting_preserves_the_legacy_regime_declaration() -> None:
     """Adding an empty reporting slot leaves feature-free declarations alone."""
     declaration = fingerprints._project_user_regime_declaration(
-        UserRegime(functions={"utility": _terminal_utility}), law=_NON_TERMINAL_LAW
+        regime=UserRegime(functions={"utility": _terminal_utility}),
+        law=_NON_TERMINAL_LAW,
     )
     assert "output_only_functions" not in declaration["fields"]
 
@@ -1120,9 +1592,13 @@ def test_populated_reporting_declaration_changes_durable_identity() -> None:
     regime = UserRegime(functions={"utility": _terminal_utility, "report": _solve_law})
     reported = dataclasses.replace(regime, output_only_functions=("report",))
     assert fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(regime, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=regime, law=_NON_TERMINAL_LAW
+        )
     ) != fingerprints._semantic_fingerprint(
-        fingerprints._project_user_regime_declaration(reported, law=_NON_TERMINAL_LAW)
+        fingerprints._project_user_regime_declaration(
+            regime=reported, law=_NON_TERMINAL_LAW
+        )
     )
 
 
@@ -1166,7 +1642,7 @@ def test_trusted_frozen_dependencies_bind_their_semantic_state(
         LinSpacedGrid,
         np.dtype,
         partial,
-        MappingProxyType,
+        frozendict,
         inspect.Signature.empty,
         And,
         dags_exceptions.InvalidFunctionArgumentsError,
@@ -1177,7 +1653,7 @@ def test_trusted_frozen_dependencies_bind_their_semantic_state(
         "grid-class",
         "numpy-dtype-class",
         "partial-class",
-        "mapping-proxy",
+        "frozendict",
         "inspect-empty",
         "constraint-class",
         "dags-exception-class",
@@ -1220,7 +1696,7 @@ def test_shipped_beartype_local_annotation_guards_are_transparent() -> None:
 def test_forged_beartype_wrappers_fail_closed() -> None:
     baseline = _forge_beartype_wrapper(0)
     changed = _forge_beartype_wrapper(1)
-    assert baseline(2) != changed(2)
+    assert baseline(value=2) != changed(value=2)
 
     changed.__module__ = "_lcm.solution.backward_induction"
     for function in (baseline, changed):
@@ -1256,7 +1732,7 @@ def test_stdlib_dataclasses_replace_has_a_closed_fingerprint() -> None:
 
 def test_default_model_declaration_has_a_closed_fingerprint() -> None:
     model = get_toy_model()
-    flat_params = model._process_params(get_toy_params(scale=1.0))
+    flat_params = model._process_params(params=get_toy_params(scale=1.0))
 
     assert model.ages is not None
     digest = fingerprints.fingerprint_model(
@@ -1786,7 +2262,7 @@ def test_dataclasses_missing_terminal_support_is_identity_sealed(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     genuine_missing = dataclasses.MISSING
-    nominal_missing = type(genuine_missing)()
+    nominal_missing = sentinel("MISSING")
     baseline = fingerprints._semantic_fingerprint(genuine_missing)
 
     with pytest.raises(TypeError, match="opaque semantic value"):
@@ -1824,7 +2300,7 @@ def test_partial_method_and_callable_state_are_fingerprinted() -> None:
 
 def test_partial_with_unsealed_bound_object_argument_fails_closed() -> None:
     transform = partial(
-        _dispatch_object_method,
+        _object_method_of,
         _STATELESS_OBJECT_METHOD_DEPENDENCY,
     )
 
@@ -1876,8 +2352,8 @@ def _fingerprint_space(
     )
 
 
-_ALIVE_LAWS = MappingProxyType({"alive": _NON_TERMINAL_LAW})
-_ALIVE_AND_DEAD_LAWS = MappingProxyType(
+_ALIVE_LAWS = frozendict({"alive": _NON_TERMINAL_LAW})
+_ALIVE_AND_DEAD_LAWS = frozendict(
     {"alive": _NON_TERMINAL_LAW, "dead": _NON_TERMINAL_LAW}
 )
 
@@ -1889,7 +2365,7 @@ def _fingerprint_regime(
 ) -> EngineRegime:
     """Build a minimal canonical-regime shape with age-specific state support."""
     solution = SimpleNamespace(
-        current_iid_plans=MappingProxyType({}),
+        current_iid_plans=frozendict({}),
         state_names=("wealth",),
         action_names=(),
         functions={},
@@ -1921,7 +2397,7 @@ def _fingerprint_regime(
             ),
         ),
         "members": ("self",),
-        "resolved_fixed_params": MappingProxyType({}),
+        "resolved_fixed_params": frozendict({}),
     }.items():
         object.__setattr__(regime, name, value)
     return regime
@@ -1929,25 +2405,30 @@ def _fingerprint_regime(
 
 def test_model_fingerprint_binds_each_periods_age_specialized_support() -> None:
     """Equal representative grids cannot hide a later period's moved nodes."""
-    solver = SimpleNamespace(identity=("test-solver", 1))
-    user_regimes = {"alive": SimpleNamespace(solver=solver)}
-    flat_params = cast("FlatParams", MappingProxyType({"alive": MappingProxyType({})}))
+    user_regimes = frozendict(
+        {"alive": UserRegime(functions={"utility": _terminal_utility})}
+    )
+    flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    baseline = _fingerprint_model_for_test(
+    baseline = fingerprints.fingerprint_model(
         ages=ages,
-        regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))},
+        regimes=frozendict(
+            {"alive": _fingerprint_regime(second_period_nodes=(2.0, 3.0))}
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
-        regime_names_to_ids=MappingProxyType({"alive": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
         flat_params=flat_params,
     )
-    moved = _fingerprint_model_for_test(
+    moved = fingerprints.fingerprint_model(
         ages=ages,
-        regimes={"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))},
+        regimes=frozendict(
+            {"alive": _fingerprint_regime(second_period_nodes=(2.0, 4.0))}
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
-        regime_names_to_ids=MappingProxyType({"alive": jnp.int32(0)}),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0)}),
         flat_params=flat_params,
     )
 
@@ -1960,39 +2441,44 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
     right = ArtifactKey(type_id="example.right", schema_version=1)
     left_authority = SimpleNamespace(descriptor=("left", 1))
     right_authority = SimpleNamespace(descriptor=("right", 1))
-    solver = SimpleNamespace(identity=("test-solver", 1))
-    user_regimes = {"alive": SimpleNamespace(solver=solver)}
-    flat_params = cast("FlatParams", MappingProxyType({"alive": MappingProxyType({})}))
-    regime_names_to_ids = MappingProxyType({"alive": jnp.int32(0)})
+    user_regimes = frozendict(
+        {"alive": UserRegime(functions={"utility": _terminal_utility})}
+    )
+    flat_params = cast("FlatParams", frozendict({"alive": frozendict({})}))
+    regime_names_to_ids = frozendict({"alive": jnp.int32(0)})
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    forward = _fingerprint_model_for_test(
+    forward = fingerprints.fingerprint_model(
         ages=ages,
-        regimes={
-            "alive": _fingerprint_regime(
-                second_period_nodes=(2.0, 3.0),
-                artifact_authorities={
-                    left: left_authority,
-                    right: right_authority,
-                },
-            )
-        },
+        regimes=frozendict(
+            {
+                "alive": _fingerprint_regime(
+                    second_period_nodes=(2.0, 3.0),
+                    artifact_authorities={
+                        left: left_authority,
+                        right: right_authority,
+                    },
+                )
+            }
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=regime_names_to_ids,
         flat_params=flat_params,
     )
-    reversed_order = _fingerprint_model_for_test(
+    reversed_order = fingerprints.fingerprint_model(
         ages=ages,
-        regimes={
-            "alive": _fingerprint_regime(
-                second_period_nodes=(2.0, 3.0),
-                artifact_authorities={
-                    right: right_authority,
-                    left: left_authority,
-                },
-            )
-        },
+        regimes=frozendict(
+            {
+                "alive": _fingerprint_regime(
+                    second_period_nodes=(2.0, 3.0),
+                    artifact_authorities={
+                        right: right_authority,
+                        left: left_authority,
+                    },
+                )
+            }
+        ),
         user_regimes=user_regimes,
         laws=_ALIVE_LAWS,
         regime_names_to_ids=regime_names_to_ids,
@@ -2004,36 +2490,38 @@ def test_model_fingerprint_treats_artifact_authorities_as_keyed_mapping() -> Non
 
 def test_model_fingerprint_binds_exact_regime_name_to_id_mapping() -> None:
     """Equal names and regimes cannot hide a different categorical code assignment."""
-    solver = SimpleNamespace(identity=("test-solver", 1))
-    regimes = {
-        name: _fingerprint_regime(second_period_nodes=(2.0, 3.0))
-        for name in ("alive", "dead")
-    }
-    user_regimes = {name: SimpleNamespace(solver=solver) for name in ("alive", "dead")}
+    regimes = frozendict(
+        {
+            name: _fingerprint_regime(second_period_nodes=(2.0, 3.0))
+            for name in ("alive", "dead")
+        }
+    )
+    user_regimes = frozendict(
+        {
+            name: UserRegime(functions={"utility": _terminal_utility})
+            for name in ("alive", "dead")
+        }
+    )
     flat_params = cast(
         "FlatParams",
-        MappingProxyType({name: MappingProxyType({}) for name in ("alive", "dead")}),
+        frozendict({name: frozendict({}) for name in ("alive", "dead")}),
     )
     ages = AgeGrid(start=0, inclusive_stop=1, step="Y")
 
-    baseline = _fingerprint_model_for_test(
+    baseline = fingerprints.fingerprint_model(
         ages=ages,
         regimes=regimes,
         user_regimes=user_regimes,
         laws=_ALIVE_AND_DEAD_LAWS,
-        regime_names_to_ids=MappingProxyType(
-            {"alive": jnp.int32(0), "dead": jnp.int32(1)}
-        ),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(0), "dead": jnp.int32(1)}),
         flat_params=flat_params,
     )
-    swapped = _fingerprint_model_for_test(
+    swapped = fingerprints.fingerprint_model(
         ages=ages,
         regimes=regimes,
         user_regimes=user_regimes,
         laws=_ALIVE_AND_DEAD_LAWS,
-        regime_names_to_ids=MappingProxyType(
-            {"alive": jnp.int32(1), "dead": jnp.int32(0)}
-        ),
+        regime_names_to_ids=frozendict({"alive": jnp.int32(1), "dead": jnp.int32(0)}),
         flat_params=flat_params,
     )
 
@@ -2046,25 +2534,30 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
         "next_stock__truth", "helper__shared", "helper__current_value"
     )
     utility = _callable_with_params("helper__current_value")
-    solution = SimpleNamespace(
-        current_iid_plans=MappingProxyType({}),
-        functions={"nested": {"utility": utility}},
-        continuation_functions={},
-        constraints={},
-        transitions={"alive": {"next_stock": belief}},
-        compute_regime_transition_probs=None,
-        pareto_weights=None,
-    )
-    simulation = SimpleNamespace(
-        transitions={"alive": {"next_stock": truth}},
+    prototype = get_toy_model()._regimes["alive"]
+    solution = dataclasses.replace(
+        prototype.solution,
+        functions=frozendict({"utility": cast("EconFunction", utility)}),
+        constraints=frozendict(),
+        constraint_order=(),
+        transitions=frozendict(
+            {"alive": frozendict({"next_stock": cast("TransitionFunction", belief)})}
+        ),
         compute_regime_transition_probs=None,
     )
-    regimes = {"alive": SimpleNamespace(solution=solution, simulation=simulation)}
+    simulation = dataclasses.replace(
+        prototype.simulation,
+        transitions=frozendict(
+            {"alive": frozendict({"next_stock": cast("TransitionFunction", truth)})}
+        ),
+        compute_regime_transition_probs=None,
+    )
+    regime = dataclasses.replace(prototype, solution=solution, simulation=simulation)
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "alive": MappingProxyType(
+                "alive": frozendict(
                     {
                         "next_stock__belief": 1,
                         "next_stock__truth": 2,
@@ -2079,8 +2572,7 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
 
     projected = fingerprints.project_solution_params(
         flat_params=flat_params,
-        # Focused structural fixture supplies only the fields projected here.
-        regimes=regimes,  # ty: ignore[invalid-argument-type]
+        regimes=frozendict({"alive": regime}),
     )
 
     assert projected == {
@@ -2092,25 +2584,29 @@ def test_project_solution_params_removes_only_proven_transition_truth() -> None:
         }
     }
 
-    solution.functions = {
-        "nested": {"utility": utility},
-        "generic": _generic_solve_callable,
-    }
+    generic = dataclasses.replace(
+        solution,
+        functions=frozendict(
+            {
+                **solution.functions,
+                "generic": cast("EconFunction", _generic_solve_callable),
+            }
+        ),
+    )
+    regime = dataclasses.replace(regime, solution=generic)
     conservative = fingerprints.project_solution_params(
         flat_params=flat_params,
-        # Focused structural fixture supplies only the fields projected here.
-        regimes=regimes,  # ty: ignore[invalid-argument-type]
+        regimes=frozendict({"alive": regime}),
     )
     assert conservative["alive"] == flat_params["alive"]
 
 
 class _ModelStructureKwargs(TypedDict):
     ages: TimeAxis
-    regimes: Mapping[RegimeName, EngineRegime]
-    user_regimes: fingerprints._FingerprintUserRegimes
-    laws: fingerprints._FingerprintLaws
+    regimes: frozendict[RegimeName, EngineRegime]
+    user_regimes: UserRegimesMapping
+    laws: RegimeLaws
     regime_names_to_ids: RegimeNamesToIds
-    binding_recorder: NotRequired[fingerprints.BindingRecorder | None]
 
 
 def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
@@ -2120,7 +2616,9 @@ def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
     calls = []
     original = fingerprints.fingerprint_model_structure
 
-    def counting(**kwargs: Unpack[_ModelStructureKwargs]) -> str:
+    def counting(
+        **kwargs: Unpack[_ModelStructureKwargs],
+    ) -> fingerprints.ModelStructureFingerprint:
         calls.append(1)
         return original(**kwargs)
 
@@ -2136,14 +2634,15 @@ def test_the_model_structure_is_digested_once_across_many_parameter_vectors(
 def test_parameter_vectors_that_differ_carry_different_model_fingerprints() -> None:
     """The digest still separates two canonical parameter vectors of one model."""
     model = get_toy_model()
+    assert model.ages is not None
     digests = {
-        _fingerprint_model_for_test(
+        fingerprints.fingerprint_model(
             ages=model.ages,
             regimes=model._regimes,
             user_regimes=model.user_regimes,
             laws=model.graph.laws,
             regime_names_to_ids=model.regime_names_to_ids,
-            flat_params=model._process_params(get_toy_params(scale=scale)),
+            flat_params=model._process_params(params=get_toy_params(scale=scale)),
         )
         for scale in (1.0, 2.0)
     }
@@ -2154,18 +2653,17 @@ def test_parameter_vectors_that_differ_carry_different_model_fingerprints() -> N
 def test_the_structure_digest_participates_in_the_model_fingerprint() -> None:
     """A model fingerprint changes when its parameter-free structure changes."""
     model = get_toy_model()
-    shared = {
-        "ages": model.ages,
-        "regimes": model._regimes,
-        "user_regimes": model.user_regimes,
-        "laws": model.graph.laws,
-        "regime_names_to_ids": model.regime_names_to_ids,
-        "flat_params": model._process_params(get_toy_params(scale=1.0)),
-    }
-
-    assert _fingerprint_model_for_test(**shared) != _fingerprint_model_for_test(
-        **shared, structure="0" * 64
+    digest = partial(
+        fingerprints.fingerprint_model,
+        ages=model._time,
+        regimes=model._regimes,
+        user_regimes=model.user_regimes,
+        laws=model.graph.laws,
+        regime_names_to_ids=model.regime_names_to_ids,
+        flat_params=model._process_params(params=get_toy_params(scale=1.0)),
     )
+
+    assert digest() != digest(structure="0" * 64)
 
 
 _ARRAY_METADATA_DEPENDENCY = jnp.array([0.7, 0.8, 0.9, 1.0])
@@ -2357,7 +2855,7 @@ def _closure_reading_attribute_paths() -> CodeType:
 
 def test_slot_state_is_a_read_only_mapping() -> None:
     """The slot values the hasher reads come back as a read-only mapping."""
-    assert isinstance(fingerprints._slot_state(_SlottedCounter()), MappingProxyType)
+    assert isinstance(fingerprints._slot_state(_SlottedCounter()), frozendict)
 
 
 def test_referenced_global_attribute_paths_is_a_read_only_mapping() -> None:
@@ -2365,7 +2863,7 @@ def test_referenced_global_attribute_paths_is_a_read_only_mapping() -> None:
     paths = fingerprints._referenced_global_attribute_paths(
         code=_reads_attribute_paths.__code__
     )
-    assert isinstance(paths, MappingProxyType)
+    assert isinstance(paths, frozendict)
 
 
 def test_referenced_closure_attribute_paths_is_a_read_only_mapping() -> None:
@@ -2373,7 +2871,7 @@ def test_referenced_closure_attribute_paths_is_a_read_only_mapping() -> None:
     paths = fingerprints._referenced_closure_attribute_paths(
         code=_closure_reading_attribute_paths()
     )
-    assert isinstance(paths, MappingProxyType)
+    assert isinstance(paths, frozendict)
 
 
 def test_execution_declaration_enums_have_distinct_durable_fingerprints() -> None:
@@ -2440,19 +2938,17 @@ def test_named_output_annotation_values_remain_strict(
         fingerprints._semantic_fingerprint(_with_output_annotation(annotation))
 
 
-class _MappingProxyNominalTwin:
+class _FrozenDictNominalTwin:
     pass
 
 
-_MappingProxyNominalTwin.__module__ = "builtins"
-_MappingProxyNominalTwin.__qualname__ = "mappingproxy"
+_FrozenDictNominalTwin.__module__ = "builtins"
+_FrozenDictNominalTwin.__qualname__ = "frozendict"
 
 
-def test_nominal_mappingproxy_class_is_not_builtin_authority() -> None:
+def test_nominal_frozendict_class_is_not_builtin_authority() -> None:
     with pytest.raises(TypeError, match="direct class dependency"):
-        fingerprints._semantic_fingerprint(
-            _dependency_closure(_MappingProxyNominalTwin)
-        )
+        fingerprints._semantic_fingerprint(_dependency_closure(_FrozenDictNominalTwin))
 
 
 def test_original_query_node_kind_keeps_economic_status_distinct() -> None:
@@ -2528,7 +3024,7 @@ def test_default_omission_preserves_types_nondefaults_and_arrays() -> None:
 @dataclass(frozen=True)
 class _EmptyOmissionDefaults:
     mapping: Mapping[str, int] = dataclasses.field(
-        default=MappingProxyType({}), metadata={"fingerprint_omit_if_default": True}
+        default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
     )
     sequence: tuple[int, ...] = dataclasses.field(
         default=(), metadata={"fingerprint_omit_if_default": True}
@@ -2541,13 +3037,13 @@ class _EmptyOmissionDefaults:
 def test_exact_empty_default_containers_keep_semantic_fingerprints() -> None:
     original = _EmptyOmissionDefaults()
     restored = _EmptyOmissionDefaults(
-        mapping=MappingProxyType({}), sequence=(), frozen=frozenset()
+        mapping=frozendict({}), sequence=(), frozen=frozenset()
     )
     assert original.mapping is not restored.mapping
     baseline = fingerprints._semantic_fingerprint(original)
     assert baseline == fingerprints._semantic_fingerprint(restored)
     for changed in (
-        dataclasses.replace(original, mapping=MappingProxyType({"x": 1})),
+        dataclasses.replace(original, mapping=frozendict({"x": 1})),
         dataclasses.replace(original, sequence=(1,)),
         dataclasses.replace(original, frozen=frozenset({1})),
         dataclasses.replace(original, mapping={}),
@@ -2566,16 +3062,22 @@ def test_a_function_reached_repeatedly_is_walked_once(
     walked = []
     full_walk = fingerprints._SemanticHasher._visit_value
 
-    # keyword-only-exempt: primary-argument=self
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
     def counting_walk(
         self: fingerprints._SemanticHasher,
         *,
         value: fingerprints._Reachable,
         _ignore_beartype_guards: bool = False,
+        executable: bool = False,
     ) -> None:
         if value is _shared_helper:
             walked.append(value)
-        full_walk(self, value=value, _ignore_beartype_guards=_ignore_beartype_guards)
+        full_walk(
+            self,
+            value=value,
+            _ignore_beartype_guards=_ignore_beartype_guards,
+            executable=executable,
+        )
 
     monkeypatch.setattr(fingerprints._SemanticHasher, "_visit_value", counting_walk)
     fingerprints._semantic_fingerprint(
@@ -2673,3 +3175,682 @@ def test_jax_transformation_arguments_outside_public_api_are_not_fingerprinted(
     assert fingerprints._semantic_fingerprint(first) == (
         fingerprints._semantic_fingerprint(second)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _OrderedCoefficients:
+    coefficients: dict[str, int]
+
+    def __call__(self) -> dict[str, int]:
+        return self.coefficients
+
+
+def test_executable_mapping_context_is_local_to_the_callback() -> None:
+    """A shared record can be visited as keyed data and as executable state."""
+    forward = {"a": 1, "b": 2}
+    reverse = {"b": 2, "a": 1}
+    digest = fingerprints._semantic_fingerprint
+    callback = _dependency_closure(forward)
+    changed = _dependency_closure(reverse)
+    assert digest((forward, callback, callback)) == digest(
+        (reverse, callback, callback)
+    )
+    assert digest((callback, callback, forward)) == digest(
+        (callback, callback, reverse)
+    )
+    assert digest((forward, callback, callback)) != digest((forward, changed, changed))
+    assert digest((callback, callback, forward)) != digest((changed, changed, forward))
+
+
+def test_record_dtype_keys_are_refused_at_model_construction() -> None:
+    """Different field orders share a NumPy string code but select different rates."""
+    fields = [("gain", "<i4"), ("loss", "<i4")]
+    gain, loss = np.dtype(fields), np.dtype(fields[::-1])
+    assert gain != loss
+    assert gain.str == loss.str
+    rates = {gain: 1, loss: -1}
+    order = {loss: 0, gain: 0}
+
+    def utility(*, wealth: ContinuousState) -> FloatND:
+        return rates[next(iter(order))] * wealth
+
+    with pytest.raises(ModelInitializationError, match="structured NumPy dtype"):
+        _model_with_utility(utility)
+
+
+def test_record_dtype_refused_in_captured_values() -> None:
+    """Record layout can also hide inside subarrays, arrays and scalars."""
+    record = np.dtype([("rate", "<i4")])
+    array = np.zeros(2, dtype=record)
+    for value in (record, np.dtype([]), np.dtype((record, (2,))), array, array[0]):
+        with pytest.raises(TypeError, match="structured NumPy dtype"):
+            fingerprints._semantic_fingerprint(_dependency_closure(value))
+    nested = frozendict({("rate", record): 0})
+    with pytest.raises(TypeError, match="structured NumPy dtype"):
+        fingerprints._semantic_fingerprint(_dependency_closure(nested))
+
+
+def test_numeric_dtype_keys_still_bind_order() -> None:
+    """Ordinary numeric dtype keys keep their distinct string codes."""
+    a, b = np.dtype("int32"), np.dtype("float32")
+    digest = fingerprints._semantic_fingerprint
+    forward = digest(_dependency_closure({a: 0, b: 0}))
+    assert forward == digest(_dependency_closure({a: 0, b: 0}))
+    assert forward != digest(_dependency_closure({b: 0, a: 0}))
+
+
+def test_executable_mapping_kind_is_observable() -> None:
+    """Callbacks can distinguish a mutable mapping even with a single entry."""
+    digest = fingerprints._semantic_fingerprint
+    assert digest(_dependency_closure({"a": 1})) != digest(
+        _dependency_closure(frozendict({"a": 1}))
+    )
+
+
+def test_executable_mapping_nested_values() -> None:
+    """Nested state remains observable through every callable binding path."""
+
+    def bindings(
+        values: dict[str, int],
+    ) -> tuple[Callable[..., dict[str, int] | tuple[list[frozendict[str, int]]]], ...]:
+        def positional(coefficients: dict[str, int] = values) -> dict[str, int]:
+            return coefficients
+
+        def keyword(*, coefficients: dict[str, int] = values) -> dict[str, int]:
+            return coefficients
+
+        return (
+            _dependency_closure(([frozendict(values)],)),
+            _OrderedCoefficients(values),
+            _OrderedCoefficients(values).__call__,
+            positional,
+            keyword,
+            partial(positional, values),
+            partial(keyword, coefficients=values),
+        )
+
+    digest = fingerprints._semantic_fingerprint
+    for original, equivalent, changed in zip(
+        bindings({"a": 1, "b": 2}),
+        bindings({"a": 1, "b": 2}),
+        bindings({"b": 2, "a": 1}),
+        strict=True,
+    ):
+        assert digest(original) == digest(equivalent)
+        assert digest(original) != digest(changed)
+
+
+def test_executable_mapping_referenced_by_module_and_global(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Referenced terminals retain the order exposed by their bindings."""
+
+    def global_read() -> int:
+        return _GLOBAL_OFFSET
+
+    def module_read() -> int:
+        return _HELPER_MODULE.OFFSET
+
+    digest = fingerprints._semantic_fingerprint
+    monkeypatch.setitem(globals(), "_GLOBAL_OFFSET", {"a": 1, "b": 2})
+    monkeypatch.setattr(_HELPER_MODULE, "OFFSET", {"a": 1, "b": 2})
+    baseline = digest(global_read), digest(module_read)
+    monkeypatch.setitem(globals(), "_GLOBAL_OFFSET", {"b": 2, "a": 1})
+    monkeypatch.setattr(_HELPER_MODULE, "OFFSET", {"b": 2, "a": 1})
+    assert digest(global_read) != baseline[0]
+    assert digest(module_read) != baseline[1]
+
+
+def test_partial_keyword_order_is_part_of_durable_identity() -> None:
+    """A partial forwards its keyword table to the variadic consumer."""
+
+    def read(**values: int) -> dict[str, int]:
+        return values
+
+    digest = fingerprints._semantic_fingerprint
+    assert digest(partial(read, a=1, b=2)) != digest(partial(read, b=2, a=1))
+
+
+class _Receiver:
+    def first(self) -> int:
+        return next(iter(vars(self).values()))
+
+
+class _CallableReceiver(_Receiver):
+    def __call__(self) -> int:
+        return next(iter(vars(self).values()))
+
+
+@dataclass(init=False)
+class _RecordReceiver(_CallableReceiver):
+    positive: int
+    negative: int
+
+
+@pytest.mark.parametrize("kind", [_Receiver, _CallableReceiver, _RecordReceiver])
+def test_receiver_namespace_order_survives_back_references(
+    kind: type[_Receiver],
+) -> None:
+    """A keyed first visit must not hide a callback's observation of its own table."""
+
+    def build(*, reverse: bool) -> _Receiver:
+        receiver = kind()
+        state = vars(receiver)
+        state.update(positive=1, negative=-1)
+        if reverse:
+            state["positive"] = state.pop("positive")
+        state["read"] = receiver.first
+        return receiver
+
+    left = build(reverse=False)
+    right = build(reverse=True)
+    digest = fingerprints._semantic_fingerprint
+    assert (left.first(), right.first()) == (1, -1)
+    assert digest(left.first) == digest(build(reverse=False).first)
+    assert digest(left.first) != digest(right.first)
+    assert digest(vars(left)) != digest(vars(right))
+    if callable(left):
+        assert digest(left) != digest(right)
+
+
+@categorical(ordered=False)
+class _PartialRegime:
+    alive: ScalarInt
+
+
+def _scaled_wealth(*, wealth: ContinuousState, scale: float) -> FloatND:
+    return wealth * scale
+
+
+class _ShiftedPartial(partial[FloatND]):
+    def __call__(self, *, wealth: ContinuousState) -> FloatND:
+        return super().__call__(wealth=wealth) + 1
+
+
+def test_partial_subclass_is_rejected_at_model_construction() -> None:
+    """Binding the same utility and arguments does not seal an override."""
+
+    def model(utility: partial[FloatND]) -> lcm_model.Model:
+        return lcm_model.Model(
+            regimes={
+                "alive": UserRegime(
+                    states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                    functions={"utility": utility},
+                )
+            },
+            n_periods=1,
+            regime_id_class=_PartialRegime,
+            initial_nodes=InitialNodes(by_period={0: "alive"}),
+            edges={},
+        )
+
+    ordinary = partial(_scaled_wealth, scale=1.0)
+    shifted = _ShiftedPartial(_scaled_wealth, scale=1.0)
+    model(ordinary)
+    with pytest.raises(
+        ModelInitializationError,
+        match="Unsupported durable callback identity: a partial subclass",
+    ):
+        model(shifted)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        pytest.param(lambda: _closure(1), id="function"),
+        pytest.param(lambda: partial(_add, left=1), id="partial"),
+        _FingerprintCertaintyEquivalent,
+        _StatelessFingerprintSolver,
+        pytest.param(lambda: _ConfiguredFingerprintSolver(config=1), id="solver"),
+    ],
+)
+def test_executable_namespace_order_is_preserved_in_nested_state(
+    factory: Callable[[], Callable[..., int] | CertaintyEquivalent | Solver],
+) -> None:
+    """An opaque read of a nested callback or extension may inspect its fields."""
+    left, right = factory(), factory()
+    vars(left).update(positive=1, negative=-1)
+    vars(right).update(negative=-1, positive=1)
+    assert vars(left) == vars(right)
+    assert tuple(vars(left)) != tuple(vars(right))
+    assert fingerprints._semantic_fingerprint(left) != (
+        fingerprints._semantic_fingerprint(right)
+    )
+
+
+def test_named_callable_fields_are_independent_of_assignment_order() -> None:
+    """A transparent callable reads named fields, without observing their order."""
+
+    class Named:
+        a: int
+        b: int
+
+        def __call__(self) -> int:
+            return self.a - self.b
+
+    left, right = Named(), Named()
+    left.a, left.b = 1, 2
+    right.b, right.a = 2, 1
+    digest = fingerprints._semantic_fingerprint
+    assert digest(left) == digest(right)
+    right.a = 3
+    assert digest(left) != digest(right)
+
+
+def test_dynamic_receiver_namespace_is_never_evaluated() -> None:
+    """Namespace inspection cannot call an arbitrary property."""
+
+    class Dynamic:
+        @property
+        def __dict__(self) -> dict[str, int]:
+            raise AssertionError
+
+        def __call__(self) -> int:
+            return len(vars(self))
+
+    for callback in (Dynamic(), Dynamic().__call__):
+        with pytest.raises(TypeError, match="dynamic receiver __dict__"):
+            fingerprints._semantic_fingerprint(callback)
+
+
+def test_captured_receiver_lookup_does_not_evaluate_its_namespace() -> None:
+    """Looking up a captured method must not run a namespace property."""
+
+    class Dynamic(_Receiver):
+        @property
+        def __dict__(self) -> dict[str, int]:
+            raise AssertionError
+
+    receiver = Dynamic()
+
+    def call() -> int:
+        return receiver.first()
+
+    with pytest.raises(TypeError, match="dynamic receiver __dict__"):
+        fingerprints._semantic_fingerprint(call)
+
+
+class _WeightedUtility:
+    weights: ClassVar[dict[str, int]] = {"positive": 1, "negative": -1}
+
+    def __init__(self) -> None:
+        self.marker = 0
+
+    def __call__(self) -> int:
+        return next(iter(type(self).weights.values()))
+
+    def by_class(self) -> int:
+        return next(iter(self.__class__.weights.values()))
+
+    def by_helper(self) -> int:
+        return _first_class_weight(self)
+
+    def aliased(self) -> int:
+        alias = self
+        return next(iter(type(alias).weights.values()))
+
+    def dynamic(self, *, field: str = "weights") -> int:
+        return next(iter(getattr(type(self), field).values()))
+
+    def forward(self) -> int:
+        return _return_receiver(self)()
+
+    def conditional(self, *, select: bool, other: _WeightedUtility) -> int:
+        return next(iter(type(self if select else other).weights.values()))
+
+
+def _first_class_weight(receiver: _WeightedUtility) -> int:
+    return next(iter(type(receiver).weights.values()))
+
+
+def _return_receiver(receiver: _WeightedUtility) -> _WeightedUtility:
+    return receiver
+
+
+@pytest.mark.parametrize("operation", ["__call__", "by_class", "by_helper"])
+def test_inherited_class_mapping_identity(operation: str) -> None:
+    """Distinct class factories can share code and unequal inherited observations."""
+
+    def make(*, reverse: bool) -> Callable[[], int]:
+        class Base(_WeightedUtility):
+            weights = (
+                {"negative": -1, "positive": 1}
+                if reverse
+                else {"positive": 1, "negative": -1}
+            )
+
+        class Utility(Base):
+            pass
+
+        instance = Utility()
+        return {
+            "__call__": instance.__call__,
+            "by_class": instance.by_class,
+            "by_helper": instance.by_helper,
+        }[operation]
+
+    digest = fingerprints._semantic_fingerprint
+    left, right = make(reverse=False), make(reverse=True)
+    assert (left(), right()) == (1, -1)
+    assert digest(left) == digest(make(reverse=False))
+    assert digest(left) != digest(right)
+
+
+@pytest.mark.parametrize("operation", ["aliased", "dynamic", "forward", "conditional"])
+def test_receiver_escape_fails_closed(operation: str) -> None:
+    """An unproven consumer must not fall back to an instance-only seal."""
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(getattr(_WeightedUtility(), operation))
+
+
+def test_dynamic_class_receiver_is_refused_before_solve() -> None:
+    """A dynamic lookup cannot produce a persistable model."""
+
+    class Utility:
+        weights = frozendict({"positive": 1, "negative": -1})
+        field = "weights"
+
+        def __call__(self, *, wealth: ContinuousState) -> FloatND:
+            return next(iter(getattr(type(self), self.field).values())) * wealth
+
+    with pytest.raises(
+        ModelInitializationError, match="Unsupported durable receiver use"
+    ):
+        lcm_model.Model(
+            regimes={
+                "alive": UserRegime(
+                    states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+                    functions={"utility": Utility()},
+                )
+            },
+            n_periods=1,
+            regime_id_class=_PartialRegime,
+            initial_nodes=InitialNodes(by_period={0: "alive"}),
+            edges={},
+        )
+
+
+class _OpaqueAliases(_WeightedUtility):
+    def fused(self) -> int:
+        aliases = [self for _ in range(1)]
+        return next(iter(type(aliases[0]).weights.values()))
+
+    def nested(self) -> int:
+        def inner() -> int:
+            return self.marker
+
+        return inner()
+
+
+@pytest.mark.parametrize("operation", ["fused", "nested"])
+def test_receiver_capture_is_refused(operation: str) -> None:
+    """Fused store/load and closure capture both transfer the receiver."""
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(getattr(_OpaqueAliases(), operation))
+
+
+@pytest.mark.parametrize("name", ["type", "vars"])
+def test_static_receiver_class_requires_the_real_builtin(
+    *, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The spelling of a global cannot establish the consuming operation."""
+    callback = _WeightedUtility().__call__ if name == "type" else _Receiver().first
+    monkeypatch.setitem(globals(), name, _return_receiver)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(callback)
+
+
+class _NamespaceAlias(_WeightedUtility):
+    def __init__(self) -> None:
+        super().__init__()
+        self.alias = self
+
+    def attribute(self) -> int:
+        return next(iter(type(self.alias).weights.values()))
+
+    def dictionary(self) -> int:
+        return next(iter(type(self.__dict__["alias"]).weights.values()))
+
+    def namespace(self) -> int:
+        return next(iter(type(vars(self)["alias"]).weights.values()))
+
+    def first(self) -> int:
+        alias = next(iter(vars(self).values()))
+        return next(iter(type(alias).weights.values()))
+
+
+@pytest.mark.parametrize("operation", ["attribute", "dictionary", "namespace", "first"])
+def test_namespace_cannot_return_a_receiver_alias(operation: str) -> None:
+    """A cycle anchor is insufficient if a consumer can read through the cycle."""
+    receiver = _NamespaceAlias()
+    if operation == "first":
+        del receiver.marker
+    callback = {
+        "attribute": receiver.attribute,
+        "dictionary": receiver.dictionary,
+        "namespace": receiver.namespace,
+        "first": receiver.first,
+    }[operation]
+    assert callback() == 1
+    with pytest.raises(TypeError, match=r"Unsupported durable receiver|Cannot durably"):
+        fingerprints._semantic_fingerprint(callback)
+
+
+def _shadow_iter(values: tuple[int, ...]) -> tuple[int, ...]:
+    return values[::-1]
+
+
+class _NamespaceViews(_WeightedUtility):
+    def key(self) -> str:
+        return next(iter(vars(self).keys()))
+
+    def item(self) -> tuple[str, int]:
+        return next(iter(vars(self).items()))
+
+    def value(self) -> int:
+        return next(iter(vars(self).values()))
+
+    def nested(self) -> int:
+        return next(iter(type(vars(self)["pair"][0]).weights.values()))
+
+
+@pytest.mark.parametrize("operation", ["key", "item", "value"])
+def test_first_namespace_read_preserves_later_cycles(operation: str) -> None:
+    """A later back-reference is not returned by the first-entry observation."""
+    receiver = _NamespaceViews()
+    vars(receiver)["pair"] = (receiver,)
+    callback = getattr(receiver, operation)
+    digest = fingerprints._semantic_fingerprint
+    observed = callback()
+    assert observed == {"key": "marker", "item": ("marker", 0), "value": 0}[operation]
+    baseline = digest(callback)
+    receiver.marker = 1
+    assert digest(callback) != baseline
+
+
+def test_nested_receiver_escape_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A nested alias must not escape through a subscript or an unknown iterator."""
+    receiver = _NamespaceViews()
+    vars(receiver)["pair"] = (receiver,)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(receiver.nested)
+    monkeypatch.setitem(globals(), "iter", _shadow_iter)
+    with pytest.raises(TypeError, match="Unsupported durable receiver use"):
+        fingerprints._semantic_fingerprint(receiver.value)
+
+
+def _metadata_utility() -> int:
+    return 0
+
+
+def _global_metadata_keys() -> tuple[str, ...]:
+    return tuple(vars(_metadata_utility))
+
+
+def _named_metadata_field() -> int:
+    # The fixture attaches scale directly to a Python function.
+    return _metadata_utility.scale  # ty: ignore[missing-attribute]
+
+
+def test_function_namespace_keys_bind_unfiltered_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Raw global and closure reads observe metadata placement, named reads do not."""
+
+    def observer(*, first: bool) -> Callable[[], tuple[str, ...]]:
+        def target() -> int:
+            return 0
+
+        fields = vars(target)
+        fields["scale"] = 1
+        fields["__signature__"] = inspect.signature(target)
+        if first:
+            fields["scale"] = fields.pop("scale")
+        monkeypatch.setitem(globals(), "_metadata_utility", target)
+
+        def read() -> tuple[str, ...]:
+            return tuple(target.__dict__)
+
+        return read
+
+    def identities(*, first: bool) -> tuple[str, str, str]:
+        callback = observer(first=first)
+        digest = fingerprints._semantic_fingerprint
+        assert callback() == _global_metadata_keys()
+        return (
+            digest(callback),
+            digest(_global_metadata_keys),
+            digest(_named_metadata_field),
+        )
+
+    left = identities(first=False)
+    assert left == identities(first=False)
+    right = identities(first=True)
+    assert left[0] != right[0]
+    assert left[1] != right[1]
+    assert left[2] == right[2]
+
+
+def test_callback_namespace_alias_does_not_expose_an_opaque_cache() -> None:
+    """A stored reference may inspect cache payloads rather than just keys."""
+
+    def read() -> int:
+        alias = read
+        return len(vars(alias)["__beartype_args_lens"])
+
+    vars(read)["__beartype_args_lens"] = (1, 2)
+    assert read() == 2
+    with pytest.raises(TypeError, match="Unsupported durable callback"):
+        fingerprints._semantic_fingerprint(read)
+
+
+def test_callback_namespace_observation_requires_builtin_consumer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A shadowed len can inspect payloads instead of counting keys."""
+
+    def read() -> int:
+        return len(vars(read))
+
+    def payload(fields: dict[str, tuple[int, ...]]) -> int:
+        return fields["__beartype_args_lens"][0]
+
+    vars(read)["__beartype_args_lens"] = (23,)
+    monkeypatch.setitem(globals(), "len", payload)
+    assert read() == 23
+    with pytest.raises(TypeError, match="Unsupported durable callback"):
+        fingerprints._semantic_fingerprint(read)
+
+
+def _carried_score_key(callback: Callable[[], int]) -> str:
+    return next(iter(vars(callback)))
+
+
+class _ScoreCarrier:
+    def __init__(self, score: Callable[[], int]) -> None:
+        self.score = score
+
+    def first(self) -> str:
+        return next(iter(vars(self.score)))
+
+    def __call__(self) -> str:
+        return self.first()
+
+
+def test_indirect_callback_namespace_consumers_fail_closed() -> None:
+    """A normal invocation may not license arbitrary inspection of its argument."""
+
+    def token() -> int:
+        return 17
+
+    vars(token).update(scale=1, __signature__=inspect.signature(token))
+    carriers = frozendict({"token": (token,)})
+    score = _ScoreCarrier(token)
+    obtain = vars
+
+    def sequence() -> tuple[str, ...]:
+        return tuple(vars(carriers["token"][0]))
+
+    def alias() -> tuple[str, ...]:
+        score = carriers["token"][0]
+        return tuple(score.__dict__)
+
+    def indirect() -> tuple[str, ...]:
+        return tuple(obtain(carriers["token"][0]))
+
+    def forwarded() -> str:
+        return _carried_score_key(carriers["token"][0])
+
+    def nested() -> tuple[str, ...]:
+        return tuple(next(iter(vars(item))) for item in carriers["token"])
+
+    def dynamic(*, field: str = "__dict__") -> tuple[str, ...]:
+        return tuple(getattr(carriers["token"][0], field))
+
+    def comprehension() -> list[str]:
+        return [next(iter(vars(item))) for item in carriers["token"]]
+
+    for callback in (
+        sequence,
+        alias,
+        indirect,
+        forwarded,
+        nested,
+        dynamic,
+        comprehension,
+        score,
+        score.first,
+        partial(_carried_score_key, token),
+        partial(vars, token),
+    ):
+        with pytest.raises(TypeError, match="Unsupported durable callback"):
+            fingerprints._semantic_fingerprint(callback)
+
+
+def test_indirect_metadata_payload_is_refused() -> None:
+    """Direct reads of normalized metadata must not bypass namespace checks."""
+
+    def token() -> int:
+        return 17
+
+    vars(token)["__beartype_args_lens"] = (7,)
+    carrier = (token,)
+
+    def read() -> int:
+        return carrier[0].__beartype_args_lens[0]  # ty: ignore[missing-attribute]
+
+    assert read() == 7
+    with pytest.raises(TypeError, match="Unsupported durable callback"):
+        fingerprints._semantic_fingerprint(read)
+
+
+def test_bound_and_unbound_function_visits_are_distinct() -> None:
+    """The same code needs a separate proof when used as a plain function."""
+    instance = _Receiver()
+    vars(instance)["x"] = 1
+    digest = fingerprints._semantic_fingerprint
+    assert digest(instance.first)
+    carried = _Receiver.first
+    for graph in ((instance.first, carried), (carried, instance.first)):
+        with pytest.raises(TypeError, match="Unsupported durable callback"):
+            digest(graph)

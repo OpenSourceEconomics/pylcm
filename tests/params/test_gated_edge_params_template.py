@@ -14,7 +14,6 @@ $\\{1, 2\\}$ and every value below is exact on it.
 """
 
 from collections.abc import Callable, Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -222,14 +221,14 @@ def test_engine_edge_namespace_holds_exactly_the_template_slots() -> None:
         wife_fallback=_wife_fallback(projection=_wife_fallback_wage),
     )
     flat_params = model._process_params(
-        {
+        params={
             "discount_factor": DISCOUNT_FACTOR,
             "meeting_rate": 1.0,
             "marriage_premium": 0.25,
             "wife_fallback_weight": 0.4,
         }
     )
-    assert set(edge_params(flat_params, source="single_f")) == {
+    assert set(edge_params(flat_params=flat_params, source="single_f")) == {
         "married_terminal__meeting_rate",
         "married_terminal__predicate__marriage_premium",
         "married_terminal__routes__f__fallback__wage__wife_fallback_weight",
@@ -244,7 +243,7 @@ def test_source_regime_flat_params_hold_no_edge_key() -> None:
         wife_fallback=_wife_fallback(projection=_wife_fallback_wage),
     )
     flat_params = model._process_params(
-        {
+        params={
             "discount_factor": DISCOUNT_FACTOR,
             "meeting_rate": 1.0,
             "marriage_premium": 0.25,
@@ -259,15 +258,15 @@ def test_simulate_binder_names_the_user_path_of_a_missing_edge_slot() -> None:
     qname = "married_terminal__predicate__marriage_premium"
     provenance = EdgeArgProvenance(
         states=frozenset(),
-        params=MappingProxyType({f"__source_param__{qname}": (SOURCE_PARAMS, qname)}),
+        params=frozendict({f"__source_param__{qname}": (SOURCE_PARAMS, qname)}),
     )
     flat_params = cast(
         "FlatParams",
-        MappingProxyType(
+        frozendict(
             {
-                "single_f": MappingProxyType({}),
-                "married_terminal": MappingProxyType({}),
-                "edges": MappingProxyType({"single_f": MappingProxyType({})}),
+                "single_f": frozendict({}),
+                "married_terminal": frozendict({}),
+                "edges": frozendict({"single_f": frozendict({})}),
             }
         ),
     )
@@ -432,7 +431,8 @@ def _build_model(
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={
             "utility": CollectiveUtility(
-                utilities={"f": _utility_married_f, "m": _utility_married_m}
+                utilities={"m": _utility_married_m, "f": _utility_married_f},
+                tie_order=("f", "m"),
             )
         },
     )

@@ -5,6 +5,446 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### An argument that reads a state or action carries its role alias (breaking)
+
+- Every model function that reads a state or action of its regime annotates that
+  argument with the alias for its role and grid kind from `lcm.typing`:
+  `ContinuousState`, `DiscreteState`, `ContinuousAction` or `DiscreteAction`. A
+  `DiscreteGrid` is discrete. Both discrete aliases admit floating-point grid values
+  and int32 values or category codes. Every other grid and every stochastic process
+  is continuous. `Model(...)` raises one
+  `ModelInitializationError` listing each argument that carries another annotation or
+  none. The rule holds per regime and phase for functions, constraints, state and
+  regime laws, `JointTransition` parts, Pareto weights, Koopmans aggregators (including
+  a separate choice objective and model defaults), and `Gate` predicates and route
+  projections (against the target regime's states). Return annotations, parameters and
+  derived values are not covered. Each case of a `ByAge` law is checked on its own;
+  a case without an annotation used to pass when another case had one.
+- A function shared by two regimes in which one name has different kinds is refused;
+  write one function per regime. A union of aliases is not accepted.
+- `tools/rewrite_role_annotations.py` rewrites a project's annotations from the models
+  its tests build and from the declarations in its docs and notebooks (see "Annotating
+  States and Actions" in the model-definition guide).
+- Functions the engine builds annotate a state or action with its alias and any other
+  name with the annotation its readers agree on. Two functions that annotate one
+  derived name differently, a joint-transition node read without an annotation, a
+  derived name a condition reads whose producer has no return annotation, and a
+  nested endogenous-grid keeper whose outer post-decision no function annotates now
+  raise `ModelInitializationError` where a default was used before.
+
+### Reading continuation values on several devices
+
+- In a model with `sharded_states`, a sharded state whose law toward the target regime is
+  anything other than `fixed_transition` can send a code to another device's code. The
+  solve now gathers that state's axis of the next-period value with a planned transfer,
+  promotes a dense program that reads it to a planned one, and charges the transfer's
+  bytes in budget admission. It used to plan the read as device-local and leave the
+  crossing to the compiled program, uncharged. Values are unchanged. Such a model needs
+  more device memory, and under a tight `device_memory_bytes` the solve can now raise
+  `ExecutionPlanningError` where it ran before. Direct reads of states with
+  `fixed_transition` stay local.
+- The same holds for the next-period continuation an endogenous-grid solver reads, and for
+  the value of a gated edge's fold, which is read through the law toward the edge's
+  target.
+- A gate route's fallback reads its reference regime at the coordinates of its
+  projection, a function the solve cannot inspect. When the reference regime's value
+  lies on the reading regime's devices, the solve now gathers every sharded axis of it,
+  even if the projection keeps the codes.
+- For a composition action, each device that evaluates the entire destination grid
+  needs the full continuation value. The solve now includes the cost of gathering it
+  even when both regimes use the same devices. This applies to stored values and
+  point queries. A tight device memory budget can now prevent the solve.
+- Grid search and NB-EGM now find a fixed state by name on the next period’s grid. For
+  example, suppose education stays fixed and health first enters the model at
+  retirement. If health came first on the retirement grid, the solver used the
+  education code to select a health state. This could give wrong values when the
+  two grids had the same size or stop the solve when their sizes differed.
+
+### Python 3.15 and explicit orders for stages, transition outputs and policy axes
+
+- PyLCM now requires Python 3.15 or later. Use the built-in `frozendict` for immutable
+  solver inputs and outputs. Every model function (utility, helper functions,
+  transition laws, constraints and a callable `JointTransition.support`) that returns
+  a mapping, also inside a tuple or another mapping, must return a `frozendict`. A
+  `dict` or any other mapping raises `TypeError` when the model is solved or
+  simulated, not when it is built. Wrap the result in `frozendict(...)`.
+- Pass `Model.stages` as a tuple of pairs in chronological order. For example, use
+  `stages=(("work", ("working",)), ("spend", ("spending", "final")))`.
+- For a `JointTransition` with several outputs, set `output_order` to a tuple naming
+  every output exactly once. A single output needs no separate order.
+- Use `PolicyLookup.action_names` to interpret the action axes of the returned arrays.
+  These names are available even when taste shocks leave `actions` unset.
+- A regime records its state, action and constraint declarations in `state_order`,
+  `action_order` and `constraint_order`. Use the returned layout for each array.
+  Discrete actions precede continuous ones on a policy grid. You may also pass these
+  orders to `Regime`; each must then name every entry of its mapping exactly once, or
+  `Regime` raises `RegimeInitializationError`.
+- A transition probability whose arguments are all known when the model is built
+  (fixed parameters, or none), together with the helper functions it reads, is
+  evaluated at model construction to find edges whose probability is exactly zero. If
+  that evaluation raises, `Model()` now raises `RegimeInitializationError` naming the
+  function. It used to ignore the error and keep the edge. Make the function valid at
+  those arguments.
+- In a regime with a joint normal process, `lookup_policy` requires every state array
+  to be one-dimensional and all of them to have the same length. It raises
+  `InvalidInitialConditionsError` otherwise. It used to take the length of the first
+  state.
+- The NB-EGM validation probe reads only the probed regime's own parameters. A
+  parameter the regime does not supply raises `InvalidParamsError` naming the regime
+  and the parameter. The probe used to take a value that the other regimes agreed on.
+- An NB-EGM piece whose case boundary is declared in `functions` under several names is
+  refused with `NBEGMCaseError`. Declare each boundary that a piece references under
+  one name.
+- When an NB-EGM budget uses several piecewise-affine schedules, each schedule
+  contributes its breakpoints once, at its first use when following the budget
+  function's arguments recursively in signature order. Each schedule must be
+  reachable from that budget.
+- NB-EGM groups breakpoints at the same liquid value, including a jump and a kink
+  in one schedule. The solution no longer depends on the position of the jump in
+  the group or the order in which schedules are declared or read. Earlier versions
+  could reject equal thresholds in one schedule. Across schedules, they could read
+  cash on hand or a one-sided continuation limit from the empty interval between
+  breakpoints and report a value above the feasible maximum.
+- When a parent reads continuation values on a child's Euler grid, it now
+  uses the child's configured liquid state (the inner margin for nested
+  solvers). This includes an NB-EGM parent reading another NB-EGM regime or
+  its own next period.
+  - If the child has no Euler state of its own, the parent looks for a
+    continuous grid state with the same name as its Euler state. This covers
+    living and terminal grid-search regimes. A single eligible state can have
+    another name where the solver allows it. With several candidates and no
+    matching name, the model is refused.
+  - Earlier versions could treat the first declared continuous grid state as
+    the Euler state. Declaring a passive state first could make the parent
+    read the wrong point and differentiate the wrong transition, even when
+    the grids had equal sizes. Correcting these reads can change values and
+    policies that depend on them, even in models without breakpoints.
+- Factored grid search refuses an argument that could bind to several other
+  regimes' runtime parameters. Supply the parameter in the source regime or
+  use an unambiguous qualified name.
+- Model construction rejects structured NumPy dtypes and record arrays captured
+  by callbacks. The saved fingerprint could miss differences in field layout.
+  Use field names as keys and a separate numeric array for each field.
+- A saved solution now distinguishes callbacks that read the same mapping entries
+  in different orders, including data stored on a callable's class. Rebuild saved
+  results when the model fingerprint changes. For a durable callback, prefer
+  direct reads such as `self.weights` or `type(self).weights`. If PyLCM cannot
+  establish what a receiver contributes, for example through dynamic
+  `getattr(self, name)`, it raises an error during model construction. A set a
+  callback captures is identified by the values of its members, not by the order in
+  which it is walked: two callbacks that capture sets of equal values share a
+  fingerprint. Such a set may hold only members that compare by value: numbers,
+  strings, `None`, enum members, and tuples, frozensets, `frozendict`s and dataclasses with
+  generated equality made of these. A set holding a member that compares by
+  identity, such as a function, a class or a `Phased` value, cannot be told apart
+  from another set of equal-valued members, so model construction raises an error
+  that names the callback and the captured name. Capture a tuple instead; a
+  callback whose result depends on the order of a set should capture a tuple as
+  well.
+- `CertaintyEquivalent.aggregate` and `aggregate_scaled` now receive `params` as a
+  `frozendict`. A subclass that overrides either method annotates `params` as
+  `frozendict[str, FloatND]` (or `Mapping[str, FloatND]`) and must not modify it.
+- `SimulationResult.save` only writes. The result keeps its values, solution and
+  regimes and stays usable after `save`. To free its device memory once it is saved,
+  drop it with `del result`.
+- The key of stored tuning settings lists the parameter leaves in sorted order of
+  their names, so it no longer depends on the order in which the params were
+  built. A stored entry whose leaf order was not already sorted is not found once
+  and is tuned again.
+- The durable fingerprint of a model that declares one of the fixed forms in
+  `lcm.fixed_forms` changes, because those functions no longer carry a marker
+  attribute. Rebuild results saved from such a model.
+- A `Model` pickled by an earlier version of pylcm no longer restores. Build the
+  model again with this version.
+- The durable fingerprint of every model changes, because a regime's members are
+  hashed under the name `members`. Rebuild results saved from any model.
+- `DiscreteGrid` takes keyword arguments only. Write
+  `DiscreteGrid(category_class=Health)` instead of `DiscreteGrid(Health)`; the
+  positional form raises `TypeError`. The regime finder refuses it in model source
+  too.
+- `Model(initial_nodes=...)` takes `InitialNodes(by_age=...)`,
+  `InitialNodes(by_period=...)`, or, in a model with an age clock, a bare mapping as
+  the short form of `InitialNodes(by_age=...)`. The tuple or set of `(age, regime)`
+  pairs is removed and raises `ModelInitializationError` naming these forms. Write
+  `initial_nodes=((25, "single"), (25, "couple"))` as
+  `initial_nodes={25: ("single", "couple")}`, one entry per age. A bare mapping now
+  accepts a set of names as a value, and its errors are those of `InitialNodes`. The
+  regime finder reads `initial_nodes` from model source as such a mapping.
+- Three changes affect how much device memory a simulation needs. With the same
+  budget, PyLCM may select a different chunk width. A run that previously fit
+  can exceed the budget, and a run that exceeded it can now fit.
+  - If a validated integer or floating-point JAX array already has the required
+    dtype and placement, PyLCM reuses it. The budget counts the existing buffer
+    once and no longer reserves space to upload another copy.
+  - When a member’s rule updates a retained state, PyLCM now counts the memory
+    for projecting the state and applying the update.
+  - When the initial conditions omit a state, PyLCM sizes the missing column
+    like the `age` column. It used to size it like the first other column
+    supplied. The reservation increases if that column had smaller elements
+    than `age` and decreases if it had larger elements.
+- Simulation orders a period's regimes only by the gates that land in that period.
+  An agent with no feasible action in a gated target acts in the gate's fallback in
+  the same period. Earlier versions also counted gates landing in other periods: two
+  gates that fall back to each other but land in different periods looked like a
+  cycle, and, depending on the regime ids, such an agent was refused with
+  `NoFeasibleActionError` ("the gated targets and fallbacks form a cycle"). Such an
+  agent is now simulated, for every regime id order.
+- `Model(...)` refuses gates whose targets and fallbacks form a cycle within one
+  period, such as a gate into `a` that falls back to `b` and a gate into `b` that
+  falls back to `a`, both landing at the same age; longer loops likewise. It raises
+  `ModelInitializationError` naming every cycle, its regimes in regime-id order, and
+  the ages at which it forms. Earlier versions simulated such a model, and whether an
+  agent rerouted inside the cycle acted or was refused with `NoFeasibleActionError`
+  depended on the regime ids. Give one of the gates a fallback outside the cycle or
+  its own target. A second pass that would let such models simulate is tracked in
+  #712. A gate that falls back to its own target is no cycle.
+
+### The project's own lint rules check what they claim (development only)
+
+- `precise-annotations` gains `PAN009`: an import from a typing module (`typing`,
+  `collections.abc`, `types`, ...) inside a function or class belongs at module level,
+  where the annotation checks resolve names. The `CheckedFrozenDict` exemption of
+  `precise-annotations`, `immutable-boundaries` and `engine-mapping-annotations` is now
+  pinned to its definition in `src/_lcm/typing.py`, not to its text, and annotations
+  written into `__annotations__` through `dict(...)`, `.update` or `setattr` are checked.
+  `IMM005` also reports a `TypedDict` that derives from another one in its module.
+- `immutable-boundaries`: a local counts as a fresh copy only after an unconditional
+  copy in the function body itself and until the name is rebound; the pytree-callback
+  and `SharedCache` allowances exempt `IMM013` only, so `IMM014` to `IMM016` apply in
+  them.
+- `mapping-order`: `enumerate(iterable=...)`, keyed `min`/`max`/`sorted` over a
+  display that unpacks a mapping, and chained assignments of a view are reported; a set
+  may fill a mapping only where no two elements write different values under one key
+  (`MOR006`).
+- `keyword-only-convention` gains `KWO005`: a `primary-argument` exemption is accepted
+  only on a reviewed public loader (`lcm.persistence.load_snapshot`). Every other
+  marked function, method and test double now takes keyword arguments only.
+- `precise-annotations` gains `PAN010`: a jaxtyping dtype with a shape
+  (`Float[Array, "n"]`) stands only in the value of a type alias, never inline in a
+  signature, where ruff's UP037 would remove the quotes of the shape.
+
+### The candidate certificate checks code, not digests (development only)
+
+- The candidate certificate no longer stores a digest per callable or per module
+  surface; `repin_corridors.py` is gone. What it certifies is the set of bodies its
+  statement and declaration checks read, listed by family in
+  `docs/development/certification.md`; everything else is covered by tests.
+- A certified source's seal is the digest of its code, the parsed module without
+  docstrings, so a comment, docstring or formatting edit leaves it unchanged. A changed
+  seal means code in that file changed; `check_seals.py --fix` renews it.
+- The fault-injection cases keep only the defects a statement or declaration check
+  rejects; each runs with its file's seal renewed and must fail for the reason its name
+  gives.
+
+### Graph, regime-analysis and artifact functions take keyword arguments only
+
+- `lcm.graphs.analyze_regime_structure`, `digraph`, `find_regimes` and `layout_curve`
+  take the model as `model=`, for example `digraph(model=model, phase="solve")`.
+- `lcm.regime_analysis.result_from_report` takes `report=`.
+- `Regime.get_all_functions` takes `phase=`.
+- An artifact store's `materialize` takes `ref=`, for example
+  `solution.replay_artifacts.materialize(ref=ref, template=template)`.
+
+### Public records type their frozen mappings as `frozendict`
+
+- `InvalidValueFunctionError.diagnostics` and `Realisation.values` are typed as
+  the `frozendict`s they already held. Code that only reads them is unaffected.
+- `lcm.regime.decompose_functions` always returns a new `frozendict`. A mapping
+  without a `CollectiveUtility` comes back with the same entries rather than as
+  the object passed in.
+- `lcm.graphs.find_regimes`, `lcm.graphs.layout_curve` and
+  `LinearRegimeCostModel.as_recommendation` return frozen JSON trees: `frozendict`
+  objects and `tuple` arrays. Reading and `json.dumps` work as before. Code that
+  edits a report in place, or tests for `dict` or `list`, must work on a copy instead,
+  for example `json.loads(json.dumps(report))`; `RegimeAnalysisResult.to_dict` still
+  returns plain dicts.
+- When several transitions keep a state of a regime, `find_regimes` names the one
+  whose target state comes first in the target regime's `state_order`, then a
+  transition before a joint transition, and so on in a fixed order of relation kinds.
+  It used to name the first one it met, which for joint transitions followed the order
+  in which they were written. The reason is part of the interface option id, so ids
+  change for models with such ties. Stored finder declarations
+  (`regime-declarations/v1`) must give each cell a `state_order`, and a graph passed to
+  the finder as JSON must give each regime a `state_order`, an `action_order` and a
+  `constraint_order` that place every state, action and constraint, global ones
+  included. Where one is missing or leaves an entry out, the finder raises
+  `DeclarationError` naming the regime and the entries; it used to sort them by name. A
+  graph captured from a `Model` carries all three orders. A policy-query owner lists its
+  states and actions in the regime's declared order, not by name. The finder numbers
+  its relations in declared orders only: cells by date and regime id, gates by the
+  regime id of their target, gate legs and composition-action destinations by the
+  regime's member order. The order in which `gated_edges`, `legs` or `destinations`
+  are written no longer changes a reason or an interface option id. Each relation of
+  stored finder declarations must state its `phase` (`solve`, `simulation` or
+  `both`); a relation without one raises `DeclarationError` naming it.
+- `BaseInnovations`, `PhysicalValues`, `TimeVarying`, `CapturedPeriodReplay`,
+  `PeriodCaptureRecord` and a literal `JointTransition.support` store a NumPy array as
+  a read-only copy, even when the original array already refuses writes. A later
+  write through a view created before write protection cannot change the record.
+  Writing to the stored array raises `ValueError`. Code that changed a record
+  through its array must build a new record. Fixed law parameters (`Normal`,
+  `Discrete`, ...) were already stored as floats.
+
+### The names and columns of a simulation result follow the declared order
+
+- `SimulationResult.state_names` and `action_names`, and with them the state and
+  action columns of `to_dataframe` and of the saved `simulated_data.arrow`, list the
+  names as declared. They used to be sorted by name. Each regime lists the model-level
+  names first and then its own, in `Regime.state_order` and `Regime.action_order`. The
+  regimes are read in the order of their ids, which is the field order of
+  `regime_id_class`, and a name that several regimes declare keeps the place of its
+  first occurrence.
+- The other columns stay where they were: `agent_id`, `period`, `stage`, `regime_name`,
+  `own_member`, `value` and the `value_<member>` columns come before the states, and
+  `nested_policy_fallback`, `age` and the additional targets come after the actions.
+- The `edges` branch of `Model.get_params_template()` lists its sources and each
+  source's targets in the order of the regime ids, a gate's routes in the source's
+  member order, and a fallback's states in the reference regime's `state_order`. The
+  targets, routes and states used to be sorted by name. The flat parameter order of the
+  engine is unchanged.
+- `available_targets` is still sorted by name, because a regime declares no order for
+  its functions.
+- `model.graph.pruned_edges` lists the removed targets of a source in the order of the
+  regime ids, and `model.fixed_params[<shock group>]` lists the parameters bound from
+  model level in the order `fixed_params` gives them. Both used to follow the
+  iteration order of a set, which differs between two Python processes.
+- Migration: select columns by name, not by position, and compare two frames by name
+  when their models declare the same variables in different orders. A result saved
+  before this change is refused (format version 2); simulate again.
+
+### A kernel names the order of its programs; solvers hand over frozendicts
+
+- A period kernel with several core programs implements `core_program_order()`,
+  returning the tuple of its program names, each exactly once. Programs that do not
+  read each other's internal outputs are planned and dispatched in that order; the
+  order in which the `core_programs()` keys are written no longer means anything. A
+  kernel with one program may omit `core_program_order()`.
+- Every mapping a solver hands the engine is a `frozendict`: the fields of
+  `SolutionKernels`, the graph `core_programs()` returns, what a core's argument
+  builder returns and `CoreProgram.retained_artifact_payload_types`. The engine no
+  longer copies other mappings into one; it refuses them. `PeriodCandidate.widths`
+  is a `frozendict` too.
+- A period kernel builds its programs' arguments from a `SolveBuildContext`, which
+  requires the state-action space and the age axis. `CoreBuildContext` no longer has
+  either field; an argument builder reads them through `solve_context(context)`, which
+  refuses a forward-simulation context. `lcm.solvers` exports both and `TimeAxis`.
+- `SOLVER_API_VERSION` is 6. Migration for custom solvers: add `core_program_order()`
+  to every kernel with two or more programs, listing them in the order in which the
+  `core_programs()` keys were written before, build the mappings above as
+  `frozendict`s, construct a `SolveBuildContext` where a kernel built a
+  `CoreBuildContext`, and read the state-action space and ages in an argument builder
+  through `solve_context`.
+- Solver API version 6 requires a floating-point JAX array for `KernelOutput.value` and
+  a JAX array for every entry of `ActionOutput.actions`. Use `jax.numpy.array` for
+  NumPy outputs and scalar actions. This applies to read-only NumPy arrays too.
+- `SolverBuildContext.regimes_on_other_devices` is removed. The engine now plans a
+  read of a value stored on other devices itself, so a solver only declares its reads
+  and no longer needs to know which regimes run elsewhere. A custom solver that read
+  the field drops that code.
+- A `ConditionalAction`'s `active_when` reaches the model fingerprint by name: two
+  declarations that list the same conditions in another order have the same
+  fingerprint.
+- A condition on an integer action compares integers, also where the listed value is
+  written as a float. In single precision a neighbour that is not listed, such as
+  `16777217`, used to satisfy a condition on `16777216.0`. The chosen action and the
+  value can change.
+
+### A shock group names the order of its shocks
+
+- `ShockGroup` takes `order`, the tuple of its shock names. It is required with two or
+  more shocks and must name each shock exactly once; a group with one shock may omit
+  it. The base columns, the rows and columns of `correlation` and the column order of
+  the node rule follow `order`. The order in which the `shocks` keys are written no
+  longer means anything. `Product` rules stay keyed by name.
+- Migration: add `order=(...)` to every group with two or more shocks, listing the
+  shocks in the order in which the `shocks` keys were written before. That keeps the
+  joint law, its correlation rows and its fingerprint unchanged.
+
+### The regime order of the output follows the regime ids
+
+- `Model` keeps its regimes in the field order of `regime_id_class`. `model.user_regimes`
+  lists them in that order, whatever order the `regimes` mapping was written in.
+- A regime evaluates and folds its target regimes in the order of their ids, where the
+  previous release used the order of their names, and this alone can change a solved
+  value in its last bit. In a DC-EGM model with taste shocks a few cells differ by one
+  unit in the last place at float64, and the values equal the previous release's bit
+  for bit when the regime ids are declared in the order of the names.
+- When NB-EGM tries another input shape during a budgeted simulation, it releases
+  the arrays from the failed attempt first. It reports a memory or planning error
+  immediately, even with `probe_failure="assume_declared"`.
+- Where several declarations are invalid at once, the error that is raised first, and
+  the order of the lines of a combined message, no longer depend on the order in which
+  a mapping was written.
+- The categories of the `regime_name` column, and the order of the regimes in the
+  simulation output, follow the ids of `regime_id_class`. They used to follow the order
+  in which the `regimes` mapping was written.
+- The member roles are numbered by regime id, and within a regime in the order of its
+  members: the codes of `model.member_names_to_ids`, of the simulated `own_member`
+  column and of `initial_conditions["own_member"]`, and the order of the `own_member`
+  categories. They used to follow the order in which the `regimes` mapping was
+  written.
+- A saved solution lists its regimes in the order of their ids, and a model accepts a
+  stored solution whose regimes it writes in another order. Two models that differed
+  only in the written order of their regimes used to refuse each other's solutions.
+- The leading axes of an `AdditiveShockTransition`'s averaged value follow the order
+  in which the shock's signatures declare its conditioners, not the order in which the
+  `conditioners` keys are written.
+- The draws of several `JointTransition` kernels toward one target are ordered by the
+  target's states: each kernel takes the place of its earliest output in the target's
+  state order. The order in which the kernels are written in `joint_transitions` no
+  longer means anything. Results of a model with several joint kernels toward one
+  target can move in the last bits.
+- With a `MonteCarlo` or `QuasiMonteCarlo` query, the shock groups that only the
+  targets of a composition read take their columns of draws in the order of the regime
+  ids of the regimes they land in, then in the order of each regime's `shocks`. They
+  used to follow the order in which `destinations` was written. With `MonteCarlo` the
+  distribution of the estimate is unchanged, but a fixed-seed estimate can change. With
+  `QuasiMonteCarlo` a group can take another coordinate of the scrambled Sobol net, and
+  the coordinates of a finite net are not interchangeable: with a fixed seed the
+  estimate, and the sum over the nodes, can differ from the previous release. Compute
+  saved estimates again. `Product` draws nothing and is unaffected.
+- The probability mass of a regime transition is summed in value order, as the
+  expected continuation value it divides already was under `GridSearch`. It used to be
+  summed in the order of the target names. `FactoredGridSearch` now sums both the
+  expected continuation value and the mass in value order; it used to sum them in the
+  order of the targets. Under either solver, neither the regime ids nor the names reach
+  the sum.
+- For three or more targets, both solvers now keep a running sum of the rounding
+  errors and add it back once. This recovers the small term in `-L + 0 + 1 + L`
+  and improves the calculation of transition probabilities. Sums with one or
+  two targets and sums containing an infinite value or NaN are unchanged.
+- **Large gains and losses can still change the best action when they cancel.**
+  The sum of the rounding errors can itself lose a small term. For example, in
+  double precision, five weighted payoffs of `-2**110`, `2**110`, `-2**55`,
+  `2**55` and `1` sum to one. The solver can compute zero and select a sure
+  payoff of 0.5 instead. A scaled lottery can also lose a small payoff when it
+  expresses all payoffs on the scale of the largest one. This can happen even
+  when each payoff and probability is exactly representable. If your model
+  combines such different scales, check the preferred action against a
+  higher-precision calculation. See [#701](https://github.com/OpenSourceEconomics/pylcm/issues/701).
+- `FactoredGridSearch` reduces the lottery of a nonlinear certainty equivalent as
+  `GridSearch` does: it carries each node's probability with its own base-two scale and
+  calls `aggregate_scaled`, not `aggregate`. It used to multiply the probabilities into
+  one float, so a node whose probability lies below the smallest positive float (for
+  example a probability of `2**-540` drawn twice at float64) was dropped: a large prize
+  there was lost, and a `-inf` there no longer made the action worth `-inf`. Values
+  change on purpose for such models, also for a `PowerMean`; a subclass of
+  `LinearExpectation` with its own `aggregate_scaled` now gives what `GridSearch`
+  gives.
+
+### A collective regime names its member order
+
+- `CollectiveUtility` takes `tie_order`, the tuple of its members. It is required with
+  two or more members and must name each member exactly once; a regime with one member
+  may omit it. The member axis of every published array and the tie rule of the
+  members' joint choice follow `tie_order`. The order in which the `utilities` keys are
+  written no longer means anything.
+- `PCOnWeight` takes `increasing_favours`, the member whom an increasing node of the
+  Pareto weight state favours, required exactly when `state` is given. `Transfer`
+  takes the required `increasing_favours`, the member whom increasing candidate
+  transfers favour. Each must name a member of the regime. Both directions used to
+  favour the first `utilities` key.
+
 ### The simulation planner narrows the agent tile before the action product
 
 - Under a device-memory budget without a pinned `axis_widths["agent"]`, a simulation
@@ -27,6 +467,75 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   argument and the regimes that declare it, also when `fixed_params` supplies the name.
 - Gate predicates and route projections keep reading such a name as an edge parameter:
   they run on the target's grid, not the source's.
+
+### A refusal names every failure
+
+- Refusals about shock declarations, shock parameters, tagged current-IID inputs and
+  paths, `shock_paths` names, discrete initial-state codes, joint normal parameters,
+  clipped grids read by endogenous-grid solvers, observed shock laws and missing
+  gated-edge parameters now name every failing element in one error, in a fixed
+  order, instead of only the first one found. A function that reads a continuous
+  shock's `_code` is reported once per distinct set of codes it reads.
+- The same holds for `InitialNodes` and `ByAge`/`ByPeriod` selectors, borrowing-bound
+  and collective-utility collisions in a `Regime`, engine functions that replace a
+  declared body, shock conditioning states and scalar law parameter ranks, policy
+  lookups off the declared grid, sharded states a regime cannot carry, budgeted
+  foreign solutions, artifact authority keys and containers, and NB-EGM liquid laws
+  not written through savings. The error type is unchanged.
+
+### Every entry of a mapping or tuple you pass is checked
+
+- The type annotations of `Model`, `Regime`, the declaration classes, `solve`,
+  `simulate`, `lookup_policy`, `to_dataframe` and `as_leaf` were enforced only for the
+  first entry of a mapping and one entry of a tuple. A wrong entry elsewhere could pass
+  unnoticed, as a `LinSpacedGrid` in `derived_categoricals` did, or fail later inside
+  pylcm. Every entry is now checked when the object is created or the method is
+  called. The error names the argument and the key or position, and has the type the
+  entry point already raises, for example `RegimeInitializationError` for a `Regime`.
+- `category_with` checks that every key of `columns` is a string and every value a
+  NumPy array.
+- Every target of a per-target `Transition.law`, also inside `Phased` and in each
+  `ByAge` or `ByPeriod` case, must be a `StochasticTransition` or a function. The
+  same rule applies to the default, both branches of `until` and every replacement
+  returned by `with_mapped_laws`. Another value, such as
+  `{"alive": survive, "dead": 0}`, is refused with `RegimeInitializationError` naming
+  `law['dead']`; it used to fail later, in `Model`, with an internal type violation.
+  Wherever an annotation reads `Phased[S, T]`, each phase's value is now checked
+  against its own annotation.
+- `JointTransition(support=...)` accepts a writable NumPy array again.
+  Literal supports keep named tuples and copy NumPy arrays inside registered
+  frozen dataclasses. Mutable records, mutable metadata and callbacks that replace
+  frozen children now raise `RegimeInitializationError`. Use a named tuple or a
+  frozen dataclass registered with JAX and keep labels immutable.
+- `CompositeState.start_codes` is stored as a `frozendict`; a later change to the
+  caller's mapping no longer reaches the declaration.
+- `as_leaf` holds every entry to the leaf types of a parameter; a string or `None`,
+  such as `as_leaf(data={"ok": 1.0, "bad": "typo"})`, is refused with
+  `InvalidParamsError` naming `['bad']`. The check covers all sequences and
+  the contents of nested parameter leaves.
+- Parameter arrays must have boolean, integer or real floating-point dtype. Use
+  scalar values in pandas Series cells. For grouped parameters, pass a tuple or
+  dict to `as_leaf(data=...)`. Custom subclasses of parameter leaf wrappers now
+  raise `InvalidParamsError` with the input path.
+- `ConsumptionSavingsRegime` and `NestedConsumptionSavingsRegime` check every entry of
+  their regime slots as `Regime` does, and any other subclass of `Regime` is checked
+  when it is created.
+- Each row of `characteristics(by_category=...)` must be a mapping with string keys. A
+  row of pairs, which could drop a repeated key, is refused with
+  `CategoricalDefinitionError` naming its category.
+- `SolverExecutionCapabilities` accepts a tuple subclass, such as a `NamedTuple`, for
+  its axis and program names again, and stores a plain tuple.
+- `Model.lookup_policy` holds every entry of `states` and `action_grids` to its type
+  before anything else runs; a Python list as an action grid is refused with
+  `InvalidSimulationInputError` naming `action_grids['...']` instead of being
+  converted. Each replacement grid must be a nonempty one-dimensional array.
+  A NaN or infinite value in a continuous action grid is refused as off
+  the grid, and every action grid off its grid is named in one refusal.
+- `ShockGroup.transform` and `ShockGroup.realise` check every entry of `params` and
+  `inputs` before converting any; a list-valued parameter is refused with
+  `ShockDeclarationError` naming its key, whatever the order of the keys.
+- A lazy artifact entry refuses a read-only view of a writable NumPy array. A later
+  write to the underlying array would change the artifact.
 
 ### Fan, Seshadri and Taber (2024) and Hurst, Keys, Seru and Vavra (2016) as examples in two regime layouts
 
@@ -119,7 +628,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   9 and the chunk-profile tag is 6. Debug snapshots, period captures and period archives
   record format version 2. Solutions, fragments, snapshots and captures written before
   are refused; solve or capture again. Model fingerprints and cached chunk profiles change.
-- `SimulationResult.save` records a format version, and `SimulationResult.load` and
+- `SimulationResult.save` records a format version (2), and `SimulationResult.load` and
   `SimulationResult.load_solution` raise `IncompatibleSolutionError` for a directory
   saved without it or under another one; simulate again. The result's metadata records each regime's members as
   `regime_to_members`.
@@ -205,7 +714,7 @@ fragments keep format version 3.
 
 ### Several decisions in one period
 
-- `Model(stages={stage_name: (regime_name, ...), ...})` declares the decisions taken one
+- `Model(stages=((stage_name, (regime_name, ...)), ...))` declares the decisions taken one
   after another within every period. Every regime is in exactly one stage; agents
   start in their regime's stage, an edge lands at its target's next occurrence, and the
   destination of a composition action lies in its own stage or a later stage of its
@@ -300,7 +809,7 @@ fragments keep format version 3.
 
 - The parties of a regime whose values are tracked are its **members**; the word
   "stakeholder" is gone from the API. `Regime.members` is always a tuple: the
-  `utilities` keys of a `CollectiveUtility`, in the order written, and `("self",)` for a
+  members of a `CollectiveUtility`, in the order of its `tie_order`, and `("self",)` for a
   regime declared with a plain utility function. `Regime.stakeholders` is removed; read
   `Regime.members`.
 - Renamed: `StakeholderRoute` to
@@ -708,8 +1217,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Current IID shocks are declared once, as `ShockGroup`s in `Model(shocks=...)`, and
   each regime that reads a group lists it in `Regime(shocks=...)`. A function reads the
   physical realization by the shock's name; no state grid or stored value axis is
-  added. See [IID shock declarations](docs/reference/shocks.md) and
-  [Declare current shocks independently of states](docs/user_guide/migrating_dated_regimes.md#declare-current-shocks-independently-of-states).
+  added. See [IID shock declarations](docs/reference/shocks.md).
 - Reading `<shock>_code` of a continuous shock in a `shocks=` group raises
   `ShockDeclarationError`: a physical draw has no quadrature-node position. Category
   codes of `Discrete` shocks stay readable.
@@ -746,15 +1254,13 @@ unchanged. The solvers keep the derivative rules they use themselves.
   keeps the node lottery. Process states that carry an axis are unchanged. `NNBEGM` regimes
   now integrate such a shock out as well, instead of keeping a node axis along which the
   value was constant; their solve is cheaper and `repr(model)` lists the shock under
-  `integrated=`. See
-  [Shock timing is inferred](docs/user_guide/migrating_dated_regimes.md#shock-timing-is-inferred).
+  `integrated=`.
 
 ### `simulate_draws` is renamed `simulated_draws`
 
 - Breaking API: the process keyword `simulate_draws=` is now `simulated_draws=`, on
   every IID and AR(1) process and on `TauchenAR1Process.on_nodes`. The values stay
-  `"continuous"` and `"nodes"`. Passing the old keyword raises `TypeError` naming the
-  new one.
+  `"continuous"` and `"nodes"`. Passing the old keyword raises `TypeError`.
 
 ### Folded-IID machinery removed
 
@@ -809,9 +1315,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   state to carry the realization into the next period.
 - `repr(model)` lists, per regime, which shocks carry an axis and which are integrated
   out.
-- The `fold=` argument of IID processes is removed and raises `TypeError` naming the
-  replacement. Drop `fold=`; see
-  [Shock timing is inferred](docs/user_guide/migrating_dated_regimes.md#shock-timing-is-inferred).
+- The `fold=` argument of IID processes is removed and raises `TypeError`. Drop
+  `fold=`.
 
 ### Gates route on states only
 
@@ -820,8 +1325,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - A `Gate` predicate naming `V_target`, `V_target_<s>` or `D_target` raises the new
   `lcm.exceptions.GateReadsValueError` when the gate is declared, and
   `Gate(references=...)` raises `TypeError`. Declare a value comparison made in the
-  current period as a `CompositionAction` in `Regime(composition_action=...)`; see
-  [Gates route on states only](docs/user_guide/migrating_dated_regimes.md#gates-route-on-states-only).
+  current period as a `CompositionAction` in `Regime(composition_action=...)`.
 - `solve()` no longer publishes a `DISSOLUTION_FLAG` replay artifact, and
   `simulate(solution=...)` reads none. A row of a regime with several members that
   lands in a gated target cell where no action is feasible takes its route's fallback.
@@ -1082,8 +1586,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   nonempty mapping is required. This replaces the singular `InitialNode` interface.
   The model returns a normalized immutable `InitialNodes` mapping exact coordinates
   to sorted, unique regime tuples. Code unpacking `model.initial_nodes` must use
-  `model.graph.initial_nodes` for expanded pairs. Legacy pair collections and bare
-  selector mappings remain accepted in age models; period models require `by_period`.
+  `model.graph.initial_nodes` for expanded pairs. A bare selector mapping is accepted
+  in age models as the short form of `by_age`; period models require `by_period`.
 - Edge mappings and nested transition-law mappings are copied and frozen at
   construction, including mappings in `ByAge`, `ByPeriod`, and `Phased`. Reusing caller dictionaries
   cannot change a model's published configuration; callable identity is preserved.
@@ -1114,8 +1618,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   `targets` must equal the derived mapping exactly, or `Model(...)` raises a
   `ModelInitializationError` listing both. A law over all targets — a function, a
   `DeterministicTransition` or a full-vector `StochasticTransition` — still requires
-  `targets`. See
-  [the migration guide](docs/user_guide/migrating_dated_regimes.md#migrating-gates).
+  `targets`.
 - Breaking API: `lcm.collective` does not re-export `StochasticTransition`; import it
   from `lcm`.
 
@@ -1247,8 +1750,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
     `params["edges"][source]`, and resolve from that path,
     `params["edges"][source][arg]` or the model level. A regime-level value never
     reaches them; `next_regime` and `gate` keys under a regime raise an error naming the
-    new path. Per-target state laws keep their paths under the source regime. See
-    [the migration guide](docs/user_guide/migrating_dated_regimes.md#migrating-edge-parameters).
+    new path. Per-target state laws keep their paths under the source regime.
   - Names that become parameter-path segments contain no `__` and do not start or end
     with `_`; `edges` is reserved as a regime, function and argument name.
 - Probability mass validation is shared by the solver consumers. Compiled validation
@@ -1256,8 +1758,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 
 ### Required starting problems and keyword-only age-indexed declarations
 
-- `Model(..., initial_nodes=...)` is required and has no default. It accepts exact
-  `(age, regime)` pairs or maps age selectors (exact age, tuple, `range`,
+- `Model(..., initial_nodes=...)` is required and has no default. It maps age
+  selectors (exact age, tuple, `range`,
   `AgeRange(start=..., exclusive_stop=...)`) to one regime name or a nonempty
   sequence of names; the resulting pairs are the admissible roots,
   published as `model.graph.initial_nodes`. `model.initial_nodes` is the normalized
@@ -1276,8 +1778,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   destinations; `model.graph.laws` holds the law as bound to the graph.
 - `ByAge`, `ByAge.until`, `AgeRange`, `DeterministicTransition` and `StochasticTransition` take keyword
   arguments only. `ByAge.until(*, stop_age_exclusive, law, then, start_age_inclusive)`
-  uses `then` at the last source age below `stop_age_exclusive`. See
-  [Migrating to age-indexed regimes](docs/user_guide/migrating_dated_regimes.md).
+  uses `then` at the last source age below `stop_age_exclusive`.
 
 ### Device-memory budget on by default
 
@@ -1349,7 +1850,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   ownership and lifetime of device buffers, admission and workspace planning, value
   transfers between regime meshes, and the resolved simulation plan. The development
   pages gain `certification.md`, which explains the candidate certificate, its source
-  corridors, the seal check and the re-pin tool, and `continuous_integration.md` now
+  corridors and the seal check, and `continuous_integration.md` now
   documents the sharded CPU workflow, the workload manifest and its generator. The user
   guide's debugging, tuning and agent-parallel pages cover the log tiers, the budget
   knobs and the sharding routes that landed in this cycle, and every engine module
@@ -1358,8 +1859,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   corrected everywhere it appeared: an unbudgeted request applies no pool-derived cap,
   but public model construction still reads each visible device's pool statistics once.
 - `tests/ci/generate_ci_workloads.py` regenerates the CI workload manifest and checks
-  it accounts for every test file; `tests/candidate_certificate/test_repin_corridors.py`
-  pins the re-pin tool's contract.
+  it accounts for every test file.
 
 ### Every route charges a transfer operator's own storage on every device it touches
 
@@ -1774,10 +2274,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Five sources still define a function per call, and the nested-function probe names
   each of them as an exemption: `regime_building/max_Q_over_a.py`,
   `regime_building/collective.py`, `regime_building/processing.py`,
-  `solution/negm.py`, and `solution/nnbegm.py`. The candidate certificate pins the
-  reducer builders' bodies verbatim, nested definitions included, so their shape
-  changes with that certificate or not at all; the remaining three are converted
-  together with the execution work that rewrites the same call sites.
+  `solution/negm.py`, and `solution/nnbegm.py`. The last three are converted together
+  with the execution work that rewrites the same call sites.
 
 ### Complete solution persistence and executable external replay
 
@@ -1786,9 +2284,7 @@ unchanged. The solvers keep the derivative rules they use themselves.
   lazy values and artifacts; each numerical leaf is checksummed together with its
   logical address, shape, and dtype. The versioned archive contains JSON metadata and
   numerical datasets only — no model, plugin class, callable, pickle, or executable
-  code. The old bare-mapping writer signature is removed;
-  `load_legacy_solution(path=...)` remains the explicit reader for old value-only HDF5
-  files.
+  code. The old bare-mapping writer signature is removed.
 - `SolutionMetadata` now carries a durable mathematical model fingerprint plus exact
   solver, replay-route, artifact, solution-schema, and archive-format identities. A
   restored result can replay in a separately constructed compatible model process; an
@@ -1986,10 +2482,8 @@ unchanged. The solvers keep the derivative rules they use themselves.
   reason. Expected-value (EV1) reductions stay dense by disposition: blockwise grouping
   changes the canonical floating-point reduction order. The transition ledger in
   `docs/development/architecture_transition_ledger.md` records each remaining bridge with its retirement condition.
-- The fp32/fp64 candidate certificate binds the native graph: seals, AST hashes, and 354
-  synchronized mutations cover duplicate authority, wrapped or rebound functions and
-  builders, erased requirements, roles, and reasons, forced dispositions, and
-  eager/AOT/replay bypasses.
+- The fp32/fp64 candidate certificate binds the native graph; what it checks is
+  listed in `docs/development/certification.md`.
 - The backward-induction diagnostics fold combines per-period scalars across value
   arrays with different device placements: a planned single-device layout is committed,
   and a mesh-sharded neighbour is moved onto the running flag's placement before it is
@@ -2255,6 +2749,14 @@ unchanged. The solvers keep the derivative rules they use themselves.
 - Promotes the Iskhakov et al. (2017) retirement model to
   `lcm_examples.iskhakov_et_al_2017` (brute-force and DC-EGM variants) with an
   explanation notebook comparing the two solvers.
+
+- Files and pickles written by an earlier pylcm are not read. `lcm.load_legacy_solution`
+  is removed: a value-only HDF5 file is refused like any file without a solution
+  manifest. A tuning record (`TunedSettings.from_json`) must carry every field the
+  current writer writes. Solution archives, snapshots, period captures, component plans
+  and fragments refuse another format version as before. The removed keywords
+  `simulate_draws=` and `fold=` of the stochastic processes now fail as any unknown
+  keyword does, without a hint naming their replacement.
 
 ## 0.0.1
 

@@ -36,7 +36,6 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax
@@ -61,7 +60,7 @@ from _lcm.persistence.solution import (
     _require_sha256,
 )
 from _lcm.simulation.agent_devices import simulation_agent_devices
-from _lcm.simulation.agent_groups import group_codes, group_sizes
+from _lcm.simulation.agent_groups import ComponentProgress, group_codes, group_sizes
 from _lcm.simulation.chunk_offload import chunk_host_device
 from _lcm.simulation.programs import forward_regimes_by_period
 from _lcm.simulation.random_address import RANDOM_ADDRESS_VERSION
@@ -69,7 +68,6 @@ from _lcm.solution.artifacts import fingerprint_flat_params
 from _lcm.solution.block_major import (
     RetainedComponentValues,
     invariant_components,
-    selected_components,
 )
 from _lcm.solution.component_fragments import (
     FORMAT_VERSION,
@@ -92,12 +90,20 @@ from _lcm.solution.component_fragments import (
     write_json_atomically,
 )
 from _lcm.transition_checks import validate_transitions
-from _lcm.typing import FlatParams, InitialConditions, JSONValue
+from _lcm.typing import (
+    FlatParams,
+    FrozenJSONValue,
+    InitialConditions,
+    JSONValue,
+    frozen_host_array,
+    read_only_host_array,
+)
+from _lcm.utils.containers import freeze_json, thaw_json
 from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError, SolutionIntegrityError
 from lcm.model import _VALUES_RETAINED_ON_THE_HOST, Model
 from lcm.result import SimulationResult
-from lcm.solver_api import ResultRetention, SolutionResult
+from lcm.solver_api import ResultRetention, SolutionResult, ValueStore
 from lcm.typing import (
     RegimeName,
     StateName,
@@ -143,7 +149,7 @@ class ComponentJobPlan:
     jobs: tuple[tuple[int, ...], ...]
     """The codes of each job, each in grid order."""
 
-    identity: MappingProxyType[str, JSONValue]
+    identity: frozendict[str, FrozenJSONValue]
     """Model, parameter, precision, build and solve-configuration identity."""
 
     seed: int | None
@@ -242,9 +248,8 @@ def plan_component_jobs(
         )
         raise ExecutionPlanningError(msg)
     if initial_conditions is None:
-        flat_params = model._process_params(params)  # noqa: SLF001
-        job_rows_sha256 = None
-        code_counts = None
+        flat_params = model._process_params(params=params)  # noqa: SLF001
+        planned_rows = None
     else:
         canonical, flat_params, supplied_frames = model._canonical_feasibility_inputs(  # noqa: SLF001
             initial_conditions=initial_conditions, params=params
@@ -255,7 +260,7 @@ def plan_component_jobs(
                 "tagged current IID inputs are not represented by their population "
                 "digest and worker transport."
             )
-        job_rows_sha256, code_counts = _planned_rows(
+        planned_rows = _planned_rows(
             model=model,
             jobs=jobs,
             codes=codes,
@@ -274,15 +279,15 @@ def plan_component_jobs(
             "codes": list(codes),
             "jobs": [list(job) for job in jobs],
             "simulation": None
-            if initial_conditions is None
+            if initial_conditions is None or planned_rows is None
             else {
                 "seed": seed,
                 "n_agents": n_agents,
                 "initial_conditions_sha256": _initial_conditions_sha256(
                     initial_conditions=initial_conditions
                 ),
-                "job_rows_sha256": list(cast("tuple[str, ...]", job_rows_sha256)),
-                "code_counts": list(cast("tuple[int, ...]", code_counts)),
+                "job_rows_sha256": list(planned_rows[0]),
+                "code_counts": list(planned_rows[1]),
             },
         },
     )
@@ -377,9 +382,7 @@ def load_component_job_plan(*, directory: Path) -> ComponentJobPlan:
             state_name=str(plan["state_name"]),
             codes=codes,
             jobs=jobs,
-            identity=MappingProxyType(
-                dict(cast("Mapping[str, JSONValue]", plan["identity"]))
-            ),
+            identity=freeze_json(cast("Mapping[str, JSONValue]", plan["identity"])),
             seed=cast("int | None", seed),
             n_agents=n_agents,
             initial_conditions_sha256=None
@@ -443,7 +446,7 @@ def run_component_job(
             f"{len(plan.jobs)} jobs numbered from 0."
         )
         raise ExecutionPlanningError(msg)
-    flat_params = model._process_params(params)  # noqa: SLF001
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     _fail_if_identity_differs(
         model=model,
         plan=plan,
@@ -476,22 +479,32 @@ def run_component_job(
         path = fragments / fragment_name(job=job)
         write_fragment(
             path=path,
-            header={
-                "plan_sha256": plan.digest,
-                "plan_id": plan.plan_id,
-                "job": job,
-                "codes": list(codes),
-                "identity": dict(plan.identity),
-                "execution": _execution_record(model=model, log_level=log_level),
-            },
+            header=frozendict(
+                {
+                    "plan_sha256": plan.digest,
+                    "plan_id": plan.plan_id,
+                    "job": job,
+                    "codes": list(codes),
+                    "identity": dict(plan.identity),
+                    "execution": _execution_record(model=model, log_level=log_level),
+                }
+            ),
             coordinates=retained.coordinates,
-            # Jobs run with device value storage only, so every block is NumPy.
-            values={
-                code: cast(
-                    "Mapping[Coordinate, np.ndarray]", retained.host_blocks(code=code)
-                )
-                for code in codes
-            },
+            # Jobs run with device value storage only, so every block is already
+            # NumPy and `np.asarray` returns it unchanged.
+            values=frozendict(
+                {
+                    code: frozendict(
+                        {
+                            coordinate: np.asarray(block)
+                            for coordinate, block in retained.host_blocks(
+                                code=code
+                            ).items()
+                        }
+                    )
+                    for code in codes
+                }
+            ),
             panel=panel,
         )
     except BaseException as error:
@@ -553,7 +566,7 @@ def collect_component_jobs(
     _fail_if_not_block_major(model=model)
     model._sealed_bindings.fail_if_moved()  # noqa: SLF001
     plan = load_component_job_plan(directory=directory)
-    flat_params = model._process_params(params)  # noqa: SLF001
+    flat_params = model._process_params(params=params)  # noqa: SLF001
     _fail_if_identity_differs(
         model=model,
         plan=plan,
@@ -573,39 +586,47 @@ def collect_component_jobs(
         memory=model._transition_memory(flat_params=flat_params),  # noqa: SLF001
         producers=model._simulate_entry_operations,  # noqa: SLF001
     )
-    preparation = model._prepare_solution(  # noqa: SLF001
+    preparation, _ = model._prepare_solution(  # noqa: SLF001
         flat_params=flat_params,
         log=log,
         retention=ResultRetention.VALUES_AND_REPLAY,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
-    schedule = model._component_schedule(  # noqa: SLF001
+    schedule, _ = model._component_schedule(  # noqa: SLF001
         preparation=preparation,
+        codes=None,
         flat_params=flat_params,
         log=log,
         max_compilation_workers=max_compilation_workers,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
     # DeclaredAuthority.values is a coordinate mapping, not a pandas object.
-    value_dtypes = {
-        coordinate: descriptor.dtype
-        for coordinate, descriptor in preparation.declared_authority.values.items()  # noqa: PD011
-    }
-    _retain_fragments(
-        retained=schedule.retained,
+    value_dtypes = frozendict(
+        {
+            coordinate: descriptor.dtype
+            for coordinate, descriptor in preparation.declared_authority.values.items()  # noqa: PD011
+        }
+    )
+    retained = _retain_fragments(
+        retained=schedule.retention(progress=ComponentProgress()),
         fragments=fragments,
         plan=plan,
         value_dtypes=value_dtypes,
     )
-    solution = model._finish_solution(  # noqa: SLF001
+    solution, _ = model._finish_solution(  # noqa: SLF001
         preparation=preparation,
         internal_result=_VALUES_RETAINED_ON_THE_HOST,
         flat_params=flat_params,
         log=log,
         call_id=None,
-        component_values=schedule.finish(),
+        component_values=schedule.finish(
+            progress=ComponentProgress(retained=retained.retained_codes)
+        ),
+        validation_materializer=None,
     )
     simulation = (
         _collected_simulation(
@@ -667,7 +688,7 @@ def _split_codes(
             f"n_jobs={n_jobs!r}, assignment={assignment!r}."
         )
         raise ExecutionPlanningError(msg)
-    if n_jobs is not None:
+    if assignment is None:
         if type(n_jobs) is not int or not 1 <= n_jobs <= len(codes):
             msg = (
                 f"n_jobs={n_jobs} must be at least one and at most {len(codes)}, "
@@ -678,15 +699,15 @@ def _split_codes(
             tuple(int(code) for code in part)
             for part in np.array_split(np.asarray(codes), n_jobs)
         )
-    jobs = cast("tuple[tuple[int, ...], ...]", assignment)
+    jobs = assignment
     if any(type(code) is not int for job in jobs for code in job):
         msg = "Every assignment code must be an exact original integer code."
         raise ExecutionPlanningError(msg)
     failures = []
-    unknown = sorted({code for job in jobs for code in job} - set(codes))
+    unknown = sorted({*job for job in jobs} - set(codes))
     if unknown:
         failures.append(f"codes {unknown!r} are not codes of the state {codes!r}")
-    assigned = [code for job in jobs for code in job]
+    assigned = [*job for job in jobs]
     repeated = sorted({code for code in assigned if assigned.count(code) > 1})
     if repeated:
         failures.append(f"codes {repeated!r} are assigned twice")
@@ -706,33 +727,39 @@ def _split_codes(
     return tuple(tuple(code for code in codes if code in job) for job in jobs)
 
 
-def _identity(*, model: Model, flat_params: FlatParams) -> dict[str, JSONValue]:
+def _identity(
+    *, model: Model, flat_params: FlatParams
+) -> frozendict[str, FrozenJSONValue]:
     """Return what every job and the collector must reproduce exactly."""
     execution = model._execution  # noqa: SLF001
-    return {
-        "model_fingerprint": model._model_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "params_fingerprint": model._params_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "flat_params_sha256": fingerprint_flat_params(flat_params),
-        "program_fingerprint": model._program_fingerprint(flat_params=flat_params),  # noqa: SLF001
-        "precision": "float64" if jax.config.read("jax_enable_x64") else "float32",
-        "pylcm_version": _version.__version__,
-        "pylcm_source_sha256": _pylcm_source_sha256(),
-        "solve_config": {
-            "invariant_block_widths": dict(
-                sorted(execution.invariant_block_widths.items())
-            ),
-            "invariant_block_schedule": execution.invariant_block_schedule.value,
-            "sharded_states": sorted(execution.sharded_states),
-            "axis_widths": dict(sorted(execution.axis_widths.items())),
-            "axis_widths_by_regime": {
-                regime: dict(sorted(widths.items()))
-                for regime, widths in sorted(execution.axis_widths_by_regime.items())
+    return freeze_json(
+        {
+            "model_fingerprint": model._model_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "params_fingerprint": model._params_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "flat_params_sha256": fingerprint_flat_params(flat_params),
+            "program_fingerprint": model._program_fingerprint(flat_params=flat_params),  # noqa: SLF001
+            "precision": "float64" if jax.config.read("jax_enable_x64") else "float32",
+            "pylcm_version": _version.__version__,
+            "pylcm_source_sha256": _pylcm_source_sha256(),
+            "solve_config": {
+                "invariant_block_widths": dict(
+                    sorted(execution.invariant_block_widths.items())
+                ),
+                "invariant_block_schedule": execution.invariant_block_schedule.value,
+                "sharded_states": sorted(execution.sharded_states),
+                "axis_widths": dict(sorted(execution.axis_widths.items())),
+                "axis_widths_by_regime": {
+                    regime: dict(sorted(widths.items()))
+                    for regime, widths in sorted(
+                        execution.axis_widths_by_regime.items()
+                    )
+                },
+                "covered_axes": sorted(execution.covered_axes),
+                "simulation_sharding": execution.simulation_sharding,
+                "donate_buffers": execution.donate_buffers,
             },
-            "covered_axes": sorted(execution.covered_axes),
-            "simulation_sharding": execution.simulation_sharding,
-            "donate_buffers": execution.donate_buffers,
-        },
-    }
+        }
+    )
 
 
 @functools.cache
@@ -773,7 +800,7 @@ def _fail_if_identity_differs(
     *,
     model: Model,
     plan: ComponentJobPlan,
-    identity: Mapping[str, JSONValue],
+    identity: frozendict[str, FrozenJSONValue],
     source: PlanParticipant,
 ) -> None:
     """Refuse a model, parameters or build that do not reproduce the plan's."""
@@ -835,7 +862,8 @@ def _n_agents(*, initial_conditions: UserInitialConditions | pd.DataFrame) -> in
     """Return the number of agents of a population."""
     if isinstance(initial_conditions, pd.DataFrame):
         return len(initial_conditions)
-    return len(next(iter(initial_conditions.values())))
+    (count,) = {len(column) for column in initial_conditions.values()}
+    return count
 
 
 def _initial_conditions_sha256(
@@ -886,7 +914,7 @@ def _planned_rows(
         holding each code, in grid order.
 
     """
-    route = next(iter(model._regimes.values())).simulation.programs.grouping  # noqa: SLF001
+    route = model._regimes[model._regime_names_by_id[0]].simulation.programs.grouping  # noqa: SLF001
     if route is None:
         msg = "Simulating component jobs require the model's invariant agent grouping."
         raise ExecutionPlanningError(msg)
@@ -917,37 +945,41 @@ def _planned_rows(
 def _job_row_checksum(*, job: int, codes: tuple[int, ...], rows: np.ndarray) -> str:
     """Checksum the ordered original rows owned by one planned job."""
     return array_checksum(
-        identity={"kind": "component-job-rows", "job": job, "codes": list(codes)},
+        identity=frozendict({"kind": "component-job-rows", "job": job, "codes": codes}),
         array=rows,
     )
 
 
-def _execution_record(*, model: Model, log_level: LogLevel) -> dict[str, JSONValue]:
+def _execution_record(
+    *, model: Model, log_level: LogLevel
+) -> frozendict[str, FrozenJSONValue]:
     """Record the actual compiler, execution mode, native build and device budget."""
     execution = model._execution  # noqa: SLF001
     devices = [device for device in jax.devices() if device.id in execution.device_ids]
     native_manifest = _installed_native_directory() / "native-manifest.json"
-    return {
-        "backend": jax.default_backend(),
-        "device_kinds": sorted({device.device_kind for device in devices}),
-        "n_devices": len(execution.device_ids),
-        "device_memory_bytes": execution.device_memory_bytes,
-        "jax_version": jax.__version__,
-        "jaxlib_version": jaxlib.__version__,
-        "xla_flags": os.environ.get("XLA_FLAGS", ""),
-        "log_level": log_level,
-        "enable_jit": model.enable_jit,
-        "jax_disable_jit": bool(jax.config.jax_disable_jit),
-        "jax_default_prng_impl": jax.config.jax_default_prng_impl,
-        "jax_random_seed_offset": jax.config.jax_random_seed_offset,
-        "jax_threefry_partitionable": jax.config.jax_threefry_partitionable,
-        "action_partitions": dict(sorted(execution.action_partitions.items())),
-        "native_build_fingerprint": (
-            json.loads(native_manifest.read_bytes())["fingerprint"]
-            if native_manifest.is_file()
-            else None
-        ),
-    }
+    return freeze_json(
+        {
+            "backend": jax.default_backend(),
+            "device_kinds": sorted({device.device_kind for device in devices}),
+            "n_devices": len(execution.device_ids),
+            "device_memory_bytes": execution.device_memory_bytes,
+            "jax_version": jax.__version__,
+            "jaxlib_version": jaxlib.__version__,
+            "xla_flags": os.environ.get("XLA_FLAGS", ""),
+            "log_level": log_level,
+            "enable_jit": model.enable_jit,
+            "jax_disable_jit": bool(jax.config.jax_disable_jit),
+            "jax_default_prng_impl": jax.config.jax_default_prng_impl,
+            "jax_random_seed_offset": jax.config.jax_random_seed_offset,
+            "jax_threefry_partitionable": jax.config.jax_threefry_partitionable,
+            "action_partitions": dict(sorted(execution.action_partitions.items())),
+            "native_build_fingerprint": (
+                json.loads(native_manifest.read_bytes())["fingerprint"]
+                if native_manifest.is_file()
+                else None
+            ),
+        }
+    )
 
 
 def _solve_job(
@@ -969,27 +1001,34 @@ def _solve_job(
         memory=model._transition_memory(flat_params=flat_params),  # noqa: SLF001
         producers=model._simulate_entry_operations,  # noqa: SLF001
     )
-    preparation = model._prepare_solution(  # noqa: SLF001
+    preparation, _ = model._prepare_solution(  # noqa: SLF001
         flat_params=flat_params,
         log=log,
         retention=ResultRetention.VALUES_AND_REPLAY,
         process_grid_resolver=None,
         call_id=None,
+        validation_materializer=None,
     )
-    with selected_components(codes=codes):
-        schedule = model._component_schedule(  # noqa: SLF001
-            preparation=preparation,
-            flat_params=flat_params,
-            log=log,
-            max_compilation_workers=max_compilation_workers,
-            process_grid_resolver=None,
-            call_id=None,
-        )
+    schedule, _ = model._component_schedule(  # noqa: SLF001
+        preparation=preparation,
+        codes=codes,
+        flat_params=flat_params,
+        log=log,
+        max_compilation_workers=max_compilation_workers,
+        process_grid_resolver=None,
+        call_id=None,
+        validation_materializer=None,
+    )
+    progress = ComponentProgress()
     for component in schedule.components:
-        blocks = schedule.solve_component(code=component.code)
-        schedule.retain_component(code=component.code, blocks=blocks)
-    schedule.flush_feasibility_warnings()
-    return schedule.retained
+        blocks, progress = schedule.solve_component(
+            code=component.code, progress=progress
+        )
+        progress = schedule.retain_component(
+            code=component.code, blocks=blocks, progress=progress
+        )
+    schedule.flush_feasibility_warnings(progress=progress)
+    return schedule.retention(progress=progress)
 
 
 def _simulate_job(
@@ -1003,47 +1042,55 @@ def _simulate_job(
     max_compilation_workers: int | None,
 ) -> tuple[RetainedComponentValues, FragmentPanel]:
     """Solve the job's codes while simulating their agents; return both."""
-    with selected_components(codes=codes) as selection:
-        result = model.simulate(
-            params=params,
-            initial_conditions=cast("UserInitialConditions", initial_conditions),
-            solution=None,
-            seed=plan.seed,
-            log_level=log_level,
-            max_compilation_workers=max_compilation_workers,
-        )
+    result, retained = model._simulate_codes(  # noqa: SLF001
+        params=params,
+        initial_conditions=cast("UserInitialConditions", initial_conditions),
+        solution=None,
+        seed=plan.seed,
+        log_level=log_level,
+        max_compilation_workers=max_compilation_workers,
+        component_codes=codes,
+    )
+    if retained is None:
+        msg = "A selected simulation returned no retention of its codes."
+        raise ExecutionPlanningError(msg)
     rows = result._agent_rows  # noqa: SLF001
     if rows is None:
         msg = "A selected simulation did not report the rows it simulated."
         raise ExecutionPlanningError(msg)
     raw_results = result.raw_results
-    leaves = {
-        address: leaf
-        for regime, periods in raw_results.items()
-        for period, data in periods.items()
-        for address, leaf in _data_leaves(regime=regime, period=period, data=data)
-    }
+    regimes = tuple(
+        (regime, tuple(sorted(int(period) for period in raw_results[regime])))
+        for regime in model._regime_names_by_id  # noqa: SLF001 - component publication uses the model layout
+        if regime in raw_results
+    )
+    if len(regimes) != len(raw_results):
+        raise SolutionIntegrityError("A component job returned an unknown regime.")
+    entries = tuple(
+        pair
+        for regime, periods in regimes
+        for period in periods
+        for pair in _data_leaves(
+            regime=regime, period=period, data=raw_results[regime][period]
+        )
+    )
     devices = _selected_devices(model=model)
-    # One transfer for every leaf; a tuple keeps the addresses in their order.
-    host_leaves = jax.device_get(tuple(leaves.values()))
-    return selection.retained, FragmentPanel(
+    host_leaves = jax.device_get(tuple(leaf for _, leaf in entries))
+    return retained, FragmentPanel(
         n_agents=cast("int", plan.n_agents),
         agent_batch_size=int(cast("int", result._agent_batch_size)),  # noqa: SLF001
-        rows=np.asarray(rows, dtype=np.int64),
-        regimes=tuple(
-            (regime, tuple(int(period) for period in periods))
-            for regime, periods in raw_results.items()
-        ),
-        leaves=MappingProxyType(
+        rows=frozen_host_array(np.array(rows, dtype=np.int64)),
+        regimes=regimes,
+        leaves=frozendict(
             {
-                address: np.asarray(leaf)
-                for address, leaf in zip(leaves, host_leaves, strict=True)
+                address: read_only_host_array(value=leaf)
+                for (address, _), leaf in zip(entries, host_leaves, strict=True)
             }
         ),
-        layouts=MappingProxyType(
+        layouts=frozendict(
             {
-                address: MappingProxyType(_leaf_layout(leaf=leaf, devices=devices))
-                for address, leaf in leaves.items()
+                address: _leaf_layout(leaf=leaf, devices=devices)
+                for address, leaf in entries
             }
         ),
     )
@@ -1059,8 +1106,8 @@ def _data_leaves(
         name = PERSISTED_FIELD_NAMES.get(field.name, field.name)
         if isinstance(value, Mapping):
             leaves.extend(
-                ((regime, int(period), name, str(key)), leaf)
-                for key, leaf in value.items()
+                ((regime, int(period), name, str(key)), value[key])
+                for key in sorted(value)
             )
         else:
             leaves.append(((regime, int(period), name, None), value))
@@ -1068,7 +1115,7 @@ def _data_leaves(
 
 
 def _complete_fragments(
-    *, plan: ComponentJobPlan, execution: Mapping[str, JSONValue]
+    *, plan: ComponentJobPlan, execution: frozendict[str, FrozenJSONValue]
 ) -> tuple[Fragment, ...]:
     """Return one verified fragment per job, in job order.
 
@@ -1144,9 +1191,9 @@ def _complete_fragments(
         if job not in by_job and job not in failed
     )
     reported = [
-        f"{kind}: " + "; ".join(entries)
-        for kind, entries in problems.items()
-        if entries
+        f"{kind}: " + "; ".join(problems[kind])
+        for kind in ("failed", "duplicated", "stale", "missing")
+        if problems[kind]
     ]
     if reported:
         msg = (
@@ -1163,7 +1210,7 @@ def _complete_fragments(
 
 
 def _fail_if_execution_differs(
-    *, fragments: tuple[Fragment, ...], execution: Mapping[str, JSONValue]
+    *, fragments: tuple[Fragment, ...], execution: frozendict[str, FrozenJSONValue]
 ) -> None:
     """Require all workers to reproduce the collector's admitted execution."""
     executions = {
@@ -1174,7 +1221,7 @@ def _fail_if_execution_differs(
             "The jobs ran on different kinds of execution, whose values need not "
             "agree bit for bit: "
             + "; ".join(
-                f"job {fragment.job}: {dict(fragment.execution)!r}"
+                f"job {fragment.job}: {thaw_json(fragment.execution)!r}"
                 for fragment in fragments
             )
             + ". Rerun the jobs on one kind of node."
@@ -1194,9 +1241,9 @@ def _retain_fragments(
     retained: RetainedComponentValues,
     fragments: tuple[Fragment, ...],
     plan: ComponentJobPlan,
-    value_dtypes: Mapping[Coordinate, str],
-) -> None:
-    """Hand every code's verified blocks to the retention, in grid order.
+    value_dtypes: frozendict[Coordinate, str],
+) -> RetainedComponentValues:
+    """Return `retained` with every code's verified blocks added, in grid order.
 
     Raises:
         SolutionIntegrityError: A block's dtype is not the model's value dtype.
@@ -1204,16 +1251,16 @@ def _retain_fragments(
     """
     # Fragment.values maps original codes to arrays, rather than pandas columns.
     blocks_by_code = {
-        code: fragment.values[code]  # noqa: PD011
+        code: (fragment.coordinates, fragment.values[code])  # noqa: PD011
         for fragment in fragments
         for code in fragment.codes
     }
     for code in plan.codes:
-        blocks = blocks_by_code[code]
+        coordinates, blocks = blocks_by_code[code]
         mismatched = [
             coordinate
-            for coordinate, block in blocks.items()
-            if str(block.dtype) != value_dtypes[coordinate]
+            for coordinate in coordinates
+            if str(blocks[coordinate].dtype) != value_dtypes[coordinate]
         ]
         if mismatched:
             msg = (
@@ -1221,7 +1268,29 @@ def _retain_fragments(
                 "the model's value dtype at this precision."
             )
             raise SolutionIntegrityError(msg)
-        retained.retain_host(code=code, blocks=blocks)
+        retained = retained.retain_host(
+            code=code, blocks=blocks, coordinates=coordinates
+        )
+    return retained
+
+
+def _planned_population(
+    *, plan: ComponentJobPlan
+) -> tuple[int, tuple[str, ...], tuple[int, ...]]:
+    """Return a simulating plan's agent count, job row digests and code counts.
+
+    Raises:
+        SolutionIntegrityError: The plan does not simulate.
+
+    """
+    if (
+        plan.n_agents is None
+        or plan.job_rows_sha256 is None
+        or plan.code_counts is None
+    ):
+        msg = f"The component plan in {plan.directory} does not simulate."
+        raise SolutionIntegrityError(msg)
+    return plan.n_agents, plan.job_rows_sha256, plan.code_counts
 
 
 def _collected_simulation(
@@ -1231,7 +1300,7 @@ def _collected_simulation(
     plan: ComponentJobPlan,
     fragments: tuple[Fragment, ...],
     solution: SolutionResult,
-    value_dtypes: Mapping[Coordinate, str],
+    value_dtypes: frozendict[Coordinate, str],
 ) -> SimulationResult:
     """Restore every job's rows to one panel of the whole population.
 
@@ -1247,7 +1316,7 @@ def _collected_simulation(
     if len(panels) != len(fragments):
         msg = "Every fragment of a simulating plan holds a panel; one does not."
         raise SolutionIntegrityError(msg)
-    job_rows_sha256 = cast("tuple[str, ...]", plan.job_rows_sha256)
+    n_agents, job_rows_sha256, counts = _planned_population(plan=plan)
     for fragment, panel in zip(fragments, panels, strict=True):
         if (
             _job_row_checksum(job=fragment.job, codes=fragment.codes, rows=panel.rows)
@@ -1255,7 +1324,6 @@ def _collected_simulation(
         ):
             msg = f"Job {fragment.job} holds rows other than its planned original rows."
             raise SolutionIntegrityError(msg)
-        counts = cast("tuple[int, ...]", plan.code_counts)
         planned = sum(counts[plan.codes.index(code)] for code in fragment.codes)
         if len(panel.rows) != planned:
             msg = (
@@ -1263,7 +1331,6 @@ def _collected_simulation(
                 f"{planned} agents the plan counts for codes {fragment.codes!r}."
             )
             raise SolutionIntegrityError(msg)
-    n_agents = cast("int", plan.n_agents)
     rows = np.concatenate([panel.rows for panel in panels])
     covered = np.zeros(n_agents, dtype=np.int64)
     np.add.at(covered, rows[(rows >= 0) & (rows < n_agents)], 1)
@@ -1284,7 +1351,7 @@ def _collected_simulation(
     structures = {
         (
             panel.regimes,
-            tuple(
+            frozenset(
                 (address, leaf.dtype.str, leaf.shape[1:])
                 for address, leaf in panel.leaves.items()
             ),
@@ -1295,10 +1362,11 @@ def _collected_simulation(
         msg = "The jobs' panels disagree in regimes, periods, leaves or dtypes."
         raise SolutionIntegrityError(msg)
     template = populated[0]
+    (width,) = widths
     shardings = _reference_shardings(
         model=model,
         plan=plan,
-        width=next(iter(widths)),
+        width=width,
         populated=populated,
     )
     fields_by_cell: dict[
@@ -1312,12 +1380,19 @@ def _collected_simulation(
         fields_by_cell.setdefault((regime, period), {}).setdefault(field_name, {})[
             key
         ] = jax.device_put(full, shardings[address])
-    raw_results = MappingProxyType(
+    raw_results = frozendict(
         {
-            regime: MappingProxyType(
+            regime: frozendict(
                 {
                     period: _rebuild_data(
-                        fields_by_name=fields_by_cell.get((regime, period), {})
+                        fields_by_name=frozendict(
+                            {
+                                name: frozendict(keyed)
+                                for name, keyed in fields_by_cell.get(
+                                    (regime, period), {}
+                                ).items()
+                            }
+                        )
                     )
                     for period in periods
                 }
@@ -1326,11 +1401,11 @@ def _collected_simulation(
         }
     )
     regimes = model._regimes  # noqa: SLF001
-    result = SimulationResult(
+    return SimulationResult(
         raw_results=raw_results,
         regimes=regimes,
         flat_params=flat_params,
-        step_to_regime_to_V_arr=solution.values,
+        step_to_regime_to_V_arr=cast("ValueStore", solution.values),
         ages=model._time,  # noqa: SLF001
         simulation_output_dtypes=model.simulation_output_dtypes,
         agent_batch_size=widths.pop(),
@@ -1339,15 +1414,16 @@ def _collected_simulation(
             for regime_name, regime in regimes.items()
             if regime.simulation.replay_route.consumer_route == "nnbegm_nested"
         ),
-        randomness={
-            "address_version": RANDOM_ADDRESS_VERSION,
-            "prng_impl": "threefry2x32",
-            "taste_prng_impl": "threefry2x32",
-            "precision": cast("str", plan.identity["precision"]),
-        },
+        randomness=frozendict(
+            {
+                "address_version": RANDOM_ADDRESS_VERSION,
+                "prng_impl": "threefry2x32",
+                "taste_prng_impl": "threefry2x32",
+                "precision": cast("str", plan.identity["precision"]),
+            }
+        ),
+        solution=solution,
     )
-    result._solution = solution  # noqa: SLF001
-    return result
 
 
 def _reference_shardings(
@@ -1356,7 +1432,7 @@ def _reference_shardings(
     plan: ComponentJobPlan,
     width: int,
     populated: tuple[FragmentPanel, ...],
-) -> MappingProxyType[LeafAddress, jax.sharding.Sharding]:
+) -> frozendict[LeafAddress, jax.sharding.Sharding]:
     """Return, per raw leaf, where the single-process simulation leaves it.
 
     The single-process simulation cuts each code's agents into chunks of
@@ -1369,9 +1445,8 @@ def _reference_shardings(
             on the selected devices, or does not fit its leaf.
 
     """
-    n_chunks = sum(
-        -(-count // width) for count in cast("tuple[int, ...]", plan.code_counts)
-    )
+    _, _, counts = _planned_population(plan=plan)
+    n_chunks = sum(-(-count // width) for count in counts)
     template = populated[0]
     if n_chunks > 1:
         host = chunk_host_device(
@@ -1380,7 +1455,7 @@ def _reference_shardings(
                 device_ids=model._execution.device_ids,  # noqa: SLF001
             )
         )
-        return MappingProxyType(
+        return frozendict(
             {
                 address: jax.sharding.make_single_device_sharding(host)
                 for address in template.leaves
@@ -1409,7 +1484,7 @@ def _reference_shardings(
             )
             raise SolutionIntegrityError(msg) from error
         shardings[address] = sharding
-    return MappingProxyType(shardings)
+    return frozendict(shardings)
 
 
 def _selected_devices(*, model: Model) -> tuple[jax.Device, ...]:
@@ -1422,7 +1497,7 @@ def _selected_devices(*, model: Model) -> tuple[jax.Device, ...]:
 
 def _leaf_layout(
     *, leaf: ValueND, devices: tuple[jax.Device, ...]
-) -> dict[str, JSONValue]:
+) -> frozendict[str, JSONValue]:
     """Describe one raw leaf's layout in positions of the selected devices.
 
     A layout on devices outside the selection or of an unsupported sharding is
@@ -1431,14 +1506,16 @@ def _leaf_layout(
     sharding = leaf.sharding
     position = {device: index for index, device in enumerate(devices)}
     if not sharding.device_set <= set(devices):
-        return {"kind": "outside_selection"}
+        return frozendict({"kind": "outside_selection"})
     if jax.sharding.is_single_device_sharding(sharding):
         (device,) = sharding.device_set
-        return {
-            "kind": "single_device",
-            "device": position[device],
-            "memory_kind": sharding.memory_kind,
-        }
+        return frozendict(
+            {
+                "kind": "single_device",
+                "device": position[device],
+                "memory_kind": sharding.memory_kind,
+            }
+        )
     if isinstance(sharding, jax.sharding.NamedSharding):
         mesh = sharding.mesh
         spec: list[JSONValue] = []
@@ -1450,20 +1527,22 @@ def _leaf_layout(
             ):
                 spec.append(list(entry))
             else:
-                return {"kind": "unsupported", "sharding": repr(sharding)}
-        return {
-            "kind": "named",
-            "mesh_shape": [int(size) for size in mesh.devices.shape],
-            "mesh_devices": [position[device] for device in mesh.devices.flat],
-            "axis_names": [str(name) for name in mesh.axis_names],
-            "spec": spec,
-            "memory_kind": sharding.memory_kind,
-        }
-    return {"kind": "unsupported", "sharding": type(sharding).__name__}
+                return frozendict({"kind": "unsupported", "sharding": repr(sharding)})
+        return frozendict(
+            {
+                "kind": "named",
+                "mesh_shape": [int(size) for size in mesh.devices.shape],
+                "mesh_devices": [position[device] for device in mesh.devices.flat],
+                "axis_names": [str(name) for name in mesh.axis_names],
+                "spec": spec,
+                "memory_kind": sharding.memory_kind,
+            }
+        )
+    return frozendict({"kind": "unsupported", "sharding": type(sharding).__name__})
 
 
 def _sharding_from_layout(
-    *, layout: Mapping[str, JSONValue], devices: tuple[jax.Device, ...]
+    *, layout: frozendict[str, JSONValue], devices: tuple[jax.Device, ...]
 ) -> jax.sharding.Sharding:
     """Rebuild a recorded layout on the selected devices.
 
@@ -1529,18 +1608,25 @@ def _validate_raw_fields(
     *,
     model: Model,
     panels: tuple[FragmentPanel, ...],
-    value_dtypes: Mapping[Coordinate, str],
+    value_dtypes: frozendict[Coordinate, str],
 ) -> None:
     """Require model-owned raw cells, names and fixed-field representations."""
     regimes = model._regimes  # noqa: SLF001
     forward = forward_regimes_by_period(regimes=regimes, n_steps=model.n_steps)
     expected_regimes = tuple(
-        (name, tuple(step for step, active in enumerate(forward) if name in active))
-        for name in regimes
+        (
+            name,
+            tuple(
+                step
+                for step, active in enumerate(forward)
+                if any(key == name for key, _ in active)
+            ),
+        )
+        for name in model._regime_names_by_id  # noqa: SLF001 - component publication uses the model layout
     )
     expected: set[LeafAddress] = set()
     for step, active in enumerate(forward):
-        for name, regime in active.items():
+        for name, regime in active:
             expected.update(
                 (name, step, field_name, None)
                 for field_name in (
@@ -1588,19 +1674,23 @@ def _validate_raw_fields(
 
 
 def _rebuild_data(
-    *, fields_by_name: Mapping[str, Mapping[str | None, jax.Array]]
+    *, fields_by_name: frozendict[str, frozendict[str | None, jax.Array]]
 ) -> PeriodRegimeSimulationData:
     """Rebuild one regime-period's raw result from its collected leaves.
 
     An array field has its leaf under the key `None`; a mapping field has one
     leaf per entry, in the entries' order, and none when it is empty.
     """
-    values: dict[str, ValueND | MappingProxyType[str, ValueND]] = {}
+    values: dict[str, ValueND | frozendict[str, ValueND]] = {}
     for field in fields(PeriodRegimeSimulationData):
         keyed = fields_by_name.get(
             PERSISTED_FIELD_NAMES.get(field.name, field.name), {}
         )
         values[field.name] = (
-            keyed[None] if None in keyed else MappingProxyType(dict(keyed))
+            keyed[None]
+            if None in keyed
+            else frozendict(
+                {key: leaf for key, leaf in keyed.items() if key is not None}
+            )
         )
     return PeriodRegimeSimulationData(**values)  # ty: ignore[invalid-argument-type]

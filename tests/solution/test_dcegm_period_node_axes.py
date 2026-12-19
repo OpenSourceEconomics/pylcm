@@ -1,8 +1,7 @@
 """A DC-EGM period group owns the actual stochastic mesh it integrates."""
 
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable
 from pathlib import Path
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -10,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import _lcm.solution.dcegm as dcegm_consumer
 from _lcm.egm import step
 from _lcm.execution.core_program import core_program_graph
 from _lcm.solution.dcegm import EGMStepBuild
@@ -33,7 +33,13 @@ from lcm.regime import Regime
 from lcm.solver_api import ResultRetention, SolutionResult
 from lcm.solvers import DCEGM, STOCHASTIC_NODE_AXIS, RFCEnvelope
 from lcm.transition import AgeCaseLaw, AgeSelector
-from lcm.typing import FloatND, RegimeName, ScalarInt, UserParams
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    RegimeName,
+    ScalarInt,
+    UserParams,
+)
 from tests.conftest import assert_agrees_to_ulp
 from tests.solution._nbegm_direct_oracle import ride_along_kernel
 from tests.solution.test_dcegm_axis_width_policy import (
@@ -59,7 +65,7 @@ class _SolveKwargs(TypedDict):
 class _StepKwargs(TypedDict):
     solver: step._BoundDCEGM
     regime_name: RegimeName
-    user_regimes: Mapping[RegimeName, step.UserRegime]
+    user_regimes: frozendict[RegimeName, step.UserRegime]
     laws: step.RegimeLaws
     functions: step.EconFunctionsMapping
     koopmans_aggregator: step.EconFunction
@@ -68,23 +74,20 @@ class _StepKwargs(TypedDict):
     transitions: step.TransitionFunctionsMapping
     transition_plans: step.TargetTransitionPlans
     compute_regime_transition_probs: step.RegimeTransitionFunction
-    regime_to_v_interpolation_info: MappingProxyType[
-        RegimeName, step.VInterpolationInfo
-    ]
+    regime_to_v_interpolation_info: frozendict[RegimeName, step.VInterpolationInfo]
     solution_reachability: step.PhaseReachability
     flat_param_names: frozenset[step.QualifiedName]
-    regime_to_flat_param_names: MappingProxyType[RegimeName, frozenset[str]]
+    regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]]
     state_action_space: step.StateActionSpace
     has_taste_shocks: bool
     period_to_regime_v_interp: NotRequired[
-        MappingProxyType[int, MappingProxyType[RegimeName, step.VInterpolationInfo]]
-        | None
+        frozendict[int, frozendict[RegimeName, step.VInterpolationInfo]] | None
     ]
     period_to_regime_grid_signature: NotRequired[
-        MappingProxyType[int, MappingProxyType[RegimeName, Hashable]] | None
+        frozendict[int, frozendict[RegimeName, Hashable]] | None
     ]
     period_to_user_regimes: NotRequired[
-        MappingProxyType[int, Mapping[RegimeName, step.UserRegime]] | None
+        frozendict[int, frozendict[RegimeName, step.UserRegime]] | None
     ]
     age_values: FloatND | step.IntND
 
@@ -119,7 +122,7 @@ def two_health() -> FloatND:
     return jnp.asarray([0.4, 0.6])
 
 
-def final_bequest(wealth: FloatND) -> FloatND:
+def final_bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth + 1.0)
 
 
@@ -156,7 +159,7 @@ def _model(
         if (selected := tuple(age for age in ages if age in parent_ages))
     }
     parent = ConsumptionSavingsRegime(
-        states={"wealth": grid, "health": DiscreteGrid(Health)},
+        states={"wealth": grid, "health": DiscreteGrid(category_class=Health)},
         actions={"consumption": LinSpacedGrid(start=0.1, stop=20.0, n_points=5)},
         state_transitions={
             "wealth": next_wealth,
@@ -191,7 +194,10 @@ def _model(
                 state_transitions={"wealth": next_wealth, "health": {}},
             ),
             "old": parent.replace(
-                states={"wealth": grid, "health": DiscreteGrid(old_domain)},
+                states={
+                    "wealth": grid,
+                    "health": DiscreteGrid(category_class=old_domain),
+                },
                 state_transitions={"wealth": next_wealth, "health": {}},
             ),
             "dead": Regime(
@@ -231,6 +237,7 @@ def test_period_groups_keep_their_actual_child_health_extents(
         return build
 
     monkeypatch.setattr(step, "build_egm_step_functions", observe)
+    monkeypatch.setattr(dcegm_consumer, "build_egm_step_functions", observe)
     model = _model(short_old_health=short_old_health)
     assert recorded["parent"] == {
         0: (("health", 3),),
@@ -259,7 +266,7 @@ def test_period_groups_keep_their_actual_child_health_extents(
 
 def test_conflicting_target_meshes_within_one_group_remain_refused() -> None:
     with pytest.raises(
-        ExecutionPlanningError, match="under one target and 3 under 'young'"
+        ExecutionPlanningError, match="3 nodes under one target and 2 under 'old'"
     ):
         _model(short_old_health=True, overlapping_children=True)
 

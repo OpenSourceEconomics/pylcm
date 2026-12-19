@@ -145,7 +145,7 @@ def test_native_conditional_action_exports_and_independently_checks() -> None:
         regimes={
             "alive": Regime(
                 actions={
-                    "labor": DiscreteGrid(Labor),
+                    "labor": DiscreteGrid(category_class=Labor),
                     "hours": ConditionalAction(
                         grid=LinSpacedGrid(start=0.0, stop=1.0, n_points=2),
                         active_when={"labor": Labor.yes},

@@ -17,8 +17,7 @@ requests always yield the same placement.
 
 import dataclasses
 import math
-from collections.abc import Hashable, Mapping, Sequence
-from types import MappingProxyType
+from collections.abc import Hashable
 
 from _lcm.typing import RegimeName
 from lcm.exceptions import ExecutionPlanningError
@@ -55,7 +54,7 @@ class PlacementRequest:
 class SubmeshPlacement:
     """The device ids each regime's nodes run on."""
 
-    device_ids_by_regime: MappingProxyType[RegimeName, tuple[int, ...]]
+    device_ids_by_regime: frozendict[RegimeName, tuple[int, ...]]
     """Device ids per regime, ascending; one id for a single-device regime."""
 
     n_devices: int
@@ -77,7 +76,7 @@ class SubmeshPlacement:
         return tuple(sorted(self.device_ids_by_regime.items()))
 
 
-def mesh_size_for_extents(*, extents: Sequence[int], n_devices: int) -> int:
+def mesh_size_for_extents(*, extents: tuple[int, ...], n_devices: int) -> int:
     """Return the number of devices a regime's distributed grids define.
 
     One distributed grid runs on the largest divisor of its extent that does not
@@ -104,7 +103,7 @@ def mesh_size_for_extents(*, extents: Sequence[int], n_devices: int) -> int:
 
 
 def plan_submesh_placement(
-    *, requests: Sequence[PlacementRequest], n_devices: int
+    *, requests: tuple[PlacementRequest, ...], n_devices: int
 ) -> SubmeshPlacement:
     """Assign every regime its device ids.
 
@@ -152,11 +151,13 @@ def plan_submesh_placement(
         if free:
             device = free[0]
         else:
-            device = min(range(n_devices), key=_FootprintRank(footprint=footprint))
+            device = min(
+                range(n_devices), key=_FootprintRank(footprint=frozendict(footprint))
+            )
         device_ids[request.regime_name] = (device,)
         footprint[device] += request.template_bytes
     return SubmeshPlacement(
-        device_ids_by_regime=MappingProxyType(device_ids), n_devices=n_devices
+        device_ids_by_regime=frozendict(device_ids), n_devices=n_devices
     )
 
 
@@ -185,7 +186,7 @@ def _device_block_size(*, request: PlacementRequest, n_devices: int) -> int:
 class _FootprintRank:
     """Rank devices by planned footprint, then by id; a key for `min`."""
 
-    footprint: Mapping[int, int]
+    footprint: frozendict[int, int]
     """Bytes already planned for each device id."""
 
     def __call__(self, device: int) -> tuple[int, int]:

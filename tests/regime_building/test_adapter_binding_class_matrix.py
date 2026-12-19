@@ -13,12 +13,22 @@ plain-reader and local-int32-code controls live in
 omitted-candidate bound.
 """
 
+from typing import TypeAliasType
+
 import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from lcm import AgeGrid, DiscreteGrid, Model, NormalIIDProcess, Regime
-from lcm.typing import DiscreteState, FloatND, UserFunction, ValueND
+from lcm.exceptions import ModelInitializationError
+from lcm.typing import (
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    UserFunction,
+    ValueND,
+)
 from tests.regime_building.test_process_value_adapter_context import (
     BinaryChoice,
     RegimeIds,
@@ -32,6 +42,15 @@ def _make_payoff(center: float) -> UserFunction:
     return payoff
 
 
+def _make_role_payoff(*, center: float, alias: TypeAliasType) -> UserFunction:
+    """Return the payoff with `z` annotated by the role alias of its reader."""
+
+    def payoff(*, z: alias, k_code: DiscreteState) -> FloatND:  # ty: ignore[invalid-type-form]
+        return -((z - center) ** 2) + 0.0 * k_code
+
+    return payoff
+
+
 @pytest.mark.parametrize("center", [3.0, 10.0, 17.0])
 @pytest.mark.parametrize("foreign_kind", ["state", "action"])
 @pytest.mark.parametrize("shared", [False, True], ids=["distinct", "shared"])
@@ -40,8 +59,19 @@ def _make_payoff(center: float) -> UserFunction:
 def test_complete_binding_is_invariant_under_callable_reuse(
     *, center: float, foreign_kind: str, shared: bool, reverse: bool, enable_jit: bool
 ) -> None:
-    process_reader = _make_payoff(center)
-    foreign_reader = process_reader if shared else _make_payoff(center)
+    process_reader = (
+        _make_payoff(center)
+        if shared
+        else _make_role_payoff(center=center, alias=ContinuousState)
+    )
+    foreign_reader = (
+        process_reader
+        if shared
+        else _make_role_payoff(
+            center=center,
+            alias=DiscreteState if foreign_kind == "state" else DiscreteAction,
+        )
+    )
     a = Regime(
         states={
             "z": NormalIIDProcess(
@@ -67,6 +97,28 @@ def test_complete_binding_is_invariant_under_callable_reuse(
         functions={"utility": foreign_reader},
     )
     entries = [("a", a), ("b", b)]
+    if shared:
+        # One callable cannot read `z` as a continuous process in one regime and
+        # as a discrete grid in the other: each reader needs its role alias.
+        foreign_alias = "DiscreteState" if foreign_kind == "state" else "DiscreteAction"
+        with pytest.raises(
+            ModelInitializationError,
+            match=(
+                r"(?s)regime 'a', function 'utility', argument 'z': ValueND, "
+                r"expected ContinuousState.*"
+                r"regime 'b', function 'utility', argument 'z': ValueND, "
+                rf"expected {foreign_alias}"
+            ),
+        ):
+            Model(
+                regimes=dict(reversed(entries) if reverse else entries),
+                edges={},
+                ages=AgeGrid(exact_values=(0,)),
+                initial_nodes={0: ("a", "b")},
+                regime_id_class=RegimeIds,
+                enable_jit=enable_jit,
+            )
+        return
     model = Model(
         regimes=dict(reversed(entries) if reverse else entries),
         edges={},

@@ -175,13 +175,13 @@ def _model(*, state: StateName, role: str) -> Model:
             )
         },
         regimes={
+            "target": Regime(states=states, functions={"utility": _constant_utility}),
             "source": Regime(
                 states=states,
                 state_transitions={"x": _next_x, "zz": _stay_zz, "kk": _stay_kk},
                 actions={"saving": _SAVING},
                 functions={"utility": _costly_saving},
             ),
-            "target": Regime(states=states, functions={"utility": _constant_utility}),
         },
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         regime_id_class=_RegimeId,

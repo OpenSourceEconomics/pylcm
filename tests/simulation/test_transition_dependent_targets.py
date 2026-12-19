@@ -39,7 +39,13 @@ from lcm import (
     categorical,
 )
 from lcm.result import SimulationResult
-from lcm.typing import DiscreteAction, FloatND, Period, ScalarInt
+from lcm.typing import (
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    Period,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 
@@ -62,13 +68,13 @@ class RegimeId:
 
 
 def _service_flow(
-    *, new_stock: FloatND, move: DiscreteAction, stock: FloatND
+    *, new_stock: FloatND, move: DiscreteAction, stock: DiscreteState
 ) -> FloatND:
     """NEGM service-flow utility: reads the stock CHOSEN this period."""
     return 1.0 * new_stock + 0.0 * move + 0.0 * stock
 
 
-def _flat_utility(*, stock: FloatND, move: DiscreteAction) -> FloatND:
+def _flat_utility(*, stock: DiscreteState, move: DiscreteAction) -> FloatND:
     return 0.0 * stock + 0.0 * move
 
 

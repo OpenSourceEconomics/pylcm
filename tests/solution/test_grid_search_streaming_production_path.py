@@ -8,6 +8,7 @@ import jax.numpy as jnp
 import pytest
 from numpy.testing import assert_array_equal
 
+import _lcm.solution.grid_search as grid_search_consumer
 from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     core_program_graph,
@@ -91,7 +92,7 @@ def _build_model(*, enable_jit: bool = True) -> Model:
         functions={"utility": _terminal_utility},
     )
     return Model(
-        regimes={"acting": acting, "done": done},
+        regimes={"done": done, "acting": acting},
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=RegimeId,
         enable_jit=enable_jit,
@@ -155,7 +156,7 @@ def test_public_singleton_solve_uses_streamed_action_blocks(
         action_names: tuple[ActionName, ...],
         action_grids: tuple[jax.Array, ...],
         action_sizes: tuple[int, ...],
-        fixed_kwargs: dict[ReferenceName, QAndFArg],
+        fixed_kwargs: frozendict[ReferenceName, QAndFArg],
         n_actions: int,
         block_width: int,
         block_offsets: jax.Array,
@@ -212,6 +213,9 @@ def test_eager_singleton_hard_max_never_builds_the_dense_oracle(
 
     monkeypatch.setattr(
         max_Q_over_a, "get_max_Q_over_a", guard_dense(real_get_max_Q_over_a)
+    )
+    monkeypatch.setattr(
+        grid_search_consumer, "get_max_Q_over_a", guard_dense(real_get_max_Q_over_a)
     )
     model = _build_model(enable_jit=False)
     actual = _solve_target(model=model, work=1.0, consumption=3.0)

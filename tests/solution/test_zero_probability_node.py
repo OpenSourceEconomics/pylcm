@@ -9,8 +9,6 @@ The loud failure is unaffected. A value outside the support at a node that *can*
 occur is a misspecified model and still shows up as `NaN`.
 """
 
-from collections.abc import Mapping
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -30,7 +28,13 @@ from lcm import (
     categorical,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.typing import DiscreteState, FloatND, IntND, ScalarFloat, ScalarInt
+from lcm.typing import (
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    IntND,
+    ScalarInt,
+)
 
 _PARAMS = {"source": {"koopmans_aggregator": {"discount_factor": 1.0}}}
 # The entry names 10.0 at the middle node, outside income's support.
@@ -55,7 +59,7 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _income_utility(*, income: ScalarFloat, health: DiscreteState) -> FloatND:
+def _income_utility(*, income: ContinuousState, health: DiscreteState) -> FloatND:
     return income + 0.0 * health
 
 
@@ -74,6 +78,13 @@ def _build(
 
     return Model(
         regimes={
+            "target": Regime(
+                states={
+                    "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
+                    "health": DiscreteGrid(category_class=Health),
+                },
+                functions={"utility": _income_utility},
+            ),
             "source": Regime(
                 states={},
                 state_transitions={
@@ -84,13 +95,6 @@ def _build(
                 },
                 functions={"utility": _zero_utility},
                 certainty_equivalent=certainty_equivalent,
-            ),
-            "target": Regime(
-                states={
-                    "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
-                    "health": DiscreteGrid(category_class=Health),
-                },
-                functions={"utility": _income_utility},
             ),
         },
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
@@ -305,7 +309,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         *,
         values: FloatND,
         weights: FloatND,
-        params: Mapping[str, FloatND],  # noqa: ARG002
+        params: frozendict[str, FloatND],  # noqa: ARG002
     ) -> FloatND:
         return jnp.sum(weights * values, axis=-1) / jnp.sum(weights, axis=-1)
 
@@ -315,7 +319,7 @@ class _PlainWeightedMean(CertaintyEquivalent):
         values: FloatND,
         coefficients: FloatND,
         shifts: IntND,
-        params: Mapping[str, FloatND],
+        params: frozendict[str, FloatND],
     ) -> FloatND:
         return LinearExpectation().aggregate_scaled(
             values=values, coefficients=coefficients, shifts=shifts, params=params

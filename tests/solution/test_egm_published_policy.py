@@ -90,7 +90,7 @@ def _kernel_published_policies(
     assert model.ages is not None
     backward_induction.solve(
         program_fingerprint="test_egm_published_policy",
-        flat_params=model._process_params(params),
+        flat_params=model._process_params(params=params),
         ages=model.ages,
         regimes=model._regimes,
         logger=get_logger(log_level="off"),
@@ -155,7 +155,7 @@ def test_retained_policies_are_host_resident() -> None:
     assert model.ages is not None
     result = backward_induction.solve(
         program_fingerprint="test_egm_published_policy",
-        flat_params=model._process_params({"discount_factor": 0.95}),
+        flat_params=model._process_params(params={"discount_factor": 0.95}),
         ages=model.ages,
         regimes=model._regimes,
         logger=get_logger(log_level="off"),

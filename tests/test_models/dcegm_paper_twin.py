@@ -97,7 +97,7 @@ class WorkChoice:
     retire: ScalarInt
 
 
-def crra(*, consumption: FloatND, rho: float) -> FloatND:
+def crra(*, consumption: ContinuousAction, rho: float) -> FloatND:
     return (consumption ** (1.0 - rho) - 1.0) / (1.0 - rho)
 
 
@@ -155,7 +155,7 @@ def next_wealth(
     )
 
 
-def savings(*, wealth: FloatND, consumption: ContinuousAction) -> FloatND:
+def savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
     return wealth - consumption
 
 

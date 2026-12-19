@@ -15,7 +15,6 @@ from _lcm.bellman_compiler.primitives.env import Env, EnvTable, evaluate, slice_
 from _lcm.bellman_compiler.primitives.registry import (
     EvalContext,
     Primitive,
-    register,
 )
 
 
@@ -37,10 +36,17 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
         if not f.coords:
             return tb.etable(v=arr, axes=f.read_axes)
         # joint read of every interpolated axis, as GridSearch: one map_coordinates
-        coords = {
-            i: (evaluate(fn=fn, scope=sc, grids=grids, period=period), sc)
-            for i, fn, sc, _, _ in f.coords
-        }
+        coords = frozendict(
+            {
+                i: (
+                    evaluate(
+                        fn=fn, scope=sc, grids=grids, period=period, params=ctx.params
+                    ),
+                    sc,
+                )
+                for i, fn, sc, _, _ in f.coords
+            }
+        )
         # the axes the read depends on (V''s plain axes and the coordinates'); a
         # declared axis beyond those (all states and actions, with `scopes` off)
         # is broadcast by name downstream
@@ -52,14 +58,14 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
             axes=f.read_axes,
             coords=coords,
             out_axes=have,
-            pinned=[c[0] for c in f.coords if c[3]],
+            pinned=tuple(c[0] for c in f.coords if c[3]),
         )
         return tb.etable(v=out, axes=have)
     if f.fn is None:
         msg = f"factor {f.id} has no function"
         raise ValueError(msg)
     scope = tuple(a for a in step.axes if a != f.out_var)
-    val = evaluate(fn=f.fn, scope=scope, grids=grids, period=period)
+    val = evaluate(fn=f.fn, scope=scope, grids=grids, period=period, params=ctx.params)
     if f.kind == "mask":
         return tb.Table(None, scope, val.astype(bool))
     if f.kind not in ("weight", "regime_weight", "discount", "outer_weight"):
@@ -78,8 +84,12 @@ def _build(  # noqa: C901, PLR0911 - one branch per factor kind
     if f.extend is not None:
         # beyond the outer nodes, pylcm's linear extension of the
         # continuation: w + d * (w - neighbour) (d = 0 between nodes)
-        nb = evaluate(fn=f.extend[0], scope=scope, grids=grids, period=period)
-        dist = evaluate(fn=f.extend[1], scope=scope, grids=grids, period=period)
+        nb = evaluate(
+            fn=f.extend[0], scope=scope, grids=grids, period=period, params=ctx.params
+        )
+        dist = evaluate(
+            fn=f.extend[1], scope=scope, grids=grids, period=period, params=ctx.params
+        )
         return tb.Weight(
             w=val + jnp.asarray(dist)[..., None] * (val - nb),
             axes=(*scope, f.out_var),
@@ -107,10 +117,13 @@ def _table_bytes(*, ir: BellmanIR, step: Step) -> int:
     return n * 8
 
 
-def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
+def _temp_bytes(
+    *, ir: BellmanIR, step: Step, inputs: tuple[Step, ...], workspace: int | None
+) -> int:
     """A chunked evaluation keeps its padded output while slicing it, and a chunk of
-    the body's intermediates (measured by XLA, see `codegen.attach_chunk_workspace`);
-    a joint read keeps per point and corner an int32 index and a value."""
+    the body's intermediates (`workspace`, measured by XLA, see
+    `codegen.attach_chunk_workspace`); a joint read keeps per point and corner an
+    int32 index and a value."""
     del inputs
     f = step.factor
     if f is None:
@@ -121,9 +134,8 @@ def _temp_bytes(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     out = ir.size(step.axes)
     n = out // (ir.vars[f.out_var].size if f.interp and f.out_var is not None else 1)
     # otherwise 16 values per point of a chunk
-    ws = ir.hooks.chunk_workspace.get(step.id) if ir.hooks else None
     if n > EVAL_CHUNK:
-        b = n * 8 + (ws if ws is not None else EVAL_CHUNK * 8 * 16)
+        b = n * 8 + (workspace if workspace is not None else EVAL_CHUNK * 8 * 16)
     else:
         b = n * 8 * 2
     if f.coords:
@@ -164,14 +176,12 @@ def _work(*, ir: BellmanIR, step: Step, inputs: tuple[Step, ...]) -> int:
     return n
 
 
-register(
-    Primitive(
-        kind="build",
-        abstract_eval=_abstract_eval,
-        work=_work,
-        impl=_impl,
-        table_bytes=_table_bytes,
-        temp_bytes=_temp_bytes,
-        doc=__doc__ or "",
-    )
+PRIMITIVE = Primitive(
+    kind="build",
+    abstract_eval=_abstract_eval,
+    work=_work,
+    impl=_impl,
+    table_bytes=_table_bytes,
+    temp_bytes=_temp_bytes,
+    doc=__doc__ or "",
 )

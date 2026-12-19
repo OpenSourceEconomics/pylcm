@@ -21,10 +21,7 @@ _SCRIPT = textwrap.dedent(
     import jax
     import jax.numpy as jnp
 
-    from _lcm.solution.diagnostics import (
-        _fold_period_diagnostics,
-        _init_diagnostic_accumulators,
-    )
+    from _lcm.solution.diagnostics import _fold_period_diagnostics
     from lcm import AgeGrid
 
     assert jax.device_count() == 2, jax.devices()
@@ -38,25 +35,24 @@ _SCRIPT = textwrap.dedent(
     committed_sharded = committed_sharded.at[1, 2].set(jnp.nan)
     assert committed_single.committed and committed_sharded.committed
 
-    rows, mins, maxs, means, any_nan, any_inf = _init_diagnostic_accumulators()
+    any_nan = any_inf = jnp.zeros((), dtype=bool)
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
     common = dict(
         ages=ages,
         diagnostics_enabled=True,
         stats_enabled=True,
-        diagnostic_rows=rows,
-        diagnostic_min=mins,
-        diagnostic_max=maxs,
-        diagnostic_mean=means,
     )
-    any_nan, any_inf = _fold_period_diagnostics(
+    first = _fold_period_diagnostics(
         V_arr=committed_single, regime_name="dead", period=1,
         running_any_nan=any_nan, running_any_inf=any_inf, **common,
     )
-    any_nan, any_inf = _fold_period_diagnostics(
+    second = _fold_period_diagnostics(
         V_arr=committed_sharded, regime_name="alive", period=0,
-        running_any_nan=any_nan, running_any_inf=any_inf, **common,
+        running_any_nan=first.running_any_nan,
+        running_any_inf=first.running_any_inf, **common,
     )
+    any_nan, any_inf = second.running_any_nan, second.running_any_inf
+    mins, maxs, means = zip(first.stats, second.stats, strict=True)
     assert bool(any_nan) is True, any_nan
     assert bool(any_inf) is False, any_inf
     assert jnp.stack(mins).shape == (2,)

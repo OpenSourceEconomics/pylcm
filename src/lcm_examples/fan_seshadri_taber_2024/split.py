@@ -94,7 +94,7 @@ def create_split_model(
     aime = {"aime_monthly_dollars": primitives.create_aime_grid(grids)}
     benefit = {"annual_ss_benefit": primitives.create_benefit_grid(grids)}
     actions = primitives.create_common_actions(grids)
-    claim = {"claim_decision": DiscreteGrid(ClaimDecision)}
+    claim = {"claim_decision": DiscreteGrid(category_class=ClaimDecision)}
     functions = {
         "type_leisure_intercept": primitives.type_leisure_intercept,
         "human_capital": primitives.human_capital,

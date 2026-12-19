@@ -21,8 +21,6 @@ single_f`, `"m" -> single_m`), and a participation constraint that empties
 (`D=True`) at `wage=2` on the `WAGE_3 = {1, 2, 3}` grid.
 """
 
-from types import MappingProxyType
-
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -33,7 +31,10 @@ from _lcm.utils.logging import get_logger
 from lcm.exceptions import InvalidInitialConditionsError
 from lcm.result import SimulationResult
 from tests.regime_building.test_collective_regime_simulate import _solve_dissolution
-from tests.simulation.test_runtime_helpers import bind_eager_simulation
+from tests.simulation.test_runtime_helpers import (
+    bind_eager_simulation,
+    regime_name_dtype,
+)
 
 
 def _simulate_dissolution_cohort(
@@ -49,7 +50,7 @@ def _simulate_dissolution_cohort(
     if own_member is not None:
         role = regimes["married"].member_names_to_ids[own_member]
         conditions["own_member"] = jnp.full(3, role, dtype=jnp.int32)
-    initial_conditions = MappingProxyType(conditions)
+    initial_conditions = frozendict(conditions)
     return simulate(
         flat_params=flat_params,
         initial_conditions=initial_conditions,
@@ -58,7 +59,9 @@ def _simulate_dissolution_cohort(
         logger=get_logger(log_level="off"),
         period_to_regime_to_V_arr=solution,
         ages=ages,
-        simulation_output_dtypes={},
+        simulation_output_dtypes=regime_name_dtype(
+            regime_names_to_ids=regime_names_to_ids
+        ),
         seed=0,
     ), solution
 

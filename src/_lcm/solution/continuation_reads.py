@@ -7,11 +7,9 @@ name when the builder flattens the rows into named arguments.
 """
 
 import dataclasses
-from collections.abc import Iterable, Mapping
-from types import MappingProxyType
 
 from _lcm.continuation import ContinuationSpec
-from _lcm.execution.core_program import CoreProgram, ValueRead
+from _lcm.execution.core_program import CoreProgram, CorePrograms, ValueRead
 from _lcm.execution.value_transfer import (
     ValueArtifactAddress,
     ValueArtifactKind,
@@ -30,7 +28,7 @@ def continuation_leaf_reads(
     source_regime: RegimeName,
     source_period: int,
     core_key: str,
-    argument_by_leaf: Mapping[tuple[str, ...], str] | None = None,
+    argument_by_leaf: frozendict[tuple[str, ...], str] | None = None,
 ) -> tuple[ValueRead, ...]:
     """Declare one read per published leaf of one target's continuation.
 
@@ -84,7 +82,7 @@ def continuation_leaf_reads(
 
 def published_continuation_template(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
     target: RegimeName,
     period: int | None = None,
 ) -> ContinuationReader | None:
@@ -108,22 +106,22 @@ def published_continuation_template(
 
 def published_continuation_templates(
     *,
-    continuation_specs: Mapping[RegimeName, ContinuationSpec],
-    targets: Iterable[RegimeName],
-) -> MappingProxyType[RegimeName, ContinuationReader]:
-    """Return the published payload of each target that has one, in name order.
+    continuation_specs: frozendict[RegimeName, ContinuationSpec],
+    targets: tuple[RegimeName, ...],
+) -> tuple[tuple[RegimeName, ContinuationReader], ...]:
+    """Return published payloads in the caller's target order.
 
     Which leaves a target publishes is a fact about the target alone, so a
     solver resolves the templates once and re-addresses them per period.
     """
-    resolved: dict[RegimeName, ContinuationReader] = {}
-    for target in sorted(targets):
+    resolved: list[tuple[RegimeName, ContinuationReader]] = []
+    for target in targets:
         template = published_continuation_template(
             continuation_specs=continuation_specs, target=target
         )
         if template is not None:
-            resolved[target] = template
-    return MappingProxyType(resolved)
+            resolved.append((target, template))
+    return tuple(resolved)
 
 
 def rekeyed_value_reads(
@@ -144,16 +142,16 @@ def rekeyed_value_reads(
 
 def with_continuation_leaf_reads(
     *,
-    programs: Mapping[str, CoreProgram],
-    reads_by_core_key: Mapping[str, tuple[ValueRead, ...]],
-) -> MappingProxyType[str, CoreProgram]:
+    programs: CorePrograms,
+    reads_by_core_key: frozendict[str, tuple[ValueRead, ...]],
+) -> frozendict[str, CoreProgram]:
     """Attach one period's declared reads to a shared program graph.
 
     Solvers that reuse one numerical core across periods build the programs
     once; the reads are a fact about the period, so they are attached per period
     around the shared core rather than baked into it.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             core_key: dataclasses.replace(
                 program,

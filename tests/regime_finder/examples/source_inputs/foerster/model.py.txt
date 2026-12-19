@@ -78,7 +78,7 @@ from lcm import (
     Periods,
     ProjectedRegimeValue,
     Regime,
-    StakeholderRoute,
+    MemberRoute,
     StochasticTransition,
     Transition,
     ValueDependentConstraint,
@@ -517,7 +517,7 @@ def _categorical(name: str, n_options: int) -> DiscreteGrid:
         "__annotations__": {f"o{index}": ScalarInt for index in range(n_options)},
         "__doc__": f"Ordered categorical grid with {n_options} codes.",
     }
-    return DiscreteGrid(categorical(ordered=True)(type(name, (), namespace)))
+    return DiscreteGrid(category_class=categorical(ordered=True)(type(name, (), namespace)))
 
 
 def stakeholder_names(resolution: Resolution) -> tuple[str, ...]:
@@ -558,6 +558,7 @@ def _collective(
     overrides = overrides or {}
     return CollectiveUtility(
         utilities={name: overrides.get(name, default) for name in names},
+        tie_order=names,
         objective=ParetoObjective(weights=_weights(names, weights)),
     )
 
@@ -1234,7 +1235,7 @@ def build_model(  # noqa: C901, PLR0912, PLR0915
                 zero = f"RZERO_{period}_{name}"
                 regimes[zero] = Regime(functions={"utility": _zero_terminal})
                 fallback = ProjectedRegimeValue(regime=zero, projection={})
-            routes[name] = StakeholderRoute(target_stakeholder=name, fallback=fallback)
+            routes[name] = MemberRoute(target_member=name, fallback=fallback)
         return Gate(predicate=_retired_route_closed, routes=routes)
 
     for period in range(n_periods):
@@ -1288,10 +1289,10 @@ def build_model(  # noqa: C901, PLR0912, PLR0915
                 a_state_transitions[state] = {cp_name(period): law}
         references = {
             "V_outside_f": ProjectedRegimeValue(
-                regime=c_name(period), projection=divorce_projection, stakeholder="f"
+                regime=c_name(period), projection=divorce_projection, member="f"
             ),
             "V_outside_m": ProjectedRegimeValue(
-                regime=c_name(period), projection=divorce_projection, stakeholder="m"
+                regime=c_name(period), projection=divorce_projection, member="m"
             ),
         }
         regimes[a_name(period)] = Regime(

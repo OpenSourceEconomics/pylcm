@@ -63,7 +63,7 @@ def test_weak_binding_shares_one_allocation_and_releases_call_owners(
         normalized_refs.append(weakref.ref(first))
         if fails:
             raise RuntimeError("deliberate numerical failure")
-        output = {"value": (first, second)}
+        output = frozendict({"value": (first, second)})
         outputs.append(output)
         return output
 
@@ -134,7 +134,9 @@ def test_declared_internal_weak_value_uses_the_same_strong_binding() -> None:
     source = jax.device_put(jnp.asarray(3.0), target)
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((), source.dtype)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((), source.dtype)}
+        ),
         execution_sharding=target,
     )
     actual = cast("ValueND", adapter(produced=source))

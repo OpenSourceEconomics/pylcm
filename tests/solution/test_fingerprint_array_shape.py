@@ -10,7 +10,6 @@ values fingerprints identically to its C-contiguous copy.
 
 from collections.abc import Callable
 from pathlib import Path
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -134,16 +133,14 @@ def test_flat_params_fingerprint_distinguishes_scalar_and_length_one_arrays(
     scalar = private_artifacts.fingerprint_flat_params(
         cast(
             "FlatParams",
-            MappingProxyType(
-                {"working": MappingProxyType({"weight": np.array(0.0, dtype=dtype)})}
-            ),
+            frozendict({"working": frozendict({"weight": np.array(0.0, dtype=dtype)})}),
         )
     )
     vector = private_artifacts.fingerprint_flat_params(
         cast(
             "FlatParams",
-            MappingProxyType(
-                {"working": MappingProxyType({"weight": np.array([0.0], dtype=dtype)})}
+            frozendict(
+                {"working": frozendict({"weight": np.array([0.0], dtype=dtype)})}
             ),
         )
     )

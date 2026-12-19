@@ -28,16 +28,15 @@ contributes its share against a large finite value.
 import dataclasses
 import inspect
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import NoReturn, no_type_check
 
 import jax
 import jax.numpy as jnp
 import numpy as np
-from dags import concatenate_functions
+from dags import concatenate_functions, get_free_arguments
 from dags.tree import qname_from_tree_path
 
-from _lcm.additive_shock_transition import AdditiveShockTransition
 from _lcm.probability import is_represented_zero
 from _lcm.regime_building.V import (
     VInterpolationInfo,
@@ -65,6 +64,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import scaled_joint_weight
+from lcm.additive_shock_transition import AdditiveShockTransition
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import IrregSpacedGrid, LinSpacedGrid
 from lcm.typing import Float1D, FloatND, Int1D, IntND, ScalarInt, UserFunction
@@ -203,12 +203,12 @@ class ShockAveragePlan:
 def plan_shock_average(
     *,
     target_regime_name: RegimeName,
-    bundle: Mapping[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     functions: EconFunctionsMapping,
     transition_plans: TargetTransitionPlans,
     v_interpolation_info: VInterpolationInfo,
     lottery_variables: tuple[TransitionFunctionName, ...],
-    dependencies_by_law: Mapping[TransitionFunctionName, frozenset[str]],
+    dependencies_by_law: frozendict[TransitionFunctionName, frozenset[str]],
     allowed_inputs: frozenset[str] | None,
     co_map_state_names: tuple[StateName, ...],
 ) -> ShockAveragePlan | None:
@@ -286,11 +286,13 @@ def plan_shock_average(
             ),
         )
 
-    shock_args = get_union_of_args([_shock_function(functions=functions, law=law)])
+    shock_args = get_union_of_args(_shock_function(functions=functions, law=law))
+    # The averaged value's leading axes follow the order in which the shock's
+    # signatures declare its inputs, not the written order of `conditioners`.
     conditioners = tuple(
-        (name, support)
-        for name, support in law.conditioners.items()
-        if name in shock_args
+        (name, law.conditioners[name])
+        for name in _declared_reads(functions=functions, name=law.shock)
+        if name in law.conditioners and name in shock_args
     )
     shock_param_names = tuple(
         sorted(shock_args - set(law.conditioners) - set(lottery_variables))
@@ -348,7 +350,7 @@ def _split_shock_draws(
     plans: TargetTransitionPlan,
     v_interpolation_info: VInterpolationInfo,
     lottery_variables: tuple[TransitionFunctionName, ...],
-    dependencies_by_law: Mapping[TransitionFunctionName, frozenset[str]],
+    dependencies_by_law: frozendict[TransitionFunctionName, frozenset[str]],
     allowed_inputs: frozenset[str] | None,
     co_map_state_names: tuple[StateName, ...],
 ) -> tuple[tuple[TransitionFunctionName, ...], tuple[TransitionFunctionName, ...]]:
@@ -469,7 +471,7 @@ def get_shock_average_reader(
     funcs: dict[str, Callable[..., FloatND]] = {
         "__interpolation_data__": _get_lookup_function(
             array_name=V_arr_name,
-            axis_names=[
+            axis_names=(
                 *condition_index_names,
                 *(
                     name
@@ -482,7 +484,7 @@ def get_shock_average_reader(
                     for name in array_state_names
                     if name in v_interpolation_info.discrete_states
                 ),
-            ],
+            ),
         )
     }
     continuous_coordinates = []
@@ -501,12 +503,12 @@ def get_shock_average_reader(
             continuous_coordinates.append(f"__{name}_coord__")
     funcs["__fval__"] = _get_interpolator(
         name_of_values_on_grid="__interpolation_data__",
-        axis_names=continuous_coordinates,
+        axis_names=tuple(continuous_coordinates),
     )
     inner = concatenate_functions(
         functions=funcs, targets="__fval__", set_annotations=True
     )
-    inner_args = frozenset(get_union_of_args([inner]))
+    inner_args = frozenset(get_union_of_args(inner))
     points_param = (
         qname_from_tree_path((plan.state_name, "points")) if runtime_points else None
     )
@@ -653,14 +655,14 @@ class _ShockAverageReader:
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=dict.fromkeys(self.arg_names, "FloatND"),
+            args=tuple((arg, "FloatND") for arg in self.arg_names),
             return_annotation="FloatND",
             name="read_shock_average",
         )
 
     @no_type_check
     def __call__(self, **kwargs: EconFunctionArg) -> FloatND:
-        averaged, knots = self._average(kwargs)
+        averaged, knots = self._average(frozendict(kwargs))
         condition_index = []
         known = jnp.ones((), dtype=bool)
         for name, support in self.conditioners:
@@ -683,7 +685,7 @@ class _ShockAverageReader:
 
     @no_type_check
     def _average(
-        self, kwargs: Mapping[ReferenceName, EconFunctionArg]
+        self, kwargs: frozendict[ReferenceName, EconFunctionArg]
     ) -> tuple[FloatND, FloatND]:
         """Return the averaged value and its merged points for every combination.
 
@@ -741,11 +743,13 @@ class _ShockAverageReader:
             coefficients = jnp.ones(1, dtype=values.dtype)
             shifts = jnp.zeros(1, dtype=jnp.int32)
 
-        def shock_at(index: Mapping[str, ScalarInt]) -> FloatND:
+        def shock_at(
+            *, combo: ScalarInt, kept_combo: ScalarInt, node: ScalarInt
+        ) -> FloatND:
             return self.shock(
-                **{name: v[index["c"]] for name, v in condition_values.items()},
-                **{name: v[index["j"]] for name, v in kept_values.items()},
-                **{name: v[index["k"]] for name, v in draw_values.items()},
+                **{name: v[combo] for name, v in condition_values.items()},
+                **{name: v[kept_combo] for name, v in kept_values.items()},
+                **{name: v[node] for name, v in draw_values.items()},
                 **fixed,
             )
 
@@ -754,8 +758,10 @@ class _ShockAverageReader:
         grid = jnp.meshgrid(
             *(jnp.arange(n, dtype=jnp.int32) for n in shape), indexing="ij"
         )
+        combo_axis, kept_axis, node_axis = (axis.ravel() for axis in grid)
+        # `vmap` maps every keyword argument over its leading axis.
         shocks = jax.vmap(shock_at)(
-            {key: axis.ravel() for key, axis in zip("cjk", grid, strict=True)}
+            combo=combo_axis, kept_combo=kept_axis, node=node_axis
         ).reshape(shape)
         points = (
             kwargs[self.points_param]
@@ -862,10 +868,30 @@ def _shock_function(
     )
 
 
+def _declared_reads(
+    *,
+    functions: EconFunctionsMapping,
+    name: FunctionName,
+    seen: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Return every name `name` reads, directly or through helpers.
+
+    Depth first through each function's declared parameters, so the order is the
+    signatures' and no mapping's.
+    """
+    reads = seen
+    for arg in get_free_arguments(functions[name]):
+        if arg not in reads:
+            reads = (*reads, arg)
+            if arg in functions:
+                reads = _declared_reads(functions=functions, name=arg, seen=reads)
+    return reads
+
+
 def _reads(
     *,
     functions: EconFunctionsMapping,
-    bundle: Mapping[TransitionFunctionName, TransitionFunction],
+    bundle: frozendict[TransitionFunctionName, TransitionFunction],
     targets: tuple[FunctionName | TransitionFunctionName, ...],
 ) -> frozenset[str]:
     """Return every input the targets read, through helpers."""
@@ -875,6 +901,7 @@ def _reads(
         functions=dict(bundle) | dict(functions),
         targets=list(targets),
         return_type="dict",
+        return_immutables=True,
         enforce_signature=False,
     )
     return frozenset(inspect.signature(func).parameters)
@@ -886,7 +913,7 @@ def _reads_only(
     """Return whether a function reads nothing but parameters and time."""
     if allowed_inputs is None or not callable(func):
         return False
-    return get_union_of_args([func]) <= allowed_inputs | _TIME_NAMES
+    return get_union_of_args(func) <= allowed_inputs | _TIME_NAMES
 
 
 def _support_name(

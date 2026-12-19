@@ -1,6 +1,5 @@
 """Public declarations for correlated target-state transitions."""
 
-from types import MappingProxyType
 from typing import TypedDict
 
 import jax.numpy as jnp
@@ -9,7 +8,11 @@ import pytest
 from lcm import JointTransition, LinSpacedGrid
 from lcm.exceptions import RegimeInitializationError
 from lcm.regime import Regime
-from lcm.typing import FloatND, UserFunction
+from lcm.typing import (
+    ContinuousState,
+    FloatND,
+    UserFunction,
+)
 
 
 class _JointKwargs(TypedDict):
@@ -23,11 +26,11 @@ def _probabilities() -> FloatND:
     return jnp.asarray([0.4, 0.6])
 
 
-def _next_wealth(match: dict[str, FloatND]) -> FloatND:
+def _next_wealth(match: frozendict[str, FloatND]) -> FloatND:
     return match["wealth"]
 
 
-def _utility(wealth: float) -> FloatND:
+def _utility(wealth: ContinuousState) -> FloatND:
     return jnp.asarray(wealth)
 
 
@@ -48,10 +51,10 @@ def test_joint_transition_is_an_edge_owned_public_declaration() -> None:
     )
 
     assert regime.joint_transitions["couple"]["match"] is transition
-    assert isinstance(regime.joint_transitions, MappingProxyType)
-    assert isinstance(regime.joint_transitions["couple"], MappingProxyType)
-    assert isinstance(transition.outputs, MappingProxyType)
-    assert isinstance(transition.support, MappingProxyType)
+    assert isinstance(regime.joint_transitions, frozendict)
+    assert isinstance(regime.joint_transitions["couple"], frozendict)
+    assert isinstance(transition.outputs, frozendict)
+    assert isinstance(transition.support, frozendict)
 
 
 @pytest.mark.parametrize(

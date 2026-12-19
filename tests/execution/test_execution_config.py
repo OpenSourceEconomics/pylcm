@@ -1,7 +1,11 @@
 """Public execution-policy configuration."""
 
+import os
+import subprocess
+import sys
 from dataclasses import FrozenInstanceError
 from inspect import signature
+from pathlib import Path
 
 import cloudpickle
 import jax
@@ -326,3 +330,42 @@ def test_execution_config_refuses_unusable_device_ids(
 ) -> None:
     with pytest.raises(ValueError, match="devices"):
         ExecutionConfig(devices=devices)
+
+
+_VISIBLE_DEVICES_SCRIPT = """
+import jax
+
+from _lcm.execution import execution_plan
+
+reported = tuple(reversed(jax.devices()))
+
+
+def reported_devices():
+    return reported
+
+
+execution_plan.jax.devices = reported_devices
+ids = tuple(device.id for device in execution_plan.visible_devices())
+assert len(ids) == 4 and ids == tuple(sorted(ids)), ids
+print("VISIBLE-DEVICES-ASCEND")
+"""
+
+
+def test_visible_devices_ascend_by_id_whatever_order_jax_reports() -> None:
+    """Four CPU devices reported in reverse come back ascending by id."""
+    env = {
+        **os.environ,
+        "XLA_FLAGS": "--xla_force_host_platform_device_count=4",
+        "JAX_PLATFORMS": "cpu",
+    }
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _VISIBLE_DEVICES_SCRIPT],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).parents[2],
+        env=env,
+        check=False,
+        timeout=300,
+    )
+    assert result.returncode == 0, result.stderr[-4000:]
+    assert "VISIBLE-DEVICES-ASCEND" in result.stdout

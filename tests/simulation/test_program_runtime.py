@@ -2,19 +2,19 @@
 
 import dataclasses
 import threading
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from types import MappingProxyType
-from typing import Unpack
+from typing import Unpack, cast
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype.roar import BeartypeCallHintViolation
 
 import _lcm.simulation.runtime as runtime_module
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreBuildContext,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
@@ -29,7 +29,7 @@ from _lcm.simulation.program_types import (
 )
 from _lcm.simulation.programs import _AgentTiled, _ArgumentsBoundAtDispatch
 from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
-from _lcm.typing import PytreeValue, ShapeDtypePytree
+from _lcm.typing import PytreeValue
 from benchmarks.asv._simulation_witnesses import WITNESSES
 from lcm import (
     AgeGrid,
@@ -209,12 +209,12 @@ def test_user_agent_width_name_remains_an_economic_action() -> None:
     """A legal user action cannot be consumed as an internal static tile width."""
     model = Model(
         regimes={
+            "done": UserRegime(
+                functions={"utility": _width_collision_terminal_utility},
+            ),
             "alive": UserRegime(
                 functions={"utility": _width_collision_utility},
                 actions={"lcm_agent_width": LinSpacedGrid(start=1, stop=2, n_points=2)},
-            ),
-            "done": UserRegime(
-                functions={"utility": _width_collision_terminal_utility},
             ),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -352,7 +352,7 @@ def _runtime(
         execution=ResolvedExecution(
             device_ids=(0,),
             sharded_states=frozenset(),
-            axis_widths=MappingProxyType({} if width is None else {"agent": width}),
+            axis_widths=frozendict({} if width is None else {"agent": width}),
             device_memory_bytes=budget,
         ),
         enable_jit=enable_jit,
@@ -370,7 +370,7 @@ def test_agent_tiles_preserve_every_output(
     state = jnp.arange(n_agents, dtype=float)
     output = _runtime(width=width, enable_jit=enable_jit).dispatch(
         program=_program(),
-        arguments={"state": state},
+        arguments=frozendict({"state": state}),
         period=0,
         n_agents=n_agents,
     )
@@ -403,7 +403,7 @@ def test_unbudgeted_simulation_uses_the_agent_specific_inner_width(
     monkeypatch.setattr(runtime_module, "plan_workspace", observe)
     output = _runtime(width=None).dispatch(
         program=_program(),
-        arguments={"state": jnp.arange(n_agents, dtype=float)},
+        arguments=frozendict({"state": jnp.arange(n_agents, dtype=float)}),
         period=0,
         n_agents=n_agents,
     )
@@ -419,15 +419,22 @@ class _RecordingArguments:
     """Record materializations while declaring the exact agent operand."""
 
     calls: list[int]
+    mutable_on_repeat: bool = False
+    on_repeat: CoreArguments | None = None
     agent_arg_names: tuple[ReferenceName, ...] = ("state",)
 
-    def __call__(
-        self, context: CoreBuildContext
-    ) -> Mapping[str, PytreeValue | ShapeDtypePytree]:
+    def __call__(self, context: CoreBuildContext) -> CoreArguments:
         if not isinstance(context, SimulationBuildContext):
             raise TypeError("This test builder requires simulation arguments.")
         self.calls.append(context.period)
-        return dict(context.call_arguments)
+        if self.mutable_on_repeat and len(self.calls) > 1:
+            return cast(
+                "CoreArguments",
+                dict(context.call_arguments),
+            )
+        if self.on_repeat is not None and len(self.calls) > 1:
+            return self.on_repeat
+        return context.call_arguments
 
 
 def test_dispatch_invokes_the_argument_builder_once() -> None:
@@ -438,11 +445,56 @@ def test_dispatch_invokes_the_argument_builder_once() -> None:
         program=dataclasses.replace(
             _program(), argument_builder=_RecordingArguments(calls=calls)
         ),
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
     assert calls == [0]
+
+
+def test_prepared_route_rejects_mutable_builder_results() -> None:
+    """A cache hit retains the first dispatch's exact argument contract."""
+    calls: list[int] = []
+    runtime = _runtime()
+    program = dataclasses.replace(
+        _program(),
+        argument_builder=_RecordingArguments(calls=calls, mutable_on_repeat=True),
+    )
+    arguments = frozendict({"state": jnp.arange(7.0)})
+    runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+    assert runtime.routes
+
+    with pytest.raises(TypeError, match="argument_builder must return a frozendict"):
+        runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+
+    assert calls == [0, 0]
+
+
+@pytest.mark.parametrize(
+    "on_repeat",
+    [
+        cast("CoreArguments", frozendict({0: jnp.arange(7.0)})),
+        cast("CoreArguments", frozendict({"state": "not an argument tree"})),
+    ],
+    ids=["wrong-key-type", "wrong-value-type"],
+)
+def test_prepared_route_checks_the_entries_a_builder_returns(
+    on_repeat: CoreArguments,
+) -> None:
+    """A cache hit checks the rebuilt arguments entry-wise, not only as a container.
+
+    Every entry is wrong, so beartype's one sampled entry is always a wrong one.
+    """
+    runtime = _runtime()
+    program = dataclasses.replace(
+        _program(), argument_builder=_RecordingArguments(calls=[], on_repeat=on_repeat)
+    )
+    arguments = frozendict({"state": jnp.arange(7.0)})
+    runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
+    assert runtime.routes
+
+    with pytest.raises(BeartypeCallHintViolation):
+        runtime.dispatch(program=program, arguments=arguments, period=0, n_agents=7)
 
 
 def test_prepared_program_dispatch_uses_the_cached_executable() -> None:
@@ -451,13 +503,13 @@ def test_prepared_program_dispatch_uses_the_cached_executable() -> None:
     program = _program()
     first = runtime.prepare(
         program=program,
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
     second = runtime.prepare(
         program=program,
-        arguments={"state": jnp.arange(7.0) + 10},
+        arguments=frozendict({"state": jnp.arange(7.0) + 10}),
         period=1,
         n_agents=7,
     )
@@ -487,14 +539,14 @@ def test_dispatch_executes_the_exact_planner_selection(
         return dataclasses.replace(
             plan,
             compiled=CompiledSimulationProgram(
-                executable=execute, static_kwargs=MappingProxyType({})
+                executable=execute, static_kwargs=frozendict({})
             ),
         )
 
     monkeypatch.setattr(runtime_module, "plan_workspace", select)
     output = _runtime(enable_jit=enable_jit).dispatch(
         program=_program(),
-        arguments={"state": jnp.arange(7.0)},
+        arguments=frozendict({"state": jnp.arange(7.0)}),
         period=0,
         n_agents=7,
     )
@@ -514,7 +566,7 @@ def test_compiler_specialization_metadata_separates_cache_entries() -> None:
             program=dataclasses.replace(
                 program, compiler_options=(("scan_unroll", unroll),)
             ),
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
@@ -532,7 +584,9 @@ def test_independent_program_keys_compile_concurrently(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         barrier.wait()
         return original(self, widths)
@@ -547,7 +601,7 @@ def test_independent_program_keys_compile_concurrently(
                 program=dataclasses.replace(
                     program, compiler_options=(("scan_unroll", option),)
                 ),
-                arguments={"state": jnp.arange(7.0)},
+                arguments=frozendict({"state": jnp.arange(7.0)}),
                 period=0,
                 n_agents=7,
             )
@@ -569,7 +623,9 @@ def test_concurrent_duplicate_program_keys_compile_once(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         compilations.append(1)
         return original(self, widths)
@@ -578,7 +634,7 @@ def test_concurrent_duplicate_program_keys_compile_once(
         barrier.wait()
         return runtime.prepare(
             program=program,
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
@@ -603,7 +659,9 @@ def test_a_failed_candidate_can_be_retried(
 
     # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
     def compile_candidate(
-        self: runtime_module._SimulationCandidateCompiler, widths: Mapping[str, int], /
+        self: runtime_module._SimulationCandidateCompiler,
+        widths: frozendict[str, int],
+        /,
     ) -> CompiledSimulationProgram:
         attempts.append(1)
         if len(attempts) == 1:
@@ -616,14 +674,20 @@ def test_a_failed_candidate_can_be_retried(
     with pytest.raises(RuntimeError, match="candidate compilation failed"):
         runtime.prepare(
             program=program,
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
     output = runtime.dispatch(
-        program=program, arguments={"state": jnp.arange(7.0)}, period=0, n_agents=7
+        program=program,
+        arguments=frozendict({"state": jnp.arange(7.0)}),
+        period=0,
+        n_agents=7,
     )
-    assert (runtime.in_flight, np.asarray(output).tolist()) == ({}, list(range(1, 8)))
+    assert (runtime._in_flight.entries, np.asarray(output).tolist()) == (
+        {},
+        list(range(1, 8)),
+    )
 
 
 def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:
@@ -633,7 +697,88 @@ def test_simulation_budget_refuses_unaccounted_forward_residency() -> None:
     ):
         _runtime(budget=1_000_000).prepare(
             program=_program(),
-            arguments={"state": jnp.arange(7.0)},
+            arguments=frozendict({"state": jnp.arange(7.0)}),
             period=0,
             n_agents=7,
         )
+
+
+def _ordered_bias(
+    *, sample: FloatND, __lcm_agent_width__: int, **biases: float
+) -> FloatND:
+    """An ordinary Python callable can observe its partial's keyword order."""
+    del __lcm_agent_width__
+    # This is intentional ordered keyword input, not a mapping axis declaration.
+    first = next(iter(biases))
+    return sample + biases[first]
+
+
+def _ordered_bias_partials() -> tuple[partial[FloatND], partial[FloatND]]:
+    left_bias, right_bias = 1.0, 2.0
+    return (
+        partial(_ordered_bias, left=left_bias, right=right_bias),
+        partial(_ordered_bias, right=right_bias, left=left_bias),
+    )
+
+
+class _ScaledPartial(partial[FloatND]):
+    def __call__(self, *, sample: FloatND, __lcm_agent_width__: int) -> FloatND:
+        return 2 * super().__call__(
+            sample=sample, __lcm_agent_width__=__lcm_agent_width__
+        )
+
+
+def test_partial_override_keeps_its_own_program_identity() -> None:
+    base, _ = _ordered_bias_partials()
+    override = _ScaledPartial(base.func, **base.keywords)
+    assert runtime_module._func_dedup_key(func=base) != runtime_module._func_dedup_key(
+        func=override
+    )
+
+
+def test_partial_keyword_order_changes_program_identity() -> None:
+    left, right = _ordered_bias_partials()
+    assert runtime_module._func_dedup_key(func=left) != runtime_module._func_dedup_key(
+        func=right
+    )
+
+
+@pytest.mark.parametrize("reverse_first", [False, True])
+def test_simulation_cache_preserves_partial_keyword_order(
+    *, reverse_first: bool
+) -> None:
+    """Both insertion orders must match their independent direct-call oracle."""
+    devices = (jax.devices()[0],)
+    runtime = SimulationRuntime(
+        execution=ResolvedExecution(
+            device_ids=(0,),
+            sharded_states=frozenset(),
+            axis_widths=frozendict({}),
+            device_memory_bytes=None,
+        ),
+        enable_jit=True,
+        agent_devices=devices,
+    )
+    functions = _ordered_bias_partials()
+    if reverse_first:
+        functions = functions[::-1]
+    sample = jax.device_put(jnp.asarray([0.0, 4.0]), devices[0])
+    for function in functions:
+        program = CoreProgram(
+            name="ordered_bias",
+            function=function,
+            argument_builder=_ArgumentsBoundAtDispatch(
+                program_name="ordered_bias", agent_arg_names=("sample",)
+            ),
+            requirements=CoreExecutionRequirements(),
+            output_roles="agents",
+            disposition=CoreExecutionDisposition.PLANNED,
+        )
+        expected = function(sample=sample, __lcm_agent_width__=2)
+        actual = runtime.dispatch(
+            program=program,
+            arguments=frozendict({"sample": sample}),
+            period=0,
+            n_agents=2,
+        )
+        np.testing.assert_array_equal(actual, expected)

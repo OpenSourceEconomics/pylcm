@@ -9,13 +9,32 @@ live in `_lcm.typing`.
 """
 
 from collections.abc import Callable, Mapping
+from dataclasses import Field
 from fractions import Fraction
-from typing import TYPE_CHECKING, Literal, Protocol, TypeAliasType, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    ClassVar,
+    Literal,
+    Protocol,
+    Self,
+    TypeAliasType,
+    runtime_checkable,
+)
 
 import numpy as np
 import pandas as pd
 from jax import Array
 from jaxtyping import Bool, Float, Int, Int32, Key, Scalar, Shaped
+
+lazy import _lcm.typing as engine_typing
+lazy from _lcm.typing import (
+    EconFunction,
+    EconFunctionsMapping,  # noqa: F401 - Public lazy re-export.
+    FlatParams,  # noqa: F401 - Public lazy re-export.
+    FlatRegimeParams,  # noqa: F401 - Public lazy re-export.
+)
+lazy from lcm.initial_nodes import InitialNodes, UserInitialNodes  # noqa: F401
+lazy from lcm.transition import AgeSelector  # noqa: F401  (re-exported)
 
 # Any model dtype; use only for genuinely dtype-polymorphic slots. Parameter
 # wrappers import this alias, so define it before importing them below.
@@ -45,6 +64,15 @@ type PeriodLabel = int | np.integer
 type AgeLabel = int | float | Fraction | np.integer | np.floating
 type TimeLabel = PeriodLabel | AgeLabel
 
+
+# The parameter wrappers' entry check imports this protocol, so define it first.
+@runtime_checkable
+class DataclassInstance(Protocol):
+    """An instance of any dataclass."""
+
+    __dataclass_fields__: ClassVar[dict[str, Field[object]]]  # noqa: PAN001, IMM001 - a dataclass field may hold any value; Python's dataclass protocol stores the fields in a dict
+
+
 from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E402
 
 
@@ -52,25 +80,16 @@ from lcm.params import TimeVarying, UserMappingLeaf, UserSequenceLeaf  # noqa: E
 class CanonicalArrayWriter(Protocol):
     """Allocate an already validated numeric leaf at an explicit destination."""
 
-    def __call__(
+    def with_written(
         self, *, value: np.ndarray | Array, dtype: np.dtype, name: str
-    ) -> Array:
-        """Write one canonical leaf without changing its preceding validation."""
+    ) -> tuple[Array, Self]:
+        """Write one canonical leaf; return it and the owner that holds it."""
         ...
 
 
 if TYPE_CHECKING:
-    from _lcm.typing import (
-        EconFunction,
-        EconFunctionsMapping,  # noqa: F401 - Public lazy re-export.
-        FlatParams,  # noqa: F401 - Public lazy re-export.
-        FlatRegimeParams,  # noqa: F401 - Public lazy re-export.
-    )
-    from lcm.initial_nodes import InitialNodes, UserInitialNodes  # noqa: F401
-
     # Defined beside `AgeRange` in `lcm.transition`, which imports this module;
     # `lcm.__init__` binds it here through `_bind_forward_refs`.
-    from lcm.transition import AgeSelector  # noqa: F401  (re-exported)
 
     # A protocol class or a type alias that `__getattr__` resolves lazily.
     type _EngineAlias = type[EconFunction] | TypeAliasType
@@ -84,8 +103,9 @@ else:
 type ContinuousState = Float[Array, "..."]
 type OffGrid = Literal["extrapolate", "clip_lookup", "clip_state", "raise"]
 type ContinuousAction = Float[Array, "..."]
-type DiscreteState = Int32[Array, "..."]
-type DiscreteAction = Int32[Array, "..."]
+# A discrete argument carries an int32 category code or a numerical grid value.
+type DiscreteState = IntND | FloatND
+type DiscreteAction = IntND | FloatND
 
 type FloatND = Float[Array, "..."]
 type IntND = Int32[Array, "..."]
@@ -121,6 +141,7 @@ type LoopIndex = int | Int[Scalar, ""]
 # String-label aliases. Runtime-equivalent to `str`; they exist purely to make
 # signatures self-documenting about which kind of name a string slot carries.
 type RegimeName = str
+type MemberName = str
 type StageName = str
 type Phase = Literal["solve", "simulate"]
 type Intermediate = Literal["Q", "F", "U", "CE", "Q_objective"]
@@ -163,6 +184,10 @@ type UserInitialConditionsInput = Mapping[
     StateName | Literal["regime_id"], Array | np.ndarray | pd.Series | pd.Categorical
 ]
 
+# Model policy lookup takes caller-owned states and optional action grids.
+type PolicyStates = Mapping[StateName, Array]
+type PolicyActionGrids = Mapping[ActionName, Array]
+
 
 # Boundary leaf type — accepted by `Model.__init__` / `Model.solve` /
 # `Model.simulate` and canonicalized by `cast_params_to_canonical_dtypes`.
@@ -197,24 +222,24 @@ type UserParams = Mapping[str, UserParamsNode]
 # declaration path does — a joint kernel's `support`/`probabilities` role, or an
 # `edges` slot's target or route — before rendered annotation
 # leaves. The `edges` branch maps each source regime to its slots.
-type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]
-type UserFacingRegimeParamsTemplate = dict[
+type _UserFacingTemplateNode = str | dict[str, _UserFacingTemplateNode]  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
+type UserFacingRegimeParamsTemplate = dict[  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
     FunctionName | RegimeName, dict[str, _UserFacingTemplateNode]
 ]
-type UserFacingParamsTemplate = dict[
+type UserFacingParamsTemplate = dict[  # noqa: IMM002 - owner decision: `get_params_template` returns fresh plain dicts for the user to fill in
     RegimeName,
     UserFacingRegimeParamsTemplate | dict[ParameterName, str],
 ]
 
 
-# What a user function returns: an array or a scalar, or mappings and tuples of
-# them (a regime transition returns probabilities keyed by regime name).
+# A joint transition can return one array per outcome name. The adapter
+# passes this frozen mapping to the output functions supplied by the model author.
 type UserFunctionResult = (
     ValueND
     | float
     | int
     | bool
-    | Mapping[str, UserFunctionResult]
+    | frozendict[str, UserFunctionResult]
     | tuple[UserFunctionResult, ...]
 )
 
@@ -243,8 +268,6 @@ _ENGINE_ALIASES = frozenset(
 def __getattr__(name: str) -> _EngineAlias:
     """Resolve the solver-contract aliases the engine defines."""
     if name in _ENGINE_ALIASES:
-        import _lcm.typing as engine_typing  # noqa: PLC0415
-
         return getattr(engine_typing, name)
     msg = f"module 'lcm.typing' has no attribute {name!r}"
     raise AttributeError(msg)

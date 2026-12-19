@@ -12,12 +12,21 @@ from _lcm.grids import Grid
 from lcm import CompositionAction, Consent, Counterparty, Destination, Model
 from lcm.composition_actions import CompositionRule, PCOnActions
 from lcm.exceptions import ModelInitializationError, RegimeInitializationError
-from lcm.typing import BoolND, FloatND, IntND, StateName, UserFunction, UserParams
+from lcm.typing import (
+    BoolND,
+    ContinuousState,
+    DiscreteState,
+    FloatND,
+    IntND,
+    StateName,
+    UserFunction,
+    UserParams,
+)
 
 _UNILATERAL = PCOnActions()
 
 
-def _half(wealth: FloatND) -> FloatND:
+def _half(wealth: ContinuousState) -> FloatND:
     return wealth / 2
 
 
@@ -81,7 +90,7 @@ def test_collective_composition_action_names_every_source_member() -> None:
         lcm.Regime(
             functions={
                 "utility": lcm.CollectiveUtility(
-                    utilities={"f": _utility, "m": _utility}
+                    utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
                 )
             },
             composition_action=CompositionAction(
@@ -91,15 +100,15 @@ def test_collective_composition_action_names_every_source_member() -> None:
         )
 
 
-def _transfer(*, wealth: FloatND, share: FloatND) -> FloatND:
+def _transfer(*, wealth: ContinuousState, share: FloatND) -> FloatND:
     return wealth * share
 
 
-def _realized_transfer(*, wealth: FloatND, realized_share: FloatND) -> FloatND:
+def _realized_transfer(*, wealth: ContinuousState, realized_share: FloatND) -> FloatND:
     return wealth * realized_share
 
 
-def _available(*, wealth: FloatND, threshold: FloatND) -> BoolND:
+def _available(*, wealth: ContinuousState, threshold: FloatND) -> BoolND:
     return wealth > threshold
 
 
@@ -107,7 +116,11 @@ def _cost(cost: FloatND) -> FloatND:
     return -cost
 
 
-def _wealth_utility(wealth: FloatND) -> FloatND:
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _value_grid_wealth_utility(wealth: DiscreteState) -> FloatND:
     return wealth
 
 
@@ -128,6 +141,7 @@ def _declared_model(
     return Model(
         fixed_params={} if fixed_params is None else fixed_params,
         regimes={
+            "target": Regime(functions={"utility": _wealth_utility}),
             "source": Regime(
                 functions={"utility": _utility},
                 composition_action=CompositionAction(
@@ -145,7 +159,6 @@ def _declared_model(
                     available=_available,
                 ),
             ),
-            "target": Regime(functions={"utility": _wealth_utility}),
         },
         states={
             "wealth": LinSpacedGrid(start=0, stop=2, n_points=3)
@@ -187,7 +200,7 @@ def test_bound_composition_action_model_cannot_silently_run_a_stay_only_problem(
     np.testing.assert_array_equal(solution.values[0]["source"][..., 0], [1.0, 1.0, 2.0])
 
 
-def _switch_wealth(wealth: FloatND) -> FloatND:
+def _switch_wealth(wealth: DiscreteState) -> FloatND:
     import jax.numpy as jnp  # noqa: PLC0415
 
     return jnp.where(wealth > 15, 10.0, 20.0)
@@ -207,6 +220,7 @@ def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
 
     model = Model(
         regimes={
+            "target": Regime(functions={"utility": _value_grid_wealth_utility}),
             "source": Regime(
                 functions={"utility": _utility},
                 composition_action=CompositionAction(
@@ -218,7 +232,6 @@ def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
                     rule=PCOnActions(),
                 ),
             ),
-            "target": Regime(functions={"utility": _wealth_utility}),
         },
         states={"wealth": DiscreteGrid(values=jnp.asarray([10.0, 20.0]))},
         n_periods=1,
@@ -256,20 +269,21 @@ def test_composition_action_destination_must_be_a_complete_declared_policy_conte
     with pytest.raises(RegimeInitializationError, match=r"[Cc]omposition action"):
         Model(
             regimes={
+                "target": Regime(
+                    functions={
+                        "utility": lcm.CollectiveUtility(
+                            utilities={"m": _wealth_utility, "f": _wealth_utility},
+                            tie_order=("f", "m"),
+                        )
+                    }
+                    if kind in {"missing_role", "bad_role"}
+                    else {"utility": _wealth_utility}
+                ),
                 "source": Regime(
                     functions={"utility": _wealth_utility},
                     composition_action=CompositionAction(
                         destinations={"self": target}, rule=PCOnActions()
                     ),
-                ),
-                "target": Regime(
-                    functions={
-                        "utility": lcm.CollectiveUtility(
-                            utilities={"f": _wealth_utility, "m": _wealth_utility}
-                        )
-                    }
-                    if kind in {"missing_role", "bad_role"}
-                    else {"utility": _wealth_utility}
                 ),
             },
             states={"wealth": LinSpacedGrid(start=0, stop=2, n_points=3)},
@@ -362,7 +376,8 @@ def test_consent_counterparty_is_a_coherent_declared_policy_context(kind: str) -
                 "couple": lcm.Regime(
                     functions={
                         "utility": lcm.CollectiveUtility(
-                            utilities={"f": _wealth_utility, "m": _wealth_utility}
+                            utilities={"m": _wealth_utility, "f": _wealth_utility},
+                            tie_order=("f", "m"),
                         )
                     }
                 ),
@@ -425,6 +440,7 @@ def test_composition_action_observed_shock_and_helper_reads_are_not_parameters()
 
     model = Model(
         regimes={
+            "target": lcm.Regime(functions={"utility": _utility}),
             "source": lcm.Regime(
                 functions={
                     "utility": _utility,
@@ -443,7 +459,6 @@ def test_composition_action_observed_shock_and_helper_reads_are_not_parameters()
                     available=_signal_available,
                 ),
             ),
-            "target": lcm.Regime(functions={"utility": _utility}),
         },
         shocks={
             "innovation": ShockGroup(
@@ -508,12 +523,12 @@ def test_composition_action_declarations_enter_durable_model_identity(
     else:
         changed = replace(base, rule=PCOnActions(tie="leave"))
     regime = lcm.Regime(functions={"utility": _utility}, composition_action=base)
-    law = bind_regime_law(None)
+    law = bind_regime_law(transition=None)
     assert _semantic_fingerprint(
-        _project_user_regime_declaration(regime, law=law)
+        _project_user_regime_declaration(regime=regime, law=law)
     ) != _semantic_fingerprint(
         _project_user_regime_declaration(
-            regime.replace(composition_action=changed), law=law
+            regime=regime.replace(composition_action=changed), law=law
         )
     )
 
@@ -564,7 +579,7 @@ def _kind(kind: IntND) -> IntND:
     return kind
 
 
-def _double(wealth: FloatND) -> FloatND:
+def _double(wealth: ContinuousState) -> FloatND:
     return 2 * wealth
 
 
@@ -586,11 +601,13 @@ def test_without_pruned_states_drops_by_each_destination_s_own_pruning() -> None
     )
     result = composition_action_without_pruned_states(
         declaration=declaration,
-        pruned={
-            "single_f": frozenset({"kind"}),
-            "single_m": frozenset({"kind"}),
-            "couple": frozenset(),
-        },
+        pruned=frozendict(
+            {
+                "single_f": frozenset({"kind"}),
+                "single_m": frozenset({"kind"}),
+                "couple": frozenset(),
+            }
+        ),
     )
     assert result is not None
     assert isinstance(result.rule, Consent)
@@ -626,7 +643,7 @@ def test_without_pruned_states_drops_a_phased_projection_by_phase() -> None:
         rule=_UNILATERAL,
     )
     result = composition_action_without_pruned_states(
-        declaration=declaration, pruned={"single": frozenset({"kind"})}
+        declaration=declaration, pruned=frozendict({"single": frozenset({"kind"})})
     )
     assert result is not None
     projection = result.destinations["self"].projection
@@ -637,11 +654,11 @@ def test_without_pruned_states_drops_a_phased_projection_by_phase() -> None:
     )
 
 
-def _gain_utility(gain: FloatND) -> FloatND:
+def _gain_utility(gain: ContinuousState) -> FloatND:
     return gain
 
 
-def _other_gain_utility(gain: FloatND) -> FloatND:
+def _other_gain_utility(gain: ContinuousState) -> FloatND:
     return 2.0 * gain
 
 
@@ -649,11 +666,11 @@ def _zero_utility() -> float:
     return 0.0
 
 
-def _penalty(gain: FloatND) -> FloatND:
+def _penalty(gain: ContinuousState) -> FloatND:
     return -gain
 
 
-def _other_penalty(gain: FloatND) -> FloatND:
+def _other_penalty(gain: ContinuousState) -> FloatND:
     return -2.0 * gain
 
 
@@ -669,7 +686,7 @@ def _pays_charge(charge: FloatND) -> FloatND:
     return charge
 
 
-def _pays_kept(kept: FloatND) -> FloatND:
+def _pays_kept(kept: ContinuousState) -> FloatND:
     return kept
 
 
@@ -693,11 +710,11 @@ def _lands_other_division(division: FloatND) -> FloatND:
     return 2.0 * division
 
 
-def _keep_gain(gain: FloatND) -> FloatND:
+def _keep_gain(gain: ContinuousState) -> FloatND:
     return gain
 
 
-def _halve_gain(gain: FloatND) -> FloatND:
+def _halve_gain(gain: ContinuousState) -> FloatND:
     return 0.5 * gain
 
 
@@ -795,17 +812,33 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
     def build() -> Model:
         return Model(
             regimes={
+                "m_alone": Regime(functions={"utility": _zero_utility}),
+                "f_alone": Regime(
+                    states={"gain": grid}, functions={"utility": _gain_utility}
+                )
+                if form == "projection"
+                else Regime(functions={"utility": _zero_utility}),
+                "couple_done": Regime(
+                    states={"gain": grid},
+                    functions={
+                        "utility": CollectiveUtility(
+                            utilities={"m": _gain_utility, "f": _gain_utility},
+                            tie_order=("f", "m"),
+                        )
+                    },
+                ),
                 "couple": Regime(
                     states=states,
                     state_transitions=laws,
                     functions={
                         "utility": CollectiveUtility(
                             utilities={
+                                "m": _gain_utility,
                                 "f": Phased(
                                     solve=_gain_utility, simulate=_other_gain_utility
                                 ),
-                                "m": _gain_utility,
-                            }
+                            },
+                            tie_order=("f", "m"),
                         ),
                         **helpers,
                     },
@@ -825,6 +858,7 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
                                 default=_pays_penalty
                                 if form == "default"
                                 else _keep_gain,
+                                increasing_favours="f",
                             )
                         )
                         if form in {"default", "projection"}
@@ -832,20 +866,6 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
                         available=_open_at_penalty if form == "available" else None,
                     ),
                 ),
-                "couple_done": Regime(
-                    states={"gain": grid},
-                    functions={
-                        "utility": CollectiveUtility(
-                            utilities={"f": _gain_utility, "m": _gain_utility}
-                        )
-                    },
-                ),
-                "f_alone": Regime(
-                    states={"gain": grid}, functions={"utility": _gain_utility}
-                )
-                if form == "projection"
-                else Regime(functions={"utility": _zero_utility}),
-                "m_alone": Regime(functions={"utility": _zero_utility}),
             },
             ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
             regime_id_class=RegimeId,

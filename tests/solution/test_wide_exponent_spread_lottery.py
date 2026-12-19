@@ -161,7 +161,7 @@ def test_a_rare_node_keeps_its_nan_through_a_general_transform() -> None:
         values=jnp.asarray([2.0, jnp.nan], dtype=dtype),
         coefficients=coefficients,
         shifts=shifts,
-        params={},
+        params=frozendict({}),
     )
 
     assert bool(jnp.isnan(got))
@@ -185,7 +185,7 @@ def test_a_rare_node_whose_transform_is_infinite_carries_the_answer() -> None:
         values=jnp.asarray([1.0, 0.0], dtype=dtype),
         coefficients=coefficients,
         shifts=shifts,
-        params={},
+        params=frozendict({}),
     )
 
     np.testing.assert_array_equal(np.asarray(got), np.zeros((), dtype=dtype))
@@ -207,7 +207,7 @@ def test_a_rare_node_outside_the_transforms_domain_stays_poison() -> None:
         values=jnp.asarray([1.0, -1.0], dtype=dtype),
         coefficients=coefficients,
         shifts=shifts,
-        params={},
+        params=frozendict({}),
     )
 
     assert bool(jnp.isnan(got))
@@ -227,7 +227,7 @@ def test_a_node_that_cannot_occur_stays_outside_a_transforms_domain_safely() -> 
         values=jnp.asarray([2.0, 0.0], dtype=dtype),
         coefficients=jnp.asarray([1.0, 0.0], dtype=dtype),
         shifts=jnp.asarray([0, 0], dtype=jnp.int32),
-        params={},
+        params=frozendict({}),
     )
 
     np.testing.assert_allclose(np.asarray(got), 2.0, rtol=_relative_tolerance())
@@ -249,7 +249,7 @@ def test_a_negative_coefficient_is_not_read_as_a_node_that_cannot_occur() -> Non
         values=jnp.asarray([1.0, 2.0], dtype=dtype),
         coefficients=-coefficients,
         shifts=shifts,
-        params={},
+        params=frozendict({}),
     )
 
     assert bool(jnp.isnan(got))
@@ -266,7 +266,7 @@ def test_a_rare_node_keeps_its_infinity_through_a_general_transform() -> None:
         values=jnp.asarray([2.0, -jnp.inf], dtype=dtype),
         coefficients=coefficients,
         shifts=shifts,
-        params={},
+        params=frozendict({}),
     )
 
     assert float(np.asarray(got)) == float("-inf")

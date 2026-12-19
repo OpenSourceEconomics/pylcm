@@ -7,8 +7,14 @@ from _lcm.regime_law import bind_regime_law
 from _lcm.typing import DataclassInstance
 from _lcm.utils.containers import ensure_containers_are_immutable
 from lcm import Phased, fixed_transition
-from lcm.grids import DiscreteGrid
-from lcm.typing import DiscreteAction, DiscreteState
+from lcm.grids import DiscreteGrid, IrregSpacedGrid
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+)
 from tests.mock_regime import MockRegime
 
 
@@ -26,7 +32,7 @@ def test_create_params_without_processes(
         functions={"utility": lambda a, b, c: None},  # noqa: ARG005
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
     assert got == ensure_containers_are_immutable(
         {
@@ -72,7 +78,7 @@ def test_create_params_reads_concrete_function_params(
         },
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
     assert got["net_income"] == {"tax_rate": "no_annotation_found"}
 
@@ -99,7 +105,7 @@ def test_create_params_unions_phased_variant_params(
         },
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
     assert got["net_income"] == {
         "solve_rate": "no_annotation_found",
@@ -138,7 +144,7 @@ def test_create_params_walks_a_phased_function_a_transition_reads(
     )
 
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
 
     assert got["adjustment"] == {
@@ -163,7 +169,9 @@ def test_create_params_with_custom_W_no_extra_params() -> None:
         functions={"utility": lambda a, b, c: None},  # noqa: ARG005
         koopmans_aggregator=custom_W,
     )
-    got = create_regime_params_template(user_regime=regime, law=bind_regime_law(None))
+    got = create_regime_params_template(
+        user_regime=regime, law=bind_regime_law(transition=None)
+    )
     assert got == ensure_containers_are_immutable(
         {"koopmans_aggregator": {}, "utility": {"c": "no_annotation_found"}}
     )
@@ -185,7 +193,8 @@ def test_default_H_with_state_named_discount_factor_is_allowed() -> None:
         functions={"utility": lambda a, discount_factor: None},  # noqa: ARG005
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda discount_factor: discount_factor)
+        user_regime=regime,
+        law=bind_regime_law(transition=lambda discount_factor: discount_factor),
     )
     assert got == ensure_containers_are_immutable(
         {
@@ -214,7 +223,9 @@ def test_custom_W_shadowing_state_is_allowed() -> None:
         functions={"utility": lambda a, wealth: None},  # noqa: ARG005
         koopmans_aggregator=custom_W,
     )
-    got = create_regime_params_template(user_regime=regime, law=bind_regime_law(None))
+    got = create_regime_params_template(
+        user_regime=regime, law=bind_regime_law(transition=None)
+    )
     assert got == ensure_containers_are_immutable(
         {"koopmans_aggregator": {}, "utility": {}}
     )
@@ -241,7 +252,9 @@ def test_solve_simulate_pair_template_contains_union_of_params() -> None:
         functions={"utility": lambda a, b: None},  # noqa: ARG005
         koopmans_aggregator=Phased(solve=exponential_h, simulate=beta_delta_h),
     )
-    got = create_regime_params_template(user_regime=regime, law=bind_regime_law(None))
+    got = create_regime_params_template(
+        user_regime=regime, law=bind_regime_law(transition=None)
+    )
     assert set(got["koopmans_aggregator"]) == {"discount_factor", "beta", "delta"}
 
 
@@ -260,7 +273,7 @@ def test_regular_function_taking_state_as_argument_no_error(
         functions={"utility": lambda a, wealth, risk_aversion: None},  # noqa: ARG005
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
     assert got == ensure_containers_are_immutable(
         {
@@ -283,7 +296,7 @@ def test_state_transition_consuming_other_next_state_is_not_a_param(
     single dict before calling `concatenate_functions`).
     """
 
-    def next_wealth(*, wealth: float, next_aime: float) -> float:
+    def next_wealth(*, wealth: DiscreteState, next_aime: float) -> ContinuousState:
         return wealth + next_aime
 
     regime = MockRegime(
@@ -299,7 +312,7 @@ def test_state_transition_consuming_other_next_state_is_not_a_param(
         functions={"utility": lambda a, wealth, aime: None},  # noqa: ARG005
     )
     got = create_regime_params_template(
-        user_regime=regime, law=bind_regime_law(lambda: 0)
+        user_regime=regime, law=bind_regime_law(transition=lambda: 0)
     )
     assert got == ensure_containers_are_immutable(
         {
@@ -309,3 +322,33 @@ def test_state_transition_consuming_other_next_state_is_not_a_param(
             "next_aime": {},
         }
     )
+
+
+def test_every_runtime_points_action_gets_a_points_slot_whatever_its_position(
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """The first declared action is read like every other one."""
+
+    def next_b(b: DiscreteState) -> DiscreteState:
+        return b
+
+    def utility(*, x: ContinuousAction, a: DiscreteAction, b: DiscreteState) -> FloatND:
+        return x + a + b
+
+    def stay() -> int:
+        return 0
+
+    regime = MockRegime(
+        actions={
+            "x": IrregSpacedGrid(n_points=3),
+            "a": DiscreteGrid(category_class=binary_category_class),
+        },
+        states={"b": DiscreteGrid(category_class=binary_category_class)},
+        state_transitions={"b": next_b},
+        functions={"utility": utility},
+    )
+    got = create_regime_params_template(
+        user_regime=regime, law=bind_regime_law(transition=stay)
+    )
+    assert tuple(got["x"]) == ("points",)
+    assert str(got["x"]["points"]) == "Float1D"

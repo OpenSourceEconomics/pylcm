@@ -9,8 +9,7 @@ kernel that already publishes that key is refused rather than overwritten.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
-from typing import Unpack, cast
+from typing import cast
 
 import jax.numpy as jnp
 import pytest
@@ -25,7 +24,6 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.output_layout import VALUE
 from _lcm.regime_building.processing import _TerminalCarryPeriodKernel
-from _lcm.solution.period_capture import PeriodKernelKwargs
 from _lcm.typing import ArtifactPayload, FlatParams
 from _lcm.utils.logging import get_logger
 from lcm.ages import AgeGrid
@@ -56,7 +54,7 @@ class _StubKernel:
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _StubKernel:  # noqa: ARG002
         return self
 
-    def __call__(self, **kwargs: Unpack[PeriodKernelKwargs]) -> object:  # noqa: ARG002, PAN001 - rejection witness returns an unrelated object
+    def __call__(self, **kwargs: object) -> object:  # noqa: ARG002, PAN001 - rejection witness takes and returns unrelated objects
         return self.output
 
 
@@ -67,21 +65,21 @@ class _CoreProgramProvider:
         self.program = program
 
     def core_programs(self) -> Mapping[str, CoreProgram]:
-        return MappingProxyType({"main": self.program})
+        return frozendict({"main": self.program})
 
 
 def _call(kernel: _TerminalCarryPeriodKernel) -> KernelOutput:
     return kernel(
-        compiled_cores=MappingProxyType({}),
+        compiled_cores=frozendict({}),
         state_action_space=StateActionSpace(
-            states=MappingProxyType({}),
-            discrete_actions=MappingProxyType({}),
-            continuous_actions=MappingProxyType({}),
+            states=frozendict({}),
+            discrete_actions=frozendict({}),
+            continuous_actions=frozendict({}),
             state_and_discrete_action_names=(),
         ),
-        next_regime_to_V_arr=MappingProxyType({}),
-        next_regime_to_continuation=MappingProxyType({}),
-        flat_params=MappingProxyType({"dead": MappingProxyType({})}),
+        next_regime_to_V_arr=frozendict({}),
+        next_regime_to_continuation=frozendict({}),
+        flat_params=frozendict({"dead": frozendict({})}),
         period=0,
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
         logger=get_logger(log_level="off"),
@@ -94,6 +92,7 @@ def _wrap(output: object) -> _TerminalCarryPeriodKernel:  # noqa: PAN001 - rejec
         carry_producer=lambda **kwargs: _carry(),  # noqa: ARG005
         regime_name="dead",
         member_index=0,
+        row_state_names=(),
     )
 
 
@@ -102,7 +101,7 @@ def test_terminal_carry_decorator_delegates_exact_core_program_graph() -> None:
     program = CoreProgram(
         name="main",
         function=lambda *, value: value,
-        argument_builder=lambda _context: MappingProxyType(
+        argument_builder=lambda _context: frozendict(
             {"value": jnp.asarray([1.0, 2.0])}
         ),
         requirements=CoreExecutionRequirements(),
@@ -133,9 +132,9 @@ def test_the_decorator_adds_the_carry_and_forwards_every_channel() -> None:
     auxiliary = cast("ArtifactPayload", object())
     base_output = KernelOutput(
         value=jnp.zeros(4),
-        solve_time_artifacts={solve_time_key: flag},
-        replay={SIMULATION_POLICY: published},
-        auxiliary={auxiliary_key: auxiliary},
+        solve_time_artifacts=frozendict({solve_time_key: flag}),
+        replay=frozendict({SIMULATION_POLICY: published}),
+        auxiliary=frozendict({auxiliary_key: auxiliary}),
     )
 
     output = _call(_wrap(base_output))
@@ -152,7 +151,9 @@ def test_the_decorator_adds_the_carry_and_forwards_every_channel() -> None:
 def test_the_decorator_keeps_a_base_continuation_under_another_key() -> None:
     other = ArtifactKey(type_id="example.continuation")
     payload = cast("ArtifactPayload", object())
-    base_output = KernelOutput(value=jnp.zeros(4), continuations={other: payload})
+    base_output = KernelOutput(
+        value=jnp.zeros(4), continuations=frozendict({other: payload})
+    )
 
     output = _call(_wrap(base_output))
 
@@ -163,7 +164,7 @@ def test_the_decorator_keeps_a_base_continuation_under_another_key() -> None:
 
 def test_the_decorator_refuses_a_base_that_already_publishes_the_carry() -> None:
     base_output = KernelOutput(
-        value=jnp.zeros(4), continuations={EGM_CONTINUATION: _carry()}
+        value=jnp.zeros(4), continuations=frozendict({EGM_CONTINUATION: _carry()})
     )
 
     with pytest.raises(RuntimeError, match=r"'dead'.*pylcm\.egm\.continuation"):

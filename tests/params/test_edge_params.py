@@ -9,7 +9,6 @@ a value written under the source regime itself never reaches the law.
 """
 
 from collections.abc import Mapping
-from types import MappingProxyType
 from typing import cast
 
 import jax.numpy as jnp
@@ -230,10 +229,10 @@ def test_selector_parameter_alone_fills_the_edge_slots_at_every_horizon(
     """Supplying the selector's free parameter is all its edges require."""
     model = _dormant_selector_model(variable=variable, n_periods=n_periods)
     flat_params = model._process_params(
-        {"discount_factor": 0.95, "edges": {"alive": {"cutoff": 0.5}}}
+        params={"discount_factor": 0.95, "edges": {"alive": {"cutoff": 0.5}}}
     )
     assert float(
-        cast("Array", edge_params(flat_params, source="alive")["cutoff"])
+        cast("Array", edge_params(flat_params=flat_params, source="alive")["cutoff"])
     ) == pytest.approx(0.5)
 
 
@@ -360,11 +359,13 @@ def test_gate_on_a_target_state_routes_by_that_state() -> None:
 def test_each_resolution_level_fills_the_engine_slot(params: UserParams) -> None:
     """The value reaches the engine under the joined declaration path."""
     model = _mortal_model()
-    flat_params = model._process_params({"discount_factor": 0.95, **params})
+    flat_params = model._process_params(params={"discount_factor": 0.95, **params})
     assert float(
         cast(
             "Array",
-            edge_params(flat_params, source="working")["dead__survival_probability"],
+            edge_params(flat_params=flat_params, source="working")[
+                "dead__survival_probability"
+            ],
         )
     ) == (pytest.approx(0.9))
 
@@ -373,9 +374,9 @@ def test_engine_edge_namespace_holds_exactly_the_template_slots() -> None:
     """`flat_params["edges"][source]` keys are the source's slots, joined."""
     model = _mortal_model()
     flat_params = model._process_params(
-        {"discount_factor": 0.95, "survival_probability": 0.9}
+        params={"discount_factor": 0.95, "survival_probability": 0.9}
     )
-    assert set(edge_params(flat_params, source="working")) == {
+    assert set(edge_params(flat_params=flat_params, source="working")) == {
         "working__survival_probability",
         "dead__survival_probability",
     }
@@ -385,7 +386,7 @@ def test_source_regime_flat_params_hold_no_law_key() -> None:
     """The source regime's flat params carry its own functions' parameters only."""
     model = _mortal_model()
     flat_params = model._process_params(
-        {"discount_factor": 0.95, "survival_probability": 0.9}
+        params={"discount_factor": 0.95, "survival_probability": 0.9}
     )
     assert not [key for key in flat_params["working"] if "survival_probability" in key]
 
@@ -395,7 +396,7 @@ def test_value_at_two_levels_is_ambiguous() -> None:
     model = _mortal_model()
     with pytest.raises(InvalidNameError, match="Ambiguous"):
         model._process_params(
-            {
+            params={
                 "discount_factor": 0.95,
                 "survival_probability": 0.9,
                 "edges": {"working": {"survival_probability": 0.9}},
@@ -408,7 +409,7 @@ def test_edges_level_without_a_source_is_unknown() -> None:
     model = _mortal_model()
     with pytest.raises(InvalidParamsError, match="edges__survival_probability"):
         model._process_params(
-            {"discount_factor": 0.95, "edges": {"survival_probability": 0.9}}
+            params={"discount_factor": 0.95, "edges": {"survival_probability": 0.9}}
         )
 
 
@@ -434,7 +435,9 @@ def test_law_parameter_under_the_source_regime_names_the_edges_path(
         InvalidParamsError,
         match=r"params\['edges'\]\['working'\]\['dead'\]\['survival_probability'\]",
     ):
-        model._process_params({"discount_factor": 0.95, "working": regime_params})
+        model._process_params(
+            params={"discount_factor": 0.95, "working": regime_params}
+        )
 
 
 def test_fixed_params_follow_the_declaration_path() -> None:
@@ -531,16 +534,16 @@ def test_law_argument_named_like_a_target_is_rejected() -> None:
 
 def test_kernel_params_refuse_a_key_both_the_regime_and_its_edges_hold() -> None:
     """A source's kernels cannot bind one key from two namespaces."""
-    flat_params = MappingProxyType(
+    flat_params = frozendict(
         {
-            "working": MappingProxyType({"dead__rate": jnp.array(1.0)}),
-            "edges": MappingProxyType(
-                {"working": MappingProxyType({"dead__rate": jnp.array(2.0)})}
+            "working": frozendict({"dead__rate": jnp.array(1.0)}),
+            "edges": frozendict(
+                {"working": frozendict({"dead__rate": jnp.array(2.0)})}
             ),
         }
     )
     with pytest.raises(InvalidNameError, match="'dead__rate'"):
-        regime_kernel_params(flat_params, regime_name="working")
+        regime_kernel_params(flat_params=flat_params, regime_name="working")
 
 
 def test_invalid_law_argument_name_is_reported_at_its_edges_path() -> None:
@@ -829,8 +832,8 @@ def _dormant_selector_model(*, variable: str, n_periods: int) -> Model:
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(functions={"utility": _constant_utility}),
             "dead": Regime(functions={"utility": _constant_utility}),
+            "alive": Regime(functions={"utility": _constant_utility}),
         },
         regime_id_class=_LifeId,
         initial_nodes={0: "alive"},
@@ -876,16 +879,16 @@ def _dormant_scored_selector_model(*, function_level: str, n_periods: int) -> Mo
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regimes={
-            "alive": Regime(
-                functions={
-                    "utility": _constant_utility,
-                    **({"score": _score} if on_regime else {}),
-                }
-            ),
             "dead": Regime(
                 functions={
                     "utility": _constant_utility,
                     **({"score": None} if not on_regime else {}),
+                }
+            ),
+            "alive": Regime(
+                functions={
+                    "utility": _constant_utility,
+                    **({"score": _score} if on_regime else {}),
                 }
             ),
         },

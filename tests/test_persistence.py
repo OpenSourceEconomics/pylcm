@@ -2,7 +2,7 @@ import json
 import logging
 import shutil
 from pathlib import Path
-from types import MappingProxyType, ModuleType
+from types import ModuleType
 from unittest.mock import patch
 
 import h5py
@@ -31,7 +31,7 @@ from lcm import (
     load_snapshot,
 )
 from lcm.exceptions import IncompatibleSolutionError, SolutionIntegrityError
-from lcm.persistence import load_legacy_solution, load_solution, save_solution
+from lcm.persistence import load_solution, save_solution
 from lcm.regime import Regime as UserRegime
 from lcm.result import SimulationResult as _PublicSimulationResult
 from lcm.solver_api import SolutionResult, ValueStore
@@ -176,7 +176,10 @@ def _save_cpu_checkpoint(
     placement = cpu
     if named:
         placement = jax.sharding.NamedSharding(
-            jax.sharding.Mesh(np.asarray(jax.local_devices(backend="cpu")), ("agent",)),
+            # Two agent rows divide across at most two devices.
+            jax.sharding.Mesh(
+                np.asarray(jax.local_devices(backend="cpu")[:2]), ("agent",)
+            ),
             jax.sharding.PartitionSpec("agent", None),
         )
     # The regime's one member `"self"` is the trailing value axis.
@@ -184,23 +187,21 @@ def _save_cpu_checkpoint(
     model, _params = _build_tiny_model(enable_jit=False)
     raw = PeriodRegimeSimulationData(
         V_arr=values,
-        actions=MappingProxyType({"consumption": jax.device_put(jnp.ones(2), cpu)}),
-        states=MappingProxyType({"wealth": jax.device_put(jnp.array([2.0, 3.0]), cpu)}),
+        actions=frozendict({"consumption": jax.device_put(jnp.ones(2), cpu)}),
+        states=frozendict({"wealth": jax.device_put(jnp.array([2.0, 3.0]), cpu)}),
         in_regime=jax.device_put(jnp.array([True, True]), cpu),
         own_member=jax.device_put(jnp.array([-1, -1], dtype=jnp.int32), cpu),
         nested_policy_fallback=jax.device_put(jnp.array([False, False]), cpu),
     )
     result = _PublicSimulationResult(
-        raw_results=MappingProxyType(
-            {"working": MappingProxyType({0: raw}), "retired": MappingProxyType({})}
+        raw_results=frozendict(
+            {"working": frozendict({0: raw}), "retired": frozendict({})}
         ),
         regimes=model._regimes,
-        flat_params=MappingProxyType({"working": MappingProxyType({})}),
-        step_to_regime_to_V_arr=MappingProxyType(
-            {0: MappingProxyType({"working": values})}
-        ),
+        flat_params=frozendict({"working": frozendict({})}),
+        step_to_regime_to_V_arr=frozendict({0: frozendict({"working": values})}),
         ages=model.ages,  # ty: ignore[invalid-argument-type]
-        simulation_output_dtypes={},
+        simulation_output_dtypes=model.simulation_output_dtypes,
     )
     result._agent_rows = agent_rows
     return result.save(directory=tmp_path / "result"), values
@@ -221,7 +222,7 @@ def test_load_restores_the_agent_rows_of_the_saved_result(
 
 
 @pytest.mark.parametrize(
-    "marker", [None, "0", "2", "one"], ids=["missing", "older", "newer", "corrupt"]
+    "marker", [None, "1", "3", "one"], ids=["missing", "older", "newer", "corrupt"]
 )
 @pytest.mark.parametrize("solution_only", [False, True], ids=["load", "load_solution"])
 def test_both_readers_refuse_a_result_saved_in_another_format(
@@ -353,11 +354,11 @@ def test_save_solution_missing_parent_dir(
         save_solution(solution=solved, path=path)
 
 
-def test_legacy_value_only_archive_requires_the_explicit_migration_reader(
+def test_value_only_hdf5_file_is_refused_as_a_solution_archive(
     *, tmp_path: Path, solved: SolutionResult
 ) -> None:
-    """Keep value-only HDF5 readable only through its migration-specific API."""
-    path = tmp_path / "legacy-solution.h5"
+    """A value-only HDF5 file has no manifest, so it is not a solution archive."""
+    path = tmp_path / "value-only.h5"
     with h5py.File(path, "w") as archive:
         for period in solved.values:
             for regime_name in solved.values[period]:
@@ -368,17 +369,6 @@ def test_legacy_value_only_archive_requires_the_explicit_migration_reader(
 
     with pytest.raises(SolutionIntegrityError, match="manifest"):
         load_solution(path=path)
-
-    migrated_values = load_legacy_solution(path=path)
-    assert not isinstance(migrated_values, SolutionResult)
-    assert set(migrated_values) == set(solved.values)
-    for period in solved.values:
-        assert set(migrated_values[period]) == set(solved.values[period])
-        for regime_name in solved.values[period]:
-            assert jnp.allclose(
-                migrated_values[period][regime_name],
-                solved.value(step=period, regime=regime_name),
-            )
 
 
 # -- debug snapshots ------------------------------------------------------------------

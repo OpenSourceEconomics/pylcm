@@ -2,7 +2,6 @@
 
 from collections.abc import Mapping
 from functools import partial
-from types import MappingProxyType
 from typing import Unpack
 
 import jax
@@ -15,7 +14,7 @@ from _lcm.egm.continuation import ContinuationPlan, bind_continuation
 from _lcm.egm.nbegm_query import NBEGMQuery
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.execution.core_program import (
-    CoreBuildContext,
+    SolveBuildContext,
     core_program_graph,
     materialize_core_program,
     select_programs,
@@ -35,7 +34,7 @@ from _lcm.solution.nbegm import (
 )
 from _lcm.solution.negm import _with_outer_post_decision
 from _lcm.solution.nnbegm import _NNBEGMPeriodKernel
-from _lcm.typing import EconFunctionKwargs
+from _lcm.typing import EconFunctionArg
 from lcm import (
     AgeGrid,
     ConsumptionSavingsRegime,
@@ -277,14 +276,14 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     program = kernel.core_programs()["main"]
     plan = _assert_parent_query_authority(model=model, plan=kernel.continuation_plan)
     arguments = materialize_core_program(
-        program=program, context=CoreBuildContext(**context)
+        program=program, context=SolveBuildContext(**context)
     ).arguments
     carries = arguments["next_regime_to_continuation"]
     assert isinstance(carries, Mapping)
     child = carries["alive"]
     assert isinstance(child, EGMCarry)
     assert child.query_data_for_transport() is not None
-    pool: EconFunctionKwargs = {}
+    pool: dict[str, EconFunctionArg] = {}
     for name, value in arguments.items():
         if name in {"next_regime_to_continuation", "liquid", "illiquid"}:
             continue
@@ -297,8 +296,8 @@ def test_parent_reads_off_grid_finite_nb_value_and_associated_marginal() -> None
     np.testing.assert_array_equal(_landing_stock(illiquid=passive[0]), 0.5)
     continuation = bind_continuation(
         plan=plan,
-        combo_pool=pool,
-        next_regime_to_continuation=MappingProxyType({"alive": child}),
+        combo_pool=frozendict(pool),
+        next_regime_to_continuation=frozendict({"alive": child}),
         dtype=child.value.dtype,
     )
     # The ordinary source rows use the owned Hermite value and their separately
@@ -365,13 +364,18 @@ def test_finite_nb_publication_transports_all_query_leaves_and_replay(
     programs = select_programs(
         graph=core_program_graph(kernel=kernel.adjuster_kernel), retain_replay=True
     )
-    adjuster_cores = {
-        name: partial(
-            program.function,
-            **{axis.width_keyword: axis.extent for axis in program.requirements.axes},
-        )
-        for name, program in programs.items()
-    }
+    adjuster_cores = frozendict(
+        {
+            name: partial(
+                program.function,
+                **{
+                    axis.width_keyword: axis.extent
+                    for axis in program.requirements.axes
+                },
+            )
+            for name, program in programs.items()
+        }
+    )
     outputs = (
         keeper,
         *(
@@ -459,9 +463,9 @@ def test_finite_nb_checked_programs_count_terminal_reads_by_producer() -> None:
         )
         outputs.append(
             kernel(
-                compiled_cores={
-                    name: program.function for name, program in programs.items()
-                },
+                compiled_cores=frozendict(
+                    {name: program.function for name, program in programs.items()}
+                ),
                 **context,
                 logger=original._LOGGER,
             )

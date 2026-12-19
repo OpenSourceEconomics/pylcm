@@ -65,19 +65,27 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     ):
         errors.append("every exact composite built-in must use the staged profile")
 
-    call = ast.unparse(_definition(tree=tree, name="SimulationProcessGrids.__call__"))
-    for expression, message in (
-        ("_process_fixed_identity(spec)", "fixed composite identity must remain exact"),
+    for definition, expression, message in (
         (
+            "_binding_key",
+            "_process_fixed_identity(spec)",
+            "fixed composite identity must remain exact",
+        ),
+        (
+            "_support_key",
             "_staged_parameter_is_weak(value)",
             "composite scalar strength must remain in support identity",
         ),
         (
-            "self._produce_staged(spec=spec, parameters=complete, required=required)",
+            "SimulationProcessGrids.with_support",
+            (
+                "self._produce_staged(spec=spec, parameters=complete, "
+                "required=required, live_footprint=live_footprint)"
+            ),
             "composite support must use staged admission",
         ),
     ):
-        if expression not in call:
+        if expression not in ast.unparse(_definition(tree=tree, name=definition)):
             errors.append(message)
 
     fixed_identity = ast.unparse(_definition(tree=tree, name="_process_fixed_identity"))
@@ -97,7 +105,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     )
     staged_node = _definition(tree=tree, name="SimulationProcessGrids._produce_staged")
     ordered_stages = (
-        "parameter_names = tuple(sorted(parameters))",
+        "parameter_names = spec._param_field_names",
         "closed = _trace_process_jaxpr(",
         "recipe = _validated_process_recipe(",
         "for stage in recipe.stages:",
@@ -150,21 +158,24 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
             "conversion strength must flow from recipe to admission",
         ),
         (
-            "self.temporary_roots.append(output)",
+            "temporary = (*temporary, output)",
             "every completed stage must remain in the live inventory",
         ),
     ):
         if expression not in staged:
             errors.append(message)
-    if not any(
-        isinstance(node, ast.Try)
-        and any(
-            ast.unparse(statement) == "self.temporary_roots.clear()"
-            for statement in node.finalbody
+    # The completed stages are a local of the producer, so they are released on
+    # success and failure alike; every stage must be admitted against them.
+    if not produce_calls or not all(
+        any(
+            keyword.arg == "temporary"
+            and isinstance(keyword.value, ast.Name)
+            and keyword.value.id == "temporary"
+            for keyword in call.keywords
         )
-        for node in ast.walk(staged_node)
+        for call in produce_calls
     ):
-        errors.append("staged roots must release on success and failure")
+        errors.append("every stage must be admitted against the completed stages")
 
     producer_calls = [
         node
@@ -220,7 +231,10 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
             "the final support shape must equal its declared extent",
         ),
         (
-            "initial_values = (*closed.consts, *parameter_values)",
+            (
+                "initial_values = tuple((_stored_process_value(value) for value in "
+                "(*closed.consts, *parameter_values)))"
+            ),
             "host constants must enter the admitted operand recipe",
         ),
         (
@@ -276,7 +290,7 @@ def _runtime_process_admission_errors(  # noqa: C901, PLR0912, PLR0915
     equation_schema = ast.unparse(_definition(tree=tree, name="_equation_schema"))
     atom_schema = ast.unparse(_definition(tree=tree, name="_graph_atom_schema"))
     if (
-        "variables[variable] = len(variables)" not in graph
+        "variables = variables | {variable: len(variables)}" not in graph
         or equation_schema.count("_graph_atom_schema(") != 2
         or "variables[atom]" not in atom_schema
     ):
@@ -360,13 +374,13 @@ def test_runtime_process_admission_contract_is_complete() -> None:
             "every exact composite built-in must use the staged profile",
         ),
         (
-            "SimulationProcessGrids.__call__",
+            "_binding_key",
             "_process_fixed_identity(spec)",
             "()",
             "fixed composite identity must remain exact",
         ),
         (
-            "SimulationProcessGrids.__call__",
+            "_support_key",
             "_staged_parameter_is_weak(value)",
             "False",
             "composite scalar strength must remain in support identity",
@@ -390,17 +404,20 @@ def test_runtime_process_admission_contract_is_complete() -> None:
             "host and JAX scalar strength must remain in identity",
         ),
         (
-            "SimulationProcessGrids.__call__",
+            "SimulationProcessGrids.with_support",
             (
-                "self._produce_staged(\n                    spec=spec, "
-                "parameters=complete, required=required\n                )"
+                "self._produce_staged(\n                    spec=spec,\n"
+                "                    parameters=complete,\n"
+                "                    required=required,\n"
+                "                    live_footprint=live_footprint,\n"
+                "                )"
             ),
             "spec.compute_gridpoints(**complete)",
             "composite support must use staged admission",
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "tuple(sorted(parameters))",
+            "spec._param_field_names",
             "tuple(parameters)",
             "the complete graph must preflight before the first stage",
         ),
@@ -412,19 +429,19 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "weak_type=stage.weak_type,\n                    process_stage=True,",
-            "weak_type=stage.weak_type,\n                    process_stage=False,",
+            "weak_type=stage.weak_type,\n                process_stage=True,",
+            "weak_type=stage.weak_type,\n                process_stage=False,",
             "staged arithmetic must select its admitted executor",
         ),
         (
             "SimulationProcessGrids._produce_staged",
             (
                 "dtype=str(jax.typeof(result).dtype),\n"
-                "                    process_stage=True,"
+                "                process_stage=True,"
             ),
             (
                 "dtype=str(jax.typeof(result).dtype),\n"
-                "                    process_stage=False,"
+                "                process_stage=False,"
             ),
             "staged arithmetic must select its admitted executor",
         ),
@@ -436,15 +453,23 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "self.temporary_roots.append(output)",
-            "None",
+            "temporary = (*temporary, output)",
+            "pass",
             "every completed stage must remain in the live inventory",
         ),
         (
             "SimulationProcessGrids._produce_staged",
-            "finally:\n            self.temporary_roots.clear()",
-            "finally:\n            pass",
-            "staged roots must release on success and failure",
+            (
+                "weak_type=stage.weak_type,\n                process_stage=True,\n"
+                "                live_footprint=live_footprint,\n"
+                "                temporary=temporary,"
+            ),
+            (
+                "weak_type=stage.weak_type,\n                process_stage=True,\n"
+                "                live_footprint=live_footprint,\n"
+                "                temporary=(),"
+            ),
+            "every stage must be admitted against the completed stages",
         ),
         (
             "_process_grid_call",
@@ -496,8 +521,8 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "_validated_process_recipe",
-            "initial_values = (*closed.consts, *parameter_values)",
-            "initial_values = parameter_values",
+            "for value in (*closed.consts, *parameter_values)",
+            "for value in parameter_values",
             "host constants must enter the admitted operand recipe",
         ),
         (
@@ -556,8 +581,8 @@ def test_runtime_process_admission_contract_is_complete() -> None:
         ),
         (
             "_jaxpr_schema",
-            "variables[variable] = len(variables)",
-            "variables[variable] = 0",
+            "variables = variables | {variable: len(variables)}",
+            "variables = variables | {variable: 0}",
             "nested graph schema must preserve canonical dataflow",
         ),
         (

@@ -21,7 +21,7 @@ stored profile under the deciding member's choice probabilities, as in
 """
 
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import ClassVar, NamedTuple, cast
 
@@ -71,7 +71,6 @@ from _lcm.typing import (
     MaxQOverAFunction,
     PRNGKeyND,
     QAndFArg,
-    QAndFKwargs,
     RegimeName,
     StateName,
 )
@@ -114,8 +113,9 @@ def household_argmax_and_readout(
     stored = jnp.reshape(readout, (-1, n_members))
     feasible = jnp.ravel(jnp.broadcast_to(where, selection.shape[:-1]))
     objective = _weighted_sum(
-        member_Q={str(m): objectives[m] for m in range(n_members)},
-        weights={str(m): weights[m] for m in range(n_members)},
+        members=tuple(str(m) for m in range(n_members)),
+        member_Q=frozendict({str(m): objectives[m] for m in range(n_members)}),
+        weights=frozendict({str(m): weights[m] for m in range(n_members)}),
     )
     (_, *keys), index, household_nan = max_lexicographic_and_smallest_id(
         values=(objective, *member_tie_keys(readout=stored, weights=weights)),
@@ -126,7 +126,9 @@ def household_argmax_and_readout(
     member_nan = jnp.any(
         feasible & (jnp.isnan(objectives) | jnp.isnan(stored.T)), axis=1
     )
-    value = jnp.where(empty, -jnp.inf, values_from_tie_keys(keys=keys, weights=weights))
+    value = jnp.where(
+        empty, -jnp.inf, values_from_tie_keys(keys=tuple(keys), weights=weights)
+    )
     return (
         jnp.where(empty, -1, jnp.where(household_nan, 0, index)).astype(jnp.int32),
         jnp.where(household_nan | member_nan, jnp.nan, value),
@@ -172,7 +174,7 @@ def get_decoupled_Q_over_a(
         if bounded
         else get_Q_and_F_parts(Q_and_F=Q_and_F),
         variables=action_names,
-        batch_sizes=dict.fromkeys(action_names, 0),
+        batch_sizes=frozendict.fromkeys(action_names, 0),
         bound_summary=bounded,
     )
     return with_signature(
@@ -200,7 +202,7 @@ def get_decoupled_Q_over_a(
 def get_decoupled_max_Q_over_a(
     *,
     Q_and_F: Callable[..., tuple[FloatND, BoolND]],
-    batch_sizes: dict[StateName, int],
+    batch_sizes: frozendict[StateName, int],
     action_names: tuple[ActionName, ...],
     state_names: tuple[StateName, ...],
     cell_width_keyword: str | None = None,
@@ -240,7 +242,7 @@ def get_decoupled_max_Q_over_a(
         else productmap(
             func=cell,
             variables=state_names,
-            batch_sizes={name: batch_sizes[name] for name in state_names},
+            batch_sizes=frozendict({name: batch_sizes[name] for name in state_names}),
             bound_summary=bool(runtime_bound_specs(function=Q_and_F)),
         )
     )
@@ -276,7 +278,7 @@ class _DecoupledQOverA:
 
     def __call__(
         self,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: QAndFArg | PRNGKeyND,
     ) -> BoundedArgmaxOutput | BoundedMaxOutput:
         """Return `(index, value)` or `(value, empty)` at this cell."""
@@ -293,7 +295,7 @@ class _DecoupledQOverA:
         weights = _stacked_pareto_weights(
             pareto_weights=self.pareto_weights,
             members=self.members,
-            states_actions_params=cast("QAndFKwargs", states_actions_params),
+            states_actions_params=frozendict(states_actions_params),
         )
         if self.n_discrete_action_axes is None:
             index, value = household_argmax_and_readout(
@@ -536,7 +538,7 @@ class DecoupledWithActionParts:
             weights=_stacked_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 members=self.members,
-                states_actions_params=cast("QAndFKwargs", kwargs),
+                states_actions_params=frozendict(kwargs),
             ),
         )
         return index, value, parts.Q, parts.F, parts.U, parts.CE, Q_objective
@@ -590,7 +592,7 @@ class DecoupledTasteShockLookup:
             weights=_stacked_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 members=self.members,
-                states_actions_params=cast("QAndFKwargs", kwargs),
+                states_actions_params=frozendict(kwargs),
             ),
             n_discrete_action_axes=self.n_discrete_action_axes,
         )

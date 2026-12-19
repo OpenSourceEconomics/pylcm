@@ -30,7 +30,14 @@ from lcm import (
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime, StateTransitionEntry
 from lcm.transition import AgeSelector, ModelEdges
-from lcm.typing import ContinuousAction, ContinuousState, FloatND, ScalarInt
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    DiscreteAction,
+    DiscreteState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION
 
 WEALTH_GRID = LinSpacedGrid(start=1.0, stop=10.0, n_points=5)
@@ -55,7 +62,9 @@ def _utility(consumption: ContinuousAction) -> FloatND:
     return jnp.log(consumption)
 
 
-def _utility_with_skill(*, consumption: ContinuousAction, skill: ScalarInt) -> FloatND:
+def _utility_with_skill(
+    *, consumption: ContinuousAction, skill: DiscreteState
+) -> FloatND:
     return jnp.log(consumption) + 0.1 * skill
 
 
@@ -69,25 +78,25 @@ def _bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
 
-def _bequest_with_skill(*, wealth: ContinuousState, skill: ScalarInt) -> FloatND:
+def _bequest_with_skill(*, wealth: ContinuousState, skill: DiscreteState) -> FloatND:
     return jnp.log(wealth) + 0.1 * skill
 
 
-def _carry_skill(skill: ScalarInt) -> ScalarInt:
+def _carry_skill(skill: DiscreteState) -> ScalarInt:
     return skill
 
 
-def _reset_skill() -> ScalarInt:
+def _reset_skill() -> DiscreteState:
     return jnp.asarray(_Skill.low)
 
 
 def _utility_with_skill_action(
-    *, consumption: ContinuousAction, skill: ScalarInt
+    *, consumption: ContinuousAction, skill: DiscreteAction
 ) -> FloatND:
     return jnp.log(consumption) + 0.1 * skill
 
 
-def _skill_from_draw(draw: dict[str, ScalarInt]) -> ScalarInt:
+def _skill_from_draw(draw: frozendict[str, ScalarInt]) -> ScalarInt:
     return draw["skill"]
 
 
@@ -284,8 +293,8 @@ def test_hand_over_without_an_edge_to_the_reader_is_rejected() -> None:
 def test_hand_over_to_a_target_with_a_same_named_action_is_rejected() -> None:
     retired_with_skill_action = Regime(
         actions={
-            "consumption": CONSUMPTION_GRID,
             "skill": DiscreteGrid(category_class=_Skill),
+            "consumption": CONSUMPTION_GRID,
         },
         states={"wealth": WEALTH_GRID},
         state_transitions={"wealth": _next_wealth},
@@ -524,18 +533,22 @@ def test_simulation_side_markers_resolve_at_an_age_the_regime_is_visited() -> No
             )
         )
     }
-    laws, _ = bind_edge_laws(edges=CHAIN_EDGES, regimes=regimes, ages=ages)
+    laws, _ = bind_edge_laws(edges=CHAIN_EDGES, regimes=frozendict(regimes), ages=ages)
 
     # `unread` stays a candidate after the solution slice, so the simulation
     # slice, whose utility is only built from age 1, is walked too.
     kept = compute_kept_variables(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        candidates={"work": frozenset({"skill", "unread"})},
+        candidates=frozendict({"work": frozenset({"skill", "unread"})}),
         koopmans_aggregator=None,
         ages=ages,
-        active_periods_by_regime={"work": (0, 1), "retired": (1,), "dead": (2,)},
-        visited_periods_by_regime={"work": (1,), "retired": (1,), "dead": (2,)},
+        active_periods_by_regime=frozendict(
+            {"work": (0, 1), "retired": (1,), "dead": (2,)}
+        ),
+        visited_periods_by_regime=frozendict(
+            {"work": (1,), "retired": (1,), "dead": (2,)}
+        ),
     )
 
     assert kept["work"] == {"wealth", "consumption", "skill"}
@@ -545,14 +558,14 @@ def test_the_closure_keeps_a_handed_over_state_without_age_information() -> None
     regimes = _work_retired_dead()
     laws, _ = bind_edge_laws(
         edges=CHAIN_EDGES,
-        regimes=regimes,
+        regimes=frozendict(regimes),
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
     )
 
     kept = compute_kept_variables(
-        user_regimes=regimes,
+        user_regimes=frozendict(regimes),
         laws=laws,
-        candidates={"work": frozenset({"skill"})},
+        candidates=frozendict({"work": frozenset({"skill"})}),
         koopmans_aggregator=None,
     )
 

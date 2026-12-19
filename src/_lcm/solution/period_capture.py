@@ -27,13 +27,11 @@ reports fidelity `logical`; `replay_period_on_recorded_layout` reinstates the
 recorded layout from these descriptors and reports `layout`.
 """
 
+import dataclasses
 import logging
 import os
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from types import MappingProxyType
-from typing import TypedDict
 
 import jax
 import numpy as np
@@ -48,6 +46,7 @@ from _lcm.typing import (
     DataclassInstance,
     FlatParams,
     FloatND,
+    ReadOnlyHostArray,
     RegimeName,
     ShardingTree,
     ValueTemplate,
@@ -56,18 +55,37 @@ from lcm.solver_api import ArtifactKey
 
 type PeriodCaptureTarget = tuple[RegimeName, int]
 
+# The value of one period-kernel input field, the fields of the host-array form
+# a public replay reads back included.
+type KernelArgument = (
+    RegimeName
+    | int
+    | bool
+    | StateActionSpace
+    | FlatParams
+    | TimeAxis
+    | logging.Logger
+    | frozenset[ArtifactKey]
+    | frozendict[RegimeName, ContinuationPayload]
+    | frozendict[tuple[RegimeName, RegimeName], FloatND]
+    | frozendict[RegimeName, ValueTemplate]
+    | frozendict[RegimeName, FloatND]
+    | frozendict[RegimeName, ReadOnlyHostArray | jax.ShapeDtypeStruct]
+)
+
 # Shardings laid out like a compiled executable's inputs or outputs, whose nodes
 # may be registered dataclasses such as `EGMCarry`.
-type CompiledShardingTree = (
+type CompiledShardingTree = (  # noqa: IMM002 - jax: compiled executables report their shardings as lists and dicts
     ShardingTree
     | DataclassInstance
     | tuple[CompiledShardingTree, ...]
     | list[CompiledShardingTree]
-    | Mapping[str, CompiledShardingTree]
+    | dict[str, CompiledShardingTree]
 )
 
 
-class PeriodKernelContext(TypedDict):
+@dataclass(frozen=True, kw_only=True)
+class PeriodKernelContext:
     """The inputs of one regime-period other than its own and next value arrays."""
 
     regime_name: RegimeName
@@ -85,10 +103,10 @@ class PeriodKernelContext(TypedDict):
     ages: TimeAxis
     """The model's time axis."""
 
-    next_regime_to_continuation: MappingProxyType[RegimeName, ContinuationPayload]
+    next_regime_to_continuation: frozendict[RegimeName, ContinuationPayload]
     """Next period's continuation payload per publishing regime."""
 
-    next_edge_to_V_arr: MappingProxyType[tuple[RegimeName, RegimeName], FloatND]
+    next_edge_to_V_arr: frozendict[tuple[RegimeName, RegimeName], FloatND]
     """Next period's gated-edge value per `(source, target)` edge."""
 
     retain_replay: bool
@@ -97,11 +115,25 @@ class PeriodKernelContext(TypedDict):
     selected_artifact_keys: frozenset[ArtifactKey]
     """Artifacts the result retention selects."""
 
+    def arguments(self) -> frozendict[str, KernelArgument]:
+        """Return every field by name, the tree a capture records and restores.
 
+        A capture describes and restores the array leaves of this mapping, so
+        their paths read like the keyword arguments the period adapter takes.
+        """
+        return frozendict(
+            {
+                field.name: getattr(self, field.name)
+                for field in dataclasses.fields(self)
+            }
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
 class PeriodCompileInputs(PeriodKernelContext):
     """The inputs one regime-period's cores are lowered against."""
 
-    next_regime_to_V_arr: MappingProxyType[RegimeName, ValueTemplate]
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
     """Next period's value array per regime.
 
     The solve hands only computed arrays. A replay keeps every regime's entry in
@@ -110,13 +142,14 @@ class PeriodCompileInputs(PeriodKernelContext):
     """
 
 
+@dataclass(frozen=True, kw_only=True)
 class PeriodKernelKwargs(PeriodCompileInputs):
     """The arguments the backward loop hands one regime's period adapter."""
 
     logger: logging.Logger
     """Logger the adapter reports through."""
 
-    period_solution: Mapping[RegimeName, FloatND]
+    period_solution: frozendict[RegimeName, FloatND]
     """Value arrays of the regimes already solved in this period."""
 
 
@@ -255,7 +288,7 @@ class PeriodLayouts:
     leaves: tuple[LeafLayoutDescriptor, ...]
     """One descriptor per array leaf of `kernel_kwargs`, in leaf order."""
 
-    cores: Mapping[str, CoreLayoutDescriptor | None]
+    cores: frozendict[str, CoreLayoutDescriptor | None]
     """One entry per core, keyed as the kernel publishes them. The value is
     `None` for a core whose executable publishes no input/output shardings —
     the eager route's `_EagerCore` is one — which records the layout block as
@@ -322,7 +355,7 @@ def describe_sharding(*, sharding: jax.sharding.Sharding) -> ShardingDescriptor:
 def describe_array_leaves(
     *,
     tree: PeriodKernelKwargs,
-    next_value_templates: Mapping[RegimeName, ValueTemplate] = MappingProxyType({}),
+    next_value_templates: frozendict[RegimeName, ValueTemplate] = frozendict({}),
 ) -> tuple[LeafLayoutDescriptor, ...]:
     """Describe every `jax.Array` leaf of a pytree, in leaf order.
 
@@ -336,16 +369,16 @@ def describe_array_leaves(
     rebuilds it as.
     """
     flattened = (
-        {
-            **tree,
-            "next_regime_to_V_arr": padded_next_values(
-                next_regime_to_V_arr=tree["next_regime_to_V_arr"],
+        dataclasses.replace(
+            tree,
+            next_regime_to_V_arr=padded_next_values(
+                next_regime_to_V_arr=tree.next_regime_to_V_arr,
                 templates=next_value_templates,
             ),
-        }
+        )
         if next_value_templates
         else tree
-    )
+    ).arguments()
     described: list[LeafLayoutDescriptor] = []
     for path, leaf in jax.tree_util.tree_flatten_with_path(flattened)[0]:
         if not isinstance(leaf, jax.Array | jax.ShapeDtypeStruct):
@@ -365,10 +398,10 @@ def describe_array_leaves(
 
 
 def computed_next_values(
-    *, next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate]
-) -> MappingProxyType[RegimeName, FloatND]:
+    *, next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate]
+) -> frozendict[RegimeName, FloatND]:
     """Return the next-period values that are arrays, leaving out any template."""
-    return MappingProxyType(
+    return frozendict(
         {
             name: value
             for name, value in next_regime_to_V_arr.items()
@@ -379,16 +412,16 @@ def computed_next_values(
 
 def padded_next_values(
     *,
-    next_regime_to_V_arr: Mapping[RegimeName, ValueTemplate],
-    templates: Mapping[RegimeName, ValueTemplate],
-) -> MappingProxyType[RegimeName, ValueTemplate]:
+    next_regime_to_V_arr: frozendict[RegimeName, ValueTemplate],
+    templates: frozendict[RegimeName, ValueTemplate],
+) -> frozendict[RegimeName, ValueTemplate]:
     """Return every template regime's next-period value, or its template if none.
 
     The solve holds values only for the regimes solved at the next period, but a
     capture records every regime's. A template stands in for the rest, so the
     padding never occupies the device.
     """
-    return MappingProxyType(
+    return frozendict(
         {
             name: next_regime_to_V_arr.get(name, template)
             for name, template in templates.items()
@@ -435,8 +468,8 @@ def capture_kernel_inputs(
     regime_name: RegimeName,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> None:
     """Write this regime-period's kernel inputs if it is the selected target.
 
@@ -463,7 +496,9 @@ def capture_kernel_inputs(
         obj={
             "regime": regime,
             "period": period,
-            "kernel_kwargs": kernel_kwargs,
+            # Pickled as the plain mapping captures have always held.
+            "kernel_kwargs": dict(kernel_kwargs.arguments())
+            | {"period_solution": dict(kernel_kwargs.period_solution)},
             # A pickled array keeps no sharding, so a template keeps none either.
             "next_value_templates": {
                 name: jax.ShapeDtypeStruct(template.shape, template.dtype)
@@ -490,8 +525,8 @@ def _period_layouts(
     regime: Regime,
     period: int,
     kernel_kwargs: PeriodKernelKwargs,
-    compiled_cores: Mapping[str, PlannedCore],
-    next_value_templates: Mapping[RegimeName, ValueTemplate],
+    compiled_cores: frozendict[str, PlannedCore],
+    next_value_templates: frozendict[RegimeName, ValueTemplate],
 ) -> PeriodLayouts:
     """Collect the layout descriptors of one regime-period."""
     kernel = regime.solution.period_kernels[period]
@@ -499,10 +534,12 @@ def _period_layouts(
     leaves = describe_array_leaves(
         tree=kernel_kwargs, next_value_templates=next_value_templates
     )
-    cores = {
-        core_name: describe_core(name=core_name, core=core)
-        for core_name, core in compiled_cores.items()
-    }
+    cores = frozendict(
+        {
+            core_name: describe_core(name=core_name, core=core)
+            for core_name, core in compiled_cores.items()
+        }
+    )
     return PeriodLayouts(
         route=f"{kernel_type.__module__}.{kernel_type.__qualname__}",
         device_ids=_layout_device_ids(leaves=leaves, cores=cores),
@@ -514,7 +551,7 @@ def _period_layouts(
 def _layout_device_ids(
     *,
     leaves: tuple[LeafLayoutDescriptor, ...],
-    cores: Mapping[str, CoreLayoutDescriptor | None],
+    cores: frozendict[str, CoreLayoutDescriptor | None],
 ) -> tuple[int, ...]:
     """Return the ids of the devices the recorded placements use, in host order.
 
@@ -523,21 +560,34 @@ def _layout_device_ids(
     leaf is left where the backend puts it at replay and is never substituted, so
     its default device is not part of the layout.
     """
-    shardings = [leaf.sharding for leaf in leaves if leaf.committed]
+    used = {
+        device_id
+        for leaf in leaves
+        if leaf.committed
+        for device_id in leaf.sharding.device_ids
+    }
     for core in cores.values():
         if core is None:
             continue
-        shardings.extend(core.lowered_out_shardings)
-        shardings.extend(
-            sharding
-            for _, sharding in (
-                *core.compiled_input_shardings,
-                *core.compiled_output_shardings,
+        used.update(
+            device_id
+            for sharding in (
+                *core.lowered_out_shardings,
+                *(
+                    sharding
+                    for _, sharding in (
+                        *core.compiled_input_shardings,
+                        *core.compiled_output_shardings,
+                    )
+                ),
+                *(
+                    sharding
+                    for transfer in core.input_transfer_plan
+                    for sharding in (transfer.stored_sharding, transfer.source_sharding)
+                ),
             )
+            for device_id in sharding.device_ids
         )
-        for transfer in core.input_transfer_plan:
-            shardings.extend((transfer.stored_sharding, transfer.source_sharding))
-    used = {device_id for sharding in shardings for device_id in sharding.device_ids}
     return tuple(int(device.id) for device in jax.devices() if int(device.id) in used)
 
 
@@ -569,7 +619,7 @@ def _describe_transfer(*, transfer: ResolvedValueTransfer) -> ValueTransferDescr
 def rebuild_sharding(
     *,
     descriptor: ShardingDescriptor,
-    device_by_recorded_id: Mapping[int, jax.Device],
+    device_by_recorded_id: frozendict[int, jax.Device],
 ) -> jax.sharding.Sharding:
     """Rebuild one recorded placement over the devices standing in for it.
 
@@ -613,6 +663,8 @@ def rebuild_sharding(
     raise ValueError(msg)
 
 
-def _device_grid(*, devices: Sequence[jax.Device], sizes: Sequence[int]) -> np.ndarray:
+def _device_grid(
+    *, devices: tuple[jax.Device, ...], sizes: tuple[int, ...]
+) -> np.ndarray:
     """Arrange devices into the recorded mesh shape, row-major."""
     return np.array(devices, dtype=object).reshape(tuple(sizes))

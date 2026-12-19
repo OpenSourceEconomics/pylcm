@@ -84,7 +84,9 @@ def is_subnormal(value: FloatND) -> BoolND:
     )
 
 
-_IEEE_FIELDS = {
-    "float32": ("uint32", 0x7F800000, 0x007FFFFF),
-    "float64": ("uint64", 0x7FF0000000000000, 0x000FFFFFFFFFFFFF),
-}
+_IEEE_FIELDS = frozendict(
+    {
+        "float32": ("uint32", 0x7F800000, 0x007FFFFF),
+        "float64": ("uint64", 0x7FF0000000000000, 0x000FFFFFFFFFFFFF),
+    }
+)

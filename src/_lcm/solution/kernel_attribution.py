@@ -23,7 +23,6 @@ diagnostic so a kernel's true peak is not masked — still gets its attribution.
 
 import logging
 import os
-from collections.abc import Mapping
 
 from _lcm.engine import StateActionSpace
 from _lcm.time import TimeAxis, coordinate_kind
@@ -50,7 +49,7 @@ def log_executed_kernel(
     period: int,
     ages: TimeAxis,
     state_action_space: StateActionSpace,
-    core_keys: tuple[str, ...],
+    core_keys: frozenset[str],
     logger: logging.Logger,
 ) -> None:
     """Log the identity and branch width of one regime-period about to run.
@@ -113,17 +112,19 @@ def _level(*, logger: logging.Logger) -> int:
 
 
 def _discrete_action_cardinalities(
-    *, discrete_actions: Mapping[ActionName, DiscreteAction]
-) -> dict[str, int]:
+    *, discrete_actions: frozendict[ActionName, DiscreteAction]
+) -> frozendict[str, int]:
     """Return `{action name: cardinality}` for the regime's discrete actions."""
-    return {name: _cardinality(value) for name, value in discrete_actions.items()}
+    return frozendict(
+        (name, _cardinality(value)) for name, value in discrete_actions.items()
+    )
 
 
 def _state_cardinalities(
-    *, states: Mapping[StateName, ContinuousState | DiscreteState]
-) -> dict[str, int]:
+    *, states: frozendict[StateName, ContinuousState | DiscreteState]
+) -> frozendict[str, int]:
     """Return `{state name: cardinality}` for the regime's states."""
-    return {name: _cardinality(value) for name, value in states.items()}
+    return frozendict((name, _cardinality(value)) for name, value in states.items())
 
 
 def _cardinality(value: ContinuousState | DiscreteState | DiscreteAction) -> int:
@@ -132,6 +133,6 @@ def _cardinality(value: ContinuousState | DiscreteState | DiscreteAction) -> int
     return int(shape[0]) if shape else 1
 
 
-def _render(cardinalities: Mapping[str, int]) -> str:
+def _render(cardinalities: frozendict[str, int]) -> str:
     """Render `{name: n}` as a stable, sorted `name=n` list."""
     return ", ".join(f"{name}={n}" for name, n in sorted(cardinalities.items()))

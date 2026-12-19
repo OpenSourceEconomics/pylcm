@@ -22,7 +22,6 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Unpack, cast
 
 import jax
@@ -35,7 +34,9 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
+    SolveBuildContext,
     ValueRead,
+    solve_context,
 )
 from _lcm.execution.donation import (
     DonatedBuffer,
@@ -118,9 +119,9 @@ class _Counter:
         """Refuse a marginal query: this payload publishes leaves only."""
         raise NotImplementedError
 
-    def leaves(self) -> MappingProxyType[tuple[str, ...], FloatND]:
+    def leaves(self) -> frozendict[tuple[str, ...], FloatND]:
         """Return the one addressable array of this payload."""
-        return MappingProxyType({("count",): self.count})
+        return frozendict({("count",): self.count})
 
 
 def _value_from_one_read(
@@ -142,51 +143,67 @@ def _sibling_sum(*, wealth: Float1D, other: FloatND) -> Float2D:
     return (wealth + other)[:, None]
 
 
-def _one_read_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _one_read_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the state grid and the target's published count to the program."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": payload.count,
+        }
+    )
 
 
-def _two_read_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _two_read_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed one published count array to two declared arguments of one core."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
     _DISPATCHED.append(payload.count)
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "count": payload.count,
-        "other": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "count": payload.count,
+            "other": payload.count,
+        }
+    )
 
 
-def _sibling_arguments(build: CoreBuildContext) -> Mapping[ReferenceName, PytreeValue]:
+def _sibling_arguments(
+    build: CoreBuildContext,
+) -> frozendict[ReferenceName, PytreeValue]:
     """Feed the same published count array to the non-donating sibling core."""
+    build = solve_context(build)
     payload = build.next_regime_to_continuation["alive"]
     assert isinstance(payload, _Counter)
-    assert build.state_action_space is not None
-    return {
-        "wealth": build.state_action_space.states["wealth"],
-        "other": payload.count,
-    }
+    return frozendict(
+        {
+            "wealth": build.state_action_space.states["wealth"],
+            "other": payload.count,
+        }
+    )
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
 class _MainKernel:
     """A period kernel dispatching its value-producing core, and no other."""
 
-    programs: MappingProxyType[str, CoreProgram]
+    programs: frozendict[str, CoreProgram]
 
-    def core_programs(self) -> MappingProxyType[str, CoreProgram]:
+    def core_programs(self) -> frozendict[str, CoreProgram]:
         """Return the core graph the planner resolves."""
         return self.programs
+
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the value-producing core, then its sibling when there is one."""
+        return tuple(name for name in ("main", "sibling") if name in self.programs)
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _MainKernel:  # noqa: ARG002
         """Return this parameter-free kernel unchanged."""
@@ -195,10 +212,10 @@ class _MainKernel:
     def __call__(
         self,
         *,
-        compiled_cores: Mapping[str, Callable[..., PytreeValue]],
+        compiled_cores: frozendict[str, Callable[..., PytreeValue]],
         state_action_space: StateActionSpace,
-        next_regime_to_V_arr: Mapping[RegimeName, FloatND],
-        next_regime_to_continuation: Mapping[RegimeName, ContinuationArtifact],
+        next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+        next_regime_to_continuation: frozendict[RegimeName, ContinuationArtifact],
         flat_params: FlatParams,
         period: int,
         ages: TimeAxis,
@@ -206,7 +223,7 @@ class _MainKernel:
         **_unused: Mapping[RegimeName, FloatND],
     ) -> KernelOutput:
         """Dispatch every compiled core, publishing the main core's outputs."""
-        context = CoreBuildContext(
+        context = SolveBuildContext(
             state_action_space=state_action_space,
             next_regime_to_V_arr=next_regime_to_V_arr,
             next_regime_to_continuation=next_regime_to_continuation,
@@ -220,7 +237,9 @@ class _MainKernel:
             if name == "main":
                 published = cast("tuple[Float2D, _Counter]", output)
         assert published is not None
-        return KernelOutput(value=published[0], continuations={_KEY: published[1]})
+        return KernelOutput(
+            value=published[0], continuations=frozendict({_KEY: published[1]})
+        )
 
 
 class _LeafReadingSolver(Solver):
@@ -256,9 +275,9 @@ class _LeafReadingSolver(Solver):
                 programs["sibling"] = self._sibling_program(
                     period=period, template=template
                 )
-            kernels[period] = _MainKernel(programs=MappingProxyType(programs))
+            kernels[period] = _MainKernel(programs=frozendict(programs))
         return SolutionKernels(
-            period_kernels=MappingProxyType(kernels),
+            period_kernels=frozendict(kernels),
             continuation_spec=ContinuationSpec(template=template, artifact_key=_KEY),
             replay_route=DeclaredReplay.GRID_RECOMPUTATION,
         )
@@ -286,7 +305,7 @@ class _LeafReadingSolver(Solver):
                         source_regime="alive",
                         source_period=period,
                         core_key="main",
-                        argument_by_leaf={("count",): argument},
+                        argument_by_leaf=frozendict({("count",): argument}),
                     )
                 )
             ),
@@ -313,7 +332,7 @@ class _LeafReadingSolver(Solver):
                     source_regime="alive",
                     source_period=period,
                     core_key="sibling",
-                    argument_by_leaf={("count",): "other"},
+                    argument_by_leaf=frozendict({("count",): "other"}),
                 )
             ),
             output_roles=OutputRole.VALUE,
@@ -558,13 +577,13 @@ def _resolved_program(
     return ResolvedCoreProgram(
         name=core,
         function=_identity,
-        arguments=MappingProxyType({argument: array for _c, argument, _l in own}),
-        static_kwargs=MappingProxyType({}),
+        arguments=frozendict({argument: array for _c, argument, _l in own}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(value_reads=reads),
         output_roles=None,
         disposition=CoreExecutionDisposition.DENSE,
         donation_candidates=candidates,
-        tile_widths=MappingProxyType({"consumption": width}),
+        tile_widths=frozendict({"consumption": width}),
         specialization_key=("synthetic",),
         input_transfer_plan=tuple(
             ResolvedValueTransfer(
@@ -588,12 +607,14 @@ def _synthetic_ledger(*, labels: frozenset[str]) -> PlannedInputLiveness:
     This is the ledger the production planner builds: a dispatch is counted
     once per artifact however many of its locators name it.
     """
-    return PlannedInputLiveness(
-        dispatch_accesses={
-            (_PERIOD, _REGIME): tuple(
-                _artifact(label=label) for label in sorted(labels)
-            )
-        }
+    return PlannedInputLiveness.declared(
+        dispatch_accesses=frozendict(
+            {
+                (_PERIOD, _REGIME): tuple(
+                    _artifact(label=label) for label in sorted(labels)
+                )
+            }
+        )
     )
 
 
@@ -627,7 +648,7 @@ def _decide(
     for program in programs:
         by_dispatch.setdefault((_PERIOD, _REGIME), []).append(program)
     readers_by_dispatch = {
-        dispatch: unit_input_readers(programs=group)
+        dispatch: unit_input_readers(programs=tuple(group))
         for dispatch, group in by_dispatch.items()
     }
     return withhold_shared_donations(

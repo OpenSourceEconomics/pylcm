@@ -64,6 +64,7 @@ from lcm.solver_api import (
     ArtifactRef,
     ResultRetention,
 )
+from lcm.transition import AgeSelector
 from lcm.typing import (
     ContinuousState,
     FloatND,
@@ -104,7 +105,7 @@ class _KeeperBuilder(Protocol):
         no_adjustment_func: UserFunction | None,
         durable_state: StateName,
         outer_post_decision: FunctionName,
-        functions: dict[FunctionName, UserFunction],
+        functions: frozendict[FunctionName, UserFunction],
     ) -> UserFunction: ...
 
 
@@ -178,8 +179,8 @@ def _build_model(
             "illiquid": negm_kinked_toy.durable_transition,
         },
         actions={
-            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
             "illiquid_investment": negm_kinked_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
         },
         functions=functions,
         solver=replace(NEGM_SOLVER),
@@ -201,7 +202,7 @@ def _build_model(
         ),
     )
     return Model(
-        regimes={"alive": alive, "dead": build_dead_regime()},
+        regimes={"dead": build_dead_regime(), "alive": alive},
         edges={
             "alive": Transition(
                 targets={
@@ -381,8 +382,8 @@ def _negm_regime(
             "illiquid": negm_kinked_toy.durable_transition,
         },
         actions={
-            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
             "illiquid_investment": negm_kinked_toy.ILLIQUID_INVESTMENT_GRID,
+            "consumption": negm_kinked_toy.CONSUMPTION_GRID,
         },
         functions=functions,
         solver=replace(NEGM_SOLVER),
@@ -414,10 +415,10 @@ def _early_late_model(
     concrete function pinned to one age. `late_start_age` below `_LATE_AGE` adds a
     root in `late` at that age, so `late` is active from there through `_LATE_AGE`.
     """
-    initial_nodes: list[tuple[int, RegimeName]] = [(_MIN_AGE, "early")]
+    initial_nodes: dict[AgeSelector, tuple[RegimeName, ...]] = {_MIN_AGE: ("early",)}
     late_edges: dict[RegimeName, int | AgeRange] = {"dead": _LATE_AGE}
     if late_start_age < _LATE_AGE:
-        initial_nodes.append((late_start_age, "late"))
+        initial_nodes[late_start_age] = (*initial_nodes.get(late_start_age, ()), "late")
         late_edges["late"] = AgeRange(start=late_start_age, exclusive_stop=_LATE_AGE)
     return Model(
         edges={
@@ -481,7 +482,7 @@ def _with_read_keep(read_keep: UserFunction) -> _KeeperBuilder:
         no_adjustment_func: UserFunction | None,
         durable_state: StateName,
         outer_post_decision: FunctionName,
-        functions: dict[FunctionName, UserFunction],
+        functions: frozendict[FunctionName, UserFunction],
     ) -> UserFunction:
         return build(
             no_adjustment_func=None if no_adjustment_func is None else read_keep,

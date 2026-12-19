@@ -13,10 +13,9 @@ import logging
 import subprocess
 import sys
 import weakref
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping
 from fractions import Fraction
 from pathlib import Path
-from types import MappingProxyType
 from typing import NoReturn, NotRequired, Protocol, Unpack, cast
 
 import jax
@@ -27,10 +26,12 @@ from jax import numpy as jnp
 from numpy.typing import ArrayLike
 from typing_extensions import TypedDict
 
+import _lcm.simulation.simulate as simulation
 import lcm.model as model_module
 from _lcm.execution import placement, scheduler, workspace_planning
 from _lcm.execution import value_transfer as transfers_module
 from _lcm.execution.core_program import (
+    CoreArguments,
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     ResolvedCoreProgram,
@@ -50,7 +51,7 @@ from _lcm.execution.runtime_sharding import runtime_shardings_match
 from _lcm.execution.scheduler import (
     BufferRegistry,
     PeriodTransferCache,
-    ReleaseRecord,
+    TransferCommit,
     shares_a_buffer,
 )
 from _lcm.execution.value_transfer import (
@@ -68,7 +69,9 @@ from _lcm.regime_building import processing
 from _lcm.simulation import entry_allocations, process_grids
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.initial_conditions import build_initial_states
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.process_grids import SimulationProcessGrids
+from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     measure_buffer_footprint,
@@ -76,20 +79,31 @@ from _lcm.simulation.residency import (
 )
 from _lcm.solution import backward_induction
 from _lcm.solution.artifacts import OwnedSolutionView
+from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.typing import ArgumentTree, PytreeValue, RegimeName
 from _lcm.utils.logging import LogLevel
-from lcm import DeterministicTransition, Transition, fixed_transition
+from lcm import (
+    ByAge,
+    DeterministicTransition,
+    Gate,
+    MemberRoute,
+    ProjectedRegimeValue,
+    StochasticTransition,
+    Transition,
+    fixed_transition,
+)
 from lcm.ages import AgeGrid
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import ExecutionConfig
 from lcm.grids import DiscreteGrid, LinSpacedGrid
 from lcm.model import Model
-from lcm.persistence import PeriodCapture
+from lcm.persistence import PeriodCapture, load_solution
 from lcm.regime import Regime as UserRegime
 from lcm.solver_api import ContinuationReader, SolutionResult
 from lcm.solvers import GridSearch, Solver
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteState,
@@ -114,23 +128,23 @@ from tests.simulation._profile_comparison import (
 
 
 class _ResolveArguments(TypedDict, closed=True):
-    all_programs: Mapping[
+    all_programs: frozendict[
         backward_induction._CoreTriple, backward_induction.CoreProgram
     ]
-    regimes: MappingProxyType[backward_induction.RegimeName, backward_induction.Regime]
+    regimes: frozendict[backward_induction.RegimeName, backward_induction.Regime]
     program_fingerprint: str
     flat_params: backward_induction.FlatParams
     solve_parameter_views: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.FlatParams]
+        frozendict[backward_induction.RegimeName, backward_induction.FlatParams]
     ]
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
     budget_bytes: int | None
@@ -147,28 +161,32 @@ class _ResolveArguments(TypedDict, closed=True):
         | None
     ]
     base_state_action_spaces: NotRequired[
-        Mapping[backward_induction.RegimeName, backward_induction.StateActionSpace]
+        frozendict[backward_induction.RegimeName, backward_induction.StateActionSpace]
         | None
     ]
     logger: NotRequired[logging.Logger | None]
 
 
 type _ResolveArgumentsResult = tuple[
-    dict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
-    dict[backward_induction._CoreCandidate, Hashable],
-    dict[backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram],
-    dict[
+    frozendict[backward_induction._CoreTriple, backward_induction.ResolvedOutputLayout],
+    frozendict[backward_induction._CoreCandidate, Hashable],
+    frozendict[
+        backward_induction._CoreCandidate, backward_induction.ResolvedCoreProgram
+    ],
+    frozendict[
         backward_induction._CoreCandidate,
-        Mapping[backward_induction.ReferenceName, backward_induction.ShapeDtypePytree],
+        frozendict[
+            backward_induction.ReferenceName, backward_induction.ShapeDtypePytree
+        ],
     ],
     backward_induction.PlannedInputLiveness[
         backward_induction._InputDispatch, backward_induction.ValueArtifactAddress
     ],
-    dict[
+    frozendict[
         backward_induction._CoreCandidate,
         tuple[backward_induction.ResolvedDonation, ...],
     ],
-    MappingProxyType[
+    frozendict[
         backward_induction._CoreTriple, backward_induction._ProgramExecutionMetadata
     ],
     backward_induction._LazyCandidateFrontier,
@@ -179,26 +197,28 @@ class _KernelArguments(TypedDict, closed=True):
     regime: backward_induction.Regime
     regime_name: backward_induction.RegimeName
     period: int
-    compiled_cores: MappingProxyType[str, backward_induction.PlannedCore]
+    compiled_cores: frozendict[str, backward_induction.PlannedCore]
     capture_target: backward_induction.PeriodCaptureTarget | None
     state_action_space: backward_induction.StateActionSpace
     flat_params: backward_induction.FlatParams
     ages: backward_induction.TimeAxis
-    next_regime_to_V_arr: MappingProxyType[
+    next_regime_to_V_arr: frozendict[
         backward_induction.RegimeName, backward_induction.FloatND
     ]
-    next_regime_to_continuation: MappingProxyType[
+    next_regime_to_continuation: frozendict[
         backward_induction.RegimeName, backward_induction.ContinuationPayload
     ]
     logger: logging.Logger
-    next_edge_to_V_arr: MappingProxyType[
+    next_edge_to_V_arr: frozendict[
         backward_induction._EdgeKey, backward_induction.FloatND
     ]
-    period_solution: Mapping[backward_induction.RegimeName, backward_induction.FloatND]
+    period_solution: frozendict[
+        backward_induction.RegimeName, backward_induction.FloatND
+    ]
     retain_replay: bool
     selected_artifact_keys: frozenset[backward_induction.ArtifactKey]
     period_capture: NotRequired[backward_induction.CaptureContext | None]
-    captured_admission: NotRequired[Mapping[str, Mapping[str, int | None]]]
+    captured_admission: NotRequired[frozendict[str, frozendict[str, int | None]]]
 
 
 type _KernelArgumentsResult = backward_induction.KernelOutput
@@ -227,26 +247,18 @@ class _ProcessArguments(TypedDict, closed=True):
     spec: process_grids._ContinuousStochasticProcess
     parameters: Mapping[str, process_grids.ScalarFloat]
     required: jax.sharding.Sharding
+    live_footprint: Callable[[], DeviceBufferFootprint]
+    temporary: tuple[process_grids._TemporaryRoot, ...]
 
 
 class _WaveArguments(TypedDict, closed=True):
-    nodes: Sequence[scheduler.ScheduledNode]
-    device_sets: Mapping[scheduler.RegimeName, frozenset[int]]
-
-
-class _CacheArguments(TypedDict, closed=True):
-    registry: scheduler.BufferRegistry
-    consumer_counts: Mapping[tuple[Hashable, Hashable], int]
-    pending_outputs: NotRequired[Sequence[jax.Array]]
-    release_enabled: NotRequired[bool]
-    logger: NotRequired[logging.Logger]
-    before_delete: NotRequired[scheduler.BeforeArrayDelete | None]
-    generation: NotRequired[Hashable]
+    nodes: tuple[scheduler.ScheduledNode, ...]
+    device_sets: frozendict[scheduler.RegimeName, frozenset[int]]
 
 
 class _PeakArguments[Compiled](TypedDict, closed=True):
     compiled: Compiled
-    widths: Mapping[str, int]
+    widths: frozendict[str, int]
 
 
 class _DevicePutArguments(TypedDict, closed=True):
@@ -272,7 +284,7 @@ class _SolvePlacementOriginal(Protocol):
         self,
         allocations: SimulationEntryAllocations,
         **kwargs: Unpack[_SolvePlacementArguments],
-    ) -> entry_allocations.FlatParams: ...
+    ) -> tuple[entry_allocations.FlatParams, SimulationEntryAllocations]: ...
 
 
 class _ProcessOriginal(Protocol):
@@ -327,7 +339,9 @@ def test_eager_internal_input_preserves_its_ordered_producer_layout(
 
     adapter = make_eager_core(
         program=internal_eager_program(function=lambda produced: produced),
-        internal_input_templates={"produced": jax.ShapeDtypeStruct((8,), np.int32)},
+        internal_input_templates=frozendict(
+            {"produced": jax.ShapeDtypeStruct((8,), np.int32)}
+        ),
         execution_sharding=target,
     )
     with monkeypatch.context() as probe:
@@ -450,7 +464,7 @@ def test_eager_ordered_mesh_preserves_owners_and_outputs_at_birth(
             if constant
             else value + offset
         )
-        tree = {"payload": (result, None)}
+        tree = frozendict({"payload": (result, None)})
         observed.append(tree)
         body_finished = True
         return tree
@@ -517,17 +531,17 @@ def test_eager_committed_operand_is_not_silently_moved() -> None:
 def test_eager_nested_aliases_and_context_restoration() -> None:
     expected = _ordered_eager_sharding()
     source = jnp.arange(6, dtype=jnp.float32).reshape(3, 2)
-    original = MappingProxyType({"second": source, "first": (source, None)})
+    original = frozendict({"second": source, "first": (source, None)})
     descriptor = jax.ShapeDtypeStruct(source.shape, source.dtype, sharding=expected)
-    descriptors = MappingProxyType({"second": descriptor, "first": (descriptor, None)})
+    descriptors = frozendict({"second": descriptor, "first": (descriptor, None)})
     outside_mesh = jax.get_mesh()
     outside_device = jax.config.jax_default_device
 
     def body(
         *, values: Mapping[str, jax.Array | tuple[jax.Array, None]]
     ) -> PytreeValue:
-        assert type(values) is MappingProxyType
-        assert tuple(values) == tuple(original)
+        assert type(values) is frozendict
+        assert values.keys() == original.keys()
         assert jax.tree.structure(values) == jax.tree.structure(original)
         second, first = values["second"], values["first"]
         assert isinstance(second, jax.Array)
@@ -704,7 +718,9 @@ class _Type:
     high: ScalarInt
 
 
-def _constant_retired_value(*, wealth: jax.Array, type1: jax.Array) -> jax.Array:
+def _constant_retired_value(
+    *, wealth: ContinuousState, type1: DiscreteState
+) -> jax.Array:
     """Declare both state axes without reading either in the numerical body."""
     del wealth, type1
     return jnp.asarray(2.0)
@@ -949,9 +965,9 @@ def test_eager_solve_respects_planned_regime_layouts(
         constant_retired=constant_retired,
     ).solve(params=_PARAMS, log_level="off")
 
-    assert tuple(eager.values) == tuple(compiled.values)
+    assert set(eager.values) == set(compiled.values)
     for period, values in eager.values.items():
-        assert tuple(values) == tuple(compiled.values[period])
+        assert set(values) == set(compiled.values[period])
         for regime, value in values.items():
             expected = compiled.values[period][regime]
             assert value.shape == expected.shape
@@ -1010,7 +1026,7 @@ def test_the_planner_partitions_the_models_own_devices(
     original = processing.plan_submesh_placement
 
     def _recording(
-        *, requests: Sequence[placement.PlacementRequest], n_devices: int
+        *, requests: tuple[placement.PlacementRequest, ...], n_devices: int
     ) -> placement.SubmeshPlacement:
         recorded.append(n_devices)
         return original(requests=requests, n_devices=n_devices)
@@ -1063,11 +1079,13 @@ def test_the_regime_beside_a_sharded_one_stays_on_the_configured_devices() -> No
 def test_seeded_agent_states_of_a_restricted_model_stay_on_its_devices() -> None:
     """Per-agent simulate arrays are seeded on a device the configuration named."""
     model = _make_three_type_model(distributed=False, devices=(2, 3))
-    states_per_regime = build_initial_states(
-        initial_states={
-            "wealth": jnp.full(4, 50.0),
-            "type1": jnp.asarray([0, 1, 2, 0]),
-        },
+    states_per_regime, _ = build_initial_states(
+        initial_states=frozendict(
+            {
+                "wealth": jnp.full(4, 50.0),
+                "type1": jnp.asarray([0, 1, 2, 0]),
+            }
+        ),
         regimes=model._regimes,
         device_ids=model.execution_devices,
     )
@@ -1336,47 +1354,6 @@ class _SharedCopyLog:
         self.deleted_after_commit: list[bool] = []
 
 
-class _RecordingTransferCache(PeriodTransferCache):
-    """A period transfer cache that reports what it registers and releases."""
-
-    __slots__ = ("log",)
-
-    def put(
-        self,
-        *,
-        transfer: ResolvedValueTransfer,
-        array: jax.Array,
-        stored: jax.Array,
-    ) -> None:
-        """Cache the copy, recording it when it occupies a buffer of its own."""
-        super().put(transfer=transfer, array=array, stored=stored)
-        if not shares_a_buffer(first=array, second=stored):
-            self.log.copies.append(array)
-
-    def commit_consumer(
-        self, *, key: tuple[Hashable, Hashable]
-    ) -> tuple[ReleaseRecord, ...]:
-        """Commit, then record whether the period's copy is already deleted."""
-        records = super().commit_consumer(key=key)
-        if self.log.copies:
-            self.log.deleted_after_commit.append(self.log.copies[-1].is_deleted())
-        return records
-
-
-class _RecordingTransferCacheFactory:
-    """Build recording caches that all report into one log."""
-
-    def __init__(self, *, log: _SharedCopyLog) -> None:
-        """Keep the log every cache this factory builds reports into."""
-        self._log = log
-
-    def __call__(self, **kwargs: Unpack[_CacheArguments]) -> _RecordingTransferCache:
-        """Build one period's recording cache."""
-        cache = _RecordingTransferCache(**kwargs)
-        cache.log = self._log
-        return cache
-
-
 def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedCopyLog:
     """Solve the two-mesh model, recording each registered copy's liveness.
 
@@ -1385,10 +1362,42 @@ def _record_shared_copy_lifetime(*, monkeypatch: pytest.MonkeyPatch) -> _SharedC
     the copy was freed relative to its declared consumers.
     """
     log = _SharedCopyLog()
+    with_copy = PeriodTransferCache.with_copy
+    with_committed_consumer = PeriodTransferCache.with_committed_consumer
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def recording_with_copy(
+        self: PeriodTransferCache,
+        *,
+        transfer: ResolvedValueTransfer,
+        array: jax.Array,
+        stored: jax.Array,
+    ) -> PeriodTransferCache:
+        cache = with_copy(self, transfer=transfer, array=array, stored=stored)
+        if not shares_a_buffer(first=array, second=stored):
+            log.copies.append(array)
+        return cache
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def recording_with_committed_consumer(
+        self: PeriodTransferCache,
+        *,
+        key: tuple[Hashable, Hashable],
+        pending_outputs: tuple[jax.Array, ...],
+        registry: BufferRegistry,
+    ) -> TransferCommit:
+        commit = with_committed_consumer(
+            self, key=key, pending_outputs=pending_outputs, registry=registry
+        )
+        if log.copies:
+            log.deleted_after_commit.append(log.copies[-1].is_deleted())
+        return commit
+
+    monkeypatch.setattr(PeriodTransferCache, "with_copy", recording_with_copy)
     monkeypatch.setattr(
-        backward_induction,
-        "PeriodTransferCache",
-        _RecordingTransferCacheFactory(log=log),
+        PeriodTransferCache,
+        "with_committed_consumer",
+        recording_with_committed_consumer,
     )
     _make_two_mesh_model().solve(params=_PARAMS, log_level="off")
     return log
@@ -1819,7 +1828,7 @@ def test_simulation_topology_reads_a_proper_submesh_on_all_agent_devices() -> No
     topologies = {
         phase: _get_regime_V_shapes_and_shardings(
             regimes=model._regimes,
-            flat_params=model._process_params(_PARAMS),
+            flat_params=model._process_params(params=_PARAMS),
             phase=phase,
         )
         for phase in ("solve", "simulate")
@@ -1875,14 +1884,10 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     program = ResolvedCoreProgram(
         name="main",
         function=_shape_only_transfer_inputs,
-        arguments=MappingProxyType(
-            {
-                "values": MappingProxyType(
-                    {"first": lowering_value, "second": lowering_value}
-                )
-            }
+        arguments=frozendict(
+            {"values": frozendict({"first": lowering_value, "second": lowering_value})}
         ),
-        static_kwargs=MappingProxyType({}),
+        static_kwargs=frozendict({}),
         requirements=CoreExecutionRequirements(
             value_reads=tuple(
                 ValueRead(target=address, source=transfer.source)
@@ -1892,7 +1897,7 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
         disposition=CoreExecutionDisposition.PLANNED,
         donation_candidates=(),
-        tile_widths=MappingProxyType({}),
+        tile_widths=frozendict({}),
         specialization_key=(),
         input_transfer_plan=transfers,
     )
@@ -1904,12 +1909,12 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     )
     copies = backward_induction._period_copy_reservations(
         period=0,
-        metadata={("acting", 0, "main"): metadata},
+        metadata=frozendict({("acting", 0, "main"): metadata}),
     )
     inventory = ResidentInventory(
         device_ids=(2,),
-        live={},
-        peer_bytes={2: 0},
+        live=frozendict({}),
+        peer_bytes=frozendict({2: 0}),
         declared_inputs=(),
         shared_copies=copies,
     )
@@ -1920,34 +1925,33 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
         output_roles=VALUE,
     )
     triple = ("acting", 0, "main")
-    candidate = (triple, ())
-    compiled: dict[Hashable, jax.stages.Compiled] = {}
+    candidate = (triple, frozendict({}))
+    cache = backward_induction.ExecutableCache()
     backward_induction._lower_and_compile_wave(
-        new_lowerings={"transferred": candidate},
-        resolved_programs={candidate: program},
-        all_layouts={triple: layout},
-        internal_templates={candidate: {}},
-        donations={candidate: ()},
+        new_lowerings=(("transferred", candidate),),
+        resolved_programs=frozendict({candidate: program}),
+        all_layouts=frozendict({triple: layout}),
+        internal_templates=frozendict({candidate: frozendict({})}),
+        donations=frozendict({candidate: ()}),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-        n_triples_per_lowering={"transferred": 1},
+        n_triples_per_lowering=frozendict({"transferred": 1}),
         log_kernel_memory=False,
         n_workers=1,
         logger=logging.getLogger(__name__),
-        compiled=compiled,
-        labels={},
+        cache=cache,
     )
-    executable = compiled["transferred"]
+    executable = cache.compiled["transferred"]
     assert all(
         value is None for value in executable.input_shardings[1]["values"].values()
     )
-    peak = compiler_peak_bytes(compiled=executable, widths={})
+    peak = compiler_peak_bytes(compiled=executable, widths=frozendict({}))
     copy_count = 1 if shared else 2
 
     def resident(comp: jax.stages.Compiled) -> int:
         return backward_induction._candidate_resident_bytes(
             compiled=comp,
             program=program,
-            internal_arguments={},
+            internal_arguments=frozendict({}),
             inventory=inventory,
         )
 
@@ -1983,19 +1987,27 @@ def test_pruned_transfer_destinations_remain_budgeted_before_dispatch(
     core = backward_induction._attach_resolved_output_layout(
         compiled=generous.compiled,
         layout=layout,
-        tile_widths={},
+        tile_widths=frozendict(),
         input_transfer_plan=transfers,
         name="main",
     )
     if shared:
-        core = dataclasses.replace(
-            core,
-            transfer_cache=PeriodTransferCache(
-                registry=BufferRegistry(),
-                consumer_counts={(address, required): 1},
+        # The solve loop makes the shared copy before the unit dispatches.
+        prepared = backward_induction._prepare_shared_transfer_copies(
+            cores=frozendict({"main": core}),
+            program_order=("main",),
+            cache=PeriodTransferCache(
+                consumer_counts=frozendict({(address, required): 1}),
             ),
+            inputs=SolveInputMappings(
+                next_regime_to_V_arr=frozendict({"done": source}),
+                next_regime_to_continuation=frozendict({}),
+                next_edge_to_V_arr=frozendict({}),
+            ),
+            pending_work=None,
         )
-    output = core(values={"first": source, "second": source})
+        core = dataclasses.replace(core, shared_copies=prepared.shared_copies)
+    output = core(values=frozendict({"first": source, "second": source}))
     assert isinstance(output, jax.Array)
     jax.block_until_ready((output, copies_made))
     assert len(copies_made) == copy_count
@@ -2028,19 +2040,27 @@ def test_uniform_entry_grid_uses_selected_device_and_keeps_source_owners(
 
     selected = (1, 3) if sharded else (2,)
     model = _uniform_placement_model(selected=selected, sharded=sharded)
-    params = {
-        "alive": {
-            "income": {"start": jnp.asarray(1.0), "stop": jnp.asarray(3.0)},
-            "koopmans_aggregator": {"discount_factor": 0.9},
-        },
-        "done": {},
-    }
-    initial = {
-        "income": jnp.asarray([2.0, 2.0]),
-        "kind": jnp.asarray([0, 1]),
-        "age": jnp.asarray([0.0, 0.0]),
-        "regime_id": jnp.asarray([0, 0]),
-    }
+    params = frozendict(
+        {
+            "alive": frozendict(
+                {
+                    "income": frozendict(
+                        {"start": jnp.asarray(1.0), "stop": jnp.asarray(3.0)}
+                    ),
+                    "koopmans_aggregator": frozendict({"discount_factor": 0.9}),
+                }
+            ),
+            "done": frozendict(),
+        }
+    )
+    initial = frozendict(
+        {
+            "income": jnp.asarray([2.0, 2.0]),
+            "kind": jnp.asarray([0, 1]),
+            "age": jnp.asarray([0.0, 0.0]),
+            "regime_id": jnp.asarray([0, 0]),
+        }
+    )
     values = model.solve(params=params, log_level=log_level) if supplied else None
     sources = measure_buffer_footprint(tree=(params, initial, values))
     assert jax.devices()[0] in sources.spans
@@ -2138,10 +2158,10 @@ def test_automatic_parameter_transfer_refuses_before_allocating_a_copy(
     calls: list[bool] = []
     monkeypatch.setattr(
         SimulationEntryAllocations,
-        "place_solve_parameters",
+        "with_solve_parameters",
         functools.partialmethod(
             _exhaust_solve_parameter_budget,
-            original=SimulationEntryAllocations.place_solve_parameters,
+            original=SimulationEntryAllocations.with_solve_parameters,
             monkeypatch=monkeypatch,
             calls=calls,
         ),
@@ -2164,12 +2184,11 @@ def _exhaust_solve_parameter_budget(
     monkeypatch: pytest.MonkeyPatch,
     calls: list[bool],
     **kwargs: Unpack[_SolvePlacementArguments],
-) -> entry_allocations.FlatParams:
+) -> tuple[entry_allocations.FlatParams, SimulationEntryAllocations]:
     calls.append(True)
-    self.budget_bytes = 0
     with monkeypatch.context() as probe:
         probe.setattr(jax, "device_put", _forbid_solve_parameter_copy)
-        return original(self, **kwargs)
+        return original(dataclasses.replace(self, budget_bytes=0), **kwargs)
 
 
 def _forbid_solve_parameter_copy[Arg, Kwarg](*_args: Arg, **_kwargs: Kwarg) -> NoReturn:
@@ -2188,7 +2207,12 @@ def _observe_selected_uniform_grid(
 ) -> Float1D:
 
     missing = resident_bytes_by_device(
-        live=sources, arguments=self.snapshot(), devices=tuple(sources.spans)
+        live=sources,
+        arguments=self._snapshot(
+            live_footprint=kwargs["live_footprint"],
+            temporary=kwargs["temporary"],
+        ),
+        devices=tuple(sources.spans),
     )
     assert not any(missing.values()), (
         "Original source buffers were omitted before grid allocation"
@@ -2206,12 +2230,12 @@ class _UniformPlacementRegimeId:
 
 
 def _uniform_placement_utility(
-    *, income: ScalarFloat, saving: ScalarFloat, kind: ScalarInt
+    *, income: ContinuousState, saving: ContinuousAction, kind: DiscreteState
 ) -> ScalarFloat:
     return income + saving + 0 * kind
 
 
-def _uniform_placement_terminal(*, kind: ScalarInt) -> ScalarFloat:
+def _uniform_placement_terminal(*, kind: DiscreteState) -> ScalarFloat:
     return 0.0 * kind
 
 
@@ -2285,7 +2309,7 @@ def _uniform_placement_model(
                 },
             ),
         },
-        states={"kind": DiscreteGrid(_TwoValuedType)},
+        states={"kind": DiscreteGrid(category_class=_TwoValuedType)},
         state_transitions={"kind": fixed_transition("kind")},
         regime_id_class=_UniformPlacementRegimeId,
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
@@ -2333,12 +2357,12 @@ def test_solve_admission_covers_code_owners_held_off_the_execution_device(
     assert [(code.nbytes, code.devices()) for code in codes] == [
         (8, {jax.devices()[0]})
     ]
-    captured: list[Mapping[backward_induction._CoreTriple, ResidentInventory]] = []
+    captured: list[frozendict[backward_induction._CoreTriple, ResidentInventory]] = []
     original = backward_induction._resident_inventory_by_triple
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         captured.append(inventories)
         return inventories
@@ -2389,7 +2413,7 @@ def test_solve_counter_reservation_keeps_every_original_fixed_owner(
 
     def record(
         **kwargs: Unpack[ResidentInventoryKwargs],
-    ) -> Mapping[backward_induction._CoreTriple, ResidentInventory]:
+    ) -> frozendict[backward_induction._CoreTriple, ResidentInventory]:
         inventories = original(**kwargs)
         original_fixed = dict(kwargs.get("fixed_bytes", {}))
         execution = set(kwargs["device_ids"])
@@ -2422,3 +2446,132 @@ def test_solve_counter_reservation_keeps_every_original_fixed_owner(
         any(fixed.get(0, 0) >= 8 for fixed, _ in expected),
         observed,
     ) == (True, expected)
+
+
+@categorical(ordered=False)
+class _GateRegimeId:
+    latent: ScalarInt
+    end: ScalarInt
+
+
+def _gate_utility(*, wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _gate_end_utility(*, wealth: ContinuousState) -> FloatND:
+    return 2.0 * wealth
+
+
+def _gate_probability() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _gate_open(*, wealth: ContinuousState) -> BoolND:
+    return wealth > 1.6
+
+
+def _gate_projection(*, wealth: ContinuousState) -> ContinuousState:
+    return wealth * 0.0 + 1.0
+
+
+def _gate_regime(*, terminal: bool) -> UserRegime:
+    return UserRegime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=5)},
+        state_transitions={} if terminal else {"wealth": fixed_transition("wealth")},
+        functions={"utility": _gate_end_utility if terminal else _gate_utility},
+    )
+
+
+class _UnitProgramKwargs(TypedDict):
+    programs: SimulationPrograms
+    family: str
+    period: int
+    arguments: CoreArguments
+    n_agents: int
+    memory: SimulationMemory | None
+
+
+@_skip_pytest_parallel
+def test_the_gate_fold_receives_only_the_values_its_reads_acquired(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No raw continuation reaches the fold, so none moves outside a declared read.
+
+    `end` is stored on device 0 and the agents run on devices 0 and 1; the fold's
+    declared read acquires `end` on both. The raw mapping the caller keeps is
+    merged with the fold's substitutions afterwards, so the fold needs none of it.
+    """
+    model = Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regimes={
+            "latent": _gate_regime(terminal=False),
+            "end": _gate_regime(terminal=True),
+        },
+        regime_id_class=_GateRegimeId,
+        initial_nodes={0: "latent"},
+        edges={
+            "latent": Transition(
+                targets={"end": 0},
+                law=ByAge(
+                    cases={0: {"end": StochasticTransition(func=_gate_probability)}}
+                ),
+                gates={
+                    "end": Gate(
+                        predicate=_gate_open,
+                        routes={
+                            "only": MemberRoute(
+                                target_member=None,
+                                fallback=ProjectedRegimeValue(
+                                    regime="end",
+                                    projection={"wealth": _gate_projection},
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+        },
+        execution_config=ExecutionConfig(
+            devices=(0, 1), simulation_sharding="agents", device_memory_bytes=2**28
+        ),
+    )
+    params = {"discount_factor": 0.5}
+    stored = load_solution(
+        path=model.solve(params=params, log_level="off").save(
+            path=tmp_path / "values.h5"
+        )
+    )
+    fold_arguments: list[CoreArguments] = []
+    real = simulation.execute_unit_program
+
+    def record(
+        **kwargs: Unpack[_UnitProgramKwargs],
+    ) -> tuple[PytreeValue, SimulationMemory | None]:
+        if kwargs["family"] == "gate_fold":
+            fold_arguments.append(kwargs["arguments"])
+        return real(**kwargs)
+
+    monkeypatch.setattr(simulation, "execute_unit_program", record)
+    result = model.simulate(
+        params=params,
+        initial_conditions={
+            "wealth": jnp.asarray([1.0, 1.25, 1.5, 2.0]),
+            "age": jnp.zeros(4),
+            "regime_id": jnp.full(4, model.regime_names_to_ids["latent"]),
+        },
+        solution=stored,
+        log_level="off",
+        seed=7,
+    )
+
+    ((arguments),) = fold_arguments
+    edge_values = cast(
+        "frozendict[RegimeName, frozendict[RegimeName, FloatND]]",
+        arguments["edge_values"],
+    )
+    assert tuple(edge_values) == ("end",)
+    assert arguments["next_regime_to_V_arr"] == frozendict({})
+    np.testing.assert_array_equal(
+        result.to_dataframe()["value"].to_numpy(dtype=float),
+        [2.0, 2.0, 2.25, 2.0, 2.5, 2.0, 4.0, 4.0],
+    )

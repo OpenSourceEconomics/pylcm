@@ -95,7 +95,7 @@ def gate_with_threshold_h(h: float) -> BoolND:
     return jnp.asarray(1.0) >= h
 
 
-def gate_reading_next_y(next_y: FloatND) -> BoolND:
+def gate_reading_next_y(next_y: ContinuousState) -> BoolND:
     return next_y >= 0.0
 
 
@@ -107,7 +107,7 @@ def project_h(h: FloatND) -> FloatND:
     return jnp.asarray(h)
 
 
-def project_next_y(next_y: FloatND) -> FloatND:
+def project_next_y(next_y: ContinuousState) -> FloatND:
     return next_y
 
 

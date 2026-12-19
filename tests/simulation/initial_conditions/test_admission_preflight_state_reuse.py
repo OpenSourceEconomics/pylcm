@@ -5,7 +5,6 @@ import gc
 import logging
 import weakref
 from collections.abc import Callable
-from types import MappingProxyType
 from typing import NotRequired, TypedDict, Unpack
 
 import jax
@@ -84,13 +83,13 @@ def _arguments(*, function: Callable[..., FloatND] = _law) -> _Arguments:
             indexing_params=(),
             phase="solve",
         ),
-        "regime_params": MappingProxyType(
+        "regime_params": frozendict(
             {"probability": jnp.array([[0.4, 0.6], [0.5, 0.5]])}
         ),
         "state_action_space": StateActionSpace(
-            states=MappingProxyType({"health": jnp.array([0, 1], dtype=jnp.int32)}),
-            discrete_actions=MappingProxyType({}),
-            continuous_actions=MappingProxyType({}),
+            states=frozendict({"health": jnp.array([0, 1], dtype=jnp.int32)}),
+            discrete_actions=frozendict({}),
+            continuous_actions=frozendict({}),
             state_and_discrete_action_names=("health",),
         ),
         "regime_name": "source",
@@ -182,12 +181,12 @@ def test_every_consumed_binding_and_context_is_rechecked(
         assert len(evaluations) == 1
         replacement: _Arguments = {**arguments}
         if changed == "parameter":
-            replacement["regime_params"] = MappingProxyType(
+            replacement["regime_params"] = frozendict(
                 {"probability": jnp.array([[0.2, 0.2], [0.5, 0.5]])}
             )
         elif changed == "grid":
             replacement["state_action_space"] = arguments["state_action_space"].replace(
-                states=MappingProxyType({"health": jnp.array([1, 0], dtype=jnp.int32)})
+                states=frozendict({"health": jnp.array([1, 0], dtype=jnp.int32)})
             )
         elif changed == "target":
             replacement["transition"] = dataclasses.replace(
@@ -209,11 +208,13 @@ def test_every_consumed_binding_and_context_is_rechecked(
             replacement["period"] = 1
         checks._validate_state_transition_single(**replacement, summary=summary)
         assert len(evaluations) == 2
-        assert len(summary.flags) == 3
-        assert summary.valid() is (changed not in ("parameter", "age", "period"))
+        assert len(summary._flags) == 3
+        assert summary.valid(memory=None)[0] is (
+            changed not in ("parameter", "age", "period")
+        )
     finally:
         summary.close()
-    assert not summary.state_probabilities
+    assert not summary._probabilities
     again = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=again)
@@ -258,8 +259,8 @@ def test_reuse_keeps_reduced_flags_without_retaining_probability_grids(
     summary = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
-        assert summary.valid()
-        assert summary.state_probabilities
+        assert summary.valid(memory=None)[0]
+        assert summary._probabilities
         gc.collect()
         assert probabilities
         assert all(reference() is None for reference in probabilities)
@@ -267,22 +268,28 @@ def test_reuse_keeps_reduced_flags_without_retaining_probability_grids(
         summary.close()
 
 
-def test_mutable_canonical_wrapper_is_evaluated_again(
+def test_replaced_canonical_wrapper_is_evaluated_again(
     *,
     evaluations: list[Callable[..., FloatND]],
 ) -> None:
-    """A wrapper can replace its data even though each contained array is immutable."""
+    """Replacing a grouped parameter must invalidate any previous validation."""
     arguments = _arguments(function=_mapping_law)
-    wrapper = MappingLeaf({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])})
-    arguments["regime_params"] = MappingProxyType({"probability": wrapper})
+    wrapper = MappingLeaf(frozendict({"values": jnp.array([[0.4, 0.6], [0.5, 0.5]])}))
+    arguments["regime_params"] = frozendict({"probability": wrapper})
     summary = checks._ValidationSummary()
     try:
         checks._validate_state_transition_single(**arguments, summary=summary)
-        wrapper.data = MappingProxyType({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
+        arguments["regime_params"] = frozendict(
+            {
+                "probability": MappingLeaf(
+                    frozendict({"values": jnp.array([[0.2, 0.2], [0.5, 0.5]])})
+                )
+            }
+        )
         checks._validate_state_transition_single(**arguments, summary=summary)
         assert len(evaluations) == 2
-        assert not summary.state_probabilities
-        assert not summary.valid()
+        assert not summary._probabilities
+        assert not summary.valid(memory=None)[0]
     finally:
         summary.close()
 
@@ -307,7 +314,7 @@ def test_budgeted_preflight_admits_each_check_and_traces_the_law_once(
     )
     arguments = _arguments()
     devices = (jax.devices()[0],)
-    memory = SimulationMemory(
+    memory = SimulationMemory.open(
         budget_bytes=2**20,
         devices=devices,
         agent_devices=devices,
@@ -319,13 +326,17 @@ def test_budgeted_preflight_admits_each_check_and_traces_the_law_once(
             )
         ),
     )
-    summary = checks._ValidationSummary(memory=memory)
+    summary = checks._ValidationSummary()
     try:
-        checks._validate_state_transition_single(**arguments, summary=summary)
-        checks._validate_state_transition_single(**arguments, summary=summary)
+        memory = checks._validate_state_transition_single(
+            **arguments, summary=summary, memory=memory
+        )
+        memory = checks._validate_state_transition_single(
+            **arguments, summary=summary, memory=memory
+        )
         assert (len(admissions), len(evaluations)) == (2, 1)
-        assert not summary.state_probabilities
-        assert summary.valid()
+        assert not summary._probabilities
+        assert summary.valid(memory=memory)[0]
     finally:
         summary.close()
 
@@ -347,7 +358,7 @@ def test_close_releases_every_identity_keyed_input_owner() -> None:
         return summary
 
     summary = build_summary()
-    assert summary.valid()
+    assert summary.valid(memory=None)[0]
     gc.collect()
     assert all(reference() is not None for reference in references)
     summary.close()

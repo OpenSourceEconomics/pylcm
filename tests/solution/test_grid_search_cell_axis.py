@@ -81,7 +81,9 @@ def _feasible(first: ContinuousState) -> BoolND:
 def _model(*, kind: str, width: int) -> Model:
     """Use two state axes and an unchanged action reducer of each supported kind."""
     utility = (
-        CollectiveUtility(utilities={"f": _utility, "m": _other_utility})
+        CollectiveUtility(
+            utilities={"m": _other_utility, "f": _utility}, tie_order=("f", "m")
+        )
         if kind == "collective"
         else _utility
     )
@@ -98,11 +100,11 @@ def _model(*, kind: str, width: int) -> Model:
     }
     return Model(
         regimes={
+            "done": Regime(**common),
             "acting": Regime(
                 state_transitions={name: fixed_transition(name) for name in states},
                 **common,
             ),
-            "done": Regime(**common),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
@@ -209,11 +211,11 @@ def _collision_model() -> Model:
     }
     return Model(
         regimes={
+            "done": Regime(**common),
             "acting": Regime(
                 state_transitions={name: fixed_transition(name) for name in states},
                 **common,
             ),
-            "done": Regime(**common),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
@@ -264,11 +266,11 @@ def test_trivial_state_product_does_not_declare_a_cell_axis(
     }
     model = Model(
         regimes={
+            "done": Regime(**common),
             "acting": Regime(
                 state_transitions={name: fixed_transition(name) for name in states},
                 **common,
             ),
-            "done": Regime(**common),
         },
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=_RegimeId,
