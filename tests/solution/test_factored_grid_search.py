@@ -2362,18 +2362,61 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     assert expectation.value == -jnp.inf
 
 
-@pytest.mark.parametrize("order", ["read_first", "mix_first", "joint"])
-def test_a_draw_read_at_a_nan_coordinate_keeps_the_expectation_nan(
-    *, order: str
+@pytest.mark.parametrize("order", ["mix_first", "joint"])
+@pytest.mark.parametrize(
+    ("probabilities", "expected"),
+    [((0.5, 0.5), math.nan), ((1.0, 0.0), 3.0)],
+    ids=["possible", "impossible"],
+)
+def test_two_reads_of_a_draw_at_a_nan_coordinate_are_nan_only_if_possible(
+    *, order: str, probabilities: tuple[float, float], expected: float
 ) -> None:
-    """A draw whose read coordinate is NaN makes the expectation NaN in every order.
+    """With two reads of the draw, one NaN, the expectation is NaN unless impossible.
 
-    An entry off a process's nodes reads V' at a NaN coordinate, and GridSearch's
-    expectation is then NaN. Mixing the draw out of the weights before V' is read,
-    or contracting both weights at once, must not drop that draw as weight 0.
+    The possible draw reads V' = [[1, 2], [4, 5]] at (0.5, 0.5), the mean 3. Mixing
+    two reads at once builds the mixed weights densely, not node by node.
+    """
+    values = tables.etable(v=jnp.array([[1.0, 2.0], [4.0, 5.0]]), axes=("n", "m"))
+    draw = tables.Weight(w=jnp.array(probabilities), axes=("d",))
+    first = tables.Weight(
+        w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.5, jnp.nan]), n=2
+    )
+    second = tables.Weight(
+        w=None, axes=("d", "m"), interp=True, coord=jnp.array([0.5, 0.5]), n=2
+    )
+    weights = (draw, first, second)
+    if order == "mix_first":
+        mixed = tables.mix_weights(weights=weights, out_axes=("n", "m"))
+        summed = tables.contract(weights=(mixed,), x=values, out_axes=())
+    else:
+        summed = tables.contract(weights=weights, x=values, out_axes=())
+    value = tables.finalize(summed).value
+    assert value is not None
+    if math.isnan(expected):
+        assert jnp.isnan(value)
+    else:
+        aaae(value, expected, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("order", ["read_first", "mix_first", "joint"])
+@pytest.mark.parametrize(
+    ("probabilities", "expected"),
+    [((0.5, 0.5), math.nan), ((1.0, 0.0), 2.5)],
+    ids=["possible", "impossible"],
+)
+def test_a_draw_read_at_a_nan_coordinate_is_nan_only_if_possible(
+    *, order: str, probabilities: tuple[float, float], expected: float
+) -> None:
+    """A draw read at a NaN coordinate makes the expectation NaN, unless impossible.
+
+    An entry off a process's nodes reads V' at a NaN coordinate. With positive
+    probability, GridSearch's expectation is then NaN; with probability 0 the draw
+    is ignored, and the other draw reads 2.5 between the values 1 and 4. Mixing the
+    draw out of the weights before V' is read, or contracting both weights at once,
+    must agree with reading first.
     """
     values = tables.etable(v=jnp.array([1.0, 4.0]), axes=("n",))
-    draw = tables.Weight(w=jnp.array([0.5, 0.5]), axes=("d",))
+    draw = tables.Weight(w=jnp.array(probabilities), axes=("d",))
     read = tables.Weight(
         w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.5, jnp.nan]), n=2
     )
@@ -2387,7 +2430,10 @@ def test_a_draw_read_at_a_nan_coordinate_keeps_the_expectation_nan(
         summed = tables.contract(weights=(draw, read), x=values, out_axes=())
     value = tables.finalize(summed).value
     assert value is not None
-    assert jnp.isnan(value)
+    if math.isnan(expected):
+        assert jnp.isnan(value)
+    else:
+        aaae(value, expected, decimal=DECIMAL_PRECISION)
 
 
 _TWO_DEVICE_SCRIPT = textwrap.dedent(
@@ -3365,6 +3411,10 @@ def _for_sure() -> FloatND:
     return jnp.asarray([1.0])
 
 
+def _sixteenths_and_never() -> FloatND:
+    return jnp.asarray([1.0 / 16] * 16 + [0.0])
+
+
 def _enter_at(match: FloatND) -> FloatND:
     return match
 
@@ -3405,6 +3455,10 @@ def _employed_payoff(*, income: ContinuousState, employed: DiscreteState) -> Flo
     return 2.5 + 1.5 * income + employed
 
 
+_LINEAR_ENTRY_PARAMS: UserParams = {
+    "source": {"koopmans_aggregator": {"discount_factor": 1.0}}
+}
+
 _ENTRY_PARAMS: UserParams = {
     "source": {
         "koopmans_aggregator": {"discount_factor": 1.0},
@@ -3421,6 +3475,7 @@ def _entry_model(
     with_assets: bool = False,
     income_process: bool = True,
     with_employed: bool = False,
+    rare_outside: bool = False,
 ) -> Model:
     """A regime enters `left` at income `at`, given, between its process nodes ±1.
 
@@ -3429,7 +3484,9 @@ def _entry_model(
     entry also sets `assets = 1 + income` on `left`'s grid 0, 1, 2. Without
     `income_process`, `left`'s income is a plain grid on the same nodes ±1. With
     `with_employed`, the entry sets `employed` to `yes` instead and income to
-    `[-0.5, 0.5][employed]`, on the plain grid; `at` is then unused.
+    `[-0.5, 0.5][employed]`, on the plain grid; `at` is then unused. With
+    `rare_outside`, the entry draws income from 16 equally likely values between the
+    nodes and from 2.0, off them, with probability 0, under a linear expectation.
     """
     outputs = {"income": _enter_at}
     left_states: dict[str, Grid] = {
@@ -3451,16 +3508,20 @@ def _entry_model(
         }
         left_payoff = _employed_payoff
         support = jnp.asarray([_Employed.yes], dtype=jnp.int32)
+    probabilities = _for_sure
+    if rare_outside:
+        support = jnp.asarray([*(i / 16 for i in range(-15, 16, 2)), 2.0])
+        probabilities = _sixteenths_and_never
     source = Regime(
         functions={"utility": _nothing},
         solver=solver,
-        certainty_equivalent=PowerMean(),
+        certainty_equivalent=None if rare_outside else PowerMean(),
         joint_transitions={
             "left": {
                 "match": JointTransition(
-                    support_size=1,
+                    support_size=len(support),
                     support=support,
-                    probabilities=_for_sure,
+                    probabilities=probabilities,
                     outputs=outputs,
                     output_order=tuple(outputs),
                 )
@@ -3505,6 +3566,7 @@ def _entry_value(
     with_assets: bool = False,
     income_process: bool = True,
     with_employed: bool = False,
+    rare_outside: bool = False,
 ) -> dict[str, float]:
     """The source's value under each solver."""
     return {
@@ -3516,8 +3578,9 @@ def _entry_value(
                 with_assets=with_assets,
                 income_process=income_process,
                 with_employed=with_employed,
+                rare_outside=rare_outside,
             ),
-            params=_ENTRY_PARAMS,
+            params=_LINEAR_ENTRY_PARAMS if rare_outside else _ENTRY_PARAMS,
         )[(0, "source")].item()
         for solver in (GridSearch(), FactoredGridSearch())
     }
@@ -3603,6 +3666,17 @@ def test_an_entry_outside_the_process_nodes_has_no_value(
         model = _entry_model(solver=solver, mixed=mixed, at=at)
         with pytest.raises(InvalidValueFunctionError, match="all values are NaN"):
             model.solve(params=_ENTRY_PARAMS, log_level="off")
+
+
+def test_an_entry_off_the_process_nodes_with_probability_zero_is_ignored() -> None:
+    """An impossible income off the nodes leaves the expectation 2.5, as GridSearch.
+
+    16 equally likely incomes between the nodes average to 0, and `left` is
+    2.5 + 1.5 * income; income 2.0, off the nodes, has probability 0.
+    """
+    got = _entry_value(mixed=False, rare_outside=True)
+    aaae(got["FactoredGridSearch"], 2.5, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
 
 
 @pytest.mark.parametrize("income_process", [True, False], ids=["process", "grid"])
