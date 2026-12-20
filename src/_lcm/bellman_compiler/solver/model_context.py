@@ -381,7 +381,10 @@ def solver_model_context(
 
 
 def _entries(*, plan: TargetTransitionPlan | None) -> frozenset[FunctionName]:
-    """Return the laws that enter a process between its nodes (see `TargetContext`)."""
+    """Return the laws that set a process state to a declared value, not a draw.
+
+    See `TargetContext.entries`.
+    """
     if plan is None:
         return frozenset()
     return frozenset(
