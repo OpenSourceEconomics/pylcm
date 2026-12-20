@@ -2362,6 +2362,34 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     assert expectation.value == -jnp.inf
 
 
+@pytest.mark.parametrize("order", ["read_first", "mix_first", "joint"])
+def test_a_draw_read_at_a_nan_coordinate_keeps_the_expectation_nan(
+    *, order: str
+) -> None:
+    """A draw whose read coordinate is NaN makes the expectation NaN in every order.
+
+    An entry off a process's nodes reads V' at a NaN coordinate, and GridSearch's
+    expectation is then NaN. Mixing the draw out of the weights before V' is read,
+    or contracting both weights at once, must not drop that draw as weight 0.
+    """
+    values = tables.etable(v=jnp.array([1.0, 4.0]), axes=("n",))
+    draw = tables.Weight(w=jnp.array([0.5, 0.5]), axes=("d",))
+    read = tables.Weight(
+        w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.5, jnp.nan]), n=2
+    )
+    if order == "read_first":
+        on_draw = tables.contract(weights=(read,), x=values, out_axes=("d",))
+        summed = tables.contract(weights=(draw,), x=on_draw, out_axes=())
+    elif order == "mix_first":
+        mixed = tables.mix_weights(weights=(draw, read), out_axes=("n",))
+        summed = tables.contract(weights=(mixed,), x=values, out_axes=())
+    else:
+        summed = tables.contract(weights=(draw, read), x=values, out_axes=())
+    value = tables.finalize(summed).value
+    assert value is not None
+    assert jnp.isnan(value)
+
+
 _TWO_DEVICE_SCRIPT = textwrap.dedent(
     """
     import sys

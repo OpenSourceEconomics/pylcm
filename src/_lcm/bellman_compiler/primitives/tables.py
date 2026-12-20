@@ -132,7 +132,9 @@ class Weight:
             return (k == jnp.round(c)).astype(jnp.result_type(float))
         lo = jnp.clip(jnp.floor(c), 0, self.n - 2)
         up = c - lo
-        return jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
+        tent = jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
+        # a NaN coordinate (an entry off a process's nodes) reads NaN, as GridSearch
+        return jnp.where(jnp.isnan(c), jnp.nan, tent)
 
     def densified(self) -> Weight:
         """Return the weight with dense weights over every axis."""
@@ -477,7 +479,11 @@ def mix_weights(*, weights: tuple[Weight, ...], out_axes: Axes) -> Weight:
             tent = (
                 (jnp.round(c) == k).astype(c.dtype)
                 if r.pinned
-                else jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0)
+                else jnp.where(
+                    jnp.isnan(c),
+                    jnp.nan,
+                    jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0),
+                )
             )
             mixed = jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
             # the node's support from the factors' supports, not from `mixed`: a
