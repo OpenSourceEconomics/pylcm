@@ -132,7 +132,9 @@ class Weight:
             return (k == jnp.round(c)).astype(jnp.result_type(float))
         lo = jnp.clip(jnp.floor(c), 0, self.n - 2)
         up = c - lo
-        return jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
+        tent = jnp.where(k == lo, 1.0 - up, 0.0) + jnp.where(k == lo + 1, up, 0.0)
+        # a NaN coordinate (an entry off a process's nodes) reads NaN, as GridSearch
+        return jnp.where(jnp.isnan(c), jnp.nan, tent)
 
     def densified(self) -> Weight:
         """Return the weight with dense weights over every axis."""
@@ -410,12 +412,17 @@ def contract(*, weights: tuple[Weight, ...], x: ETable, out_axes: Axes) -> ETabl
         + spec(out_axes)
     )
     dtype = x.val.dtype
-    sup = [w.support.astype(dtype) for w in weights]
-    val = jnp.einsum(eq, *(w.w for w in weights), x.val, precision=HIGHEST)
+    sup = tuple(w.support.astype(dtype) for w in weights)
+    clean, off = _split_nan_reads(weights=weights, sup=sup)
+    val = jnp.einsum(eq, *clean, x.val, precision=HIGHEST)
     ninf, pinf, nan = (
         jnp.einsum(eq, *sup, f.astype(dtype), precision=HIGHEST) > 0
         for f in (x.ninf, x.pinf, x.nan)
     )
+    for factors in off:
+        nan = nan | (
+            jnp.einsum(eq, *factors, jnp.ones_like(x.val), precision=HIGHEST) > 0
+        )
     # mass normalization, as GridSearch: sum(w v) / sum(w), NaN where the mass is zero
     probs = tuple(w for w in weights if not w.interp)
     if probs:
@@ -425,6 +432,33 @@ def contract(*, weights: tuple[Weight, ...], x: ETable, out_axes: Axes) -> ETabl
         val = val / jnp.where(mass == 0, 1.0, mass)
         nan = nan | (mass == 0)
     return ETable(val, out_axes, ninf, pinf, nan)
+
+
+def _split_nan_reads(
+    *, weights: tuple[Weight, ...], sup: tuple[FloatND, ...]
+) -> tuple[tuple[FloatND, ...], tuple[tuple[FloatND, ...], ...]]:
+    """Split the NaN entries off the read weights: an entry off a process's nodes.
+
+    A read weight is NaN where its coordinate is NaN: V' read there is NaN. Return
+    the weights with those entries 0, and per such weight the einsum operands that
+    mark where it is NaN, reached through every other factor's support. A draw with
+    probability 0 thus reaches nothing, as in GridSearch's lottery, instead of
+    multiplying 0 by NaN.
+    """
+    dense = tuple(w.dense() for w in weights)
+    clean = tuple(
+        jnp.where(jnp.isnan(d), 0.0, d) if w.interp else d
+        for w, d in zip(weights, dense, strict=True)
+    )
+    off = tuple(
+        tuple(
+            jnp.isnan(d).astype(sup[i].dtype) if j == i else sup[j]
+            for j in range(len(weights))
+        )
+        for i, (w, d) in enumerate(zip(weights, dense, strict=True))
+        if w.interp
+    )
+    return clean, off
 
 
 def _mass(
@@ -473,23 +507,34 @@ def mix_weights(*, weights: tuple[Weight, ...], out_axes: Axes) -> Weight:
         up = c - lo
         dtype = c.dtype
 
+        others_sup = tuple(w.support.astype(dtype) for w in others)
+        others_clean, others_off = _split_nan_reads(weights=others, sup=others_sup)
+        # a NaN coordinate (an entry off a process's nodes) reads NaN, as GridSearch,
+        # but only where a draw with positive probability reaches it; a pinned read
+        # (a discrete grid) keeps its tent, 0 at a NaN coordinate
+        off_nodes = (jnp.isnan(c) & (not r.pinned)).astype(dtype)
+        poisoned = jnp.einsum(eq, off_nodes, *others_sup, precision=HIGHEST) > 0
+        for factors in others_off:
+            poisoned = poisoned | (
+                jnp.einsum(eq, jnp.ones_like(c), *factors, precision=HIGHEST) > 0
+            )
+
         def node(k: FloatND) -> tuple[FloatND, BoolND]:
             tent = (
                 (jnp.round(c) == k).astype(c.dtype)
                 if r.pinned
                 else jnp.where(lo == k, 1.0 - up, 0.0) + jnp.where(lo + 1 == k, up, 0.0)
             )
-            mixed = jnp.einsum(eq, tent, *(w.w for w in others), precision=HIGHEST)
+            tent = jnp.where(jnp.isnan(c), 0.0, tent)
+            mixed = jnp.einsum(eq, tent, *others_clean, precision=HIGHEST)
+            mixed = jnp.where(poisoned, jnp.nan, mixed)
             # the node's support from the factors' supports, not from `mixed`: a
             # draw's weight times its tent weight can underflow to 0 and must still
             # let a -inf at the node through, as GridSearch's scaled lottery does
             reached = jnp.einsum(
-                eq,
-                (tent != 0).astype(dtype),
-                *(w.support.astype(dtype) for w in others),
-                precision=HIGHEST,
+                eq, (tent != 0).astype(dtype), *others_sup, precision=HIGHEST
             )
-            return mixed, reached > 0
+            return mixed, (reached > 0) | poisoned
 
         val, sup = jax.lax.map(node, jnp.arange(r.n, dtype=c.dtype))  # (k, *rest)
         val = jnp.moveaxis(val, 0, out_axes.index(k_axis))
@@ -499,14 +544,15 @@ def mix_weights(*, weights: tuple[Weight, ...], out_axes: Axes) -> Weight:
         weights = tuple(w.densified() for w in weights)
         spec = _speller(*(w.axes for w in weights))
         eq = ",".join(spec(w.axes) for w in weights) + "->" + spec(out_axes)
-        val = jnp.einsum(eq, *(w.w for w in weights), precision=HIGHEST)
-        dtype = jnp.result_type(val)
-        sup = (
-            jnp.einsum(
-                eq, *(w.support.astype(dtype) for w in weights), precision=HIGHEST
+        dtype = jnp.result_type(*(w.dense() for w in weights))
+        supports = tuple(w.support.astype(dtype) for w in weights)
+        clean, off = _split_nan_reads(weights=weights, sup=supports)
+        val = jnp.einsum(eq, *clean, precision=HIGHEST)
+        for factors in off:
+            val = jnp.where(
+                jnp.einsum(eq, *factors, precision=HIGHEST) > 0, jnp.nan, val
             )
-            > 0
-        )
+        sup = jnp.einsum(eq, *supports, precision=HIGHEST) > 0
     probs = tuple(w for w in weights if not w.interp)
     if probs:
         m_axes = tuple(a for a in out_axes if any(a in w.axes for w in probs))

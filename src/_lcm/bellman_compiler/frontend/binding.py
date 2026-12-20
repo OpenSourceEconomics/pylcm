@@ -251,17 +251,27 @@ def regime_functions(
     """Return a regime's finalized functions, parameters bound, keyed as in the DAG.
 
     - DAG functions under their names, constraints as `constraint:<name>`;
-    - deterministic laws as `next_<state>@<target>`;
-    - weights as `weight_<target>__next_<state>` (pylcm's own weight functions);
+    - deterministic laws as `next_<state>@<target>`, an entry between a process's
+      nodes included (its weight function is an interpolation basis);
+    - lotteries' weights as `weight_<target>__next_<state>` (pylcm's own weight
+      functions);
     - regime transition probabilities as `P[<target>]`.
     """
     raw = {n: f for n, f in ctx.functions.items() if not is_transition_weight(n)}
     dag_names = frozenset(raw) | fed
     raw.update({f"constraint:{k}": v for k, v in ctx.constraints.items()})
     for target in targets:
+        entries = ctx.targets[target].entries if target in ctx.targets else ()
         for law, f in ctx.transitions.get(target, {}).items():
             weight = f"weight_{target}__{law}"
-            if weight in ctx.functions:
+            if weight in ctx.functions and law not in entries:
+                if law not in ctx.lottery_order.get(target, ()):
+                    # a weight is a lottery's probabilities, or nothing at all
+                    msg = (
+                        f"{ctx.regime}: {weight!r} weighs {law!r}, which is neither "
+                        f"a lottery toward {target!r} nor an entry between nodes"
+                    )
+                    raise NotRepresentable(msg)
                 raw[weight] = ctx.functions[weight]
             else:
                 raw[f"{law}@{target}"] = f

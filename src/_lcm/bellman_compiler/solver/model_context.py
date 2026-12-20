@@ -33,6 +33,7 @@ from _lcm.solution.contract import (
     SolverBuildContext,
 )
 from _lcm.solution.grid_search import GridSearch
+from _lcm.transition_plans import TargetTransitionPlan
 from _lcm.typing import (
     ConstraintFunctionsMapping,
     EconFunctionsMapping,
@@ -44,6 +45,7 @@ from _lcm.utils.containers import in_message_order
 from lcm.exceptions import GridInitializationError
 from lcm.grids import IrregSpacedGrid
 from lcm.typing import (
+    FunctionName,
     RegimeName,
 )
 
@@ -344,6 +346,7 @@ def solver_model_context(
             ),
             grid_objects=frozendict({**info.discrete_states, **info.continuous_states}),
             members=tuple(build.user_regimes[target].members),
+            entries=_entries(plan=build.transition_plans.get(target)),
         )
     return ModelContext(
         regime=name,
@@ -374,6 +377,20 @@ def solver_model_context(
         # the regime's effective aggregator (the processed one wraps the user's)
         aggregator=getattr(build.koopmans_aggregator, "__wrapped__", None),
         certainty_equivalent=_one_member(build.certainty_equivalent),
+    )
+
+
+def _entries(*, plan: TargetTransitionPlan | None) -> frozenset[FunctionName]:
+    """Return the laws that set a process state to a declared value, not a draw.
+
+    See `TargetContext.entries`.
+    """
+    if plan is None:
+        return frozenset()
+    return frozenset(
+        law
+        for law in (f"next_{state}" for state in plan.outputs)
+        if plan.has_interpolation_basis(law)
     )
 
 

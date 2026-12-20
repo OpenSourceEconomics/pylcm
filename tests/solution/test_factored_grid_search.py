@@ -27,6 +27,7 @@ import numpy.typing as npt
 import pandas as pd
 import pytest
 from beartype.roar import BeartypeCallHintParamViolation
+from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.backend import codegen
@@ -86,6 +87,7 @@ from lcm.composition_actions import (
 )
 from lcm.exceptions import (
     InvalidRegimeTransitionProbabilitiesError,
+    InvalidValueFunctionError,
     ModelInitializationError,
     RegimeInitializationError,
     ShockDeclarationError,
@@ -110,7 +112,7 @@ from lcm.typing import (
     UserParamsNode,
     ValueND,
 )
-from tests.conftest import X64_ENABLED, assert_agrees_to_ulp
+from tests.conftest import DECIMAL_PRECISION, X64_ENABLED, assert_agrees_to_ulp
 from tests.test_models import factored_grid_search_models as fm
 from tests.test_models import processes
 
@@ -2360,6 +2362,80 @@ def test_a_draw_whose_mixed_weight_underflows_still_reads_minus_inf() -> None:
     assert expectation.value == -jnp.inf
 
 
+@pytest.mark.parametrize("order", ["mix_first", "joint"])
+@pytest.mark.parametrize(
+    ("probabilities", "expected"),
+    [((0.5, 0.5), math.nan), ((1.0, 0.0), 3.0)],
+    ids=["possible", "impossible"],
+)
+def test_two_reads_of_a_draw_at_a_nan_coordinate_are_nan_only_if_possible(
+    *, order: str, probabilities: tuple[float, float], expected: float
+) -> None:
+    """With two reads of the draw, one NaN, the expectation is NaN unless impossible.
+
+    The possible draw reads V' = [[1, 2], [4, 5]] at (0.5, 0.5), the mean 3. Mixing
+    two reads at once builds the mixed weights densely, not node by node.
+    """
+    values = tables.etable(v=jnp.array([[1.0, 2.0], [4.0, 5.0]]), axes=("n", "m"))
+    draw = tables.Weight(w=jnp.array(probabilities), axes=("d",))
+    first = tables.Weight(
+        w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.5, jnp.nan]), n=2
+    )
+    second = tables.Weight(
+        w=None, axes=("d", "m"), interp=True, coord=jnp.array([0.5, 0.5]), n=2
+    )
+    weights = (draw, first, second)
+    if order == "mix_first":
+        mixed = tables.mix_weights(weights=weights, out_axes=("n", "m"))
+        summed = tables.contract(weights=(mixed,), x=values, out_axes=())
+    else:
+        summed = tables.contract(weights=weights, x=values, out_axes=())
+    value = tables.finalize(summed).value
+    assert value is not None
+    if math.isnan(expected):
+        assert jnp.isnan(value)
+    else:
+        aaae(value, expected, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("order", ["read_first", "mix_first", "joint"])
+@pytest.mark.parametrize(
+    ("probabilities", "expected"),
+    [((0.5, 0.5), math.nan), ((1.0, 0.0), 2.5)],
+    ids=["possible", "impossible"],
+)
+def test_a_draw_read_at_a_nan_coordinate_is_nan_only_if_possible(
+    *, order: str, probabilities: tuple[float, float], expected: float
+) -> None:
+    """A draw read at a NaN coordinate makes the expectation NaN, unless impossible.
+
+    An entry off a process's nodes reads V' at a NaN coordinate. With positive
+    probability, GridSearch's expectation is then NaN; with probability 0 the draw
+    is ignored, and the other draw reads 2.5 between the values 1 and 4. Mixing the
+    draw out of the weights before V' is read, or contracting both weights at once,
+    must agree with reading first.
+    """
+    values = tables.etable(v=jnp.array([1.0, 4.0]), axes=("n",))
+    draw = tables.Weight(w=jnp.array(probabilities), axes=("d",))
+    read = tables.Weight(
+        w=None, axes=("d", "n"), interp=True, coord=jnp.array([0.5, jnp.nan]), n=2
+    )
+    if order == "read_first":
+        on_draw = tables.contract(weights=(read,), x=values, out_axes=("d",))
+        summed = tables.contract(weights=(draw,), x=on_draw, out_axes=())
+    elif order == "mix_first":
+        mixed = tables.mix_weights(weights=(draw, read), out_axes=("n",))
+        summed = tables.contract(weights=(mixed,), x=values, out_axes=())
+    else:
+        summed = tables.contract(weights=(draw, read), x=values, out_axes=())
+    value = tables.finalize(summed).value
+    assert value is not None
+    if math.isnan(expected):
+        assert jnp.isnan(value)
+    else:
+        aaae(value, expected, decimal=DECIMAL_PRECISION)
+
+
 _TWO_DEVICE_SCRIPT = textwrap.dedent(
     """
     import sys
@@ -3335,44 +3411,133 @@ def _for_sure() -> FloatND:
     return jnp.asarray([1.0])
 
 
+def _sixteenths_and_never() -> FloatND:
+    return jnp.asarray([1.0 / 16] * 16 + [0.0])
+
+
 def _enter_at(match: FloatND) -> FloatND:
     return match
+
+
+def _assets_from(next_income: FloatND) -> FloatND:
+    return 1.0 + next_income
 
 
 def _left_payoff(income: ContinuousState) -> FloatND:
     return 2.5 + 1.5 * income
 
 
+def _left_payoff_with_assets(
+    *, income: ContinuousState, assets: ContinuousState
+) -> FloatND:
+    return 2.5 + 1.5 * income + assets**2
+
+
 def _right_payoff(income: ContinuousState) -> FloatND:
     return 0.5 * income**2
 
 
-def _entry_model(*, mixed: bool) -> Model:
-    """A regime enters `left` at a computed income between its two process nodes.
+@categorical(ordered=True)
+class _Employed:
+    no: ScalarInt
+    yes: ScalarInt
 
-    With `mixed`, it also enters `right`, whose income is drawn from its process.
+
+def _employed_at(match: IntND) -> IntND:
+    return match
+
+
+def _income_of(next_employed: IntND) -> FloatND:
+    return jnp.asarray([-0.5, 0.5])[next_employed]
+
+
+def _employed_payoff(*, income: ContinuousState, employed: DiscreteState) -> FloatND:
+    return 2.5 + 1.5 * income + employed
+
+
+_LINEAR_ENTRY_PARAMS: UserParams = {
+    "source": {"koopmans_aggregator": {"discount_factor": 1.0}}
+}
+
+_ENTRY_PARAMS: UserParams = {
+    "source": {
+        "koopmans_aggregator": {"discount_factor": 1.0},
+        "certainty_equivalent": {"risk_aversion": 2.0},
+    }
+}
+
+
+def _entry_model(
+    *,
+    solver: GridSearch | FactoredGridSearch,
+    mixed: bool,
+    at: float = 0.0,
+    with_assets: bool = False,
+    income_process: bool = True,
+    with_employed: bool = False,
+    rare_outside: bool = False,
+) -> Model:
+    """A regime enters `left` at income `at`, given, between its process nodes ±1.
+
+    With `mixed`, it enters `left` or `right` with probability 1/2 each; `right`
+    draws its income from its own process, with nodes ±2. With `with_assets`, the
+    entry also sets `assets = 1 + income` on `left`'s grid 0, 1, 2. Without
+    `income_process`, `left`'s income is a plain grid on the same nodes ±1. With
+    `with_employed`, the entry sets `employed` to `yes` instead and income to
+    `[-0.5, 0.5][employed]`, on the plain grid; `at` is then unused. With
+    `rare_outside`, the entry draws income from 16 equally likely values between the
+    nodes and from 2.0, off them, with probability 0, under a linear expectation.
     """
-    process = NormalIIDProcess(n_points=2, mu=0.0, sigma=1.0, gauss_hermite=True)
+    outputs = {"income": _enter_at}
+    left_states: dict[str, Grid] = {
+        "income": NormalIIDProcess(n_points=2, mu=0.0, sigma=1.0, gauss_hermite=True)
+        if income_process
+        else LinSpacedGrid(start=-1.0, stop=1.0, n_points=2)
+    }
+    left_payoff = _left_payoff
+    if with_assets:
+        outputs["assets"] = _assets_from
+        left_states["assets"] = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
+        left_payoff = _left_payoff_with_assets
+    support = jnp.asarray([at])
+    if with_employed:
+        outputs = {"employed": _employed_at, "income": _income_of}
+        left_states = {
+            "employed": DiscreteGrid(category_class=_Employed),
+            "income": LinSpacedGrid(start=-1.0, stop=1.0, n_points=2),
+        }
+        left_payoff = _employed_payoff
+        support = jnp.asarray([_Employed.yes], dtype=jnp.int32)
+    probabilities = _for_sure
+    if rare_outside:
+        support = jnp.asarray([*(i / 16 for i in range(-15, 16, 2)), 2.0])
+        probabilities = _sixteenths_and_never
     source = Regime(
         functions={"utility": _nothing},
-        solver=FactoredGridSearch(),
-        certainty_equivalent=PowerMean(),
+        solver=solver,
+        certainty_equivalent=None if rare_outside else PowerMean(),
         joint_transitions={
             "left": {
                 "match": JointTransition(
-                    support_size=1,
-                    support=jnp.asarray([0.0]),
-                    probabilities=_for_sure,
-                    outputs={"income": _enter_at},
+                    support_size=len(support),
+                    support=support,
+                    probabilities=probabilities,
+                    outputs=outputs,
+                    output_order=tuple(outputs),
                 )
             }
         },
     )
     regimes = {
         "source": source,
-        "left": Regime(states={"income": process}, functions={"utility": _left_payoff}),
+        "left": Regime(states=left_states, functions={"utility": left_payoff}),
         "right": Regime(
-            states={"income": process}, functions={"utility": _right_payoff}
+            states={
+                "income": NormalIIDProcess(
+                    n_points=2, mu=0.0, sigma=2.0, gauss_hermite=True
+                )
+            },
+            functions={"utility": _right_payoff},
         ),
     }
     targets = ("left", "right") if mixed else ("left",)
@@ -3394,19 +3559,184 @@ def _entry_model(*, mixed: bool) -> Model:
     )
 
 
-@pytest.mark.parametrize("mixed", [True, False], ids=["mixed", "alone"])
-def test_an_entry_between_process_nodes_is_refused(*, mixed: bool) -> None:
-    """An entry interpolated between a process's nodes is refused at the solve.
-
-    Its interpolation weights are no lottery, so they must not become a draw of the
-    target, also not when another target draws a state of the same name.
-    """
-    model = _entry_model(mixed=mixed)
-    params = {
-        "source": {
-            "koopmans_aggregator": {"discount_factor": 1.0},
-            "certainty_equivalent": {"risk_aversion": 2.0},
-        }
+def _entry_value(
+    *,
+    mixed: bool,
+    at: float = 0.0,
+    with_assets: bool = False,
+    income_process: bool = True,
+    with_employed: bool = False,
+    rare_outside: bool = False,
+) -> dict[str, float]:
+    """The source's value under each solver."""
+    return {
+        type(solver).__name__: _values(
+            model=_entry_model(
+                solver=solver,
+                mixed=mixed,
+                at=at,
+                with_assets=with_assets,
+                income_process=income_process,
+                with_employed=with_employed,
+                rare_outside=rare_outside,
+            ),
+            params=_LINEAR_ENTRY_PARAMS if rare_outside else _ENTRY_PARAMS,
+        )[(0, "source")].item()
+        for solver in (GridSearch(), FactoredGridSearch())
     }
-    with pytest.raises(UnsupportedModelError, match="weight_left__next_income"):
-        model.solve(params=params, log_level="off")
+
+
+def _harmonic(*, left: float, right: float | None) -> float:
+    """The power mean with exponent -1 of `left`, or of `left` and `right` at 1/2."""
+    if right is None:
+        return left
+    return 1.0 / (0.5 / left + 0.5 / right)
+
+
+def _next_after(*, x: float, toward: float) -> float:
+    """The working precision's neighbour of `x` toward `toward`."""
+    dtype = np.float64 if X64_ENABLED else np.float32
+    return float(np.nextafter(dtype(x), dtype(toward)))
+
+
+@pytest.mark.parametrize(
+    ("mixed", "expected"),
+    [(False, 2.5), (True, 20 / 9)],
+    ids=["alone", "mixed"],
+)
+def test_an_entry_between_process_nodes_is_interpolated_before_the_ce(
+    *, mixed: bool, expected: float
+) -> None:
+    """An entry at income 0 reads `left`'s value 2.5 interpolated between its nodes.
+
+    The interpolation weights are no lottery: in `mixed` the power mean is
+    1 / (0.5 / 2.5 + 0.5 / 2) = 20/9, the genuine draw only in `right`.
+    """
+    got = _entry_value(mixed=mixed)
+    aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+def _outer_node(*, side: str) -> float:
+    """`left`'s outer income node on `side`, as the working precision holds it.
+
+    Gauss-Hermite nodes are ±1 only up to rounding: at float32 they are
+    ±0.99999994, so a literal ±1 lies outside them.
+    """
+    nodes = NormalIIDProcess(n_points=2, mu=0.0, sigma=1.0, gauss_hermite=True).to_jax()
+    return float(nodes[-1] if side == "upper" else nodes[0])
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["alone", "mixed"])
+@pytest.mark.parametrize("x", [-0.75, -0.25, 0.25, 0.875])
+def test_an_entry_between_the_process_nodes_reads_the_linear_interpolant(
+    *, mixed: bool, x: float
+) -> None:
+    """`left`'s value at an interior entry is 2.5 + 1.5 * income."""
+    expected = _harmonic(left=2.5 + 1.5 * x, right=2.0 if mixed else None)
+    got = _entry_value(mixed=mixed, at=x)
+    aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["alone", "mixed"])
+@pytest.mark.parametrize("side", ["lower", "upper"])
+@pytest.mark.parametrize("inside", [False, True], ids=["at", "inside"])
+def test_an_entry_at_or_inside_an_outer_node_reads_the_linear_interpolant(
+    *, mixed: bool, side: str, inside: bool
+) -> None:
+    """At an outer node and one representable step inside it, V is 2.5 + 1.5 * x."""
+    node = _outer_node(side=side)
+    at = _next_after(x=node, toward=0.0) if inside else node
+    expected = _harmonic(left=2.5 + 1.5 * at, right=2.0 if mixed else None)
+    got = _entry_value(mixed=mixed, at=at)
+    aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("mixed", [False, True], ids=["alone", "mixed"])
+@pytest.mark.parametrize("side", ["lower", "upper"])
+def test_an_entry_outside_the_process_nodes_has_no_value(
+    *, mixed: bool, side: str
+) -> None:
+    """One representable step beyond an outer node, the continuation is NaN."""
+    node = _outer_node(side=side)
+    at = _next_after(x=node, toward=2.0 * node)
+    for solver in (GridSearch(), FactoredGridSearch()):
+        model = _entry_model(solver=solver, mixed=mixed, at=at)
+        with pytest.raises(InvalidValueFunctionError, match="all values are NaN"):
+            model.solve(params=_ENTRY_PARAMS, log_level="off")
+
+
+def test_an_entry_off_the_process_nodes_with_probability_zero_is_ignored() -> None:
+    """An impossible income off the nodes leaves the expectation 2.5, as GridSearch.
+
+    16 equally likely incomes between the nodes average to 0, and `left` is
+    2.5 + 1.5 * income; income 2.0, off the nodes, has probability 0.
+    """
+    got = _entry_value(mixed=False, rare_outside=True)
+    aaae(got["FactoredGridSearch"], 2.5, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("income_process", [True, False], ids=["process", "grid"])
+@pytest.mark.parametrize(
+    ("mixed", "at", "expected"),
+    [(False, 0.0, 3.5), (True, 0.5, 92 / 31)],
+    ids=["alone", "mixed"],
+)
+def test_a_law_that_reads_another_law_of_its_target_reads_its_value(
+    *, mixed: bool, at: float, expected: float, income_process: bool
+) -> None:
+    """`assets = 1 + income` reads the entered income, not a node or another draw.
+
+    At income 0.5, `left` is 2.5 + 0.75 + 2.5 (assets 1.5 interpolated on 0, 1, 4),
+    and the power mean with `right`'s 2 is 92/31. `right`'s income draw is not
+    `left`'s income.
+    """
+    got = _entry_value(
+        mixed=mixed, at=at, with_assets=True, income_process=income_process
+    )
+    aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("x", [-0.5, 0.25])
+def test_the_mixed_value_has_the_slope_of_the_harmonic_continuation(
+    *, x: float
+) -> None:
+    """dV/d(at) = 0.75 * V**2 / L**2 at an interior entry, L = 2.5 + 1.5 * at.
+
+    V = 1 / (0.5 / L + 0.5 / 2) is the power mean of the interpolated `left` and the
+    drawn `right`. A central difference of the published value, with the step at
+    the cube root of the working precision's epsilon, carries an error of order
+    eps**(2/3); the interpolation is linear between the nodes ±1, so both
+    evaluation points lie on one piece.
+    """
+    dtype = np.float64 if X64_ENABLED else np.float32
+    eps = float(np.finfo(dtype).eps)
+    step = float(dtype(eps ** (1 / 3)))
+    lo, hi = float(dtype(x - step)), float(dtype(x + step))
+    low, high = _entry_value(mixed=True, at=lo), _entry_value(mixed=True, at=hi)
+    left = 2.5 + 1.5 * x
+    value = _harmonic(left=left, right=2.0)
+    expected = 0.75 * value**2 / left**2
+    rtol = 50 * eps ** (2 / 3)
+    for solver in ("FactoredGridSearch", "GridSearch"):
+        slope = (high[solver] - low[solver]) / (hi - lo)
+        np.testing.assert_allclose(slope, expected, rtol=rtol, err_msg=solver)
+
+
+@pytest.mark.parametrize(
+    ("mixed", "expected"), [(False, 4.25), (True, 2.72)], ids=["alone", "mixed"]
+)
+def test_a_law_that_reads_a_discrete_law_of_its_target_reads_its_code(
+    *, mixed: bool, expected: float
+) -> None:
+    """`income = [-0.5, 0.5][employed]` indexes with the entered code `yes`.
+
+    `left` is 2.5 + 0.75 + 1 = 4.25; its power mean with `right`'s 2 is 2.72.
+    """
+    got = _entry_value(mixed=mixed, with_employed=True)
+    aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
+    aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
