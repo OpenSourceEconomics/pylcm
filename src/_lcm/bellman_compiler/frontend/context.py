@@ -58,6 +58,14 @@ class TargetContext:
     members: tuple[str, ...] = ("self",)
     """The target's members: its value has a trailing axis over them."""
 
+    entries: frozenset[FunctionName] = frozenset()
+    """The laws `next_<state>` that enter a process between its nodes.
+
+    Each names one physical value, read off V' by interpolation on the process's
+    nodes; its weight function `weight_<target>__next_<state>` is that
+    interpolation's basis, no lottery.
+    """
+
 
 @dataclass(frozen=True, kw_only=True)
 class ModelContext:

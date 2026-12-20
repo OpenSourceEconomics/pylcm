@@ -29,6 +29,7 @@ from _lcm.bellman_compiler.frontend.binding import (
     Bound,
     Pick,
     is_discrete,
+    is_transition_weight,
     regime_functions,
 )
 from _lcm.bellman_compiler.frontend.context import (
@@ -231,7 +232,16 @@ class FrontEnd:
                 out |= self.shock_scope
             elif d in feeds:
                 out |= {feeds[d].draw} | set(feeds[d].scope)
+            elif (law := self.block_law(name=d, block=block)) is not None:
+                if law != name:
+                    out |= set(self._scope(name=law, block=block, declared=declared))
             elif d in self.fed_inner:
+                if block is not None and d not in self.lotteries[block]:
+                    msg = (
+                        f"{self.ctx.regime}: {d!r} is read toward {block!r}, which "
+                        "neither draws nor computes it"
+                    )
+                    raise NotRepresentable(msg)
                 continue  # read inside a block only
             elif d in self.bodies and d != name:
                 out |= set(self._scope(name=d, block=block, declared=declared))
@@ -268,7 +278,34 @@ class FrontEnd:
             vars=vars,
             feeds=frozendict(feeds),
         )
-        return Composed(inputs=inputs, funcs=self.funcs, target=target, extra=extra)
+        # a law that reads another law of the block (`next_assets` reading
+        # `next_income`) reads that law's value; a draw of the block wins
+        laws = {
+            law.removesuffix(f"@{block}"): self.funcs[law]
+            for law in self.funcs
+            if block is not None
+            and law.startswith("next_")
+            and law.endswith(f"@{block}")
+            and law.removesuffix(f"@{block}") not in feeds
+        }
+        return Composed(
+            inputs=inputs,
+            funcs=self.funcs,
+            target=target,
+            extra=frozendict(laws | dict(extra or {})),
+        )
+
+    def block_law(
+        self, *, name: ReferenceName, block: RegimeName | None
+    ) -> FunctionName | None:
+        """Return the block's own law `next_<state>@<block>` a name reads, or None.
+
+        A draw of the block feeds the name instead (see `feeds`).
+        """
+        if block is None or name in self.feeds.get(block, {}):
+            return None
+        law = f"{name}@{block}"
+        return law if name.startswith("next_") and law in self.bodies else None
 
 
 def _lower(
@@ -295,17 +332,25 @@ def _lower(
         }
     )
     fed_inner = frozenset(x for xs in lotteries.values() for x in xs)
-    _refuse_entry_bases(
-        ctx=ctx, targets=targets, lotteries=lotteries, fed_inner=fed_inner
+    # a law can read another law of its target by name (`next_income`)
+    laws = frozenset(
+        law
+        for tg in targets
+        for law in ctx.transitions.get(tg, {})
+        if law.startswith("next_")
     )
-    funcs = regime_functions(ctx=ctx, targets=targets, fed=fed | fed_inner)
+    funcs = regime_functions(ctx=ctx, targets=targets, fed=fed | fed_inner | laws)
     variables = frozenset(ctx.state_names) | frozenset(ctx.action_names)
     bodies = _trace_bodies(
         ctx=ctx,
         funcs=funcs,
         targets=targets,
         lotteries=lotteries,
-        dag_inputs=variables | set(funcs) | {n.split(":")[-1] for n in funcs} | fed,
+        dag_inputs=variables
+        | set(funcs)
+        | {n.split(":")[-1] for n in funcs}
+        | fed
+        | laws,
         fed_inner=fed_inner,
         opaque=opaque,
     )
@@ -449,30 +494,6 @@ def _lower(
     )
 
 
-def _refuse_entry_bases(
-    *,
-    ctx: ModelContext,
-    targets: tuple[RegimeName, ...],
-    lotteries: frozendict[RegimeName, tuple[str, ...]],
-    fed_inner: frozenset[str],
-) -> None:
-    """Refuse an entry's interpolation weights that share a name with a lottery.
-
-    A law that enters a target between its process nodes has weights
-    `weight_<target>__next_<state>`; they are no lottery of that target. When
-    another target draws `next_<state>`, the name would be read as that draw.
-    """
-    for tg in targets:
-        for ts in ctx.targets[tg].state_names:
-            law, wname = f"next_{ts}", f"weight_{tg}__next_{ts}"
-            if law in fed_inner and law not in lotteries[tg] and wname in ctx.functions:
-                msg = (
-                    f"{ctx.regime}: {wname!r} interpolates an entry between the "
-                    f"nodes of {ts!r}, which no lottery toward {tg!r} draws"
-                )
-                raise NotRepresentable(msg)
-
-
 def _unsupported_notes(bodies: frozendict[FunctionName, Facts]) -> tuple[str, ...]:
     """Return a note for each body with a primitive no transfer rule covers.
 
@@ -528,6 +549,7 @@ def _trace_bodies(
         if f"support_{law}@{tg}" in funcs:
             supports[f"support_{law}@{tg}"] = law
     waits = {law: s for s, law in supports.items()}
+    reads = _producers(funcs=funcs, targets=targets, lotteries=lotteries)
     pending = dict(funcs)
     while pending:
         # A wave reads only facts computed in earlier waves.
@@ -535,7 +557,8 @@ def _trace_bodies(
             n
             for n, f in pending.items()
             if all(
-                (a not in pending or a == n) and waits.get(a) not in pending
+                (reads[n][a] not in pending or reads[n][a] == n)
+                and waits.get(a) not in pending
                 for a in inspect.signature(f).parameters
             )
         }
@@ -545,7 +568,12 @@ def _trace_bodies(
             f = pending.pop(name)
             signature = inspect.signature(f).parameters
             dtypes = frozendict(
-                {a: out_dtypes.get(a, _dtype(ctx=ctx, name=a)) for a in signature}
+                {
+                    a: out_dtypes.get(
+                        reads[name][a], out_dtypes.get(a, _dtype(ctx=ctx, name=a))
+                    )
+                    for a in signature
+                }
             )
             bodies[name] = analyze(
                 name=name,
@@ -569,6 +597,56 @@ def _trace_bodies(
                     raise NotRepresentable(msg)
                 out_dtypes[law] = node
     return frozendict(bodies)
+
+
+def _producers(
+    *,
+    funcs: frozendict[FunctionName, Bound | Pick],
+    targets: tuple[RegimeName, ...],
+    lotteries: frozendict[RegimeName, tuple[str, ...]],
+) -> frozendict[FunctionName, frozendict[ReferenceName, FunctionName]]:
+    """Return, per function and argument, the function whose output it reads.
+
+    A law's argument `next_<state>` that no lottery of its block draws reads the
+    block's own law `next_<state>@<target>`; any other argument reads its name.
+    """
+    out = {}
+    for name, f in funcs.items():
+        block = _block_of(name=name, targets=targets)
+        own = (
+            frozenset()
+            if block is None
+            else frozenset(
+                a
+                for a in inspect.signature(f).parameters
+                if a.startswith("next_")
+                and a not in lotteries[block]
+                and f"{a}@{block}" in funcs
+            )
+        )
+        out[name] = frozendict(
+            {
+                a: f"{a}@{block}" if a in own else a
+                for a in inspect.signature(f).parameters
+            }
+        )
+    return frozendict(out)
+
+
+def _block_of(
+    *, name: FunctionName, targets: tuple[RegimeName, ...]
+) -> RegimeName | None:
+    """Return the target whose block a function belongs to, or None.
+
+    A law `<law>@<target>` and a weight `weight_<target>__<law>` belong to their
+    target's block.
+    """
+    if "@" in name:
+        block = name.rsplit("@", 1)[1]
+        return block if block in targets else None
+    if is_transition_weight(name):
+        return next((t for t in targets if name.startswith(f"weight_{t}__")), None)
+    return None
 
 
 def _n_weights(ir: BellmanIR) -> int:
@@ -1005,9 +1083,12 @@ def _target_block(
             continue
         # off-grid law: read V' at the law's value with pylcm's own interpolation
         # (`map_coordinates`, linear with extrapolation on continuous grids, the
-        # node itself on discrete ones)
+        # node itself on discrete ones); an entry between a process's nodes is
+        # interpolated on them, NaN off their range
         grid_obj = tctx.grid_objects[ts]
-        kind = "node" if is_discrete(tgrid) else "linear interpolation"
+        kind = _read_kind(
+            entered=f"next_{ts}" in tctx.entries, discrete=is_discrete(tgrid)
+        )
         coord = TargetCoordinate(
             front.compose(
                 vars=ir.vars,
@@ -1017,7 +1098,10 @@ def _target_block(
             ),
             grid_obj,
             np.asarray(tgrid),
-            _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
+            None
+            if kind == "entry"
+            else _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
+            entered_process=kind == "entry",
         )
         if split_reads:
             ir = replace(
@@ -1114,6 +1198,13 @@ def _target_block(
         coords_declared=tuple(coords_declared),
         subst_notes=tuple(subst_notes),
     )
+
+
+def _read_kind(*, entered: bool, discrete: bool) -> str:
+    """Return how an off-grid law is read off V', for the IR's description."""
+    if entered:
+        return "entry"
+    return "node" if discrete else "linear interpolation"
 
 
 def _read(

@@ -40,8 +40,13 @@ from _lcm.bellman_compiler.ir.params import (
 from _lcm.current_iid import AdmittedGroupParams, CurrentIIDPlan
 from _lcm.grids import Grid
 from _lcm.grids import coordinates as grid_coordinates
-from _lcm.regime_building.V import _clip_grid_value
+from _lcm.processes.base import _ContinuousStochasticProcess
+from _lcm.regime_building.V import (
+    _clip_grid_value,
+    _get_entered_process_coordinate_finder,
+)
 from _lcm.typing import ArgumentTree, ReadOnlyHostArray, ReferenceName
+from lcm.grids import DiscreteGrid
 from lcm.shocks import LawInput
 from lcm.typing import (
     BoolND,
@@ -308,12 +313,15 @@ class TargetCoordinate:
     `runtime_points`: the address of the target grid's points when they come from the
     parameters (`IrregSpacedGrid(n_points=...)`); the coordinate then reads them when
     the program runs, as pylcm does, instead of baking them in.
+    `entered_process`: the law enters a process between its nodes; its coordinate is
+    GridSearch's on the process's nodes, NaN for a value off their range.
     """
 
     law: Composed
     grid: Grid
     nodes: ReadOnlyHostArray
     runtime_points: ParamAddress | None
+    entered_process: bool = False
 
     @property
     def addresses(self) -> tuple[ParamAddress, ...]:
@@ -323,6 +331,14 @@ class TargetCoordinate:
 
     def __call__(self, *, values: VarValues, period: Period, params: Params) -> FloatND:
         x = jnp.asarray(self.law(values=values, period=period, params=params))
+        if self.entered_process:
+            if not isinstance(self.grid, DiscreteGrid | _ContinuousStochasticProcess):
+                msg = f"a {type(self.grid).__name__} is no process to enter"
+                raise TypeError(msg)
+            find = _get_entered_process_coordinate_finder(
+                in_name="value", process=self.grid
+            )
+            return find(value=x)
         if is_discrete(self.nodes):
             hit = jnp.asarray(self.nodes) == x
             return jnp.argmax(hit).astype(jnp.result_type(float))
