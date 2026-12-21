@@ -16,6 +16,7 @@ from typing_extensions import TypedDict
 
 from _lcm.typing import JSONValue
 from lcm import ExecutionConfig, Model
+from lcm.solvers import GridSearch
 from lcm_examples.mahler_yum_2024 import create_model
 
 
@@ -71,11 +72,14 @@ class _CapacityReceipt(TypedDict, closed=True):
 
 
 def create_mahler_gpu_model(*, report_path: Path) -> Model:
-    """Build the workload on one explicitly selected addressable GPU."""
+    """Build the `GridSearch` workload on one explicitly selected addressable GPU.
+
+    The configuration fixes the `cell` width, an axis only `GridSearch` tiles.
+    """
     config = create_mahler_execution_config(
         devices=tuple(jax.local_devices()[:1]), report_path=report_path
     )
-    return create_model(execution_config=config)
+    return create_model(execution_config=config, solver=GridSearch())
 
 
 def create_mahler_execution_config(

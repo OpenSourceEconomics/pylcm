@@ -54,7 +54,7 @@ and an inner non-convex-budget EGM solve. See
 
 ## Historical grid-search baseline
 
-`MAHLER_YUM_MODEL` remains available for labeled brute-force and historical comparisons:
+`MAHLER_YUM_MODEL` remains available for labeled grid-search and historical comparisons:
 
 ```python
 from lcm_examples.mahler_yum_2024 import MAHLER_YUM_MODEL
@@ -62,10 +62,20 @@ from lcm_examples.mahler_yum_2024 import MAHLER_YUM_MODEL
 grid_search_baseline = MAHLER_YUM_MODEL
 ```
 
+Its regimes, also exported as `WORKING_REGIME`, `RETIREMENT_REGIME` and `DEAD_REGIME`,
+are solved by [`FactoredGridSearch`](../reference/solvers.md#api-factored-grid-search),
+which computes the same values as `GridSearch`, to rounding.
+
 Use `create_model(execution_config=execution_config)` from the same module to build
 this grid-search model with explicit [execution controls](../reference/runtime_and_results.md).
 Calling `create_model()` preserves the exported model's default execution policy.
 Both forms use the same regimes, grids, equations, and fixed parameters.
+
+`create_model(solver=GridSearch())` solves every regime with the ordinary solver
+instead. Request it when the execution configuration fixes the `cell` width, an axis
+only `GridSearch` declares. `create_model(lottery_contraction=True)` also selects it,
+as `GridSearch(lottery_contraction=True)`, because `FactoredGridSearch` takes no
+lottery contraction.
 
 Do not substitute this baseline when the paper-mode specialized declaration is the
 object being studied.
