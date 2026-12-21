@@ -18,6 +18,7 @@ from _lcm.regime_building.collective import NO_ROLE
 from lcm import Model
 from lcm.composition_actions import PCOnActions
 from lcm.solver_api import ResultRetention, SolutionResult
+from lcm.solvers import GridSearch
 from lcm.typing import FloatND, RegimeName, UserParamsNode
 from lcm_examples import collective_household as household
 
@@ -229,7 +230,9 @@ def test_each_query_action_problem_is_traced_once_per_solve(
         return original(self, *args, **kwargs)
 
     monkeypatch.setattr(Q_and_F._CollectiveQAndF, "evaluated", counted)
-    model = household.get_model(n_periods=3, wealth_n_points=2, consumption_n_points=2)
+    model = household.get_model(
+        n_periods=3, wealth_n_points=2, consumption_n_points=2, solver=GridSearch()
+    )
     model.solve(params=household.get_params(), log_level="off")
     assert traces
     assert max(traces.values()) == 1
