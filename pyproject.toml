@@ -37,7 +37,7 @@ dependencies = [
   "annotated-types",
   "beartype>=0.23",
   "cloudpickle>=3.1.2",
-  "dags>=0.6",
+  "dags>=0.8",
   "h5py>=3.12",
   "jax>=0.12.1",
   "jaxlib>=0.12.1",
@@ -120,8 +120,6 @@ pybaum = "*"
 scipy = ">=1.16"
 snakeviz = "*"
 [tool.pixi.pypi-dependencies]
-# Head of dags #95 (immutable return types as opt-in); back to a release once it is out.
-dags = { git = "https://github.com/OpenSourceEconomics/dags.git", rev = "b56808550560babd3e616eaab4054d66d58caa33" }
 jax = ">=0.12.1"
 pdbp = "*"
 pylcm = { path = ".", editable = true }
