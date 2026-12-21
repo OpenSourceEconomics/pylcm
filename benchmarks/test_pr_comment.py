@@ -629,75 +629,6 @@ def test_mahler_configured_identity_has_no_ratio_against_legacy_default(
 
 
 @pytest.mark.parametrize(
-    "prefix", ["", "bench_simulation_dispatch.SimulationDispatch."]
-)
-@pytest.mark.parametrize(
-    ("method", "value", "expected"),
-    [
-        ("track_host_ms_per_period_regime", 2.5, "2.5 ms"),
-        ("track_host_ms_per_period_regime", 0, "0 ms"),
-        ("track_host_ms_per_period_regime", 8.239, "8.24 ms"),
-        ("track_second_call_compiles", 0, "0"),
-        ("track_second_call_compiles", 12, "12"),
-        ("track_compilation_time", 2.5, "2.5 s"),
-    ],
-)
-def test_simulation_dispatch_metric_units(
-    *, prefix: str, method: str, value: float, expected: str
-) -> None:
-    """Bare and fully qualified metric names retain their declared units."""
-    assert pr_comment._format_value(bench_name=prefix + method, value=value) == expected
-
-
-@pytest.mark.parametrize("compiles", [0, 3])
-def test_simulation_dispatch_units_preserve_raw_values_and_ratios(
-    *,
-    tmp_path: Path,
-    compiles: int,
-) -> None:
-    """Display a measured zero baseline without dividing by it."""
-    prefix = "bench_simulation_dispatch.SimulationDispatch."
-    methods = ("track_host_ms_per_period_regime", "track_second_call_compiles")
-    base_file, head_file = tmp_path / "base.json", tmp_path / "head.json"
-    for path, values in ((base_file, (5.0, 0)), (head_file, (2.5, compiles))):
-        path.write_text(
-            json.dumps(
-                {
-                    "results": {
-                        prefix + method: [[value], []]
-                        for method, value in zip(methods, values, strict=True)
-                    }
-                }
-            )
-        )
-    before = head_file.read_bytes()
-    rows = pr_comment._build_comparison_rows(base_file=base_file, head_file=head_file)
-    by_method = {row.method_name: row for row in rows}
-    timing, count = (by_method[method] for method in methods)
-    assert (timing.before_value, timing.after_value, timing.ratio) == (
-        "5 ms",
-        "2.5 ms",
-        0.5,
-    )
-    assert (count.before_value, count.after_value, count.ratio) == (
-        "0",
-        str(compiles),
-        None,
-    )
-    raw = pr_comment._parse_raw_values(head_file)
-    assert raw == {
-        ("SimulationDispatch", methods[0], ""): 2.5,
-        ("SimulationDispatch", methods[1], ""): compiles,
-    }
-    table = pr_comment._format_raw_results(result_file=head_file, head_sha="head")
-    assert "| 2.5 ms |" in table
-    assert f"| {compiles} |" in table
-    assert "2.5 s" not in table
-    assert "0 s" not in table
-    assert head_file.read_bytes() == before
-
-
-@pytest.mark.parametrize(
     ("benchmark_name", "expected"),
     [
         (
@@ -714,13 +645,6 @@ def test_simulation_dispatch_units_preserve_raw_values_and_ratios(
         (
             "bench_collective_household.ReferenceChainSolve.track_execution_time",
             ("Reference Chain - Solve", "execution time"),
-        ),
-        (
-            "bench_simulation_dispatch.SimulationDispatch.track_second_call_compiles",
-            (
-                "SimulationDispatch",
-                "backend compile requests on second simulation call",
-            ),
         ),
     ],
 )

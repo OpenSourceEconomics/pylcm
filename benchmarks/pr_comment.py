@@ -83,39 +83,7 @@ _CLASS_DISPLAY = {
     "MahlerYumBudgetedGpu": "Mahler-Yum",
     "MahlerYumBudgetedGpuPeakMem": "Mahler-Yum",
     "MahlerYumBudgetedGpuSolveFactored": "Mahler-Yum - FactoredGridSearch Solve",
-    "PrecautionarySavingsSolve": "Precautionary Savings - Solve",
-    "PrecautionarySavingsSolveFactored": (
-        "Precautionary Savings - FactoredGridSearch Solve"
-    ),
-    "PrecautionarySavingsSimulate": "Precautionary Savings - Simulate",
-    "PrecautionarySavingsSimulateGpuPeakMem": "Precautionary Savings - Simulate",
-    "PrecautionarySavingsSimulateWithSolve": (
-        "Precautionary Savings - Solve & Simulate"
-    ),
-    "PrecautionarySavingsSimulateWithSolveGpuPeakMem": (
-        "Precautionary Savings - Solve & Simulate"
-    ),
-    "PrecautionarySavingsSimulateWithSolveIrreg": (
-        "Precautionary Savings - Solve & Simulate (irreg)"
-    ),
-    "PrecautionarySavingsSimulateWithSolveIrregGpuPeakMem": (
-        "Precautionary Savings - Solve & Simulate (irreg)"
-    ),
-    "IskhakovEtAl2017Solve": "Iskhakov et al. (2017) - GridSearch Solve",
-    "IskhakovEtAl2017SolveGpuPeakMem": ("Iskhakov et al. (2017) - GridSearch Solve"),
-    "IskhakovEtAl2017SolveFactored": (
-        "Iskhakov et al. (2017) - FactoredGridSearch Solve"
-    ),
     "IskhakovEtAl2017DCEGMSolve": "Iskhakov et al. (2017) - DC-EGM Solve",
-    "IskhakovEtAl2017Simulate": "Iskhakov et al. (2017) - GridSearch Simulate",
-    "IskhakovEtAl2017SimulateGpuPeakMem": (
-        "Iskhakov et al. (2017) - GridSearch Simulate"
-    ),
-    "IskhakovEtAl2017DCEGMSimulate": "Iskhakov et al. (2017) - DC-EGM Simulate",
-    "IskhakovEtAl2017DCEGMSimulateGpuPeakMem": (
-        "Iskhakov et al. (2017) - DC-EGM Simulate"
-    ),
-    "CollectiveHouseholdConstruct": "Collective Household - Construct",
     "CollectiveHouseholdSolve": "Collective Household - Solve",
     "CollectiveHouseholdSolveFactored": (
         "Collective Household - FactoredGridSearch Solve"
@@ -149,10 +117,6 @@ _METHOD_DISPLAY = {
     "track_peak_gpu_mem_load_supplied_solution_simulate": (
         "peak GPU mem: load saved solution + simulate"
     ),
-    "track_host_ms_per_period_regime": (
-        "warm simulation time per period and regime (ms)"
-    ),
-    "track_second_call_compiles": "backend compile requests on second simulation call",
     "track_compilation_time": "first call (including compilation)",
     "peakmem_execution": "peak CPU mem",
 }
@@ -602,13 +566,6 @@ def _expand_params(params: list[list[str]]) -> list[str]:
 
 def _format_value(*, bench_name: str, value: float) -> str:
     """Format benchmark values with compact units and rounded durations."""
-    method_name = bench_name.rsplit(".", 1)[-1]
-    metric_formats = {
-        "track_host_ms_per_period_regime": "{:.3g} ms",
-        "track_second_call_compiles": "{:.0f}",
-    }
-    if method_name in metric_formats:
-        return metric_formats[method_name].format(value)
     if (
         "peakmem" in bench_name
         or "gpu_peak_mem" in bench_name

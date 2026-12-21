@@ -1,16 +1,14 @@
-"""Collective household workloads: build, compile, solve, simulate.
+"""Collective household workloads: compile, solve, simulate.
 
 The declarations a collective regime makes cost something no singleton model
 pays for, and each cost is measured on its own axis here:
 
-- **model construction** — the phase scan, the lowering of the collective
-  declarations, and the per-edge parameter discovery, with nothing compiled;
 - **cold compilation** — the first solve, which traces and compiles every
   regime's kernels and its exit programs;
 - **warm solve** — the same solve with the compilation cache hot, which is what
   an estimation loop pays per parameter vector;
-- **simulation over cohort size** — exits route original agents before their
-  final action each period, so this is where a cohort-size term would show.
+- **simulation of a large cohort** — exits route original agents before their
+  final action each period.
 
 Host memory is tracked by `track_peak_cpu_mem` or `peakmem_*` and device memory
 by the `GpuPeakMem` companions, on the same workloads.
@@ -58,56 +56,6 @@ def _clear_gpu_memory():
 
     jax.clear_caches()
     gc.collect()
-
-
-class CollectiveHouseholdConstruct:
-    """What `Model(...)` costs before anything is traced.
-
-    `time_execution`/`peakmem_execution` were previously separate ASV-native
-    benchmarks, each independently paying for a construction call.
-    `setup_cache` now collects one cold call and `_WARM_SAMPLES` warm calls
-    in one isolated subprocess; the cheap `track_*` methods below read the
-    shared result.
-    """
-
-    # Version bumped: setup_cache-based combined producer replaces the
-    # separate ASV-native time_execution/peakmem_execution benchmarks.
-    version = "3"
-    timeout = 600
-
-    def setup_for_gpu_measurement(self):
-        # Warm the imports so the measured call is construction, not the
-        # first import of jax and pylcm.
-        pass
-
-    def execute_for_measurement(self):
-        _make_model()
-
-    def setup_cache(self) -> dict[str, float | list[float]]:
-        return _gpu_mem.measure_combined_with_warm_samples(
-            bench_module="benchmarks.asv.bench_collective_household",
-            bench_class="CollectiveHouseholdConstruct",
-            warm_samples=_WARM_SAMPLES,
-        )
-
-    def setup(self, cache: dict[str, float | list[float]]) -> None:
-        self._measurements = cache
-
-    def track_execution_time(
-        self, cache: dict[str, float | list[float]] | None = None
-    ) -> float:
-        measurements = self._measurements if cache is None else cache
-        return statistics.median(measurements["warm_samples"])
-
-    track_execution_time.unit = "seconds"
-
-    def track_peak_cpu_mem(
-        self, cache: dict[str, float | list[float]] | None = None
-    ) -> float:
-        measurements = self._measurements if cache is None else cache
-        return measurements["peak_cpu_mem"]
-
-    track_peak_cpu_mem.unit = "bytes"
 
 
 class CollectiveHouseholdSolve:
@@ -217,15 +165,11 @@ class _SimulateCohort:
         )
 
 
-class _Simulate1000(_SimulateCohort):
-    n_agents = 1_000
-
-
 class _Simulate100000(_SimulateCohort):
     n_agents = 100_000
 
 
-_SIMULATE_COHORTS = {1_000: "_Simulate1000", 100_000: "_Simulate100000"}
+_SIMULATE_COHORTS = {100_000: "_Simulate100000"}
 
 type _CohortMeasurements = dict[int, dict[str, float | list[float]]]
 
@@ -254,11 +198,9 @@ class _SimulateMeasurements:
 
 
 class CollectiveHouseholdSimulate(_SimulateMeasurements):
-    """Forward simulation, over cohort sizes.
+    """Forward simulation of 100,000 agents.
 
     Exits route each original agent before its final action.
-    A cohort-size term that grew faster than linearly would show up between
-    these points.
     """
 
     # Version bumped: the shared `setup_cache` replaces one build, solve and

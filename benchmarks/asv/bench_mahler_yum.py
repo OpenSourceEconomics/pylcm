@@ -124,13 +124,6 @@ class _MahlerYum:
     track_compilation_time.unit = "seconds"
 
 
-class _MahlerYumGpuPeakMem(_gpu_mem.GpuPeakMemProfile):
-    """Retired legacy lifecycle tracker, excluded from routine ASV discovery."""
-
-    bench_module = "benchmarks.asv.bench_mahler_yum"
-    bench_class = "MahlerYum"
-
-
 class MahlerYumBudgetedGpu(_MahlerYum):
     """Distinct fp64 ASV series with capacity-admitted GPU execution.
 
