@@ -27,7 +27,7 @@ def _make_model(
     create_model = getattr(precautionary_savings, "create_model", None)
     options = {
         **_gpu_mem.default_budget_execution_kwargs(),
-        **_gpu_mem.lottery_contraction_kwargs(create_model),
+        **_gpu_mem.contracted_grid_search_kwargs(create_model),
         **(_gpu_mem.factored_solver_kwargs(create_model) if factored else {}),
     }
     build = (

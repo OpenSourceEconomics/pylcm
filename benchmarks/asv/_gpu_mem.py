@@ -252,16 +252,27 @@ class FactoredSolve:
 def with_lottery_contraction(
     regimes: Mapping[RegimeName, Regime],
 ) -> Mapping[RegimeName, Regime]:
-    """Contract lotteries in every grid-search regime, where the revision can.
+    """Contract lotteries in every plain `GridSearch` regime, where the revision can.
 
-    Imports are deferred so the ASV forkserver never initialises JAX.
+    A regime of another solver, a `GridSearch` subclass included, keeps it. Imports
+    are deferred so the ASV forkserver never initialises JAX.
     """
-    import lcm_examples
+    import dataclasses
 
-    contract = getattr(lcm_examples, "with_lottery_contraction", None)
-    if contract is None:
+    try:
+        from lcm.solvers import GridSearch
+    except ImportError:
         return regimes
-    return contract(regimes=regimes, lottery_contraction=True)
+    if "lottery_contraction" not in {
+        field.name for field in dataclasses.fields(GridSearch)
+    }:
+        return regimes
+    return {
+        name: regime.replace(solver=GridSearch(lottery_contraction=True))
+        if type(regime.solver) is GridSearch
+        else regime
+        for name, regime in regimes.items()
+    }
 
 
 def _file_provenance(path: Path) -> dict[str, JSONValue]:

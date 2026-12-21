@@ -19,7 +19,7 @@ from lcm import LinSpacedGrid, Model
 from lcm.execution import ExecutionConfig
 from lcm.typing import UserInitialConditions, UserParams
 
-from ._gpu_mem import lottery_contraction_kwargs, with_lottery_contraction
+from ._gpu_mem import contracted_grid_search_kwargs, with_lottery_contraction
 
 _REPOSITORY_ROOT = str(pathlib.Path(__file__).resolve().parents[2])
 if _REPOSITORY_ROOT not in sys.path:
@@ -91,7 +91,7 @@ def dissolution(
     model = get_dissolution_model(
         execution_config=execution_config or ExecutionConfig(),
         **(
-            lottery_contraction_kwargs(get_dissolution_model)
+            contracted_grid_search_kwargs(get_dissolution_model)
             if lottery_contraction
             else {}
         ),
