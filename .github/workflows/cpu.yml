@@ -117,7 +117,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/setup-msvc.ps1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -252,7 +252,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/setup-msvc.ps1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -368,7 +368,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-gen32-s${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -515,7 +515,7 @@ jobs:
           fi
           python3 tests/ci/certificate_campaign_gate.py \
             --event "$GITHUB_EVENT_NAME" "${changed[@]}" >> "$GITHUB_OUTPUT"
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         if: steps.campaign.outputs.run == 'true'
         with:
           pixi-version: v0.86.0
@@ -615,7 +615,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -682,7 +682,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-cert-heavy-fp${{ matrix.precision }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -803,7 +803,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-rest-fp${{ matrix.precision }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -924,7 +924,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-certified
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -1079,7 +1079,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/setup-msvc.ps1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -1208,7 +1208,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-four-device-fp${{ matrix.precision }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -1991,7 +1991,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-eight-device-fp${{ matrix.precision }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -2539,7 +2539,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./.github/scripts/setup-msvc.ps1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -2712,7 +2712,7 @@ jobs:
       PYLCM_CACHE_KEY: jax-sol-fp${{ matrix.precision }}-s${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -2846,7 +2846,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -2896,7 +2896,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
@@ -2983,7 +2983,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: prefix-dev/setup-pixi@v0.11.3
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           pixi-version: v0.86.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
