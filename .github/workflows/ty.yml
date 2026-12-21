@@ -26,7 +26,7 @@ jobs:
           fetch-depth: 0
       - uses: prefix-dev/setup-pixi@v0.11.4
         with:
-          pixi-version: v0.86.0
+          pixi-version: v0.87.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
@@ -79,7 +79,7 @@ jobs:
           submodules: true
       - uses: prefix-dev/setup-pixi@v0.11.4
         with:
-          pixi-version: v0.86.0
+          pixi-version: v0.87.0
           pixi-url: https://github.com/prefix-dev/pixi/releases/download/{{version}}/{{pixiFile}}
           pixi-url-headers: '{"Authorization": "Bearer ${{ github.token }}"}'
           cache: true
