@@ -894,3 +894,19 @@ def test_gpu_profile_subclass_without_its_own_setup_cache_is_rejected() -> None:
         class InheritsSetupCache(_gpu_mem.GpuPeakMemProfile):
             bench_module = "benchmarks.asv.bench_mahler_yum"
             bench_class = "MahlerYumBudgetedGpu"
+
+
+def test_contracted_grid_search_kwargs_follow_the_factory_signature() -> None:
+    """A factory gets the keyword through which it contracts lotteries."""
+    from lcm.solvers import GridSearch
+    from lcm_examples import mahler_yum_2024, precautionary_savings
+
+    assert (
+        _gpu_mem.contracted_grid_search_kwargs(mahler_yum_2024.create_model),
+        _gpu_mem.contracted_grid_search_kwargs(precautionary_savings.create_model),
+        _gpu_mem.contracted_grid_search_kwargs(None),
+    ) == (
+        {"solver": GridSearch(lottery_contraction=True)},
+        {"lottery_contraction": True},
+        {},
+    )

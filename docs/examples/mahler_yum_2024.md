@@ -73,9 +73,8 @@ Both forms use the same regimes, grids, equations, and fixed parameters.
 
 `create_model(solver=GridSearch())` solves every regime with the ordinary solver
 instead. Request it when the execution configuration fixes the `cell` width, an axis
-only `GridSearch` declares. `create_model(lottery_contraction=True)` also selects it,
-as `GridSearch(lottery_contraction=True)`, because `FactoredGridSearch` takes no
-lottery contraction.
+only `GridSearch` declares, or to contract lotteries with
+`GridSearch(lottery_contraction=True)`.
 
 Do not substitute this baseline when the paper-mode specialized declaration is the
 object being studied.

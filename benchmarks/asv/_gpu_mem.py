@@ -174,6 +174,26 @@ def lottery_contraction_kwargs(
     return {}
 
 
+def contracted_grid_search_kwargs(
+    factory: Callable[..., Model] | None,
+) -> dict[str, bool | Solver]:
+    """Return the keywords that make `factory` contract lotteries under `GridSearch`.
+
+    A factory that takes `solver` and no `lottery_contraction` has another default
+    solver, so it gets `GridSearch(lottery_contraction=True)`. Historical factories
+    get what `lottery_contraction_kwargs` returns.
+    """
+    import inspect
+
+    if factory is not None:
+        parameters = inspect.signature(factory).parameters
+        if "solver" in parameters and "lottery_contraction" not in parameters:
+            from lcm.solvers import GridSearch
+
+            return {"solver": GridSearch(lottery_contraction=True)}
+    return lottery_contraction_kwargs(factory)
+
+
 def has_factored_grid_search() -> bool:
     """Return whether the revision under measurement has `FactoredGridSearch`."""
     import lcm.solvers

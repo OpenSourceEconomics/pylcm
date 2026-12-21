@@ -19,7 +19,6 @@ from lcm_examples import (
     collective_regimes,
     epstein_zin,
     iskhakov_et_al_2017,
-    mahler_yum_2024,
     mortality,
     precautionary_savings,
     precautionary_savings_health,
@@ -286,14 +285,13 @@ def test_ds_pension_law_input_lives_under_its_source_edge() -> None:
 @pytest.mark.parametrize(
     "create_model",
     [
-        mahler_yum_2024.create_model,
         lambda **kwargs: precautionary_savings.create_model(
             n_periods=3, shock_type="rouwenhorst", **kwargs
         ),
         collective_household.get_model,
         collective_regimes.get_dissolution_model,
     ],
-    ids=["mahler_yum", "precautionary_savings", "collective_household", "dissolution"],
+    ids=["precautionary_savings", "collective_household", "dissolution"],
 )
 def test_example_regimes_search_grids_with_lottery_contraction(
     create_model: Callable[..., Model],

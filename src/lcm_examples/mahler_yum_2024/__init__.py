@@ -115,7 +115,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.solvers import FactoredGridSearch, GridSearch, Solver
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -749,18 +749,13 @@ _SURVIVAL_PROBS = _load_survival_probs()
 def create_model(
     *,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
-    lottery_contraction: bool = False,
     solver: Solver | None = None,
 ) -> Model:
     """Build the lifecycle model with the requested hardware-local controls.
 
     The regimes are solved by `FactoredGridSearch` unless `solver` names another
-    solver for all of them (`GridSearch()`, say). `FactoredGridSearch` takes no
-    lottery contraction, so `lottery_contraction=True` without a `solver` solves
-    every regime with `GridSearch(lottery_contraction=True)`.
+    solver for all of them (`GridSearch(lottery_contraction=True)`, say).
     """
-    if solver is None and lottery_contraction:
-        solver = GridSearch(lottery_contraction=True)
     return Model(
         edges=MODEL_EDGES,
         regimes=with_solver(

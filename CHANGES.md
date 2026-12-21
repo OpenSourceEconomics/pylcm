@@ -11,8 +11,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `RETIREMENT_REGIME` and `DEAD_REGIME`, so `MAHLER_YUM_MODEL` and `create_model()` use
   it. The values equal `GridSearch`'s to rounding. `create_model(solver=GridSearch())`
   gives the ordinary solver, which an `ExecutionConfig` that fixes the `cell` width
-  needs. `create_model(lottery_contraction=True)` without a `solver` solves every
-  regime with `GridSearch(lottery_contraction=True)`.
+  needs. `create_model` no longer takes `lottery_contraction` (breaking): pass
+  `solver=GridSearch(lottery_contraction=True)`.
 
 ### An argument that reads a state or action carries its role alias (breaking)
 

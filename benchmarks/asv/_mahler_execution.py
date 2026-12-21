@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from ._gpu_mem import factored_solver_kwargs, lottery_contraction_kwargs
+from ._gpu_mem import contracted_grid_search_kwargs, factored_solver_kwargs
 
 if TYPE_CHECKING:
     import jax
@@ -44,8 +44,11 @@ def create_mahler_gpu_model(*, factored: bool = False) -> tuple[Model, Path]:
     return (
         create_model(
             execution_config=config,
-            **lottery_contraction_kwargs(create_model),
-            **(factored_solver_kwargs(create_model) if factored else {}),
+            **(
+                factored_solver_kwargs(create_model)
+                if factored
+                else contracted_grid_search_kwargs(create_model)
+            ),
         ),
         report_path,
     )

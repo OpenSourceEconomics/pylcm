@@ -33,7 +33,7 @@ class _MahlerYum:
         create_model = getattr(mahler_yum, "create_model", None)
         options = {
             **_gpu_mem.default_budget_execution_kwargs(),
-            **_gpu_mem.lottery_contraction_kwargs(create_model),
+            **_gpu_mem.contracted_grid_search_kwargs(create_model),
         }
         self.model = (
             create_model(**options)
