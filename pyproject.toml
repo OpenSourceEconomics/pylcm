@@ -120,7 +120,6 @@ pybaum = "*"
 scipy = ">=1.16"
 snakeviz = "*"
 [tool.pixi.pypi-dependencies]
-dags = ">=0.8.0"
 jax = ">=0.12.1"
 pdbp = "*"
 pylcm = { path = ".", editable = true }
