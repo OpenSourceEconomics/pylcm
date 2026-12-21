@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `MutualConsent` can let the stayer accept a transfer on equality
+
+- `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the
+  default does at a transfer that leaves it exactly indifferent. The default `None` uses
+  `tie`, as before. `MutualConsent(tie="stay", stayer_tie="leave")` lets the stayer
+  accept such a transfer, while the member who wants to leave must still gain strictly.
+  The solve and the simulation use the same selection.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,

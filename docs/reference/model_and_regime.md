@@ -425,6 +425,14 @@ optimum, and $d$ the default:
    itself. The members separate there if the member who refuses to stay prefers leaving
    there too. Otherwise, or without such a candidate, they stay at the optimum.
 
+`stayer_tie` changes one comparison of step 3: whether the other member, the stayer,
+prefers leaving at a transfer when $O_\kappa(t)$ equals $W_\kappa$. The default `None`
+uses `tie`. Under `MutualConsent(tie="stay", stayer_tie="leave")` the stayer accepts a
+transfer that leaves it exactly indifferent, and the member who refuses to stay must
+still gain strictly there; if it is indifferent, the members stay. A stayer exactly
+indifferent at $d$ then accepts $d$, and the members separate at $d$. `tie` alone
+decides who refuses at $d$.
+
 The engine does not check that the accepting member's value of the outside option rises
 in that member's direction. The rule takes the nearest accepting candidate and tests the
 member who refuses to stay at that candidate only, never at a farther one. Each member's
