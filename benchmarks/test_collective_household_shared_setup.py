@@ -4,6 +4,8 @@ import pytest
 from asv_runner.benchmarks._base import Benchmark
 
 from benchmarks.asv import _gpu_mem, bench_collective_household
+from benchmarks.asv.bench_collective_household import _make_model
+from lcm.solvers import FactoredGridSearch, GridSearch
 
 
 def test_the_solve_class_reads_its_shared_cache(
@@ -112,3 +114,15 @@ def test_the_simulate_classes_share_one_cache() -> None:
 
     assert len(keys) == 1
     assert None not in keys
+
+
+@pytest.mark.parametrize(
+    ("factored", "expected"),
+    [(False, GridSearch(lottery_contraction=True)), (True, FactoredGridSearch())],
+)
+def test_the_model_carries_the_solver_its_series_names(
+    *, factored: bool, expected: GridSearch
+) -> None:
+    model, _ = _make_model(factored=factored)
+
+    assert {regime.solver for regime in model.user_regimes.values()} == {expected}
