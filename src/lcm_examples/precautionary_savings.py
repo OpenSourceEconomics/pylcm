@@ -30,7 +30,7 @@ from lcm import (
 )
 from lcm.execution import ExecutionConfig
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
-from lcm.solvers import Solver
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -157,11 +157,10 @@ def create_model(
         constraints={"wealth_constraint": wealth_constraint},
         functions={"utility": utility},
         shocks=("income_risk",) if shock_type == "normal_gh" else (),
+        solver=FactoredGridSearch(),
     )
 
-    dead = Regime(
-        functions={"utility": lambda: 0.0},
-    )
+    dead = Regime(functions={"utility": lambda: 0.0}, solver=FactoredGridSearch())
 
     alive_targets = {
         "dead": tuple(range(20, final_age_alive + 1, 10)),
@@ -208,6 +207,7 @@ def get_model(
     wealth_n_points: int = 7,
     consumption_n_points: int = 7,
     income_n_points: int = 5,
+    solver: Solver | None = None,
 ) -> Model:
     """Create and cache a precautionary-savings model with default execution."""
     return create_model(
@@ -219,6 +219,7 @@ def get_model(
         wealth_n_points=wealth_n_points,
         consumption_n_points=consumption_n_points,
         income_n_points=income_n_points,
+        solver=solver,
     )
 
 

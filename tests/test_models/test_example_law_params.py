@@ -39,7 +39,7 @@ _EDGES_TEMPLATES: dict[
         {"working_life": {"last_working_age": "float"}},
     ),
     "health": (
-        precautionary_savings_health.get_model,
+        lambda n: precautionary_savings_health.get_model(retirement_age=n),
         (19, 20, 24),
         {"working_life": {"n_periods": "int"}},
     ),
@@ -49,7 +49,7 @@ _EDGES_TEMPLATES: dict[
         {"alive": {"survival_probs": "Float1D"}},
     ),
     "mortality": (
-        mortality.get_model,
+        lambda n: mortality.get_model(n_periods=n),
         (2, 3, 6),
         {
             "working_life": {"survival_probs": "FloatND"},

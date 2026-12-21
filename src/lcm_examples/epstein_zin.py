@@ -48,6 +48,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -59,6 +60,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
+from lcm_examples import with_solver
 
 WEALTH_GRID = LinSpacedGrid(start=0.5, stop=12.0, n_points=6)
 DEAD_WEALTH_GRID = LinSpacedGrid(start=0.0, stop=12.0, n_points=25)
@@ -136,6 +138,7 @@ def get_model(
     n_wealth_points: int = 6,
     n_consumption_points: int = 7,
     n_dead_wealth_points: int = 25,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the Epstein-Zin lifecycle model with health-dependent mortality.
 
@@ -147,6 +150,7 @@ def get_model(
         n_wealth_points: Number of points in the alive wealth grid.
         n_consumption_points: Number of points in the consumption grid.
         n_dead_wealth_points: Number of points in the dead (bequest) wealth grid.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         A configured Model instance.
@@ -185,10 +189,12 @@ def get_model(
         functions={"utility": utility_alive},
         koopmans_aggregator=CESAggregator(),
         certainty_equivalent=certainty_equivalent,
+        solver=FactoredGridSearch(),
     )
     dead = Regime(
         states={"wealth": dead_wealth_grid},
         functions={"utility": utility_dead},
+        solver=FactoredGridSearch(),
     )
     alive_targets = {
         "dead": tuple(range(25, last_age)),
@@ -200,7 +206,7 @@ def get_model(
     }
     return Model(
         edges={"alive": Transition(targets=alive_targets, law=alive_law)},
-        regimes={"alive": alive, "dead": dead},
+        regimes=with_solver(regimes={"alive": alive, "dead": dead}, solver=solver),
         ages=AgeGrid(start=25, inclusive_stop=last_age, step="Y"),
         regime_id_class=EZRegimeId,
         initial_nodes={25: "alive"},

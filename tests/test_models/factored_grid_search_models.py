@@ -33,6 +33,7 @@ from lcm import (
 from lcm import shocks as lcm_shocks
 from lcm.params import UserMappingLeaf, as_leaf
 from lcm.regime import StateEntry
+from lcm.solvers import GridSearch
 from lcm.transition import ModelEdges, StochasticTransition
 from lcm.typing import (
     BoolND,
@@ -456,6 +457,7 @@ def two_target_model() -> ModelAndParams:
     }
     working_life = dataclasses.replace(
         psh.working_life,
+        solver=GridSearch(),
         states=states,
         actions={
             "labor_supply": DiscreteGrid(category_class=psh.LaborSupply),
@@ -463,7 +465,7 @@ def two_target_model() -> ModelAndParams:
             "exercise": LinSpacedGrid(start=0, stop=1, n_points=5),
         },
     )
-    retirement = dataclasses.replace(psh.retirement, states=states)
+    retirement = dataclasses.replace(psh.retirement, solver=GridSearch(), states=states)
     retirement_age = 21
     ages = AgeGrid(start=18, inclusive_stop=retirement_age, step="Y")
     model = Model(
@@ -887,7 +889,10 @@ def certainty_equivalent_model(kind: str) -> ModelAndParams:
     )
     alive = cast("Mapping[str, UserParamsNode]", params["alive"])
     params = {**params, "alive": {**alive, "certainty_equivalent": ce_params}}
-    return epstein_zin.get_model(certainty_equivalent=certainty_equivalent), params
+    model = epstein_zin.get_model(
+        certainty_equivalent=certainty_equivalent, solver=GridSearch()
+    )
+    return model, params
 
 
 def joint_transition_model(support: str) -> ModelAndParams:

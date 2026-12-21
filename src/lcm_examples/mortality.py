@@ -19,6 +19,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -29,6 +30,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
+from lcm_examples import with_solver
 
 
 @categorical(ordered=True)
@@ -136,6 +138,7 @@ working_life = Regime(
         "labor_income": labor_income,
         "is_working": is_working,
     },
+    solver=FactoredGridSearch(),
 )
 
 retirement = Regime(
@@ -144,18 +147,18 @@ retirement = Regime(
     state_transitions={"wealth": next_wealth},
     constraints={"borrowing_constraint": borrowing_constraint},
     functions={"utility": utility_retirement},
+    solver=FactoredGridSearch(),
 )
 
-dead = Regime(
-    functions={"utility": lambda: 0.0},
-)
+dead = Regime(functions={"utility": lambda: 0.0}, solver=FactoredGridSearch())
 
 
-def get_model(n_periods: int) -> Model:
+def get_model(*, n_periods: int, solver: Solver | None = None) -> Model:
     """Create the three-regime mortality model.
 
     Args:
         n_periods: Number of periods.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         A configured Model instance.
@@ -186,11 +189,14 @@ def get_model(n_periods: int) -> Model:
             "working_life": Transition(targets=working_targets, law=WORKING_LIFE_LAW),
             "retirement": Transition(targets=retirement_targets, law=RETIREMENT_LAW),
         },
-        regimes={
-            "working_life": working_life,
-            "retirement": retirement,
-            "dead": dead,
-        },
+        regimes=with_solver(
+            regimes={
+                "working_life": working_life,
+                "retirement": retirement,
+                "dead": dead,
+            },
+            solver=solver,
+        ),
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "working_life"},

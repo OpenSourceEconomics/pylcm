@@ -52,7 +52,7 @@ def test_process_params_skips_transition_validation_for_repeated_params(
     single_calls: list[int],
 ) -> None:
     """A second call with identical params runs no per-period transition checks."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     params = get_params(n_periods=N_PERIODS)
     model._process_params(params=params)
     n_first = len(single_calls)
@@ -64,7 +64,7 @@ def test_process_params_revalidates_changed_params(
     single_calls: list[int],
 ) -> None:
     """Changed params values are validated afresh."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     model._process_params(params=get_params(n_periods=N_PERIODS))
     n_first = len(single_calls)
     model._process_params(params=get_params(n_periods=N_PERIODS, discount_factor=0.9))
@@ -73,7 +73,7 @@ def test_process_params_revalidates_changed_params(
 
 def test_process_params_raises_on_every_call_with_invalid_params() -> None:
     """Invalid regime transitions raise the same error on each repeated call."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     params = get_params(
         n_periods=N_PERIODS, survival_probs=jnp.array([2.0] + [0.0] * (N_PERIODS - 2))
     )

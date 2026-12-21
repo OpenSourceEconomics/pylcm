@@ -192,13 +192,16 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
         # counterparty) and `PCOnActions` (the couple's divorce)
         "collective_household": lambda: (
             collective_household.get_model(
-                n_periods=4, wealth_n_points=8, consumption_n_points=6
+                n_periods=4,
+                wealth_n_points=8,
+                consumption_n_points=6,
+                solver=GridSearch(),
             ),
             collective_household.get_params(divorce_cost=0.5),
         ),
-        "tiny": lambda: (tiny.get_model(), tiny.get_params()),
+        "tiny": lambda: (tiny.get_model(solver=GridSearch()), tiny.get_params()),
         "mortality": lambda: (
-            mortality.get_model(n_periods=4),
+            mortality.get_model(n_periods=4, solver=GridSearch()),
             mortality.get_params(n_periods=4),
         ),
         "iskhakov_et_al_2017": lambda: (
@@ -206,19 +209,21 @@ def _lcm_examples() -> dict[str, Callable[[], ModelAndParams]]:
             iskhakov_et_al_2017.get_params(n_periods=6),
         ),
         "precautionary_savings_health": lambda: (
-            precautionary_savings_health.get_model(),
+            precautionary_savings_health.get_model(solver=GridSearch()),
             precautionary_savings_health.get_params(),
         ),
         "stochastic_volatility": lambda: (
-            stochastic_volatility.get_model.__wrapped__(),
+            stochastic_volatility.get_model.__wrapped__(solver=GridSearch()),
             stochastic_volatility.get_params(),
         ),
         "epstein_zin_power_mean": lambda: (
-            epstein_zin.get_model(certainty_equivalent=PowerMean()),
+            epstein_zin.get_model(
+                certainty_equivalent=PowerMean(), solver=GridSearch()
+            ),
             epstein_zin.get_params(risk_aversion=2.0),
         ),
         "epstein_zin_expected_utility": lambda: (
-            epstein_zin.get_model(certainty_equivalent=None),
+            epstein_zin.get_model(certainty_equivalent=None, solver=GridSearch()),
             epstein_zin.get_params(risk_aversion=None),
         ),
     }
@@ -580,7 +585,7 @@ def _process_grid_from_params_models() -> dict[str, Callable[[], ModelAndParams]
     cases: dict[str, Callable[[], ModelAndParams]] = {
         "precautionary_savings": lambda: (
             precautionary_savings.get_model.__wrapped__(
-                n_periods=4, shock_type="rouwenhorst"
+                n_periods=4, shock_type="rouwenhorst", solver=GridSearch()
             ),
             precautionary_savings.get_params(
                 shock_type="rouwenhorst", sigma=0.2, rho=0.9
@@ -791,7 +796,7 @@ def test_runtime_checks_validate_the_regime_transition_probabilities() -> None:
     from lcm_examples import mortality  # noqa: PLC0415
 
     with _factored_regimes():
-        model = mortality.get_model(n_periods=4)
+        model = mortality.get_model(n_periods=4, solver=GridSearch())
     params = mortality.get_params(n_periods=4, survival_probs=jnp.full(4, 1.5))
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError, match="outside"):
         model.solve(params=params, log_level="off", runtime_checks=True)
@@ -1357,7 +1362,7 @@ def _couple_into_a_single() -> None:
 def _formation_with_a_couple_as_counterparty() -> None:
     from lcm_examples import collective_household as ch  # noqa: PLC0415
 
-    model = ch.get_model(n_periods=4)
+    model = ch.get_model(n_periods=4, solver=GridSearch())
     regimes = dict(model.user_regimes)
     single = regimes["single_f"]
     declaration = cast("CompositionAction", single.composition_action)
@@ -1431,7 +1436,9 @@ def test_a_formation_into_a_couple_the_kernel_does_not_lower_is_refused() -> Non
     """A single's formation reads the couple's divorce; a refused divorce refuses it."""
     from lcm_examples import collective_household  # noqa: PLC0415
 
-    regimes = collective_household.get_model(n_periods=4).user_regimes
+    regimes = collective_household.get_model(
+        n_periods=4, solver=GridSearch()
+    ).user_regimes
     couple = regimes["couple"]
     declaration = cast("CompositionAction", couple.composition_action)
     consent = MutualConsent(

@@ -5,7 +5,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### The Mahler and Yum example solves with `FactoredGridSearch`
+### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,
   `RETIREMENT_REGIME` and `DEAD_REGIME`, so `MAHLER_YUM_MODEL` and `create_model()` use
@@ -17,6 +17,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `collective_household.get_model` and `collective_regimes.get_dissolution_model`. Pass
   `solver=GridSearch(lottery_contraction=True)`. `lcm_examples.with_lottery_contraction`
   is removed.
+- Every other grid-search example declares `FactoredGridSearch()` on its regimes too:
+  `collective_household`, `collective_regimes`, `epstein_zin`, `fan_seshadri_taber_2024`,
+  `hurst_keys_seru_vavra_2016`, `mortality`, `precautionary_savings`,
+  `precautionary_savings_health`, `stochastic_volatility` and `tiny`. Each builder takes
+  `solver`; `solver=GridSearch()` gives the ordinary solver.
+- `mortality.get_model` and `precautionary_savings_health.get_model` take keyword
+  arguments only (breaking): `get_model(n_periods=5)`, `get_model(retirement_age=24)`.
 
 ### An argument that reads a state or action carries its role alias (breaking)
 

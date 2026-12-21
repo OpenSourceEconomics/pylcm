@@ -62,7 +62,7 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.shocks import Discrete, ShockGroup
-from lcm.solvers import Solver
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.transition import StochasticTransition, Transition
 from lcm.typing import (
     BoolND,
@@ -179,6 +179,7 @@ def get_model(
             },
             rule=PCOnActions(tie="leave"),
         ),
+        solver=FactoredGridSearch(),
     )
     couple_terminal = Regime(
         states={"wealth": couple_wealth},
@@ -193,6 +194,7 @@ def get_model(
                 tie_order=("f", "m"),
             ),
         },
+        solver=FactoredGridSearch(),
     )
     meeting = (1.0 - MEETING_PROBABILITY, MEETING_PROBABILITY)
     return Model(
@@ -363,6 +365,7 @@ def _single(
             available=_meets_f if member == "f" else _meets_m,
             observes=(f"meet_{member}",),
         ),
+        solver=FactoredGridSearch(),
     )
 
 
@@ -486,6 +489,7 @@ def _single_terminal(
         states={"wealth": wealth},
         actions={"consumption_share": consumption_share},
         functions={"consumption": _consumption, "utility": _terminal_utility},
+        solver=FactoredGridSearch(),
     )
 
 

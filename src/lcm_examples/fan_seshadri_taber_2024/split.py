@@ -26,6 +26,7 @@ from lcm import (
     fixed_transition,
     time_varying_params,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     Age,
     ContinuousState,
@@ -35,6 +36,7 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
+from lcm_examples import with_solver
 from lcm_examples.fan_seshadri_taber_2024 import primitives
 from lcm_examples.fan_seshadri_taber_2024.primitives import (
     CLAIM_AGE,
@@ -68,6 +70,7 @@ def create_split_model(
     grids: Grids = DEFAULT_GRIDS,
     schedules: Schedules = PLACEHOLDER_SCHEDULES,
     first_age: int = FIRST_AGE,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the model with one regime per stage of the claim history.
 
@@ -76,6 +79,7 @@ def create_split_model(
         grids: Grids of the continuous states and actions.
         schedules: Age profiles the paper does not tabulate.
         first_age: Age at which agents enter; 18 in the paper. Must be below 61.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
@@ -163,6 +167,7 @@ def create_split_model(
                 "aime_monthly_dollars": next_aime_while_unclaimed,
             },
             constraints=constraints,
+            solver=FactoredGridSearch(),
         ),
         "unclaimed": Regime(
             states={**states, **aime},
@@ -179,6 +184,7 @@ def create_split_model(
                 "annual_ss_benefit": primitives.next_annual_ss_benefit,
             },
             constraints=constraints,
+            solver=FactoredGridSearch(),
         ),
         "claimed": Regime(
             states={**states, **benefit},
@@ -194,6 +200,7 @@ def create_split_model(
                 "annual_ss_benefit": primitives.next_annual_ss_benefit,
             },
             constraints=constraints,
+            solver=FactoredGridSearch(),
         ),
         "terminal_unclaimed": Regime(
             states={**states, **aime},
@@ -206,6 +213,7 @@ def create_split_model(
                 "flow_utility": primitives.utility,
             },
             constraints=terminal_constraints,
+            solver=FactoredGridSearch(),
         ),
         "terminal_claimed": Regime(
             states={**states, **benefit},
@@ -218,10 +226,11 @@ def create_split_model(
                 "flow_utility": primitives.utility_without_claiming,
             },
             constraints=terminal_constraints,
+            solver=FactoredGridSearch(),
         ),
     }
     return Model(
-        regimes=regimes,
+        regimes=with_solver(regimes=regimes, solver=solver),
         ages=primitives.create_age_grid(first_age=first_age),
         initial_nodes=InitialNodes(by_age={first_age: "before62"}),
         edges={
