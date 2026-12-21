@@ -25,6 +25,7 @@ from _lcm.simulation.runtime import (
 from _lcm.typing import PytreeValue, ShapeDtypePytree
 from lcm import ExecutionConfig
 from lcm.exceptions import ExecutionPlanningError
+from lcm.solvers import GridSearch
 from lcm_examples import collective_household as household
 from tests.execution._jax_callback_types import (
     CompileOptions,
@@ -118,6 +119,7 @@ def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the
             execution_config=ExecutionConfig(
                 axis_widths={"query_cell": 1}, device_memory_bytes=2**31
             ),
+            solver=GridSearch(),
         )
         params = household.get_params()
         initial = household.get_initial_conditions(n_agents=4, model=model)
