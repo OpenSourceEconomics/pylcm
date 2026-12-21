@@ -271,8 +271,6 @@ def test_parser_pins_external_harness_and_selects_requested_rows(
 
 def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
     assert set(SCENARIOS) == {
-        "singleton-hard-max",
-        "singleton-ev1",
         "collective-gs-vd",
         "distributed-co-map",
         "aca-a3-c16",
@@ -285,11 +283,7 @@ def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
     assert SCENARIOS["distributed-co-map"].topology == "cpu-4"
     assert SCENARIOS["distributed-co-map"].expected_distributed
     assert SCENARIOS["collective-gs-vd"].expected_collective
-    assert SCENARIOS["singleton-hard-max"].expected_head_disposition == "planned"
     assert SCENARIOS["distributed-co-map"].expected_head_disposition == "planned"
-    assert SCENARIOS["singleton-ev1"].expected_head_disposition == "planned"
-    assert SCENARIOS["singleton-ev1"].expected_head_disposition_reason is None
-    assert not SCENARIOS["singleton-ev1"].expected_head_streamed
     assert SCENARIOS["collective-gs-vd"].expected_head_disposition == "planned"
     assert SCENARIOS["collective-gs-vd"].expected_head_disposition_reason is None
     assert not SCENARIOS["collective-gs-vd"].expected_head_streamed
@@ -310,18 +304,6 @@ def test_scenario_registry_contains_closure_and_aca_frontier_rows() -> None:
 @pytest.mark.parametrize(
     ("scenario", "target", "decoy", "route_kwargs"),
     [
-        (
-            "singleton-hard-max",
-            _kernel(regime="working"),
-            _kernel(regime="ev1", has_taste_shocks=True),
-            {},
-        ),
-        (
-            "singleton-ev1",
-            _kernel(regime="ev1", has_taste_shocks=True),
-            _kernel(regime="ordinary"),
-            {"taste_shock_regimes": ("ev1",)},
-        ),
         (
             "collective-gs-vd",
             _kernel(regime="household", collective=True),
@@ -864,7 +846,7 @@ for name, spec in SCENARIOS.items():
         _is_scenario_target(scenario=name, row=row, routes=routes)
         for row in nontrivial
     ), (name, routes)
-    if name in {"singleton-ev1", "collective-gs-vd"}:
+    if name == "collective-gs-vd":
         dense_targets = [
             row
             for row in nontrivial

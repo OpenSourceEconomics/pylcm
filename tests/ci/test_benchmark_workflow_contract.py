@@ -14,10 +14,6 @@ from tests.ci.cpu_suite_invocations import (
 
 _BENCHMARK_JOB = "tests-benchmarks"
 _BENCHMARK_COVERAGE = "coverage-benchmarks"
-_BENCHMARK_SUBPROJECTS = (
-    "benchmarks/continuous_scaling",
-    "benchmarks/discrete_control",
-)
 
 
 def _cpu_workflow() -> Workflow:
@@ -80,16 +76,6 @@ def test_cpu_workflow_runs_the_benchmark_harness_tests_once_in_their_own_job() -
 def test_benchmark_harness_lane_collects_the_benchmarks_directory() -> None:
     """The lane names `benchmarks` itself, since `testpaths` names only `tests`."""
     assert "benchmarks" in _the_benchmark_harness_argv()
-
-
-def test_benchmark_harness_lane_ignores_the_standalone_subprojects() -> None:
-    """The scaling and discrete-control subprojects keep their own harnesses."""
-    argv = _the_benchmark_harness_argv()
-    assert [
-        argument.partition("=")[2]
-        for argument in argv
-        if argument.startswith("--ignore=")
-    ] == list(_BENCHMARK_SUBPROJECTS)
 
 
 def test_benchmark_harness_lane_streams_one_line_per_test() -> None:

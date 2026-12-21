@@ -22,8 +22,6 @@ class _TypeGridKwargs(TypedDict):
 
 
 type ScenarioName = Literal[
-    "singleton-hard-max",
-    "singleton-ev1",
     "collective-gs-vd",
     "distributed-co-map",
     "aca-a3-c16",
@@ -55,18 +53,6 @@ class ScenarioSpec:
 
 SCENARIOS = frozendict(
     {
-        "singleton-hard-max": ScenarioSpec(
-            name="singleton-hard-max",
-            description="Precautionary-savings singleton hard maximum.",
-            topology="selected-backend",
-        ),
-        "singleton-ev1": ScenarioSpec(
-            name="singleton-ev1",
-            description="Consumption-retirement singleton EV1 expected maximum.",
-            topology="selected-backend",
-            expected_head_streamed=False,
-            expected_taste_shocks=True,
-        ),
         "collective-gs-vd": ScenarioSpec(
             name="collective-gs-vd",
             description=("Collective household with value-dependent edges."),
@@ -105,20 +91,14 @@ SCENARIOS = frozendict(
 # only a base checkout that streams no kernel (the F base); any other pair is
 # rejected before a worker runs.  Production ``lcm`` and ``_lcm`` sources are
 # intentionally absent: they are what is compared.
-TARGET_SCENARIO_SOURCES = (
-    "src/lcm_examples/collective_household.py",
-    "src/lcm_examples/mortality.py",
-    "src/lcm_examples/precautionary_savings.py",
-)
+TARGET_SCENARIO_SOURCES = ("src/lcm_examples/collective_household.py",)
 
 # Every HEAD-owned source that can alter the worker or workload.  This is deliberately
-# broader than the three new modules: the first three rows reuse established ASV model
-# builders, so those builders are part of the immutable external harness too.
+# broader than the three new modules: the collective row reuses an established ASV
+# model builder, so that builder is part of the immutable external harness too.
 EXTERNAL_HARNESS_SOURCES = (
     "benchmarks/asv/_gpu_mem.py",
     "benchmarks/asv/bench_collective_household.py",
-    "benchmarks/asv/bench_iskhakov_et_al_2017.py",
-    "benchmarks/asv/bench_precautionary_savings.py",
     "benchmarks/grid_search_pair.py",
     "benchmarks/grid_search_pair_scenarios.py",
     "benchmarks/grid_search_pair_worker.py",
@@ -137,8 +117,6 @@ def build_scenario(*, name: ScenarioName) -> tuple[Model, UserParams]:
         )
 
     builders = {
-        "singleton-hard-max": _build_singleton_hard_max,
-        "singleton-ev1": _build_singleton_ev1,
         "collective-gs-vd": _build_collective_gs_vd,
         "distributed-co-map": _build_distributed_co_map,
     }
@@ -171,22 +149,6 @@ def _build_aca_baseline(
         aca_benchmark.BENCHMARK_GRID_CONFIG = original_grid
     params = aca_benchmark.get_benchmark_params(model=model)[2]
     return model, params
-
-
-def _build_singleton_hard_max() -> tuple[Model, UserParams]:
-    from benchmarks.asv.bench_precautionary_savings import _make_model
-
-    return _make_model(wealth_n_points=500, consumption_n_points=500)
-
-
-def _build_singleton_ev1() -> tuple[Model, UserParams]:
-    from benchmarks.asv.bench_iskhakov_et_al_2017 import _make_model_and_params
-
-    return _make_model_and_params(
-        wealth_n_points=1_000,
-        consumption_n_points=5_000,
-        solver="brute_force",
-    )
 
 
 def _build_collective_gs_vd() -> tuple[Model, UserParams]:

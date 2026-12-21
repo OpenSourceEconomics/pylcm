@@ -750,8 +750,6 @@ def _compare_measurement_identity(
 def _is_scenario_target(
     *, scenario: str, row: _KernelRow, routes: _RouteMetadata
 ) -> bool:
-    if scenario == "singleton-ev1":
-        return bool(row["has_taste_shocks"])
     if scenario == "collective-gs-vd":
         return bool(row["collective"]) and row["regime"] in routes["gs_vd_regimes"]
     if scenario == "distributed-co-map":
@@ -760,13 +758,6 @@ def _is_scenario_target(
         return (
             not row["collective"]
             and not row["has_taste_shocks"]
-            and row["regime"] not in routes["distributed_regimes"]
-        )
-    if scenario == "singleton-hard-max":
-        return (
-            not row["collective"]
-            and not row["has_taste_shocks"]
-            and row["regime"] not in routes["gs_vd_regimes"]
             and row["regime"] not in routes["distributed_regimes"]
         )
     raise RuntimeError(f"Unknown paired scenario: {scenario!r}.")
