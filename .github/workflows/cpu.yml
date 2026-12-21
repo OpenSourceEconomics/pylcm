@@ -2942,8 +2942,6 @@ jobs:
             fi
           }
           pixi run -e tests-cpu pytest benchmarks \
-            --ignore=benchmarks/continuous_scaling \
-            --ignore=benchmarks/discrete_control \
             --timeout=600 --timeout-method=thread -v -n 0 \
             --durations=25 \
             --junitxml=reports/junit-cpu-benchmarks.xml \
