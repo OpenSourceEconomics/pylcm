@@ -5,7 +5,6 @@ node, a coordinate on a target grid, a runtime parameter) behind one signature:
 `(values=..., period=..., params=...)`. Each declares the parameters a call reads.
 """
 
-import inspect
 from dataclasses import dataclass
 from typing import cast
 
@@ -13,6 +12,7 @@ import dags
 import jax
 import jax.numpy as jnp
 import networkx as nx
+from dags import get_free_arguments
 
 from _lcm.bellman_compiler.frontend.binding import (
     is_discrete,
@@ -112,7 +112,11 @@ class Composed:
         self.steps: tuple[
             tuple[FunctionName, Parametrized, tuple[ReferenceName, ...]], ...
         ] = tuple(
-            (name, fns[name], tuple(inspect.signature(fns[name]).parameters))
+            (
+                name,
+                fns[name],
+                tuple(get_free_arguments(fns[name], return_immutables=True)),
+            )
             for name in nx.lexicographical_topological_sort(dag)
             if name in fns
         )

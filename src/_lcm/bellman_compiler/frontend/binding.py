@@ -12,6 +12,7 @@ from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
+from dags import get_free_arguments
 
 from _lcm.bellman_compiler.frontend.context import (
     Function,
@@ -70,7 +71,7 @@ class Bound[Output: ArgumentTree = ArgumentTree]:
         self.consts = consts
         self.runtime = runtime
         self.runtime_names: tuple[ParameterName, ...] = tuple(
-            a for a in inspect.signature(fn).parameters if a in runtime
+            a for a in get_free_arguments(fn, return_immutables=True) if a in runtime
         )
         """The runtime parameters in the order `fn` declares them: a call reads
         them in this order."""
@@ -158,7 +159,7 @@ def bind(
     """
     regime = ctx.regime
     own = ctx.runtime_keys
-    signature = list(inspect.signature(fn).parameters)
+    signature = list(get_free_arguments(fn, return_immutables=True))
     variables = set(ctx.state_names) | set(ctx.action_names)
     consts: dict[ParameterName, ParamsLeaf] = {}
     runtime: dict[ParameterName, ParamAddress] = {}
@@ -201,7 +202,7 @@ def regime_probabilities(ctx: ModelContext) -> frozendict[RegimeName, Pick]:
     fn = ctx.regime_transition_probs
     if fn is None:
         return frozendict()
-    signature = list(inspect.signature(fn).parameters)
+    signature = list(get_free_arguments(fn, return_immutables=True))
     edges = cast("FlatParamsView", ctx.flat.get("edges", frozendict())).get(
         ctx.regime, frozendict()
     )
