@@ -32,6 +32,7 @@ from lcm import (
 from lcm.exceptions import GridInitializationError
 from lcm.processes import StateConditioned
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
@@ -40,6 +41,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
+from lcm_examples import with_solver
 
 
 @categorical(ordered=False)
@@ -119,6 +121,7 @@ def get_model(
     wealth_n_points: int = 20,
     consumption_n_points: int = 30,
     income_n_points: int = 7,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the stochastic-volatility consumption-savings model."""
     _validate_income_sigmas(sigma_low=sigma_low, sigma_high=sigma_high)
@@ -145,10 +148,9 @@ def get_model(
         constraints={"wealth_constraint": wealth_constraint},
         functions={"utility": utility},
         shocks=("income_risk",),
+        solver=FactoredGridSearch(),
     )
-    dead = Regime(
-        functions={"utility": lambda: 0.0},
-    )
+    dead = Regime(functions={"utility": lambda: 0.0}, solver=FactoredGridSearch())
     alive_targets = {
         "dead": tuple(range(20, final_age_alive + 1, 10)),
         **(
@@ -159,7 +161,7 @@ def get_model(
     }
     return Model(
         edges={"alive": Transition(targets=alive_targets, law=alive_law)},
-        regimes={"alive": alive, "dead": dead},
+        regimes=with_solver(regimes={"alive": alive, "dead": dead}, solver=solver),
         regime_id_class=RegimeId,
         initial_nodes={20: "alive"},
         ages=AgeGrid(start=20, inclusive_stop=20 + (n_periods - 1) * 10, step="10Y"),

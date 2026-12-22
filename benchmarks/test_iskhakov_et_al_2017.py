@@ -1,28 +1,12 @@
-"""Tests for the shared-measurement Iskhakov et al. (2017) benchmarks."""
+"""Tests for the shared-measurement Iskhakov et al. (2017) benchmark."""
 
 import pytest
 
 from benchmarks.asv import _gpu_mem, bench_iskhakov_et_al_2017
 
-_CLASSES = [
-    (bench_iskhakov_et_al_2017.IskhakovEtAl2017Solve, "3"),
-    (bench_iskhakov_et_al_2017.IskhakovEtAl2017DCEGMSolve, "3"),
-    (bench_iskhakov_et_al_2017.IskhakovEtAl2017Simulate, "3"),
-    (bench_iskhakov_et_al_2017.IskhakovEtAl2017DCEGMSimulate, "2"),
-]
 
-
-@pytest.mark.parametrize(("benchmark_class", "expected_version"), _CLASSES)
-def test_each_class_reads_its_shared_cache_for_all_three_trackers(
-    *,
-    monkeypatch: pytest.MonkeyPatch,
-    benchmark_class: type[
-        bench_iskhakov_et_al_2017.IskhakovEtAl2017Solve
-        | bench_iskhakov_et_al_2017.IskhakovEtAl2017DCEGMSolve
-        | bench_iskhakov_et_al_2017.IskhakovEtAl2017Simulate
-        | bench_iskhakov_et_al_2017.IskhakovEtAl2017DCEGMSimulate
-    ],
-    expected_version: str,
+def test_the_class_reads_its_shared_cache_for_all_three_trackers(
+    *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """setup_cache is the sole producer; the three trackers only read it."""
     calls: list[tuple[str, str]] = []
@@ -43,6 +27,7 @@ def test_each_class_reads_its_shared_cache_for_all_three_trackers(
         _fake_measure_combined_with_warm_samples,
     )
 
+    benchmark_class = bench_iskhakov_et_al_2017.IskhakovEtAl2017DCEGMSolve
     instance = benchmark_class()
     cache = instance.setup_cache()
     instance.setup(cache)
@@ -53,6 +38,6 @@ def test_each_class_reads_its_shared_cache_for_all_three_trackers(
     assert instance.track_execution_time(cache) == 2.0
     assert instance.track_peak_cpu_mem(cache) == 42.0
     assert instance.track_compilation_time(cache) == 1.5
-    assert benchmark_class.version == expected_version
+    assert benchmark_class.version == "3"
     assert not hasattr(benchmark_class, "time_execution")
     assert not hasattr(benchmark_class, "peakmem_execution")

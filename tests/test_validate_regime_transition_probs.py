@@ -383,7 +383,7 @@ def _invalid_survival_probs(n_periods: int) -> jnp.ndarray:
 
 def test_solve_raises_for_invalid_regime_transition_probs() -> None:
     """model.solve() raises for out-of-bounds regime transition probabilities."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     params = get_params(
         n_periods=N_PERIODS, survival_probs=_invalid_survival_probs(N_PERIODS)
     )
@@ -393,7 +393,7 @@ def test_solve_raises_for_invalid_regime_transition_probs() -> None:
 
 def test_simulate_raises_for_invalid_regime_transition_probs() -> None:
     """model.simulate() raises for out-of-bounds regime transition probabilities."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     bad_params = get_params(
         n_periods=N_PERIODS, survival_probs=_invalid_survival_probs(N_PERIODS)
     )
@@ -414,7 +414,7 @@ def test_simulate_raises_for_invalid_regime_transition_probs() -> None:
 
 def test_simulate_with_solve_raises_for_invalid_regime_transition_probs() -> None:
     """model.simulate() raises for out-of-bounds probs."""
-    model = get_model(N_PERIODS)
+    model = get_model(n_periods=N_PERIODS)
     params = get_params(
         n_periods=N_PERIODS, survival_probs=_invalid_survival_probs(N_PERIODS)
     )

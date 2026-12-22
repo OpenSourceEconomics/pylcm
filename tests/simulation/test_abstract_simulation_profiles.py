@@ -29,6 +29,7 @@ from _lcm.simulation.simulate import _lookup_values_from_indices
 from _lcm.typing import ArgumentTree, PytreeValue
 from lcm import ExecutionConfig, LinSpacedGrid
 from lcm.exceptions import ExecutionPlanningError
+from lcm.solvers import GridSearch
 from lcm_examples import collective_household as household
 from tests.simulation._callback_types import (
     ChunkPreparation,
@@ -254,6 +255,7 @@ def test_profiled_composition_action_program_reuses_actual_dispatch_key(  # noqa
             axis_widths=frozendict({"query_cell": 1, "agent": 4}),
             device_memory_bytes=2**31,
         ),
+        solver=GridSearch(),
     )
     assert all(
         model._regimes[name].simulation.composition_queries

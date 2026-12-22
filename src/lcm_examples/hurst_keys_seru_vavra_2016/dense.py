@@ -23,7 +23,9 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import Age, ContinuousState, FloatND, ScalarInt
+from lcm_examples import with_solver
 from lcm_examples.hurst_keys_seru_vavra_2016 import primitives, split
 from lcm_examples.hurst_keys_seru_vavra_2016.primitives import (
     DEFAULT_GRIDS,
@@ -52,6 +54,7 @@ def create_dense_model(
     start_age: int = START_AGE,
     retirement_age: int = RETIREMENT_AGE,
     final_age: int = FINAL_AGE,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the model with working and retirement as ages of one regime.
 
@@ -61,6 +64,7 @@ def create_dense_model(
         start_age: Age at which agents enter.
         retirement_age: First age of retirement.
         final_age: Age of the final year of life.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
@@ -105,19 +109,27 @@ def create_dense_model(
             "alive": {"regional_draw": lottery},
             "last_year": {"regional_draw": lottery},
         },
+        solver=FactoredGridSearch(),
     )
     last_year = Regime(
         states=states,
         actions=actions,
         functions=functions,
         constraints=constraints,
+        solver=FactoredGridSearch(),
     )
     return Model(
-        regimes={
-            "alive": alive,
-            "last_year": last_year,
-            "dead": Regime(functions={"utility": primitives.dead_utility}),
-        },
+        regimes=with_solver(
+            regimes={
+                "alive": alive,
+                "last_year": last_year,
+                "dead": Regime(
+                    functions={"utility": primitives.dead_utility},
+                    solver=FactoredGridSearch(),
+                ),
+            },
+            solver=solver,
+        ),
         ages=primitives.create_age_grid(start_age=start_age, final_age=final_age),
         initial_nodes=InitialNodes(by_age={start_age: "alive"}),
         edges={

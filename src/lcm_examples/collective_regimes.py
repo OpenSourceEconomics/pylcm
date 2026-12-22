@@ -28,7 +28,7 @@ from lcm import (
 )
 from lcm.composition_actions import CompositionAction, Destination, PCOnActions
 from lcm.execution import ExecutionConfig
-from lcm.solvers import Solver
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     ContinuousState,
     DiscreteAction,
@@ -104,7 +104,7 @@ def _next_shared_wage(work: DiscreteAction) -> ContinuousState:
     return 40.0 * work + 8.0 * (1.0 - work)
 
 
-def get_shared_decision_model() -> Model:
+def get_shared_decision_model(*, solver: Solver | None = None) -> Model:
     """Build a two-period collective model with one shared labor choice.
 
     Equal Pareto weights select one common action. The value function keeps
@@ -118,18 +118,23 @@ def get_shared_decision_model() -> Model:
         state_transitions={"wage": _next_shared_wage},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": shared_utility},
+        solver=FactoredGridSearch(),
     )
     couple_terminal = Regime(
         states={"wage": _SHARED_WAGE_GRID},
         actions={"work": DiscreteGrid(category_class=Work)},
         functions={"utility": shared_utility},
+        solver=FactoredGridSearch(),
     )
     return Model(
         edges={"couple": {"couple_terminal": 0}},
-        regimes={
-            "couple": couple,
-            "couple_terminal": couple_terminal,
-        },
+        regimes=with_solver(
+            regimes={
+                "couple": couple,
+                "couple_terminal": couple_terminal,
+            },
+            solver=solver,
+        ),
         ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
         regime_id_class=SharedDecisionRegimeId,
         initial_nodes={0: "couple"},
@@ -200,10 +205,12 @@ def get_dissolution_model(
     single_f = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
         functions={"utility": _single_f_value},
+        solver=FactoredGridSearch(),
     )
     single_m = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
         functions={"utility": _single_m_value},
+        solver=FactoredGridSearch(),
     )
     married_with_participation = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
@@ -233,6 +240,7 @@ def get_dissolution_model(
             },
             rule=PCOnActions(tie="leave"),
         ),
+        solver=FactoredGridSearch(),
     )
     married = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
@@ -244,6 +252,7 @@ def get_dissolution_model(
                 tie_order=("f", "m"),
             )
         },
+        solver=FactoredGridSearch(),
     )
     married_terminal = Regime(
         states={"wage": _DISSOLUTION_WAGE_GRID},
@@ -254,6 +263,7 @@ def get_dissolution_model(
                 tie_order=("f", "m"),
             )
         },
+        solver=FactoredGridSearch(),
     )
     return Model(
         edges={

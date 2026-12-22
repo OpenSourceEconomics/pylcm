@@ -21,6 +21,7 @@ from _lcm.execution.value_transfer import TransferCost, TransferOperationClass
 from _lcm.utils.logging import LogLevel
 from lcm import ExecutionConfig, Model
 from lcm.solver_api import SolutionResult
+from lcm.solvers import GridSearch
 from lcm_examples import tiny
 
 _FULL = 2**30
@@ -88,7 +89,7 @@ class _PlanRecords(logging.Handler):
 
 
 def _model(*, execution_config: ExecutionConfig) -> Model:
-    model = tiny.get_model()
+    model = tiny.get_model(solver=GridSearch())
     assert model.ages is not None
     return Model(
         regimes=model.user_regimes,

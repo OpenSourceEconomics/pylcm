@@ -22,7 +22,7 @@ the floor in pylcm's `pyproject.toml` before building anything.
 
 Usage (one process per arm, then compare the JSON files):
     pixi run -e benchmarks-cuda12 python benchmarks/perf_loop.py \\
-        --model precautionary_savings --arm shipped --reps 20 --count-reps 3 \\
+        --model aca_benchmark --arm shipped --reps 20 --count-reps 3 \\
         --label base --out base.json
 """
 
@@ -130,8 +130,6 @@ class _CountState(TypedDict):
 
 
 MODEL_NAMES = (
-    "precautionary_savings",
-    "iskhakov",
     "aca_benchmark",
     "independent_types",
 )
@@ -282,31 +280,8 @@ def _builder(model_name: str) -> Callable[[float], tuple[Model, _Params]]:
 
         return make_independent
 
-    if model_name == "precautionary_savings":
-        from benchmarks.asv.bench_precautionary_savings import (
-            _make_model,
-        )
-
-        def make(discount: float) -> tuple[Model, _Params]:
-            model, params = _make_model(wealth_n_points=500, consumption_n_points=500)
-            return model, {**params, "discount_factor": discount}
-
-        return make
-
-    from benchmarks.asv.bench_iskhakov_et_al_2017 import (
-        _SOLVE_CONSUMPTION_N_POINTS,
-        _SOLVE_WEALTH_N_POINTS,
-        _make_model_and_params,
-    )
-
-    def make(discount: float) -> tuple[Model, _Params]:
-        model, params = _make_model_and_params(
-            wealth_n_points=_SOLVE_WEALTH_N_POINTS,
-            consumption_n_points=_SOLVE_CONSUMPTION_N_POINTS,
-        )
-        return model, {**params, "discount_factor": discount}
-
-    return make
+    msg = f"Unknown benchmark model: {model_name!r}."
+    raise ValueError(msg)
 
 
 _ACA_INITIAL_CONDITIONS = "__perf_loop_initial_conditions__"

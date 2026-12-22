@@ -23,21 +23,18 @@ forms a couple through the composition action of her regime, by consent of both 
 The couple separates through the composition action of its own regime, in the same
 period.
 
-`CollectiveHouseholdConstruct` and `CollectiveHouseholdSolve` publish their timing and
-host-memory numbers through `setup_cache`-backed `track_*` metrics, so one build and one
-cold call are shared by every metric of that class. The simulation workloads measure
-each cohort once per commit in one shared `setup_cache`, which every simulation metric
-reads.
+`CollectiveHouseholdSolve` publishes its timing and host-memory numbers through
+`setup_cache`-backed `track_*` metrics, so one build and one cold call are shared by
+every metric of that class. The simulation workload measures its cohort once per commit
+in one shared `setup_cache`, which every simulation metric reads.
 
-| Workload                    | Class and metric                                       | What it isolates                                                                                                                                |
-| --------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model construction          | `CollectiveHouseholdConstruct.track_execution_time`    | The phase scan, the lowering of the collective declarations, and per-edge parameter discovery, with nothing traced or compiled.                 |
-| Host memory, construction   | `CollectiveHouseholdConstruct.track_peak_cpu_mem`      | Resident peak while the model is built.                                                                                                         |
-| First-solve assembly        | `CollectiveHouseholdSolve.track_compilation_time`      | A whole first `solve()`: tracing, lowering, compiling-or-loading every kernel and fold, AND running the backward induction. See the note below. |
-| Warm solve                  | `CollectiveHouseholdSolve.track_execution_time`        | What an estimation loop pays per parameter vector.                                                                                              |
-| Host memory, solve          | `CollectiveHouseholdSolve.track_peak_cpu_mem`          | Resident peak while backward induction runs.                                                                                                    |
-| Simulation over cohort size | `CollectiveHouseholdSimulate`, `n_agents ∈ {1e3, 1e5}` | Routing: each period's decisions on the composition and regime draws over the whole population.                                                 |
-| Device memory, simulation   | `CollectiveHouseholdSimulateGpuPeakMem`                | Device peak while routing the cohort, at the larger of the two cohort sizes.                                                                    |
+| Workload                  | Class and metric                                  | What it isolates                                                                                                                                |
+| ------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| First-solve assembly      | `CollectiveHouseholdSolve.track_compilation_time` | A whole first `solve()`: tracing, lowering, compiling-or-loading every kernel and fold, AND running the backward induction. See the note below. |
+| Warm solve                | `CollectiveHouseholdSolve.track_execution_time`   | What an estimation loop pays per parameter vector.                                                                                              |
+| Host memory, solve        | `CollectiveHouseholdSolve.track_peak_cpu_mem`     | Resident peak while backward induction runs.                                                                                                    |
+| Simulation                | `CollectiveHouseholdSimulate`, `n_agents = 1e5`   | Routing: each period's decisions on the composition and regime draws over the whole population.                                                 |
+| Device memory, simulation | `CollectiveHouseholdSimulateGpuPeakMem`           | Device peak while routing the cohort.                                                                                                           |
 
 ## The budgets
 
@@ -47,7 +44,8 @@ machines and backends. A level is defended by the ASV history on one machine.
 - **Model construction** is `O(regimes × phases × declarations)` and involves no device
   work. It is allowed to grow with the number of declarations a model makes and with
   nothing else. Construction that grew with a *grid* size would mean a grid was
-  materialized during the scan.
+  materialized during the scan. No benchmark measures construction on its own; the
+  first-solve number contains it.
 - **First-solve assembly** is `O(regimes × periods)` programs plus `O(edges × periods)`
   folds. It contains no gate evaluator: those execute on the simulation side, while this
   workload only solves. Forward gate compilation is outside the contract's measured
@@ -58,10 +56,8 @@ machines and backends. A level is defended by the ASV history on one machine.
   grid per period. It may not grow with the *number of agents*, which appears nowhere in
   the solve.
 - **Simulation** is `O(periods × (regimes + edges) × agents)` and therefore linear in
-  the cohort. The two cohort sizes exist to make a super-linear term visible; a slope
-  above one between them is the regression this workload is for. They are two orders of
-  magnitude apart deliberately — an intermediate point cost run time without separating
-  anything the endpoints do not.
+  the cohort. The benchmark runs one cohort of 100,000 agents, so it shows a change in
+  the level at that size and not the slope.
 - **Memory**, host and device, is `O(largest single V array + working set)` and does not
   accumulate across periods. Backward induction frees each period's intermediates, so a
   peak that grew with the *number of periods* would mean it stopped.

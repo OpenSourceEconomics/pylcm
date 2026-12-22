@@ -20,6 +20,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -29,6 +30,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
+from lcm_examples import with_solver
 
 
 @categorical(ordered=True)
@@ -124,11 +126,13 @@ working_life = Regime(
         "end_of_period_wealth": end_of_period_wealth,
     },
     constraints={"borrowing_constraint": borrowing_constraint},
+    solver=FactoredGridSearch(),
 )
 
 retirement = Regime(
     states={"wealth": WEALTH_GRID},
     functions={"utility": utility_retirement},
+    solver=FactoredGridSearch(),
 )
 
 
@@ -136,12 +140,14 @@ def get_model(
     *,
     n_periods: int = 3,
     step: str = "20Y",
+    solver: Solver | None = None,
 ) -> Model:
     """Create the tiny consumption-savings model.
 
     Args:
         n_periods: Number of periods (default 3).
         step: Age step string for AgeGrid (default "20Y").
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         A configured Model instance.
@@ -163,7 +169,10 @@ def get_model(
         edges={
             "working_life": Transition(targets=working_targets, law=WORKING_LIFE_LAW)
         },
-        regimes={"working_life": working_life, "retirement": retirement},
+        regimes=with_solver(
+            regimes={"working_life": working_life, "retirement": retirement},
+            solver=solver,
+        ),
         ages=age_grid,
         regime_id_class=RegimeId,
         initial_nodes={age_grid.exact_values[0]: "working_life"},

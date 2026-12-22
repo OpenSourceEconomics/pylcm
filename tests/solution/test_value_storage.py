@@ -78,6 +78,7 @@ from lcm.solver_api import (
     SolutionResult,
     ValueStore,
 )
+from lcm.solvers import GridSearch
 from lcm.typing import Int1D, RegimeName, UserParams
 from lcm_examples import collective_household as household
 from tests import test_nan_diagnostics as nan_diagnostics
@@ -1116,6 +1117,7 @@ def _planning_passes(
         n_periods=3,
         wealth_n_points=4,
         consumption_n_points=3,
+        solver=GridSearch(),
         execution_config=ExecutionConfig(device_memory_bytes=_AMPLE_BUDGET),
     ).solve(params=household.get_params(), log_level="off")
     return chunks

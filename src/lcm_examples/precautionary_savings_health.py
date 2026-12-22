@@ -20,6 +20,7 @@ from lcm import (
     Transition,
     categorical,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -29,6 +30,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
+from lcm_examples import with_solver
 
 
 @categorical(ordered=True)
@@ -137,6 +139,7 @@ working_life = Regime(
         "wage": wage,
     },
     constraints={"borrowing_constraint": borrowing_constraint},
+    solver=FactoredGridSearch(),
 )
 
 
@@ -148,14 +151,16 @@ retirement = Regime(
         "health": LinSpacedGrid(start=0, stop=1, n_points=100, off_grid="extrapolate"),
     },
     functions={"utility": utility_retirement},
+    solver=FactoredGridSearch(),
 )
 
 
-def get_model(retirement_age: int = 24) -> Model:
+def get_model(*, retirement_age: int = 24, solver: Solver | None = None) -> Model:
     """Create the consumption-savings model with health and exercise.
 
     Args:
         retirement_age: Age at which the agent retires (default 24).
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         A configured Model instance.
@@ -175,10 +180,13 @@ def get_model(retirement_age: int = 24) -> Model:
                 targets=working_targets, law=DeterministicTransition(func=next_regime)
             )
         },
-        regimes={
-            "working_life": working_life,
-            "retirement": retirement,
-        },
+        regimes=with_solver(
+            regimes={
+                "working_life": working_life,
+                "retirement": retirement,
+            },
+            solver=solver,
+        ),
         ages=_ages(retirement_age),
         regime_id_class=RegimeId,
         initial_nodes={18: "working_life"},

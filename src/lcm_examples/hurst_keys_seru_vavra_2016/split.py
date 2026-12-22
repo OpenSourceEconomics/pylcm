@@ -22,7 +22,9 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import ContinuousState, FloatND, ScalarInt
+from lcm_examples import with_solver
 from lcm_examples.hurst_keys_seru_vavra_2016 import primitives
 from lcm_examples.hurst_keys_seru_vavra_2016.primitives import (
     DEFAULT_GRIDS,
@@ -57,6 +59,7 @@ def create_split_model(
     start_age: int = START_AGE,
     retirement_age: int = RETIREMENT_AGE,
     final_age: int = FINAL_AGE,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the model with one regime per stage of life.
 
@@ -66,6 +69,7 @@ def create_split_model(
         start_age: Age at which agents enter, working.
         retirement_age: First age of retirement.
         final_age: Age of the final year of life.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
@@ -112,6 +116,7 @@ def create_split_model(
                 "working": {"regional_draw": lottery},
                 "retired": {"regional_draw": lottery},
             },
+            solver=FactoredGridSearch(),
         ),
         "retired": Regime(
             states=retirement_states,
@@ -126,17 +131,21 @@ def create_split_model(
                 "retired": {"regional_draw": lottery},
                 "last_year": {"regional_draw": lottery},
             },
+            solver=FactoredGridSearch(),
         ),
         "last_year": Regime(
             states=retirement_states,
             actions=actions,
             functions=retirement_functions,
             constraints=constraints,
+            solver=FactoredGridSearch(),
         ),
-        "dead": Regime(functions={"utility": primitives.dead_utility}),
+        "dead": Regime(
+            functions={"utility": primitives.dead_utility}, solver=FactoredGridSearch()
+        ),
     }
     return Model(
-        regimes=regimes,
+        regimes=with_solver(regimes=regimes, solver=solver),
         ages=primitives.create_age_grid(start_age=start_age, final_age=final_age),
         initial_nodes=InitialNodes(by_age={start_age: "working"}),
         edges={

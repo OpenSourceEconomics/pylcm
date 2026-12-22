@@ -22,7 +22,9 @@ from lcm import (
     categorical,
     fixed_transition,
 )
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import ScalarInt
+from lcm_examples import with_solver
 from lcm_examples.fan_seshadri_taber_2024 import primitives, split
 from lcm_examples.fan_seshadri_taber_2024.primitives import (
     DEFAULT_GRIDS,
@@ -52,6 +54,7 @@ def create_dense_model(
     grids: Grids = DEFAULT_GRIDS,
     schedules: Schedules = PLACEHOLDER_SCHEDULES,
     first_age: int = FIRST_AGE,
+    solver: Solver | None = None,
 ) -> Model:
     """Create the model with the claim history as a state of one regime.
 
@@ -60,6 +63,7 @@ def create_dense_model(
         grids: Grids of the continuous states and actions.
         schedules: Age profiles the paper does not tabulate.
         first_age: Age at which agents enter; 18 in the paper.
+        solver: If given, the solver of every regime (say `GridSearch()`).
 
     Returns:
         The model. Its parameters are fixed, so it solves with `params={}`.
@@ -125,6 +129,7 @@ def create_dense_model(
             "claim_status": primitives.next_claim_status,
         },
         constraints=constraints,
+        solver=FactoredGridSearch(),
     )
     final_year = Regime(
         states=states,
@@ -136,9 +141,12 @@ def create_dense_model(
             "utility": primitives.terminal_utility,
         },
         constraints={**constraints, "bequest_is_finite": primitives.bequest_is_finite},
+        solver=FactoredGridSearch(),
     )
     return Model(
-        regimes={"alive": alive, "final_year": final_year},
+        regimes=with_solver(
+            regimes={"alive": alive, "final_year": final_year}, solver=solver
+        ),
         ages=primitives.create_age_grid(first_age=first_age),
         initial_nodes=InitialNodes(by_age={first_age: "alive"}),
         edges={

@@ -1,4 +1,4 @@
-"""Tests for the shared-measurement collective-household construct/solve benchmarks."""
+"""Tests for the shared-measurement collective-household benchmarks."""
 
 import pytest
 from asv_runner.benchmarks._base import Benchmark
@@ -7,20 +7,9 @@ from benchmarks.asv import _gpu_mem, bench_collective_household
 from benchmarks.asv.bench_collective_household import _make_model
 from lcm.solvers import FactoredGridSearch, GridSearch
 
-_CLASSES = [
-    bench_collective_household.CollectiveHouseholdConstruct,
-    bench_collective_household.CollectiveHouseholdSolve,
-]
 
-
-@pytest.mark.parametrize("benchmark_class", _CLASSES)
-def test_each_class_reads_its_shared_cache(
-    *,
-    monkeypatch: pytest.MonkeyPatch,
-    benchmark_class: type[
-        bench_collective_household.CollectiveHouseholdConstruct
-        | bench_collective_household.CollectiveHouseholdSolve
-    ],
+def test_the_solve_class_reads_its_shared_cache(
+    *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """setup_cache is the sole producer; the trackers only read it."""
     calls: list[tuple[str, str]] = []
@@ -41,6 +30,7 @@ def test_each_class_reads_its_shared_cache(
         _fake_measure_combined_with_warm_samples,
     )
 
+    benchmark_class = bench_collective_household.CollectiveHouseholdSolve
     instance = benchmark_class()
     cache = instance.setup_cache()
     instance.setup(cache)
@@ -53,12 +43,6 @@ def test_each_class_reads_its_shared_cache(
     assert benchmark_class.version == "3"
     assert not hasattr(benchmark_class, "time_execution")
     assert not hasattr(benchmark_class, "peakmem_execution")
-
-
-def test_construct_has_no_compilation_time_tracker() -> None:
-    """Construction has no compile phase distinct from the cold call."""
-    construct_class = bench_collective_household.CollectiveHouseholdConstruct
-    assert not hasattr(construct_class, "track_compilation_time")
 
 
 def test_solve_still_tracks_compilation_time(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,8 +90,8 @@ def test_every_simulate_metric_reads_one_measurement_per_cohort(
     cache = simulate.setup_cache()
 
     module = "benchmarks.asv.bench_collective_household"
-    assert measured == [(module, "_Simulate1000"), (module, "_Simulate100000")]
-    assert simulate.params == [1_000, 100_000]
+    assert measured == [(module, "_Simulate100000")]
+    assert simulate.params == [100_000]
     for n_agents in simulate.params:
         assert simulate.track_compilation_time(cache, n_agents) == 10.0 * n_agents
         assert simulate.track_peak_cpu_mem(cache, n_agents) == 20.0 * n_agents

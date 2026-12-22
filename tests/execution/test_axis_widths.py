@@ -5,6 +5,7 @@ import pytest
 from numpy.testing import assert_array_equal
 
 from lcm import ExecutionConfig
+from lcm.solvers import GridSearch
 from lcm_examples import precautionary_savings
 
 
@@ -50,6 +51,7 @@ def test_a_cell_tile_width_does_not_move_a_single_bit(*, cell_width: int) -> Non
             execution_config=ExecutionConfig(
                 axis_widths={"cell": width, "action_product": 4}
             ),
+            solver=GridSearch(),
         )
         params = precautionary_savings.get_params(
             shock_type="rouwenhorst", sigma=0.2, rho=0.9
