@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "34ccd531c9a85ed1d5881a6c811610ea403acbc262eebce634790e21f006107c",
+  "source_inventory_sha256": "637d12cd0736afde0dd2f46302e3ca9830d9f1df22809f2d476a0a98bc91c68d",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -198,7 +198,7 @@
     },
     {
       "path": "src/_lcm/execution/footprint.py",
-      "sha256": "efa71dcbb3b3ce03fe6114a5d21b2048ef80752069464e41a70b7615cbfee063"
+      "sha256": "0aa0b348c3df372743aabe382c69b49ea78b4d012089ac1d31ea5c4b5c894722"
     },
     {
       "path": "src/_lcm/execution/internal_outputs.py",
@@ -542,7 +542,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "fd2130fc032f9c5e1c1e0ef94ddaba711a6d2dfd81c6465c5c704017b9d36979"
+      "sha256": "6ee52d54b4b09f9579096f989b636aff15ef7c810a2d5f6c800d857bb8e40586"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "845d37a6341f4eafa53c2b948cc88946b64b031296bb41c856d2a13f7f643e82"
+      "sha256": "b054828544d364669bedf9520b0f185e0535a181ee807ff5e616e06885e5af0d"
     },
     {
       "path": "src/lcm/processes.py",

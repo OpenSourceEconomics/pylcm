@@ -5,6 +5,23 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A repeated block-major solve compiles nothing
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
+  between calls, as under the default schedule. Every `solve`, `simulate` and
+  `run_component_job` used to compile all of them again.
+
+### A repeated call starts from the widths the first call admitted
+
+- Under a device-memory budget that refuses a program's full width, `solve` and
+  `simulate` no longer repeat the width search on every call. The model keeps the widths
+  its most recent plans admitted. A call with the same programs, budget, width policy,
+  devices and bytes kept on the device evaluates each program once, at the kept width,
+  and still admits it against the budget. If any of these differs, the widths are
+  searched again, so the selected widths are those of a first call (#657).
+- The search of a first call no longer compares each refused width with every program
+  evaluated before it.
+
 ### Grid points supplied in `params` belong to the regime that declares them
 
 - Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
