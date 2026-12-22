@@ -266,7 +266,6 @@ model = Model(
     execution_config=ExecutionConfig(
         invariant_block_widths={"pref_type": 1},
         invariant_block_schedule=InvariantBlockSchedule.BLOCK_MAJOR,
-        device_memory_bytes=None,
     ),
 )
 ```
@@ -275,6 +274,11 @@ Each code is solved through every period on the same compiled programs, then cop
 the host, and its device buffers are deleted before the next code starts, so the device
 holds one code's values at a time. `simulate` without a `solution` simulates each code's
 agents right after that code is solved, while its values are still on the device.
+
+A device-memory budget covers both phases. Each code's solve is admitted beside the
+call's inputs and the results simulated so far, and each chunk of agents beside one
+code's values. A budget that does not hold one code's values and one chunk is refused
+before the first code is solved.
 
 The result keeps its usual contract. `solution.values` lists every period and regime,
 and inspecting it reads nothing. Reading a value assembles it from the retained codes on
@@ -306,9 +310,8 @@ solve, and no block stays in memory. See `value_storage` in
 The schedule is refused at model construction unless a state is named in
 `invariant_block_widths` and every regime carries it on a discrete grid. Simulating a
 block-major solution is refused when the simulate phase does not group agents by the
-state, when the simulation is budgeted (pass `device_memory_bytes=None`), or when
-`log_path` asks for snapshots that would hold every value at once. A solution loaded
-from an archive is read whole, as on any other model.
+state, or when `log_path` asks for snapshots that would hold every value at once. A
+solution loaded from an archive is read whole, as on any other model.
 
 ## Share a large action product over devices
 

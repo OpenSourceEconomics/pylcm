@@ -3382,9 +3382,9 @@ class Model:
         retention writes its blocks to `value_archive`.
 
         Each component runs the solve engine with the arguments the
-        period-major solve passes, on the component view of the regimes. No
-        caller inputs are retained beside it: those belong to a budgeted
-        simulation, which the block-major schedule refuses. With `codes` the
+        period-major solve passes, on the component view of the regimes. The
+        arrays a budgeted simulation keeps alive beside it are given to each
+        component's solve, since they grow with the simulated codes. With `codes` the
         schedule solves those codes alone and publishes no result; `None`
         solves every code.
         """
@@ -5334,13 +5334,21 @@ class Model:
                     store=cast("ValueStore", cast("SolutionResult", solution).values),
                 )
             )
+            solve_params = flat_params
             preparation: _SolutionPreparation | None = None
             combined_archive: BlockedSolutionArchive | None = None
             if solution is None and reads_components:
                 # Each component is solved as the simulation reaches its code,
                 # so no complete solution exists before the simulation runs.
+                if entry_allocations is not None:
+                    (
+                        solve_params,
+                        entry_allocations,
+                    ) = entry_allocations.with_solve_parameters(
+                        flat_params=flat_params, regimes=self._regimes
+                    )
                 preparation, entry_allocations = self._prepare_solution(
-                    flat_params=flat_params,
+                    flat_params=solve_params,
                     generation=generation,
                     log=log,
                     retention=ResultRetention.VALUES_AND_REPLAY,
@@ -5350,7 +5358,7 @@ class Model:
                 )
                 combined_archive = cast(
                     "BlockedSolutionArchive | None",
-                    self._open_value_archive(flat_params=flat_params, blocked=True),
+                    self._open_value_archive(flat_params=solve_params, blocked=True),
                 )
                 if combined_archive is not None:
                     combined_archive.describe(
@@ -5359,7 +5367,12 @@ class Model:
                 schedule, entry_allocations = self._component_schedule(
                     preparation=preparation,
                     codes=component_codes,
-                    flat_params=flat_params,
+                    flat_params=solve_params,
+                    solve_parameter_views=(
+                        frozendict({})
+                        if entry_allocations is None
+                        else entry_allocations.solve_parameter_views
+                    ),
                     log=log,
                     max_compilation_workers=max_compilation_workers,
                     process_grid_resolver=process_grid_resolver,
@@ -5372,9 +5385,7 @@ class Model:
                 period_to_regime_to_sim_policy = frozendict({})
                 period_to_regime_to_replay_reader = frozendict({})
             elif solution is None:
-                if entry_allocations is None:
-                    solve_params = flat_params
-                else:
+                if entry_allocations is not None:
                     (
                         solve_params,
                         entry_allocations,
@@ -5439,6 +5450,10 @@ class Model:
                             period_to_regime_to_replay_reader,
                         ),
                     ).with_published(stage="initial", tree=initial_conditions)
+                    if isinstance(component_values, SolvingComponentValues):
+                        component_values = component_values.with_retained_input_arrays(
+                            entry_allocations.solve_input_roots()
+                        )
             with solve_phase(name="chunk_planning", logger=log, call_id=call_id):
                 # Values and replay artifacts retain their solve placement. The forward
                 # period owner acquires only the copies consumed by that period's units.
@@ -5478,7 +5493,9 @@ class Model:
                     prepared_chunks = prepare_simulation_chunks(
                         regimes=simulate_regimes,
                         flat_params=flat_params,
-                        values=period_to_regime_to_V_arr,
+                        values=period_to_regime_to_V_arr
+                        if component_values is None
+                        else component_values.declared_values,
                         policies=period_to_regime_to_sim_policy,
                         ages=self._time,
                         initial_conditions=initial_conditions,
@@ -5573,7 +5590,7 @@ class Model:
                 solution, entry_allocations = self._finish_solution(
                     preparation=cast("_SolutionPreparation", preparation),
                     internal_result=_VALUES_RETAINED_ON_THE_HOST,
-                    flat_params=flat_params,
+                    flat_params=solve_params,
                     log=log,
                     call_id=call_id,
                     component_values=component_values.retention(progress=progress),
@@ -5702,8 +5719,6 @@ class Model:
 
         - the forward phase does not group agents by the blocked state, so a
           agent could read another code's values;
-        - the simulation is budgeted, and chunk admission does not yet charge
-          one code's values at a time;
         - diagnostic snapshots are requested, which hold every value at once.
 
         Raises:
@@ -5718,11 +5733,6 @@ class Model:
             failures.append(
                 "the simulate phase may change the blocked state, so agents "
                 "cannot be grouped by its code"
-            )
-        if self._execution.device_memory_bytes is not None:
-            failures.append(
-                "the simulation is budgeted; set ExecutionConfig."
-                "device_memory_bytes=None to simulate without a budget"
             )
         if log_path is not None:
             failures.append(

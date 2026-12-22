@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "8a31a333c9a86e7e866b3a7fc83cc767426689c9dfea30ca3d6ef77a2737f08d",
+  "source_inventory_sha256": "d085c9c37be354387facd6c72742c023acc6193bbafb1e6a7ad53d78198fdb69",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -370,7 +370,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "db749091c148f188377a944f7ea01ee5ec004eeab4b534e0fce809a4f9118fa9"
+      "sha256": "1b58a8834d7e37c57eaf92ec32f97a27f6397b858b165fede4049f19e99b1dce"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
@@ -446,7 +446,7 @@
     },
     {
       "path": "src/_lcm/simulation/memory.py",
-      "sha256": "0be94e273ba08009047758a4c3952009d433a732d1a19f76e9e44e1ae000ae88"
+      "sha256": "73ecc2bcc8acaf439db7783bb1ce410bead0b937e88ebbbbb416cdba67f2182e"
     },
     {
       "path": "src/_lcm/simulation/operand_placement.py",
@@ -494,7 +494,7 @@
     },
     {
       "path": "src/_lcm/simulation/residency.py",
-      "sha256": "a001a40bc3b2169f50ada13df176e735a32ca9f34b5d3c1803871828ed85dc51"
+      "sha256": "211c532796bd0a5337c18c475b9fa8d7c9e76cd2953676d99e243adcb074e6ef"
     },
     {
       "path": "src/_lcm/simulation/result_dataframe.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "1d55ffd17aabbb1e2192e41ab41ee4b50b49e07a9e5cc81797e670351797c726"
+      "sha256": "5b0491d5f847480d28c18aa8d71900ed09e0ba1a151e91c109e7d8c6f1e846f9"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "49b4aad9bbb417ddb5c341edeb6a0cb3ca00eab18b07309aa41197337a5eae9a"
+      "sha256": "e99328a44b8d9f945fdb09a4dfdf965439d79736294de4bf65eb3b944b8cfcb6"
     },
     {
       "path": "src/lcm/processes.py",

@@ -581,7 +581,7 @@ def _copies_of(
     return values.copies if isinstance(values, _ViewPeriods) else None
 
 
-def is_device_read_view(values: StoredValues) -> bool:
+def is_device_read_view(values: DeclaredValues) -> bool:
     """Whether `values` is a read-through view of values kept off the device."""
     return isinstance(values, _ViewPeriods)
 

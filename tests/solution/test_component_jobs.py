@@ -82,7 +82,12 @@ def test_fragment_publication_uses_plan_order(tmp_path: Path) -> None:
             )
 
 
-def _model(*, enable_jit: bool = True) -> Model:
+def _model(
+    *,
+    enable_jit: bool = True,
+    budget: int | None = None,
+    axis_widths: Mapping[str, int] = frozendict({}),
+) -> Model:
     """Return the typed life cycle with block-major execution."""
     model = life_cycle._model(typed_dead=True)
     return Model(
@@ -92,7 +97,10 @@ def _model(*, enable_jit: bool = True) -> Model:
         regime_id_class=life_cycle._RegimeId,
         initial_nodes={0: "work"},
         execution_config=lifetime._config(
-            schedule=InvariantBlockSchedule.BLOCK_MAJOR, agent_width=3
+            schedule=InvariantBlockSchedule.BLOCK_MAJOR,
+            budget=budget,
+            agent_width=3,
+            axis_widths=axis_widths,
         ),
         enable_jit=enable_jit,
     )
@@ -282,6 +290,45 @@ def test_collected_jobs_equal_complete_single_process_result_bitwise(
     ) == _complete_result_bytes(solution=reference.solution, simulation=reference)
     assert collected.simulation is not None
     assert collected.simulation.randomness == reference.randomness
+
+
+@pytest.mark.parametrize("n_jobs", [1, 3])
+def test_budgeted_jobs_equal_the_unbudgeted_single_process_result_bitwise(
+    *, tmp_path: Path, n_jobs: int
+) -> None:
+    """Jobs solving and simulating under a device budget change no value or agent."""
+    component_jobs = importlib.import_module("lcm.component_jobs")
+    params = life_cycle._params(typed_dead=True)
+    initial = life_cycle._initial()
+    reference = _model(axis_widths=lifetime._FIXED_WIDTHS).simulate(
+        params=params, initial_conditions=initial, seed=7, log_level="off"
+    )
+    model = _model(budget=2**30, axis_widths=lifetime._FIXED_WIDTHS)
+    directory = tmp_path / "jobs"
+    plan = component_jobs.plan_component_jobs(
+        model=model,
+        params=params,
+        directory=directory,
+        n_jobs=n_jobs,
+        initial_conditions=initial,
+        seed=7,
+    )
+    for job in range(len(plan.jobs)):
+        component_jobs.run_component_job(
+            model=model,
+            params=params,
+            directory=directory,
+            job=job,
+            initial_conditions=initial,
+            log_level="off",
+        )
+    collected = component_jobs.collect_component_jobs(
+        model=model, params=params, directory=directory, log_level="off"
+    )
+
+    assert _complete_result_bytes(
+        solution=collected.solution, simulation=collected.simulation
+    ) == _complete_result_bytes(solution=reference.solution, simulation=reference)
 
 
 def test_simulating_job_copies_its_raw_results_to_the_host_in_one_transfer(

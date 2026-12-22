@@ -26,6 +26,7 @@ from dataclasses import dataclass
 
 import jax
 
+from _lcm.execution.footprint import per_device_footprint
 from _lcm.solution.host_values import _ViewPeriods
 from _lcm.typing import FootprintTree, PytreeByPeriod
 from _lcm.utils.containers import unique_in_order
@@ -107,6 +108,27 @@ def _leaf_spans(leaf: FootprintTree) -> tuple[tuple[jax.Device, tuple[int, int]]
         for shard in leaf.addressable_shards
         if (size := int(shard.data.nbytes))
         for start in (shard.data.unsafe_buffer_pointer(),)
+    )
+
+
+def declared_bytes_by_device(
+    *,
+    arrays: tuple[jax.Array | jax.ShapeDtypeStruct, ...],
+    devices: tuple[jax.Device, ...],
+) -> frozendict[jax.Device, int]:
+    """Sum the bytes `arrays` take on each of `devices` once they are placed.
+
+    Reads each array's shape, dtype and sharding alone, so a description of an
+    array nobody has allocated yet counts like the array.
+    """
+    needs = tuple(per_device_footprint(array=array) for array in arrays)
+    return frozendict(
+        {
+            device: sum(
+                need.bytes_per_device for need in needs if device.id in need.device_ids
+            )
+            for device in devices
+        }
     )
 
 

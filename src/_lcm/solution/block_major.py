@@ -39,6 +39,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from _lcm.engine import Regime
@@ -66,6 +67,7 @@ from _lcm.solution.diagnostics import (
 )
 from _lcm.solution.grid_search import _GridSearchPeriodKernel
 from _lcm.solution.host_values import (
+    DeclaredValues,
     StoredValues,
     is_host_value,
     value_storage_error,
@@ -79,10 +81,12 @@ from _lcm.solution.v_topology import (
 from _lcm.typing import (
     ArtifactPayload,
     FlatParams,
+    FootprintTree,
     ReadOnlyHostArray,
     RegimeName,
     StateName,
 )
+from _lcm.utils.containers import unique_in_order
 from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import LoadState
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStore, ValueStoreBoundary
@@ -354,6 +358,11 @@ class ValueLayout:
 
     sharding: jax.sharding.Sharding
     """Layout the period-major solve publishes the value on."""
+
+    @property
+    def component_shape(self) -> tuple[int, ...]:
+        """Shape of one code's block of the value."""
+        return (*self.shape[: self.axis], 1, *self.shape[self.axis + 1 :])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -669,11 +678,7 @@ class RetainedComponentValues:
             raise ExecutionPlanningError(msg)
         for coordinate, array in host.items():
             layout = self._layouts[coordinate]
-            expected = (
-                *layout.shape[: layout.axis],
-                1,
-                *layout.shape[layout.axis + 1 :],
-            )
+            expected = layout.component_shape
             if array.shape != expected:
                 msg = (
                     f"Component {code} published {coordinate!r} with shape "
@@ -753,8 +758,44 @@ class RetainedComponentValues:
             raise ExecutionPlanningError(msg)
         return value
 
+    def declared_component(self) -> DeclaredValues:
+        """Describe one component's values as they are placed on the devices.
+
+        Every code's values have the same shapes, dtype and placement, so the
+        description serves a code that is not solved yet.
+        """
+        dtype = next(
+            (
+                self._codes[code].blocks[coordinate].dtype
+                for code in self.coverage.covered
+                for coordinate in self._coordinates
+            ),
+            jax.dtypes.canonicalize_dtype(jnp.float64),
+        )
+        return frozendict(
+            {
+                step: frozendict(
+                    {
+                        name: jax.ShapeDtypeStruct(
+                            self._layouts[step, name].component_shape,
+                            dtype,
+                            sharding=self._layouts[step, name].sharding,
+                        )
+                        for period, name in self._coordinates
+                        if period == step
+                    }
+                )
+                for step in unique_in_order(
+                    tuple(period for period, _ in self._coordinates)
+                )
+            }
+        )
+
     def upload(self, *, code: int) -> tuple[StoredValues, int]:
         """Place one retained component back on the devices it was solved on.
+
+        Each block's transfer completes before the next one starts, so the
+        transfer scratch of one block is live at a time.
 
         Returns:
             The placed values, by period and regime, and the bytes placed.
@@ -768,11 +809,13 @@ class RetainedComponentValues:
         placed: dict[int, dict[RegimeName, jax.Array]] = {}
         for period, regime in self._coordinates:
             coordinate = (period, regime)
-            placed.setdefault(period, {})[regime] = place_stored_leaf(
-                array=_block_array(blocks[coordinate]),
-                sharding=self._layouts[coordinate].sharding,
-                weak_type=False,
-                label=f"block of code {code} of value {coordinate!r}",
+            placed.setdefault(period, {})[regime] = jax.block_until_ready(
+                place_stored_leaf(
+                    array=_block_array(blocks[coordinate]),
+                    sharding=self._layouts[coordinate].sharding,
+                    weak_type=False,
+                    label=f"block of code {code} of value {coordinate!r}",
+                )
             )
         return frozendict(
             {period: frozendict(placed[period]) for period in sorted(placed)}
@@ -1072,9 +1115,19 @@ class ComponentSchedule:
         return self._empty_retention.with_retained(retained=progress.retained)
 
     def solve_component(
-        self, *, code: int, progress: ComponentProgress[_RetainedCode]
+        self,
+        *,
+        code: int,
+        progress: ComponentProgress[_RetainedCode],
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
     ) -> tuple[StoredValues, ComponentProgress[_RetainedCode]]:
         """Run one component through every period; its values stay on the device.
+
+        Args:
+            code: The component's code.
+            progress: What the codes solved so far added up to.
+            retained_input_arrays: Arrays the caller keeps alive beside the
+                solve, which a device budget charges.
 
         Returns:
             The component's values, and `progress` with the code and its
@@ -1092,6 +1145,7 @@ class ComponentSchedule:
             regimes=component_regimes(regimes=self._regimes, component=component),
             executable_cache=self._cache,
             defer_feasibility_warnings=True,
+            retained_input_arrays=retained_input_arrays,
         )
         progress = dataclasses.replace(
             progress,
@@ -1219,9 +1273,27 @@ class SolvingComponentValues:
     holds each acquired component and the progress between calls.
     """
 
-    def __init__(self, *, schedule: ComponentSchedule) -> None:
-        """Wrap a schedule whose components have not been solved."""
+    def __init__(
+        self,
+        *,
+        schedule: ComponentSchedule,
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
+    ) -> None:
+        """Wrap a schedule whose components have not been solved.
+
+        `retained_input_arrays` are the call's own arrays, alive beside every
+        solve; a device budget charges them.
+        """
         self._schedule = schedule
+        self._retained_input_arrays = retained_input_arrays
+
+    def with_retained_input_arrays(
+        self, arrays: tuple[tuple[FootprintTree, ...], ...]
+    ) -> SolvingComponentValues:
+        """Return this source with `arrays` alive beside every solve."""
+        return SolvingComponentValues(
+            schedule=self._schedule, retained_input_arrays=arrays
+        )
 
     @property
     def codes(self) -> tuple[int, ...]:
@@ -1239,15 +1311,33 @@ class SolvingComponentValues:
         """Return the selected codes, or `None` when every code is solved."""
         return self._schedule.agent_codes
 
+    @property
+    def declared_values(self) -> DeclaredValues:
+        """Describe one code's values without solving it."""
+        return self._schedule.retention(
+            progress=ComponentProgress()
+        ).declared_component()
+
     def acquire(
-        self, *, code: int, progress: ComponentProgress[_RetainedCode]
+        self,
+        *,
+        code: int,
+        progress: ComponentProgress[_RetainedCode],
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
     ) -> AcquiredComponent:
         """Solve the code's component and return its values on the device.
 
         Under host storage the solve has already moved the values to the host,
         so they are retained at once and read back for the code's agents.
         """
-        values, progress = self._schedule.solve_component(code=code, progress=progress)
+        values, progress = self._schedule.solve_component(
+            code=code,
+            progress=progress,
+            retained_input_arrays=(
+                *self._retained_input_arrays,
+                *retained_input_arrays,
+            ),
+        )
         if not any(
             is_host_value(block)
             for regimes in values.values()
@@ -1325,8 +1415,23 @@ class UploadedComponentValues:
         """Every code's agents are simulated from a complete retention."""
         return
 
-    def acquire(self, *, code: int, progress: ComponentProgress) -> AcquiredComponent:
-        """Upload the code's retained values onto their solve layout."""
+    @property
+    def declared_values(self) -> DeclaredValues:
+        """Describe one code's values without uploading them."""
+        return self._retained.declared_component()
+
+    def acquire(
+        self,
+        *,
+        code: int,
+        progress: ComponentProgress,
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
+    ) -> AcquiredComponent:
+        """Upload the code's retained values onto their solve layout.
+
+        Nothing is solved, so nothing is admitted beside `retained_input_arrays`.
+        """
+        del retained_input_arrays
         values, uploaded_bytes = self._retained.upload(code=code)
         return AcquiredComponent(
             code=code,

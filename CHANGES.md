@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A block-major model simulates under a device-memory budget
+
+- `simulate` and `lcm.component_jobs.run_component_job` accept a block-major model
+  (`InvariantBlockSchedule.BLOCK_MAJOR`) with a device-memory budget. Both used to refuse
+  it, so a model that solves and simulates had to give up the budget and the wider
+  blocks it admits in the solve. The budget now charges one code's values at a time. A
+  budget that does not hold one code's values and one chunk of agents is refused before
+  anything is solved, with the usual remedies (#711).
+
 ### Grid points supplied in `params` belong to the regime that declares them
 
 - Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and

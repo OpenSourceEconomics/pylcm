@@ -29,7 +29,14 @@ from _lcm.execution.value_transfer import (
     resolve_value_transfer,
 )
 from _lcm.solution.diagnostic_rows import _DiagnosticRow
-from _lcm.typing import PeriodToRegimeToVArr, ReadOnlyHostArray, RegimeName, StateName
+from _lcm.solution.host_values import DeclaredValues
+from _lcm.typing import (
+    FootprintTree,
+    PeriodToRegimeToVArr,
+    ReadOnlyHostArray,
+    RegimeName,
+    StateName,
+)
 from lcm.typing import ValueND
 
 # Program family named by the binding a grouped read's view selects with.
@@ -112,8 +119,26 @@ class ComponentValueSource(Protocol):
         """
         ...
 
-    def acquire(self, *, code: int, progress: ComponentProgress) -> AcquiredComponent:
-        """Return the code's values on the device, by period and regime."""
+    @property
+    def declared_values(self) -> DeclaredValues:
+        """Describe one code's values, by period and regime, without placing them.
+
+        Every code's values have this shape, dtype and placement.
+        """
+        ...
+
+    def acquire(
+        self,
+        *,
+        code: int,
+        progress: ComponentProgress,
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
+    ) -> AcquiredComponent:
+        """Return the code's values on the device, by period and regime.
+
+        `retained_input_arrays` are the arrays a budgeted simulation keeps alive
+        meanwhile; a source that solves the code admits its solve beside them.
+        """
         ...
 
     def release(self, *, acquired: AcquiredComponent) -> ComponentProgress:

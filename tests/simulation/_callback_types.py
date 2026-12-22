@@ -147,7 +147,7 @@ class EntryCapture(TypedDict):
 class ChunkPreparation(TypedDict):
     regimes: frozendict[chunk_admission.RegimeName, chunk_admission.Regime]
     flat_params: chunk_admission.FlatParams
-    values: chunk_admission.StoredValues
+    values: chunk_admission.DeclaredValues
     ages: chunk_admission.TimeAxis
     initial_conditions: chunk_admission.InitialConditions
     regime_names_to_ids: chunk_admission.RegimeNamesToIds

@@ -389,7 +389,8 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
 
     Raises:
         ExecutionPlanningError: `component_values` is given without a grouping
-            route or with a budgeted simulation.
+            route, or a device budget does not hold one code's values and one
+            chunk beside what the call keeps on the device.
 
     """
     with solve_phase(name="simulation_setup", logger=logger, call_id=call_id):
@@ -518,11 +519,6 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                 inputs=inputs,
             )
             memory.check_resident()
-            if component_values is not None:
-                raise ExecutionPlanningError(
-                    "Values retained one code at a time are simulated without a "
-                    "device budget; set ExecutionConfig.device_memory_bytes=None."
-                )
 
         if prepared_chunks is None:
             call_inputs, memory = prepare_simulation_call_inputs(
@@ -589,7 +585,8 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
         # device frees them before the next chunk's period loop allocates — bounding
         # device residency to a single chunk. A single pass (batch_size == n_agents)
         # keeps results on the compute device (no memory pressure, and no host
-        # round-trip for downstream targets).
+        # round-trip for downstream targets). A selection of the codes may leave one
+        # of several planned chunks; admission then reserved an offloaded result.
         windows: tuple[tuple[slice | AgentRows, int | None], ...] = (
             tuple(
                 (slice(start, start + batch_size), None)
@@ -603,6 +600,11 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
         host_device = (
             chunk_host_device(agent_devices=call_inputs.devices)
             if len(windows) > 1
+            or (
+                prepared_chunks is not None
+                and prepared_chunks.plan.profile.n_agents
+                < prepared_chunks.plan.profile.padded_population
+            )
             else None
         )
 
@@ -693,21 +695,59 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
             # Reported in the order chunk by chunk would report them.
             dissolution_records = (*dissolution_records, *windows_records)
     progress = ComponentProgress()
+    # What the call holds beside whichever code's values are on the device.
+    call_footprint = None if memory is None else memory.inputs
+    declared_values = (
+        ()
+        if memory is None or component_values is None
+        else tuple(
+            leaf
+            for leaf in jax.tree.leaves(component_values.declared_values)
+            if isinstance(leaf, jax.ShapeDtypeStruct)
+        )
+    )
     for group_code, group_windows in _window_groups(
         windows=() if runs_periods_outside else windows,
         codes=None if component_values is None else component_values.codes,
     ):
+        if memory is not None and component_values is not None:
+            memory.before_placement(arrays=declared_values)
         acquired = (
             None
             if component_values is None
             else component_values.acquire(
-                code=cast("int", group_code), progress=progress
+                code=cast("int", group_code),
+                progress=progress,
+                retained_input_arrays=()
+                if memory is None
+                else (
+                    (
+                        call_inputs.array_roots,
+                        initial_own_member,
+                        starting_periods,
+                        chunk_results,
+                    ),
+                ),
             )
         )
         values = (
             period_to_regime_to_V_arr if acquired is None else acquired.stored_values
         )
         try:
+            if (
+                memory is not None
+                and call_footprint is not None
+                and acquired is not None
+            ):
+                memory = memory.with_inputs(
+                    footprint=union_buffer_footprints(
+                        footprints=(
+                            call_footprint,
+                            measure_buffer_footprint(tree=acquired.stored_values),
+                        )
+                    )
+                )
+                memory.check_resident()
             for agent_slice, code in group_windows:
                 with solve_phase(
                     name="simulation_chunk", logger=logger, call_id=call_id
@@ -791,6 +831,8 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
             raise
         if component_values is not None and acquired is not None:
             progress = component_values.release(acquired=acquired)
+            if memory is not None and call_footprint is not None:
+                memory = memory.with_inputs(footprint=call_footprint)
 
     with solve_phase(name="simulation_completion", logger=logger, call_id=call_id):
         # Only a selection of codes no agent holds runs no chunk at all.

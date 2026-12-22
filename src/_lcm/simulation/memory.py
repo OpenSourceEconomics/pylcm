@@ -32,6 +32,7 @@ from _lcm.simulation.program_types import SimulationPrograms
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
     OwnerLedger,
+    declared_bytes_by_device,
     measure_buffer_footprint,
     require_transfer_headroom,
     resident_bytes_by_device,
@@ -289,6 +290,32 @@ class SimulationMemory:
             ),
             scratch_bytes=frozendict.fromkeys(
                 participating_devices, cost.temporary_bytes
+            ),
+            budget_bytes=self.budget_bytes,
+            devices=self.devices,
+            budget_note=self.budget_note,
+        )
+
+    def before_placement(self, *, arrays: tuple[jax.ShapeDtypeStruct, ...]) -> None:
+        """Check that `arrays` fit beside the live roots before any is allocated.
+
+        They are placed one after the other, so all of them and the transfer
+        scratch of the largest one are live at once.
+        """
+        singles = tuple(
+            declared_bytes_by_device(arrays=(array,), devices=self.devices)
+            for array in arrays
+        )
+        require_transfer_headroom(
+            live=self.budget_snapshot(),
+            destination_bytes=declared_bytes_by_device(
+                arrays=arrays, devices=self.devices
+            ),
+            scratch_bytes=frozendict(
+                {
+                    device: max((single[device] for single in singles), default=0)
+                    for device in self.devices
+                }
             ),
             budget_bytes=self.budget_bytes,
             devices=self.devices,
