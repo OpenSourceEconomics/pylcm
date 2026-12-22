@@ -26,6 +26,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   accept such a transfer, while the member who wants to leave must still gain strictly.
   The solve and the simulation use the same selection.
 
+### `FactoredGridSearch` evaluates products of more than 2^31 points
+
+- A function evaluated over more than 2^31 combinations of grid points reads the right
+  grid points. In double precision the values beyond the first 2^31 were read at wrong
+  points without an error; in single precision the solve stopped with an
+  `OverflowError`, also when only a candidate plan that was never admitted had such a
+  step.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,

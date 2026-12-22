@@ -9,6 +9,8 @@ import math
 
 import jax
 import jax.numpy as jnp
+import numpy as np
+from jaxtyping import Int
 
 from _lcm.bellman_compiler.ir.graph import FactorFunction, Period, VarName
 from _lcm.bellman_compiler.ir.params import Params
@@ -27,6 +29,9 @@ type Grids = frozendict[VarName, ValueND]
 
 # The loop blocks a step runs in: per looped axis its start and width.
 type Blocks = frozendict[VarName, tuple[ScalarInt | int, int]]
+
+# Indices into one grid, in JAX's default integer width.
+type IndexVector = Int[jax.Array, "_"]  # noqa: F821
 
 # Each target's next-period value, over its states.
 type ValueInputs = frozendict[RegimeName, FloatND]
@@ -70,13 +75,40 @@ def evaluate(
     n_blocks = -(-n // EVAL_CHUNK)
 
     def block(b: ScalarInt) -> ValueND:
-        ids = jnp.minimum(b * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
-        idx = jnp.unravel_index(ids, sizes)
+        idx = block_coordinates(block=b, sizes=sizes)
         return f(*[jnp.asarray(grids[v])[i] for v, i in zip(scope, idx, strict=True)])
 
     out = jax.lax.map(block, jnp.arange(n_blocks, dtype=jnp.int32))
     out = out.reshape((n_blocks * EVAL_CHUNK, *out.shape[2:]))[:n]
     return out.reshape(sizes + out.shape[1:])
+
+
+def block_coordinates(
+    *, block: ScalarInt, sizes: tuple[int, ...]
+) -> tuple[IndexVector, ...]:
+    """Return the grid index along each axis of the points of one evaluation block.
+
+    Block `block` holds the `EVAL_CHUNK` points of the product of `sizes` from flat
+    index `block * EVAL_CHUNK` on. Entries beyond the product are padding: valid
+    indices of no particular point.
+
+    The block number is an int32 at either precision, so a flat index is formed only
+    while int32 holds every one. A larger product adds the offset within the block to
+    the block's first point axis by axis, carrying from the last axis to the first.
+    """
+    n = math.prod(sizes)
+    if n <= 2**31:
+        ids = jnp.minimum(block * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
+        return jnp.unravel_index(ids, sizes)
+    first_points = np.unravel_index(np.arange(0, n, EVAL_CHUNK, dtype=np.int64), sizes)
+    carry = jnp.arange(EVAL_CHUNK, dtype=jnp.int32)
+    coordinates: tuple[IndexVector, ...] = ()
+    for first, size in zip(reversed(first_points), reversed(sizes), strict=True):
+        carry, index = jnp.divmod(
+            jnp.asarray(first, dtype=jnp.int32)[block] + carry, size
+        )
+        coordinates = (index, *coordinates)
+    return coordinates
 
 
 def slice_array(*, arr: ValueND, axes: tuple[VarName, ...], blocks: Blocks) -> ValueND:
