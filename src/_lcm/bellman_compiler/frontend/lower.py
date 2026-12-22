@@ -15,13 +15,13 @@ bodies, the lottery feeds) is the frozen `FrontEnd`, whose methods the rules and
 solver call later through the IR's hooks.
 """
 
-import inspect
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from dags import get_free_arguments
 from jax.core import ShapedArray
 from numpy.typing import DTypeLike
 
@@ -559,14 +559,14 @@ def _trace_bodies(
             if all(
                 (reads[n][a] not in pending or reads[n][a] == n)
                 and waits.get(a) not in pending
-                for a in inspect.signature(f).parameters
+                for a in get_free_arguments(f, return_immutables=True)
             )
         }
         if not ready:
             raise NotRepresentable(f"Cyclic function dependencies: {sorted(pending)}")
         for name in ready:
             f = pending.pop(name)
-            signature = inspect.signature(f).parameters
+            signature = get_free_arguments(f, return_immutables=True)
             dtypes = frozendict(
                 {
                     a: out_dtypes.get(
@@ -618,7 +618,7 @@ def _producers(
             if block is None
             else frozenset(
                 a
-                for a in inspect.signature(f).parameters
+                for a in get_free_arguments(f, return_immutables=True)
                 if a.startswith("next_")
                 and a not in lotteries[block]
                 and f"{a}@{block}" in funcs
@@ -627,7 +627,7 @@ def _producers(
         out[name] = frozendict(
             {
                 a: f"{a}@{block}" if a in own else a
-                for a in inspect.signature(f).parameters
+                for a in get_free_arguments(f, return_immutables=True)
             }
         )
     return frozendict(out)
@@ -813,7 +813,7 @@ def _aggregator(
     args: dict[ParameterName, AggregatorArgument] = {}
     names = tuple(
         name
-        for name in inspect.signature(agg).parameters
+        for name in get_free_arguments(agg, return_immutables=True)
         if name not in {"utility", "CE"}
     )
     for i, name in enumerate(names):

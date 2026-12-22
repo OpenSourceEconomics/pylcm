@@ -29,6 +29,7 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 import numpy as np
+from dags import get_free_arguments
 from jax.extend.core import ClosedJaxpr, Jaxpr, JaxprEqn, Var, jaxpr_as_fun
 from jax.extend.core import Literal as JaxprLiteral
 from numpy.typing import DTypeLike
@@ -319,7 +320,7 @@ def analyze(
     Returns:
         The facts of the body.
     """
-    signature = tuple(inspect.signature(fn).parameters)
+    signature = tuple(get_free_arguments(fn, return_immutables=True))
     closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes, params=params)
     in_abstract: list[Abstract] = []
     invars: dict[ReferenceName, Var] = {}

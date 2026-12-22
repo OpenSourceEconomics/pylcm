@@ -790,6 +790,33 @@ def test_pareto_weights_that_read_a_state_are_refused() -> None:
         model.solve(params=params, log_level="off")
 
 
+def test_a_keyword_bound_by_partial_is_not_a_parameter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A function bound with `functools.partial` solves as under `GridSearch`.
+
+    The bound keyword is a constant of the function, not a parameter of the model.
+    """
+    from lcm_examples import tiny  # noqa: PLC0415
+
+    params = tiny.get_params()
+    working_life = cast("Mapping[str, Mapping[str, float]]", params["working_life"])
+    bound = functools.partial(tiny.earnings, wage=working_life["earnings"]["wage"])
+    monkeypatch.setattr(
+        tiny,
+        "working_life",
+        tiny.working_life.replace(
+            functions={**tiny.working_life.functions, "earnings": bound}
+        ),
+    )
+    params = {**params, "working_life": {**working_life, "earnings": {}}}
+
+    _assert_agree(
+        got=_values(model=tiny.get_model(solver=FactoredGridSearch()), params=params),
+        expected=_values(model=tiny.get_model(solver=GridSearch()), params=params),
+    )
+
+
 # Bytes per device at which the mortality model's plans need loops over wealth.
 def test_runtime_checks_validate_the_regime_transition_probabilities() -> None:
     """pylcm's runtime checks run under the factored solver as under `GridSearch`."""

@@ -28,6 +28,7 @@ from typing import cast
 
 import jax.numpy as jnp
 import numpy as np
+from dags import get_free_arguments
 
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.frontend.binding import Bound, bind
@@ -225,9 +226,11 @@ class _Through:
 
     def __post_init__(self) -> None:
         names: list[str] = []
-        for a in inspect.signature(self.fn).parameters:
+        for a in get_free_arguments(self.fn, return_immutables=True):
             if a in self.through:
-                names.extend(inspect.signature(self.through[a]).parameters)
+                names.extend(
+                    get_free_arguments(self.through[a], return_immutables=True)
+                )
             else:
                 names.append(a)
         object.__setattr__(
@@ -247,7 +250,7 @@ class _Through:
         return joined(
             *(
                 addresses_of(self.through[a])
-                for a in inspect.signature(self.fn).parameters
+                for a in get_free_arguments(self.fn, return_immutables=True)
                 if a in self.through
             ),
             addresses_of(self.fn),
@@ -255,14 +258,17 @@ class _Through:
 
     def __call__(self, params: Params, /, **kwargs: ArgumentTree) -> ArgumentTree:
         values = {}
-        for a in inspect.signature(self.fn).parameters:
+        for a in get_free_arguments(self.fn, return_immutables=True):
             if a in self.through:
                 inner = self.through[a]
                 values[a] = call(
                     fn=inner,
                     params=params,
                     arguments=frozendict(
-                        {b: kwargs[b] for b in inspect.signature(inner).parameters}
+                        {
+                            b: kwargs[b]
+                            for b in get_free_arguments(inner, return_immutables=True)
+                        }
                     ),
                 )
             else:

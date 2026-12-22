@@ -24,10 +24,11 @@ the action it reduces.
 """
 
 import dataclasses
-import inspect
 import math
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+
+from dags import get_free_arguments
 
 from _lcm.bellman_compiler import rules
 from _lcm.bellman_compiler.ir.graph import BellmanIR, Factor, FactorId, VarName
@@ -791,7 +792,7 @@ def _koopmans_step(
     utility = [t for t in terms if t not in cont]
     args: dict[ParameterName, StepId | None] = {}
     ins = utility + cont
-    for name in inspect.signature(ir.aggregator.fn).parameters:
+    for name in get_free_arguments(ir.aggregator.fn, return_immutables=True):
         if name in ir.aggregator.args:
             arg = ir.aggregator.args[name]
             step = None
