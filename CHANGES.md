@@ -18,6 +18,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
   points, so the option counted as infeasible (#707).
 
+### `lcm.typing` exports a type for read-only NumPy arrays
+
+- `ReadOnlyHostArray` is a NumPy array that refuses writes, for an array stored in a
+  frozen object; `ReadOnlyHostArray[np.float64]` also fixes the element type.
+  `read_only_host_array(value=...)` returns a read-only copy of an array.
+
 ### jax 0.12.2 is the minimum version
 
 - pylcm needs `jax>=0.12.2` and `jaxlib>=0.12.2`. On a GPU, jax 0.12.1 can fail to
