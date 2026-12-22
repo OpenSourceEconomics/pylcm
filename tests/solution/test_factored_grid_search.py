@@ -1970,23 +1970,6 @@ def test_each_model_is_planned_with_the_workspace_of_its_own_functions(
     assert workspaces["sorting"] > workspaces["log"]
 
 
-def test_lottery_contraction_in_the_examples_keeps_a_factored_regime() -> None:
-    """The examples' lottery-contraction switch changes only `GridSearch` regimes."""
-    from lcm_examples import with_lottery_contraction  # noqa: PLC0415
-
-    regimes = {
-        "last": Regime(
-            functions={"utility": _constant_utility}, solver=FactoredGridSearch()
-        )
-    }
-    contracted = with_lottery_contraction(regimes=regimes, lottery_contraction=True)
-    assert type(contracted["last"].solver) is FactoredGridSearch
-
-
-def _constant_utility() -> FloatND:
-    return jnp.asarray(0.0)
-
-
 def test_a_loaded_solution_simulates_as_grid_search(*, tmp_path: Path) -> None:
     """A model built under another budget simulates a loaded solution.
 

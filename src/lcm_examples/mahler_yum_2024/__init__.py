@@ -46,7 +46,7 @@ Numerical scope: the paper's effort and saving choices are continuous, and the
 Fortran searches both by golden section (`mod_parameters_v12.f90:140` sets
 `puregrid = 2`, selecting the effort search at `sub_main.f90:777-831` around the
 asset search at `mod_solve.f90:101-155`) with an interpolated continuation over
-200 adjustment-cost nodes. pylcm's brute-force solver takes discrete grids
+200 adjustment-cost nodes. pylcm's grid-search solvers take discrete grids
 instead (40 effort levels, 50 saving points, 5 adjustment-cost nodes), so
 quantities that depend on fine optimisation — the wealth moments especially —
 carry a discretisation error that needs convergence evidence, not assumption.
@@ -115,7 +115,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.solvers import Solver
+from lcm.solvers import FactoredGridSearch, Solver
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -129,7 +129,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
-from lcm_examples import with_lottery_contraction, with_solver
+from lcm_examples import with_solver
 
 _DATA_DIR = Path(__file__).parent / "data"
 
@@ -674,6 +674,7 @@ WORKING_REGIME = Regime(
     constraints={
         "savings_constraint": savings_constraint,
     },
+    solver=FactoredGridSearch(),
 )
 
 
@@ -712,6 +713,7 @@ RETIREMENT_REGIME = Regime(
         "discount_factor": discount_factor,
     },
     constraints={"savings_constraint": savings_constraint},
+    solver=FactoredGridSearch(),
 )
 
 
@@ -738,6 +740,7 @@ DEAD_REGIME = Regime(
         "discount_type": DiscreteGrid(category_class=DiscountType),
     },
     functions={"utility": dead_utility},
+    solver=FactoredGridSearch(),
 )
 
 _SURVIVAL_PROBS = _load_survival_probs()
@@ -746,25 +749,23 @@ _SURVIVAL_PROBS = _load_survival_probs()
 def create_model(
     *,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
-    lottery_contraction: bool = False,
     solver: Solver | None = None,
 ) -> Model:
     """Build the lifecycle model with the requested hardware-local controls.
 
-    `lottery_contraction` is passed to every regime's `GridSearch` solver. With
-    `solver`, every regime is solved by it instead (`FactoredGridSearch()`, say).
+    The regimes are solved by `FactoredGridSearch` unless `solver` names another
+    solver for all of them (`GridSearch(lottery_contraction=True)`, say).
     """
-    regimes = with_lottery_contraction(
-        regimes={
-            "working": WORKING_REGIME,
-            "retirement": RETIREMENT_REGIME,
-            "dead": DEAD_REGIME,
-        },
-        lottery_contraction=lottery_contraction,
-    )
     return Model(
         edges=MODEL_EDGES,
-        regimes=with_solver(regimes=regimes, solver=solver),
+        regimes=with_solver(
+            regimes={
+                "working": WORKING_REGIME,
+                "retirement": RETIREMENT_REGIME,
+                "dead": DEAD_REGIME,
+            },
+            solver=solver,
+        ),
         ages=ages,
         regime_id_class=RegimeId,
         initial_nodes={ages.exact_values[0]: "working"},

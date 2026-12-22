@@ -43,11 +43,10 @@ def _make_model(*, factored=False):
         wealth_n_points=_WEALTH_N_POINTS,
         consumption_n_points=_CONSUMPTION_N_POINTS,
         **_gpu_mem.default_budget_execution_kwargs(),
-        **_gpu_mem.lottery_contraction_kwargs(collective_household.get_model),
         **(
             _gpu_mem.factored_solver_kwargs(collective_household.get_model)
             if factored
-            else {}
+            else _gpu_mem.contracted_grid_search_kwargs(collective_household.get_model)
         ),
     )
     return model, collective_household.get_params()

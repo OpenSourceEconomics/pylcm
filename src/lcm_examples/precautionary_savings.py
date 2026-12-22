@@ -39,7 +39,7 @@ from lcm.typing import (
     ScalarInt,
     UserParamsNode,
 )
-from lcm_examples import with_lottery_contraction, with_solver
+from lcm_examples import with_solver
 
 type ShockType = Literal["normal_gh", "rouwenhorst", "tauchen"]
 type WealthGridType = Literal["lin", "log", "irreg"]
@@ -88,7 +88,6 @@ def create_model(
     consumption_n_points: int = 7,
     income_n_points: int = 5,
     execution_config: ExecutionConfig | None = None,
-    lottery_contraction: bool = False,
     solver: Solver | None = None,
 ) -> Model:
     """Create the precautionary savings model.
@@ -103,9 +102,8 @@ def create_model(
         consumption_n_points: Number of consumption grid points.
         income_n_points: IID base quadrature nodes or persistent income grid points.
         execution_config: Optional hardware-local execution controls.
-        lottery_contraction: Passed to every regime's `GridSearch` solver.
-        solver: If given, the solver of every regime instead (say
-            `FactoredGridSearch()`).
+        solver: If given, the solver of every regime (say `FactoredGridSearch()` or
+            `GridSearch(lottery_contraction=True)`).
 
     Returns:
         A configured Model instance.
@@ -177,10 +175,7 @@ def create_model(
         edges={"alive": Transition(targets=alive_targets, law=alive_law)},
         regimes=with_solver(
             solver=solver,
-            regimes=with_lottery_contraction(
-                regimes={"alive": alive, "dead": dead},
-                lottery_contraction=lottery_contraction,
-            ),
+            regimes={"alive": alive, "dead": dead},
         ),
         regime_id_class=RegimeId,
         initial_nodes={20: "alive"},
