@@ -18,6 +18,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
   points, so the option counted as infeasible (#707).
 
+### jax 0.12.2 is the minimum version
+
+- pylcm needs `jax>=0.12.2` and `jaxlib>=0.12.2`. On a GPU, jax 0.12.1 can fail to
+  compile the solve of a regime with several members (`RET_CHECK failure
+  (reduce_decomposer.cc)`).
+
 ### `MutualConsent` can let the stayer accept a transfer on equality
 
 - `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the
