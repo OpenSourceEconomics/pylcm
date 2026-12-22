@@ -128,6 +128,42 @@ def test_fixed_and_reserved_storage_sum_per_device_before_the_maximum() -> None:
     assert inventory.resident_bytes(consumes=()) == 114
 
 
+def _inventory_with_live(*, sizes: frozendict[str, int]) -> footprint.ResidentInventory:
+    """One device holding named buffers, of which a candidate may read `"read"`."""
+    return footprint.ResidentInventory(
+        device_ids=(0,),
+        live=frozendict(
+            {
+                frozenset({name}): frozendict(
+                    {name: ArtifactFootprint(bytes_per_device=size, device_ids=(0,))}
+                )
+                for name, size in sizes.items()
+            }
+        ),
+        peer_bytes=frozendict({0: 0}),
+        declared_inputs=("read",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("sizes", "same"),
+    [
+        ({"read": 5, "a": 7, "b": 3}, True),
+        ({"read": 5, "c": 10}, True),
+        ({"read": 5, "a": 7}, False),
+        ({"read": 4, "a": 7, "b": 3}, False),
+        ({"a": 7, "b": 3}, False),
+    ],
+)
+def test_admission_key_follows_every_byte_a_candidate_can_be_charged(
+    *, sizes: dict[str, int], same: bool
+) -> None:
+    """Equal keys need equal unread bytes and equal bytes of each possible read."""
+    reference = _inventory_with_live(sizes=frozendict({"read": 5, "a": 7, "b": 3}))
+    other = _inventory_with_live(sizes=frozendict(sizes))
+    assert (other.admission_key() == reference.admission_key()) is same
+
+
 def _inventory_with_fixed_only_device() -> footprint.ResidentInventory:
     """Workspace on device 1, a fixed owner on device 0, nothing on device 2."""
     return footprint.ResidentInventory(

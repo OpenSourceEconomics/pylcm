@@ -37,7 +37,7 @@ from _lcm.dtypes import (
 from _lcm.grids import ContinuousGrid
 from _lcm.grids.discrete import read_at_codes
 from _lcm.output_roles import OutputRole, in_role, target_role
-from _lcm.params.edges import target_points_name
+from _lcm.params.edges import POINTS, target_grid_param_name
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.probability import (
     is_live,
@@ -4734,7 +4734,7 @@ def _get_raise_landing_counter(
 ) -> _RaiseLandingCounter:
     """Build the per-node counter of one target's raw raise-rule landings."""
     points_params = tuple(
-        target_points_name(target=target, state=state)
+        target_grid_param_name(target=target, state=state, param=POINTS)
         if isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
         else None
         for state, grid in grids

@@ -16,11 +16,13 @@ A source's own kernels evaluate its law and its gated continuations, so they
 bind from the union of the regime's own parameters and its edges' parameters
 (`regime_kernel_params`), which refuses a key the two share.
 
-A source's continuation also interpolates on its targets' grids. A target's grid points
-supplied through the parameters live under the target, `flat_params["old"]` holding
-`wealth__points`; the source may carry a state of the same name on other points. The
-source's kernels therefore read them as `old__wealth__points` (`target_points_name`),
-an entry `materialize_granular_transition_params` adds to the source's flat params.
+A source's continuation also interpolates on its targets' grids and draws from its
+targets' processes. A target's grid points and process parameters supplied through the
+parameters live under the target, `flat_params["old"]` holding `wealth__points` and
+`income__rho`; the source may carry states of the same names with other values. The
+source's kernels therefore read them as `old__wealth__points` and `old__income__rho`
+(`target_grid_param_name`), entries `materialize_granular_transition_params` adds to
+the source's flat params.
 """
 
 from collections.abc import Iterator
@@ -37,6 +39,7 @@ from _lcm.typing import (
     StateName,
 )
 from lcm.exceptions import InvalidNameError
+from lcm.typing import ParameterName
 
 # Root of the edge namespace, in the user's params and in the engine's.
 EDGES = "edges"
@@ -56,9 +59,43 @@ POINTS = "points"
 _EMPTY: FlatRegimeParams = frozendict({})
 
 
-def target_points_name(*, target: RegimeName, state: StateName) -> QualifiedName:
-    """Return the name a source's kernels read a target state's grid points under."""
-    return qname_from_tree_path((target, state, POINTS))
+def target_grid_param_name(
+    *, target: RegimeName, state: StateName, param: ParameterName
+) -> QualifiedName:
+    """Return the name a source's kernels read a target state's grid parameter under.
+
+    The parameter is a grid's `points`, or one of a process's own, such as `rho`.
+    """
+    return qname_from_tree_path((target, state, param))
+
+
+def process_param_names(
+    *,
+    state: StateName,
+    params: tuple[ParameterName, ...],
+    params_regime: RegimeName | None,
+) -> tuple[tuple[QualifiedName, ParameterName], ...]:
+    """Pair the name a kernel reads each of a process's parameters under with its own.
+
+    Args:
+        state: Name of the process state.
+        params: The process's parameters supplied at run time.
+        params_regime: Regime declaring the process, if the kernel's own regime is
+            another one that reaches it, or `None` to read the kernel's own process.
+
+    Returns:
+        Tuple of `(name in the flat params, name in the process)` pairs.
+
+    """
+    return tuple(
+        (
+            qname_from_tree_path((state, param))
+            if params_regime is None
+            else target_grid_param_name(target=params_regime, state=state, param=param),
+            param,
+        )
+        for param in params
+    )
 
 
 def edge_params(

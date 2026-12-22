@@ -57,7 +57,6 @@ from _lcm.solution.feasibility import (
 from _lcm.typing import (
     EconFunctionKwargs,
     RegimeName,
-    StateName,
 )
 from _lcm.utils.dispatchers import map_over_leading_axis
 from lcm.typing import (
@@ -121,7 +120,6 @@ def _get_solve_one_combo_asset_rows(
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _AssetComboRows | BoundedResult[_ConditionalAssetRows],
@@ -155,7 +153,6 @@ def _get_solve_one_combo_asset_rows(
         savings_point_width=savings_point_width,
         stochastic_node_width=stochastic_node_width,
         envelope_cell_width=envelope_cell_width,
-        resolved_process_grids=resolved_process_grids,
     )
 
 
@@ -190,9 +187,6 @@ class _SolveOneComboAssetRows:
 
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
-
-    resolved_process_grids: frozendict[StateName, FloatND]
-    """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
         self,
@@ -234,7 +228,6 @@ class _SolveOneComboAssetRows:
             next_regime_to_continuation=self.next_regime_to_continuation,
             dtype=dtype,
             stochastic_node_width=self.stochastic_node_width,
-            resolved_process_grids=self.resolved_process_grids,
         )
         solve_one_node = _SolveOneNode(
             envelope_cell_width=self.envelope_cell_width,
@@ -244,7 +237,6 @@ class _SolveOneComboAssetRows:
             next_regime_to_continuation=self.next_regime_to_continuation,
             dtype=dtype,
             stochastic_node_width=self.stochastic_node_width,
-            resolved_process_grids=self.resolved_process_grids,
             savings_point_width=self.savings_point_width,
             own_resources_of_state=own_resources_of_state,
             continuation_of_euler_state=continuation_of_euler_state,
@@ -383,9 +375,6 @@ class _SolveOneNode:
 
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
-
-    resolved_process_grids: frozendict[StateName, FloatND]
-    """Solve-time grids of runtime-resolved process states."""
 
     savings_point_width: int | None
     """Tile width of the per-savings-node loop; `None` runs it in one tile."""
@@ -547,7 +536,6 @@ class _SolveOneNode:
             next_regime_to_continuation=self.next_regime_to_continuation,
             dtype=self.dtype,
             stochastic_node_width=self.stochastic_node_width,
-            resolved_process_grids=self.resolved_process_grids,
             economic_continuation=self.economic_continuation,
         )
         child_status = None
@@ -751,7 +739,6 @@ def _asset_candidates_with_direct(
             next_regime_to_continuation=node.next_regime_to_continuation,
             dtype=node.dtype,
             stochastic_node_width=node.stochastic_node_width,
-            resolved_process_grids=node.resolved_process_grids,
         )
         result = first_compute(pieces.savings_nodes[0])
         output = result.output if isinstance(result, BoundedResult) else result
@@ -1022,7 +1009,6 @@ def _continuation_of_euler_state(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: frozendict[StateName, FloatND],
 ) -> ScalarFloat | BoundedResult[ScalarFloat]:
     """Expected continuation with the Euler slot as the grad argument.
 
@@ -1037,7 +1023,6 @@ def _continuation_of_euler_state(
         next_regime_to_continuation=next_regime_to_continuation,
         dtype=dtype,
         stochastic_node_width=stochastic_node_width,
-        resolved_process_grids=resolved_process_grids,
     )
     return expected_continuation(savings_value)
 
@@ -1080,7 +1065,6 @@ def _get_expected_continuation_value(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[[ScalarFloat], ScalarFloat | BoundedResult[ScalarFloat]]:
     """Build the expected-continuation map $W(A)$ for one combo pool.
 
@@ -1104,7 +1088,6 @@ def _get_expected_continuation_value(
             next_regime_to_continuation=next_regime_to_continuation,
             dtype=dtype,
             stochastic_node_width=stochastic_node_width,
-            resolved_process_grids=resolved_process_grids,
             collect_continuation_read_counts=pieces.collect_continuation_read_counts,
         ),
         query_slots_required=bool(pieces.continuation_plan.query_targets),

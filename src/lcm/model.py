@@ -3433,6 +3433,7 @@ class Model:
                 call_id=call_id,
                 gather_checks=self._gather_checks,
             ),
+            executable_cache=self._solve_executable_cache,
             logger=log,
             codes=codes,
             archive=value_archive,
@@ -7048,8 +7049,11 @@ class Model:
                     for regime_name, regime in self._regimes.items()
                 }
             ),
-            target_points=frozendict(
-                {name: regime.target_points for name, regime in self._regimes.items()}
+            target_grid_params=frozendict(
+                {
+                    name: regime.target_grid_params
+                    for name, regime in self._regimes.items()
+                }
             ),
         )
         ordinary_flat_params = flat_params

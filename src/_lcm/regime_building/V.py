@@ -22,7 +22,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.continuous import _clip_grid_value
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.grids.discrete import read_at_codes
-from _lcm.params.edges import target_points_name
+from _lcm.params.edges import POINTS, target_grid_param_name
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.typing import ArrayTree, RegimeName, StateName
@@ -162,7 +162,7 @@ def get_V_interpolator(
             process's whole node axis.
         points_regime: Regime whose value the array holds, if the caller's parameters
             are another regime's: grid points supplied through the parameters are
-            then read under that regime's name (`target_points_name`).
+            then read under that regime's name (`target_grid_param_name`).
 
     Returns:
         A callable that lets you treat the result of pre-calculating a function on the
@@ -582,9 +582,11 @@ def _get_coordinate_finder(
         if grid.pass_points_at_runtime:
             state_name = in_name.removeprefix("next_")
             points_param = (
-                qname_from_tree_path((state_name, "points"))
+                qname_from_tree_path((state_name, POINTS))
                 if points_regime is None
-                else target_points_name(target=points_regime, state=state_name)
+                else target_grid_param_name(
+                    target=points_regime, state=state_name, param=POINTS
+                )
             )
             return _RuntimePointsIrregCoordinateFinder(
                 in_name=in_name, points_param=points_param, off_grid=grid.off_grid

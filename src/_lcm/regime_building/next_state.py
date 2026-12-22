@@ -13,6 +13,7 @@ from dags.tree import qname_from_tree_path
 
 from _lcm.argument_annotations import role_alias
 from _lcm.grids import Grid
+from _lcm.params.edges import process_param_names
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.processes.ar1 import _AR1Process
 from _lcm.processes.iid import _IIDProcess
@@ -510,11 +511,19 @@ def _create_continuous_stochastic_next_func(
 
     if isinstance(grid, _AR1Process):
         return _create_ar1_next_func(
-            qname=qname, state_name=state_name, grid=grid, conditioned=conditioned
+            qname=qname,
+            state_name=state_name,
+            grid=grid,
+            conditioned=conditioned,
+            params_regime=target_regime_name,
         )
     if isinstance(grid, _IIDProcess):
         return _create_iid_next_func(
-            qname=qname, state_name=state_name, grid=grid, conditioned=conditioned
+            qname=qname,
+            state_name=state_name,
+            grid=grid,
+            conditioned=conditioned,
+            params_regime=target_regime_name,
         )
 
     msg = f"Expected _IIDProcess or _AR1Process, got {type(grid)}"
@@ -557,18 +566,18 @@ def _create_ar1_next_func(
     state_name: StateName,
     grid: _AR1Process,
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
+    params_regime: RegimeName | None = None,
 ) -> StochasticNextFunction:
     fixed_params = grid.params
-    runtime_names = tuple(
-        qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
-    )
-    runtime_param_names = tuple(
-        zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
+    runtime_param_names = process_param_names(
+        state=state_name,
+        params=grid.params_to_pass_at_runtime,
+        params_regime=params_regime,
     )
     args = (
         (f"key_{qname}", "PRNGKeyND"),
         (state_name, "ContinuousState"),
-        *((name, "FloatND") for name in runtime_names),
+        *((name, "FloatND") for name, _ in runtime_param_names),
         *(() if conditioned is None else ((conditioned[0].on, "DiscreteState"),)),
     )
     return _AR1NextState(
@@ -633,17 +642,17 @@ def _create_iid_next_func(
     state_name: StateName,
     grid: _IIDProcess,
     conditioned: tuple[StateConditioned, frozendict[str, Float1D]] | None = None,
+    params_regime: RegimeName | None = None,
 ) -> StochasticNextFunction:
     fixed_params = grid.params
-    runtime_names = tuple(
-        qname_from_tree_path((state_name, p)) for p in grid.params_to_pass_at_runtime
-    )
-    runtime_param_names = tuple(
-        zip(runtime_names, grid.params_to_pass_at_runtime, strict=True)
+    runtime_param_names = process_param_names(
+        state=state_name,
+        params=grid.params_to_pass_at_runtime,
+        params_regime=params_regime,
     )
     args = (
         (f"key_{qname}", "PRNGKeyND"),
-        *((name, "FloatND") for name in runtime_names),
+        *((name, "FloatND") for name, _ in runtime_param_names),
         *(() if conditioned is None else ((conditioned[0].on, "DiscreteState"),)),
     )
     return _IIDNextState(

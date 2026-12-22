@@ -251,7 +251,7 @@ def test_nbegm_co_map_slices_each_child_by_remaining_state_name(
         stochastic_flags=(False, False, False),
         stochastic_state_names=(),
         stochastic_node_values=(),
-        process_grid_names=(),
+        process_node_funcs=(),
         weight_keys=(),
         weights_func=None,
         passive_state_names=(),

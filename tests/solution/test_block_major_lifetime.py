@@ -1423,6 +1423,24 @@ def test_block_major_compiles_no_program_per_code(
     ) == _count_compiles(monkeypatch=monkeypatch, model=reference, params=params)
 
 
+@pytest.mark.parametrize("budgeted", [False, True], ids=["unbudgeted", "budgeted"])
+def test_a_repeated_block_major_solve_compiles_nothing(
+    *, monkeypatch: pytest.MonkeyPatch, budgeted: bool
+) -> None:
+    """A model's later solves run the programs its first solve compiled."""
+    model = _long_lived_model(
+        schedule=_BLOCK_MAJOR, budget=_long_value_bytes() // 2 if budgeted else None
+    )
+    changed_params = _LONG_PARAMS | {"discount_factor": 0.9}
+
+    first = _count_compiles(monkeypatch=monkeypatch, model=model, params=_LONG_PARAMS)
+    second = _count_compiles(
+        monkeypatch=monkeypatch, model=model, params=changed_params
+    )
+
+    assert (first > 0, second) == (True, 0)
+
+
 def test_component_programs_keep_the_original_type_code() -> None:
     """A component's bound program evaluates its original code at position zero."""
     model, _ = _workload(name="independent_types", schedule=_BLOCK_MAJOR)

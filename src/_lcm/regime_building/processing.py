@@ -129,10 +129,10 @@ from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
-    POINTS,
     is_gated_cell_slot,
+    process_param_names,
     regime_kernel_params,
-    target_points_name,
+    target_grid_param_name,
 )
 from _lcm.params.processing import get_flat_param_names
 from _lcm.params.regime_template import (
@@ -350,7 +350,7 @@ from lcm.processes import (
     TauchenNormalMixtureAR1Process,
 )
 from lcm.regime import Regime as UserRegime
-from lcm.regime import StateTransitionEntry
+from lcm.regime import StateEntry, StateTransitionEntry
 from lcm.shocks import ShockGroupName
 from lcm.solver_api import (
     EGM_CONTINUATION,
@@ -1033,16 +1033,17 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
-    # A continuation interpolates on its target's grids. The template has an entry
-    # `<state>__points` exactly for a state whose points the parameters supply.
-    regime_to_target_points = frozendict(
+    # A continuation interpolates on its target's grids and draws from its target's
+    # processes. The template lists what the parameters supply for each of them.
+    regime_to_target_grid_params = frozendict(
         {
             regime_name: frozenset(
-                target_points_name(target=target, state=state)
+                target_grid_param_name(target=target, state=state, param=param)
                 for target in frozenset(solve_nested_transitions[regime_name])
                 | frozenset(simulate_nested_transitions[regime_name])
-                for state in user_regimes[target].states
-                if POINTS in regime_to_params_template[target].get(state, {})
+                for state, declaration in user_regimes[target].states.items()
+                if _is_grid_with_params(declaration)
+                for param in regime_to_params_template[target].get(state, {})
             )
             for regime_name in user_regimes
         }
@@ -1056,7 +1057,7 @@ def prepare_regime_builder(
                 ],
                 edge_params_template=regime_to_edge_params_template[regime_name],
             )
-            | regime_to_target_points[regime_name]
+            | regime_to_target_grid_params[regime_name]
             for regime_name in user_regimes
         }
     )
@@ -1119,7 +1120,7 @@ def prepare_regime_builder(
         regime_names_to_ids=regime_names_to_ids,
         regime_to_flat_param_names=regime_to_flat_param_names,
         regime_to_granular_param_expansions=regime_to_granular_param_expansions,
-        regime_to_target_points=regime_to_target_points,
+        regime_to_target_grid_params=regime_to_target_grid_params,
         regime_to_params_template=regime_to_params_template,
         regime_to_edge_params_template=regime_to_edge_params_template,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
@@ -1344,7 +1345,7 @@ class RegimeParameterMetadata:
     regime_params_template: RegimeParamsTemplate
     edge_params_template: EdgeParamsTemplate
     granular_param_expansions: frozendict[FunctionName, tuple[str, ...]]
-    target_points: frozenset[QualifiedName]
+    target_grid_params: frozenset[QualifiedName]
     active_periods: tuple[int, ...]
     required_periods: tuple[int, ...]
 
@@ -1436,8 +1437,8 @@ class _CanonicalRegimeBuilder:
     ]
     """Immutable mapping of regime names to their coarse-key granular qname prefixes."""
 
-    regime_to_target_points: frozendict[RegimeName, frozenset[QualifiedName]]
-    """Immutable mapping of regime names to their targets' supplied grid points."""
+    regime_to_target_grid_params: frozendict[RegimeName, frozenset[QualifiedName]]
+    """Immutable mapping of regime names to their targets' supplied grid parameters."""
 
     regime_to_params_template: frozendict[RegimeName, RegimeParamsTemplate]
     """Immutable mapping of regime names to their parameter templates."""
@@ -1764,7 +1765,7 @@ class _CanonicalRegimeBuilder:
             simulation=simulation,
             stochastic_state_transitions=stochastic_state_transitions,
             granular_param_expansions=granular_param_expansions,
-            target_points=self.regime_to_target_points[regime_name],
+            target_grid_params=self.regime_to_target_grid_params[regime_name],
             has_taste_shocks=user_regime.taste_shocks is not None,
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             declared_state_order=user_regime.state_order,
@@ -3893,14 +3894,12 @@ def _state_handoff_errors(
                     # has to be placed on the target's support from inside the
                     # source's Bellman equation -- as the process's own
                     # unconditional weights without an entry law, and as a
-                    # coordinate on its nodes with one. Either way that support
-                    # is built where only the source's parameters are readable,
-                    # so a law the target parameterizes at runtime cannot be
-                    # entered at all. A source holding the same process places
-                    # nothing: the process transitions under its own law.
+                    # coordinate on its nodes with one. The model build does so
+                    # for a law fixed at construction only. A source holding the
+                    # same process places nothing: the process transitions under
+                    # the target's law, with the target's parameters.
                     #
-                    # Holding is decided on the solve laws, in either phase.
-                    # They name the runtime parameters both regimes read, and a
+                    # Holding is decided on the solve laws, in either phase. A
                     # simulation law or draw mode only changes how the carried
                     # value is realized, not whether the source carries it.
                     if isinstance(
@@ -4105,13 +4104,10 @@ def _runtime_param_entry_error(
     """Return an error if an entered process needs runtime parameters.
 
     Entering a process means placing the next value on the target's support
-    from inside the *source's* Bellman equation, which reads only the source's
-    own parameters — as the process's unconditional weights without an entry
-    law, and as a coordinate on its nodes with one. A law supplied at runtime
-    therefore has no value the source can read: restating it under the source
-    would create a second knob for one law, free to disagree with the nodes the
-    target's value function is built on. Entry is available for a law fixed at
-    construction, whether through the process constructor or `fixed_params`.
+    from inside the *source's* Bellman equation — as the process's unconditional
+    weights without an entry law, and as a coordinate on its nodes with one.
+    Entry is available for a law fixed at construction, whether through the
+    process constructor or `fixed_params`.
 
     Args:
         phase_name: Phase whose slices are being checked.
@@ -4139,8 +4135,8 @@ def _runtime_param_entry_error(
         f"target '{target}' retains a {status.name} edge. The target declares "
         f"stochastic process '{state_name}', which the source does not carry, "
         f"so entering it means placing the next value on that process's own "
-        f"support. That support is built in '{source}', which reads only its "
-        f"own parameters, but '{state_name}' passes {named} at runtime. Fix "
+        f"support. That support has to be known when the model is built, but "
+        f"'{state_name}' passes {named} at runtime. Fix "
         f"'{state_name}' at construction — in the process itself or through "
         f"`Model(fixed_params=...)` — declare it on '{source}', or narrow the "
         f"transition's static target support."
@@ -7354,6 +7350,7 @@ def _process_regime_core(
                 clip_coordinate=phase_name == "simulation"
                 and grid.simulated_draws == "nodes",
                 source_grid=all_grids[source_regime_name].get(process),
+                params_regime=user_regime,
             )
             for (user_regime, process), grid in carried_process_grids.items()
         }
@@ -7365,7 +7362,7 @@ def _process_regime_core(
         }
         | {
             f"weight_{user_regime}__next_{process}": _get_entry_weights_for_process(
-                name=process, grid=grid
+                name=process, grid=grid, params_regime=user_regime
             )
             for (user_regime, process), grid in entered_process_grids.items()
         }
@@ -8437,6 +8434,16 @@ def _build_validation_regime_transition_probs(
     )
 
 
+def _is_grid_with_params(declaration: StateEntry) -> bool:
+    """Whether a state's grid can take points or process parameters at run time.
+
+    A carried state's solve-phase function has parameters under the state's name too,
+    but they are not a grid's.
+    """
+    solve = declaration.solve if isinstance(declaration, Phased) else declaration
+    return isinstance(solve, IrregSpacedGrid | _ContinuousStochasticProcess)
+
+
 def _extract_phase_transitions(*, phase_slice: RegimePhaseSpec) -> _TransitionBundles:
     """Transpose one canonical phase slice into per-target transition bundles.
 
@@ -9172,6 +9179,7 @@ def _get_weights_func_for_process(
     grids: frozendict[StateOrActionName, Grid] = frozendict({}),
     clip_coordinate: bool = False,
     source_grid: Grid | None = None,
+    params_regime: RegimeName | None = None,
 ) -> Callable[..., FloatND]:
     """Get the function returning a process's transition row at its current value.
 
@@ -9207,6 +9215,8 @@ def _get_weights_func_for_process(
         clip_coordinate: Whether to clip the current value to the outer nodes.
         source_grid: The source regime's declaration of the state, whose nodes the
             current value takes in a solve.
+        params_regime: The target, whose parameters give the process's law at run
+            time, or `None` for a draw from the source's own process.
 
     """
     sc = grid.state_conditioned
@@ -9215,23 +9225,36 @@ def _get_weights_func_for_process(
         # the offending state.
         return _get_conditioned_weights_func(name=name, grid=grid, sc=sc, grids=grids)
     if isinstance(grid, _IIDProcess):
-        return _get_entry_weights_for_process(name=name, grid=grid)
+        return _get_entry_weights_for_process(
+            name=name, grid=grid, params_regime=params_regime
+        )
 
     clip = clip_coordinate or grid.off_grid in ("clip_lookup", "clip_state")
     if not isinstance(grid, RouwenhorstAR1Process):
-        return _get_process_row_func(name=name, grid=grid, read="law", clip=clip)
+        return _get_process_row_func(
+            name=name, grid=grid, read="law", clip=clip, params_regime=params_regime
+        )
     extends = not clip and grid.off_grid == "extrapolate" and grid.n_points > 1
     return _get_process_row_func(
         name=name,
         grid=grid,
         read="edge",
         clip=clip,
+        params_regime=params_regime,
         edge_rows=EdgeRows(
             neighbour=_get_process_row_func(
-                name=name, grid=grid, read="neighbour", clip=clip
+                name=name,
+                grid=grid,
+                read="neighbour",
+                clip=clip,
+                params_regime=params_regime,
             ),
             distance=_get_process_row_func(
-                name=name, grid=grid, read="distance", clip=clip
+                name=name,
+                grid=grid,
+                read="distance",
+                clip=clip,
+                params_regime=params_regime,
             ),
             in_solve=not (
                 isinstance(source_grid, _ContinuousStochasticProcess)
@@ -9250,6 +9273,7 @@ def _get_process_row_func(
     read: Literal["law", "edge", "neighbour", "distance"],
     clip: bool,
     edge_rows: EdgeRows | None = None,
+    params_regime: RegimeName | None = None,
 ) -> Callable[..., FloatND]:
     """Get one read of a process's transition rows at a current value.
 
@@ -9264,19 +9288,23 @@ def _get_process_row_func(
 
     With `clip`, the value is clipped to the outer nodes before it is read. With
     `edge_rows`, the function carries them as its `edge_rows` attribute, from which
-    the continuation extends linearly beyond the nodes.
+    the continuation extends linearly beyond the nodes. Parameters supplied at run
+    time are read as those of `params_regime` (`process_param_names`).
     """
     n_points = grid.n_points
     fixed_params = dict(grid.params)
-    runtime_param_names = {
-        qname_from_tree_path((name, p)): p for p in grid.params_to_pass_at_runtime
-    }
+    runtime_param_names = process_param_names(
+        state=name, params=grid.params_to_pass_at_runtime, params_regime=params_regime
+    )
     fixed_law = (
         None
         if runtime_param_names
         else (grid.get_gridpoints(), grid.get_transition_probs())
     )
-    args = {name: "ContinuousState", **dict.fromkeys(runtime_param_names, "FloatND")}
+    args = {
+        name: "ContinuousState",
+        **{qname: "FloatND" for qname, _ in runtime_param_names},
+    }
 
     @with_signature(args=args, return_annotation="FloatND", enforce=False)
     def row_func(*a: FloatND, **kwargs: FloatND) -> Float1D:  # noqa: ARG001
@@ -9284,7 +9312,7 @@ def _get_process_row_func(
         # boundary cast; `kwargs` arrive as JAX tracers from JIT.
         process_kw: dict[str, FloatND | IntND] = {
             **fixed_params,
-            **{raw: kwargs[qn] for qn, raw in runtime_param_names.items()},
+            **{raw: kwargs[qn] for qn, raw in runtime_param_names},
         }
         if fixed_law is None:
             gridpoints = grid.compute_gridpoints(**process_kw)
@@ -9345,30 +9373,33 @@ def _get_next_for_process(*, grid: Float1D) -> Callable[..., IntND]:
 
 
 def _get_entry_weights_for_process(
-    *, name: str, grid: _IIDProcess
+    *, name: str, grid: _IIDProcess, params_regime: RegimeName | None = None
 ) -> Callable[..., FloatND]:
     """Get the weights of an unconditioned IID process.
 
     Every row of an IID transition matrix is the same unconditional
     distribution, so the weights are row zero and no current value is needed to
     choose the row. This serves a source that carries the process as much as
-    one that enters it.
+    one that enters it. Parameters supplied at run time are read as those of
+    `params_regime` (`process_param_names`).
     """
     if grid.params_to_pass_at_runtime:
         fixed_params = dict(grid.params)
-        runtime_param_names = {
-            qname_from_tree_path((name, p)): p for p in grid.params_to_pass_at_runtime
-        }
+        runtime_param_names = process_param_names(
+            state=name,
+            params=grid.params_to_pass_at_runtime,
+            params_regime=params_regime,
+        )
 
         @with_signature(
-            args=dict.fromkeys(runtime_param_names, "FloatND"),
+            args={qname: "FloatND" for qname, _ in runtime_param_names},
             return_annotation="FloatND",
             enforce=False,
         )
         def entry_weights_runtime(*a: FloatND, **kwargs: FloatND) -> Float1D:  # noqa: ARG001
             process_kw: dict[str, FloatND | IntND] = {
                 **fixed_params,
-                **{raw: kwargs[qn] for qn, raw in runtime_param_names.items()},
+                **{raw: kwargs[qn] for qn, raw in runtime_param_names},
             }
             return grid.compute_transition_probs(**process_kw)[0]
 
@@ -9424,7 +9455,7 @@ def _get_explicit_entry_weights_for_process(
     Args:
         grid: The target's process grid, whose law is fixed at construction —
             `_state_handoff_errors` rejects entry into a runtime-parameterized
-            one, because the source cannot read the target's parameters.
+            one.
         entry_law: The source's declared law for this state. Read only while the
             model builds, to reject a state-independent out-of-support value.
         physical_name: Unqualified `next_<state>` name under which the target's

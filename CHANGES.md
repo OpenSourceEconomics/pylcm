@@ -14,6 +14,23 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   budget that does not hold one code's values and one chunk of agents is refused before
   anything is solved, with the usual remedies (#711).
 
+### A repeated block-major solve compiles nothing
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
+  between calls, as under the default schedule. Every `solve`, `simulate` and
+  `run_component_job` used to compile all of them again.
+
+### A repeated call starts from the widths the first call admitted
+
+- Under a device-memory budget that refuses a program's full width, `solve` and
+  `simulate` no longer repeat the width search on every call. The model keeps the widths
+  its most recent plans admitted. A call with the same programs, budget, width policy,
+  devices and bytes kept on the device evaluates each program once, at the kept width,
+  and still admits it against the budget. If any of these differs, the widths are
+  searched again, so the selected widths are those of a first call (#657).
+- The search of a first call no longer compares each refused width with every program
+  evaluated before it.
+
 ### Grid points supplied in `params` belong to the regime that declares them
 
 - Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
@@ -26,6 +43,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - An outside option of a composition action now uses the action points that `params` or
   `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
   points, so the option counted as infeasible (#707).
+
+### Process parameters supplied in `params` belong to the regime that declares them
+
+- Two regimes may carry a process of the same name, leave parameters such as `rho`,
+  `sigma` or `mu` to `params`, and get different values. On the way from one regime to
+  the other, the solve weighted next period's shock with the current regime's values,
+  and the simulation drew it from them, so values, choices and panels were wrong without
+  an error. The process of the regime the agent enters now governs the draw, as it
+  always did for parameters in the process itself or in `fixed_params`. This holds for
+  every solver. `DCEGM` also read the current regime's nodes in next period's
+  `resources`; it now reads those of the regime the agent enters.
 
 ### `lcm.typing` exports a type for read-only NumPy arrays
 

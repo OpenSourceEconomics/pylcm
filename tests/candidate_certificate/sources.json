@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "d085c9c37be354387facd6c72742c023acc6193bbafb1e6a7ad53d78198fdb69",
+  "source_inventory_sha256": "c24824765f3bbec201eb01245f85c3cdb931a262676c30b5ea83ca63964dab40",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -46,7 +46,7 @@
     },
     {
       "path": "src/_lcm/egm/asset_row.py",
-      "sha256": "2554efa7c35911645c90fa9d9a40fcb369ae2728960698b7faeae5dd311921db"
+      "sha256": "f49d601446d7b0f8aeef938ad4a5d348bfb751537592c5051ffd3b1163f7125c"
     },
     {
       "path": "src/_lcm/egm/budget.py",
@@ -58,7 +58,7 @@
     },
     {
       "path": "src/_lcm/egm/continuation.py",
-      "sha256": "97579feef59691ce7e2edaa449372b590c29e5f8792d6255d2f99770eb4c6c85"
+      "sha256": "f2bf238c22a788ed62a2699fc7573290fcd6bb60827d412d61dee502ebd631b2"
     },
     {
       "path": "src/_lcm/egm/dcegm_query.py",
@@ -158,11 +158,11 @@
     },
     {
       "path": "src/_lcm/egm/step.py",
-      "sha256": "60e33ec4ea7a87f7142c6d727af068b1d5f46d8ead638ad3a7ef7b8461f07635"
+      "sha256": "be32489b8239111556f5d3c9e663f11af80d0c980f14c95a25b5ab0f0b04f843"
     },
     {
       "path": "src/_lcm/egm/step_core.py",
-      "sha256": "dc20b804cee900e2fe9a51a7210c039bf1af7eb22025c954882f2907d1eac187"
+      "sha256": "db4d6848a5e5b2ad1bbee21b01b0e76f074e86ba23c7c76a5ce5a4c07b7d393f"
     },
     {
       "path": "src/_lcm/egm/upper_envelope/__init__.py",
@@ -178,7 +178,7 @@
     },
     {
       "path": "src/_lcm/engine.py",
-      "sha256": "d79bec7d4e5bf541e58d958c7d8157148eabc1c055b958686da25254271351c0"
+      "sha256": "1643d868d957553c6e7bb47ce606abe856856101aabbaaced4c048a8b2035eee"
     },
     {
       "path": "src/_lcm/execution/abstract_program_inputs.py",
@@ -198,7 +198,7 @@
     },
     {
       "path": "src/_lcm/execution/footprint.py",
-      "sha256": "efa71dcbb3b3ce03fe6114a5d21b2048ef80752069464e41a70b7615cbfee063"
+      "sha256": "0aa0b348c3df372743aabe382c69b49ea78b4d012089ac1d31ea5c4b5c894722"
     },
     {
       "path": "src/_lcm/execution/internal_outputs.py",
@@ -262,7 +262,7 @@
     },
     {
       "path": "src/_lcm/model_processing.py",
-      "sha256": "b38b6c622121663f61a3733112ab7cb87fb63bb3c54948d43a26c988a6a76f5d"
+      "sha256": "fe4d4cc0d7a23bdf7680e030197c5c42ee9c206eab42c90fe85136378f602651"
     },
     {
       "path": "src/_lcm/optimization/golden_section.py",
@@ -274,7 +274,7 @@
     },
     {
       "path": "src/_lcm/params/processing.py",
-      "sha256": "ff5472a303961483e004c5c0eebc20ef982a8fbcbf50d28631d563a6aaae3097"
+      "sha256": "cd51fbec3db31954eeac6b3ea14d2efd0e43314ccdf643bba2a5fd4b2f2e1759"
     },
     {
       "path": "src/_lcm/params/regime_template.py",
@@ -318,7 +318,7 @@
     },
     {
       "path": "src/_lcm/regime_building/Q_and_F.py",
-      "sha256": "60e9fb0a2cc5a5e4825bfacbbfb41d145bf5b8a744af1baecf3f03f96c96c5eb"
+      "sha256": "c351ebe043ff18cce5757a0fa260f121c69bfe9a57d2018d33022304b0183c46"
     },
     {
       "path": "src/_lcm/regime_building/age_normalization.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "009faf430054ad911d0ad9ae84d351904356d3517b85fa91d4bb3bf4f0eb77a2"
+      "sha256": "6e9b4a333666b0fd7e30c36c7e4d63105001b780c65228d2827a9eba76510a69"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -542,7 +542,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "fd2130fc032f9c5e1c1e0ef94ddaba711a6d2dfd81c6465c5c704017b9d36979"
+      "sha256": "6ee52d54b4b09f9579096f989b636aff15ef7c810a2d5f6c800d857bb8e40586"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "e99328a44b8d9f945fdb09a4dfdf965439d79736294de4bf65eb3b944b8cfcb6"
+      "sha256": "ecf30a817242000d72eb5c3f04e6b16cf3f138dcfbe8a29199049c34ce7d4197"
     },
     {
       "path": "src/lcm/processes.py",
