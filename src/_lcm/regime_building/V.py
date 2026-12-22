@@ -22,9 +22,10 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.continuous import _clip_grid_value
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.grids.discrete import read_at_codes
+from _lcm.params.edges import target_points_name
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.ndimage import map_coordinates
-from _lcm.typing import ArrayTree, StateName
+from _lcm.typing import ArrayTree, RegimeName, StateName
 from _lcm.utils.functools import all_as_kwargs
 from _lcm.variables import from_regime, get_grids
 from lcm.grids import DiscreteGrid, IrregSpacedGrid
@@ -97,6 +98,7 @@ def get_V_interpolator(
     co_map_state_names: tuple[StateName, ...] = (),
     interpolate_process_axes: bool = False,
     entered_process_names: tuple[StateName, ...] = (),
+    points_regime: RegimeName | None = None,
 ) -> Callable[..., FloatND]:
     """Create a function representation of a value function array.
 
@@ -158,6 +160,9 @@ def get_V_interpolator(
             are interpolated at that value instead of indexed, so the caller passes
             the value itself and the cost is one interpolation rather than the
             process's whole node axis.
+        points_regime: Regime whose value the array holds, if the caller's parameters
+            are another regime's: grid points supplied through the parameters are
+            then read under that regime's name (`target_points_name`).
 
     Returns:
         A callable that lets you treat the result of pre-calculating a function on the
@@ -223,6 +228,7 @@ def get_V_interpolator(
             funcs[f"__{var}_coord__"] = _get_coordinate_finder(
                 in_name=state_prefix + var,
                 grid=grid_spec,
+                points_regime=points_regime,
             )
 
         # An entered process keeps its axis in the array, and the lookup removes
@@ -552,6 +558,7 @@ def _get_coordinate_finder(
     *,
     in_name: str,
     grid: ContinuousGrid,
+    points_regime: RegimeName | None = None,
 ) -> Callable[..., FloatND]:
     """Create a function that translates a value into coordinates on a grid.
 
@@ -563,6 +570,8 @@ def _get_coordinate_finder(
             passed into the resulting function.
         grid: The continuous grid on which the value is to be translated into
             coordinates.
+        points_regime: Regime whose name qualifies points supplied through the
+            parameters, or `None` to read them under the state's name alone.
 
     Returns:
         A callable with keyword-only argument [in_name] that translates a value into
@@ -572,7 +581,11 @@ def _get_coordinate_finder(
     if isinstance(grid, IrregSpacedGrid):
         if grid.pass_points_at_runtime:
             state_name = in_name.removeprefix("next_")
-            points_param = qname_from_tree_path((state_name, "points"))
+            points_param = (
+                qname_from_tree_path((state_name, "points"))
+                if points_regime is None
+                else target_points_name(target=points_regime, state=state_name)
+            )
             return _RuntimePointsIrregCoordinateFinder(
                 in_name=in_name, points_param=points_param, off_grid=grid.off_grid
             )

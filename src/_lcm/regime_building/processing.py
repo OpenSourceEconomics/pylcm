@@ -130,6 +130,7 @@ from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
     is_gated_cell_slot,
+    names_points,
     regime_kernel_params,
 )
 from _lcm.params.processing import get_flat_param_names
@@ -1031,6 +1032,14 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
+    # Every regime's kernels receive all regimes' supplied grid points, named with the
+    # regime (`regime_kernel_params`).
+    target_points = frozenset(
+        qname_from_tree_path((regime_name, name))
+        for regime_name in user_regimes
+        for name in get_flat_param_names(regime_to_params_template[regime_name])
+        if names_points(name)
+    )
     regime_to_flat_param_names = frozendict(
         {
             regime_name: _engine_flat_param_names(
@@ -1040,6 +1049,7 @@ def prepare_regime_builder(
                 ],
                 edge_params_template=regime_to_edge_params_template[regime_name],
             )
+            | target_points
             for regime_name in user_regimes
         }
     )
@@ -1493,9 +1503,6 @@ class _CanonicalRegimeBuilder:
         spec = self.specs[regime_name]
         regime_params_template = self.regime_to_params_template[regime_name]
         edge_params_template = self.regime_to_edge_params_template[regime_name]
-        granular_param_expansions = self.regime_to_granular_param_expansions[
-            regime_name
-        ]
 
         # Resolve the regime's Pareto weights once (equal weights when
         # undeclared) and thread the member names / weights into both
@@ -1569,7 +1576,6 @@ class _CanonicalRegimeBuilder:
             state_grids=self.state_grids,
             regime_params_template=regime_params_template,
             edge_params_template=edge_params_template,
-            granular_param_expansions=granular_param_expansions,
             regime_to_flat_param_names=self.regime_to_flat_param_names,
             regime_names_to_ids=self.regime_names_to_ids,
             variables=self.regime_to_variables[regime_name],
@@ -1688,7 +1694,7 @@ class _CanonicalRegimeBuilder:
             state_grids=self.state_grids,
             regime_params_template=regime_params_template,
             edge_params_template=edge_params_template,
-            granular_param_expansions=granular_param_expansions,
+            flat_param_names=self.regime_to_flat_param_names[regime_name],
             regime_names_to_ids=self.regime_names_to_ids,
             variables=self.regime_to_variables[regime_name],
             simulation_variables=simulate_variables_from_regime(
@@ -4504,7 +4510,6 @@ def _prepare_solution_phase(
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
@@ -4593,7 +4598,6 @@ def _prepare_solution_phase(
         state_grids=state_grids,
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
-        granular_param_expansions=granular_param_expansions,
         regime_to_flat_param_names=regime_to_flat_param_names,
         regime_names_to_ids=regime_names_to_ids,
         variables=variables,
@@ -4644,7 +4648,6 @@ def _prepare_numerical_solution_phase(
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
@@ -4728,11 +4731,7 @@ def _prepare_numerical_solution_phase(
     if query_model is not None:
         solver = _solver_with_query_authority(solver=solver, query_model=query_model)
         post_decision_bounds = (query_model.authority.bound,)
-    flat_param_names = _engine_flat_param_names(
-        regime_params_template=regime_params_template,
-        granular_param_expansions=granular_param_expansions,
-        edge_params_template=edge_params_template,
-    )
+    flat_param_names = regime_to_flat_param_names[regime_name]
 
     routing_functions, routing_constraints = _canonical_constraint_routing_inputs(
         query_model=query_model,
@@ -5943,7 +5942,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
+    flat_param_names: frozenset[QualifiedName],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
     simulation_variables: Variables,
@@ -6007,8 +6006,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_grids: Immutable mapping of regime names to the Grid spec objects
             of their states only, which is what a target offers a source to enter.
         regime_params_template: The regime's parameter template.
-        granular_param_expansions: Immutable mapping of coarse-template law
-            keys to granular qname prefixes.
+        flat_param_names: The names the regime's kernels bind parameters under.
         regime_names_to_ids: Immutable mapping of regime names to integer indices.
         variables: States and actions of the regime with kind/topology/process tags.
         simulation_variables: Simulate-phase variables (solve variables plus
@@ -6075,12 +6073,6 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         dict(spec.simulation.functions)
         | {name: spec.solution.functions[name] for name in carried_only}
     )
-    flat_param_names = _engine_flat_param_names(
-        regime_params_template=regime_params_template,
-        granular_param_expansions=granular_param_expansions,
-        edge_params_template=edge_params_template,
-    )
-
     routing = _route_constraints(
         constraint_order=user_regime.constraint_order,
         constraints=spec.simulation.constraints,

@@ -25,7 +25,6 @@ from dags import (
     get_annotations,
     with_signature,
 )
-from dags.tree import qname_from_tree_path
 
 from _lcm.certainty_equivalent import (
     CertaintyEquivalent,
@@ -38,6 +37,7 @@ from _lcm.dtypes import (
 from _lcm.grids import ContinuousGrid
 from _lcm.grids.discrete import read_at_codes
 from _lcm.output_roles import OutputRole, in_role, target_role
+from _lcm.params.edges import target_points_name
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.probability import (
     is_live,
@@ -2445,6 +2445,7 @@ def _get_compute_CE(
                 v_interpolation_info=regime_to_v_interpolation_info[target_regime_name],
                 state_prefix="next_",
                 V_arr_name="next_V_arr",
+                points_regime=target_regime_name,
             ),
             V_arr_name="next_V_arr",
             n_channels=spec.n_channels,
@@ -4145,6 +4146,7 @@ def _build_target_continuation(
         entered_process_names=tuple(
             name.removeprefix("next_") for name in basis_variables
         ),
+        points_regime=target_regime_name,
     )
 
     # A law reading one of this target's own draws has one value per node, so it
@@ -4630,7 +4632,9 @@ def _plan_landing_counting(
         raise ModelInitializationError(msg)
     counter: Callable[..., IntND] | None = None
     if landing_grids:
-        counter = _get_raise_landing_counter(grids=landing_grids)
+        counter = _get_raise_landing_counter(
+            target=target_regime_name, grids=landing_grids
+        )
         if draw_resolution.draw_dependent_names:
             counter = _get_interpolator_resolving_draws(
                 next_V_interpolator=counter,
@@ -4726,11 +4730,11 @@ def _count_outside_grid(*, values: FloatND, points: Float1D) -> IntND:
 
 
 def _get_raise_landing_counter(
-    *, grids: tuple[tuple[StateName, ContinuousGrid], ...]
+    *, target: RegimeName, grids: tuple[tuple[StateName, ContinuousGrid], ...]
 ) -> _RaiseLandingCounter:
     """Build the per-node counter of one target's raw raise-rule landings."""
     points_params = tuple(
-        qname_from_tree_path((state, "points"))
+        target_points_name(target=target, state=state)
         if isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
         else None
         for state, grid in grids

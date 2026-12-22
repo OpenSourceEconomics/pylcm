@@ -5,6 +5,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Grid points supplied in `params` belong to the regime that declares them
+
+- Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
+  get different points in `params` or `fixed_params`. `GridSearch` used to read the next
+  regime's value on the current regime's points, so values and choices were wrong
+  without an error. The simulation and `lookup_policy` did so for `FactoredGridSearch`
+  as well. Every read of the next regime's value now uses that regime's points, also
+  for an `AdditiveShockTransition` and for `off_grid="raise"`. If the current regime does
+  not carry the state, the solve no longer stops with a `KeyError` (#703).
+- An outside option of a composition action now uses the action points that `params` or
+  `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
+  points, so the option counted as infeasible (#707).
+
 ### `MutualConsent` can let the stayer accept a transfer on equality
 
 - `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the

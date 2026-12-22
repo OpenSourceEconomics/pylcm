@@ -526,7 +526,9 @@ class LazyGroupProgram:
                 next_regime_to_V_arr=next_regime_to_V_arr,
                 flat_params=flat_params,
                 solve_grids=SolveGrids(
-                    regime=self.build.regime_name, grids=frozendict(grids)
+                    regime=self.build.regime_name,
+                    grids=frozendict(grids),
+                    params=Params(flat=flat_params),
                 ),
             )
             return (value if self.collective else value[..., None]), invalid

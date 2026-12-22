@@ -15,14 +15,26 @@ rest of that path joined by `QNAME_DELIMITER`, e.g.
 A source's own kernels evaluate its law and its gated continuations, so they
 bind from the union of the regime's own parameters and its edges' parameters
 (`regime_kernel_params`), which refuses a key the two share.
+
+A source's continuation also interpolates on its targets' grids. A target's grid points
+supplied through the parameters live under the target, `flat_params["old"]` holding
+`wealth__points`; the source may carry a state of the same name on other points. The
+source's kernels therefore read them as `old__wealth__points` (`target_points_name`).
 """
 
 from collections.abc import Iterator
 from typing import cast
 
-from dags.tree import tree_path_from_qname
+from dags.tree import QNAME_DELIMITER, qname_from_tree_path, tree_path_from_qname
 
-from _lcm.typing import FlatEdgeParams, FlatParams, FlatRegimeParams, RegimeName
+from _lcm.typing import (
+    FlatEdgeParams,
+    FlatParams,
+    FlatRegimeParams,
+    QualifiedName,
+    RegimeName,
+    StateName,
+)
 from lcm.exceptions import InvalidNameError
 
 # Root of the edge namespace, in the user's params and in the engine's.
@@ -37,7 +49,38 @@ FALLBACK = "fallback"
 # A predicate or route slot sits at least at `<target>__<entry>__<param>`.
 _MIN_GATED_SLOT_DEPTH = 3
 
+# Last path segment of a grid's points supplied through the parameters.
+POINTS = "points"
+_POINTS_SUFFIX = QNAME_DELIMITER + POINTS
+
 _EMPTY: FlatRegimeParams = frozendict({})
+
+
+def target_points_name(*, target: RegimeName, state: StateName) -> QualifiedName:
+    """Return the name a source's kernels read a target state's grid points under."""
+    return qname_from_tree_path((target, state, POINTS))
+
+
+def names_points(key: QualifiedName) -> bool:
+    """Return whether a regime's own flat key may name a grid's supplied points.
+
+    A function's argument called `points` has a key of the same form, which only
+    makes the kernels receive a value that none of them reads.
+    """
+    return key.endswith(_POINTS_SUFFIX) and key.count(QNAME_DELIMITER) == 1
+
+
+def _points_by_regime(*, flat_params: FlatParams) -> FlatRegimeParams:
+    """Return every regime's supplied grid points, each named with its regime."""
+    return frozendict(
+        {
+            qname_from_tree_path((name, key)): value
+            for name, params in flat_params.items()
+            if name != EDGES
+            for key, value in cast("FlatRegimeParams", params).items()
+            if names_points(key)
+        }
+    )
 
 
 def edge_params(
@@ -69,14 +112,16 @@ def regime_kernel_params(
 
     A source's kernels evaluate its regime-transition law and gate its gated
     continuations, so they read the regime's own parameters and its edges'
-    parameters, by key.
+    parameters, by key. They interpolate on the targets' grids as well, so they
+    read every regime's supplied grid points, named with the regime.
 
     Args:
         flat_params: The engine's params.
         regime_name: The regime whose kernels are being called.
 
     Returns:
-        The regime's own flat params, extended by its edges' flat params.
+        The regime's own flat params, extended by the supplied grid points of all
+        regimes and by its edges' flat params.
 
     Raises:
         InvalidNameError: If a key names both one of the regime's own parameters
@@ -84,6 +129,8 @@ def regime_kernel_params(
 
     """
     own = cast("FlatRegimeParams", flat_params.get(regime_name, _EMPTY))
+    if points := _points_by_regime(flat_params=flat_params):
+        own = frozendict({**own, **points})
     edges = edge_params(flat_params=flat_params, source=regime_name)
     if not edges:
         return own
