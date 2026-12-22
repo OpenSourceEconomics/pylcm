@@ -129,9 +129,10 @@ from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
+    POINTS,
     is_gated_cell_slot,
-    names_points,
     regime_kernel_params,
+    target_points_name,
 )
 from _lcm.params.processing import get_flat_param_names
 from _lcm.params.regime_template import (
@@ -1032,13 +1033,19 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
-    # Every regime's kernels receive all regimes' supplied grid points, named with the
-    # regime (`regime_kernel_params`).
-    target_points = frozenset(
-        qname_from_tree_path((regime_name, name))
-        for regime_name in user_regimes
-        for name in get_flat_param_names(regime_to_params_template[regime_name])
-        if names_points(name)
+    # A continuation interpolates on its target's grids. The template has an entry
+    # `<state>__points` exactly for a state whose points the parameters supply.
+    regime_to_target_points = frozendict(
+        {
+            regime_name: frozenset(
+                target_points_name(target=target, state=state)
+                for target in frozenset(solve_nested_transitions[regime_name])
+                | frozenset(simulate_nested_transitions[regime_name])
+                for state in user_regimes[target].states
+                if POINTS in regime_to_params_template[target].get(state, {})
+            )
+            for regime_name in user_regimes
+        }
     )
     regime_to_flat_param_names = frozendict(
         {
@@ -1049,7 +1056,7 @@ def prepare_regime_builder(
                 ],
                 edge_params_template=regime_to_edge_params_template[regime_name],
             )
-            | target_points
+            | regime_to_target_points[regime_name]
             for regime_name in user_regimes
         }
     )
@@ -1112,6 +1119,7 @@ def prepare_regime_builder(
         regime_names_to_ids=regime_names_to_ids,
         regime_to_flat_param_names=regime_to_flat_param_names,
         regime_to_granular_param_expansions=regime_to_granular_param_expansions,
+        regime_to_target_points=regime_to_target_points,
         regime_to_params_template=regime_to_params_template,
         regime_to_edge_params_template=regime_to_edge_params_template,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
@@ -1336,6 +1344,7 @@ class RegimeParameterMetadata:
     regime_params_template: RegimeParamsTemplate
     edge_params_template: EdgeParamsTemplate
     granular_param_expansions: frozendict[FunctionName, tuple[str, ...]]
+    target_points: frozenset[QualifiedName]
     active_periods: tuple[int, ...]
     required_periods: tuple[int, ...]
 
@@ -1426,6 +1435,9 @@ class _CanonicalRegimeBuilder:
         RegimeName, frozendict[FunctionName, tuple[str, ...]]
     ]
     """Immutable mapping of regime names to their coarse-key granular qname prefixes."""
+
+    regime_to_target_points: frozendict[RegimeName, frozenset[QualifiedName]]
+    """Immutable mapping of regime names to their targets' supplied grid points."""
 
     regime_to_params_template: frozendict[RegimeName, RegimeParamsTemplate]
     """Immutable mapping of regime names to their parameter templates."""
@@ -1752,6 +1764,7 @@ class _CanonicalRegimeBuilder:
             simulation=simulation,
             stochastic_state_transitions=stochastic_state_transitions,
             granular_param_expansions=granular_param_expansions,
+            target_points=self.regime_to_target_points[regime_name],
             has_taste_shocks=user_regime.taste_shocks is not None,
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             declared_state_order=user_regime.state_order,

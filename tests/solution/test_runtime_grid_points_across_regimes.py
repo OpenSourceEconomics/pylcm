@@ -47,6 +47,10 @@ _OLD_POINTS = (1.0, 1.5, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0)
 _CONSUMPTION = (0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0)
 _OUTSIDE_WEALTH = (0.4, 0.9, 1.6, 2.5, 4.0, 6.0, 8.0, 10.0)
 _OUTSIDE_CONSUMPTION = (0.5, 0.6, 0.8, 1.1, 1.5, 2.0, 2.7, 3.6, 4.8, 6.3, 8.0, 10.0)
+_EDGES = {
+    "young": {"young": (0,), "old": (1,)},
+    "old": {"old": (2,), "dead": (3,)},
+}
 _SOLVERS = {
     "grid_search": GridSearch(),
     "contracted_grid_search": GridSearch(lottery_contraction=True),
@@ -87,6 +91,34 @@ def test_a_regime_without_the_state_reads_the_next_regimes_points(
     _assert_same_values(
         got=_solve(solver=solver, points="in the params", young_state="cash"),
         expected=_solve(solver=solver, points="in the grids", young_state="cash"),
+    )
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.parametrize("solver", _SOLVERS.values(), ids=_SOLVERS)
+def test_a_law_may_have_an_argument_called_points(
+    *, solver: Solver, fixed: bool
+) -> None:
+    """An argument `points` of a state law is an ordinary parameter."""
+    model, params = _young_and_old(solver=solver, points="in the grids")
+    young = model.user_regimes["young"]
+    supplied: dict[str, UserParamsNode] = {"young": {"next_wealth": {"points": 1.0}}}
+    with_argument = Model(
+        regimes={
+            **model.user_regimes,
+            "young": young.replace(state_transitions={"wealth": _next_wealth_points}),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "young"},
+        edges=_EDGES,
+        fixed_params=supplied if fixed else {},
+    )
+    _assert_same_values(
+        got=_values(
+            model=with_argument, params=params if fixed else {**params, **supplied}
+        ),
+        expected=_values(model=model, params=params),
     )
 
 
@@ -269,6 +301,16 @@ def _next_wealth(
     return 1.03 * (wealth - consumption) + 1.0 + 1.5 * work
 
 
+def _next_wealth_points(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    work: DiscreteAction,
+    points: float,
+) -> ContinuousState:
+    return 1.03 * (wealth - consumption) + points + 1.5 * work
+
+
 def _next_wealth_from_cash(
     *, cash: ContinuousState, consumption: ContinuousAction, work: DiscreteAction
 ) -> ContinuousState:
@@ -362,10 +404,7 @@ def _young_and_old(
         ages=AgeGrid(start=0, inclusive_stop=4, step="Y"),
         regime_id_class=_RegimeId,
         initial_nodes={0: "young"},
-        edges={
-            "young": {"young": (0,), "old": (1,)},
-            "old": {"old": (2,), "dead": (3,)},
-        },
+        edges=_EDGES,
         fixed_params=supplied if points == "in the fixed params" else {},
         shocks=(
             {

@@ -7038,6 +7038,9 @@ class Model:
                     for regime_name, regime in self._regimes.items()
                 }
             ),
+            target_points=frozendict(
+                {name: regime.target_points for name, regime in self._regimes.items()}
+            ),
         )
         ordinary_flat_params = flat_params
         if self.shocks:

@@ -218,8 +218,9 @@ def materialize_granular_transition_params(
     *,
     flat_params: FlatParams,
     expansions: frozendict[RegimeName, frozendict[str, tuple[str, ...]]],
+    target_points: frozendict[RegimeName, frozenset[QualifiedName]],
 ) -> FlatParams:
-    """Expand coarse transition-law params to their per-target qnames.
+    """Spell what a regime reads per target with the target's name.
 
     Canonical flat params always key transition-law params per target
     (`<target>__<law>__<param>`), matching the engine's target-prefixed
@@ -228,15 +229,21 @@ def materialize_granular_transition_params(
     per granular prefix, every target sharing the same leaf object —
     bit-identical arithmetic and no per-target copies.
 
+    A regime also interpolates on its targets' grids, so it gets the grid points
+    supplied for them as `<target>__<state>__points`, again sharing the leaf.
+
     Args:
         flat_params: Template-shaped output of `broadcast_to_template`
             (after dtype canonicalisation).
         expansions: Per regime, mapping of coarse law key to its granular
             qname prefixes (`Regime.granular_param_expansions`).
+        target_points: Per regime, the names of its targets' supplied grid points
+            (`Regime.target_points`). A name without a value in `flat_params` is
+            left out: fixed and call-time params hold different parts.
 
     Returns:
         New immutable mapping with coarse transition-law entries replaced
-        by their granular spellings.
+        by their granular spellings and the targets' points added.
 
     """
     result: dict[RegimeName, FlatRegimeParams | FlatEdgeParams] = {}
@@ -255,7 +262,23 @@ def materialize_granular_transition_params(
             else:
                 materialized[param_qname] = value
         result[regime_name] = frozendict(materialized)
+    for regime_name, names in target_points.items():
+        points = {
+            name: value
+            for name in names
+            if (value := _target_leaf(flat_params=flat_params, name=name)) is not None
+        }
+        if points:
+            own = cast("FlatRegimeParams", result.get(regime_name, frozendict({})))
+            result[regime_name] = frozendict({**own, **points})
     return frozendict(result)
+
+
+def _target_leaf(*, flat_params: FlatParams, name: QualifiedName) -> ParamsLeaf | None:
+    """Return the value `<target>__<key>` names, `None` where the params lack it."""
+    target, *key = tree_path_from_qname(name)
+    leaves = cast("FlatRegimeParams", flat_params.get(target, frozendict({})))
+    return leaves.get(qname_from_tree_path(tuple(key)))
 
 
 def cast_params_to_canonical_dtypes[W: CanonicalArrayWriter | None](
