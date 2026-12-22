@@ -37,7 +37,7 @@ import numpy as np
 from dags import concatenate_functions, get_free_arguments
 from dags.tree import qname_from_tree_path
 
-from _lcm.params.edges import target_points_name
+from _lcm.params.edges import POINTS, target_grid_param_name
 from _lcm.probability import is_represented_zero
 from _lcm.regime_building.V import (
     VInterpolationInfo,
@@ -512,7 +512,9 @@ def get_shock_average_reader(
     )
     inner_args = frozenset(get_union_of_args(inner))
     points_param = (
-        target_points_name(target=target_regime_name, state=plan.state_name)
+        target_grid_param_name(
+            target=target_regime_name, state=plan.state_name, param=POINTS
+        )
         if runtime_points
         else None
     )

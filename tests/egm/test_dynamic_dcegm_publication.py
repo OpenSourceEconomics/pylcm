@@ -3,7 +3,7 @@
 import functools
 import inspect
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal, cast
 
@@ -51,7 +51,7 @@ from lcm import IrregSpacedGrid
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.solver_api import EGM_CONTINUATION, SIMULATION_POLICY
 from lcm.solvers import DCEGM
-from lcm.typing import Float1D, FloatND, RegimeName, ScalarBool, ScalarFloat, StateName
+from lcm.typing import Float1D, RegimeName, ScalarBool, ScalarFloat, StateName
 from tests.conftest import DECIMAL_PRECISION
 from tests.egm.test_dynamic_dcegm_floor import (
     _build_producer,
@@ -242,10 +242,8 @@ def _direct_expected_continuation(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND],
 ) -> Callable[[ScalarFloat], ScalarFloat]:
     del pieces, next_regime_to_continuation, dtype, stochastic_node_width
-    del resolved_process_grids
     return functools.partial(
         _direct_continuation, cast("ScalarFloat", combo_pool["wealth"])
     )
@@ -279,7 +277,6 @@ def _asset_feature_producer(
         savings_point_width=None,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=frozendict({}),
     )
 
 
@@ -403,12 +400,11 @@ def _install_bounded_child(
         next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         dtype: np.dtype,
         stochastic_node_width: int | None = None,
-        resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
         co_map_state_names: tuple[StateName, ...] = (),
         collect_continuation_read_counts: bool = False,
     ) -> Callable[[ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]]:
         del plan, next_regime_to_continuation, dtype, stochastic_node_width
-        del resolved_process_grids, co_map_state_names
+        del co_map_state_names
         del collect_continuation_read_counts
         wealth = cast("ScalarFloat", combo_pool.get("wealth", jnp.asarray(0.0)))
 
@@ -440,7 +436,6 @@ def _install_bounded_child(
         next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
         dtype: np.dtype,
         stochastic_node_width: int | None,
-        resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
         economic_continuation: Callable[
             [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
         ]
@@ -454,7 +449,6 @@ def _install_bounded_child(
                 next_regime_to_continuation=next_regime_to_continuation,
                 dtype=dtype,
                 stochastic_node_width=stochastic_node_width,
-                resolved_process_grids=resolved_process_grids,
             ),
             discount_factor=discount_factor,
             inverse_marginal_utility=_inverse_status_marginal,
@@ -641,7 +635,6 @@ def _conditional_step(*, monkeypatch: pytest.MonkeyPatch) -> _EGMStep:
         own_discrete_state_names=(),
         own_passive_state_names=(),
         own_discrete_action_values=(),
-        own_runtime_process_names=(),
     )
 
 

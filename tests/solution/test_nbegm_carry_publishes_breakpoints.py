@@ -22,7 +22,7 @@ import _lcm.egm.continuation as cont_mod
 from _lcm.egm.carry import EGMCarry
 from _lcm.typing import EconFunctionKwargs
 from lcm.solver_api import EGM_CONTINUATION, ArtifactRef, AxisRole
-from lcm.typing import FloatND, FunctionName, ScalarFloat, StateName
+from lcm.typing import FloatND, FunctionName, ScalarFloat
 from tests.test_models import nbegm_jump_ride_along_toy as toy
 
 _CLIFF_BY_KIND = (15.0 - 1.0, 15.0 - 4.0)
@@ -36,7 +36,6 @@ class _CarryReaderArguments(TypedDict, closed=True):
     combo_pool: EconFunctionKwargs
     post_decision_name: FunctionName
     stochastic_node_width: int | None
-    resolved_process_grids: NotRequired[frozendict[StateName, FloatND]]
     risk_aversion: NotRequired[FloatND | None]
     collect_continuation_read_counts: NotRequired[bool]
 

@@ -1,6 +1,6 @@
 """DC-EGM floors precede inversion and retain independently live corners."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import replace
 from typing import TypedDict, Unpack, cast
 
@@ -33,7 +33,7 @@ from lcm import IrregSpacedGrid
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.solver_api import KernelOutput
 from lcm.solvers import DCEGM
-from lcm.typing import Float1D, FloatND, RegimeName, ScalarFloat, StateName
+from lcm.typing import Float1D, FloatND, RegimeName, ScalarFloat
 from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 from tests.solution.test_dynamic_bound_authority import _bound
 from tests.solution.test_dynamic_bound_runtime import _floor_landing_model
@@ -151,7 +151,6 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
         savings_point_width=None,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=frozendict({}),
     )
 
 
@@ -164,7 +163,6 @@ def _analytic_compute_node(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: Mapping[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], feasibility.BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]
@@ -173,7 +171,7 @@ def _analytic_compute_node(
     """Return the exact Euler candidate for terminal log(3 a + 4)."""
     assert economic_continuation is None
     del pieces, discount_factor, utility_of_action, next_regime_to_continuation
-    del dtype, stochastic_node_width, resolved_process_grids
+    del dtype, stochastic_node_width
     wealth = cast("ScalarFloat", combo_pool.get("wealth", jnp.asarray(0.0)))
 
     def compute(
@@ -275,7 +273,6 @@ def test_asset_node_floor_and_direct_channel_have_native_units(
         dtype=jnp.asarray(0.0).dtype,
         stochastic_node_width=None,
         envelope_cell_width=1,
-        resolved_process_grids=frozendict({}),
         savings_point_width=None,
         own_resources_of_state=_node_resources,
         continuation_of_euler_state=_direct_continuation,
@@ -546,7 +543,6 @@ def test_cell_floor_is_evaluated_once_before_discrete_action_mapping(
         own_discrete_state_names=(),
         own_passive_state_names=("z",),
         own_discrete_action_values=(("choice", jnp.array([0, 1, 2], dtype=jnp.int32)),),
-        own_runtime_process_names=(),
     )
     value, _, _ = jax.jit(kernel)(
         next_regime_to_continuation=frozendict({}),

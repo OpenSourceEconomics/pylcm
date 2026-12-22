@@ -124,12 +124,10 @@ the integration ranges over the child axis.
 Out of scope:
 terminal carry targets with actions, with a discrete state the parent does
 not carry, or with a non-identity transition into a shared discrete state,
-child resources functions reading anything beyond the child's states and
-discrete actions (e.g. free child params), and child process states whose
-grid points are supplied at runtime while feeding the child's resources
-function. Such configurations build kernels that raise `NotImplementedError`
-at solve time, so `Model` construction always succeeds for a validated
-DC-EGM regime.
+and child resources functions reading anything beyond the child's states and
+discrete actions (e.g. free child params). Such configurations build kernels
+that raise `NotImplementedError` at solve time, so `Model` construction always
+succeeds for a validated DC-EGM regime.
 """
 
 import functools
@@ -148,7 +146,6 @@ from _lcm.dtypes import canonical_float_dtype
 from _lcm.egm.asset_row import _get_solve_one_combo_asset_rows
 from _lcm.egm.carry import EGMCarry, build_template_egm_carry
 from _lcm.egm.continuation import (
-    _is_runtime_process,
     build_continuation_plan,
     get_egm_continuation_targets,
     stochastic_node_axes,
@@ -171,7 +168,6 @@ from _lcm.egm.query_data import EGMQueryData, build_template_egm_query_data
 from _lcm.egm.regime_introspection import (
     _get_discrete_state_names,
     _get_passive_state_names,
-    _get_process_state_names,
 )
 from _lcm.egm.step_core import (
     CONSTRAINED_OFFSET_FRACTION,
@@ -382,15 +378,6 @@ def build_egm_step_functions(
         (name, state_action_space.discrete_actions[name])
         for name in state_action_space.discrete_action_names
     )
-    # Process states whose distribution params arrive at runtime have their
-    # grids resolved per solve; thread those resolved grids into the
-    # continuation so a process-reading resources function integrates over the
-    # solve-time nodes rather than the build-time NaN placeholder.
-    own_runtime_process_names = tuple(
-        name
-        for name in _get_process_state_names(v_interpolation_info=own_v_info)
-        if _is_runtime_process(own_v_info.discrete_states[name])
-    )
     # Canonical position of the Euler axis in the published V array: after
     # the discrete-state axes, at its slot within the continuous-state order.
     euler_axis_in_V = own_v_info.state_names.index(solver.continuous_state)
@@ -581,7 +568,6 @@ def build_egm_step_functions(
             own_discrete_state_names=own_discrete_state_names,
             own_passive_state_names=own_passive_state_names,
             own_discrete_action_values=own_discrete_action_values,
-            own_runtime_process_names=own_runtime_process_names,
             euler_axis_in_V=euler_axis_in_V,
             has_taste_shocks=has_taste_shocks,
             regime_to_v_interpolation_info=group_v_interp,
@@ -672,7 +658,6 @@ def _get_egm_step(
     own_discrete_state_names: tuple[StateName, ...],
     own_passive_state_names: tuple[StateName, ...],
     own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
-    own_runtime_process_names: tuple[StateName, ...],
     euler_axis_in_V: int,
     has_taste_shocks: bool,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
@@ -731,7 +716,6 @@ def _get_egm_step(
         own_discrete_state_names=own_discrete_state_names,
         own_passive_state_names=own_passive_state_names,
         own_discrete_action_values=own_discrete_action_values,
-        own_runtime_process_names=own_runtime_process_names,
     )
 
 
@@ -768,9 +752,6 @@ class _EGMStep:
 
     own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...]
     """The regime's discrete actions and their grid values."""
-
-    own_runtime_process_names: tuple[StateName, ...]
-    """Process states whose grids are resolved at runtime."""
 
     def __call__(
         self,
@@ -833,12 +814,6 @@ class _EGMStep:
             if self.has_taste_shocks
             else jnp.asarray(0.0, dtype=dtype)
         )
-        resolved_process_grids = frozendict(
-            {
-                name: jnp.asarray(kwargs[name], dtype=dtype)
-                for name in self.own_runtime_process_names
-            }
-        )
         solve_one_combo = self.get_solve_one_combo(
             pieces=pieces,
             pool=pool,
@@ -848,7 +823,6 @@ class _EGMStep:
             savings_point_width=_lcm_savings_point_width,
             envelope_cell_width=_lcm_envelope_cell_width,
             stochastic_node_width=_lcm_stochastic_node_width,
-            resolved_process_grids=resolved_process_grids,
         )
 
         if pieces.combo_names:

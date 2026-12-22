@@ -261,7 +261,6 @@ def _get_solve_one_combo(
     savings_point_width: int | None,
     stochastic_node_width: int | None,
     envelope_cell_width: int,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> Callable[
     [tuple[ScalarInt | ScalarFloat, ...]],
     _ComboRows | BoundedResult[_ConditionalComboRows],
@@ -271,10 +270,6 @@ def _get_solve_one_combo(
     `euler_point_width` is accepted for a uniform builder signature but unused:
     the single-post-state kernel solves once per combo, with no per-asset-node
     axis to tile (only the asset-row kernel runs that loop).
-
-    `resolved_process_grids` maps each runtime-resolved process state to its
-    solve-time grid, threaded into the continuation so a resources function
-    reading a process node integrates over the resolved nodes.
     """
     del euler_point_width
     return _SolveOneCombo(
@@ -285,7 +280,6 @@ def _get_solve_one_combo(
         savings_point_width=savings_point_width,
         stochastic_node_width=stochastic_node_width,
         envelope_cell_width=envelope_cell_width,
-        resolved_process_grids=resolved_process_grids,
     )
 
 
@@ -340,9 +334,6 @@ class _SolveOneCombo:
 
     envelope_cell_width: int
     """Number of exact-envelope node cells resolved together."""
-
-    resolved_process_grids: frozendict[StateName, FloatND]
-    """Solve-time grids of runtime-resolved process states."""
 
     def __call__(
         self,
@@ -532,7 +523,6 @@ class _SolveOneCombo:
             next_regime_to_continuation=self.next_regime_to_continuation,
             dtype=dtype,
             stochastic_node_width=self.stochastic_node_width,
-            resolved_process_grids=self.resolved_process_grids,
         )
         child_status = None
         conditional = pieces.query_spec is not None or pieces.check_query_construction
@@ -1042,7 +1032,6 @@ def _get_compute_node(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: np.dtype,
     stochastic_node_width: int | None,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     economic_continuation: Callable[
         [ScalarFloat], BoundedResult[tuple[ScalarFloat, ScalarFloat]]
     ]
@@ -1058,7 +1047,6 @@ def _get_compute_node(
             next_regime_to_continuation=next_regime_to_continuation,
             dtype=dtype,
             stochastic_node_width=stochastic_node_width,
-            resolved_process_grids=resolved_process_grids,
             collect_continuation_read_counts=pieces.collect_continuation_read_counts,
         )
     )
