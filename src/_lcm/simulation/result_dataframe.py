@@ -486,13 +486,10 @@ def _add_missing_columns(
     action_names: tuple[ActionName, ...],
 ) -> pd.DataFrame:
     """Add NaN columns for states/actions not present in DataFrame."""
-    for name in state_names:
-        if name not in df.columns:
-            df[name] = float("nan")
-    for name in action_names:
-        if name not in df.columns:
-            df[name] = float("nan")
-    return df
+    missing = tuple(
+        name for name in (*state_names, *action_names) if name not in df.columns
+    )
+    return df.assign(**dict.fromkeys(missing, float("nan")))
 
 
 def _reorder_columns(

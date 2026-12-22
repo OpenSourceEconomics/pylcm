@@ -2,13 +2,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.ci import precise_annotations
+from tests.ci import lcm_annotations
 from tests.ci.engine_mapping_annotations import (
     ENGINE,
     check,
     count_source,
 )
-from tests.ci.precise_annotations import (
+from tests.ci.lcm_annotations import (
     CHECKED_FROZENDICT_ALIAS,
     CHECKED_FROZENDICT_MODULE,
     SourceText,
@@ -345,9 +345,7 @@ def test_the_sanctioned_definition_is_not_counted_only_where_it_belongs(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "typing.py"
-    monkeypatch.setattr(
-        precise_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve()
-    )
+    monkeypatch.setattr(lcm_annotations, "CHECKED_FROZENDICT_MODULE", path.resolve())
     renamed = _CHECKED_FROZENDICT_MODULE_TEXT.replace(
         "import Mapping\n", "import MutableMapping as Mapping\n"
     )
@@ -363,11 +361,15 @@ def test_the_engine_typing_module_passes_only_through_the_sanction(
     *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = CHECKED_FROZENDICT_MODULE.read_text()
-    line = source.splitlines().index(f"    {CHECKED_FROZENDICT_ALIAS}") + 1
+    (line,) = (
+        number
+        for number, text in enumerate(source.splitlines(), start=1)
+        if text.startswith(f"    {CHECKED_FROZENDICT_ALIAS}")
+    )
     assert count_source(source=source, path=CHECKED_FROZENDICT_MODULE).lines == ()
 
     monkeypatch.setattr(
-        precise_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
+        lcm_annotations, "CHECKED_FROZENDICT_MODULE", tmp_path / "typing.py"
     )
 
     assert count_source(source=source, path=CHECKED_FROZENDICT_MODULE).lines == (line,)

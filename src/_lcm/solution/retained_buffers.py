@@ -106,7 +106,7 @@ else:
     # The walk refuses a result or storage outside its known inventory with the
     # budget planning error; the claw checks nothing here so that refusal stays
     # reachable for any value.
-    type _RetainedValue = object
+    type _RetainedValue = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 _PAYLOAD_RECORDS = (
     EGMCarry,

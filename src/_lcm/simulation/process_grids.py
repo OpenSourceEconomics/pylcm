@@ -96,7 +96,7 @@ if TYPE_CHECKING:
 else:
     # The schemas recurse through nested graphs; the claw checks the outer levels
     # and leaves the nested schema to ty.
-    type _NestedJaxprSchema = object
+    type _NestedJaxprSchema = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 # One primitive: name, input and output atoms, effects and static parameters.
 type _EquationSchema = tuple[

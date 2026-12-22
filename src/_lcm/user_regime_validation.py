@@ -2252,6 +2252,6 @@ def inherits_shipped_form(
     )
 
 
-def _method_owner(*, of: type, name: str) -> type:  # noqa: PAN006 - an MRO entry may be any class, a mixin included
+def _method_owner(*, of: type, name: str) -> type:  # noqa: LCM002 - an MRO entry may be any class, a mixin included
     """Return the most-derived class in `of`'s MRO that defines `name`."""
     return next(klass for klass in of.__mro__ if name in vars(klass))

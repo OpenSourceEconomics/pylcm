@@ -272,7 +272,7 @@ known-first-party = [ "_lcm", "lcm", "lcm_examples", "tests" ]
 [tool.ruff.lint]
 select = [ "ALL" ]
 extend-ignore = [
-  "ANN401",  # Dynamically typed expressions (Any); PAN002 in tests/ci/precise_annotations.py covers Any everywhere
+  "ANN401",  # Dynamically typed expressions (Any); PAN002 of the precise-annotations hook covers Any everywhere
   "COM812",  # Conflicts with ruff-format
   "CPY001",  # Missing copyright notice
   "D",       # Docstrings
@@ -425,8 +425,9 @@ per-file-ignores."tools/*.py" = [
   "S603",    # subprocess call without shell=True check
   "T201",    # print found
 ]
-# Preserve suppression codes for precise annotations and mapping order.
-external = [ "IMM", "MOR", "PAN" ]  # codespell:ignore
+# Preserve the suppression codes of the hooks on annotations, immutability and
+# mapping order.
+external = [ "IMM", "LCM", "MOR", "PAN" ]  # codespell:ignore
 pydocstyle.convention = "google"
 
 # codespell passes most econ/numerics jargon, but not all of it: `statics`
@@ -561,6 +562,11 @@ ini_options.filterwarnings = [
 # code in a change runs only in children and is reported as uncovered.
 patch = [ "subprocess" ]
 sigterm = true
+
+# Read by the shared `immutability` hook. The public modules take what users write:
+# their public parameters and constructor fields may be abstract containers.
+[tool.immutability]
+boundary = [ "src/lcm/[!_]*.py" ]
 
 [tool.yamlfix]
 line_length = 88

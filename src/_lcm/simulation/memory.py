@@ -560,7 +560,7 @@ def _replicate_onto_agent_mesh(
 
 # Goes when jax#42433 is fixed, or when the model places its own long-lived
 # operands once, so no call copies them again.
-_REPLICAS: dict[  # noqa: IMM001, IMM004 - cache: process-wide replicas keyed by source buffer, dropped with it by a weakref callback; no lock
+_REPLICAS: dict[  # noqa: IMM001 - cache: process-wide replicas keyed by source buffer, dropped with it by a weakref callback; no lock
     tuple[int, jax.NamedSharding], tuple[weakref.ref[jax.Array], jax.Array]
 ] = {}
 
@@ -580,7 +580,7 @@ def _replica_on_mesh(*, leaf: jax.Array, sharding: jax.NamedSharding) -> jax.Arr
     if cached is not None and cached[0]() is leaf and not cached[1].is_deleted():
         return cached[1]
     replica = jax.device_put(leaf, sharding)
-    _REPLICAS[key] = (
+    _REPLICAS[key] = (  # noqa: IMM008 - cache: process-wide replicas keyed by source buffer
         weakref.ref(leaf, lambda _: _REPLICAS.pop(key, None)),
         replica,
     )

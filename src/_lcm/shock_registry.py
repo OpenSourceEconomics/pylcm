@@ -492,8 +492,8 @@ def _create_group_template(  # noqa: C901 - enumerate law slots and callable lea
             and name not in {"period", "age"}
             and not (name.endswith("_code") and name[:-5] in states)
         ):
-            template[name] = "float"
-            roles[name] = merge_roles(
+            template[name] = "float"  # noqa: IMM008 - collects what the recursive walk of this call finds
+            roles[name] = merge_roles(  # noqa: IMM008 - collects what the recursive walk of this call finds
                 name=name, left=roles.get(name, NumericRole.AS_GIVEN), right=role
             )
             callable_parameters.add(name)

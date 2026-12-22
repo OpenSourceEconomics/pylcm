@@ -194,14 +194,14 @@ def _law_record(  # noqa: C901 - walk bound law/helper dependencies and operand 
     def visit(name: ReferenceName) -> None:
         if name in binding.functions:
             if name not in helpers:
-                helpers[name] = binding.functions[name]
+                helpers[name] = binding.functions[name]  # noqa: IMM008 - collects what the recursive walk of this call finds
                 for argument in inspect.signature(helpers[name]).parameters:
                     visit(argument)
         elif name in binding.state_domains:
             states.add(name)
         elif name not in {"age", "period"}:
             key = f"{group}__{name}"
-            paths[name] = parameter_paths.get(key, (group, name))
+            paths[name] = parameter_paths.get(key, (group, name))  # noqa: IMM008 - collects what the recursive walk of this call finds
 
     for item in fields(law):
         value = getattr(law, item.name)

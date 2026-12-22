@@ -86,7 +86,7 @@ def _flatten_payload(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
 def _unflatten_payload(
     structure: jax.tree_util.PyTreeDef,
-    arrays: Iterable[PytreeChild],
+    arrays: Iterable[PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> ReplayPayload:
     result = object.__new__(ReplayPayload)
     object.__setattr__(result, "arrays", tuple(arrays))
