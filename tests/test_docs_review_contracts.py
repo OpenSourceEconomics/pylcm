@@ -204,7 +204,7 @@ def test_solver_capability_guidance_stays_aligned() -> None:
     assert "## Nonlinear certainty equivalents" in reference
     assert "`NBEGM` and `NNBEGM` implement" in reference
     assert "supported only with the\n  `GridSearch` solver" not in notebook_text
-    assert "not GridSearch-only" in notebook_text
+    assert "`NBEGM` and\n  `NNBEGM` also implement" in notebook_text
     assert "## A kinked tax schedule" in authoring
     assert "@lcm.piecewise_affine" in authoring
     assert 'additional_targets=["consumption"' not in authoring
