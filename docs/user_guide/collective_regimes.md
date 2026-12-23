@@ -525,9 +525,12 @@ which states the partner brings, such as wealth or education:
 
 PyLCM solves the decisions of the agents for a given distribution of partners. It does
 not solve for an equilibrium of the marriage market, in which the numbers and types of
-women and men who marry agree with each other. For that, write a loop around `solve` and
-`simulate` that updates the meeting probabilities, or the prices that clear the market,
-until they agree with the simulated marriages.
+women and men who marry agree with each other. For that, write a loop around PyLCM:
+solve the household problems, compute who wants to marry whom, and update what clears
+the market until supply and demand agree. Depending on the model, this is the initial
+Pareto weight of each type of couple or the probability of meeting each type of partner.
+Pass these as parameters, so that PyLCM does not compile the model again in each
+iteration.
 
 The formed couple applies its own rule for staying, so a couple that would separate at
 once is priced as one. The decision to stay or to separate is the couple's own
