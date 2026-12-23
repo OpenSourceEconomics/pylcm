@@ -392,3 +392,39 @@ def test_vary_carry_like_body_returns_a_carry_outside_shard_map_unchanged() -> N
         )
         is carry
     )
+
+
+@pytest.mark.parametrize(
+    ("n_rows", "batch_size", "n_evaluated"),
+    [(33, 32, 34), (218, 128, 218), (32, 32, 32), (8, 4, 8), (3, 8, 3), (3, 0, 3)],
+)
+def test_a_bounded_map_evaluates_few_rows_beyond_its_own(
+    *, n_rows: int, batch_size: int, n_evaluated: int
+) -> None:
+    """Windows split the rows evenly, instead of padding the last to full size."""
+    evaluated = []
+
+    def record(row: FloatND) -> None:
+        evaluated.append(float(row))
+
+    def double(row: FloatND) -> feasibility.BoundedResult[FloatND]:
+        jax.debug.callback(record, row)
+        return feasibility.BoundedResult(
+            output=2 * row,
+            bound_status=(),
+            continuation_read_counts=feasibility.ContinuationReadCounts(
+                below_first_live=jnp.int32(0), eligible=jnp.int32(1)
+            ),
+        )
+
+    rows = jnp.arange(n_rows, dtype=float)
+    result = map_over_leading_axis(
+        func=double, xs=rows, batch_size=batch_size, bound_summary=True
+    )
+    jax.effects_barrier()
+
+    assert isinstance(result, feasibility.BoundedResult)
+    np.testing.assert_array_equal(result.output, 2 * rows)
+    assert result.continuation_read_counts is not None
+    assert int(result.continuation_read_counts.eligible) == n_rows
+    assert len(evaluated) == n_evaluated
