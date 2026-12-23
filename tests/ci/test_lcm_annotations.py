@@ -1246,81 +1246,6 @@ def test_main_refuses_an_argument_that_names_no_source(
     assert name in capsys.readouterr().err
 
 
-@pytest.mark.parametrize(
-    ("code", "lines"),
-    [
-        pytest.param("class C:\n    a: HostArray\n", [3], id="class-body"),
-        pytest.param("class C:\n    a: 'HostArray | None'\n", [3], id="string-union"),
-        pytest.param(
-            "class C:\n    a: frozendict[str, HostArray]\n", [3], id="in-a-container"
-        ),
-        pytest.param(
-            "class C:\n    def __init__(self, *, a: HostArray) -> None:\n"
-            "        self.a: HostArray = a\n",
-            [4],
-            id="self-attribute",
-        ),
-        pytest.param(
-            "type Grid = HostArray | int\ntype Grids = tuple[Grid, ...]\n"
-            "class C:\n    a: Grids\n",
-            [5],
-            id="alias-of-alias",
-        ),
-        pytest.param(
-            "class C:\n    a: HostArray  # noqa: LCM004 - kept to detect a write\n",
-            [],
-            id="noqa-with-reason",
-        ),
-        pytest.param(
-            "def f(*, a: HostArray) -> HostArray: ...\n", [], id="parameter-and-return"
-        ),
-        pytest.param(
-            "from collections.abc import Callable\n"
-            "class C:\n    f: Callable[[HostArray], HostArray]\n",
-            [],
-            id="stored-function",
-        ),
-    ],
-)
-def test_a_package_class_does_not_store_a_writable_host_array(
-    *, tmp_path: Path, code: str, lines: list[int]
-) -> None:
-    """`HostArray` hides `np.ndarray` from the shared hook, so this one names it."""
-    path = tmp_path / "src" / "_lcm" / "example.py"
-    path.parent.mkdir(parents=True)
-    path.write_text(f"from _lcm.typing import HostArray\n{code}")
-
-    violations = find_annotation_violations(paths=[path])
-
-    assert [(found.line, found.code) for found in violations] == [
-        (line, "LCM004") for line in lines
-    ]
-
-
-@pytest.mark.parametrize(
-    ("folder", "header"),
-    [
-        pytest.param("tests", "from _lcm.typing import HostArray\n", id="tests"),
-        pytest.param(
-            "src/lcm", "type HostArray = Num[np.ndarray, '...']\n", id="own-alias"
-        ),
-        pytest.param(
-            "src/_lcm", "from _lcm.typing import ReadOnlyHostArray\n", id="read-only"
-        ),
-    ],
-)
-def test_other_stored_arrays_are_not_reported(
-    *, tmp_path: Path, folder: str, header: str
-) -> None:
-    """Tests, an alias of the file itself and the read-only type are left alone."""
-    name = "ReadOnlyHostArray" if "ReadOnly" in header else "HostArray"
-    path = tmp_path / folder / "example.py"
-    path.parent.mkdir(parents=True)
-    path.write_text(f"{header}class C:\n    a: {name}\n")
-
-    assert find_annotation_violations(paths=[path]) == ()
-
-
 def test_a_notebook_annotation_names_neither_object_nor_any(tmp_path: Path) -> None:
     """The shared hook reads no notebooks, so this one refuses both names there."""
     source = _write_notebook(
@@ -1331,7 +1256,7 @@ def test_a_notebook_annotation_names_neither_object_nor_any(tmp_path: Path) -> N
                 "code",
                 (
                     "def f(*, a: object) -> dict[str, Any]: ...\n"
-                    "x: Any = 1  # noqa: LCM005 - any payload\n"
+                    "x: Any = 1  # noqa: LCM004 - any payload\n"
                 ),
             ),
         ),
@@ -1340,7 +1265,7 @@ def test_a_notebook_annotation_names_neither_object_nor_any(tmp_path: Path) -> N
     assert [
         (found.cell, found.line, found.code)
         for found in find_annotation_violations(paths=[source])
-    ] == [(2, 1, "LCM005"), (2, 1, "LCM005")]
+    ] == [(2, 1, "LCM004"), (2, 1, "LCM004")]
 
 
 def test_object_in_a_python_file_is_left_to_the_shared_hook(tmp_path: Path) -> None:

@@ -39,6 +39,8 @@ from _lcm.simulation.process_grids import (
     _aval_schema,
     _ProcessOperand,
     _root_equation_schema,
+    _stored_process_value,
+    _StoredProcessValue,
     _validate_attached_process_value,
 )
 from _lcm.solution.fingerprint import (
@@ -320,7 +322,7 @@ class ValidationStage:
 class ValidationRecipe:
     """One actual callback graph with numerical owners outside cached code."""
 
-    initial_values: tuple[ProcessValue, ...]
+    initial_values: tuple[_StoredProcessValue, ...]
     stages: tuple[
         tuple[ValidationStage, tuple[_ProcessOperand, ...], tuple[Var | DropVar, ...]],
         ...,
@@ -668,7 +670,7 @@ def prepare_validation_recipe(
         next_output += len(equation.outvars)
         stages.append((stage, operands, tuple(equation.outvars)))
     return ValidationRecipe(
-        initial_values=initial_values,
+        initial_values=tuple(map(_stored_process_value, initial_values)),
         stages=tuple(stages),
         output_operands=tuple(read(atom) for atom in closed.outvars),
         output_tree=jax.tree.structure(output_shape),

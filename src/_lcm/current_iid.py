@@ -124,8 +124,8 @@ class CurrentIIDDrawFrame(NamedTuple):
     physical: frozendict[ShockName, FloatND | IntND]
     addressed_bases: frozendict[ShockName, FloatND]
     held_bases: frozendict[ShockName, FloatND]
-    source_params: AdmittedGroupParams
-    source_inputs: GroupOperands[LawInput]
+    source_params: AdmittedGroupParams  # noqa: IMM002 - operands of one evaluation, dropped with the frame
+    source_inputs: GroupOperands[LawInput]  # noqa: IMM002 - operands of one evaluation, dropped with the frame
     recovery_error: frozendict[ShockName, FloatND]
     valid: BoolND
     information_available: frozendict[ShockName, BoolND] = frozendict({})
