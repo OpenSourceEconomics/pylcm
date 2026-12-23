@@ -40,7 +40,7 @@ from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
 from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
 from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.rules.graph import split_reads
-from _lcm.bellman_compiler.rules.plan import elimination_order
+from _lcm.bellman_compiler.rules.plan import elimination_order, stay_switch
 from _lcm.bellman_compiler.solver import (
     adapter,
     admission,
@@ -1451,6 +1451,41 @@ def test_a_nonlinear_certainty_equivalent_is_lowered_with_joint_reads_only() -> 
         True,
         False,
     )
+
+
+@pytest.mark.parametrize(
+    ("members", "n_offered"), [(("self",), 1), (("wife", "husband"), 0)]
+)
+def test_the_stay_switch_split_is_offered_to_one_agent_only(
+    *,
+    members: tuple[str, ...],
+    n_offered: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The switch cost leaves the max of a single, never the members' common choice.
+
+    Members choose jointly by the Pareto-weighted objective, so splitting the max
+    would let each member stay or switch on its own.
+    """
+    irs = _term_irs(case="switching_cost", monkeypatch=monkeypatch, disabled=())
+    ir, factor = next(
+        (ir, factor)
+        for _, ir in irs.values()
+        for factor in ir.factors
+        if factor.select is not None
+    )
+    assert factor.select is not None
+    action = next(a for a in (factor.select.a, factor.select.b) if a in ir.actions)
+
+    offered, refused = stay_switch.alternatives(
+        ir=dataclasses.replace(ir, members=members),
+        site=stay_switch.Site(action=action, terms=((factor.id, factor),)),
+        enabled=frozenset(rules.ALL_RULES),
+    )
+
+    assert len(offered) == n_offered
+    assert len(refused) == 1 - n_offered
+    assert all("members" in reason for reason in refused)
 
 
 def test_an_unknown_rule_name_is_refused_when_the_options_are_built() -> None:
