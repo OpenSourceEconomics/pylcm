@@ -32,9 +32,9 @@ be prepared to explain your choices and respond to feedback.
 
 - Personally check and approve each issue, pull request, comment or review before
   posting it. Unsolicited automated submissions are prohibited.
-- Disclose substantial AI assistance when you share the work. Briefly explain what
-  the tool did and how you checked the result. For example, “I used an AI assistant
-  to draft the regression test. I reproduced the failure and checked the corrected
-  values against a hand calculation.”
+- **Disclose substantial AI use.** Describe which parts of the contribution were
+  delegated to AI agents, how much autonomy they had, what you reviewed personally,
+  and how you independently verified the result. This includes AI assistance in
+  designing, implementing, testing and reviewing the change.
 
 Maintainers may close unsolicited pull requests without review.
