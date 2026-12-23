@@ -412,12 +412,11 @@ def attach_chunk_workspace(
                 fn: FactorFunction = fn,
                 scope: tuple[VarName, ...] = scope,
                 sizes: tuple[int, ...] = sizes,
-                n: int = n,
             ) -> ValueND:
                 params = Params(flat=flat_params)
                 g = {**full, **grids}
-                ids = jnp.minimum(jnp.arange(EVAL_CHUNK), n - 1)
-                idx = jnp.unravel_index(ids, sizes)
+                # the first block: the step has more than `EVAL_CHUNK` points
+                idx = jnp.unravel_index(jnp.arange(EVAL_CHUNK), sizes)
                 xs = [jnp.asarray(g[v])[i] for v, i in zip(scope, idx, strict=True)]
                 return jax.vmap(
                     lambda *x: jnp.asarray(
