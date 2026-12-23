@@ -14,13 +14,13 @@ product that underflows to 0 still lets a -inf through. Expectations then become
 """
 
 import itertools
+import math
 import string
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring
 from _lcm.bellman_compiler.ir.graph import VarName
@@ -37,13 +37,16 @@ from _lcm.zero_safe import (
     sum_terms_in_value_order,
     zero_safe_weighted_term,
 )
-from lcm.exceptions import PyLCMError
+from lcm.exceptions import ExecutionPlanningError, PyLCMError
 from lcm.typing import BoolND, FloatND, IntND, ValueND
 
 HIGHEST = jax.lax.Precision.HIGHEST
 
 # pylcm's tolerance for the mass of a regime mixture.
 MAX_REGIME_MASS_DEVIATION = 1e-3
+
+# The largest index an int32 holds.
+_MAX_FLAT_INDEX = 2**31 - 1
 
 # An array's axis names, in its axis order.
 type Axes = tuple[VarName, ...]
@@ -225,6 +228,10 @@ def collective_max(
     collective readout (`collective_argmax_and_readout`). Every member's value is
     its own at that choice. A NaN objective at a feasible entry makes every member's
     value NaN; a cell with no feasible entry is infeasible (-inf).
+
+    Raises:
+        ExecutionPlanningError: The reduced axes hold more entries than int32 can
+            number.
     """
     red = [i for i, a in enumerate(t.axes) if a not in axes_out]
     kept = [i for i, a in enumerate(t.axes) if a in axes_out and a != member]
@@ -239,6 +246,13 @@ def collective_max(
     v, f = jnp.transpose(v, order), jnp.transpose(f, order)
     lead = v.shape[: len(kept)]
     sizes = v.shape[len(kept) : -1]
+    if math.prod(sizes) > _MAX_FLAT_INDEX:
+        msg = (
+            "FactoredGridSearch cannot choose among "
+            f"{math.prod(sizes):,} combinations of several members' joint actions; "
+            f"the limit is {_MAX_FLAT_INDEX:,}."
+        )
+        raise ExecutionPlanningError(msg)
     q = v.reshape((*lead, -1, v.shape[-1]))
     feasible = f.reshape(q.shape)[..., 0]
     objective = sum_in_value_order(
@@ -592,20 +606,32 @@ def read_linear(
     axes in order, zero-safe corner terms summed in that order, and -inf where a
     nonzero weight meets -inf. Each corner is one 1-D gather from the flattened values
     at `sum_axis index * stride`, so no per-point index tuple over every axis (which a
-    vmapped or `take_along_axis` gather materializes) is built. `coords` maps the
-    position of each interpolated axis to (coordinate, its axes); every other axis of
-    `values` must be in `out_axes`.
+    vmapped or `take_along_axis` gather materializes) is built. A table with more
+    entries than int32 can index is read as a matrix, by a row index over its leading
+    axes and a column index over the others. `coords` maps the position of each
+    interpolated axis to (coordinate, its axes); every other axis of `values` must be in
+    `out_axes`.
     """
-    strides = [int(np.prod(values.shape[i + 1 :])) for i in range(len(axes))]
-    base = jnp.zeros((), jnp.int32)
+    extents = values.shape
+    n_row_axes = next(
+        k for k in range(len(axes) + 1) if math.prod(extents[k:]) <= _MAX_FLAT_INDEX
+    )
+    strides = [
+        math.prod(extents[i + 1 : n_row_axes if i < n_row_axes else None])
+        for i in range(len(axes))
+    ]
+    # the row and the column index; without row axes the row index stays 0
+    zero = jnp.zeros((), jnp.int32)
+    base = (zero, zero)
     for i, a in enumerate(axes):
         if i in coords:
             continue
-        base = base + expand(
-            x=jnp.arange(values.shape[i], dtype=jnp.int32) * strides[i],
+        offset = expand(
+            x=jnp.arange(extents[i], dtype=jnp.int32) * strides[i],
             axes=(a,),
             target=out_axes,
         )
+        base = _add_offset(index=base, offset=offset, to_row=i < n_row_axes)
     data = []
     for i in sorted(coords):
         c, c_axes = coords[i]
@@ -623,17 +649,24 @@ def read_linear(
                 for idx, w in helper(coordinate=c, input_size=values.shape[i])
             ]
         )
-    flat = values.reshape(-1)
+    entries = values.reshape(
+        (-1, math.prod(extents[n_row_axes:])) if n_row_axes else -1
+    )
     total = touches = None
     for corner in itertools.product(*data):
-        lin = base
-        for off, _ in corner:
-            lin = lin + off
+        index = base
+        for i, (off, _) in zip(sorted(coords), corner, strict=True):
+            index = _add_offset(index=index, offset=off, to_row=i < n_row_axes)
         w = corner[0][1]
         for _, wi in corner[1:]:
             w = w * wi
-        shape = jnp.broadcast_shapes(jnp.shape(lin), jnp.shape(w))
-        contrib = jnp.take(flat, jnp.broadcast_to(lin, shape), mode="clip")
+        shape = jnp.broadcast_shapes(*map(jnp.shape, (*index, w)))
+        row, column = (jnp.broadcast_to(part, shape) for part in index)
+        contrib = (
+            entries.at[row, column].get(mode="clip")
+            if n_row_axes
+            else jnp.take(entries, column, mode="clip")
+        )
         term = zero_safe_weighted_term(
             weight=w, value=contrib, subnormal_is_accounted_for=True
         )
@@ -648,6 +681,14 @@ def read_linear(
     for c, c_axes in coords.values():
         sizes.update({a: c.shape[j] for j, a in enumerate(c_axes)})
     return jnp.broadcast_to(out, tuple(sizes[a] for a in out_axes))
+
+
+def _add_offset(
+    *, index: tuple[IntND, IntND], offset: IntND, to_row: bool
+) -> tuple[IntND, IntND]:
+    """Add an axis's offset to the row or to the column index of a table read."""
+    row, column = index
+    return (row + offset, column) if to_row else (row, column + offset)
 
 
 def scale(*, x: ETable, w: Weight, order: Axes) -> ETable:

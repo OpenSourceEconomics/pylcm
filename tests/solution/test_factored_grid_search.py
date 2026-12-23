@@ -4060,3 +4060,45 @@ def test_a_law_may_take_a_draw_and_ignore_it(
     assert got.keys() == expected.keys()
     for key, value in expected.items():
         aaae(got[key], value, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("limit", [100, 12, 5])
+def test_a_table_beyond_the_index_limit_is_read_at_the_same_entries(
+    *, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """A table too large for one int32 index is read by a row and a column index.
+
+    The limit is lowered instead of allocating more than 2^31 entries.
+    """
+    values = jnp.asarray(np.random.default_rng(0).normal(size=(3, 4, 5)))
+    read = {
+        "values": values,
+        "axes": ("a", "b", "c"),
+        "coords": frozendict(
+            {
+                0: (jnp.asarray([0.5, 1.75]), ("m",)),
+                2: (jnp.asarray([3.25, 0.0]), ("m",)),
+            }
+        ),
+        "out_axes": ("b", "m"),
+        "pinned": (),
+    }
+    expected = tables.read_linear(**read)
+    monkeypatch.setattr(tables, "_MAX_FLAT_INDEX", limit)
+
+    np.testing.assert_array_equal(tables.read_linear(**read), expected)
+
+
+def test_a_joint_choice_among_more_combinations_than_int32_counts_is_refused() -> None:
+    """Choices are numbered in int32, so a larger product has no valid numbering."""
+
+    def choose(values: FloatND) -> FloatND:
+        table = tables.Table(value=values, axes=("a", "b", "member"))
+        best, _ = tables.collective_max(
+            t=table, axes_out=("member",), member="member", weights=(0.5, 0.5)
+        )
+        return tables.masked(best)
+
+    values = jax.ShapeDtypeStruct((70_000, 35_000, 2), jnp.float32)
+    with pytest.raises(ExecutionPlanningError, match="2,450,000,000"):
+        jax.eval_shape(choose, values)
