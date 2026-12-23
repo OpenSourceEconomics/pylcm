@@ -12,6 +12,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `tie`, as before. `MutualConsent(tie="stay", stayer_tie="leave")` lets the stayer
   accept such a transfer, while the member who wants to leave must still gain strictly.
   The solve and the simulation use the same selection.
+- The search for the transfer nearest the default goes by the candidates' order.
+  Before, two candidates whose distances from the default round to the same number
+  could be taken in the wrong order, also under `tie` alone.
 
 ### The example models solve with `FactoredGridSearch`
 
