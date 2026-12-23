@@ -41,6 +41,7 @@ from _lcm.bellman_compiler.frontend.functions import (
     Composed,
     ComposedInputs,
     Feed,
+    LinkedDiscount,
     MemberUtilities,
     OuterWeight,
     Realiser,
@@ -51,6 +52,7 @@ from _lcm.bellman_compiler.frontend.functions import (
 )
 from _lcm.bellman_compiler.frontend.support import (
     aggregation,
+    linking_aggregator,
     unsupported,
 )
 from _lcm.bellman_compiler.ir.algebra import MAX_PLUS, Semiring, log_sum_exp_param
@@ -804,8 +806,8 @@ def _aggregator(
 ) -> BellmanIR:
     """Add W(utility, CE, args).
 
-    Every argument besides utility and CE is a regime function (a factor over
-    its scope) or a parameter, qualified under the aggregator's name as pylcm
+    Every argument besides utility, CE and the period is a regime function (a factor
+    over its scope) or a parameter, qualified under the aggregator's name as pylcm
     processes it (`koopmans_aggregator__<arg>`).
     """
     ctx = front.ctx
@@ -814,7 +816,7 @@ def _aggregator(
     names = tuple(
         name
         for name in get_free_arguments(agg, return_immutables=True)
-        if name not in {"utility", "CE"}
+        if name not in {"utility", "CE", "period"}
     )
     for i, name in enumerate(names):
         if name in front.funcs:
@@ -863,6 +865,22 @@ def _aggregator(
 
 
 def _discount(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
+    """Add the discount factor, if the regime's aggregator has one."""
+    linking = linking_aggregator(front.ctx)
+    if linking is None:
+        return _declared_discount(front=front, ir=ir)
+    if "discount_factor" not in get_free_arguments(linking):
+        return ir
+    ir = _declared_discount(front=front, ir=ir)
+    *others, discount = ir.factors
+    if discount.fn is None:
+        msg = f"{front.ctx.regime}: the discount factor has no function"
+        raise NotRepresentable(msg)
+    linked = replace(discount, fn=LinkedDiscount(linking, discount.fn))
+    return replace(ir, factors=(*others, linked))
+
+
+def _declared_discount(*, front: FrontEnd, ir: BellmanIR) -> BellmanIR:
     """Add the discount factor: a function, else the aggregator's parameter."""
     disc = "discount_factor"
     if disc in front.funcs:

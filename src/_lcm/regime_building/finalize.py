@@ -98,6 +98,14 @@ def link_stages(*, utility: FloatND, CE: FloatND) -> FloatND:
     return utility + CE
 
 
+def links_stages(koopmans_aggregator: KoopmansDeclaration | None) -> bool:
+    """Whether pylcm set this aggregator because edges land in their own period.
+
+    This module defines both such aggregators, and an adapter keeps their module.
+    """
+    return getattr(koopmans_aggregator, "__module__", None) == __name__
+
+
 def _linking(
     *,
     regime_name: RegimeName,

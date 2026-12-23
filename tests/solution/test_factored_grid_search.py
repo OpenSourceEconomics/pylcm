@@ -323,8 +323,22 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         | _joint_transition_models()
         | _divorce_variant_models()
         | _review_models()
+        | _staged_models()
         | {"term_indexed": fm.indexed_term_model}
     )
+
+
+def _staged_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Models with two stages, whose edges stay in the period at every age or some."""
+    return {
+        f"stages_{variant}": lambda variant=variant: fm.staged_model(variant)
+        for variant in (
+            "linked",
+            "sometimes_linked",
+            "linked_entropic",
+            "sometimes_linked_entropic",
+        )
+    }
 
 
 def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
@@ -427,6 +441,8 @@ SIMULATED = (
     "normal_mixture_ar1",
     "off_grid_clip_state",
     "phased_law",
+    "stages_linked",
+    "stages_sometimes_linked",
     "stochastic",
     "switching_cost",
     "taste_shocks_toy",
@@ -2461,7 +2477,6 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
     nodes = model.initial_nodes
     start = nodes.by_period if nodes.by_period is not None else nodes.by_age
     assert start is not None, "the model declares no start regime"
-    assert model.ages is not None, "the model has no age grid"
     regime_name = next(iter(start.values()))[0]
     n_agents = 6
     out = {}
@@ -2470,7 +2485,10 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
         points = np.asarray(grid.to_jax())
         spread = np.linspace(0, len(points) - 1, n_agents).round().astype(int)
         out[name] = jnp.asarray(points[spread])
-    out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
+    if model.ages is None:
+        out["period"] = jnp.zeros(n_agents, dtype=jnp.int32)
+    else:
+        out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
     out["regime_id"] = jnp.full(n_agents, int(model.regime_names_to_ids[regime_name]))
     regime = model.user_regimes[regime_name]
     if regime.composition_action is not None and len(regime.members) > 1:

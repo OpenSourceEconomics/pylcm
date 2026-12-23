@@ -1632,3 +1632,86 @@ _UTILITY_VARIANTS: dict[
     "array_function": (_u_array_function, {}, {"by_wealth": _by_wealth}),
     "weight_named": (_u_weight_named, {}, {"weight_bonus": _weight_bonus}),
 }
+
+
+@categorical(ordered=False)
+class StagedRegimeId:
+    working: ScalarInt
+    spending: ScalarInt
+    final: ScalarInt
+
+
+def _work_flow(*, work: DiscreteAction, period: ScalarInt) -> FloatND:
+    return -0.2 * (1.0 + period) * work
+
+
+def _wealth_after_work(
+    *, wealth: ContinuousState, work: DiscreteAction, period: ScalarInt
+) -> ContinuousState:
+    return wealth + (1.0 + 0.5 * period) * work
+
+
+def _wealth_after_spending(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return 1.05 * (wealth - consumption)
+
+
+def _spending_flow(*, consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _final_flow(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def staged_model(variant: str) -> ModelAndParams:
+    """A work stage and a spending stage in every period.
+
+    `variant` is one of:
+    - `"linked"` ⇒ work always leads to spending in the same period
+    - `"sometimes_linked"` ⇒ in period 1 work leads to work in the next period
+    - `"linked_entropic"`, `"sometimes_linked_entropic"` ⇒ as the variant before,
+      with a nonlinear certainty equivalent
+    """
+    wealth = LinSpacedGrid(start=1.0, stop=6.0, n_points=6)
+    working = Regime(
+        states={"wealth": wealth},
+        actions={"work": DiscreteGrid(category_class=Work)},
+        state_transitions={"wealth": _wealth_after_work},
+        functions={"utility": _work_flow},
+    )
+    spending = Regime(
+        states={"wealth": wealth},
+        actions={"consumption": CONSUMPTION},
+        state_transitions={"wealth": _wealth_after_spending},
+        functions={"utility": _spending_flow},
+        constraints={"affordable": _affordable},
+    )
+    final = Regime(states={"wealth": wealth}, functions={"utility": _final_flow})
+    sometimes = variant.startswith("sometimes")
+    linked = (0,) if sometimes else (0, 1)
+    working_edges = {
+        "spending": lcm.Periods(values=linked),
+        "final": lcm.Periods(values=(2,)),
+    }
+    if sometimes:
+        working_edges["working"] = lcm.Periods(values=(1,))
+    model = Model(
+        n_periods=3,
+        stages=(("work", ("working",)), ("spend", ("spending", "final"))),
+        regimes={"working": working, "spending": spending, "final": final},
+        regime_id_class=StagedRegimeId,
+        initial_nodes=lcm.InitialNodes(by_period={0: "working"}),
+        edges={
+            "working": working_edges,
+            "spending": {"working": lcm.Periods(values=linked)},
+        },
+        certainty_equivalent=EntropicRisk()
+        if variant.endswith("entropic")
+        else lcm.LinearExpectation(),
+    )
+    params: UserParams = {"discount_factor": 0.9}
+    if variant.endswith("entropic"):
+        params = {**params, "theta": 1.5}
+    return model, params
