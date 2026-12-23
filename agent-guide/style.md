@@ -124,9 +124,7 @@ The project's own `lcm-annotations` hook (`tests/ci/lcm_annotations.py`):
 - `LCM002` ⇒ a builtin or standard-library generic without its type arguments
   (`Callable`, `dict`, `type`, ...), which leaves them `Any`
 - `LCM003` ⇒ a `# noqa: LCMxxx` on a line that reports no `LCMxxx`
-- `LCM004` ⇒ a class of the package that stores a writable `HostArray`; store a
-  `ReadOnlyHostArray`
-- `LCM005` ⇒ `object` or `Any` in a notebook
+- `LCM004` ⇒ `object` or `Any` in a notebook
 
 One placement is exempt by rule: `object` in a parameter whose type the data model
 fixes, that is, every parameter of a comparison or containment dunder (`__eq__`,
