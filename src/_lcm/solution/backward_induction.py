@@ -3041,29 +3041,28 @@ def _fail_if_carried_rouwenhorst_nodes_differ(
     regimes: frozendict[RegimeName, Regime],
     spaces: frozendict[RegimeName, StateActionSpace],
 ) -> None:
-    """Check resolved nodes where both regimes carry one declared solve law."""
-    errors = []
+    """Check carried Rouwenhorst nodes if either law needs resolution."""
+    errors: tuple[str, ...] = ()
     for source_name in in_message_order(regimes):
         source = regimes[source_name]
-        runtime_states = tuple(
-            state_name
+        carried = tuple(
+            (state_name, grid.is_fully_specified)
             for state_name in source.solution.state_names
             if isinstance(
                 grid := source.solution.grids.get(state_name), RouwenhorstAR1Process
             )
-            and not grid.is_fully_specified
         )
-        if not runtime_states:
+        if not carried:
             continue
         for target_name in source.solution.reachability.union_targets(
             source=source_name
         ):
             if target_name == source_name:
                 continue
-            for state_name in runtime_states:
+            for state_name, source_fixed in carried:
                 target_grid = regimes[target_name].solution.grids.get(state_name)
                 if not isinstance(target_grid, RouwenhorstAR1Process) or (
-                    target_grid.is_fully_specified
+                    source_fixed and target_grid.is_fully_specified
                 ):
                     continue
                 source_nodes = spaces[source_name].states.get(state_name)
@@ -3072,13 +3071,16 @@ def _fail_if_carried_rouwenhorst_nodes_differ(
                     continue
                 left, right = jax.device_get((source_nodes, target_nodes))
                 if not np.array_equal(left, right):
-                    errors.append(
-                        f"Rouwenhorst process '{state_name}' carried from "
-                        f"'{source_name}' to '{target_name}' requires identical "
-                        f"solve nodes. Got {left.tolist()} and {right.tolist()}."
+                    errors = (
+                        *errors,
+                        (
+                            f"Rouwenhorst process '{state_name}' carried from "
+                            f"'{source_name}' to '{target_name}' requires identical "
+                            f"solve nodes. Got {left.tolist()} and {right.tolist()}."
+                        ),
                     )
     if errors:
-        raise InvalidParamsError(format_messages(tuple(errors)))
+        raise InvalidParamsError(format_messages(errors))
 
 
 def _drain_V_arr_shards(

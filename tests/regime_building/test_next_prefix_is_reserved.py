@@ -19,6 +19,8 @@ import pytest
 
 from lcm import (
     AgeGrid,
+    InitialNodes,
+    JointNormalIIDProcess,
     LinSpacedGrid,
     Model,
     NormalIIDProcess,
@@ -28,7 +30,11 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.exceptions import InvalidNameError
+from lcm.exceptions import (
+    GridInitializationError,
+    InvalidNameError,
+    ModelInitializationError,
+)
 from lcm.phased import Phased
 from lcm.regime import FunctionEntry, StateEntry, StateTransitionEntry
 from lcm.typing import (
@@ -417,3 +423,43 @@ def test_a_certainty_equivalent_may_not_declare_a_next_prefixed_parameter() -> N
             regime_id_class=RegimeId,
             initial_nodes={20: "source"},
         )
+
+
+def _one_period_model(regime: Regime) -> Model:
+    return Model(
+        n_periods=1,
+        regimes={"target": regime},
+        regime_id_class=_OneRegimeId,
+        initial_nodes=InitialNodes(by_period={0: ("target",)}),
+        edges={},
+    )
+
+
+@categorical(ordered=False)
+class _OneRegimeId:
+    target: ScalarInt
+
+
+def _constant_utility() -> ScalarFloat:
+    return jnp.asarray(1.0)
+
+
+@pytest.mark.parametrize(
+    "regime",
+    [
+        Regime(states={"self": _WEALTH}, functions={"utility": _constant_utility}),
+        Regime(actions={"self": _WEALTH}, functions={"utility": _constant_utility}),
+        Regime(functions={"utility": _constant_utility, "self": _constant_utility}),
+    ],
+    ids=["state", "action", "function"],
+)
+def test_a_state_action_or_function_named_self_is_refused(regime: Regime) -> None:
+    """The simulated panel cannot take a column of that name."""
+    with pytest.raises(ModelInitializationError, match="cannot be named 'self'"):
+        _one_period_model(regime)
+
+
+def test_a_joint_shock_named_self_is_refused() -> None:
+    """Each named shock of a joint process is a state."""
+    with pytest.raises(GridInitializationError, match="cannot be named 'self'"):
+        JointNormalIIDProcess(states=("income", "self"), n_points=3, gauss_hermite=True)

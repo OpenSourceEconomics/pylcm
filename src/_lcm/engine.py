@@ -1576,8 +1576,8 @@ class Regime:
     target_grid_params: frozenset[QualifiedName] = frozenset()
     """Names of the targets' grid points and process parameters the parameters supply.
 
-    The regime's kernels read them as `<target>__<state>__<param>`; canonical flat
-    params add each under the regime, sharing the target's leaf.
+    The regime's kernels read them under the tagged key from `target_grid_param_name`.
+    Canonical flat params add each under the regime, sharing the target's leaf.
     """
 
     declared_state_order: tuple[StateName, ...]
