@@ -46,6 +46,13 @@ installation of `jaxlib`, please consult the `jax`
 The [regime checker guide](docs/user_guide/regime_checker.md) shows how to analyze your
 own model with `lcm.graphs.find_regimes`.
 
+## Contributing
+
+We welcome bug reports and feature requests on the
+[issue tracker](https://github.com/OpenSourceEconomics/pylcm/issues). External pull
+requests are by invitation only. Please read the [contribution guide](CONTRIBUTING.md)
+and wait for a maintainer's invitation before starting work.
+
 ## Developing
 
 We use [pixi](https://pixi.sh/latest/) for our local development environment. If you

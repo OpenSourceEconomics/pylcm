@@ -7,6 +7,10 @@ participation constraints on the actions (`PCOnActions`). Either partner can lea
 partner exactly indifferent leaves, and a partner who leaves pays a divorce cost, as in
 the Eckstein-Keane-Lifshitz model. The state and action spaces remain hand-checkable.
 
+In both models the couple chooses only her labor supply. He always works full time and
+his earnings are constant. All consumption is public: both partners consume the
+household's total earnings.
+
 The couple that separates is the regime that decides. The married couple lands in
 `married_with_participation`. Its composition action compares each member's value of
 staying, at every action of the couple, with the value of that member's own single
@@ -76,6 +80,8 @@ _DISSOLUTION_WAGE_GRID = LinSpacedGrid(
 _MIDDLE_WAGE_LOWER = 1.5
 _MIDDLE_WAGE_UPPER = 2.5
 _EFFORT_COST = 0.25
+_SHARED_EARNINGS_M = 20.0
+_DISSOLUTION_EARNINGS_M = 1.0
 
 
 def get_params() -> dict[str, float]:
@@ -88,7 +94,7 @@ def _shared_utility_f(
     wage: ContinuousState,
     work: DiscreteAction,
 ) -> FloatND:
-    consumption = wage * work
+    consumption = _SHARED_EARNINGS_M + wage * work
     return consumption + 30.0 * (1.0 - work)
 
 
@@ -97,7 +103,8 @@ def _shared_utility_m(
     wage: ContinuousState,
     work: DiscreteAction,
 ) -> FloatND:
-    return 2.0 * wage * work
+    consumption = _SHARED_EARNINGS_M + wage * work
+    return 2.0 * consumption
 
 
 def _next_shared_wage(work: DiscreteAction) -> ContinuousState:
@@ -159,7 +166,8 @@ def _participation_utility_f(
     wage: ContinuousState,
     work: DiscreteAction,
 ) -> FloatND:
-    return 3.0 * (1.0 - work) + 2.0 * wage * work
+    consumption = _DISSOLUTION_EARNINGS_M + wage * work
+    return 2.0 * consumption + 3.0 * (1.0 - work)
 
 
 def _participation_utility_m(
@@ -167,19 +175,20 @@ def _participation_utility_m(
     wage: ContinuousState,
     work: DiscreteAction,
 ) -> FloatND:
-    return 0.5 * (1.0 - work) + wage * work
+    consumption = _DISSOLUTION_EARNINGS_M + wage * work
+    return consumption + 0.5 * (1.0 - work)
 
 
 def _single_f_value(wage: ContinuousState) -> FloatND:
     return jnp.where(
         (wage > _MIDDLE_WAGE_LOWER) & (wage < _MIDDLE_WAGE_UPPER),
-        5.5,
-        1.5,
+        7.5,
+        3.5,
     )
 
 
 def _single_m_value(wage: ContinuousState) -> FloatND:
-    return 1.0 + 0.0 * wage
+    return 2.0 + 0.0 * wage
 
 
 def _divorce_cost_f(wage: ContinuousState) -> FloatND:
