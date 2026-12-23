@@ -761,10 +761,11 @@ def fingerprint_model_programs(
 
     The record is the structure digest `fingerprint_model_structure` produces
     — topology, names, identities, declared callable semantics — plus the
-    concrete grid support read from `flat_params`. Fixed parameters enter
-    through the structure digest, since they can shape grids, topology and
-    static choices. Solve-time parameter values are traced inputs of every
-    program and are excluded: two parameter vectors of one model lower to
+    shape and dtype of every grid's nodes under `flat_params`. Fixed parameters
+    and the nodes a grid declares enter through the structure digest, since they
+    can shape grids, topology and static choices. Solve-time parameter values are
+    traced inputs of every program and are excluded, and so are the grid nodes
+    they supply or determine: two parameter vectors of one model lower to
     byte-identical programs, so they share this digest and the executables
     keyed on it.
     """
@@ -778,20 +779,28 @@ def fingerprint_model_programs(
             regime_names_to_ids=regime_names_to_ids,
         ).digest
     record = (
-        ("pylcm-model-programs", 1),
+        ("pylcm-model-programs", 2),
         structure_digest,
         {
-            name: _grid_support(
-                regime=regime,
-                regime_params=regime_kernel_params(
-                    flat_params=flat_params, regime_name=name
+            name: jax.tree.map(
+                _array_shape_signature,
+                _grid_support(
+                    regime=regime,
+                    regime_params=regime_kernel_params(
+                        flat_params=flat_params, regime_name=name
+                    ),
+                    process_grid_resolver=process_grid_resolver,
                 ),
-                process_grid_resolver=process_grid_resolver,
             )
             for name, regime in regimes.items()
         },
     )
     return _semantic_fingerprint(record)
+
+
+def _array_shape_signature(value: Array) -> tuple[tuple[int, ...], str]:
+    """Return the shape and dtype of one grid's nodes, never the nodes."""
+    return (tuple(value.shape), _dtype_code(np.dtype(value.dtype)))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

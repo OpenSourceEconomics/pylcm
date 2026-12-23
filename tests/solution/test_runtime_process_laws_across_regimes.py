@@ -159,6 +159,43 @@ def test_dcegm_reads_the_entered_regimes_nodes_in_its_resources() -> None:
     )
 
 
+@pytest.mark.parametrize("solver", _SOLVERS.values(), ids=_SOLVERS)
+def test_a_new_law_reuses_the_compiled_programs(solver: Solver) -> None:
+    """A model solved again under another income law compiles nothing."""
+    _assert_a_new_law_compiles_nothing(
+        solved=_young_and_old(solver=solver, family="ar1", law="in the params"),
+        fresh=_young_and_old(solver=solver, family="ar1", law="in the params"),
+    )
+
+
+@pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
+def test_a_new_law_reuses_the_programs_of_dcegm() -> None:
+    """A DC-EGM model solved again under another income law compiles nothing."""
+    _assert_a_new_law_compiles_nothing(
+        solved=_savers(law="in the params"), fresh=_savers(law="in the params")
+    )
+
+
+def _assert_a_new_law_compiles_nothing(
+    *, solved: tuple[Model, UserParams], fresh: tuple[Model, UserParams]
+) -> None:
+    """Solve one model twice; the second solve agrees with the fresh model's."""
+    model, params = solved
+    model.solve(params=params, log_level="off")
+    compiled = frozenset(model._solve_executable_cache.compiled)
+    changed = {
+        **params,
+        "young": {"income": {**_LAWS["ar1"]["young"], "mu": 0.1}},
+        "old": {"income": {**_LAWS["ar1"]["old"], "sigma": 0.4}},
+    }
+
+    got = _values((model, changed))
+
+    assert compiled
+    assert frozenset(model._solve_executable_cache.compiled) == compiled
+    _assert_same_values(got=got, expected=_values((fresh[0], changed)))
+
+
 def _assert_same_values(
     *,
     got: dict[tuple[int, str], np.ndarray],

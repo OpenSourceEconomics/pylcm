@@ -234,6 +234,29 @@ def _assert_same_values(
         )
 
 
+@pytest.mark.parametrize("solver", _SOLVERS.values(), ids=_SOLVERS)
+def test_new_points_reuse_the_compiled_programs(solver: Solver) -> None:
+    """A model solved again on other points compiles nothing and reads the new ones."""
+    model, params = _young_and_old(solver=solver, points="in the params")
+    model.solve(params=params, log_level="off")
+    compiled = frozenset(model._solve_executable_cache.compiled)
+    changed = {
+        **params,
+        "young": {"wealth": {"points": 1.1 * jnp.asarray(_YOUNG_POINTS)}},
+        "old": {"wealth": {"points": 1.2 * jnp.asarray(_OLD_POINTS)}},
+    }
+
+    got = _values(model=model, params=changed)
+
+    fresh, _ = _young_and_old(solver=solver, points="in the params")
+    expected = _values(model=fresh, params=changed)
+    assert compiled
+    assert frozenset(model._solve_executable_cache.compiled) == compiled
+    assert got.keys() == expected.keys()
+    for key, value in expected.items():
+        np.testing.assert_array_equal(got[key], value, err_msg=str(key))
+
+
 def _values(*, model: Model, params: UserParams) -> dict[tuple[int, str], np.ndarray]:
     values = model.solve(params=params, log_level="off").values
     return {

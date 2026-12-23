@@ -29,6 +29,7 @@ import pytest
 
 import tests.conftest as test_config
 from _lcm.execution.core_program import core_program_graph
+from _lcm.grids import Grid
 from _lcm.simulation import residency
 from _lcm.simulation import simulate as simulation
 from _lcm.simulation.agent_groups import ComponentProgress
@@ -43,6 +44,7 @@ from lcm import (
     DiscreteGrid,
     ExecutionConfig,
     InvariantBlockSchedule,
+    IrregSpacedGrid,
     LinSpacedGrid,
     Model,
     Phased,
@@ -886,12 +888,13 @@ def _long_lived_model(
     schedule: InvariantBlockSchedule,
     budget: int | None,
     axis_widths: Mapping[str, int] = _LONG_WIDTHS,
+    wealth: Grid = _LONG_WEALTH,
 ) -> Model:
     """Many periods and types, few choices: retained values dominate the memory."""
     last_age = _LONG_AGES.exact_values[-1]
     pref_type = DiscreteGrid(category_class=_SixTypes)
     working = Regime(
-        states={"wealth": _LONG_WEALTH, "pref_type": pref_type},
+        states={"wealth": wealth, "pref_type": pref_type},
         state_transitions={
             "wealth": _long_next_wealth,
             "pref_type": fixed_transition("pref_type"),
@@ -901,7 +904,7 @@ def _long_lived_model(
         constraints={"affordable": _long_affordable},
     )
     terminal = Regime(
-        states={"wealth": _LONG_WEALTH, "pref_type": pref_type},
+        states={"wealth": wealth, "pref_type": pref_type},
         functions={"utility": _long_bequest},
     )
     return Model(
@@ -921,12 +924,8 @@ def _long_lived_model(
     )
 
 
-_LONG_PARAMS = frozendict(
-    {
-        "discount_factor": 0.95,
-        "working": {"utility": {"weight": jnp.linspace(0.5, 1.5, 6)}},
-    }
-)
+_LONG_WORKING_PARAMS = frozendict({"utility": {"weight": jnp.linspace(0.5, 1.5, 6)}})
+_LONG_PARAMS = frozendict({"discount_factor": 0.95, "working": _LONG_WORKING_PARAMS})
 
 
 def _long_value_bytes() -> int:
@@ -1436,6 +1435,35 @@ def test_a_repeated_block_major_solve_compiles_nothing(
     first = _count_compiles(monkeypatch=monkeypatch, model=model, params=_LONG_PARAMS)
     second = _count_compiles(
         monkeypatch=monkeypatch, model=model, params=changed_params
+    )
+
+    assert (first > 0, second) == (True, 0)
+
+
+@pytest.mark.parametrize("budgeted", [False, True], ids=["unbudgeted", "budgeted"])
+def test_new_grid_points_reuse_the_block_major_programs(
+    *, monkeypatch: pytest.MonkeyPatch, budgeted: bool
+) -> None:
+    """Points supplied through `params` may change without compiling anything."""
+    model = _long_lived_model(
+        schedule=_BLOCK_MAJOR,
+        budget=_long_value_bytes() // 2 if budgeted else None,
+        wealth=IrregSpacedGrid(n_points=int(_LONG_WEALTH.n_points)),
+    )
+    first, second = (
+        _count_compiles(
+            monkeypatch=monkeypatch,
+            model=model,
+            params=_LONG_PARAMS
+            | {
+                "terminal": {"wealth": {"points": points}},
+                "working": _LONG_WORKING_PARAMS | {"wealth": {"points": points}},
+            },
+        )
+        for points in (
+            jnp.linspace(0.0, 10.0, int(_LONG_WEALTH.n_points)),
+            jnp.linspace(0.0, 12.0, int(_LONG_WEALTH.n_points)),
+        )
     )
 
     assert (first > 0, second) == (True, 0)
