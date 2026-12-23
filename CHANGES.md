@@ -9,7 +9,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - The digest of a function's code no longer depends on whether other objects refer to
   parts of that code. Two equal runs could give different digests, and with them
-  different ids in the finder's report.
+  different ids in the finder's report. Digests can differ from those of earlier
+  versions.
 
 ### `FactoredGridSearch` accepts a law that ignores its draw
 
