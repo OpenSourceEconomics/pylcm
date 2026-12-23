@@ -5,10 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### Names may contain `next_`
+### Names of regimes and states that contain `next_` (breaking)
 
-- A regime or a state whose name contains `next_`, such as `next_generation`, can be
-  reached by a random discrete state. Building the model stopped with a `KeyError`.
+- The name of a regime or a state must not start with `next_`, because this prefix marks
+  a value of the next period. Rename a regime `next_generation`, for example, to
+  `child_generation`.
+- `next_` may stand later in the name, as in `my_next_job`. If a random discrete state
+  had such a name or moved to a regime with such a name, building the model stopped with
+  a `KeyError`.
 
 ### The example models solve with `FactoredGridSearch`
 

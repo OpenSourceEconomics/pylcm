@@ -683,7 +683,7 @@ _SOURCE_SEALS = {
     LCM_TYPING_SOURCE: "7f1395e5e4df3704e424fc7b93d64116a33c7b5892e9ec01bdfbcb7e875107f6",
     NAMESPACE_SOURCE: "a2827add5fb22c8bbee45126cd0de2159b141ca4b0b032d2f112a7902112cc38",
     PANDAS_UTILS_SOURCE: "63113ab6f7b1a452653585106acb65e9f3c7896781ce927ad859156c094c4938",
-    MODEL_PROCESSING_SOURCE: "c1401b6e7513bffbf5eae326dbe63aafc6739e29666dcfaa7553e9a24a470fc9",
+    MODEL_PROCESSING_SOURCE: "95bb13b057c4b2fb216e659a6f9a4203506a5c4f0c9ab35f98cc5e474a4b8078",
     "src/_lcm/egm/upper_envelope/__init__.py": "466172d8c71eb89474ac36dd26b68654e55acc3448c3254af7a6c84a3b5898d0",
     "src/_lcm/egm/upper_envelope/segment_envelope.py": "b0a9e1cdf7b254aafbfe88873261fca29eb0e19218c96ced0dff29efdbd3ee33",
     "src/_lcm/egm/nested_floor.py": "b690f333c14883c7eabd04ad5b40de56ac2ff9d00cea9549dbf24f43e3b5ce78",
