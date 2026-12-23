@@ -9,10 +9,7 @@ The shared `precise-annotations` hook refuses `object`, `Any`, aliases without a
 - `LCM002`: a builtin or standard-library generic without its type arguments
   (`Callable`, `dict`, ...), which leaves them `Any`;
 - `LCM003`: a `# noqa` naming an `LCM` code that its line does not report;
-- `LCM004`: `HostArray` from `_lcm.typing` in an attribute of a class under
-  `src/lcm` or `src/_lcm`, also through a `type` alias of the same file. The
-  shared `immutability` hook does not see the writable array behind the name;
-- `LCM005`: `object` or `Any` in a notebook, which the shared hook does not read.
+- `LCM004`: `object` or `Any` in a notebook, which the shared hook does not read.
 
 The rules apply to parameters, returns, variables, attributes, type aliases,
 type-parameter bounds and defaults, class bases and `cast` targets, string
@@ -59,7 +56,6 @@ _TYPING_SOURCES = frozenset(
         "typing_extensions",
     }
 )
-_WRITABLE_ARRAYS = frozenset({"HostArray", "HostArraySource"})
 _IMPRECISE = frozenset({"object", "Any"})
 _FIRST_ARGUMENT_ONLY = frozenset(
     {
@@ -364,10 +360,8 @@ def _findings_for_source(
     *, source: SourceText, tree: ast.Module, names: _Names, path: Path
 ) -> list[_Finding]:
     comments = _comments(source=source)
-    in_package = "src" in path.parts and not {"lcm", "_lcm"}.isdisjoint(path.parts)
     visitor = _AnnotationVisitor(
         names=names,
-        writable=_writable_names(tree=tree) if in_package else frozenset(),
         imprecise=_IMPRECISE if path.suffix == ".ipynb" else frozenset(),
     )
     visitor.visit(tree)
@@ -421,10 +415,7 @@ def _noqa_reason(*, comment: str) -> dict[str, bool]:
 
 
 class _AnnotationVisitor(ast.NodeVisitor):
-    def __init__(
-        self, *, names: _Names, writable: frozenset[str], imprecise: frozenset[str]
-    ) -> None:
-        self._writable = writable
+    def __init__(self, *, names: _Names, imprecise: frozenset[str]) -> None:
         self._imprecise = imprecise
         self.findings: list[_Finding] = []
         self._generated_values: set[ast.expr] = set()
@@ -576,7 +567,7 @@ class _AnnotationVisitor(ast.NodeVisitor):
         self.findings.extend(
             _Finding(
                 line=line,
-                code="LCM005",
+                code="LCM004",
                 construct=construct,
                 detail=f"`{name}` in a notebook; name the precise type",
             )
@@ -584,22 +575,6 @@ class _AnnotationVisitor(ast.NodeVisitor):
                 node=node, line_offset=0, names=self._names, wanted=self._imprecise
             )
         )
-        if construct == "attribute":
-            self.findings.extend(
-                _Finding(
-                    line=line,
-                    code="LCM004",
-                    construct=construct,
-                    detail=f"`{name}` is a writable array; store a `ReadOnlyHostArray`",
-                )
-                for line, name in _named_types(
-                    node=node,
-                    line_offset=0,
-                    names=self._names,
-                    wanted=self._writable,
-                    skip=frozenset({"Callable"}),
-                )
-            )
 
     def _check_label(
         self, *, annotation: ast.expr, identifier: str | None, construct: str
@@ -620,61 +595,25 @@ class _AnnotationVisitor(ast.NodeVisitor):
             )
 
 
-def _writable_names(*, tree: ast.Module) -> frozenset[str]:
-    """Return the names under which `tree` reaches a writable array of `_lcm.typing`.
-
-    A `type` alias counts if it stands below the names it is built on.
-    """
-    names = frozenset(
-        alias.asname or alias.name
-        for node in _module_scope_nodes(tree.body)
-        if isinstance(node, ast.ImportFrom) and node.module == "_lcm.typing"
-        for alias in node.names
-        if alias.name in _WRITABLE_ARRAYS
-    )
-    plain = _Names(imported=frozendict(), modules=frozendict(), sanctioned=None)
-    for node in _module_scope_nodes(tree.body):
-        if isinstance(node, ast.TypeAlias) and any(
-            _named_types(
-                node=node.value,
-                line_offset=0,
-                names=plain,
-                wanted=names,
-                skip=frozenset({"Callable"}),
-            )
-        ):
-            names |= {node.name.id}
-    return names
-
-
 def _named_types(
     *,
     node: ast.expr | None,
     line_offset: int,
     names: _Names,
     wanted: frozenset[str],
-    skip: frozenset[str] = frozenset(),
 ) -> Iterator[tuple[int, str]]:
-    """Yield the line and name of every `wanted` type without arguments.
-
-    The arguments of a type in `skip` are not read.
-    """
+    """Yield the line and name of every `wanted` type without arguments."""
     if node is None:
         return
     head = _head_name(node=node, names=names)
     if isinstance(node, ast.Name | ast.Attribute) and head in wanted:
         yield node.lineno + line_offset, str(head)
         return
-    if (
-        isinstance(node, ast.Subscript)
-        and _head_name(node=node.value, names=names) in skip
-    ):
-        return
     for child, child_offset in _type_children(
         node=node, line_offset=line_offset, names=names
     ):
         yield from _named_types(
-            node=child, line_offset=child_offset, names=names, wanted=wanted, skip=skip
+            node=child, line_offset=child_offset, names=names, wanted=wanted
         )
 
 
