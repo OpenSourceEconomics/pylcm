@@ -17,6 +17,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - An outside option of a composition action now uses the action points that `params` or
   `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
   points, so the option counted as infeasible (#707).
+- The same holds for a gated edge whose closed landing is a projected value, also when
+  the points come from `fixed_params`.
+
+### `lookup_policy` refuses a period with an active composition action (breaking)
+
+- It used to return the best action of staying, also where `solve` and `simulate` choose
+  the outside option. Only `PCOnWeight` with a `state` was refused. Use `simulate` for
+  the decision of such a regime.
 
 ### `lcm.typing` exports a type for read-only NumPy arrays
 

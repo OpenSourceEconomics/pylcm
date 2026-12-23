@@ -129,7 +129,6 @@ from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
-    POINTS,
     is_gated_cell_slot,
     regime_kernel_params,
     target_points_name,
@@ -1033,16 +1032,17 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
-    # A continuation interpolates on its target's grids. The template has an entry
-    # `<state>__points` exactly for a state whose points the parameters supply.
+    # Include projected landings. Inspect the declaration because a carried
+    # state's imputation can also have a free parameter named points.
     regime_to_target_points = frozendict(
         {
             regime_name: frozenset(
                 target_points_name(target=target, state=state)
                 for target in frozenset(solve_nested_transitions[regime_name])
                 | frozenset(simulate_nested_transitions[regime_name])
-                for state in user_regimes[target].states
-                if POINTS in regime_to_params_template[target].get(state, {})
+                | _edge_reference_regimes(law=laws[regime_name])
+                for state, grid in representative_user_regimes[target].states.items()
+                if isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
             )
             for regime_name in user_regimes
         }

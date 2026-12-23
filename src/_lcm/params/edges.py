@@ -19,8 +19,9 @@ bind from the union of the regime's own parameters and its edges' parameters
 A source's continuation also interpolates on its targets' grids. A target's grid points
 supplied through the parameters live under the target, `flat_params["old"]` holding
 `wealth__points`; the source may carry a state of the same name on other points. The
-source's kernels therefore read them as `old__wealth__points` (`target_points_name`),
-an entry `materialize_granular_transition_params` adds to the source's flat params.
+source's kernels read `_target_grid__old__wealth__points`. The leading underscore
+reserves this first segment for the engine. A gate or composition callable may
+legitimately own the untagged three-segment path.
 """
 
 from collections.abc import Iterator
@@ -58,7 +59,7 @@ _EMPTY: FlatRegimeParams = frozendict({})
 
 def target_points_name(*, target: RegimeName, state: StateName) -> QualifiedName:
     """Return the name a source's kernels read a target state's grid points under."""
-    return qname_from_tree_path((target, state, POINTS))
+    return qname_from_tree_path(("_target_grid", target, state, POINTS))
 
 
 def edge_params(
