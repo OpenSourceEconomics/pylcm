@@ -56,6 +56,7 @@ from lcm import (
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.result import SimulationResult
 from lcm.solver_api import LoadState, SolutionResult, ValueStore
+from lcm.solvers import FactoredGridSearch, GridSearch
 from lcm.tuning import _array_ulp_gap
 from lcm.typing import (
     BoolND,
@@ -69,6 +70,7 @@ from lcm.typing import (
 )
 from tests.simulation import test_type_grouped_simulation as life_cycle
 from tests.solution import test_invariant_blocking as stage3
+from tests.solution.test_factored_grid_search import _record_admitted
 from tests.solution.test_pipelined_lowering import _CompileKwargs
 from tests.test_models import independent_types
 
@@ -880,6 +882,7 @@ def _long_affordable(
 
 # Fixed widths lower the same programs with and without a budget, so the budget
 # only decides what is admitted.
+_GRID_SEARCH = GridSearch()
 _LONG_WIDTHS = frozendict({"cell": int(_LONG_WEALTH.n_points), "action_product": 2})
 
 
@@ -889,6 +892,7 @@ def _long_lived_model(
     budget: int | None,
     axis_widths: Mapping[str, int] = _LONG_WIDTHS,
     wealth: Grid = _LONG_WEALTH,
+    solver: GridSearch = _GRID_SEARCH,
 ) -> Model:
     """Many periods and types, few choices: retained values dominate the memory."""
     last_age = _LONG_AGES.exact_values[-1]
@@ -902,6 +906,7 @@ def _long_lived_model(
         actions={"consumption": LinSpacedGrid(start=0, stop=1, n_points=2)},
         functions={"utility": _long_utility},
         constraints={"affordable": _long_affordable},
+        solver=solver,
     )
     terminal = Regime(
         states={"wealth": wealth, "pref_type": pref_type},
@@ -958,6 +963,43 @@ def test_block_major_solves_under_a_budget_the_period_major_schedule_refuses() -
     ).values
 
     _assert_value_bytes_equal(got=got, want=want)
+
+
+@pytest.mark.parametrize("budget_in_24ths", [5, 6])
+def test_a_factored_plan_is_made_for_the_one_code_a_component_solves(
+    *, budget_in_24ths: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A factored solve of one code at a time is planned for one code's memory.
+
+    A plan for all six codes does not fit these budgets, given as a share of all
+    retained values, without a loop. A plan for one code fits and needs none.
+    """
+    admitted = _record_admitted(monkeypatch)
+    got = _solution(
+        model=_long_lived_model(
+            schedule=_BLOCK_MAJOR,
+            budget=budget_in_24ths * _long_value_bytes() // 24,
+            axis_widths={},
+            solver=FactoredGridSearch(),
+        ),
+        params=_LONG_PARAMS,
+    ).values
+    want = _solution(
+        model=_long_lived_model(schedule=_BLOCK_MAJOR, budget=None),
+        params=_LONG_PARAMS,
+    ).values
+
+    assert admitted
+    assert {group.plan.ir.vars["pref_type"].size for group in admitted} == {1}
+    assert {group.plan.schedule.loops for group in admitted} == {()}
+    for period, regimes in want.items():
+        for regime, value in regimes.items():
+            np.testing.assert_allclose(
+                got[period][regime],
+                value,
+                rtol=0,
+                atol=64 * np.finfo(value.dtype).eps * float(jnp.max(jnp.abs(value))),
+            )
 
 
 def test_materializing_every_value_above_the_budget_is_refused_before_upload(

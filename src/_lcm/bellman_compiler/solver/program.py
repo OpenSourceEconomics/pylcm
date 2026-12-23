@@ -10,7 +10,7 @@ import contextvars
 import functools
 import threading
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Self, cast
 
 import jax
@@ -24,7 +24,12 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.bellman_compiler.frontend.functions import current_group_params
-from _lcm.bellman_compiler.ir.graph import Period, VarName, carries_member_axis
+from _lcm.bellman_compiler.ir.graph import (
+    Period,
+    VarName,
+    carries_member_axis,
+    read_only_grid,
+)
 from _lcm.bellman_compiler.ir.params import FlatParamsLevel, FlatParamsView, Params
 from _lcm.bellman_compiler.solver.admission import (
     CompiledGroup,
@@ -57,7 +62,9 @@ from _lcm.typing import (
     FlatRegimeParams,
     ParamsLeaf,
     QualifiedName,
+    ReadOnlyHostArray,
     ShapeDtypePytree,
+    StateName,
 )
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import UnsupportedModelError
@@ -142,6 +149,7 @@ class LazyGroupProgram:
         verbose: bool,
         fixed_flat_params: FlatParams = frozendict({}),
         contexts: frozendict[RegimeName, SolverBuildContext] | None = None,
+        component_state: StateName | None = None,
     ) -> None:
         self.build = build
         self.periods = periods
@@ -157,6 +165,8 @@ class LazyGroupProgram:
         """The model's fixed flat parameters, by regime and under `edges` by regime."""
         # the targets' grids as this group reads them, at build (outside any trace)
         self.target_grids = target_grid_values(build=build, period=periods[0])
+        self.component_state = component_state
+        """The state the solve holds one code of at a time; None if it holds all."""
         self.contexts = contexts
         """Every regime's build context, for a regime with a composition action."""
         self._compiled: SharedCache[tuple[()], _CompiledGroup] = SharedCache()
@@ -165,6 +175,8 @@ class LazyGroupProgram:
             SharedCache()
         )
         """Per bound parameters object, the instance binding it."""
+        self._by_component: SharedCache[StateName, LazyGroupProgram] = SharedCache()
+        """Per state solved one code at a time, the program of one code."""
         self._by_period: SharedCache[
             int,
             tuple[
@@ -210,6 +222,26 @@ class LazyGroupProgram:
             verbose=self.verbose,
             fixed_flat_params=fixed_flat_params,
             contexts=contexts,
+            component_state=self.component_state,
+        )
+
+    def for_component(self, *, state_name: StateName) -> LazyGroupProgram:
+        """Return the program that solves one code of `state_name`, shared by all codes.
+
+        The code itself is an input of the program; the plan depends on the number of
+        codes only.
+        """
+        return self._by_component.get_or_build(
+            key=state_name,
+            build=lambda: LazyGroupProgram(
+                build=self.build,
+                periods=self.periods,
+                targets=self.targets,
+                verbose=self.verbose,
+                fixed_flat_params=self.fixed_flat_params,
+                contexts=self.contexts,
+                component_state=state_name,
+            ),
         )
 
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> LazyGroupProgram:
@@ -351,13 +383,16 @@ class LazyGroupProgram:
             flat_params,
             is_leaf=lambda x: isinstance(x, jax.ShapeDtypeStruct),
         )
-        return solver_model_context(
+        ctx = solver_model_context(
             build=self.build,
             flat=flat,
             fixed=self.fixed_for(regime=self.build.regime_name),
             target_grids=self.target_grids,
             period=self.periods[0],
         )
+        if self.component_state is None:
+            return ctx
+        return _one_code(ctx=ctx, state_name=self.component_state)
 
     def _read_ranks(self, ctx: ModelContext) -> frozendict[RegimeName, int]:
         """Return V' as the programs read it: the target's states, one axis each."""
@@ -548,6 +583,32 @@ class LazyGroupProgram:
         # a regime's value carries a trailing axis of its members: the program's
         # own with several, added for one
         return (value if self.collective else value[..., None]), invalid
+
+
+def _one_code(*, ctx: ModelContext, state_name: StateName) -> ModelContext:
+    """Return `ctx` with one code of `state_name`, here and in every target.
+
+    The first code stands for every code: the grids reach the program as inputs, and
+    a value that holds a single code is read at its only position.
+    """
+
+    def narrowed(
+        grids: frozendict[VarName, ReadOnlyHostArray],
+    ) -> frozendict[VarName, ReadOnlyHostArray]:
+        if state_name not in grids:
+            return grids
+        return grids | {state_name: read_only_grid(grids[state_name][:1])}
+
+    return replace(
+        ctx,
+        grids=narrowed(ctx.grids),
+        targets=frozendict(
+            {
+                name: replace(target, grids=narrowed(target.grids))
+                for name, target in ctx.targets.items()
+            }
+        ),
+    )
 
 
 def _composed_value(

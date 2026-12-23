@@ -37,6 +37,7 @@ import logging
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
 import jax
 import jax.numpy as jnp
@@ -197,6 +198,15 @@ def invariant_components(
     )
 
 
+@runtime_checkable
+class _ComponentKernel(Protocol):
+    """A kernel whose program is made for the number of codes it solves."""
+
+    def for_component(self, *, state_name: StateName) -> PeriodKernel:
+        """Return the kernel that solves one code of `state_name` at a time."""
+        ...
+
+
 def component_regimes(
     *, regimes: frozendict[RegimeName, Regime], component: InvariantComponent
 ) -> frozendict[RegimeName, Regime]:
@@ -254,6 +264,8 @@ def _component_kernel(
     """Keep the kernel's program for the component's code, at position zero."""
     graph = core_program_graph(kernel=kernel)
     if all(program.invariant_binding is None for program in graph.values()):
+        if isinstance(kernel, _ComponentKernel):
+            return kernel.for_component(state_name=component.state_name)
         return kernel
     if not isinstance(kernel, _GridSearchPeriodKernel):
         msg = (

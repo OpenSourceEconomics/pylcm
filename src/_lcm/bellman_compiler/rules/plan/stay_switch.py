@@ -62,7 +62,13 @@ def _l_is_state(*, target: SwitchMatch) -> str:
 
 def _same_grid(*, target: SwitchMatch) -> str:
     act, st = target.ir.vars[target.action], target.ir.vars[target.state]
-    if act.discrete and st.discrete and list(st.values) == list(act.values):
+    # A state solved one code at a time holds one node, which stands for any code.
+    if (
+        act.discrete
+        and st.discrete
+        and st.size > 1
+        and list(st.values) == list(act.values)
+    ):
         return ""
     return f"{target.action} and {target.state} are not on the same discrete grid"
 

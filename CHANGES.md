@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Factored plans for models solved one type at a time
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR`, `FactoredGridSearch` planned each program
+  for all codes of the blocked state although it solves one at a time. With a
+  device-memory budget it chose narrower loops than needed, and a plan that looped over
+  the blocked state stopped with a `TypeError`. Plans are now made for one code, and all
+  codes share the compiled program.
+
 ### `FactoredGridSearch` solves regimes whose edges stay in the period
 
 - In a model with `stages`, a regime whose edges land in its own period, at every age or

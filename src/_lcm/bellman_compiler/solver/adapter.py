@@ -70,6 +70,7 @@ from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     FlatParams,
     PytreeValue,
+    StateName,
 )
 from lcm.exceptions import ShockDeclarationError, UnsupportedModelError
 from lcm.solver_api import (
@@ -131,6 +132,26 @@ class _Kernel:
         those of every regime whose problem it solves.
         """
         lazy = self.lazy.with_fixed_params(fixed_flat_params=fixed_flat_params)
+        return dataclasses.replace(
+            self,
+            programs=frozendict(
+                {
+                    name: dataclasses.replace(program, function=lazy)
+                    for name, program in self.programs.items()
+                }
+            ),
+            lazy=lazy,
+        )
+
+    def for_component(self, *, state_name: StateName) -> Self:
+        """Return the kernel that solves one code of `state_name` at a time.
+
+        A composition action's kernel is returned as it is: its destinations'
+        problems are planned for every code.
+        """
+        if self.lazy.composes:
+            return self
+        lazy = self.lazy.for_component(state_name=state_name)
         return dataclasses.replace(
             self,
             programs=frozendict(
