@@ -230,7 +230,7 @@ def materialize_granular_transition_params(
     bit-identical arithmetic and no per-target copies.
 
     A regime also interpolates on its targets' grids, so it gets the grid points
-    supplied for them as `<target>__<state>__points`, again sharing the leaf.
+    supplied for them under a tagged target key, again sharing the leaf.
 
     Args:
         flat_params: Template-shaped output of `broadcast_to_template`
@@ -275,10 +275,10 @@ def materialize_granular_transition_params(
 
 
 def _target_leaf(*, flat_params: FlatParams, name: QualifiedName) -> ParamsLeaf | None:
-    """Return the value `<target>__<key>` names, `None` where the params lack it."""
-    target, *key = tree_path_from_qname(name)
+    """Resolve a key built by target_points_name in the owner's partition."""
+    _, target, state, field = tree_path_from_qname(name)
     leaves = cast("FlatRegimeParams", flat_params.get(target, frozendict({})))
-    return leaves.get(qname_from_tree_path(tuple(key)))
+    return leaves.get(qname_from_tree_path((state, field)))
 
 
 def cast_params_to_canonical_dtypes[W: CanonicalArrayWriter | None](

@@ -18,11 +18,18 @@ import pytest
 from lcm import (
     AdditiveShockTransition,
     AgeGrid,
+    ByAge,
     DiscreteGrid,
+    Gate,
     IrregSpacedGrid,
+    MemberRoute,
     Model,
+    ProjectedRegimeValue,
     Regime,
+    StochasticTransition,
+    Transition,
     categorical,
+    fixed_transition,
 )
 from lcm.shocks import GaussHermite, Normal, Product, ShockGroup
 from lcm.solvers import FactoredGridSearch, GridSearch, Solver
@@ -56,6 +63,15 @@ _SOLVERS = {
     "contracted_grid_search": GridSearch(lottery_contraction=True),
     "factored_grid_search": FactoredGridSearch(),
 }
+
+
+_PLACES: tuple[Points, ...] = ("in the grids", "in the params", "in the fixed params")
+
+
+@categorical(ordered=False)
+class _GatedRegimeId:
+    young: ScalarInt
+    old: ScalarInt
 
 
 @categorical(ordered=False)
@@ -220,6 +236,21 @@ def test_a_simulated_divorce_uses_the_outside_regimes_action_points(
 
 
 _GRIDS: Points = "in the grids"
+
+
+@pytest.mark.parametrize("last", _PLACES)
+@pytest.mark.parametrize("first", _PLACES)
+def test_a_gated_edge_reads_both_landings_on_the_next_regimes_points(
+    *, first: Points, last: Points
+) -> None:
+    """The gate's own parameter `points` stays apart from the state's grid points.
+
+    At the state 1 the gate is closed and the landing is the projection to 1.5, worth
+    0.5 * 3; at the state 2 it is open and worth 0.5 * 4.
+    """
+    model, params = _gated(first=first, last=last)
+    values = _values(model=model, params=params)
+    np.testing.assert_array_equal(values[0, "young"].ravel(), [2.5, 4.0])
 
 
 def _assert_same_values(
@@ -478,3 +509,83 @@ def _divorce(*, solver: Solver, points: Points) -> tuple[Model, UserParams]:
             "single_her": {"next_wealth": {"interest_rate": 0.03}, **supplied},
         }
     return model, params
+
+
+def _state_value(*, predicate: ContinuousState) -> FloatND:
+    return predicate
+
+
+def _twice_the_state(*, predicate: ContinuousState) -> FloatND:
+    return 2.0 * predicate
+
+
+def _above(*, predicate: ContinuousState, points: float) -> BoolND:
+    return predicate > points
+
+
+def _middle(*, predicate: ContinuousState) -> ContinuousState:
+    return 0.0 * predicate + 1.5
+
+
+def _surely() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _gated(*, first: Points, last: Points) -> tuple[Model, UserParams]:
+    """Two regimes with a state called `predicate`, the name of a gate's function."""
+    nodes = (1.0, 2.0)
+    places = {"young": first, "old": last}
+
+    def grid(name: str) -> IrregSpacedGrid:
+        if places[name] == "in the grids":
+            return IrregSpacedGrid(points=np.array(nodes))
+        return IrregSpacedGrid(n_points=len(nodes))
+
+    def supplied(place: Points) -> dict[str, UserParamsNode]:
+        return {
+            name: {"predicate": {"points": jnp.asarray(nodes)}}
+            for name, chosen in places.items()
+            if chosen == place
+        }
+
+    model = Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_GatedRegimeId,
+        initial_nodes={0: "young"},
+        regimes={
+            "young": Regime(
+                states={"predicate": grid("young")},
+                state_transitions={"predicate": fixed_transition("predicate")},
+                functions={"utility": _state_value},
+            ),
+            "old": Regime(
+                states={"predicate": grid("old")},
+                functions={"utility": _twice_the_state},
+            ),
+        },
+        edges={
+            "young": Transition(
+                targets={"old": 0},
+                law=ByAge(cases={0: {"old": StochasticTransition(func=_surely)}}),
+                gates={
+                    "old": Gate(
+                        predicate=_above,
+                        routes={
+                            "only": MemberRoute(
+                                target_member=None,
+                                fallback=ProjectedRegimeValue(
+                                    regime="old", projection={"predicate": _middle}
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+        },
+        fixed_params=supplied("in the fixed params"),
+    )
+    return model, {
+        "discount_factor": 0.5,
+        "edges": {"young": {"old": {"predicate": {"points": 1.5}}}},
+        **supplied("in the params"),
+    }
