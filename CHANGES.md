@@ -5,11 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### A repeated block-major solve compiles nothing
+### A repeated block-major solve reuses its compiled programs
 
 - Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
   between calls, as under the default schedule. Every `solve`, `simulate` and
-  `run_component_job` used to compile all of them again.
+  `run_component_job` used to compile all of them again. New grid points in `params`
+  still need new programs.
 
 ### A repeated call starts from the widths the first call admitted
 
