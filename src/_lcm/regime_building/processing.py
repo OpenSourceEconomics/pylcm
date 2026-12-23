@@ -7202,14 +7202,14 @@ def _process_regime_core(
                 param_key=func_name,
                 names_key=names_key,
             ),
-            grid=flat_grids.get(func_name.replace("next_", "")),
+            grid=flat_grids.get(_target_state_qname(func_name)),
         )
 
     original_lottery_layouts: dict[str, OriginalLotteryLayout] = {}
     for func_name, func in stochastic_transition_functions.items():
         _fail_if_a_markov_law_names_a_continuous_state(
             func_name=func_name,
-            grid=flat_grids[func_name.replace("next_", "")],
+            grid=flat_grids[_target_state_qname(func_name)],
             state_transitions=state_transitions,
             source_regime_name=source_regime_name,
         )
@@ -7244,7 +7244,7 @@ def _process_regime_core(
             )
         processed_functions[func_name] = _get_discrete_markov_next_function(
             func=func,
-            grid=flat_grids[func_name.replace("next_", "")].to_jax(),
+            grid=flat_grids[_target_state_qname(func_name)].to_jax(),
         )
 
     # Transitions of continuous stochastic processes bypass the stub pipeline
@@ -8861,7 +8861,7 @@ def _fail_if_a_markov_law_names_a_continuous_state(
 
     tree_path = tree_path_from_qname(func_name)
     target = tree_path[0] if len(tree_path) > 1 else None
-    state_name = tree_path[-1].replace("next_", "")
+    state_name = tree_path[-1].removeprefix("next_")
     raw = state_transitions.get(state_name)
     if isinstance(raw, StochasticTransition):
         written_for = "every target it reaches"
@@ -10132,6 +10132,12 @@ def _fail_if_not_one_entry_per_regime(*, result: FloatND, n_regimes: int) -> Non
             "regime id, in `regime_id_class` order; `targets` names the "
             "support, not the vector's layout."
         )
+
+
+def _target_state_qname(law_qname: QualifiedName) -> QualifiedName:
+    """Name the target's state that the law `<target>__next_<state>` moves."""
+    *target, law_name = tree_path_from_qname(law_qname)
+    return qname_from_tree_path((*target, law_name.removeprefix("next_")))
 
 
 def _as_next_state_role(*, func: EconFunction, grid: Grid | None) -> EconFunction:

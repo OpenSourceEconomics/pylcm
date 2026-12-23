@@ -5,6 +5,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Names may contain `next_`
+
+- A regime or a state whose name contains `next_`, such as `next_generation`, can be
+  reached by a random discrete state. Building the model stopped with a `KeyError`.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,
