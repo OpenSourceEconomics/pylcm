@@ -89,7 +89,7 @@ def _flatten_bound_status_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bound_status(
     _aux: None,
-    children: Iterable[PytreeChild],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> BoundInputStatus:
     """Restore temporary batch axes and role placeholders without scalar checks."""
     leaves = tuple(children)
@@ -144,7 +144,7 @@ def _flatten_query_input_status_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_query_input_status(
     _aux: None,
-    children: Iterable[PytreeChild],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> QueryInputStatus:
     """Restore temporary lane axes and output-role placeholders losslessly."""
     leaves = tuple(children)
@@ -203,7 +203,7 @@ def _flatten_continuation_read_counts_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_continuation_read_counts(
     _aux: None,
-    children: Iterable[PytreeChild | DataclassInstance],
+    children: Iterable[PytreeChild | DataclassInstance],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> ContinuationReadCounts:
     """Restore arrays or declared dataclass roles without allocating numeric leaves."""
     leaves = tuple(children)
@@ -328,7 +328,7 @@ def _flatten_bounded_result_with_keys[Output: _BoundedPayload](
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_bounded_result(
     _aux: _BoundedResultAux,
-    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],
+    children: Iterable[_BoundedPayload | ShapeDtypeTree | ShardingTree | PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> BoundedResult[_BoundedPayload]:
     """Restore numeric, abstract and role trees before their owning trust seam."""
     leaves = tuple(children)

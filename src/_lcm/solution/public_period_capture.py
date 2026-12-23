@@ -348,10 +348,10 @@ def optimized_hlo_records(
 ) -> frozendict[str, frozendict[str, str]]:
     """Require compiler evidence and identify complete optimized HLO modules."""
     options = _hlo.HloPrintOptions.canonical()
-    options.canonicalize_computations = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
-    options.print_ids = False  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
-    options.print_large_constants = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
-    options.print_backend_config = True  # noqa: IMM013 - configures a fresh XLA print-options object, a library API
+    options.canonicalize_computations = True
+    options.print_ids = False
+    options.print_large_constants = True
+    options.print_backend_config = True
     compiled_by_core = frozendict(
         {
             name: compiled

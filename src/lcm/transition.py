@@ -174,7 +174,7 @@ if TYPE_CHECKING:
 else:
     # A malformed selector reaches the selector validators, which refuse it with a
     # regime error naming it rather than with a type violation.
-    type _DeclaredSelector = object
+    type _DeclaredSelector = object  # noqa: PAN001 - runtime fallback, explained in the comment above
     # The runtime check also admits a `Phased` pair of transitions for one source,
     # so that the graph refuses it naming the supported form rather than with a
     # type violation.
@@ -193,7 +193,7 @@ else:
 
 # A value a declaration snapshot copies: a law or an edges declaration, or a part
 # of one.
-type _Snapshottable = (  # noqa: IMM002 - what `snapshot_transition_containers` takes and returns; every mapping it returns is a `frozendict`
+type _Snapshottable = (  # noqa: IMM001 - what `snapshot_transition_containers` takes and returns; every mapping it returns is a `frozendict`
     _DeclaredTransitionLaw
     | ModelEdges
     | Transition
@@ -520,7 +520,7 @@ def stochastic_transition(
 
 # A literal joint support as a user writes it: a JAX pytree whose mapping and
 # list nodes `JointTransition` freezes on construction.
-type LiteralJointSupport = (  # noqa: IMM002 - a literal joint support as a user writes it, lists and writable arrays included; `JointTransition` freezes it
+type LiteralJointSupport = (  # noqa: IMM001 - a literal joint support as a user writes it, lists and writable arrays included; `JointTransition` freezes it
     PytreeValue
     | npt.NDArray[np.generic]
     | Mapping[str, LiteralJointSupport]

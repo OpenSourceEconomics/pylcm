@@ -151,7 +151,7 @@ def result_temp_bytes(
     return ir.size(step.axes) * 8
 
 
-@dataclass
+@dataclass(frozen=True)
 class Primitive:
     """A step kind's rules."""
 

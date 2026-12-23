@@ -431,13 +431,30 @@ def test_renegotiation_refuses_a_law_that_discards_the_selected_node() -> None:
         _model(values=_VALUES, n_periods=2, mu_law=_reset_weight)
 
 
-def test_policy_lookup_refuses_to_bypass_current_renegotiation() -> None:
-    """An unrouted action lookup cannot report the incumbent Raw choice as Full."""
+@pytest.mark.parametrize("rule", [None, PCOnActions()], ids=["on_weight", "on_actions"])
+def test_policy_lookup_refuses_an_active_composition_action(
+    rule: PCOnActions | None,
+) -> None:
+    """A lookup of the regime's own actions cannot say that an agent leaves."""
     model = _model(values=_VALUES)
+    if rule is not None:
+        couple = model.user_regimes["couple"]
+        assert isinstance(couple.composition_action, CompositionAction)
+        model = Model(
+            regimes={
+                **model.user_regimes,
+                "couple": replace(
+                    couple,
+                    composition_action=replace(couple.composition_action, rule=rule),
+                ),
+            },
+            n_periods=1,
+            edges={},
+            initial_nodes=InitialNodes(by_period={0: "couple"}),
+            regime_id_class=_Household,
+        )
     solution = model.solve(params={}, log_level="off")
-    with pytest.raises(
-        UnsupportedOperationError, match="PCOnWeight with a Pareto weight state"
-    ):
+    with pytest.raises(UnsupportedOperationError, match="composition action"):
         model.lookup_policy(
             params={},
             solution=solution,

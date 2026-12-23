@@ -15,7 +15,7 @@ product that underflows to 0 still lets a -inf through. Expectations then become
 
 import itertools
 import string
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 import jax
@@ -155,7 +155,7 @@ def expand(*, x: ValueND, axes: Axes, target: Axes) -> ValueND:
     return jnp.reshape(x, shape)
 
 
-def union(*axes_lists: Iterable[VarName], order: Axes) -> Axes:
+def union(*axes_lists: Axes | frozenset[VarName], order: Axes) -> Axes:
     """Return the union of axis lists, in `order`."""
     names = set[VarName]().union(*map(set, axes_lists))
     return tuple(a for a in order if a in names)

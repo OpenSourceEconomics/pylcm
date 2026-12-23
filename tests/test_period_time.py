@@ -1633,9 +1633,16 @@ def _open_in_period_zero(*, period: Period) -> BoolND:
     return period == 0
 
 
-def _carried_shock_model(*, staged: bool) -> lcm.Model:
+_CARRIED_POINTS = (-1.0, 0.0, 1.0)
+
+
+def _carried_shock_model(*, staged: bool, points_in_params: bool = False) -> lcm.Model:
     """The source draws `eps`, observes it, and projects it into `e` of `dest`."""
-    e_grid = lcm.LinSpacedGrid(start=-1.0, stop=1.0, n_points=3)
+    e_grid = (
+        lcm.IrregSpacedGrid(n_points=len(_CARRIED_POINTS))
+        if points_in_params
+        else lcm.IrregSpacedGrid(points=jnp.array(_CARRIED_POINTS))
+    )
     return lcm.Model(
         n_periods=2,
         stages=(("decide", ("source",)), ("land", ("dest", "final")))
@@ -1689,14 +1696,18 @@ _CARRIED_PARAMS = {
 }
 
 
-def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state() -> None:
+@pytest.mark.parametrize("points_in_params", [False, True])
+def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state(
+    *, points_in_params: bool
+) -> None:
     """A source draws the shock it observes and carries it into a later stage.
 
     The source decides in stage `decide` on its composition action into `dest` of
     stage `land`, after it sees `eps` at the Gauss-Hermite nodes -1 and +1. The
     value is E max(5, -0.5 + 4 + eps + 0.8 * 2), as without stages. The values
     without observation (5.1), without the payment (5.8) and without
-    discounting (5.75) all differ from it.
+    discounting (5.75) all differ from it. The value is the same whether the grid of
+    `dest` has its points in the declaration or takes them from the parameters.
     """
     nodes = np.array([-1.0, 1.0])
     landing = -_CARRIED_PAYMENT + 4.0 + nodes + _CARRIED_DISCOUNT * _CARRIED_FINAL
@@ -1712,12 +1723,17 @@ def test_stages_solve_a_shock_drawn_by_the_source_and_carried_as_a_state() -> No
     )
     assert all(abs(control - expected) > 0.1 for control in controls)
 
-    staged = _carried_shock_model(staged=True)
-    flat = _carried_shock_model(staged=False)
-    staged_value = staged.solve(params=_CARRIED_PARAMS, log_level="off").values[
+    params = (
+        {**_CARRIED_PARAMS, "dest": {"e": {"points": jnp.array(_CARRIED_POINTS)}}}
+        if points_in_params
+        else _CARRIED_PARAMS
+    )
+    staged = _carried_shock_model(staged=True, points_in_params=points_in_params)
+    flat = _carried_shock_model(staged=False, points_in_params=points_in_params)
+    staged_value = staged.solve(params=params, log_level="off").values[
         staged.step_of(period=0, regime_name="source")
     ]["source"]
-    flat_value = flat.solve(params=_CARRIED_PARAMS, log_level="off").values[0]["source"]
+    flat_value = flat.solve(params=params, log_level="off").values[0]["source"]
     np.testing.assert_array_almost_equal(
         np.asarray(staged_value).ravel(), [expected], decimal=DECIMAL_PRECISION
     )

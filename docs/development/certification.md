@@ -84,9 +84,9 @@ same commit.
 
 **Everything else is covered by tests.** A function no check above reads, in a certified
 file or outside one, is protected by the tests of the values it returns and by the
-`immutable-boundaries` hook over `src/_lcm` and `src/lcm`
-(`tests/ci/immutable_boundaries.py`), which refuses attribute writes after construction,
-`global` and `nonlocal` rebinding and mutable containers at a boundary. The certificate
+shared `immutability` hook over `src/_lcm` and `src/lcm`
+(`.ai-instructions/hooks/immutability.py`), which refuses attribute writes after
+construction, `nonlocal` rebinding and mutable containers at a boundary. The certificate
 does not descend into a callee, so a callee of a checked body is checked only if it is
 itself in the table.
 

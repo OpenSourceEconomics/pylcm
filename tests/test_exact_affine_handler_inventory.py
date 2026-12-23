@@ -38,7 +38,7 @@ def test_the_extractor_finds_a_symbol_known_to_be_defined() -> None:
     "source", ["certified_affine_ffi_cpu.cc", "certified_affine_ffi_cuda.cu"]
 )
 def test_each_translation_unit_defines_exactly_the_inventory(
-    source: str,  # noqa: PAN003 - a C++ file name, not a model name
+    source: str,  # noqa: LCM001 - a C++ file name, not a model name
 ) -> None:
     """The compiled sources define the handlers the inventory names, and no others."""
     assert _defined_in(source) == tuple(sorted(EXACT_AFFINE_HANDLER_SYMBOLS))

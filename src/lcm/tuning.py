@@ -777,7 +777,7 @@ def _settings_key(
 
 # A tuning-record value on its way to JSON: a JSON value, or a dataclass, enum or
 # read-only mapping that `_jsonable` encodes further.
-type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]  # noqa: IMM002 - what `json.dumps` hands its `default` hook and takes back
+type _RecordValue = JSONValue | DataclassInstance | Enum | Mapping[str, _RecordValue]  # noqa: IMM001 - what `json.dumps` hands its `default` hook and takes back
 
 
 def _jsonable(
@@ -799,7 +799,7 @@ def _jsonable(
 
 # The records as `json.loads` returns them: lists and dicts, which `from_json`
 # freezes into the tuples and read-only mappings the dataclasses hold.
-class _SettingsKeyJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
+class _SettingsKeyJSON(TypedDict):  # noqa: IMM001 - the dict `json.loads` returns, decoded at once into frozen records
     """A `SettingsKey` as `TunedSettings.to_json` writes it."""
 
     model_structure: str
@@ -818,7 +818,7 @@ class _SettingsKeyJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` retur
     xla_flags: str
 
 
-class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
+class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM001 - the dict `json.loads` returns, decoded at once into frozen records
     """A `CandidateOutcome` as `TunedSettings.to_json` writes it."""
 
     index: int
@@ -829,7 +829,7 @@ class _CandidateOutcomeJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` 
     materialised_gather_fusions: int | None
 
 
-class _TunedSettingsJSON(TypedDict):  # noqa: IMM005 - the dict `json.loads` returns, decoded at once into frozen records
+class _TunedSettingsJSON(TypedDict):  # noqa: IMM001 - the dict `json.loads` returns, decoded at once into frozen records
     """A `TunedSettings` record as `TunedSettings.to_json` writes it."""
 
     key: _SettingsKeyJSON

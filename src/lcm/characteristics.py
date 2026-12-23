@@ -42,9 +42,9 @@ def characteristics(
     category_class: type[DataclassInstance],
     # Model authors can use dictionary literals for the table and each row.
     by_category: (
-        dict[str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]]
+        dict[str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]]  # noqa: IMM001 - a dictionary literal as a user writes it; the result is frozen
         | frozendict[
-            str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]
+            str, dict[str, CharacteristicValue] | frozendict[str, CharacteristicValue]  # noqa: IMM001 - a dictionary literal as a user writes it; the result is frozen
         ]
     ),
 ) -> frozendict[str, np.ndarray]:

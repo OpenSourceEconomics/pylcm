@@ -97,6 +97,8 @@ class TransferQueries:
     tie: Literal["stay", "leave"]
     """What a member prefers when its stay value equals the value of its outside
     option."""
+    stayer_tie: Literal["stay", "leave"]
+    """What the stayer prefers on that equality when it accepts a transfer."""
 
     def select(
         self,
@@ -115,11 +117,14 @@ class TransferQueries:
         one member refuses at the default separates at a candidate transfer. A
         member prefers its outside option when the value of that option is larger
         than its stay value, or equal under `tie="leave"`. The other member, the
-        stayer, accepts separation where it prefers its outside option and every
-        destination is supported. Willing to stay at the default, it never accepts
+        stayer, accepts separation where it prefers its outside option, with
+        equality decided by `stayer_tie`, and every destination is supported. Under
+        `stayer_tie == tie` the stayer, willing to stay at the default, never accepts
         there, so the transfer is the accepted candidate nearest the default
-        strictly on the stayer's side. The pair separates there if the member who
-        wants to leave prefers its outside option.
+        strictly on the stayer's side. A stayer indifferent at the default under
+        `tie="stay"` and `stayer_tie="leave"` accepts the default. The pair
+        separates at the accepted transfer if the member who wants to leave prefers
+        its outside option; the candidates are ranked by the stayer alone.
 
         Also returns whether every value of an outside option the decision reads
         is resolved. `resolved` holds this per candidate and member; the caller
@@ -129,7 +134,6 @@ class TransferQueries:
         none accepts, and the leaver's value at the accepted one.
         """
         candidates = jnp.asarray(self.points)
-        points = jnp.concatenate((jnp.reshape(default, (1,)), candidates))
         stayer = jnp.where(willing[0], 0, 1)
         leaver = 1 - stayer
         side = jnp.concatenate(
@@ -140,16 +144,26 @@ class TransferQueries:
                 ),
             )
         )
-        prefers = outside > inside if self.tie == "stay" else outside >= inside
-        accepts = side & supported & prefers[:, stayer]
-        gains = prefers[:, leaver]
-        distance = jnp.abs(points - default)
-        ranked = jnp.where(accepts, distance, jnp.inf)
+        strict, weak = outside > inside, outside >= inside
+        accepts = (
+            side
+            & supported
+            & (strict if self.stayer_tie == "stay" else weak)[:, stayer]
+        )
+        gains = (strict if self.tie == "stay" else weak)[:, leaver]
+        # The candidates increase, so on the stayer's side their positions order them by
+        # distance from the default; computed distances can round to the same number.
+        n_rows = len(self.points) + 1
+        rows_outward = jnp.arange(n_rows)
+        rank = jnp.where(
+            stayer == self.favoured, rows_outward, (n_rows - rows_outward) % n_rows
+        )
+        ranked = jnp.where(accepts, rank, n_rows)
         nearest = jnp.argmin(ranked)
         one_refuses = willing[0] ^ willing[1]
         settles = one_refuses & jnp.any(accepts) & gains[nearest]
         rows = jnp.concatenate((jnp.ones((1, 2), dtype=bool), resolved))
-        compared = side & supported & (distance <= ranked[nearest])
+        compared = side & supported & (rank <= ranked[nearest])
         decided = ~one_refuses | (
             jnp.all(~compared | rows[:, stayer])
             & (~jnp.any(accepts) | rows[nearest, leaver])

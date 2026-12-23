@@ -231,6 +231,7 @@ def _build_regimes_and_template_with_fixed_params(
                 regime_params_template=regime.regime_params_template,
                 edge_params_template=regime.edge_params_template,
                 granular_param_expansions=regime.granular_param_expansions,
+                target_points=regime.target_points,
                 active_periods=regime.active_periods,
                 required_periods=tuple(
                     sorted(
@@ -333,6 +334,9 @@ def _normalize_fixed_parameters(
                 regime_name: regime.granular_param_expansions
                 for regime_name, regime in metadata.items()
             }
+        ),
+        target_points=frozendict(
+            {name: regime.target_points for name, regime in metadata.items()}
         ),
     )
 
