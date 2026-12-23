@@ -169,8 +169,10 @@ def _map_with_bound_summary[InputTree, Output: PytreeValue](
         raise ValueError("A bounded summary map requires a nonempty row axis.")
     if active is not None and (active.shape != (n_rows,) or active.dtype != jnp.bool_):
         raise TypeError("Bound-summary activity must be a Boolean row mask.")
-    width = n_rows if batch_size == 0 else min(batch_size, n_rows)
-    n_windows = (n_rows + width - 1) // width
+    n_windows = 1 if batch_size == 0 else -(-n_rows // batch_size)
+    # The windows split the rows evenly. Windows of `batch_size` rows would pad the
+    # last one, and 33 rows in windows of 32 would evaluate 64.
+    width = -(-n_rows // n_windows)
     offsets = jnp.arange(width, dtype=jnp.int32)
 
     def evaluate_window(start: jax.Array) -> tuple[BoundedResult[Output], jax.Array]:

@@ -5,6 +5,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Faster `solve` with `runtime_checks=True` for EGM solvers
+
+- With runtime checks, a map over states or savings nodes that needs several blocks
+  filled its last block up to the full block size and computed the added rows. With 33
+  state combinations in blocks of 32, it computed 64. The blocks now split the rows
+  evenly, so 33 rows take two blocks of 17.
+
 ### No state, action or function may be named `self`
 
 - The model constructor refuses the name. It is a column of the simulated panel, and
