@@ -64,9 +64,10 @@ def map_over_leading_axis[InputTree, OutputTree](
     """Map one row body over a pytree leading axis, optionally in real batches.
 
     A positive batch size smaller than the axis is passed directly to
-    ``jax.lax.map`` and therefore sets the compiled evaluation window. ``0``
-    and values covering the axis use one vectorized pass. This is the common
-    scheduling contract for EGM-family memory controls.
+    ``jax.lax.map`` and therefore sets the compiled evaluation window; with
+    ``bound_summary`` the windows split the rows evenly and hold at most
+    ``batch_size`` of them. ``0`` and values covering the axis use one vectorized
+    pass. This is the common scheduling contract for EGM-family memory controls.
     """
     leaves = jax.tree.leaves(xs)
     if not leaves:
@@ -169,8 +170,10 @@ def _map_with_bound_summary[InputTree, Output: PytreeValue](
         raise ValueError("A bounded summary map requires a nonempty row axis.")
     if active is not None and (active.shape != (n_rows,) or active.dtype != jnp.bool_):
         raise TypeError("Bound-summary activity must be a Boolean row mask.")
-    width = n_rows if batch_size == 0 else min(batch_size, n_rows)
-    n_windows = (n_rows + width - 1) // width
+    n_windows = 1 if batch_size == 0 else -(-n_rows // batch_size)
+    # The windows split the rows evenly. Windows of `batch_size` rows would pad the
+    # last one, and 33 rows in windows of 32 would evaluate 64.
+    width = -(-n_rows // n_windows)
     offsets = jnp.arange(width, dtype=jnp.int32)
 
     def evaluate_window(start: jax.Array) -> tuple[BoundedResult[Output], jax.Array]:
@@ -596,9 +599,9 @@ def tiled_productmap(
       does not read a broadcast variable is then evaluated once per cell and
       broadcast along it, where a flat index would batch it along that variable
       as well. At any other width the broadcast variables join the cell, so a
-      window still holds exactly `width` points. A window covering the whole
-      product maps every variable by its own vmap, which already leaves such a
-      computation unbatched along a variable it does not read.
+      window still holds `width` points, or fewer with `bound_summary`. A window
+      covering the whole product maps every variable by its own vmap, which already
+      leaves such a computation unbatched along a variable it does not read.
 
     Their axes are restored to their original positions before the result leaves
     this boundary.
