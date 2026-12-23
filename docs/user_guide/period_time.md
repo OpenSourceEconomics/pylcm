@@ -159,6 +159,12 @@ with a destination for each partner. It compares staying with the value of spend
 single in the **same period**. That comparison averages over any shocks first drawn in
 the spending stage. Both paths reach spending without discounting.
 
+Shocks can also be known before the couple compares. In many models of divorce, the
+couple first learns its match quality (a "love shock") or its wages and then decides
+whether to stay together. Declare such a shock in the regime with the composition
+action, or carry it into that regime as a state. If the spending stage needs its value
+too, carry it there as a state.
+
 The syntax below uses work and spending as two ordered stages. Each regime appears in
 one stage. If the same household makes a decision in both stages, declare one regime for
 each decision.
