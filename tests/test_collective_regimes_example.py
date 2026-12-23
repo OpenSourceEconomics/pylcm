@@ -23,7 +23,7 @@ def test_shared_decision_values_are_the_members_values_at_one_argmax() -> None:
 
     aaae(
         solution.values[0]["couple"],
-        np.array([[46.0, 92.0], [78.0, 156.0]]),
+        np.array([[85.0, 170.0], [117.0, 234.0]]),
         decimal=DECIMAL_PRECISION,
     )
 
@@ -35,11 +35,11 @@ def test_participation_constraints_dissolve_only_the_middle_wage_cell() -> None:
 
     # Work keeps wages one and three feasible for both partners. Wage two has no
     # participating action, so the household's own composition action moves both
-    # partners to their single regimes, (5.5, 1), and pays the divorce cost (0.5, 0.2):
-    # (5.0, 0.8).
+    # partners to their single regimes, (7.5, 2), and pays the divorce cost (0.5, 0.2):
+    # (7.0, 1.8).
     aaae(
         solution.values[0]["married"],
-        0.95 * np.array([[2.0, 1.0], [5.0, 0.8], [6.0, 3.0]]),
+        0.95 * np.array([[4.0, 2.0], [7.0, 1.8], [8.0, 4.0]]),
         decimal=DECIMAL_PRECISION,
     )
 

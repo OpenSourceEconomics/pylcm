@@ -4,20 +4,29 @@ title: Collective regimes
 
 # Collective regimes
 
-The first model shows how a couple chooses whether to work when partners value work and
-leisure differently. The second adds a divorce decision. Each partner compares staying
-with their outside option in the same period. Each has a separate destination if the
-couple divorces. Both models use a binary action and small grids chosen so you can work
-through the values by hand.
+The first model shows how a couple chooses whether she works when partners value
+consumption and her leisure differently. The second adds a divorce decision. Each
+partner compares staying with their outside option in the same period. Each has a
+separate destination if the couple divorces. Both models use a binary action and small
+grids chosen so you can work through the values by hand.
+
+Both models make two simplifying assumptions:
+
+- **Only her labor supply is a choice.** He always works full time and his earnings are
+  constant. The wage in the model is hers.
+- **All consumption is public.** Both partners consume the household's total earnings.
+  There are no savings. For private consumption, see
+  [Public and private consumption](../user_guide/collective_regimes.md#public-and-private-consumption).
 
 [View source on GitHub](https://github.com/OpenSourceEconomics/pylcm/blob/main/src/lcm_examples/collective_regimes.py)
 
 ## Shared decision: one action, two values
 
-The couple chooses work or leisure at a wage of 8 or 40. Member `f` gains 30 from
-leisure and consumes her wage when working; member `m` values consumption twice as
-strongly and gets nothing from leisure. One `CollectiveUtility` declares both: its keys
-are the regime's members, and `tie_order` names their order:
+The couple chooses whether she works at a wage of 8 or 40 or takes leisure. He earns 20
+in either case, so each partner consumes 20, plus her wage if she works. Member `f`
+gains 30 from leisure. Member `m` values consumption twice as strongly and gets nothing
+from her leisure. One `CollectiveUtility` declares both: its keys are the regime's
+members, and `tie_order` names their order:
 
 ```python
 couple = Regime(
@@ -46,28 +55,31 @@ solution.values[0]["couple"]
 ```
 
 ```text
-[[ 46.  92.]
- [ 78. 156.]]
+[[ 85. 170.]
+ [117. 234.]]
 ```
 
 Rows are the two wage nodes, columns `f` and `m` in the order `tie_order` names. Both
 entries of a row are read at one common choice, so they are not two separate
-optimizations. At the low wage node the couple works — working lifts next period's wage
-to 40, where `m`'s consumption value dominates — and `f` is carried to 46 even though
-the leisure branch would have been worth 58.5 to her.
+optimizations. At the low wage node she works — working lifts next period's wage to 40,
+where `m`'s consumption value dominates — and `f` is carried to 85 even though the
+leisure branch would have been worth 97.5 to her.
 
 ## Participation and dissolution
 
 The second model runs three ages. `married` decides at age 0;
 `married_with_participation` is the couple at age 1, where either partner may leave;
 `married_terminal` is the couple at age 2, the last age. `single_f` and `single_m` are
-the outside options, terminal from age 1 on. The wage is fixed at 1, 2, or 3 and never
-changes, so the wage node alone decides the outcome. `f` alone is worth 5.5 at the
-middle node and 1.5 elsewhere; `m` alone is worth 1 everywhere. At age 1 each partner
-compares their own action value with the value of that same-period outside option, net
-of a divorce cost of 0.5 for `f` and 0.2 for `m`. The regime's `CompositionAction` names
-where each partner goes and the rule that decides, here unilateral divorce with
-participation constraints on actions:
+the outside options, terminal from age 1 on. Her wage is fixed at 1, 2, or 3 and never
+changes, so the wage node alone decides the outcome. His earnings are 1. At age 1,
+utility from the household's consumption $c$ is $2c$ for `f` and $c$ for `m`. If she
+does not work, this adds 3 for `f` and 0.5 for `m`. The values of the outside options
+are set directly, to keep the example small: `f` alone is worth 7.5 at the middle node
+and 3.5 elsewhere; `m` alone is worth 2 everywhere. At age 1 each partner compares their
+own action value with the value of that same-period outside option, net of a divorce
+cost of 0.5 for `f` and 0.2 for `m`. The regime's `CompositionAction` names where each
+partner goes and the rule that decides, here unilateral divorce with participation
+constraints on actions:
 
 ```python
 composition_action = CompositionAction(
@@ -88,7 +100,7 @@ composition_action = CompositionAction(
 ```
 
 At wages 1 and 3 some action beats both outside options. At the middle node `f`'s
-outside option jumps to 5.5 - 0.5 = 5.0, and the best the couple can offer her is 4, so
+outside option jumps to 7.5 - 0.5 = 7.0, and the best the couple can offer her is 6, so
 the couple separates and each partner gets their single value net of the cost:
 
 ```python
@@ -104,9 +116,9 @@ solution.values[1]["married_with_participation"]
 ```
 
 ```text
-[[2.  1. ]
- [5.  0.8]
- [6.  3. ]]
+[[4.  2. ]
+ [7.  1.8]
+ [8.  4. ]]
 ```
 
 `married` reaches `married_with_participation` at age 1 through a plain edge. The
@@ -119,11 +131,11 @@ edges = {
 }
 ```
 
-In `married` and `married_terminal` work pays nothing and costs each partner 0.25, so
-the couple takes leisure and its flow utility is zero. The value of `married` is
-therefore the continuation discounted at 0.95: `(1.9, 0.95)` at wage 1, `(5.7, 2.85)` at
-wage 3, and at the middle node the values after separation net of the divorce cost,
-`(0.95 × 5.0, 0.95 × 0.8) = (4.75, 0.76)`.
+In `married` and `married_terminal` utility from consumption is left out and her work
+costs each partner 0.25, so she does not work and the couple's flow utility is zero. The
+value of `married` is therefore the continuation discounted at 0.95: `(3.8, 1.9)` at
+wage 1, `(7.6, 3.8)` at wage 3, and at the middle node the values after separation net
+of the divorce cost, `(0.95 × 7.0, 0.95 × 1.8) = (6.65, 1.71)`.
 
 ## Simulating one role at a time
 
@@ -154,13 +166,13 @@ result.to_dataframe()
 
 ```text
    agent_id  period                 regime_name own_member  value  value_f  value_m  wage     work  age
-0           0       0                     married               f    NaN    1.900     0.95   1.0  leisure    0
-1           0       1  married_with_participation               f    NaN    2.000     1.00   1.0     work    1
+0           0       0                     married               f    NaN    3.800     1.90   1.0  leisure    0
+1           0       1  married_with_participation               f    NaN    4.000     2.00   1.0     work    1
 2           0       2            married_terminal               f    NaN    0.000     0.00   1.0  leisure    2
-3           1       0                     married               f    NaN    4.750     0.76   2.0  leisure    0
-4           1       1                    single_f             NaN    5.0      NaN      NaN   2.0      NaN    1
-5           2       0                     married               f    NaN    5.700     2.85   3.0  leisure    0
-6           2       1  married_with_participation               f    NaN    6.000     3.00   3.0     work    1
+3           1       0                     married               f    NaN    6.650     1.71   2.0  leisure    0
+4           1       1                    single_f             NaN    7.0      NaN      NaN   2.0      NaN    1
+5           2       0                     married               f    NaN    7.600     3.80   3.0  leisure    0
+6           2       1  married_with_participation               f    NaN    8.000     4.00   3.0     work    1
 7           2       2            married_terminal               f    NaN    0.000     0.00   3.0  leisure    2
 ```
 
