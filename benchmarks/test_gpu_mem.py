@@ -540,7 +540,7 @@ def test_gpu_peak_is_captured_before_warm_calls(
     assert instance.track_execution_time(cache) == 2.0
     assert (
         bench_mahler_yum.MahlerYumBudgetedGpu.version
-        == f"6-{bench_mahler_yum.POLICY_LABEL}"
+        == f"7-{bench_mahler_yum.POLICY_LABEL}"
     )
 
 
@@ -662,7 +662,7 @@ def test_mahler_yum_gpu_memory_phases_dispatch_exact_workloads(
 
 
 def test_mahler_yum_asv_discovers_only_the_budgeted_fp64_series() -> None:
-    """ASV discovers only the configured timing, memory-phase and FGS identities."""
+    """ASV discovers only the configured timing and memory-phase identities."""
     benchmark_root = _PROJECT_ROOT / "benchmarks" / "asv"
     original_meta_path = sys.meta_path.copy()
     original_asv_modules = {
@@ -688,9 +688,6 @@ def test_mahler_yum_asv_discovers_only_the_budgeted_fp64_series() -> None:
         sys.modules.update(original_asv_modules)
 
     assert discovered == {
-        "bench_mahler_yum.MahlerYumBudgetedGpuSolveFactored.track_execution_time",
-        "bench_mahler_yum.MahlerYumBudgetedGpuSolveFactored.track_peak_cpu_mem",
-        "bench_mahler_yum.MahlerYumBudgetedGpuSolveFactored.track_compilation_time",
         "bench_mahler_yum.MahlerYumBudgetedGpu.track_execution_time",
         "bench_mahler_yum.MahlerYumBudgetedGpu.track_peak_cpu_mem",
         "bench_mahler_yum.MahlerYumBudgetedGpu.track_compilation_time",
