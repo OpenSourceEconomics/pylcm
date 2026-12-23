@@ -1070,12 +1070,14 @@ def test_a_budget_below_one_code_and_one_chunk_is_refused_with_remedies(
     The refusal names the budget and what to change, before any code is solved
     or uploaded for the simulation.
     """
-    # The solve of one code fits; one chunk of this many agents does not.
-    budget = _long_value_bytes() // 6 + 2**20
+    # The solve of one code fits, and so does one chunk of this many agents on its
+    # own, but not the chunk beside the code's values.
+    n_agents = 250
+    budget = _long_value_bytes() // 6 * 9 // 5
     model = _long_lived_model(
         schedule=_BLOCK_MAJOR,
         budget=budget,
-        axis_widths=frozendict({**_LONG_WIDTHS, "agent": 4000}),
+        axis_widths=frozendict({**_LONG_WIDTHS, "agent": n_agents}),
     )
     solution = None if combined else _solution(model=model, params=_LONG_PARAMS)
     acquired: list[int] = []
@@ -1091,7 +1093,7 @@ def test_a_budget_below_one_code_and_one_chunk_is_refused_with_remedies(
         _simulate(
             model=model,
             params=_LONG_PARAMS,
-            initial=_long_initial(codes=(0,) * 4000),
+            initial=_long_initial(codes=(0,) * n_agents),
             solution=solution,
         )
     assert acquired == []
@@ -1136,7 +1138,9 @@ def test_placing_a_codes_values_needs_room_for_all_and_one_transfer() -> None:
     """Three arrays of 40 bytes need 120 bytes and 40 bytes of transfer scratch."""
     device = jax.devices()[0]
     array = jax.ShapeDtypeStruct(
-        (10,), np.dtype(np.int32), sharding=jax.sharding.SingleDeviceSharding(device)
+        (10,),
+        np.dtype(np.int32),
+        sharding=jax.sharding.make_single_device_sharding(device),
     )
     exact, short = (
         SimulationMemory.open(
