@@ -61,6 +61,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   Before, two candidates whose distances from the default round to the same number
   could be taken in the wrong order, also under `tie` alone.
 
+### `FactoredGridSearch` handles more than 2^31 points and values
+
+- A function evaluated over more than 2^31 combinations of grid points reads the right
+  grid points. In double precision the values beyond the first 2^31 were read at wrong
+  points without an error; in single precision the solve stopped with an
+  `OverflowError`, also when only a candidate plan that was never admitted had such a
+  step.
+- A value table with more than 2^31 entries is read at the right entries. Before, the
+  solver interpolated between wrong entries without an error.
+- A joint choice of several members among more than 2^31 - 1 combinations of actions is
+  refused with an `ExecutionPlanningError`.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,
