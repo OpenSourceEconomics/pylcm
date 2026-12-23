@@ -2502,7 +2502,7 @@ def test_native_wire_rejects_an_opaque_type_with_spoofing_metaclass_equality() -
     from _lcm_regime_finder.semantic_check import _same_native_wire
 
     class SpoofingMeta(
-        type[object],  # noqa: PAN001 - arbitrary opaque fixture class metadata boundary
+        type[object],
     ):
         def __eq__(cls, _other: object) -> bool:
             return True
@@ -2522,7 +2522,7 @@ def test_native_wire_type_guards_never_call_metaclass_equality_or_hashing() -> N
     from _lcm_regime_finder.semantic_check import _same_native_wire
 
     class TrappingMeta(
-        type[object],  # noqa: PAN001 - arbitrary opaque fixture class metadata boundary
+        type[object],
     ):
         def __eq__(cls, _other: object) -> bool:
             raise AssertionError("Opaque metaclass equality must not run")

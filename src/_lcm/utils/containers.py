@@ -217,7 +217,7 @@ def without_key[K, V](*, mapping: frozendict[K, V], key: K) -> frozendict[K, V]:
     return frozendict({name: value for name, value in mapping.items() if name != key})
 
 
-def find_duplicates(*containers: Iterable[T]) -> frozenset[T]:
+def find_duplicates(*containers: tuple[T, ...]) -> frozenset[T]:
     """Return elements that appear more than once across all containers."""
     counts = Counter(*container for container in containers)
     return frozenset(v for v, count in counts.items() if count > 1)

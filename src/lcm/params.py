@@ -54,9 +54,9 @@ else:
     # `as_leaf` is decorated at import; the canonical dtype cast refuses an
     # unsupported entry. JAX can reconstruct a leaf with opaque placeholder
     # children.
-    type UserParamsLeaf = object
-    type UserLeafEntry = object
-    type LeafEntry = object
+    type UserParamsLeaf = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type UserLeafEntry = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type LeafEntry = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 class UserMappingLeaf:

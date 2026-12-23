@@ -14,6 +14,7 @@ from typing import (
     Literal,
     Protocol,
     TypeVar,
+    overload,
     runtime_checkable,
 )
 
@@ -99,7 +100,7 @@ else:
     # level. Subscripting this one substitutes at once.
     _K = TypeVar("_K")
     _V = TypeVar("_V")
-    CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]
+    CheckedFrozenDict = Annotated[Mapping[_K, _V], IsInstance[frozendict]]  # noqa: PAN003, IMM001 - the one alias beartype can only check in this form, as explained above
 
 type RegimeNamesToIds = frozendict[RegimeName, ScalarInt]
 type RegimeIdsToNames = frozendict[int, RegimeName]
@@ -112,7 +113,7 @@ else:
     # Let each function report an invalid solution in its own terms.
     # For example, simulate raises InvalidSimulationInputError. An automatic
     # type check here would raise a generic error before simulate can do so.
-    type SolutionResultBoundary = object
+    type SolutionResultBoundary = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 type EconFunctionsMapping = frozendict[FunctionName, EconFunction]
@@ -410,7 +411,7 @@ if TYPE_CHECKING:
 else:
     # Let the validator check a solver's input before any automatic check
     # can inspect its fields or run code on a foreign object.
-    type UncheckedArtifact = object
+    type UncheckedArtifact = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 if TYPE_CHECKING:
@@ -437,7 +438,7 @@ if TYPE_CHECKING:
 else:
     # JAX also unflattens with placeholder leaves of its own (`PytreeLeaf` proxies,
     # `object()` sentinels), so the claw accepts any child.
-    type PytreeChild = object
+    type PytreeChild = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 # A runtime annotation object. Python admits any value as an annotation, including
@@ -480,10 +481,10 @@ if TYPE_CHECKING:
         def __iter__(self) -> Iterator[str]: ...
         def __len__(self) -> int: ...
 else:
-    type _JSONObject[V] = dict[str, V] | frozendict[str, V]  # noqa: IMM002 - `json.loads` builds dicts: the shape of Python's `json` module
+    type _JSONObject[V] = dict[str, V] | frozendict[str, V]  # noqa: IMM001 - `json.loads` builds dicts: the shape of Python's `json` module
 
 # A value that `json.dumps` writes and `json.loads` reads back.
-type JSONValue = JSONScalar | Sequence[JSONValue] | _JSONObject[JSONValue] | None  # noqa: IMM002 - `json.loads` builds lists: the shape of Python's `json` module
+type JSONValue = JSONScalar | Sequence[JSONValue] | _JSONObject[JSONValue] | None  # noqa: IMM001 - `json.loads` builds lists: the shape of Python's `json` module
 # A published JSON tree with immutable object and array nodes.
 type FrozenJSONValue = (
     JSONScalar | tuple[FrozenJSONValue, ...] | frozendict[str, FrozenJSONValue] | None
@@ -499,7 +500,10 @@ def _is_read_only(array: npt.NDArray[np.generic]) -> bool:
 
 
 # A host NumPy array that refuses writes, for an array stored in an object or a cache.
-type ReadOnlyHostArray = Annotated[npt.NDArray[np.generic], Is[_is_read_only]]
+# `ReadOnlyHostArray[np.float64]` also fixes the element type.
+type ReadOnlyHostArray[Element: np.generic = np.generic] = Annotated[
+    npt.NDArray[Element], Is[_is_read_only]
+]
 
 # A read-only host array of row numbers, such as the rows a component job simulated.
 type ReadOnlyRowHostArray = Annotated[npt.NDArray[np.int64], Is[_is_read_only]]
@@ -521,6 +525,18 @@ type HostArraySource = (
 )
 
 
+@overload
+def read_only_host_array[Element: np.generic](
+    *, value: HostArraySource, dtype: np.dtype[Element] | type[Element]
+) -> ReadOnlyHostArray[Element]: ...
+@overload
+def read_only_host_array[Element: np.generic](
+    *, value: npt.NDArray[Element], dtype: None = None
+) -> ReadOnlyHostArray[Element]: ...
+@overload
+def read_only_host_array(
+    *, value: HostArraySource, dtype: np.dtype | type[np.generic] | None = None
+) -> ReadOnlyHostArray: ...
 def read_only_host_array(
     *, value: HostArraySource, dtype: np.dtype | type[np.generic] | None = None
 ) -> ReadOnlyHostArray:
@@ -618,13 +634,13 @@ else:
     # to the GPU. Check the type of the store or view without reading an entry.
     # ValueStore checks each row when it accepts a solver's table.
     type PeriodToRegimeToVArr = (
-        frozendict[int, frozendict[RegimeName, object]]
+        frozendict[int, frozendict[RegimeName, object]]  # noqa: PAN001 - runtime fallback, explained in the comment above
         | Annotated[
             object, Is[lambda view: isinstance(view, (_ViewPeriods, ValueStore))]
         ]
     )
     type PeriodToRegimeToSimulationPolicy = (
-        frozendict[int, frozendict[RegimeName, object]]
+        frozendict[int, frozendict[RegimeName, object]]  # noqa: PAN001 - runtime fallback, explained in the comment above
         | Annotated[object, Is[lambda view: isinstance(view, _ViewPeriods)]]
     )
 

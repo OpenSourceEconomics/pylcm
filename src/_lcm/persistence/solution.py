@@ -116,7 +116,7 @@ if TYPE_CHECKING:
 else:
     # _snapshot_solution_for_save checks each caller-supplied store before
     # looking at its entries. A decorator must not traverse those inputs.
-    type _UncheckedStores = object
+    type _UncheckedStores = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 class _Unloaded(Enum):
@@ -276,7 +276,7 @@ class _LoadedEntryPayload:
     template_snapshot: _CanonicalArtifactTemplate | None
 
 
-@dataclass
+@dataclass  # noqa: IMM004 - holds a lazy entry's loaded payload behind its locks
 class _EntryCache:
     """Mutable synchronization state hidden behind one frozen lazy handle."""
 
@@ -494,7 +494,7 @@ class _LazyHdf5Entry(_LazyEntry):
                     ),
                 )
                 with self._cache.lock:
-                    self._cache.value = cached  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+                    self._cache.value = cached  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
 
         if type(cached) is not _LoadedEntryPayload:
             raise TypeError("Lazy payload cache contains unsupported state.")
@@ -2963,11 +2963,11 @@ class _ArchiveFile:
 
     def publish(self, *, path: Path, deletable: bool) -> None:
         """Record the archive's final name, and whether it goes with its readers."""
-        self.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-        self.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-        self._fate.path = path  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-        self._fate.handle = None  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-        self._fate.delete = deletable  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self.path = path  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+        self.handle = None  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.path = path  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.handle = None  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+        self._fate.delete = deletable  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
 
     def read(self, *, dataset: str) -> np.ndarray:
         """Read one dataset, through the writing handle while the file is open."""
@@ -2978,7 +2978,7 @@ class _ArchiveFile:
                 return np.asarray(archive[dataset][()])
 
 
-@dataclass(kw_only=True)
+@dataclass(kw_only=True)  # noqa: IMM004 - follows the archive file until its last reader is gone
 class _ArchiveFate:
     """What becomes of an archive's file once nothing reads it any more."""
 
@@ -3271,7 +3271,7 @@ class _SolutionArchiveFile:
     def describe(self, **fields: JSONValue) -> None:
         """Add facts about the solve to the record in the file."""
         with self._file.lock:
-            self._record = self._record | fields  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | fields  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     def _write_record(self) -> None:
@@ -3284,7 +3284,7 @@ class _SolutionArchiveFile:
         encoded = json.dumps(self._record, sort_keys=True, allow_nan=False).encode()
         try:
             if _INCOMPLETE_DATASET in self._handle:
-                del self._handle[_INCOMPLETE_DATASET]
+                del self._handle[_INCOMPLETE_DATASET]  # noqa: IMM007 - writer: records what the open archive holds so far
             self._handle.create_dataset(
                 _INCOMPLETE_DATASET, data=np.frombuffer(encoded, dtype=np.uint8)
             )
@@ -3316,7 +3316,7 @@ class _SolutionArchiveFile:
             # the archive holds exactly what its manifest lists.
             for ref, written_artifact in artifact_entries.items():
                 if ref not in snapshot.reused_artifacts:
-                    del self._payloads[written_artifact.address]
+                    del self._payloads[written_artifact.address]  # noqa: IMM007 - writer: records what the open archive holds so far
             _write_archive_contents(
                 archive=self._handle,
                 payloads=self._payloads,
@@ -3329,7 +3329,7 @@ class _SolutionArchiveFile:
             )
             # The record goes only once the manifest is in, so the file always
             # holds one of the two.
-            del self._handle[_INCOMPLETE_DATASET]
+            del self._handle[_INCOMPLETE_DATASET]  # noqa: IMM007 - writer: records what the open archive holds so far
             self._handle.flush()
             self._handle.close()
             with self._file.path.open("r+b") as file_handle:
@@ -3337,7 +3337,7 @@ class _SolutionArchiveFile:
             path = self._directory / f"{self._name}{_COMPLETE_SUFFIX}"
             self._file.path.replace(path)
             self._file.publish(path=path, deletable=True)
-            self._file.completed_for = weakref.ref(solution)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._file.completed_for = weakref.ref(solution)  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             return path
 
 
@@ -3383,12 +3383,12 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._counter += 1  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
             self._value_entries.append(written.entry)
-            self._written[(period, regime)] = jax.ShapeDtypeStruct(
+            self._written[(period, regime)] = jax.ShapeDtypeStruct(  # noqa: IMM007 - writer: records what the open archive holds so far
                 value.shape, value.dtype
             )
         leaf = written.leaves[0]
@@ -3424,11 +3424,11 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
         )
         with self._file.lock:
             address = f"{self._counter:08d}"
-            self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._counter += 1  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             written = _write_payload_entry(
                 payloads=self._payloads, address=address, prepared=prepared
             )
-            self._artifact_entries[ref] = written
+            self._artifact_entries[ref] = written  # noqa: IMM007 - writer: records what the open archive holds so far
         leaves, tree = jax.tree_util.tree_flatten(policy)
         return DiskPolicyEntry(
             file=self._file,
@@ -3446,8 +3446,8 @@ class StreamedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_periods |= {period}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-            self._record = self._record | {  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._written_periods |= {period}  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
                 "last_completed_step": min(self._written_periods)
             }
             self._write_record()
@@ -3500,8 +3500,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         self, *, codes: tuple[int, ...], coordinates: tuple[tuple[int, RegimeName], ...]
     ) -> None:
         """Record the block axis and the time and regime layout for publication."""
-        self._codes = codes  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-        self._coordinates = coordinates  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+        self._codes = codes  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+        self._coordinates = coordinates  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
 
     def write_block(
         self,
@@ -3516,11 +3516,11 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         with self._file.lock:
             if coordinate not in self._datasets:
                 address = f"{self._counter:08d}"
-                self._counter += 1  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+                self._counter += 1  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
                 self._payloads.create_group(address).create_dataset(
                     "leaf_0000", shape=full_shape, dtype=block.dtype
                 )
-                self._datasets[coordinate] = (address, axis)
+                self._datasets[coordinate] = (address, axis)  # noqa: IMM007 - writer: records what the open archive holds so far
             address, _ = self._datasets[coordinate]
             dataset = self._payloads[address]["leaf_0000"]
             dataset[self._slice(code=code, axis=axis, ndim=len(full_shape))] = block
@@ -3551,8 +3551,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
 
         """
         with self._file.lock:
-            self._written_codes = (*self._written_codes, code)  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
-            self._record = self._record | {"completed_codes": self._written_codes}  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._written_codes = (*self._written_codes, code)  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
+            self._record = self._record | {"completed_codes": self._written_codes}  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             self._write_record()
 
     @property
@@ -3780,7 +3780,7 @@ class PeriodValueWriter:
         try:
             return self._write_period(period=period, values=values, policies=policies)
         except BaseException:
-            self._failed = True  # noqa: IMM013 - file writer's bookkeeping of the archive it writes, not engine state
+            self._failed = True  # noqa: IMM007 - file writer's bookkeeping of the archive it writes, not engine state
             raise
 
     def _write_period(

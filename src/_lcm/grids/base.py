@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 else:
     # Wider runtime form: `fail_if_not_a_numeric_vector` refuses a non-array with a
     # message that shows the array spelling, which beartype's own message cannot.
-    type UserVector = object
+    type UserVector = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 def fail_if_not_a_numeric_vector(

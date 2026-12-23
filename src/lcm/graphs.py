@@ -203,7 +203,7 @@ def layout_curve(
     model: Model,
     facts_backend: FactsBackend,
     limits: Mapping[str, int | float] | None = None,
-    price: Iterable[dict[str, JSONValue]] = (),
+    price: Iterable[dict[str, JSONValue]] = (),  # noqa: IMM001 - layout specifications as a user writes them
 ) -> frozendict[str, FrozenJSONValue]:
     """Run the Supplement's layout search alone and return its layout curve.
 

@@ -122,7 +122,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeIs
 
-from tests.ci.precise_annotations import _comments, _noqa_reason
+from tests.ci.lcm_annotations import _comments, _noqa_reason
 from tests.ci.source_paths import SourcePathError, expand_source_paths, usage_error
 
 type SourceText = str

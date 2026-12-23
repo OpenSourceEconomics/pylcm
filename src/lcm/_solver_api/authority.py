@@ -340,7 +340,7 @@ class ArtifactAuthority:
 
     def __deepcopy__(
         self,
-        memo: dict[int, object],  # noqa: IMM001 - signature fixed by the copy protocol
+        memo: dict[int, object],
         /,
     ) -> ArtifactAuthority:
         """Return a detached but unbound copy without invoking plugin callbacks."""

@@ -150,7 +150,7 @@ def _flatten_diagnostics_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_diagnostics(
     _aux: None,
-    children: Iterable[PytreeChild],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> SolverDiagnostics:
     diagnostics = object.__new__(SolverDiagnostics)
     for name, child in zip(_DIAGNOSTICS_FIELDS, children, strict=True):

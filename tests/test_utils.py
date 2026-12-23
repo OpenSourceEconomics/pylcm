@@ -86,19 +86,19 @@ def test_ensure_containers_are_immutable_mixed() -> None:
 
 
 def test_find_duplicates_singe_container_no_duplicates() -> None:
-    assert find_duplicates([1, 2, 3, 4, 5]) == set()
+    assert find_duplicates((1, 2, 3, 4, 5)) == set()
 
 
 def test_find_duplicates_single_container_with_duplicates() -> None:
-    assert find_duplicates([1, 2, 3, 4, 5, 5]) == {5}
+    assert find_duplicates((1, 2, 3, 4, 5, 5)) == {5}
 
 
 def test_find_duplicates_multiple_containers_no_duplicates() -> None:
-    assert find_duplicates([1, 2, 3, 4, 5], [6, 7, 8, 9, 10]) == set()
+    assert find_duplicates((1, 2, 3, 4, 5), (6, 7, 8, 9, 10)) == set()
 
 
 def test_find_duplicates_multiple_containers_with_duplicates() -> None:
-    assert find_duplicates([1, 2, 3, 4, 5, 5], [6, 7, 8, 9, 10, 5]) == {5}
+    assert find_duplicates((1, 2, 3, 4, 5, 5), (6, 7, 8, 9, 10, 5)) == {5}
 
 
 def test_values_in_order_follows_the_names_not_the_mapping() -> None:

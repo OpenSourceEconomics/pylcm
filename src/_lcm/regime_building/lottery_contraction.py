@@ -637,7 +637,7 @@ class _CurrentNodeIndex:
             ],
             return_annotation=returned,
         )
-        self.__annotations__ = {state_name: argument, "return": returned}  # noqa: IMM009 - `__annotations__` is a dict fixed by Python
+        self.__annotations__ = {state_name: argument, "return": returned}
 
     @no_type_check
     def __call__(
@@ -662,7 +662,7 @@ class _FirstNodeIndex:
         returned = DiscreteState if is_discrete else IntND
         self.__name__ = f"next_{state_name}"
         self.__signature__ = inspect.Signature([], return_annotation=returned)
-        self.__annotations__ = {"return": returned}  # noqa: IMM009 - `__annotations__` is a dict fixed by Python
+        self.__annotations__ = {"return": returned}
 
     @no_type_check
     def __call__(

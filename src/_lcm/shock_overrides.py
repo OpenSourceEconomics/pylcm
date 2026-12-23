@@ -92,7 +92,7 @@ def _flatten_override_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_override(
     metadata: tuple[Literal["base", "physical"]],
-    children: Iterable[PytreeChild],
+    children: Iterable[PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> CurrentIIDOverride:
     """Rebuild JAX's abstract/transform tree without widening checked inputs."""
     values, active = children

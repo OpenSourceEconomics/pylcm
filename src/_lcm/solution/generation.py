@@ -111,7 +111,7 @@ def canonical_generation_roots(
 
 
 # The pickled state keeps the derived authority in a list of at most one entry.
-type _GenerationState = tuple[  # noqa: IMM002 - pickle: the persisted generation state keeps its list form
+type _GenerationState = tuple[  # noqa: IMM001 - pickle: the persisted generation state keeps its list form
     str, str, Model, tuple[PytreeValue, ...], list[SolutionAuthority]
 ]
 
@@ -221,7 +221,7 @@ def _built_without_owner(
     return build(materializer=None)[0]
 
 
-@dataclass(kw_only=True)
+@dataclass(kw_only=True)  # noqa: IMM004 - cache of model generations
 class CanonicalGenerationCache:
     """Single-flight publication plus weak custody of evicted retained roots.
 
@@ -233,7 +233,7 @@ class CanonicalGenerationCache:
     _cached: SharedCache[str, CanonicalModelGeneration] = field(init=False)
     """The retained generations, the most recently used `capacity` of them."""
     _live: weakref.WeakValueDictionary[str, CanonicalModelGeneration] = field(  # noqa: IMM001 - weak: custody of evicted generations exactly while a result still holds them
-        default_factory=weakref.WeakValueDictionary,  # noqa: IMM003 - weak: custody of evicted generations exactly while a result still holds them
+        default_factory=weakref.WeakValueDictionary,
         init=False,
     )
     _lock: threading.RLock = field(default_factory=threading.RLock, init=False)
@@ -263,7 +263,7 @@ class CanonicalGenerationCache:
             generation = factory()
             if generation.key != key:
                 raise RuntimeError("Canonical generation factory changed its key.")
-            self._live[key] = generation
+            self._live[key] = generation  # noqa: IMM007 - weak: custody of evicted generations exactly while a result still holds them
         return generation
 
     def roots(self) -> tuple[PytreeValue, ...]:

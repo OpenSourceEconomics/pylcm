@@ -110,7 +110,7 @@ if TYPE_CHECKING:
 else:
     # The claw cannot check this recursive alias, so it checks no role tree; the
     # resolver validates every leaf itself.
-    type OutputRoleTree = object
+    type OutputRoleTree = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 # Output shardings laid out like the role tree they place, registered dataclass
 # nodes included.
