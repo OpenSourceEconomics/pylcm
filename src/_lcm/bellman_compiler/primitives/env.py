@@ -17,6 +17,7 @@ from _lcm.bellman_compiler.ir.params import Params
 from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, StepId
 from _lcm.bellman_compiler.primitives import tables as tb
 from _lcm.typing import ArgumentTree
+from lcm.exceptions import ExecutionPlanningError
 from lcm.typing import FloatND, ReferenceName, RegimeName, ScalarInt, ValueND
 
 # What a step leaves behind: a table, an expectation table or weights.
@@ -95,11 +96,22 @@ def block_coordinates(
     The block number is an int32 at either precision, so a flat index is formed only
     while int32 holds every one. A larger product adds the offset within the block to
     the block's first point axis by axis, carrying from the last axis to the first.
+
+    Raises:
+        ExecutionPlanningError: One axis is so long that an int32 cannot hold an index
+            along it plus the offset within a block.
     """
     n = math.prod(sizes)
     if n <= 2**31:
         ids = jnp.minimum(block * EVAL_CHUNK + jnp.arange(EVAL_CHUNK), n - 1)
         return jnp.unravel_index(ids, sizes)
+    if max(sizes) > 2**31 - EVAL_CHUNK:
+        msg = (
+            "FactoredGridSearch cannot evaluate a function on a grid of "
+            f"{max(sizes):,} points along one state or action; the limit is "
+            f"{2**31 - EVAL_CHUNK:,}."
+        )
+        raise ExecutionPlanningError(msg)
     first_points = np.unravel_index(np.arange(0, n, EVAL_CHUNK, dtype=np.int64), sizes)
     carry = jnp.arange(EVAL_CHUNK, dtype=jnp.int32)
     coordinates: tuple[IndexVector, ...] = ()
