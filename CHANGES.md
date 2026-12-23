@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Docs: collective household decisions
+
+- The guide shows how to declare public and private consumption, maps the rules for
+  separation to the terms of the literature on divorce, and says where a partner's
+  states come from. It says that PyLCM does not solve for a marriage market equilibrium.
+- The reference explains that a couple with different discount factors is
+  time-inconsistent under constant Pareto weights, and how to obtain the allocation
+  under commitment.
+- In `lcm_examples.collective_regimes`, the husband works full time at constant
+  earnings and all consumption is public. The choices are the same, the values are not.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,

@@ -4,11 +4,13 @@ title: Collective household decisions
 
 # Collective household decisions
 
-A couple may choose consumption and labor supply jointly even though each partner values
-the choices differently. Declare each partner's flow utility and, if needed, their
-Pareto weights. PyLCM chooses a common action and records each member's lifetime value
-at that action. If either partner can leave, or forming a couple requires both partners'
-consent, also declare the rule that compares being together with the outside options.
+A couple may jointly choose, for example, consumption, savings, labor supply or
+fertility even though each partner values the choices differently. Declare each
+partner's flow utility and, if needed, their Pareto weights. PyLCM chooses a common
+action and records each member's lifetime value at that action. If the couple may
+separate, under unilateral or mutual consent divorce, or if forming a couple requires
+both partners' consent, also declare the rule that compares being together with the
+outside options.
 
 | Economic question                                                              | Declaration                                                                    |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
@@ -63,16 +65,58 @@ CollectiveUtility(
 )
 ```
 
-A Pareto weight can be a constant or a function of states and time. For example, it can
-depend on assets or on a bargaining weight carried as a state. Other arguments are free
-parameters under `pareto_objective`. The weights are fixed while comparing actions at a
-given state. They must be finite and nonnegative, with a positive sum.
+A Pareto weight can be a constant or a function of states and time. Common cases:
+
+- **Full commitment:** the weight depends on what was known when the couple formed, for
+  example both partners' education. Carry this as a state that does not change.
+- **Limited commitment:** the weight starts from its previous value and moves when a
+  participation constraint binds. Carry the weight itself as a state; see
+  [Moving the Pareto weight before separating](#moving-the-pareto-weight-before-separating).
+- **Distribution factors:** the weight depends on factors outside the couple, such as
+  the sex ratio or the divorce law. Declare them as parameters or states.
+
+Arguments that are neither states nor time are free parameters under `pareto_objective`.
+The weights are fixed while comparing actions at a given state. They must be finite and
+nonnegative, with a positive sum.
 
 Normalization is `"pointwise"` by default. It rescales the declared Pareto weights to
 sum to one wherever the objective is evaluated, so a Pareto weight that depends on a
 state cannot change the scale of the members' objective from cell to cell.
 `normalization="none"` uses the Pareto weights as written, for a scalarization whose
 level is itself meant to vary.
+
+### Public and private consumption
+
+There is no separate declaration for public goods. A good is public if both members'
+utilities read the same amount. It is private if each member's utility reads their own
+amount. Here the couple chooses its total spending, the share spent on a public good,
+and her share of the rest:
+
+```python
+def public_good(*, spending, public_share):
+    return public_share * spending
+
+
+def her_consumption(*, spending, public_share, her_share):
+    return her_share * (1.0 - public_share) * spending
+
+
+def his_consumption(*, spending, public_share, her_share):
+    return (1.0 - her_share) * (1.0 - public_share) * spending
+
+
+def her_utility(*, her_consumption, public_good):
+    return jnp.log(her_consumption) + jnp.log(public_good)
+
+
+def his_utility(*, his_consumption, public_good):
+    return jnp.log(his_consumption) + 0.5 * jnp.log(public_good)
+```
+
+Add the three amounts to the regime's `functions` and declare `spending`, `public_share`
+and `her_share` as actions. If all consumption is public, both utilities read `spending`
+and no shares are needed. If the split is fixed, for example half each, write it into
+the functions instead of choosing it.
 
 ### Taste shocks when one member decides
 
@@ -105,6 +149,19 @@ may observe current-period `shocks`.
 
 ## Separation and participation constraints
 
+In the terms of the literature on divorce:
+
+| Divorce law and commitment                       | Rule                          | What a binding participation constraint changes                                                                                        |
+| ------------------------------------------------ | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Unilateral divorce, no lasting change of weights | `PCOnActions()`               | This period's action. The next period starts from the declared Pareto weights again.                                                   |
+| Unilateral divorce, no renegotiation             | `PCOnWeight()`                | Nothing: the couple separates.                                                                                                         |
+| Unilateral divorce with limited commitment       | `PCOnWeight(state=...)`       | The Pareto weight, now and in later periods.                                                                                           |
+| Mutual consent divorce                           | `MutualConsent(transfer=...)` | Nothing while the couple stays together. A member who wants to leave can offer the other a larger share of, for example, joint assets. |
+
+Under the first and the third rule, both members accept the action of a couple that
+stays together. The two differ in whether a member who had to be compensated keeps the
+larger Pareto weight.
+
 A regime's `CompositionAction` determines whether the household stays together before it
 takes its ordinary action in that stage. The `rule` specifies which staying values each
 member compares with their outside option.
@@ -119,7 +176,9 @@ member compares with their outside option.
   [Moving the Pareto weight before separating](#moving-the-pareto-weight-before-separating).
 - `MutualConsent(transfer=...)`, mutual consent divorce: the members compare at the
   optimum. They separate only if both agree, at the default division or at a transfer
-  that one member offers.
+  that one member offers. Both terms refer to what the members divide when they
+  separate, typically joint assets. They are not transfers of utility within the couple,
+  nor income transfers after the divorce such as alimony.
 
 Each rule takes `tie`. A member who is exactly indifferent between staying and leaving
 stays under `tie="stay"`, the default, and leaves under `tie="leave"`.
@@ -325,16 +384,16 @@ from `model.simulate`.
 ## Regimes that differ only in their composition action
 
 Couples that face the same budget, preferences and laws of motion can still differ in
-how they may separate. One may keep a member who is indifferent, and another may let
-that member leave. They can also differ in where they go next period. Each is its own
-regime, because initial conditions, edges and results name regimes, and each declares
-its slots itself. Ordinary Python builds them from one definition:
+how they may separate. One may live in a state with unilateral divorce, and another in a
+state that requires mutual consent. They can also differ in where they go next period.
+Each is its own regime, because initial conditions, edges and results name regimes, and
+each declares its slots itself. Ordinary Python builds them from one definition:
 
 ```python
 from lcm import CompositionAction, Destination, PCOnActions, Regime
 
 
-def couple(rule):
+def couple(*, rule, her_assets, his_assets):
     return Regime(
         states={"wealth": couple_wealth},
         state_transitions={"wealth": next_couple_wealth},
@@ -347,27 +406,31 @@ def couple(rule):
         composition_action=CompositionAction(
             rule=rule,
             destinations={
-                member: Destination(
-                    regime=f"single_{member}",
-                    projection={"wealth": half_of_couple_wealth},
-                )
-                for member in ("f", "m")
+                "f": Destination(regime="single_f", projection={"wealth": her_assets}),
+                "m": Destination(regime="single_m", projection={"wealth": his_assets}),
             },
         ),
     )
 
 
 regimes = {
-    "couple_stays": couple(PCOnActions()),
-    "couple_leaves": couple(PCOnActions(tie="leave")),
+    "couple_unilateral": couple(
+        rule=PCOnActions(),
+        her_assets=half_of_couple_wealth,
+        his_assets=half_of_couple_wealth,
+    ),
+    # The rule and the division of assets from the mutual consent example above.
+    "couple_mutual_consent": couple(
+        rule=separation.rule, her_assets=wife_assets, his_assets=husband_assets
+    ),
     # ... the singles
 }
 ```
 
 Each regime's value follows from its own composition action and edges. Parameters stay
 per regime. The couple's functions appear under each regime's name in
-`get_params_template()`, here once under `couple_stays` and once under `couple_leaves`,
-and are set separately.
+`get_params_template()`, here once under `couple_unilateral` and once under
+`couple_mutual_consent`, and are set separately.
 
 ## Entering a regime with several members in a role
 
@@ -390,8 +453,10 @@ edges = {
 The single woman's continuation toward `couple` is the couple's value for `f`, and a
 simulated row entering `couple` carries the role `f`. The edge is otherwise a plain one:
 a row landing where the members have no feasible action raises `NoFeasibleActionError`.
-To send such a row somewhere else depending on the landing state, declare a gate. To
-make the change of regime depend on values, declare it as the composition action of the
+The couple's states, those the partner brings included, come from the law of motion
+toward `couple`; see [Where the partner's states come from](#the-partners-states). To
+send such a row somewhere else depending on the landing state, declare a gate. To make
+the change of regime depend on values, declare it as the composition action of the
 regime that decides.
 
 ## Forming a couple: formation by consent
@@ -441,6 +506,28 @@ single_f = Regime(
 - `available` says when the decision to form a couple is open at all — here when the
   meeting shock `meet_f` says she met someone. `observes` names the shocks the decision
   sees.
+
+(the-partners-states)=
+
+### Where the partner's states come from
+
+A simulated row follows one person. The partner is not another row, so the model says
+which states the partner brings, such as wealth or education:
+
+- **As a function of the person's own states.** In the example above, the partner met
+  holds the same savings as she does.
+- **Drawn from a distribution.** Declare the partner's type as a shock of the single's
+  regime, next to the meeting shock. Its probabilities may depend on the single's own
+  states, for example on her education. The `projection` functions read the draw and
+  turn it into states of the couple and of the counterparty. If nothing is decided on
+  landing, a [joint transition](../reference/transitions.md) toward `couple` can draw
+  the partner's states instead.
+
+PyLCM solves the decisions of the agents for a given distribution of partners. It does
+not solve for an equilibrium of the marriage market, in which the numbers and types of
+women and men who marry agree with each other. For that, write a loop around `solve` and
+`simulate` that updates the meeting probabilities, or the prices that clear the market,
+until they agree with the simulated marriages.
 
 The formed couple applies its own rule for staying, so a couple that would separate at
 once is priced as one. The decision to stay or to separate is the couple's own
