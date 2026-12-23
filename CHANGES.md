@@ -16,7 +16,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 - The digest of a function's code no longer depends on whether other objects refer to
   parts of that code. Two equal runs could give different digests, and with them
-  different ids in the finder's report.
+  different ids in the finder's report. Digests can differ from those of earlier
+  versions.
 
 ### `FactoredGridSearch` accepts a law that ignores its draw
 
@@ -62,8 +63,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Clear error for `solve` inside a JAX transformation
 
 - `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
-  `jax.vmap`. They now raise an `InvalidParamsError` that names the parameter and says
-  so. Before, they stopped with JAX's `TracerArrayConversionError`.
+  `jax.vmap`. If a value in `params` comes from such a transformation, they now raise an
+  `InvalidParamsError` that names the parameter and says so. Before, they stopped with
+  one of JAX's own errors.
 
 ### Docs: collective household decisions
 
