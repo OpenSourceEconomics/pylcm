@@ -1192,10 +1192,12 @@ def test_mixed_rule_settles_and_lands_members_at_the_hand_derived_transfers(
 
 
 # Candidates of a nonnegative and of a signed transfer, each with its default on the
-# middle node, so two candidates lie on either member's side.
+# middle node, so two candidates lie on either member's side. In `"rounded_gaps"` the
+# distances of the two lower candidates from the default round to the same number.
 _DOMAINS = {
     "nonnegative": ((0.0, 0.25, 0.5, 0.75, 1.0), 0.5),
     "signed": ((-1.0, -0.5, 0.0, 0.5, 1.0), 0.0),
+    "rounded_gaps": ((0.0, 2.0**-56, 0.5, 0.75, 1.0), 0.5),
 }
 # The stayer's and the leaver's gain at the candidate nearest the default on the
 # stayer's side, and how many candidates from the default the pair separates, `None`

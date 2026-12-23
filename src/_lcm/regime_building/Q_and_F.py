@@ -743,9 +743,8 @@ class _TerminalCollectiveQAndF:
 # substitution replaces with that edge's `Wbar`.
 EDGE_REF_V_ARG = "edge_reference_regime_to_V_arr"
 
-# Each edge-reference regime's OWN flat params, keyed by regime. Same split as
-# `SAME_PERIOD_PARAMS_ARG`: the projection's free arguments belong to the
-# reading regime, the interpolation helpers to the reference regime's own grid.
+# Per-reference parameters for helpers other than irregular axes. Those axes
+# use target_points_name so fixed and live bindings follow the same route.
 EDGE_REF_PARAMS_ARG = "edge_reference_regime_to_params"
 
 # The name under which the mapping of same-period reference regimes to their V
@@ -761,7 +760,7 @@ SAME_PERIOD_V_ARG = "same_period_regime_to_V_arr"
 # regime's grid, so the interpolator's runtime grid helpers (an
 # `IrregSpacedGrid(pass_points_at_runtime=True)` reference state's `points`, via
 # `V._get_coordinate_finder`) are parameters of the REFERENCE regime: they live
-# in `flat_params[ref.regime]`, never in the READING regime's own namespace.
+# in `flat_params[ref.regime]`. The edge channel also supplies tagged aliases.
 # Coordinate VARIABLES stay prefixed (internal wiring that must not collide with
 # the reading regime's own state names), but that prefixed spelling
 # (`__same_period_ref__x__points`) is a name no caller supplies and no params
@@ -945,20 +944,10 @@ def _build_same_period_ref_reader(
     per solve step under `SAME_PERIOD_V_ARG` — is then interpolated at those
     coordinates with the ordinary V-interpolation machinery
     (`get_V_interpolator`), sliced to the named member first when the
-    reference is collective. The returned callable's signature carries only
-    user-level names (states / actions / params reached by the projections,
-    plus `SAME_PERIOD_V_ARG` and `SAME_PERIOD_PARAMS_ARG`), so the kernel
-    signature stays clean.
-
-    The projections are expressed in the READING regime's vocabulary and their
-    free parameters are bound from the reading regime's own params (every caller
-    passes exactly that); the INTERPOLATION helpers instead belong to the
-    REFERENCE regime's grid and are resolved against `SAME_PERIOD_PARAMS_ARG`
-    (see that constant). The two provenances are separated here rather
-    than merged into one namespace, because a runtime irregular grid names its
-    helper after the STATE alone (`x__points`), so a reading regime that happens
-    to declare an identically named state would otherwise silently supply its
-    OWN grid points for the reference regime's interpolation.
+    reference is collective. Projection arguments belong to the reader.
+    Interpolation helpers belong to the reference. On an edge, irregular
+    points enter as tagged arguments so fixed partial binding reaches the
+    projected read too. Other helpers use the reference parameter mapping.
 
     A projection produces a genuine VALUE for every reference state
     (interpolation-worthy, possibly off-grid) — unlike the ordinary
@@ -1022,18 +1011,21 @@ def _build_same_period_ref_reader(
     coordinate_names = {
         f"{_REF_STATE_PREFIX}{state}" for state in v_interpolation_info.state_names
     }
-    # Extra interpolator inputs beyond the coordinates and the V array (e.g.
-    # runtime-supplied irregular-grid points). These are the REFERENCE
-    # regime's own parameters, so they are NOT exposed as outer arguments of
-    # this reader (the reading regime's caller has no such param, and nothing
-    # emits the prefixed spelling they arrive under) — they are looked up per
-    # call in `SAME_PERIOD_PARAMS_ARG[ref.regime]` under their qname in the
-    # reference regime's OWN namespace.
+    # Keep the interpolator's private coordinate prefix inside this reader.
     interpolator_extra_qnames = _reference_interpolator_param_qnames(
         extra_args=get_union_of_args(interpolator)
         - coordinate_names
         - {_REF_V_ARR_NAME},
         ref=ref,
+    )
+    point_args = frozendict(
+        {
+            state: target_points_name(target=ref.regime, state=state)
+            for state, grid in v_interpolation_info.continuous_states.items()
+            if params_mapping_arg == EDGE_REF_PARAMS_ARG
+            and isinstance(grid, IrregSpacedGrid)
+            and grid.pass_points_at_runtime
+        }
     )
     arg_names = unique_in_order(
         (
@@ -1041,6 +1033,11 @@ def _build_same_period_ref_reader(
                 arg
                 for state in v_interpolation_info.state_names
                 for arg in projection_args[state]
+            ),
+            *(
+                point_args[state]
+                for state in v_interpolation_info.state_names
+                if state in point_args
             ),
             v_mapping_arg,
             params_mapping_arg,
@@ -1053,7 +1050,15 @@ def _build_same_period_ref_reader(
         projection_funcs=frozendict(projection_funcs),
         projection_args=frozendict(projection_args),
         interpolator=interpolator,
-        interpolator_extra_qnames=interpolator_extra_qnames,
+        point_args=point_args,
+        interpolator_extra_qnames=frozendict(
+            {
+                arg: qname
+                for arg, qname in interpolator_extra_qnames.items()
+                if arg
+                not in {f"{_REF_STATE_PREFIX}{state}__points" for state in point_args}
+            }
+        ),
         v_mapping_arg=v_mapping_arg,
         params_mapping_arg=params_mapping_arg,
         arg_names=tuple(arg_names),
@@ -1074,6 +1079,8 @@ class _SamePeriodReferenceReader:
     """Per reference state, the arguments its projection reads."""
     interpolator: Callable[..., FloatND]
     """Interpolates the reference regime's V at the projected coordinates."""
+    point_args: frozendict[StateName, QualifiedName]
+    """Reference state to the argument carrying its supplied grid points."""
     interpolator_extra_qnames: frozendict[str, str]
     """Mapping of the interpolator's runtime grid helpers to their reference qnames."""
     v_mapping_arg: ReferenceName
@@ -1103,6 +1110,10 @@ class _SamePeriodReferenceReader:
         }
         return self.interpolator(
             **coordinates,
+            **{
+                f"{_REF_STATE_PREFIX}{state}__points": kwargs[name]
+                for state, name in self.point_args.items()
+            },
             **_lookup_reference_params(
                 qnames=self.interpolator_extra_qnames,
                 regime_to_params=kwargs[self.params_mapping_arg],
