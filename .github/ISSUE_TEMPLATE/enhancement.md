@@ -4,6 +4,13 @@ about: Suggest an idea for PyLCM
 title: "ENH:"
 ---
 
+<!--
+Suggestions are welcome. If you want to implement this change, ask here and wait
+for a maintainer's invitation before starting work. Check your proposal personally
+and describe any substantial AI assistance and how you verified the result.
+https://github.com/OpenSourceEconomics/pylcm/blob/main/CONTRIBUTING.md
+-->
+
 > [!IMPORTANT]
 > Select **one** of the following types to describe your enhancement:
 > - **Feature**: A new feature or capability
