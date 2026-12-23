@@ -174,6 +174,15 @@ def _beartype_renames(*functions):
     return {name: '__beartype_object_' + str(index) for index, name in enumerate(order)}
 
 
+def _code_bytes(code):
+    """Serialize a code object to bytes that do not depend on who else refers to it.
+
+    `marshal` marks a part that has more than one reference, so its bytes change while
+    another object holds the part. A freshly loaded copy is held by nobody else.
+    """
+    return marshal.dumps(marshal.loads(marshal.dumps(code)))  # noqa: S302 - loads its own output
+
+
 def _code_digest(value):
     """Digest a function's code; a beartype wrapper's code without its memory addresses.
 
@@ -187,7 +196,7 @@ def _code_digest(value):
         renames = _beartype_renames(value)
         code = code.replace(co_filename=re.sub(r' at 0x[0-9a-f]+>$', '>', code.co_filename), co_linetable=b'',
                             co_varnames=tuple(renames.get(name, name) for name in code.co_varnames))
-    return hashlib.sha256(marshal.dumps(code)).hexdigest()
+    return hashlib.sha256(_code_bytes(code)).hexdigest()
 
 
 def _live_token(value):
