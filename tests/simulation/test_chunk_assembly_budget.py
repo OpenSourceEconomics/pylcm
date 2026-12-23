@@ -1,6 +1,7 @@
 """CPU assembly admits all retained chunks and every published record field."""
 
 import dataclasses
+from unittest.mock import Mock
 
 import jax
 import jax._src.core
@@ -10,6 +11,8 @@ import pytest
 
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import simulate
+from _lcm.simulation.agent_groups import read_only
+from _lcm.simulation.assembly import take_rows
 from _lcm.simulation.initial_conditions import trim_pad_from_raw_results
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.simulate import _concatenate_chunk_results, _offload_period
@@ -92,6 +95,23 @@ def test_final_assembly_refuses_before_allocation_and_preserves_every_field(
             np.testing.assert_array_equal(np.signbit(observed), np.signbit(reference))
     np.testing.assert_array_equal(first.V_arr, [[0.0, -0.0], [1.0, np.nan]])
     np.testing.assert_array_equal(second.V_arr, [[2.0, -0.0], [3.0, np.nan]])
+
+
+def test_rows_offloaded_from_a_gpu_are_reordered_on_the_host() -> None:
+    """A budget on a GPU does not stop the reordering of rows already on the host."""
+    offloaded = jax.device_put(jnp.asarray([10.0, 11.0, 12.0]), jax.devices("cpu")[0])
+    memory = dataclasses.replace(
+        _memory(inputs=(offloaded,), budget=1_000_000),
+        devices=(Mock(spec=jax.Device, platform="gpu"),),
+    )
+
+    reordered, _ = take_rows(
+        array=offloaded,
+        rows=read_only(np.asarray([2, 0, 1], dtype=np.int32)),
+        memory=memory,
+    )
+
+    np.testing.assert_array_equal(reordered, [12.0, 10.0, 11.0])
 
 
 def test_offloading_a_period_keeps_every_regime_copy_in_the_memory() -> None:

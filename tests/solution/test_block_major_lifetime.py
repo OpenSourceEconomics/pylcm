@@ -1279,6 +1279,7 @@ def test_a_budgeted_combined_solve_is_charged_the_simulation_beside_it(
     model = _life_cycle_model(schedule=_BLOCK_MAJOR, budget=2**30)
     solve_component = block_major.ComponentSchedule.solve_component
     run_chunk = simulation._simulate_agent_chunk
+    offload = simulation.offload_chunk
     results: list[simulation.AgentChunkResults] = []
     inputs_seen: list[simulation.AgentChunkInputs] = []
     charged: list[residency.DeviceBufferFootprint] = []
@@ -1306,12 +1307,21 @@ def test_a_budgeted_combined_solve_is_charged_the_simulation_beside_it(
         *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
     ) -> simulation.ChunkOutcome:
         inputs_seen.append(inputs)
-        outcome = run_chunk(inputs=inputs, memory=memory)
-        results.append(outcome[0])
-        return outcome
+        return run_chunk(inputs=inputs, memory=memory)
+
+    def offloaded(
+        *,
+        tree: simulation.AgentChunkResults,
+        host_device: jax.Device,
+        memory: SimulationMemory | None,
+    ) -> tuple[simulation.AgentChunkResults, SimulationMemory | None]:
+        kept, memory = offload(tree=tree, host_device=host_device, memory=memory)
+        results.append(kept)
+        return kept, memory
 
     monkeypatch.setattr(block_major.ComponentSchedule, "solve_component", solved)
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", simulated)
+    monkeypatch.setattr(simulation, "offload_chunk", offloaded)
     _simulated(
         model=model,
         params=life_cycle._params(typed_dead=True),
@@ -1319,6 +1329,7 @@ def test_a_budgeted_combined_solve_is_charged_the_simulation_beside_it(
         combined=True,
     )
 
+    assert len(results) == 3
     assert uncharged == [0, 0, 0]
     population = tuple(array for _, array in inputs_seen[0].population_states)
     call_inputs = inputs_seen[0].call_inputs
