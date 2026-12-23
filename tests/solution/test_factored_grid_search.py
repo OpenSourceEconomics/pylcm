@@ -4120,7 +4120,7 @@ def test_a_law_may_take_a_draw_and_ignore_it(
         aaae(got[key], value, decimal=DECIMAL_PRECISION)
 
 
-@pytest.mark.parametrize("limit", [100, 12, 5])
+@pytest.mark.parametrize("limit", [100, 20, 5, 4])
 def test_a_table_beyond_the_index_limit_is_read_at_the_same_entries(
     *, monkeypatch: pytest.MonkeyPatch, limit: int
 ) -> None:
