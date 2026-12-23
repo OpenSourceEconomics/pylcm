@@ -1034,15 +1034,17 @@ def prepare_regime_builder(
         }
     )
     # A continuation interpolates on its target's grids and draws from its target's
-    # processes. The template lists what the parameters supply for each of them.
+    # processes; a gated edge also interpolates on a projected landing's grids. The
+    # template lists what the parameters supply for each of them.
     regime_to_target_grid_params = frozendict(
         {
             regime_name: frozenset(
                 target_grid_param_name(target=target, state=state, param=param)
                 for target in frozenset(solve_nested_transitions[regime_name])
                 | frozenset(simulate_nested_transitions[regime_name])
-                for state, declaration in user_regimes[target].states.items()
-                if _is_grid_with_params(declaration)
+                | _edge_reference_regimes(law=laws[regime_name])
+                for state, grid in representative_user_regimes[target].states.items()
+                if _is_grid_with_params(grid)
                 for param in regime_to_params_template[target].get(state, {})
             )
             for regime_name in user_regimes

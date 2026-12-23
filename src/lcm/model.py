@@ -5843,9 +5843,8 @@ class Model:
                 taste shocks has no feasible action, as `simulate` refuses it. A
                 regime without actions returns the value negative infinity there
                 instead.
-            UnsupportedOperationError: An active `PCOnWeight` with a Pareto weight
-                state changes current states and routes destinations; use
-                `simulate` instead.
+            UnsupportedOperationError: A composition action is active in `period`, so
+                the decision may be to leave the regime; use `simulate` instead.
 
         """
         self._check_identity_runtime()
@@ -7285,14 +7284,11 @@ def _fail_if_policy_lookup_unsupported(
     """Raise when policy lookup cannot reproduce the regime's simulated decision."""
     composition_plan = regime.simulation.composition_queries.get(period)
     if composition_plan is not None and composition_plan.full is not None:
-        queries = composition_plan.full
-        if queries.definitions[queries.root].state_updates:
-            raise UnsupportedOperationError(
-                "PCOnWeight with a Pareto weight state requires the routed simulate "
-                "decision; "
-                "policy lookup cannot return changed states and "
-                "separation destinations."
-            )
+        raise UnsupportedOperationError(
+            f"The composition action of regime {regime_name!r} is active in period "
+            f"{period}. Policy lookup evaluates the regime's own actions only, so it "
+            "cannot say when an agent leaves. Use `simulate` for the decision."
+        )
     if regime.simulation.current_iid_draw_plan is not None:
         raise UnsupportedOperationError(
             "Current IID policy queries require an explicit observation or "

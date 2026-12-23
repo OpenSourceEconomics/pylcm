@@ -97,6 +97,7 @@ from lcm.composition_actions import (
     Transfer,
 )
 from lcm.exceptions import (
+    ExecutionPlanningError,
     InvalidRegimeTransitionProbabilitiesError,
     InvalidValueFunctionError,
     ModelInitializationError,
@@ -2121,6 +2122,12 @@ def test_block_coordinates_are_the_unravelled_flat_indices(
         np.testing.assert_array_equal(got[:, inside], expected)
         assert np.all(got >= 0)
         assert np.all(got < np.asarray(sizes)[:, None])
+
+
+def test_an_axis_too_long_for_int32_indices_is_refused() -> None:
+    """An index along the axis plus the offset within a block would wrap around."""
+    with pytest.raises(ExecutionPlanningError, match="along one state or action"):
+        block_coordinates(block=jnp.asarray(0, jnp.int32), sizes=(2, 2**31 - 2**17))
 
 
 def test_a_product_beyond_int32_is_evaluated_over_its_full_shape() -> None:

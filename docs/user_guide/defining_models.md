@@ -299,7 +299,8 @@ The `Model` constructor validates:
   constraint, member, route and gate-reference names, and the parameter arguments of
   model functions — cannot contain `__` (reserved separator) and cannot start or end
   with `_`. `edges` is reserved: it names the root of the edge parameters, so no regime,
-  function or function argument may take it.
+  function or function argument may take it. No state, action or function may be named
+  `self`.
 - `regime_id_class` fields must exactly match the `regimes` dict keys.
 - Every argument that reads a state or action carries its role alias (see
   [Annotating States and Actions](#annotating-states-and-actions)).
