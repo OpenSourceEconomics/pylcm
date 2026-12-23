@@ -109,7 +109,7 @@ class SolveSnapshot:
     model: Model | None
     """The Model instance."""
 
-    params: UserParams | None
+    params: UserParams | None  # noqa: IMM003 - as loaded from a debug snapshot, for the user to inspect
     """User parameters passed to solve."""
 
     step_to_regime_to_V_arr: PeriodToRegimeToVArr | None
@@ -126,7 +126,7 @@ class SimulateSnapshot:
     model: Model | None
     """The Model instance."""
 
-    params: UserParams | None
+    params: UserParams | None  # noqa: IMM003 - as loaded from a debug snapshot, for the user to inspect
     """User parameters passed to simulate."""
 
     initial_conditions: InitialConditions | None
