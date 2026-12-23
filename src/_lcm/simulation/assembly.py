@@ -96,6 +96,15 @@ def _run_assembly(
     ):
         # These buffers have already completed the admitted GPU->CPU transfer.
         # Profile CPU assembly without pretending a GPU limit bounds host RAM.
+        # The gathered `rows` are a NumPy array and join the buffers on that device.
+        arguments = jax.tree.map(
+            lambda leaf: (
+                leaf
+                if isinstance(leaf, jax.Array)
+                else jax.device_put(leaf, host_device)
+            ),
+            arguments,
+        )
         profile = memory.operations.prepare_abstract(
             function=function,
             arguments=jax.tree.map(_abstract_operand, arguments),
