@@ -881,7 +881,7 @@ class _ModelConstructorInputs:
     shocks: frozendict[ShockGroupName, ShockGroup] = frozendict({})
     enable_jit: bool = True
     durable_identity: bool = True
-    fixed_params: UserParams = frozendict({})
+    fixed_params: UserParams = frozendict({})  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     derived_categoricals: frozendict[FunctionName, DiscreteGrid] = frozendict({})
     functions: frozendict[FunctionName, FunctionEntry] = frozendict({})
     constraints: frozendict[FunctionName, ConstraintEntry] = frozendict({})
@@ -993,7 +993,7 @@ class _ModelDeclarationPreparation:
     """One normalized declaration's genuine program-build inputs."""
 
     prepared_structure: PreparedModelStructure
-    fixed_params: UserParams
+    fixed_params: UserParams  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     params_already_consumed: frozenset[str]
     targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]]
     execution_config: ExecutionConfig
@@ -1232,7 +1232,7 @@ class Model:
     enable_jit: bool = True
     """Whether to JIT-compile the functions of the internal regimes."""
 
-    fixed_params: UserParams
+    fixed_params: UserParams  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     """Parameters fixed at model initialization."""
 
     _params_template: ParamsTemplate
