@@ -793,6 +793,10 @@ class JointNormalIIDProcess:
             raise GridInitializationError(
                 "Joint normal states must be ordinary state names."
             )
+        if "self" in self.states:
+            raise GridInitializationError(
+                "Joint normal states cannot be named 'self', as no state can."
+            )
         counts = self.node_counts
         if len(counts) != len(self.states) or any(
             isinstance(count, bool) or count < 1 for count in counts
