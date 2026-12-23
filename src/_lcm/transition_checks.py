@@ -2723,12 +2723,8 @@ def _validate_discrete_state_laws(  # noqa: C901
             if supports:
                 laws = _AtSupportEvents(
                     law=laws,
-                    supports=tuple(
-                        (name, jax.tree_util.tree_structure(events), len(leaves))
-                        for name in lottery_order
-                        if name in supports
-                        for events in (supports[name],)
-                        for leaves in (jax.tree_util.tree_leaves(events),)
+                    supports=_support_structures(
+                        supports=frozendict(supports), lottery_order=lottery_order
                     ),
                 )
                 for name, events in supports.items():
@@ -2798,21 +2794,25 @@ def _validate_discrete_state_laws(  # noqa: C901
                 )
 
                 single_reads = frozenset(inspect.signature(single).parameters)
-                single_supports = {
-                    draw: events
-                    for draw, events in supports.items()
-                    if draw in single_reads
-                }
-                if single_supports:
-                    single = _AtSupportEvents(
-                        law=single,
-                        supports=tuple(
-                            (draw, jax.tree_util.tree_structure(events), len(leaves))
-                            for draw in lottery_order
-                            if draw in single_supports
-                            for events in (single_supports[draw],)
-                            for leaves in (jax.tree_util.tree_leaves(events),)
-                        ),
+                draw_supports = _support_structures(
+                    supports=frozendict(
+                        {
+                            draw: events
+                            for draw, events in supports.items()
+                            if draw in single_reads
+                        }
+                    ),
+                    lottery_order=lottery_order,
+                )
+                if draw_supports:
+                    single = (
+                        _AtSupportEvents(law=single, supports=draw_supports)
+                        if owner is None
+                        else owner.built(
+                            builder=_AtSupportEvents,
+                            law=single,
+                            supports=draw_supports,
+                        )
                     )
                 off_grid, memory = _consume_discrete_off_grid_flag(
                     memory=memory,
@@ -3198,6 +3198,23 @@ def _support_events(
     if any(name not in scalar_kwargs for name in names):
         return None
     return func(**{name: scalar_kwargs[name] for name in names})
+
+
+def _support_structures(
+    *,
+    supports: frozendict[str, PytreeValue],
+    lottery_order: tuple[str, ...],
+) -> tuple[tuple[str, jax.tree_util.PyTreeDef, int], ...]:
+    """Return each draw's name, support tree structure and number of leaves."""
+    return tuple(
+        (
+            name,
+            jax.tree_util.tree_structure(supports[name]),
+            len(jax.tree_util.tree_leaves(supports[name])),
+        )
+        for name in lottery_order
+        if name in supports
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

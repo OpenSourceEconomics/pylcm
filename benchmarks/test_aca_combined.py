@@ -3,13 +3,15 @@
 # ruff: noqa: SLF001
 
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Never
 
+import jax.numpy as jnp
 import pytest
 
 from benchmarks.asv import _gpu_mem, bench_aca_baseline
-from lcm.typing import RegimeName, StateName
+from lcm.solvers import FactoredGridSearch, GridSearch, Solver
+from lcm.typing import FloatND, RegimeName, StateName
 
 
 class _FakeAcaBenchmark:
@@ -101,35 +103,47 @@ def test_aca_module_defines_no_gpu_memory_profile() -> None:
     assert profiles == []
 
 
-def test_aca_asv_version_identifies_the_lottery_contracting_series() -> None:
-    """ACA timing observations identify the lottery-contracting series."""
-    assert bench_aca_baseline.AcaBaseline.version == "3"
-    assert bench_aca_baseline.AcaBaselineDebugLog.version == "3"
+def test_aca_asv_version_identifies_the_factored_grid_search_series() -> None:
+    """ACA timing observations identify the `FactoredGridSearch` series."""
+    assert bench_aca_baseline.AcaBaseline.version == "4"
+    assert bench_aca_baseline.AcaBaselineDebugLog.version == "4"
 
 
 class _BuildStoppedError(Exception):
     pass
 
 
-def test_aca_build_uses_the_default_execution_config(
+def _flow() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def test_aca_build_uses_factored_grid_search_and_the_default_execution_config(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ACA benchmark passes no execution policy, so the model factory's own
-    default, which production runs under, derives the device-memory budget."""
+    """The ACA benchmark solves with `FactoredGridSearch` and passes no execution
+    policy, so the model factory's own default, which production runs under, derives
+    the device-memory budget."""
     import types
 
     import lcm
     from _lcm.execution import execution_plan
 
     captured: dict[str, str] = {}
+    solvers: list[type[Solver]] = []
+    regime = lcm.Regime(functions={"utility": _flow}, solver=GridSearch())
 
-    def _create_benchmark_model(**kwargs: str) -> Never:
-        captured.update(kwargs)
+    def _create_model(*, spec: Mapping[str, Mapping[str, lcm.Regime]]) -> Never:
+        solvers.extend(type(regime.solver) for regime in spec["regimes"].values())
         raise _BuildStoppedError
+
+    def _create_benchmark_model(**kwargs: str) -> None:
+        captured.update(kwargs)
+        benchmark_module.create_model(spec={"regimes": {"living": regime}})
 
     preferences = types.ModuleType("aca_model.agent.preferences")
     preferences.BenchmarkPrefType = object  # ty: ignore[unresolved-attribute]
     benchmark_module = types.ModuleType("aca_model.benchmark")
+    benchmark_module.create_model = _create_model  # ty: ignore[unresolved-attribute]
     benchmark_module.create_benchmark_model = _create_benchmark_model  # ty: ignore[unresolved-attribute]
     benchmark_module.get_benchmark_initial_conditions = None  # ty: ignore[unresolved-attribute]
     benchmark_module.get_benchmark_params = None  # ty: ignore[unresolved-attribute]
@@ -150,6 +164,7 @@ def test_aca_build_uses_the_default_execution_config(
         bench_aca_baseline._build()
 
     assert captured == {"pref_type_grid": "pref_type_grid"}
+    assert solvers == [FactoredGridSearch]
 
 
 class _AcaFoldPreflightModel:

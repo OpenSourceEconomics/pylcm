@@ -96,12 +96,10 @@ def _make_log_dir() -> str:
     return path
 
 
-def _build(
-    *, factored: bool = False
-) -> tuple[Model, UserParams, UserInitialConditions]:
+def _build() -> tuple[Model, UserParams, UserInitialConditions]:
     """Build the aca-baseline model, params, and initial conditions.
 
-    `factored` solves every grid-search regime with `FactoredGridSearch`.
+    Every grid-search regime is solved with `FactoredGridSearch`.
 
     aca_model and lcm imports are deferred to the function body — ASV's
     forkserver runs `preimport` to discover benchmarks across every
@@ -114,21 +112,14 @@ def _build(
     """
     from aca_model.agent.preferences import BenchmarkPrefType
     from aca_model.benchmark import (
-        create_benchmark_model,
         get_benchmark_initial_conditions,
         get_benchmark_params,
     )
 
     from lcm import DiscreteGrid
 
-    pref_type_grid = DiscreteGrid(category_class=BenchmarkPrefType)
-    model = (
-        _create_factored_model(pref_type_grid=pref_type_grid)
-        if factored
-        else create_benchmark_model(
-            pref_type_grid=pref_type_grid,
-            **_gpu_mem.lottery_contraction_kwargs(create_benchmark_model),
-        )
+    model = _create_factored_model(
+        pref_type_grid=DiscreteGrid(category_class=BenchmarkPrefType)
     )
     edge_periods = model.reachability.solution.steps_for_edge(
         source="retiree_oamc_forced_forcedout",
@@ -169,19 +160,16 @@ def _create_factored_model(*, pref_type_grid: DiscreteGrid) -> Model:
 
     benchmark.create_model = create_factored
     try:
-        return benchmark.create_benchmark_model(
-            pref_type_grid=pref_type_grid,
-            **_gpu_mem.lottery_contraction_kwargs(benchmark.create_benchmark_model),
-        )
+        return benchmark.create_benchmark_model(pref_type_grid=pref_type_grid)
     finally:
         benchmark.create_model = create_model
 
 
 class AcaBaseline:
-    """aca-baseline simulate with runtime validation and logging off."""
+    """aca-baseline solve and simulate with runtime validation and logging off."""
 
-    # Benchmark semantics version for deterministic forward simulation.
-    version = "3"
+    # Version 4 solves with `FactoredGridSearch`; version 3 used `GridSearch`.
+    version = "4"
     timeout = 14400
     # Simulate logging and validation configuration; `AcaBaselineDebugLog`
     # overrides all three.
@@ -253,28 +241,3 @@ class AcaBaselineDebugLog(AcaBaseline):
         # cleanup rides on `atexit` inside `_make_log_dir` instead.
         self.log_path = _make_log_dir()
         super().setup_for_gpu_measurement()
-
-
-class AcaBaselineSolveFactored(_gpu_mem.FactoredSolve, AcaBaseline):
-    """The aca-baseline model solved with `FactoredGridSearch`: the solve only.
-
-    `AcaBaseline` measures `GridSearch` through solve and simulate.
-    """
-
-    version = "1"
-
-    def setup_cache(self) -> dict[str, float] | None:
-        if not _gpu_mem.has_factored_grid_search():
-            return None
-        return _gpu_mem.measure_combined(
-            bench_module="benchmarks.asv.bench_aca_baseline",
-            bench_class="AcaBaselineSolveFactored",
-        )
-
-    def setup_for_gpu_measurement(self) -> None:
-        self.model, self.model_params, _ = _build(factored=True)
-
-    def execute_for_measurement(self) -> None:
-        self.model.solve(
-            params=self.model_params, log_level="off", runtime_checks=False
-        )
