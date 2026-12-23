@@ -17,8 +17,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Clear error for `solve` inside a JAX transformation
 
 - `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
-  `jax.vmap`. They now raise an `InvalidParamsError` that names the parameter and says
-  so. Before, they stopped with JAX's `TracerArrayConversionError`.
+  `jax.vmap`. If a value in `params` comes from such a transformation, they now raise an
+  `InvalidParamsError` that names the parameter and says so. Before, they stopped with
+  one of JAX's own errors.
 
 ### Docs: collective household decisions
 
