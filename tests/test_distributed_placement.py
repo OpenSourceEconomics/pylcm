@@ -96,7 +96,7 @@ from lcm import (
 from lcm.ages import AgeGrid
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import ExecutionConfig
-from lcm.grids import DiscreteGrid, LinSpacedGrid
+from lcm.grids import DiscreteGrid, IrregSpacedGrid, LinSpacedGrid
 from lcm.model import Model
 from lcm.persistence import PeriodCapture, load_solution
 from lcm.regime import Regime as UserRegime
@@ -115,6 +115,7 @@ from lcm.typing import (
     ValueND,
 )
 from tests.conftest import (
+    DECIMAL_PRECISION,
     INVARIANCE_EPS_MULTIPLE,
     AttachResolvedOutputLayoutKwargs,
     ResidentInventoryKwargs,
@@ -2193,6 +2194,141 @@ def _exhaust_solve_parameter_budget(
 
 def _forbid_solve_parameter_copy[Arg, Kwarg](*_args: Arg, **_kwargs: Kwarg) -> NoReturn:
     raise AssertionError("Parameter copy allocated before transfer admission")
+
+
+@_skip_pytest_parallel
+@pytest.mark.parametrize("sharded", ["young", "old"])
+def test_supplied_grid_points_reach_a_regime_on_other_devices(
+    *, sharded: RegimeName
+) -> None:
+    """A panel does not depend on whether `params` or the grids hold the points.
+
+    One regime is sharded over devices 0 and 1, the other runs on device 0, and each
+    has points of its own. The young regime reads the old one's value; the old one
+    reads nothing of the young one.
+    """
+    got, expected = (
+        _simulate_two_point_sets(sharded=sharded, supplied=supplied)
+        for supplied in (True, False)
+    )
+    pd.testing.assert_frame_equal(
+        got,
+        expected,
+        rtol=10.0**-DECIMAL_PRECISION,
+        atol=10.0**-DECIMAL_PRECISION,
+    )
+
+
+@categorical(ordered=False)
+class _TwoPointSetsRegimeId:
+    young: ScalarInt
+    old: ScalarInt
+
+
+_POINTS = frozendict(
+    {
+        "young": (1.0, 2.0, 3.5, 5.0, 6.0, 7.5, 9.0, 10.0),
+        "old": (1.0, 1.5, 2.0, 3.0, 5.0, 8.0, 12.0, 20.0),
+    }
+)
+
+
+def _simulate_two_point_sets(*, sharded: RegimeName, supplied: bool) -> pd.DataFrame:
+    """Simulate two regimes with own wealth points, one of them sharded by type."""
+
+    def utility(*, consumption: ContinuousAction) -> FloatND:
+        return jnp.log(consumption)
+
+    def utility_by_type(
+        *, consumption: ContinuousAction, type1: DiscreteState
+    ) -> FloatND:
+        return jnp.log(consumption) * (1 + type1)
+
+    def bequest(*, wealth: ContinuousState) -> FloatND:
+        return jnp.log(wealth)
+
+    def bequest_by_type(*, wealth: ContinuousState, type1: DiscreteState) -> FloatND:
+        return jnp.log(wealth) * (1 + type1)
+
+    def affordable(*, consumption: ContinuousAction, wealth: ContinuousState) -> BoolND:
+        return consumption <= wealth
+
+    def next_wealth(
+        *, consumption: ContinuousAction, wealth: ContinuousState
+    ) -> ContinuousState:
+        return 1.03 * (wealth - consumption) + 1.0
+
+    def type_from_wealth(*, wealth: ContinuousState) -> DiscreteState:
+        return jnp.where(wealth > 4.0, _TwoValuedType.high, _TwoValuedType.low)
+
+    def wealth_grid(name: RegimeName) -> IrregSpacedGrid:
+        points = _POINTS[name]
+        return (
+            IrregSpacedGrid(n_points=len(points))
+            if supplied
+            else IrregSpacedGrid(points=np.array(points))
+        )
+
+    model = Model(
+        regimes={
+            "young": UserRegime(
+                states={"wealth": wealth_grid("young")},
+                state_transitions={"wealth": next_wealth},
+                actions={"consumption": LinSpacedGrid(start=0.5, stop=8, n_points=16)},
+                functions={
+                    "utility": utility_by_type if sharded == "young" else utility
+                },
+                constraints={"affordable": affordable},
+            ),
+            "old": UserRegime(
+                states={"wealth": wealth_grid("old")},
+                functions={"utility": bequest_by_type if sharded == "old" else bequest},
+            ),
+        },
+        states={"type1": DiscreteGrid(category_class=_TwoValuedType)},
+        state_transitions={
+            "type1": (
+                fixed_transition("type1") if sharded == "young" else type_from_wealth
+            )
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_TwoPointSetsRegimeId,
+        initial_nodes={0: "young"},
+        edges={"young": {"young": (0,), "old": (1,)}},
+        # Only a budgeted simulation commits each regime's params to its devices.
+        execution_config=ExecutionConfig(
+            devices=(0, 1), sharded_states=("type1",), device_memory_bytes=2**28
+        ),
+    )
+    assert {
+        name: regime.solution.sharded_state_names
+        for name, regime in model._regimes.items()
+    } == {
+        name: frozenset({"type1"} if name == sharded else ())
+        for name in ("young", "old")
+    }
+    params: UserParams = {
+        "discount_factor": 0.95,
+        **(
+            {
+                name: {"wealth": {"points": jnp.asarray(points)}}
+                for name, points in _POINTS.items()
+            }
+            if supplied
+            else {}
+        ),
+    }
+    return model.simulate(
+        params=params,
+        initial_conditions={
+            "wealth": jnp.array([1.0, 2.7, 4.4, 10.0]),
+            "age": jnp.zeros(4),
+            "regime_id": jnp.zeros(4, dtype=jnp.int32),
+            **({"type1": jnp.array([0, 1, 0, 1])} if sharded == "young" else {}),
+        },
+        log_level="off",
+        seed=1,
+    ).to_dataframe()
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod

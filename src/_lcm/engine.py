@@ -43,6 +43,7 @@ from _lcm.typing import (
     NextStateSimulationFunction,
     PytreeValue,
     QAndFFunction,
+    QualifiedName,
     RegimeName,
     RegimeParamsTemplate,
     RegimeTransitionFunction,
@@ -1570,6 +1571,13 @@ class Regime:
     lists every such prefix across both phases so canonical flat params can
     materialize one shared leaf per target. Empty when every law's params
     are user-granular or absent.
+    """
+
+    target_points: frozenset[QualifiedName] = frozenset()
+    """Names of the targets' grid points supplied through the parameters.
+
+    The regime's kernels read them under the tagged key from target_points_name.
+    Canonical flat params add each under the regime, sharing the target's leaf.
     """
 
     declared_state_order: tuple[StateName, ...]
