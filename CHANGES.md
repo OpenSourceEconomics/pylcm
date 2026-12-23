@@ -5,6 +5,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Faster `solve` with `runtime_checks=True`
+
+- With runtime checks, a map over states or savings nodes that needs several blocks
+  filled its last block up to the full block size and computed the added rows. With 33
+  state combinations in blocks of 32, it computed 64. The blocks now split the rows
+  evenly, so 33 rows take two blocks of 17.
+
 ### Grid points supplied in `params` belong to the regime that declares them
 
 - Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
