@@ -5,6 +5,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Names of regimes and states that contain `next_` (breaking)
+
+- The name of a regime or a state must not start with `next_`, because this prefix marks
+  a value of the next period. Rename a regime `next_generation`, for example, to
+  `child_generation`.
+- `next_` may stand later in the name, as in `my_next_job`. If a random discrete state
+  had such a name or moved to a regime with such a name, building the model stopped with
+  a `KeyError`.
+
+### Clear error for `solve` inside a JAX transformation
+
+- `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
+  `jax.vmap`. If a value in `params` comes from such a transformation, they now raise an
+  `InvalidParamsError` that names the parameter and says so. Before, they stopped with
+  one of JAX's own errors.
+
 ### Docs: collective household decisions
 
 - The guide shows how to declare public and private consumption, maps the rules for

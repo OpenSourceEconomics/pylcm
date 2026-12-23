@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from typing import cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
@@ -14,9 +15,10 @@ from _lcm.simulation.initial_conditions import (
     build_initial_states,
     canonicalize_initial_conditions,
 )
+from lcm.exceptions import InvalidParamsError
 from lcm.grids import IrregSpacedGrid, LinSpacedGrid, LogSpacedGrid
 from lcm.params import MappingLeaf
-from lcm.typing import StateName
+from lcm.typing import FloatND, StateName
 from tests.params._process_params import as_template, process_params
 from tests.test_models.deterministic.regression import (
     RegimeId,
@@ -328,3 +330,30 @@ def test_process_params_casts_float_array_inside_sequence_leaf_to_canonical(
 
     sched = cast("SequenceLeaf", out["regime_a"]["fun__sched"])
     assert cast("Array", sched.data[index]).dtype == jnp.float32
+
+
+def _mapped(func: Callable[[FloatND], FloatND]) -> Callable[[FloatND], FloatND]:
+    """Map `func` over a row of values."""
+
+    def mapped(value: FloatND) -> FloatND:
+        return jax.vmap(func)(value[None])
+
+    return mapped
+
+
+@pytest.mark.parametrize("transform", [jax.grad, jax.jit, _mapped])
+def test_solve_inside_a_jax_transformation_is_refused_with_the_parameter_name(
+    transform: Callable[[Callable[[FloatND], FloatND]], Callable[[FloatND], FloatND]],
+) -> None:
+    """A traced parameter has no value to convert, so `solve` says what to do."""
+    model = get_model(n_periods=3)
+    params = get_params(n_periods=3)
+
+    def value(discount_factor: FloatND) -> FloatND:
+        solution = model.solve(
+            params={**params, "discount_factor": discount_factor}, log_level="off"
+        )
+        return jnp.sum(jnp.asarray(solution.value_array(step=0, regime="working_life")))
+
+    with pytest.raises(InvalidParamsError, match=r"discount_factor.*jax\.grad"):
+        transform(value)(jnp.asarray(0.95))

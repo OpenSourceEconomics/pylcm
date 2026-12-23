@@ -28,6 +28,8 @@ qualified name.
 from collections.abc import Mapping
 from typing import Protocol, cast, runtime_checkable
 
+import jax
+import jax.core
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -489,6 +491,20 @@ def _cast_leaves_to_canonical_dtype[W: CanonicalArrayWriter | None](  # noqa: C9
         f"UserMappingLeaf / UserSequenceLeaf)."
     )
     raise InvalidParamsError(msg)
+
+
+def fail_if_params_are_traced(params: FlatParams) -> None:
+    """Refuse parameters without a value, as inside `jax.grad` or `jax.jit`."""
+    for path, leaf in jax.tree_util.tree_leaves_with_path(params):
+        if isinstance(leaf, jax.core.Tracer):
+            name = jax.tree_util.keystr(path, simple=True, separator=".")
+            msg = (
+                f"The parameter {name!r} has no value yet, because the model is solved "
+                "or simulated inside a JAX transformation such as `jax.grad`, "
+                "`jax.jit` or `jax.vmap`. This is not supported. Call `solve` and "
+                "`simulate` outside the transformation, with numbers or arrays."
+            )
+            raise InvalidParamsError(msg)
 
 
 def find_param_candidates(

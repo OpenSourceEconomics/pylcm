@@ -42,7 +42,11 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.error_messages import format_messages, path_segment_name_errors
+from _lcm.utils.error_messages import (
+    format_messages,
+    next_prefix_name_errors,
+    path_segment_name_errors,
+)
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from lcm.composition_actions import (
@@ -1020,6 +1024,9 @@ def _validate_logical_consistency(regime: Regime) -> None:
             kind="State and action",
             names=(*regime.states, *regime.actions),
         )
+    )
+    error_messages.extend(
+        next_prefix_name_errors(kind="State", names=(*regime.states,))
     )
 
     error_messages.extend(_state_transition_grammar_errors(regime))
