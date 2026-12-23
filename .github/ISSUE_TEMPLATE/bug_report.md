@@ -5,6 +5,13 @@ title: "BUG:"
 type: "Bug"
 ---
 
+<!--
+Bug reports are welcome. If you want to implement a fix, ask here and wait for
+a maintainer's invitation before starting work. Check your report personally
+and describe any substantial AI assistance and how you verified the result.
+https://github.com/OpenSourceEconomics/pylcm/blob/main/CONTRIBUTING.md
+-->
+
 - [ ] I have checked that this issue has not already been reported.
 
 - [ ] I have confirmed this bug exists on the latest version of PyLCM.

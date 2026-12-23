@@ -23,6 +23,45 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The search of a first call no longer compares each refused width with every program
   evaluated before it.
 
+### Names of regimes and states that contain `next_` (breaking)
+
+- The name of a regime or a state must not start with `next_`, because this prefix marks
+  a value of the next period. Rename a regime `next_generation`, for example, to
+  `child_generation`.
+- `next_` may stand later in the name, as in `my_next_job`. If a random discrete state
+  had such a name or moved to a regime with such a name, building the model stopped with
+  a `KeyError`.
+
+### Clear error for `solve` inside a JAX transformation
+
+- `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
+  `jax.vmap`. They now raise an `InvalidParamsError` that names the parameter and says
+  so. Before, they stopped with JAX's `TracerArrayConversionError`.
+
+### Docs: collective household decisions
+
+- The guide shows how to declare public and private consumption, maps the rules for
+  separation to the terms of the literature on divorce, and says where a partner's
+  states come from. It says that PyLCM does not solve for a marriage market equilibrium.
+- The reference explains that a couple with different discount factors is
+  time-inconsistent under constant Pareto weights, and how to obtain the allocation
+  under commitment.
+- In `lcm_examples.collective_regimes`, the husband works full time at constant
+  earnings and all consumption is public. The choices are the same, the values are not.
+
+### Faster repeated `solve` calls with joint transitions
+
+- With `runtime_checks=True`, the check of a discrete state law that reads the draw of a
+  `JointTransition` compiled its program again in every period of every `solve`. The
+  program is now compiled once per law and reused, also with other parameter values.
+
+### Faster `solve` with `runtime_checks=True`
+
+- With runtime checks, a map over states or savings nodes that needs several blocks
+  filled its last block up to the full block size and computed the added rows. With 33
+  state combinations in blocks of 32, it computed 64. The blocks now split the rows
+  evenly, so 33 rows take two blocks of 17.
+
 ### Grid points supplied in `params` belong to the regime that declares them
 
 - Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
@@ -72,13 +111,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   Before, two candidates whose distances from the default round to the same number
   could be taken in the wrong order, also under `tie` alone.
 
-### `FactoredGridSearch` evaluates products of more than 2^31 points
+### `FactoredGridSearch` handles more than 2^31 points and values
 
 - A function evaluated over more than 2^31 combinations of grid points reads the right
   grid points. In double precision the values beyond the first 2^31 were read at wrong
   points without an error; in single precision the solve stopped with an
   `OverflowError`, also when only a candidate plan that was never admitted had such a
   step.
+- A value table with more than 2^31 entries is read at the right entries. Before, the
+  solver interpolated between wrong entries without an error.
+- A joint choice of several members among more than 2^31 - 1 combinations of actions is
+  refused with an `ExecutionPlanningError`.
 
 ### The example models solve with `FactoredGridSearch`
 
