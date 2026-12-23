@@ -8,9 +8,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### New run-time grid points reuse the compiled programs
 
 - A model whose grid points, or the parameters of a process, come from `params` no
-  longer compiles its solve again when they change. Their number and dtype still decide
-  the programs. Under a device-memory budget the solve also starts from the widths the
-  last call admitted.
+  longer compiles its solve again when they change. Under a device-memory budget the
+  solve also starts from the widths the last call admitted.
 
 ### The regime finder's code digests repeat
 
