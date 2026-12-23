@@ -360,6 +360,8 @@ def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
         "array_function",
         "tuple_function",
         "one_entry_tuple",
+        "mapping_function",
+        "one_entry_mapping",
         "weight_named",
     ):
         cases[f"utility_{variant}"] = lambda variant=variant: fm.utility_variant_model(

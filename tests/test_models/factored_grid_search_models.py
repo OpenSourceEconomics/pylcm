@@ -762,6 +762,8 @@ def utility_variant_model(variant: str) -> ModelAndParams:
     - `"array_function"` ⇒ a regime function returning an array, indexed by work
     - `"tuple_function"` ⇒ a regime function returning two arrays
     - `"one_entry_tuple"` ⇒ a regime function returning a tuple of one array, a sum
+    - `"mapping_function"` ⇒ a regime function returning a mapping of two arrays
+    - `"one_entry_mapping"` ⇒ a regime function returning a mapping of one array
     - `"weight_named"` ⇒ a function whose name starts with `weight_`
     """
     utility, params, functions = _UTILITY_VARIANTS[variant]
@@ -1609,6 +1611,32 @@ def _u_one_entry_tuple(
     return one_entry[0] + 0.01 * wealth
 
 
+def _budget(
+    *, consumption: ContinuousAction, work: DiscreteAction
+) -> frozendict[str, FloatND]:
+    return frozendict(
+        {"consumed": consumption * (1.0 + 0.1 * work), "cost": 0.3 * work}
+    )
+
+
+def _u_mapping_function(
+    *, wealth: ContinuousState, budget: frozendict[str, FloatND]
+) -> FloatND:
+    return jnp.log(budget["consumed"]) - budget["cost"] + 0.01 * wealth
+
+
+def _one_entry_budget(
+    *, consumption: ContinuousAction, work: DiscreteAction
+) -> frozendict[str, FloatND]:
+    return frozendict({"net": jnp.log(consumption) - 0.3 * work})
+
+
+def _u_one_entry_mapping(
+    *, wealth: ContinuousState, one_entry_budget: frozendict[str, FloatND]
+) -> FloatND:
+    return one_entry_budget["net"] + 0.01 * wealth
+
+
 def _weight_bonus(*, wealth: ContinuousState) -> FloatND:
     return 0.01 * wealth
 
@@ -1642,7 +1670,10 @@ _UTILITY_VARIANTS: dict[
     tuple[
         Callable[..., FloatND],
         Mapping[str, UserParamsNode],
-        Mapping[str, Callable[..., FloatND | tuple[FloatND, ...]]],
+        Mapping[
+            str,
+            Callable[..., FloatND | tuple[FloatND, ...] | frozendict[str, FloatND]],
+        ],
     ],
 ] = {
     "constant_summand": (_u_constant_summand, {"utility": {"bonus": 0.7}}, {}),
@@ -1663,6 +1694,12 @@ _UTILITY_VARIANTS: dict[
         {"consumption_and_cost": _consumption_and_cost},
     ),
     "one_entry_tuple": (_u_one_entry_tuple, {}, {"one_entry": _one_entry}),
+    "mapping_function": (_u_mapping_function, {}, {"budget": _budget}),
+    "one_entry_mapping": (
+        _u_one_entry_mapping,
+        {},
+        {"one_entry_budget": _one_entry_budget},
+    ),
     "weight_named": (_u_weight_named, {}, {"weight_bonus": _weight_bonus}),
 }
 
