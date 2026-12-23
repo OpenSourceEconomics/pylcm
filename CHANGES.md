@@ -5,6 +5,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### No state, action or function may be named `self`
+
+- The model constructor refuses the name. It is a column of the simulated panel, and
+  pandas cannot assign a column called `self` by name.
+
 ### `MutualConsent` can let the stayer accept a transfer on equality
 
 - `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the
