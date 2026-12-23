@@ -134,7 +134,6 @@ class TransferQueries:
         none accepts, and the leaver's value at the accepted one.
         """
         candidates = jnp.asarray(self.points)
-        points = jnp.concatenate((jnp.reshape(default, (1,)), candidates))
         stayer = jnp.where(willing[0], 0, 1)
         leaver = 1 - stayer
         side = jnp.concatenate(
@@ -152,13 +151,19 @@ class TransferQueries:
             & (strict if self.stayer_tie == "stay" else weak)[:, stayer]
         )
         gains = (strict if self.tie == "stay" else weak)[:, leaver]
-        distance = jnp.abs(points - default)
-        ranked = jnp.where(accepts, distance, jnp.inf)
+        # The candidates increase, so on the stayer's side their positions order them by
+        # distance from the default; computed distances can round to the same number.
+        n_rows = len(self.points) + 1
+        rows_outward = jnp.arange(n_rows)
+        rank = jnp.where(
+            stayer == self.favoured, rows_outward, (n_rows - rows_outward) % n_rows
+        )
+        ranked = jnp.where(accepts, rank, n_rows)
         nearest = jnp.argmin(ranked)
         one_refuses = willing[0] ^ willing[1]
         settles = one_refuses & jnp.any(accepts) & gains[nearest]
         rows = jnp.concatenate((jnp.ones((1, 2), dtype=bool), resolved))
-        compared = side & supported & (distance <= ranked[nearest])
+        compared = side & supported & (rank <= ranked[nearest])
         decided = ~one_refuses | (
             jnp.all(~compared | rows[:, stayer])
             & (~jnp.any(accepts) | rows[nearest, leaver])

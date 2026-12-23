@@ -20,9 +20,11 @@ A source's continuation also interpolates on its targets' grids and draws from i
 targets' processes. A target's grid points and process parameters supplied through the
 parameters live under the target, `flat_params["old"]` holding `wealth__points` and
 `income__rho`; the source may carry states of the same names with other values. The
-source's kernels therefore read them as `old__wealth__points` and `old__income__rho`
-(`target_grid_param_name`), entries `materialize_granular_transition_params` adds to
-the source's flat params.
+source's kernels therefore read them as `_target_grid__old__wealth__points` and
+`_target_grid__old__income__rho` (`target_grid_param_name`), entries
+`materialize_granular_transition_params` adds to the source's flat params. The leading
+underscore reserves this first segment for the engine: a gate or composition callable
+may legitimately own the untagged three-segment path.
 """
 
 from collections.abc import Iterator
@@ -66,7 +68,7 @@ def target_grid_param_name(
 
     The parameter is a grid's `points`, or one of a process's own, such as `rho`.
     """
-    return qname_from_tree_path((target, state, param))
+    return qname_from_tree_path(("_target_grid", target, state, param))
 
 
 def process_param_names(
