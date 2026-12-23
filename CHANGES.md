@@ -24,19 +24,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - In a model with `stages`, a regime whose edges land in its own period, at every age or
   at some, may use `FactoredGridSearch`. The model used to be refused with a message
   about a custom Koopmans aggregator, which the user had not declared.
+- `FactoredGridSearch` refuses a composition action that `observes` a shock its regime
+  does not draw. It used to decide as if the shock were not observed, and returned wrong
+  values without a warning. Use `GridSearch` for such a regime.
 
 ### New run-time grid points reuse the compiled programs
 
 - A model whose grid points, or the parameters of a process, come from `params` no
-  longer compiles its solve again when they change. Their number and dtype still decide
-  the programs. Under a device-memory budget the solve also starts from the widths the
-  last call admitted.
+  longer compiles its solve again when they change. Under a device-memory budget the
+  solve also starts from the widths the last call admitted.
 
 ### The regime finder's code digests repeat
 
 - The digest of a function's code no longer depends on whether other objects refer to
   parts of that code. Two equal runs could give different digests, and with them
-  different ids in the finder's report.
+  different ids in the finder's report. Digests can differ from those of earlier
+  versions.
 
 ### `FactoredGridSearch` accepts a law that ignores its draw
 
@@ -82,8 +85,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Clear error for `solve` inside a JAX transformation
 
 - `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
-  `jax.vmap`. They now raise an `InvalidParamsError` that names the parameter and says
-  so. Before, they stopped with JAX's `TracerArrayConversionError`.
+  `jax.vmap`. If a value in `params` comes from such a transformation, they now raise an
+  `InvalidParamsError` that names the parameter and says so. Before, they stopped with
+  one of JAX's own errors.
 
 ### Docs: collective household decisions
 
