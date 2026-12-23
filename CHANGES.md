@@ -54,6 +54,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   always did for parameters in the process itself or in `fixed_params`. This holds for
   every solver. `DCEGM` also read the current regime's nodes in next period's
   `resources`; it now reads those of the regime the agent enters.
+- Two regimes that carry the same process may each fix some of its parameters and leave
+  the others to `params`. The model constructor used to refuse this where the fixed
+  values differed.
+- A joint transition may land on a process whose parameters `params` supplies. The value
+  function used to be NaN everywhere, which stopped the solve.
 
 ### `lcm.typing` exports a type for read-only NumPy arrays
 

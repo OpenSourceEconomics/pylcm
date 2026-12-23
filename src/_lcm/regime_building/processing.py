@@ -3901,15 +3901,20 @@ def _state_handoff_errors(
                     # same process places nothing: the process transitions under
                     # the target's law, with the target's parameters.
                     #
-                    # Holding is decided on the solve laws, in either phase. A
-                    # simulation law or draw mode only changes how the carried
-                    # value is realized, not whether the source carries it.
+                    # A different fixed coefficient does not remove a carried
+                    # solve axis. Keep the node check even for that case.
                     if isinstance(
                         target_grid, _ContinuousStochasticProcess
                     ) and not _solve_laws_agree(
                         specs=specs, source=source, target=target, state_name=state_name
                     ):
                         entry_error = _runtime_param_entry_error(
+                            source_grid=specs[source].solution.grid_states.get(
+                                state_name
+                            ),
+                            target_solve_grid=specs[target].solution.grid_states.get(
+                                state_name
+                            ),
                             phase_name=phase_name,
                             phase_reachability=phase_reachability,
                             ages=ages,
@@ -4050,7 +4055,7 @@ def _rouwenhorst_node_mismatch_error(
     """Return an error if a carried Rouwenhorst state changes its nodes.
 
     This check uses the fixed solve supports. The solve checks the completed
-    supports when both regimes carry the same runtime-parameterized law.
+    supports when either carried Rouwenhorst law needs runtime parameters.
     """
     if not (
         phase_name == "solution"
@@ -4094,6 +4099,8 @@ def _solve_laws_agree(
 
 def _runtime_param_entry_error(
     *,
+    source_grid: Grid | AgeSpecializedGrid | None,
+    target_solve_grid: Grid | AgeSpecializedGrid | None,
     phase_name: PhaseName,
     phase_reachability: PhaseReachability,
     ages: TimeAxis,
@@ -4112,6 +4119,8 @@ def _runtime_param_entry_error(
     process constructor or `fixed_params`.
 
     Args:
+        source_grid: Source solve declaration on this axis, if present.
+        target_solve_grid: Target solve declaration on this axis, if present.
         phase_name: Phase whose slices are being checked.
         phase_reachability: Static graph for this phase.
         ages: The AgeGrid for the model.
@@ -4122,9 +4131,17 @@ def _runtime_param_entry_error(
         target_grid: The target's grid for `state_name`.
 
     Returns:
-        The error message, or `None` when the process's law is fully fixed.
+        The error message, or `None` for a carried or fully fixed process.
 
     """
+    if (
+        isinstance(source_grid, _ContinuousStochasticProcess)
+        and isinstance(target_solve_grid, _ContinuousStochasticProcess)
+        and type(source_grid) is type(target_solve_grid)
+        and source_grid.state_conditioned is None
+        and target_solve_grid.state_conditioned is None
+    ):
+        return None
     runtime_params = target_grid.params_to_pass_at_runtime
     if not runtime_params:
         return None
@@ -9446,18 +9463,16 @@ def _get_explicit_entry_weights_for_process(
     The support is the contract. A value outside it has no representation on the
     target's nodes, so it is an error rather than something to approximate:
 
-    - A law that reads nothing has one value, known while the model builds, and
-      an out-of-support one is rejected there.
-    - A law that reads states cannot be checked until it runs, so an
+    - A constant landing on a fixed support is checked at construction.
+    - A live support or landing cannot be checked until it runs, so an
       out-of-support value yields `NaN` weights. That reaches the caller's
       value function, where the existing solve-time check reports it under the
       caller's `log_level` rather than publishing a continuation the support
       cannot justify.
 
     Args:
-        grid: The target's process grid, whose law is fixed at construction —
-            `_state_handoff_errors` rejects entry into a runtime-parameterized
-            one.
+        grid: The target's process grid. A joint output may replace a carried
+            runtime process with a physical landing.
         entry_law: The source's declared law for this state. Read only while the
             model builds, to reject a state-independent out-of-support value.
         physical_name: Unqualified `next_<state>` name under which the target's
@@ -9474,10 +9489,11 @@ def _get_explicit_entry_weights_for_process(
             outside the process's support.
 
     """
-    gridpoints = grid.to_jax()
-    n_points = gridpoints.shape[0]
-    lower = float(gridpoints[0])
-    upper = float(gridpoints[-1])
+    names = process_param_names(
+        state=state_name, params=grid.params_to_pass_at_runtime, params_regime=target
+    )
+    fixed_points = None if names else grid.to_jax()
+    n_points = grid.n_points
     law_annotations = get_annotations(entry_law)
     law_reads_nothing = not [name for name in law_annotations if name != "return"]
     # The DAG requires a consumer to annotate a producer's output the way the
@@ -9498,26 +9514,39 @@ def _get_explicit_entry_weights_for_process(
                 f"value to enter at."
             )
             raise ModelInitializationError(msg)
-        declared = float(declared_arr)
-        if not lower <= declared <= upper:
-            msg = (
-                f"The entry law for stochastic process '{state_name}' of regime "
-                f"'{target}' names {declared}, which is outside that process's "
-                f"support [{lower}, {upper}]. The target holds its value "
-                f"function on that process's nodes and has no representation "
-                f"beyond them, so an entry law must name a value the process "
-                f"can represent. Widen the process — a larger 'n_std' or "
-                f"'sigma' — or enter at a value inside its range."
-            )
-            raise ModelInitializationError(msg)
+        if fixed_points is not None:
+            lower = float(fixed_points[0])
+            upper = float(fixed_points[-1])
+            declared = float(declared_arr)
+            if not lower <= declared <= upper:
+                msg = (
+                    f"The entry law for stochastic process '{state_name}' of regime "
+                    f"'{target}' names {declared}, which is outside that process's "
+                    f"support [{lower}, {upper}]. The target holds its value "
+                    f"function on that process's nodes and has no representation "
+                    f"beyond them, so an entry law must name a value the process "
+                    f"can represent. Widen the process — a larger 'n_std' or "
+                    f"'sigma' — or enter at a value inside its range."
+                )
+                raise ModelInitializationError(msg)
 
     @with_signature(
-        args={physical_name: physical_annotation},
+        args={
+            physical_name: physical_annotation,
+            **{name: "FloatND" for name, _ in names},
+        },
         return_annotation="FloatND",
         enforce=False,
     )
     def explicit_entry_weights(*args: FloatND, **kwargs: FloatND) -> Float1D:  # noqa: ARG001
         value = kwargs[physical_name]
+        gridpoints = (
+            grid.compute_gridpoints(
+                **grid.params, **{field: kwargs[name] for name, field in names}
+            )
+            if fixed_points is None
+            else fixed_points
+        )
         coordinate = get_irreg_coordinate(value=value, points=gridpoints)
         distance = jnp.abs(jnp.arange(n_points, dtype=gridpoints.dtype) - coordinate)
         weights = jnp.clip(1.0 - distance, 0.0, 1.0)
@@ -9529,7 +9558,7 @@ def _get_explicit_entry_weights_for_process(
         # only stands in for the value where the map is invertible, which it is
         # not on a support of one node: there every value shares the sole index,
         # so a coordinate test would accept the whole real line.
-        on_support = (value >= lower) & (value <= upper)
+        on_support = (value >= gridpoints[0]) & (value <= gridpoints[-1])
         return jnp.where(on_support, weights, jnp.nan)
 
     return explicit_entry_weights
