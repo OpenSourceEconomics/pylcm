@@ -4,6 +4,15 @@ title: Setup & Workflow
 
 # Setup & Workflow
 
+## Contributing
+
+Report bugs and suggest features on the
+[issue tracker](https://github.com/OpenSourceEconomics/pylcm/issues). If you are an
+external contributor, describe your proposed change there and wait for a maintainer's
+invitation before starting work. The
+[contribution guide](https://github.com/OpenSourceEconomics/pylcm/blob/main/CONTRIBUTING.md)
+explains how to share a change from a fork and how to disclose AI assistance.
+
 ## Setup
 
 pylcm uses [pixi](https://pixi.sh/) for dependency management. Python 3.15+ is required.
@@ -61,8 +70,3 @@ pixi run build-docs
 # Live preview (watches for changes)
 pixi run view-docs
 ```
-
-## Contributing
-
-Report bugs and suggest features on the
-[GitHub issue tracker](https://github.com/OpenSourceEconomics/pylcm/issues).

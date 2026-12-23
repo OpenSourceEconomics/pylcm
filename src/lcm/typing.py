@@ -32,6 +32,8 @@ lazy from _lcm.typing import (
     EconFunctionsMapping,  # noqa: F401 - Public lazy re-export.
     FlatParams,  # noqa: F401 - Public lazy re-export.
     FlatRegimeParams,  # noqa: F401 - Public lazy re-export.
+    ReadOnlyHostArray,  # noqa: F401 - Public lazy re-export.
+    read_only_host_array,  # noqa: F401 - Public lazy re-export.
 )
 lazy from lcm.initial_nodes import InitialNodes, UserInitialNodes  # noqa: F401
 lazy from lcm.transition import AgeSelector  # noqa: F401  (re-exported)
