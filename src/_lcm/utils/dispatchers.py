@@ -64,9 +64,10 @@ def map_over_leading_axis[InputTree, OutputTree](
     """Map one row body over a pytree leading axis, optionally in real batches.
 
     A positive batch size smaller than the axis is passed directly to
-    ``jax.lax.map`` and therefore sets the compiled evaluation window. ``0``
-    and values covering the axis use one vectorized pass. This is the common
-    scheduling contract for EGM-family memory controls.
+    ``jax.lax.map`` and therefore sets the compiled evaluation window; with
+    ``bound_summary`` the windows split the rows evenly and hold at most
+    ``batch_size`` of them. ``0`` and values covering the axis use one vectorized
+    pass. This is the common scheduling contract for EGM-family memory controls.
     """
     leaves = jax.tree.leaves(xs)
     if not leaves:
@@ -598,9 +599,9 @@ def tiled_productmap(
       does not read a broadcast variable is then evaluated once per cell and
       broadcast along it, where a flat index would batch it along that variable
       as well. At any other width the broadcast variables join the cell, so a
-      window still holds exactly `width` points. A window covering the whole
-      product maps every variable by its own vmap, which already leaves such a
-      computation unbatched along a variable it does not read.
+      window still holds `width` points, or fewer with `bound_summary`. A window
+      covering the whole product maps every variable by its own vmap, which already
+      leaves such a computation unbatched along a variable it does not read.
 
     Their axes are restored to their original positions before the result leaves
     this boundary.

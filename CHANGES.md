@@ -5,7 +5,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### Faster `solve` with `runtime_checks=True` for EGM solvers
+### Faster `solve` with `runtime_checks=True`
 
 - With runtime checks, a map over states or savings nodes that needs several blocks
   filled its last block up to the full block size and computed the added rows. With 33
