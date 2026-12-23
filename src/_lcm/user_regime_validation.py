@@ -42,7 +42,11 @@ from _lcm.typing import (
     StateOrActionName,
 )
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.error_messages import format_messages, path_segment_name_errors
+from _lcm.utils.error_messages import (
+    format_messages,
+    next_prefix_name_errors,
+    path_segment_name_errors,
+)
 from _lcm.utils.functools import is_user_function
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from lcm.composition_actions import (
@@ -1021,6 +1025,9 @@ def _validate_logical_consistency(regime: Regime) -> None:
             names=(*regime.states, *regime.actions),
         )
     )
+    error_messages.extend(
+        next_prefix_name_errors(kind="State", names=(*regime.states,))
+    )
 
     error_messages.extend(_state_transition_grammar_errors(regime))
     error_messages.extend(_joint_transition_grammar_errors(regime))
@@ -1388,6 +1395,12 @@ def _validate_completeness(
             "States and actions cannot have overlapping names. The following names "
             f"are used in both states and actions: "
             f"{sorted(states_and_actions_overlap)}.",
+        )
+
+    if "self" in {*regime.states, *regime.actions, *regime.functions}:
+        error_messages.append(
+            "States, actions and functions cannot be named 'self'. The name of each "
+            "is a column of the simulated panel, and pandas takes `self` for itself."
         )
 
     return tuple(error_messages)
@@ -2252,6 +2265,6 @@ def inherits_shipped_form(
     )
 
 
-def _method_owner(*, of: type, name: str) -> type:  # noqa: PAN006 - an MRO entry may be any class, a mixin included
+def _method_owner(*, of: type, name: str) -> type:  # noqa: LCM002 - an MRO entry may be any class, a mixin included
     """Return the most-derived class in `of`'s MRO that defines `name`."""
     return next(klass for klass in of.__mro__ if name in vars(klass))

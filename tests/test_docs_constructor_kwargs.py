@@ -188,4 +188,4 @@ def test_the_field_probe_resolves_real_fields(
 
 
 # Public classes have no shared constructor base or signature.
-type PublicConstructor = type[object]  # noqa: PAN001 - reflection covers heterogeneous exported classes
+type PublicConstructor = type[object]

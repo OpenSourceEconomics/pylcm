@@ -15,14 +15,28 @@ rest of that path joined by `QNAME_DELIMITER`, e.g.
 A source's own kernels evaluate its law and its gated continuations, so they
 bind from the union of the regime's own parameters and its edges' parameters
 (`regime_kernel_params`), which refuses a key the two share.
+
+A source's continuation also interpolates on its targets' grids. A target's grid points
+supplied through the parameters live under the target, `flat_params["old"]` holding
+`wealth__points`; the source may carry a state of the same name on other points. The
+source's kernels read `_target_grid__old__wealth__points`. The leading underscore
+reserves this first segment for the engine. A gate or composition callable may
+legitimately own the untagged three-segment path.
 """
 
 from collections.abc import Iterator
 from typing import cast
 
-from dags.tree import tree_path_from_qname
+from dags.tree import qname_from_tree_path, tree_path_from_qname
 
-from _lcm.typing import FlatEdgeParams, FlatParams, FlatRegimeParams, RegimeName
+from _lcm.typing import (
+    FlatEdgeParams,
+    FlatParams,
+    FlatRegimeParams,
+    QualifiedName,
+    RegimeName,
+    StateName,
+)
 from lcm.exceptions import InvalidNameError
 
 # Root of the edge namespace, in the user's params and in the engine's.
@@ -37,7 +51,15 @@ FALLBACK = "fallback"
 # A predicate or route slot sits at least at `<target>__<entry>__<param>`.
 _MIN_GATED_SLOT_DEPTH = 3
 
+# Last path segment of a grid's points supplied through the parameters.
+POINTS = "points"
+
 _EMPTY: FlatRegimeParams = frozendict({})
+
+
+def target_points_name(*, target: RegimeName, state: StateName) -> QualifiedName:
+    """Return the name a source's kernels read a target state's grid points under."""
+    return qname_from_tree_path(("_target_grid", target, state, POINTS))
 
 
 def edge_params(

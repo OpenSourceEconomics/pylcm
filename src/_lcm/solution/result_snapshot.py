@@ -61,9 +61,9 @@ if TYPE_CHECKING:
 else:
     # Explicit body checks own these hostile-input boundaries; runtime annotation
     # traversal must not inspect their contents first.
-    type _InputItems[K, V] = object
-    type _UntrustedArtifactStore = object
-    type _UntrustedValueStore = object
+    type _InputItems[K, V] = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _UntrustedArtifactStore = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _UntrustedValueStore = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 type _OmissionsInput = _InputItems[ArtifactRef, OmissionReason]
 type _AuthoritiesInput = _InputItems[ArtifactRef, ArtifactAuthority]

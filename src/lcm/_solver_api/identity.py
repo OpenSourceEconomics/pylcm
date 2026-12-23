@@ -46,9 +46,9 @@ else:
     # These are inputs to the artifact validator. An isinstance check can run
     # plugin code before the validator compares the exact classes of the record,
     # its leaves and its metadata. Use ArtifactPayload for the checked result.
-    type ArtifactRecord = object
-    type ArtifactLeafArray = object
-    type ArtifactValue = object
+    type ArtifactRecord = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type ArtifactLeafArray = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type ArtifactValue = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 # A solver declares a runtime class. The validator compares it by identity.
 # A parameterized tuple in ArtifactPayload is not a class for issubclass().
@@ -463,9 +463,9 @@ if TYPE_CHECKING:
     type _LeafAuthoritiesBoundary = frozendict[TreePath, LeafAuthority]
 else:
     # Validate the exact container before reading any keys or values from a plugin.
-    type _CategoricalDomainsBoundary = object  # noqa: PYI047
-    type _ContainerRuntimeTypesBoundary = object  # noqa: PYI047
-    type _LeafAuthoritiesBoundary = object  # noqa: PYI047
+    type _CategoricalDomainsBoundary = object  # noqa: PYI047, PAN001 - runtime fallback, explained in the comment above
+    type _ContainerRuntimeTypesBoundary = object  # noqa: PYI047, PAN001 - runtime fallback, explained in the comment above
+    type _LeafAuthoritiesBoundary = object  # noqa: PYI047, PAN001 - runtime fallback, explained in the comment above
 
 
 def may_be_written(array: npt.NDArray[np.generic]) -> bool:

@@ -36,9 +36,20 @@ from _lcm.bellman_compiler.frontend.binding import bind, regime_probabilities
 from _lcm.bellman_compiler.frontend.context import ModelContext, NotRepresentable
 from _lcm.bellman_compiler.frontend.support import aggregation, unsupported
 from _lcm.bellman_compiler.ir import facts
-from _lcm.bellman_compiler.ir.graph import BellmanIR, Period, VarName
-from _lcm.bellman_compiler.ir.params import FlatParamsView, Params
+from _lcm.bellman_compiler.ir.graph import (
+    BellmanIR,
+    Factor,
+    LoweringHooks,
+    Period,
+    Var,
+    VarName,
+    VarValues,
+    read_only_grid,
+)
+from _lcm.bellman_compiler.ir.params import FlatParamsView, ParamAddress, Params
+from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
 from _lcm.bellman_compiler.primitives import tables
+from _lcm.bellman_compiler.primitives.env import Grids, block_coordinates, evaluate
 from _lcm.bellman_compiler.rules.graph import split_reads
 from _lcm.bellman_compiler.rules.plan import elimination_order
 from _lcm.bellman_compiler.solver import (
@@ -86,6 +97,7 @@ from lcm.composition_actions import (
     Transfer,
 )
 from lcm.exceptions import (
+    ExecutionPlanningError,
     InvalidRegimeTransitionProbabilitiesError,
     InvalidValueFunctionError,
     ModelInitializationError,
@@ -2004,6 +2016,141 @@ def test_each_model_is_planned_with_the_workspace_of_its_own_functions(
     assert workspaces["sorting"] > workspaces["log"]
 
 
+@dataclasses.dataclass(frozen=True)
+class _SumOfVariables:
+    """A factor function: the sum of the variables it reads."""
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return ()
+
+    def __call__(
+        self, *, values: VarValues, period: Period, params: Params
+    ) -> ArgumentTree:
+        del period, params
+        return sum(values.values(), start=jnp.asarray(0.0))
+
+
+def _no_scope() -> tuple[VarName, ...]:
+    return ()
+
+
+def _one_build_plan(*, n_points: int) -> BellmanPlan:
+    """Return a plan of one term over four actions of `n_points` grid points each."""
+    names = ("a", "b", "c", "d")
+    grid = read_only_grid(np.linspace(0.0, 1.0, n_points, dtype=np.float32))
+    term = Factor(id="u0", kind="term", source="sum", scope=names, fn=_SumOfVariables())
+    ir = BellmanIR(
+        regime="source",
+        periods=(0,),
+        vars=frozendict(
+            {
+                name: Var(name=name, kind="action", values=grid, discrete=False)
+                for name in names
+            }
+        ),
+        factors=(term,),
+        states=(),
+        actions=names,
+        axis_order=names,
+        target_order=(),
+        blocks=frozendict(),
+        hooks=LoweringHooks(
+            compose=_SumOfVariables,
+            scope=_no_scope,
+            declared=_no_scope,
+            funcs=frozendict(),
+            variables=frozenset(names),
+        ),
+    )
+    step = Step(id="u0", kind="build", inputs=(), axes=names, detail=term)
+    return BellmanPlan(ir=ir, steps=(step,), decisions=(), order=((), ()))
+
+
+def test_the_workspace_of_a_block_does_not_depend_on_the_number_of_points() -> None:
+    """A step of more points than int32 counts needs the block memory of a small one.
+
+    A step is evaluated in blocks of a fixed number of points, so the memory of one
+    block is the same for 40^4 points and for 240^4, which exceeds 2^31.
+    """
+    workspaces = [
+        codegen.attach_chunk_workspace(
+            plan=_one_build_plan(n_points=n_points),
+            ctx=_dispatch_context(None),
+            period=0,
+            workspaces=frozendict(),
+        )[0].chunk_workspace["u0"]
+        for n_points in (40, 240)
+    ]
+    assert workspaces[0] > 0
+    assert workspaces[1] == workspaces[0]
+
+
+_SIZES_AROUND_INT32 = (
+    (40, 40, 40, 40),
+    (2047, 1024, 1024),
+    (2048, 1024, 1024),
+    (2049, 1024, 1024),
+    (3, 26, 25, 1_326_000),
+    (240, 240, 240, 240),
+    (7, 1000, 1001, 1003, 5),
+)
+
+
+@pytest.mark.parametrize("sizes", _SIZES_AROUND_INT32, ids=str)
+def test_block_coordinates_are_the_unravelled_flat_indices(
+    sizes: tuple[int, ...],
+) -> None:
+    """Each block reads the grid points numpy unravels from its 64-bit flat indices.
+
+    The blocks around the int32 limit and at both ends of the product are checked.
+    Points of the last block beyond the product are padding: only valid indices.
+    """
+    n = math.prod(sizes)
+    n_blocks = -(-n // EVAL_CHUNK)
+    at_limit = 2**31 // EVAL_CHUNK
+    blocks = sorted(
+        {0, 1, at_limit - 1, at_limit, at_limit + 1, n_blocks - 2, n_blocks - 1}
+        & set(range(n_blocks))
+    )
+    coordinates = jax.jit(functools.partial(block_coordinates, sizes=sizes))
+    for block in blocks:
+        got = np.stack(coordinates(block=jnp.asarray(block, jnp.int32)))
+        ids = block * EVAL_CHUNK + np.arange(EVAL_CHUNK, dtype=np.int64)
+        inside = ids < n
+        expected = np.stack(np.unravel_index(ids[inside], sizes))
+        np.testing.assert_array_equal(got[:, inside], expected)
+        assert np.all(got >= 0)
+        assert np.all(got < np.asarray(sizes)[:, None])
+
+
+def test_an_axis_too_long_for_int32_indices_is_refused() -> None:
+    """An index along the axis plus the offset within a block would wrap around."""
+    with pytest.raises(ExecutionPlanningError, match="along one state or action"):
+        block_coordinates(block=jnp.asarray(0, jnp.int32), sizes=(2, 2**31 - 2**17))
+
+
+def test_a_product_beyond_int32_is_evaluated_over_its_full_shape() -> None:
+    """The program that evaluates more than 2^31 points returns one value per point.
+
+    Only the program is traced; no array of that size is made.
+    """
+    names = ("a", "b", "c", "d")
+    grid = jnp.linspace(0.0, 1.0, 240)
+
+    def program_of(grids: Grids) -> ValueND:
+        return evaluate(
+            fn=_SumOfVariables(),
+            scope=names,
+            grids=grids,
+            period=0,
+            params=Params(flat=frozendict()),
+        )
+
+    out = jax.eval_shape(program_of, frozendict(dict.fromkeys(names, grid)))
+    assert out.shape == (240, 240, 240, 240)
+
+
 def test_a_loaded_solution_simulates_as_grid_search(*, tmp_path: Path) -> None:
     """A model built under another budget simulates a loaded solution.
 
@@ -3757,3 +3904,45 @@ def test_a_law_that_reads_a_discrete_law_of_its_target_reads_its_code(
     got = _entry_value(mixed=mixed, with_employed=True)
     aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
     aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("limit", [100, 12, 5])
+def test_a_table_beyond_the_index_limit_is_read_at_the_same_entries(
+    *, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    """A table too large for one int32 index is read by a row and a column index.
+
+    The limit is lowered instead of allocating more than 2^31 entries.
+    """
+    values = jnp.asarray(np.random.default_rng(0).normal(size=(3, 4, 5)))
+    read = {
+        "values": values,
+        "axes": ("a", "b", "c"),
+        "coords": frozendict(
+            {
+                0: (jnp.asarray([0.5, 1.75]), ("m",)),
+                2: (jnp.asarray([3.25, 0.0]), ("m",)),
+            }
+        ),
+        "out_axes": ("b", "m"),
+        "pinned": (),
+    }
+    expected = tables.read_linear(**read)
+    monkeypatch.setattr(tables, "_MAX_FLAT_INDEX", limit)
+
+    np.testing.assert_array_equal(tables.read_linear(**read), expected)
+
+
+def test_a_joint_choice_among_more_combinations_than_int32_counts_is_refused() -> None:
+    """Choices are numbered in int32, so a larger product has no valid numbering."""
+
+    def choose(values: FloatND) -> FloatND:
+        table = tables.Table(value=values, axes=("a", "b", "member"))
+        best, _ = tables.collective_max(
+            t=table, axes_out=("member",), member="member", weights=(0.5, 0.5)
+        )
+        return tables.masked(best)
+
+    values = jax.ShapeDtypeStruct((70_000, 35_000, 2), jnp.float32)
+    with pytest.raises(ExecutionPlanningError, match="2,450,000,000"):
+        jax.eval_shape(choose, values)

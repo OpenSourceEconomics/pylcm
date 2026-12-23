@@ -65,13 +65,14 @@
 Inside `src/_lcm` and `src/lcm` no object changes after construction: a value changes
 by being returned anew. `Model` is the object a user holds and the engine reads; it is
 complete when its constructor returns. A value computed from an object's own fields is
-computed in its constructor, never in a `functools.cached_property`. The
-`immutable-boundaries` hook (`tests/ci/immutable_boundaries.py`) enforces this
-(`IMM013` to `IMM016`). Three objects are accepted exceptions. Each changing line carries a
-`# noqa: IMMxxx - <reason>` that names the exception. The gate's only class-level
-exemption is `SharedCache` in `src/lcm/_solver_api/shared_cache.py`, which replaces a
-frozen snapshot of its entries under a lock; it covers `IMM013` alone, and `IMM014` to
-`IMM016` apply inside it. A `SharedCache` whose entries must not outlive an owner keys
+computed in its constructor, never in a `functools.cached_property`. The shared
+`immutability` hook (`.ai-instructions/hooks/immutability.py`) reports changes to an
+object after construction (`IMM007` to `IMM009`). A private method that only
+constructors of its class call counts as construction. The hook does not see `cached_property` or
+`ContextVar.set`, which stay a matter for review. Each accepted change carries a
+`# noqa: IMMxxx - <reason>` on its line that names the exception. `SharedCache` in
+`src/lcm/_solver_api/shared_cache.py` replaces a frozen snapshot of its entries under a
+lock. A `SharedCache` whose entries must not outlive an owner keys
 them by a `weakref.ref` to the owner and drops the entries whose reference has died at
 each entry point; a dead reference equals only itself, so a new owner at a reused
 address never reads them (`src/_lcm/simulation/chunk_profile_cache.py`).
@@ -202,9 +203,10 @@ aliases — DataFrame column labels, free-form param-template leaf strings, and 
 Use `NewType` only when an opaque ID is required; the project has not needed that so
 far.
 
-The `precise-annotations` hook reports a bare `str` on a regime, state, action,
-function, qualified or parameter name (`PAN003`), together with `object`, `Any`,
-generics without type arguments and aliases outside `type` statements; see
+The `lcm-annotations` hook reports a bare `str` on a regime, state, action, function,
+qualified or parameter name (`LCM001`) and generics without type arguments; the
+`precise-annotations` hook reports `object`, `Any` and aliases outside `type`
+statements; see
 [style.md](style.md), "Precise Annotations".
 
 ### Code Standards

@@ -425,6 +425,14 @@ optimum, and $d$ the default:
    itself. The members separate there if the member who refuses to stay prefers leaving
    there too. Otherwise, or without such a candidate, they stay at the optimum.
 
+`stayer_tie` changes one comparison of step 3: whether the other member, the stayer,
+prefers leaving at a transfer when $O_\kappa(t)$ equals $W_\kappa$. The default `None`
+uses `tie`. Under `MutualConsent(tie="stay", stayer_tie="leave")` the stayer accepts a
+transfer that leaves it exactly indifferent, and the member who refuses to stay must
+still gain strictly there; if it is indifferent, the members stay. A stayer exactly
+indifferent at $d$ then accepts $d$, and the members separate at $d$. `tie` alone
+decides who refuses at $d$.
+
 The engine does not check that the accepting member's value of the outside option rises
 in that member's direction. The rule takes the nearest accepting candidate and tests the
 member who refuses to stay at that candidate only, never at a farther one. Each member's
@@ -448,8 +456,9 @@ state used by forward transitions. Declare `fixed_transition("mu")` when the sta
 continues, so its selected node is also next period's node. A conflicting state law or
 joint update is refused. The feature uses the declared finite grid; it does not solve
 for continuous indifference. Other same-period Full recursion remains forbidden. Use
-`Model.simulate` for the routed decision. `lookup_policy` refuses an active `PCOnWeight`
-with a `state`, because it cannot return a changed state or a separation destination.
+`Model.simulate` for the routed decision. `lookup_policy` refuses a period in which a
+composition action is active, under any rule, because it cannot return a destination or
+a changed state.
 
 `available` reads states, parameters and observed shocks, and precedes unsafe benchmark
 evaluation. `observes` adds destination information available at the decision on the

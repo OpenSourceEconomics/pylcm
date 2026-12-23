@@ -46,7 +46,7 @@ type Code = Int[Array, "..."]
 type OutputSource = str
 
 
-def canonical_float_dtype() -> type:  # noqa: PAN006 - JAX scalar classes use a private metaclass exposed as callable values in its stubs
+def canonical_float_dtype() -> type:  # noqa: LCM002 - JAX scalar classes use a private metaclass exposed as callable values in its stubs
     """Return pylcm's canonical float dtype, derived from `jax_enable_x64`.
 
     Returns `jnp.float64` if `jax.config.jax_enable_x64` is True,
@@ -56,7 +56,7 @@ def canonical_float_dtype() -> type:  # noqa: PAN006 - JAX scalar classes use a 
     between tests) is honoured.
     """
     return cast(
-        "type",  # noqa: PAN006 - JAX's private scalar metaclass has no public instance type
+        "type",  # noqa: LCM002 - JAX's private scalar metaclass has no public instance type
         jnp.float64 if jax.config.read("jax_enable_x64") else jnp.float32,
     )
 

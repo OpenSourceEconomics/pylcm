@@ -91,7 +91,7 @@ def with_member_axis(
         if wrappers is not None and key in wrappers:
             return wrappers[key]
         if key not in built:
-            built[key] = _wrapped(
+            built[key] = _wrapped(  # noqa: IMM008 - memo of this call, shared by the program and its checked variant
                 function=function, member_index=member_index, value_input=value_input
             )
         return built[key]

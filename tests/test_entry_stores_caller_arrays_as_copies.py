@@ -7,14 +7,15 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from beartype import beartype
+from beartype.roar import BeartypeCallHintParamViolation
 
 from _lcm.params.mapping_leaf import MappingLeaf
 from _lcm.params.sequence_leaf import SequenceLeaf
-from _lcm.typing import read_only_host_array
 from lcm import CompositeState, JointTransition, TimeVarying
 from lcm.exceptions import RegimeInitializationError
 from lcm.model import _read_only_host_inputs, _read_only_host_leaves
-from lcm.typing import FloatND
+from lcm.typing import FloatND, ReadOnlyHostArray, read_only_host_array
 
 
 def _read_only_view(base: np.ndarray) -> np.ndarray:
@@ -37,6 +38,31 @@ def test_read_only_view_of_a_writable_array_is_copied() -> None:
     stored = read_only_host_array(value=_read_only_view(base))
     base[1] = 7.0
     assert (stored.tolist(), stored.flags.writeable) == ([1.0, 2.0], False)
+
+
+@beartype
+@dataclass(frozen=True)
+class _Table:
+    """A caller's own frozen object that stores a read-only array."""
+
+    values: ReadOnlyHostArray[np.float64]
+
+
+def test_public_read_only_array_supports_arithmetic() -> None:
+    """A stored array keeps its element type and can be computed with."""
+    table = _Table(read_only_host_array(value=np.array([1.0, 2.0])))
+    assert (table.values + table.values).tolist() == [2.0, 4.0]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [np.ones(2), read_only_host_array(value=np.ones(2), dtype=np.int64)],
+    ids=["writable", "other-element-type"],
+)
+def test_public_read_only_array_type_refuses(values: np.ndarray) -> None:
+    """The type refuses a writable array and one with another element type."""
+    with pytest.raises(BeartypeCallHintParamViolation):
+        _Table(values)
 
 
 def test_time_varying_values_ignore_a_later_write_to_the_callers_array() -> None:

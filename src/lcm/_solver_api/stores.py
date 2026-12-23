@@ -68,8 +68,8 @@ else:
         object, Is[lambda value: type(value) is _ValueStepView]
     ]
     # Validate the container before sampling could inspect an untrusted key.
-    type _ValueEntriesInput = object
-    type _ArtifactEntriesInput = object
+    type _ValueEntriesInput = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _ArtifactEntriesInput = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 @beartype(conf=SOLVER_API_CONF)
@@ -251,7 +251,7 @@ class ValueStore(Mapping[int, _ValueStepView]):
             coordinate = _value_coordinate(step=step, regime=regime, value=value)
             if coordinate in entries:
                 raise ValueError(f"ValueStore coordinate {coordinate!r} appears twice.")
-            entries[coordinate], copier = _owned_value_entry(
+            entries[coordinate], copier = _owned_value_entry(  # noqa: IMM008 - fills the entries this call returns, from either way of keying them
                 value=value, array_copier=copier
             )
             regimes_by_step.setdefault(coordinate[0], []).append(coordinate[1])

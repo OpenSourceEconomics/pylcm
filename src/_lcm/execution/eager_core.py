@@ -111,7 +111,7 @@ class _EagerCore:
             """Share placements while validating each occurrence's metadata."""
             key = (id(value), template)
             if key not in results:
-                results[key] = self.place_operand(value=value, template=template)
+                results[key] = self.place_operand(value=value, template=template)  # noqa: IMM008 - memo of this call; `jax.tree.map` fixes the signature
             placed = results[key]
             if (
                 placed.shape != template.shape

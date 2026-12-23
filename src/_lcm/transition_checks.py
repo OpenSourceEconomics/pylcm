@@ -223,7 +223,7 @@ def _flatten_current_iid_off_grid_counts_with_keys(
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_with_keys
 def _unflatten_current_iid_off_grid_counts(
     _aux: None,
-    children: Iterable[PytreeValue | PytreeChild],
+    children: Iterable[PytreeValue | PytreeChild],  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
 ) -> _CurrentIIDOffGridCounts:
     """Restore JAX transport leaves without widening checked numeric construction."""
     counts, invalid_law = children
@@ -359,7 +359,7 @@ class _StateProbabilitySummary:
     """Keep identity-keyed immutable operands alive until the summary closes."""
 
 
-@dataclass(kw_only=True)
+@dataclass(kw_only=True)  # noqa: IMM004 - validator's summary of the checks it reports once
 class _ValidationSummary:
     """Call-owned flags and bindings, never validity retained across calls.
 
@@ -399,7 +399,7 @@ class _ValidationSummary:
             space = regime.solution.state_action_space(
                 regime_params=params, process_grid_resolver=self.process_grid_resolver
             )
-            self._spaces = self._spaces | {key: space}  # noqa: IMM013 - validator's summary of the checks it reports once
+            self._spaces = self._spaces | {key: space}  # noqa: IMM007 - validator's summary of the checks it reports once
             if memory is not None:
                 memory = memory.with_held(tree=(space.states, space.actions))
         return self._spaces[key], memory
@@ -424,7 +424,7 @@ class _ValidationSummary:
             arguments=arguments,
             static_arguments=static_arguments,
         )
-        self._flags = (*self._flags, flag)  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._flags = (*self._flags, flag)  # noqa: IMM007 - validator's summary of the checks it reports once
         return memory
 
     def reuse_state_probability(
@@ -433,7 +433,7 @@ class _ValidationSummary:
         """Append the flag of a retained reduction for `key` and return it."""
         cached = self._probabilities.get(key)
         if cached is not None:
-            self._flags = (*self._flags, cached.flag)  # noqa: IMM013 - validator's summary of the checks it reports once
+            self._flags = (*self._flags, cached.flag)  # noqa: IMM007 - validator's summary of the checks it reports once
         return cached
 
     def remember_state_probability(
@@ -444,7 +444,7 @@ class _ValidationSummary:
         bound_inputs: _BoundInputs,
     ) -> None:
         """Retain the latest flag as the reduction of `key`, not its probabilities."""
-        self._probabilities = self._probabilities | {  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._probabilities = self._probabilities | {  # noqa: IMM007 - validator's summary of the checks it reports once
             key: _StateProbabilitySummary(
                 shape=shape, flag=self._flags[-1], bound_inputs=bound_inputs
             )
@@ -475,9 +475,9 @@ class _ValidationSummary:
         normal path, with `SimulationMemory.with_unit_closed`.
         """
         jax.block_until_ready(self._flags)
-        self._flags = ()  # noqa: IMM013 - validator's summary of the checks it reports once
-        self._spaces = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
-        self._probabilities = frozendict()  # noqa: IMM013 - validator's summary of the checks it reports once
+        self._flags = ()  # noqa: IMM007 - validator's summary of the checks it reports once
+        self._spaces = frozendict()  # noqa: IMM007 - validator's summary of the checks it reports once
+        self._probabilities = frozendict()  # noqa: IMM007 - validator's summary of the checks it reports once
 
 
 def _base_state_action_space(
@@ -2239,8 +2239,8 @@ def _validate_regime_transition_probs(
             f"Check the 'next_regime' function of the '{regime_name}' regime."
         )
         # Lets the model name graph edges whose missing cells explain the mass.
-        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
-        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+        error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
+        error.mass_detail = mass_detail  # ty: ignore[missing-attribute]
         raise error
 
     for r, has_mass in zip(inactive, inactive_flags, strict=True):
@@ -2257,13 +2257,13 @@ def _validate_regime_transition_probs(
                 f"at that age or give it probability 0 there."
             )
             # Lets the model name the graph edge whose absence strands the mass.
-            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
-            error.mass_detail = (  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+            error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
+            error.mass_detail = (  # ty: ignore[missing-attribute]
                 f"Regime transition probabilities from '{regime_name}' {span} put "
                 f"positive mass on '{r}', which is not a target at age "
                 f"{format_age(age)}."
             )
-            error.outside_target = r  # ty: ignore[missing-attribute]  # noqa: IMM013 - annotates the exception before it is raised
+            error.outside_target = r  # ty: ignore[missing-attribute]
             raise error
     return memory
 
@@ -2723,12 +2723,8 @@ def _validate_discrete_state_laws(  # noqa: C901
             if supports:
                 laws = _AtSupportEvents(
                     law=laws,
-                    supports=tuple(
-                        (name, jax.tree_util.tree_structure(events), len(leaves))
-                        for name in lottery_order
-                        if name in supports
-                        for events in (supports[name],)
-                        for leaves in (jax.tree_util.tree_leaves(events),)
+                    supports=_support_structures(
+                        supports=frozendict(supports), lottery_order=lottery_order
                     ),
                 )
                 for name, events in supports.items():
@@ -2798,21 +2794,25 @@ def _validate_discrete_state_laws(  # noqa: C901
                 )
 
                 single_reads = frozenset(inspect.signature(single).parameters)
-                single_supports = {
-                    draw: events
-                    for draw, events in supports.items()
-                    if draw in single_reads
-                }
-                if single_supports:
-                    single = _AtSupportEvents(
-                        law=single,
-                        supports=tuple(
-                            (draw, jax.tree_util.tree_structure(events), len(leaves))
-                            for draw in lottery_order
-                            if draw in single_supports
-                            for events in (single_supports[draw],)
-                            for leaves in (jax.tree_util.tree_leaves(events),)
-                        ),
+                draw_supports = _support_structures(
+                    supports=frozendict(
+                        {
+                            draw: events
+                            for draw, events in supports.items()
+                            if draw in single_reads
+                        }
+                    ),
+                    lottery_order=lottery_order,
+                )
+                if draw_supports:
+                    single = (
+                        _AtSupportEvents(law=single, supports=draw_supports)
+                        if owner is None
+                        else owner.built(
+                            builder=_AtSupportEvents,
+                            law=single,
+                            supports=draw_supports,
+                        )
                     )
                 off_grid, memory = _consume_discrete_off_grid_flag(
                     memory=memory,
@@ -3198,6 +3198,23 @@ def _support_events(
     if any(name not in scalar_kwargs for name in names):
         return None
     return func(**{name: scalar_kwargs[name] for name in names})
+
+
+def _support_structures(
+    *,
+    supports: frozendict[str, PytreeValue],
+    lottery_order: tuple[str, ...],
+) -> tuple[tuple[str, jax.tree_util.PyTreeDef, int], ...]:
+    """Return each draw's name, support tree structure and number of leaves."""
+    return tuple(
+        (
+            name,
+            jax.tree_util.tree_structure(supports[name]),
+            len(jax.tree_util.tree_leaves(supports[name])),
+        )
+        for name in lottery_order
+        if name in supports
+    )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)

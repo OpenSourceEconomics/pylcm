@@ -23,7 +23,7 @@ else:
     # The constructor's validator owns element errors and maps them to the
     # public GridInitializationError. The runtime alias keeps the package claw
     # from sampling an invalid tuple element before that validator runs.
-    type PiecewisePointCounts = tuple[Any, ...]
+    type PiecewisePointCounts = tuple[Any, ...]  # noqa: PAN002 - runtime fallback, explained in the comment above
 
 
 def piecewise_nodes(

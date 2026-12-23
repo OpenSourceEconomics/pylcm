@@ -235,7 +235,7 @@ class _ClassMethodDependency:
         return value + cls.offset
 
 
-class _MetaClassMethodDependency(type):  # noqa: PAN006 - Metaclass fixture requires the runtime built-in base.
+class _MetaClassMethodDependency(type):  # noqa: LCM002 - Metaclass fixture requires the runtime built-in base.
     offset = 1
 
     @classmethod
@@ -272,7 +272,7 @@ class _DynamicStaticMethod(staticmethod):
     def __get__(
         self,
         instance: object,  # noqa: PAN001 - Descriptor protocol accepts arbitrary instances.
-        owner: type[object] | None = None,  # noqa: PAN001 - Descriptor protocol accepts arbitrary classes.
+        owner: type[object] | None = None,
     ) -> Callable[[int], int]:
         return _module_utility_b
 
@@ -282,7 +282,7 @@ class _DynamicClassMethod(classmethod):
     def __get__(
         self,
         instance: object,  # noqa: PAN001 - Descriptor protocol accepts arbitrary instances.
-        owner: type[object] | None = None,  # noqa: PAN001 - Descriptor protocol accepts arbitrary classes.
+        owner: type[object] | None = None,
     ) -> Callable[[int], int]:
         return _module_utility_b
 
@@ -343,7 +343,7 @@ class _SpoofedBuiltinClassDependency:
 _SpoofedBuiltinClassDependency.__module__ = "builtins"
 
 
-class _BuiltinEqualitySpoofMeta(type):  # noqa: PAN006 - Metaclass fixture requires the runtime built-in base.
+class _BuiltinEqualitySpoofMeta(type):  # noqa: LCM002 - Metaclass fixture requires the runtime built-in base.
     def __hash__(cls) -> int:
         return hash(int)
 
@@ -395,7 +395,7 @@ class _SemanticMapping(dict[str, int]):
         return type(self).offset
 
 
-class _DictEqualitySpoofMeta(type):  # noqa: PAN006 - Metaclass fixture requires the runtime built-in base.
+class _DictEqualitySpoofMeta(type):  # noqa: LCM002 - Metaclass fixture requires the runtime built-in base.
     def __hash__(cls) -> int:
         return hash(dict)
 
@@ -1662,7 +1662,7 @@ def test_trusted_frozen_dependencies_bind_their_semantic_state(
     ],
 )
 def test_identity_gated_direct_dependencies_have_closed_fingerprints(
-    dependency: type[object] | TypeAliasType,  # noqa: PAN001 - Identity classification covers arbitrary class objects.
+    dependency: type[object] | TypeAliasType,
 ) -> None:
     assert fingerprints._semantic_fingerprint(_dependency_closure(dependency))
 
