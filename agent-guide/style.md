@@ -105,7 +105,7 @@ that misses them.
 
 `object` and `Any` are for slots that genuinely hold unrelated types. Two hooks check
 every annotation under `src/`, `tests/` and `benchmarks/`, string annotations and `cast`
-targets included.
+targets included; the second also checks the notebooks in `docs/`.
 
 The shared `precise-annotations` hook
 (`.ai-instructions/hooks/precise_annotations.py`):
@@ -117,30 +117,29 @@ The shared `precise-annotations` hook
   annotate with `Values`
 - `PAN005` ⇒ a `# noqa: PANxxx` on a line that reports no `PANxxx`
 
-The project's own `lcm-annotations` hook (`tests/ci/lcm_annotations.py`), which also
-reads the `docs/` notebooks:
+The project's own `lcm-annotations` hook (`tests/ci/lcm_annotations.py`):
 
 - `LCM001` ⇒ a bare `str` on a regime, state, action, function, qualified or parameter
   name; on a target, source or argument name it asks for a domain alias picked by hand
 - `LCM002` ⇒ a builtin or standard-library generic without its type arguments
   (`Callable`, `dict`, `type`, ...), which leaves them `Any`
 - `LCM003` ⇒ a `# noqa: LCMxxx` on a line that reports no `LCMxxx`
+- `LCM004` ⇒ a class of the package that stores a writable `HostArray`; store a
+  `ReadOnlyHostArray`
+- `LCM005` ⇒ `object` or `Any` in a notebook
 
-Two placements are exempt by rule:
+One placement is exempt by rule: `object` in a parameter whose type the data model
+fixes, that is, every parameter of a comparison or containment dunder (`__eq__`,
+`__contains__`, ...), `__setattr__`'s `value` and `__deepcopy__`'s `memo`.
 
-- `object` in a parameter whose type the data model fixes: every parameter of a
-  comparison or containment dunder (`__eq__`, `__contains__`, ...), `__setattr__`'s
-  `value` and `__deepcopy__`'s `memo`
-- `object` or `Any` in an alias of the `else:` branch of `if TYPE_CHECKING:`, the
-  runtime fallback the beartype claw sees, when a comment directly above it, or above
-  the run of fallbacks it belongs to, gives the reason
+The runtime fallback that the beartype claw sees, in the `else:` branch of
+`if TYPE_CHECKING:`, needs a `# noqa` with its reason:
 
 ```python
 if TYPE_CHECKING:
     from _lcm.solution.model_authority import SolutionAuthority
 else:
-    # The authority imports this module, so the claw sees a wide fallback.
-    type SolutionAuthority = object
+    type SolutionAuthority = object  # noqa: PAN001 - the authority imports this module
 ```
 
 Write the fallback as `object`, not `Any`: beartype cannot build a check for a union
