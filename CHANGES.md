@@ -5,6 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Faster repeated `solve` calls with joint transitions
+
+- With `runtime_checks=True`, the check of a discrete state law that reads the draw of a
+  `JointTransition` compiled its program again in every period of every `solve`. The
+  program is now compiled once per law and reused, also with other parameter values.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,
