@@ -69,6 +69,10 @@ point with incident narratives. Update the relevant module or verified tool inst
 Issues live in GitHub Issues of `OpenSourceEconomics/pylcm`, driven through the `gh`
 CLI; pull requests are not a request surface. See `.agents/issue-tracker.md`.
 
+Follow [CONTRIBUTING.md](CONTRIBUTING.md). For external contributions, wait for an
+explicit maintainer invitation on the issue before starting work. Obtain human review
+and approval before posting on GitHub and disclose substantial AI assistance.
+
 ### Triage labels
 
 Five canonical triage roles map to the tracker's label strings: `needs-triage`,

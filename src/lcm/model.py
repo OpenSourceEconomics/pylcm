@@ -90,6 +90,7 @@ from _lcm.params.numeric_roles import NumericRole, template_roles
 from _lcm.params.processing import (
     broadcast_to_template,
     cast_params_to_canonical_dtypes,
+    fail_if_params_are_traced,
     materialize_granular_transition_params,
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
@@ -6997,6 +6998,7 @@ class Model:
             template=self._params_template,
             required=True,
         )
+        fail_if_params_are_traced(flat_params)
         # The caller's NumPy leaves stay the caller's: the call holds read-only
         # copies from here on.
         flat_params = _read_only_host_leaves(flat_params)
@@ -7071,6 +7073,7 @@ class Model:
                     ),
                 ),
             )
+            fail_if_params_are_traced(group_flat_params)
             correlation_support = {
                 name: self.shocks[name].validate_runtime_correlation(
                     correlation=cast("Float2D | np.ndarray", slots["corr"])
