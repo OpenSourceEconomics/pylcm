@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "8230e5c4988429df16332c7bdc10f671bcd6fffa104eba3e826f23dec651ad7e",
+  "source_inventory_sha256": "318777d375d1e098a0bc3598fe742f0741da1b997f35ef7d93bf2f0e820daccd",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -262,7 +262,7 @@
     },
     {
       "path": "src/_lcm/model_processing.py",
-      "sha256": "b38b6c622121663f61a3733112ab7cb87fb63bb3c54948d43a26c988a6a76f5d"
+      "sha256": "b2464556e276bef28e1ec591de1f7d52b21ebbd1ad755a09ad966f5cc6f0dded"
     },
     {
       "path": "src/_lcm/optimization/golden_section.py",
@@ -274,7 +274,7 @@
     },
     {
       "path": "src/_lcm/params/processing.py",
-      "sha256": "52e2fedb6d78cad0f58e7882a42f5206025d507d6954c04629a3e7885cd3455a"
+      "sha256": "b1982cb9dee881cf7499614875d1ab85b7609ca61797ab7ba6ae2ed260a419d0"
     },
     {
       "path": "src/_lcm/params/regime_template.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "b6652875d4576bbfa67936c055dfdeabf56543fd60860d8e91ceb9e8b726656c"
+      "sha256": "d3b3fbdcf33e48382126ebe9035d770c35128821f2f14c46aa1faefd95670ac9"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -434,7 +434,7 @@
     },
     {
       "path": "src/_lcm/simulation/host_operations.py",
-      "sha256": "419c45907fae2a51a2a10fa3eca16e991e68bdb9a3151e61d9faf360f0503c13"
+      "sha256": "65a5bafcf19ab85616b236d1ef6eb55d70d91ea79dfb569ad366d7043532b408"
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
@@ -646,7 +646,7 @@
     },
     {
       "path": "src/_lcm/transition_checks.py",
-      "sha256": "972a2c4eb18e0a60338dd325fc935691c700376a221b8f6e30741dfb05965ce9"
+      "sha256": "c1b1d9536cd087ed41531451c347771877eb443778acc2d57577d67462e4f77d"
     },
     {
       "path": "src/_lcm/utils/containers.py",
@@ -658,7 +658,7 @@
     },
     {
       "path": "src/_lcm/utils/dispatchers.py",
-      "sha256": "e931fd3d2f19f823b497b0cee867b7326362555b95a1ffe90b678edcecbeb508"
+      "sha256": "0bae23df0620cd4ce7a7fad948de13aa62ab0bebb74b340d02e0c0b1d55234af"
     },
     {
       "path": "src/_lcm/utils/functools.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "3d6b8e52f3b616c67685be5c253e89c7c8b2b253a817029223b181b6c7c83a8b"
+      "sha256": "7e80b137bf30722622e506de1e615514095f9180b2e62e401a05a6444490338f"
     },
     {
       "path": "src/lcm/processes.py",

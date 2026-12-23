@@ -82,7 +82,11 @@ from _lcm.typing import (
     VmappedRegimeTransitionFunction,
 )
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.error_messages import format_messages, path_segment_name_errors
+from _lcm.utils.error_messages import (
+    format_messages,
+    next_prefix_name_errors,
+    path_segment_name_errors,
+)
 from _lcm.utils.functools import is_user_function
 from lcm._role_annotations import regime_roles
 from lcm.exceptions import (
@@ -587,6 +591,9 @@ def validate_model_inputs(
 
     error_messages.extend(
         path_segment_name_errors(kind="Regime", names=tuple(sorted(user_regimes)))
+    )
+    error_messages.extend(
+        next_prefix_name_errors(kind="Regime", names=tuple(sorted(user_regimes)))
     )
 
     # Assume all items in regimes are lcm.Regime instances beyond this point
