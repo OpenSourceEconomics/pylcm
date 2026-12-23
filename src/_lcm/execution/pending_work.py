@@ -86,7 +86,7 @@ class PendingSolveWork:
         """Complete only previous work whose physical device footprint intersects."""
         self._check_thread()
         selected = tuple(record for record in self._records if record.devices & devices)
-        self._records = tuple(  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
+        self._records = tuple(  # noqa: IMM007 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
             record for record in self._records if not record.devices & devices
         )
         _drain(records=selected)
@@ -106,11 +106,11 @@ class PendingSolveWork:
         record = _PendingRecord(arrays=arrays, devices=devices)
         # Take ownership first: even an invalid/deleted output must not prevent
         # cleanup of the other returned arrays if inspecting its placement fails.
-        self._records = (*self._records, record)  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
+        self._records = (*self._records, record)  # noqa: IMM007 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
         actual_devices = frozenset(
             device for array in arrays for device in array.devices()
         )
-        self._records = (  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
+        self._records = (  # noqa: IMM007 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
             *self._records[:-1],
             replace(record, devices=record.devices | actual_devices),
         )
@@ -126,7 +126,7 @@ class PendingSolveWork:
         self._check_thread()
         active_error = sys.exception()
         records = self._records
-        self._records = ()  # noqa: IMM013 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
+        self._records = ()  # noqa: IMM007 - accepted exception: one solve's completion owner, shared by its core wrappers; see the class docstring
         try:
             _drain(records=records)
         except Exception as cleanup_error:

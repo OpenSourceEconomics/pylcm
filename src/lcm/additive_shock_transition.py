@@ -61,7 +61,7 @@ class AdditiveShockTransition:
         *,
         base: FunctionName,
         shock: FunctionName,
-        conditioners: dict[FunctionName, tuple[int | bool, ...]]
+        conditioners: dict[FunctionName, tuple[int | bool, ...]]  # noqa: IMM001 - a dictionary literal as a user writes it; frozen on construction
         | frozendict[FunctionName, tuple[int | bool, ...]] = frozendict(),
     ) -> None:
         # The body converts NumPy integers and Booleans too, so they pass here.
@@ -92,7 +92,7 @@ class AdditiveShockTransition:
             ],
             return_annotation=ContinuousState,
         )
-        self.__annotations__ = {  # noqa: IMM009 - Python reads a callable's `__annotations__` as a dict
+        self.__annotations__ = {
             base: FloatND,
             shock: FloatND,
             "return": ContinuousState,

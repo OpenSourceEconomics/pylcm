@@ -58,7 +58,7 @@ _PLAIN_METACLASSES = frozenset({type, ABCMeta, EnumType})
 class _MappingSpec:
     """A `Mapping[K, V]`-like alternative: its container type and entry plans."""
 
-    origin: type[object]  # noqa: PAN001 - any class
+    origin: type[object]
     key: object  # noqa: PAN001 - an annotation object
     value: object  # noqa: PAN001 - an annotation object
 
@@ -82,7 +82,7 @@ class _Field:
 class _SequenceSpec:
     """A `tuple[T, ...]`, `tuple[A, B]` or `Sequence[T]`-like alternative."""
 
-    origin: type[object]  # noqa: PAN001 - any class
+    origin: type[object]
     items: tuple[object, ...]  # noqa: PAN001 - annotation objects
     """One annotation per position of a fixed-length tuple; one for every item."""
     fixed: bool
@@ -94,12 +94,12 @@ class _Plan:
     """What an annotation admits, resolved once per annotation."""
 
     hint: object  # noqa: PAN001 - any annotation object
-    parameter_types: tuple[type[object], ...]  # noqa: PAN001 - classes with additional parameter storage checks
-    plain: tuple[type[object], ...]  # noqa: PAN001 - any class
+    parameter_types: tuple[type[object], ...]
+    plain: tuple[type[object], ...]
     """Classes whose instances the value's type alone decides (`_admits_type`)."""
-    any_shape: tuple[type[object], ...]  # noqa: PAN001 - any class
+    any_shape: tuple[type[object], ...]
     """jaxtyping array classes of any shape; the value's type and dtype decide them."""
-    dependent: tuple[type[object], ...]  # noqa: PAN001 - any class
+    dependent: tuple[type[object], ...]
     """Other classes whose `isinstance` reads the value itself."""
     others: tuple[object, ...]  # noqa: PAN001 - annotation objects beartype decides
     mappings: tuple[_MappingSpec, ...]
@@ -110,9 +110,7 @@ class _Plan:
 # What `_admits_array` has found, per plan, value type and dtype.
 # What `_admits_array` has found, per plan, value type and dtype; bounded by the
 # annotations, value types and dtypes in use.
-_ARRAY_ADMITS: SharedCache[tuple[_Plan, type[object], np.dtype], bool] = (  # noqa: PAN001 - any supplied value's class
-    SharedCache()
-)
+_ARRAY_ADMITS: SharedCache[tuple[_Plan, type[object], np.dtype], bool] = SharedCache()
 
 
 def mistyped_entries(*, label: str, value: object, hint: object) -> tuple[str, ...]:  # noqa: PAN001 - any supplied value and any annotation object
@@ -298,7 +296,7 @@ def _label(*, label: str, path: tuple[object, ...]) -> str:  # noqa: PAN001 - th
 @functools.cache
 def _plan(hint: object) -> _Plan:  # noqa: PAN001 - any annotation object
     """Resolve what `hint` admits, once per annotation."""
-    classes: list[type[object]] = []  # noqa: PAN001 - any class
+    classes: list[type[object]] = []
     others: list[object] = []  # noqa: PAN001 - annotation objects beartype decides
     mappings: list[_MappingSpec] = []
     sequences: list[_SequenceSpec] = []
@@ -372,7 +370,7 @@ def _plan(hint: object) -> _Plan:  # noqa: PAN001 - any annotation object
 
 
 @functools.cache
-def _admits_type(*, plan: _Plan, kind: type[object]) -> bool:  # noqa: PAN001 - any class
+def _admits_type(*, plan: _Plan, kind: type[object]) -> bool:
     """Whether the plain classes of `plan` admit every instance of `kind`."""
     return issubclass(kind, plan.plain)
 
@@ -400,7 +398,7 @@ def _admits_array(*, plan: _Plan, value: object) -> bool:  # noqa: PAN001 - any 
     )
 
 
-def _is_any_shape_array(cls: type[object]) -> bool:  # noqa: PAN001 - any class
+def _is_any_shape_array(cls: type[object]) -> bool:
     return (
         isinstance(cls, _MetaAbstractArray) and getattr(cls, "dim_str", None) == "..."
     )

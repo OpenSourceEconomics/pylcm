@@ -200,21 +200,21 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
         self.violations: tuple[str, ...] = ()
 
     def visit_If(self, node: ast.If) -> None:
-        self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+        self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
             *self.violations,
             "Python `if` is not allowed in a NBEGM piece.",
         )
         self.generic_visit(node)
 
     def visit_IfExp(self, node: ast.IfExp) -> None:
-        self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+        self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
             *self.violations,
             "Conditional expression is not allowed in a piece.",
         )
         self.generic_visit(node)
 
     def visit_Match(self, node: ast.Match) -> None:
-        self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+        self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
             *self.violations,
             "`match`/`case` is not allowed in a NBEGM piece.",
         )
@@ -222,7 +222,7 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
 
     def visit_Compare(self, node: ast.Compare) -> None:
         if self.mode == "smooth_user":
-            self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+            self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
                 *self.violations,
                 "Comparison in a smooth formula creates a hidden case boundary.",
             )
@@ -230,7 +230,7 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
 
     def visit_BoolOp(self, node: ast.BoolOp) -> None:
         if self.mode == "smooth_user":
-            self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+            self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
                 *self.violations,
                 "Boolean logic in a smooth formula creates a hidden case boundary.",
             )
@@ -238,7 +238,7 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
 
     def visit_UnaryOp(self, node: ast.UnaryOp) -> None:
         if self.mode == "smooth_user" and isinstance(node.op, ast.Not):
-            self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+            self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
                 *self.violations,
                 "`not` in a smooth formula creates a hidden case boundary.",
             )
@@ -248,7 +248,7 @@ class _PiecewiseASTChecker(ast.NodeVisitor):
         name = _call_name(node.func)
         leaf = name.split(sep=".")[-1] if name else None
         if self.mode == "smooth_user" and leaf in _PIECEWISE_CALL_NAMES:
-            self.violations = (  # noqa: IMM013 - validator collecting the violations it raises together
+            self.violations = (  # noqa: IMM007 - validator collecting the violations it raises together
                 *self.violations,
                 (
                     f"Call to piecewise function `{name}` is not allowed in a smooth "

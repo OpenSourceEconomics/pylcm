@@ -64,7 +64,7 @@ type _DeviceMemoryBytes = Annotated[
 ]
 
 # A width is per-regime exactly when it is a mapping.
-type _AxisWidth = Annotated[  # noqa: IMM002 - pydantic validation schema of the public input field `axis_widths`
+type _AxisWidth = Annotated[  # noqa: IMM001 - pydantic validation schema of the public input field `axis_widths`
     Annotated[_PositiveCount, Tag("width")]
     | Annotated[Mapping[NonEmptyName, _PositiveCount], MinLen(1), Tag("per_regime")],
     Discriminator(

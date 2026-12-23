@@ -2958,9 +2958,12 @@ def _replace_joint_coordinates(
                 function=transform, arguments=frozendict(arguments), memory=memory
             )
             memory = memory.with_held(tree=physical)
-        for dimension, name in enumerate(process.states):
-            state_df[name] = np.asarray(physical)[:, dimension]
-        state_df = state_df.drop(columns=list(names))
+        state_df = state_df.assign(
+            **{
+                name: np.asarray(physical)[:, dimension]
+                for dimension, name in enumerate(process.states)
+            }
+        ).drop(columns=list(names))
     return state_df, memory
 
 
@@ -3007,7 +3010,7 @@ def _format_infeasibility_message(
         },
         index=list(infeasible_indices),
     )
-    state_df.index.name = "agent"  # noqa: IMM013 - labels the index of a table built here for an error message; no engine state
+    state_df.index.name = "agent"
 
     state_df, memory = _replace_joint_coordinates(
         state_df=state_df, regime=regime, regime_params=regime_params, memory=memory

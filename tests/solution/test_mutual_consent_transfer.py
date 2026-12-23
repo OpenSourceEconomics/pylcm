@@ -18,6 +18,7 @@ import pandas as pd
 import pytest
 
 from _lcm import composition_queries, policy_queries
+from _lcm.renegotiation import TransferQueries
 from _lcm.solution.fingerprint import _semantic_fingerprint
 from lcm import (
     CollectiveUtility,
@@ -415,13 +416,26 @@ _SETTLE_UNAVAILABLE = 8
 # that candidate over and accepts the next one, 0, where `O_m = 4 > 3` and the
 # leaver f gains, `O_f = 0 > -0.5`; under `tie="leave"` it accepts 0.25, where f
 # gains, `O_f = 1 >= -0.5`.
+# Under `"mixed"`, `tie="stay"` with `stayer_tie="leave"`, the stayer m accepts 0.25
+# in cell 6 as under `tie="leave"`, and in cell 7 the leaver f, indifferent at 0.25,
+# `O_f = 1 = W_f`, does not gain there as under `tie="stay"`.
 _SETTLED_AT = {
     "stay": (None, 0.375, 0.75, None, None, 0.0, 0.0, None, None, 1.0),
     "leave": (None, 0.375, 0.75, None, None, 0.0, 0.25, 0.25, None, 1.0),
+    "mixed": (None, 0.375, 0.75, None, None, 0.0, 0.25, None, None, 1.0),
 }
 
+type _Tie = Literal["stay", "leave", "mixed"]
 
-def _settled_values(*, tie: Literal["stay", "leave"]) -> np.ndarray:
+
+def _mutual_consent(*, tie: _Tie, transfer: Transfer) -> MutualConsent:
+    """The rule of a uniform `tie`, or the mixed one: a weak stayer, a strict leaver."""
+    if tie == "mixed":
+        return MutualConsent(tie="stay", stayer_tie="leave", transfer=transfer)
+    return MutualConsent(tie=tie, transfer=transfer)
+
+
+def _settled_values(*, tie: _Tie) -> np.ndarray:
     """The published `(f, m)` values: `O(s*)` where the pair separates, else `W`."""
     return np.asarray(
         [
@@ -487,7 +501,7 @@ def _transfer(
 def _transfer_model(
     *,
     division: Literal["transfer", "assets"],
-    tie: Literal["stay", "leave"] = "stay",
+    tie: _Tie = "stay",
     transfer: Transfer | None = None,
 ) -> Model:
     """Two members who settle through a transfer or through a share of assets."""
@@ -517,7 +531,7 @@ def _transfer_model(
                     )
                 },
                 composition_action=CompositionAction(
-                    rule=MutualConsent(tie=tie, transfer=transfer),
+                    rule=_mutual_consent(tie=tie, transfer=transfer),
                     destinations={
                         member: Destination(
                             regime=f"single_{member}",
@@ -848,14 +862,14 @@ def _exact_outside(transfer: Fraction) -> tuple[Fraction, Fraction]:
     )
 
 
-def _exact_transfer(
-    *, cell: _RootCell, tie: Literal["stay", "leave"]
-) -> Fraction | None:
+def _exact_transfer(*, cell: _RootCell, tie: _Tie) -> Fraction | None:
     """The transfer at which the pair separates, None where it stays.
 
     The stayer's share solves its indifference equation `O_p(r) = W_p` exactly. The
     stayer accepts the first candidate beyond the root, or at the root under
     `tie="leave"`; the pair separates there if the leaver prefers that to staying.
+    Under `"mixed"` the members are willing as under `tie="stay"`, the stayer accepts
+    at the root, the default included, and the leaver needs a strict gain.
     """
     _, stay_values, default_value, available = cell
     if not available:
@@ -863,7 +877,7 @@ def _exact_transfer(
     inside = tuple(Fraction(value) for value in stay_values)
     default = Fraction(default_value)
     surplus = tuple(w - o for w, o in zip(inside, _exact_outside(default), strict=True))
-    willing = tuple(s >= 0 if tie == "stay" else s > 0 for s in surplus)
+    willing = tuple(s > 0 if tie == "leave" else s >= 0 for s in surplus)
     if all(willing):
         return None
     if not any(willing):
@@ -874,15 +888,15 @@ def _exact_transfer(
     # A willing stayer's root is at or beyond the default, so are these candidates.
     beyond = [
         point
-        for point in _ROOT_FRACTION_POINTS
+        for point in (*_ROOT_FRACTION_POINTS, default)
         if (point > root if stayer == 0 else point < root)
-        or (point == root and tie == "leave")
+        or (point == root and tie != "stay")
     ]
     if not beyond:
         return None
     transfer = min(beyond) if stayer == 0 else max(beyond)
     gain = _exact_outside(transfer)[leaver] - inside[leaver]
-    return transfer if (gain > 0 if tie == "stay" else gain >= 0) else None
+    return transfer if (gain >= 0 if tie == "leave" else gain > 0) else None
 
 
 def _published(
@@ -920,7 +934,7 @@ def _root_model(
     *,
     cells: tuple[_RootCell, ...],
     division: Literal["transfer", "assets"],
-    tie: Literal["stay", "leave"],
+    tie: _Tie,
     floor_f: bool = False,
 ) -> Model:
     """Two members settling `_ROOT_CELLS`-style cells; `floor_f` bounds f's assets."""
@@ -958,7 +972,7 @@ def _root_model(
                     )
                 },
                 composition_action=CompositionAction(
-                    rule=MutualConsent(
+                    rule=_mutual_consent(
                         tie=tie,
                         transfer=Transfer(
                             name="share",
@@ -1020,10 +1034,10 @@ def _check_simulated_transfers(
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
-@pytest.mark.parametrize("tie", ["stay", "leave"])
+@pytest.mark.parametrize("tie", ["stay", "leave", "mixed"])
 @pytest.mark.parametrize("division", ["assets"])
 def test_transfer_publishes_the_exact_root_of_the_stayers_indifference(
-    *, division: Literal["transfer", "assets"], tie: Literal["stay", "leave"]
+    *, division: Literal["transfer", "assets"], tie: _Tie
 ) -> None:
     """No stayer accepts the default; one indifferent there takes the next candidate.
 
@@ -1041,10 +1055,10 @@ def test_transfer_publishes_the_exact_root_of_the_stayers_indifference(
 
 
 @pytest.mark.coverage(backends=("cpu",), precisions="both")
-@pytest.mark.parametrize("tie", ["stay", "leave"])
+@pytest.mark.parametrize("tie", ["stay", "leave", "mixed"])
 @pytest.mark.parametrize("division", ["assets"])
 def test_transfer_lands_members_of_an_indifferent_stayer(
-    *, division: Literal["transfer", "assets"], tie: Literal["stay", "leave"]
+    *, division: Literal["transfer", "assets"], tie: _Tie
 ) -> None:
     """Simulated members separate, land and are paid at the solve's transfer."""
     _check_simulated_transfers(
@@ -1114,6 +1128,210 @@ def test_exact_transfers_of_the_indifferent_stayer_cells() -> None:
         "0-:unavailable": None,
         "-+": Fraction(0),
     }
+
+
+def test_exact_transfers_of_the_indifferent_stayer_cells_under_the_mixed_rule() -> None:
+    """A stayer indifferent at the default accepts the default; the leaver gains.
+
+    The members are willing as under `tie="stay"`, so `00` stays. In every `0-` and
+    `-0` cell the indifferent member is the stayer and accepts the default, where the
+    member who refuses there gains strictly: the pair separates at the default. `+-`
+    and `-+` have no tie and separate as under either uniform rule.
+    """
+    mixed = {cell[0]: _exact_transfer(cell=cell, tie="mixed") for cell in _ROOT_CELLS}
+    at_default = {cell[0]: Fraction(cell[2]) for cell in _ROOT_CELLS}
+    assert mixed == {
+        "++": None,
+        "+0": None,
+        "+-": Fraction(3, 4),
+        "0+": None,
+        "00": None,
+        **{
+            name: at_default[name]
+            for name in (
+                "0-:shift",
+                "0-:route",
+                "0-:default_on_a_node",
+                "0-:default_at_the_upper_end",
+                "-0:shift",
+                "-0:route",
+                "-0:default_at_the_lower_end",
+                "--",
+            )
+        },
+        "0-:unavailable": None,
+        "-+": Fraction(0),
+    }
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("division", ["transfer", "assets"])
+def test_mixed_rule_settles_and_lands_members_at_the_hand_derived_transfers(
+    *, division: Literal["transfer", "assets"]
+) -> None:
+    """The solve and the simulation separate the same cells at the same transfers."""
+    model = _transfer_model(division=division, tie="mixed")
+    expected = _settled_values(tie="mixed")
+    np.testing.assert_array_almost_equal(
+        model.solve(params={}, log_level="off").values[0]["couple"],
+        expected,
+        decimal=DECIMAL_PRECISION,
+    )
+    frame = _simulate_every_cell(model=model, n_cells=len(_SETTLE_CELLS))
+    separates = np.repeat(
+        np.asarray([point is not None for point in _SETTLED_AT["mixed"]]), 2
+    )
+    assert list(frame["regime_name"]) == list(
+        np.where(
+            separates, np.tile(["single_f", "single_m"], len(_SETTLE_CELLS)), "couple"
+        )
+    )
+    np.testing.assert_array_almost_equal(
+        _own_values(frame), expected.reshape(-1), decimal=DECIMAL_PRECISION
+    )
+
+
+# Candidates of a nonnegative and of a signed transfer, each with its default on the
+# middle node, so two candidates lie on either member's side. In `"rounded_gaps"` the
+# distances of the two lower candidates from the default round to the same number.
+_DOMAINS = {
+    "nonnegative": ((0.0, 0.25, 0.5, 0.75, 1.0), 0.5),
+    "signed": ((-1.0, -0.5, 0.0, 0.5, 1.0), 0.0),
+    "rounded_gaps": ((0.0, 2.0**-56, 0.5, 0.75, 1.0), 0.5),
+}
+# The stayer's and the leaver's gain at the candidate nearest the default on the
+# stayer's side, and how many candidates from the default the pair separates, `None`
+# where it stays. `"above"` and `"below"` are the floats adjacent to no gain. At the
+# next candidate both members gain, so a rule that ranked only the candidates where
+# the leaver gains would separate there in every row where the leaver does not gain.
+_MIXED_ROWS = {
+    "stayer_indifferent_leaver_gains": ("zero", "gain", 1),
+    "stayer_gains_leaver_indifferent": ("gain", "zero", None),
+    "both_indifferent": ("zero", "zero", None),
+    "both_gain": ("gain", "gain", 1),
+    "stayer_indifferent_leaver_just_gains": ("zero", "above", 1),
+    "stayer_indifferent_leaver_just_loses": ("zero", "below", None),
+    "stayer_just_gains_leaver_gains": ("above", "gain", 1),
+    "stayer_just_loses_leaver_gains": ("below", "gain", 2),
+}
+
+
+def _gain(kind: str) -> float:
+    """The value of an outside option against a stay value of one."""
+    one = np.asarray(1.0, dtype=jnp.asarray(1.0).dtype)
+    return float(
+        {
+            "zero": one,
+            "gain": one + 1,
+            "loss": one - 1,
+            "above": np.nextafter(one, one + 1),
+            "below": np.nextafter(one, one - 1),
+        }[kind]
+    )
+
+
+def _select(
+    *,
+    domain: str,
+    favoured: int,
+    stayer: int,
+    nearest: tuple[str, str],
+    beyond: tuple[str, str] = ("gain", "gain"),
+    stayer_tie: Literal["stay", "leave"] = "leave",
+) -> int | None:
+    """Rows from the default at which the selection separates the pair, or `None`.
+
+    `nearest` and `beyond` hold the stayer's and the leaver's gain at the first and
+    at the second candidate on the stayer's side.
+    """
+    points, default = _DOMAINS[domain]
+    middle = points.index(default)
+    step = 1 if stayer == favoured else -1
+    outside = np.full((1 + len(points), 2), _gain("loss"))
+    outside[0, 1 - stayer] = _gain("gain")
+    for offset, gains in ((1, nearest), (2, beyond)):
+        outside[1 + middle + step * offset, [stayer, 1 - stayer]] = [
+            _gain(kind) for kind in gains
+        ]
+    index, settles, decided = TransferQueries(
+        points=points,
+        favoured=favoured,
+        default=_Constant(value=default),
+        targets=(),
+        adjustments=(),
+        tie="stay",
+        stayer_tie=stayer_tie,
+    ).select(
+        inside=jnp.ones(2),
+        willing=jnp.arange(2) == stayer,
+        outside=jnp.asarray(outside),
+        resolved=jnp.ones((len(points), 2), dtype=bool),
+        supported=jnp.ones(1 + len(points), dtype=bool),
+        default=jnp.asarray(default),
+    )
+    assert bool(decided)
+    return (int(index) - 1 - middle) * step if bool(settles) else None
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("row", list(_MIXED_ROWS))
+@pytest.mark.parametrize("stayer", [0, 1])
+@pytest.mark.parametrize("favoured", [0, 1])
+@pytest.mark.parametrize("domain", list(_DOMAINS))
+def test_mixed_rule_takes_the_nearest_candidate_the_stayer_weakly_accepts(
+    *, domain: str, favoured: int, stayer: int, row: str
+) -> None:
+    """The stayer accepts on equality, and the leaver must gain at that candidate."""
+    stayer_gain, leaver_gain, expected = _MIXED_ROWS[row]
+    assert (
+        _select(
+            domain=domain,
+            favoured=favoured,
+            stayer=stayer,
+            nearest=(stayer_gain, leaver_gain),
+        )
+        == expected
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("stayer", [0, 1])
+@pytest.mark.parametrize("favoured", [0, 1])
+@pytest.mark.parametrize("domain", list(_DOMAINS))
+def test_mixed_rule_keeps_a_pair_whose_stayer_accepts_no_candidate(
+    *, domain: str, favoured: int, stayer: int
+) -> None:
+    """No candidate the stayer accepts: the pair stays, whatever the leaver gains."""
+    assert (
+        _select(
+            domain=domain,
+            favoured=favoured,
+            stayer=stayer,
+            nearest=("loss", "gain"),
+            beyond=("loss", "gain"),
+        )
+        is None
+    )
+
+
+@pytest.mark.coverage(backends=("cpu",), precisions="both")
+@pytest.mark.parametrize("stayer", [0, 1])
+@pytest.mark.parametrize("favoured", [0, 1])
+@pytest.mark.parametrize("domain", list(_DOMAINS))
+def test_uniform_stay_rule_passes_over_the_candidate_of_an_indifferent_stayer(
+    *, domain: str, favoured: int, stayer: int
+) -> None:
+    """Under `tie="stay"` alone an indifferent stayer accepts only the next one."""
+    assert (
+        _select(
+            domain=domain,
+            favoured=favoured,
+            stayer=stayer,
+            nearest=("zero", "gain"),
+            stayer_tie="stay",
+        )
+        == 2
+    )
 
 
 # With `_FLOOR_F` f's destination is unsupported at a default of 0.25 (f lands with

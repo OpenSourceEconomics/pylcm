@@ -147,7 +147,7 @@ def _flatten(value: TimeVarying) -> tuple[tuple[ValueND | np.ndarray], _Labels]:
 
 
 # keyword-only-exempt: library-callback=jax.tree_util.register_pytree_node
-def _unflatten(labels: _Labels, values: Iterable[ValueND | np.ndarray]) -> TimeVarying:
+def _unflatten(labels: _Labels, values: Iterable[ValueND | np.ndarray]) -> TimeVarying:  # noqa: IMM001 - JAX passes the children of a pytree node as any iterable
     (value,) = values
     return TimeVarying(values=value, periods=labels[0], ages=labels[1])
 

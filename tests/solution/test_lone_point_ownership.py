@@ -191,7 +191,7 @@ def test_coincident_nodes_storing_different_values_publish_the_larger(
 
 def _straddled_case(
     *,
-    rng: np.random.Generator,  # noqa: PAN006 - numpy's random `Generator` is not generic; the hook reads its bare name
+    rng: np.random.Generator,  # noqa: LCM002 - numpy's random `Generator` is not generic; the hook reads its bare name
     dtype: np.dtype,
 ) -> _EnvelopeCase:
     """Draw one lone point at zero with a rival strictly straddling it.

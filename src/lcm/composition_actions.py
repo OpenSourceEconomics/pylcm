@@ -212,6 +212,17 @@ class MutualConsent:
     so there. A member whose destination has no feasible action prefers staying
     wherever the members have a feasible action, whatever `tie` says.
     """
+    stayer_tie: Literal["stay", "leave"] | None = None
+    """Which of the two equal values the stayer prefers at a transfer, or `None`.
+
+    `None` uses `tie`. Another value replaces `tie` in one comparison only: whether
+    the member who is willing to stay at the default accepts a transfer. `tie` still
+    decides who wants to leave at the default and whether that member leaves at the
+    accepted transfer. `MutualConsent(tie="stay", stayer_tie="leave")` is the rule in
+    which compensation up to indifference is enough for the stayer, and the member who
+    wants to leave must gain strictly. A stayer exactly indifferent at the default
+    then accepts the default.
+    """
     transfer: Transfer
     """The divorce transfer, which the members can shift before they separate."""
 

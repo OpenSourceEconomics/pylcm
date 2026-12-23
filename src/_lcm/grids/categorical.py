@@ -89,16 +89,16 @@ class _CategoricalDecorator:
         # Keep codes on the class. The dataclass field sequence below supplies
         # their positions, including any inherited fields.
         for name in annotations:
-            setattr(cls, name, field(init=False))  # noqa: IMM013 - class decorator completing the class it returns
+            setattr(cls, name, field(init=False))  # noqa: IMM008 - class decorator completing the class it returns
         new_cls = dataclass(frozen=True)(cls)
         names = tuple(item.name for item in fields(new_cls))
 
-        cls._ordered = self.ordered  # ty: ignore[missing-attribute]  # noqa: IMM013 - class decorator completing the class it returns
+        cls._ordered = self.ordered  # ty: ignore[missing-attribute]  # noqa: IMM008 - class decorator completing the class it returns
 
         # The category names and their order are fixed by the declaration, so
         # the published dtype carries them instead of re-deriving them from
         # the decorated class at call time.
-        cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]  # noqa: IMM013 - class decorator completing the class it returns
+        cls.to_categorical_dtype = functools.partial(  # ty: ignore[missing-attribute]  # noqa: IMM008 - class decorator completing the class it returns
             _categorical_dtype,
             category_names=names,
             ordered=self.ordered,
@@ -108,7 +108,7 @@ class _CategoricalDecorator:
         # (`X().foo`, with `init=False` leaving instance __dict__ empty)
         # both resolve to these `ScalarInt` scalars.
         for i, name in enumerate(names):
-            type.__setattr__(new_cls, name, jnp.int32(i))  # noqa: IMM013 - class decorator completing the class it returns
+            type.__setattr__(new_cls, name, jnp.int32(i))
 
         return new_cls
 
@@ -168,7 +168,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
         # cannot be coerced cleanly.
         return tuple(error_messages)
 
-    values_as_py = [int(value) for _, value in raw_values if _is_scalar_int(value)]
+    values_as_py = tuple(int(value) for _, value in raw_values if _is_scalar_int(value))
 
     duplicated_values = find_duplicates(values_as_py)
     if duplicated_values:
@@ -177,7 +177,7 @@ def validate_category_class(category_class: type[DataclassInstance]) -> tuple[st
             f"The following values are duplicated: {sorted(duplicated_values)}"
         )
 
-    if values_as_py != list(range(len(values_as_py))):
+    if values_as_py != tuple(range(len(values_as_py))):
         error_messages.append(
             "Field values of the category_class must be consecutive integers "
             "starting from 0 (e.g., 0, 1, 2, ...)."

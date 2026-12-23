@@ -663,7 +663,7 @@ class _SavedMetadata:
     agent_batch_size: int | None
     """Agent chunk size from `simulate`, reused to bound `to_dataframe` targets."""
 
-    agent_rows: np.ndarray | None  # noqa: IMM011 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
+    agent_rows: np.ndarray | None  # noqa: IMM002 - a pickle archive record: NumPy unpickles an array writable; `load` freezes it
     """Original rows of a simulation of selected codes; `None` for the whole
     population."""
 
@@ -730,7 +730,7 @@ def _coerce_jax_scalar_for_arrow[T](value: T) -> T | bool | int | float:
 
 # The tree orbax saves and restores: plain dicts with array leaves, read as
 # mappings.
-type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]  # noqa: IMM002 - orbax saves and restores plain-dict trees
+type _CheckpointTree = ArrayTree | Mapping[str, _CheckpointTree]  # noqa: IMM001 - orbax saves and restores plain-dict trees
 
 
 def _collect_array_tree_leaf_sizes(

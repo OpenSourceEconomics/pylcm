@@ -1513,6 +1513,7 @@ class _QueryGraphBuilder:
         candidate reads, the adjustments at the default, the candidates' rule and the
         part of the graph the reads bind, which take ordinals from `ordinal` on.
         """
+        rule = cast("MutualConsent", declaration.rule)
         moving = {
             member: target
             for member, target in declaration.destinations.items()
@@ -1593,7 +1594,8 @@ class _QueryGraphBuilder:
                 default=default,
                 targets=tuple(node_targets),
                 adjustments=tuple(node_adjustments),
-                tie=cast("MutualConsent", declaration.rule).tie,
+                tie=rule.tie,
+                stayer_tie=rule.tie if rule.stayer_tie is None else rule.stayer_tie,
             ),
             consumed,
         )

@@ -235,7 +235,7 @@ class Program:
             res = []
             for i in needed:
                 tab = _table(out[i])
-                out_axes[i] = (tab.axes, tab.feas is not None)
+                out_axes[i] = (tab.axes, tab.feas is not None)  # noqa: IMM008 - a traced function passes out static axis names, which `jax.lax.map` cannot return
                 res.append(
                     (
                         _value(tab),

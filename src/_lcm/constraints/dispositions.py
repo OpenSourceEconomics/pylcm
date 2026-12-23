@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 else:
     # The compiling solvers import this module, and a solver plugin may compile
     # payloads of its own; the claw checks nothing here.
-    type BoundaryPayload = object
+    type BoundaryPayload = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 # What kind of candidate a route site has in hand. The stages differ in what is in
 # scope, which is what decides whether a constraint can be evaluated at all:

@@ -4,10 +4,10 @@ The public API may accept Mapping. Engine code can use the ABC for runtime
 checks or as a base class, but cannot annotate a value with it or suppress
 this check. Include casts, aliases and generated signature annotations (written
 into `__annotations__` by assignment, `.update`, `setattr` or `__setattr__`).
-Names resolve through the module-level imports, as in `precise_annotations`. The
+Names resolve through the module-level imports, as in `lcm_annotations`. The
 one exception is `CheckedFrozenDict`'s runtime definition in `_lcm.typing`,
 through which beartype checks a frozendict's entries, recognised by where it
-stands as `precise_annotations` describes; a copy elsewhere is counted.
+stands as `lcm_annotations` describes; a copy elsewhere is counted.
 """
 
 import ast
@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.ci.precise_annotations import (
+from tests.ci.lcm_annotations import (
     _TYPE_PARAMETER_FACTORIES,
     SourceText,
     _cast_target,
