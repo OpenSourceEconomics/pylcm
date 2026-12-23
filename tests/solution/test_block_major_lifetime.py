@@ -307,7 +307,7 @@ def test_block_major_values_match_the_enumerated_oracle() -> None:
 
 
 def test_block_major_values_follow_changed_params() -> None:
-    """A second solve with new parameters reuses nothing from the first."""
+    """A second solve uses the new parameters for every value."""
     model, params = _workload(name="sector_typed_terminal", schedule=_BLOCK_MAJOR)
     reference, _ = _workload(name="sector_typed_terminal", schedule=None)
     changed_params = stage3._sector_params(typed_terminal=True, scale=1.3)
@@ -1479,7 +1479,7 @@ def test_block_major_compiles_no_program_per_code(
 def test_a_repeated_block_major_solve_compiles_nothing(
     *, monkeypatch: pytest.MonkeyPatch, budgeted: bool
 ) -> None:
-    """A model's later solves run the programs its first solve compiled."""
+    """Changing only the discount factor at fixed widths reuses all solve programs."""
     model = _long_lived_model(
         schedule=_BLOCK_MAJOR, budget=_long_value_bytes() // 2 if budgeted else None
     )

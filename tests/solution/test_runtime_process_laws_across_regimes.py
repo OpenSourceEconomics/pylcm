@@ -16,15 +16,22 @@ import pytest
 
 from lcm import (
     AgeGrid,
+    ByAge,
+    Gate,
     IrregSpacedGrid,
+    JointTransition,
     LinSpacedGrid,
+    MemberRoute,
     Model,
     NormalIIDProcess,
+    ProjectedRegimeValue,
     Regime,
     TauchenAR1Process,
+    Transition,
     categorical,
 )
 from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
+from lcm.exceptions import InvalidValueFunctionError
 from lcm.solvers import (
     DCEGM,
     FactoredGridSearch,
@@ -79,6 +86,12 @@ class _RegimeId:
     young: ScalarInt
     old: ScalarInt
     dead: ScalarInt
+
+
+@categorical(ordered=False)
+class _TwoRegimeId:
+    young: ScalarInt
+    old: ScalarInt
 
 
 @pytest.mark.parametrize("family", _FAMILIES)
@@ -194,6 +207,105 @@ def _assert_a_new_law_compiles_nothing(
     assert compiled
     assert frozenset(model._solve_executable_cache.compiled) == compiled
     _assert_same_values(got=got, expected=_values((fresh[0], changed)))
+
+
+@pytest.mark.parametrize("solver", _SOLVERS.values(), ids=_SOLVERS)
+def test_a_carried_law_may_be_partly_fixed_and_partly_supplied(solver: Solver) -> None:
+    """Fixing the means and supplying the scales gives the law with both.
+
+    Income is worth itself, so a young agent is worth `income + 0.5 * mu_old`.
+    """
+    model = _two_ages(
+        young=NormalIIDProcess(n_points=3, gauss_hermite=False, n_std=1.0),
+        old=NormalIIDProcess(n_points=3, gauss_hermite=False, n_std=1.0),
+        solver=solver,
+        fixed_params={"young": {"income": {"mu": 0.0}}, "old": {"income": {"mu": 1.0}}},
+    )
+    values = _young_values(
+        model=model,
+        params={"young": {"income": {"sigma": 0.5}}, "old": {"income": {"sigma": 1.0}}},
+    )
+    np.testing.assert_array_almost_equal(
+        values, [0.0, 0.5, 1.0], decimal=DECIMAL_PRECISION
+    )
+
+
+@pytest.mark.parametrize("solver", _SOLVERS.values(), ids=_SOLVERS)
+def test_a_joint_transition_lands_on_the_supplied_nodes(solver: Solver) -> None:
+    """A lottery over 0.5 and 1.5 lands between the nodes 0, 1 and 2 of `mu = 1`."""
+    values = _young_values(
+        model=_lottery_model(solver=solver),
+        params={"young": {"income": {"mu": 0.0}}, "old": {"income": {"mu": 1.0}}},
+    )
+    np.testing.assert_array_almost_equal(
+        values, np.array([-1.0, 0.0, 1.0]) + 0.5 * 1.25, decimal=DECIMAL_PRECISION
+    )
+
+
+def test_a_joint_transition_off_the_supplied_nodes_is_refused() -> None:
+    """With `mu = 5` the nodes start at 4, so an income of 0.5 has no value."""
+    with pytest.raises(InvalidValueFunctionError):
+        _young_values(
+            model=_lottery_model(solver=GridSearch()),
+            params={"young": {"income": {"mu": 0.0}}, "old": {"income": {"mu": 5.0}}},
+        )
+
+
+@pytest.mark.parametrize(("gate_mean", "continuation"), [(1.0, 0.5), (0.0, 0.0)])
+def test_a_gate_and_a_process_of_the_same_name_keep_their_own_parameters(
+    *, gate_mean: float, continuation: float
+) -> None:
+    """The gate reads its own `mu`; the process called `predicate` has another.
+
+    The old agent is worth `predicate`, whose mean is 1, so an open gate adds 0.5.
+    """
+    model = Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "young"},
+        regimes={
+            "dead": Regime(functions={"utility": _utility_dead}),
+            **{
+                name: Regime(
+                    states={
+                        "predicate": NormalIIDProcess(
+                            n_points=3, gauss_hermite=False, n_std=1.0, sigma=1.0
+                        )
+                    },
+                    functions={"utility": _utility_of_predicate},
+                )
+                for name in ("young", "old")
+            },
+        },
+        edges={
+            "young": Transition(
+                law=ByAge(cases={0: "old"}),
+                gates={
+                    "old": Gate(
+                        predicate=_is_open,
+                        routes={
+                            "only": MemberRoute(
+                                fallback=ProjectedRegimeValue(
+                                    regime="dead", projection={}
+                                )
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    )
+    values = _young_values(
+        model=model,
+        params={
+            "young": {"predicate": {"mu": 0.0}},
+            "old": {"predicate": {"mu": 1.0}},
+            "edges": {"young": {"old": {"predicate": {"mu": gate_mean}}}},
+        },
+    )
+    np.testing.assert_array_almost_equal(
+        values, np.array([-1.0, 0.0, 1.0]) + continuation, decimal=DECIMAL_PRECISION
+    )
 
 
 def _assert_same_values(
@@ -430,3 +542,72 @@ def _savers(*, law: Law) -> tuple[Model, UserParams]:
         supplied=_supplied("ar1"),
     )
     return model, {**params, "interest_rate": 0.0}
+
+
+def _income(income: ContinuousState) -> FloatND:
+    return income
+
+
+def _utility_of_predicate(predicate: ContinuousState) -> FloatND:
+    return predicate
+
+
+def _is_open(*, mu: float) -> BoolND:
+    return jnp.asarray(mu > 0.0)
+
+
+def _landing(lot: FloatND) -> ContinuousState:
+    return lot
+
+
+def _lottery_probabilities() -> FloatND:
+    return jnp.array([0.25, 0.75])
+
+
+def _two_ages(
+    *,
+    young: NormalIIDProcess,
+    old: NormalIIDProcess,
+    solver: Solver,
+    fixed_params: UserParams | None = None,
+    lottery: JointTransition | None = None,
+) -> Model:
+    """One period young and one period old, worth the income in each."""
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_TwoRegimeId,
+        initial_nodes={0: "young"},
+        edges={"young": {"old": (0,)}},
+        regimes={
+            "young": Regime(
+                states={"income": young},
+                functions={"utility": _income},
+                joint_transitions={} if lottery is None else {"old": {"lot": lottery}},
+                solver=solver,
+            ),
+            "old": Regime(
+                states={"income": old}, functions={"utility": _income}, solver=solver
+            ),
+        },
+        fixed_params=fixed_params or {},
+    )
+
+
+def _lottery_model(*, solver: Solver) -> Model:
+    process = NormalIIDProcess(n_points=3, gauss_hermite=False, n_std=1.0, sigma=1.0)
+    return _two_ages(
+        young=process,
+        old=process,
+        solver=solver,
+        lottery=JointTransition(
+            support_size=2,
+            support=jnp.array([0.5, 1.5]),
+            probabilities=_lottery_probabilities,
+            outputs={"income": _landing},
+        ),
+    )
+
+
+def _young_values(*, model: Model, params: dict[str, UserParamsNode]) -> np.ndarray:
+    solution = model.solve(params={"discount_factor": 0.5, **params}, log_level="off")
+    return np.asarray(solution.values[0]["young"]).ravel()

@@ -358,9 +358,14 @@ class TargetCoordinate:
     nodes: ReadOnlyHostArray
     runtime_points: ParamAddress | None
     entered_process: bool = False
+    entry_params: tuple[tuple[str, ParamAddress], ...] = ()
 
     @property
     def addresses(self) -> tuple[ParamAddress, ...]:
+        if self.entry_params:
+            return joined(
+                self.law.addresses, tuple(address for _, address in self.entry_params)
+            )
         if self.runtime_points is None or is_discrete(self.nodes):
             return self.law.addresses
         return joined(self.law.addresses, (self.runtime_points,))
@@ -372,9 +377,19 @@ class TargetCoordinate:
                 msg = f"a {type(self.grid).__name__} is no process to enter"
                 raise TypeError(msg)
             find = _get_entered_process_coordinate_finder(
-                in_name="value", process=self.grid
+                in_name="value",
+                process=self.grid,
+                param_names=tuple(
+                    (key, field) for field, (_, key) in self.entry_params
+                ),
             )
-            return find(value=x)
+            return find(
+                value=x,
+                **{
+                    key: jnp.asarray(params.get(regime=owner, key=key))
+                    for _, (owner, key) in self.entry_params
+                },
+            )
         if is_discrete(self.nodes):
             hit = jnp.asarray(self.nodes) == x
             return jnp.argmax(hit).astype(jnp.result_type(float))

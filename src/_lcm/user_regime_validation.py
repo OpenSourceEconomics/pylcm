@@ -1390,6 +1390,12 @@ def _validate_completeness(
             f"{sorted(states_and_actions_overlap)}.",
         )
 
+    if "self" in {*regime.states, *regime.actions, *regime.functions}:
+        error_messages.append(
+            "States, actions and functions cannot be named 'self'. The name of each "
+            "is a column of the simulated panel, and pandas takes `self` for itself."
+        )
+
     return tuple(error_messages)
 
 

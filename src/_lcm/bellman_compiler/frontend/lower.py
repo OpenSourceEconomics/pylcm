@@ -83,6 +83,8 @@ from _lcm.bellman_compiler.ir.graph import (
 from _lcm.bellman_compiler.ir.params import ParamAddress, Parametrized, Params
 from _lcm.certainty_equivalent import CertaintyEquivalent
 from _lcm.grids import Grid
+from _lcm.params.edges import process_param_names
+from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.collective import build_pareto_weights, member_name
 from _lcm.solution.contract import one_member_utility_name
 from _lcm.typing import ReferenceName
@@ -1117,6 +1119,9 @@ def _target_block(
             if kind == "entry"
             else _runtime_points(ctx=ctx, target=target, state=ts, grid=grid_obj),
             entered_process=kind == "entry",
+            entry_params=_entry_params(ctx=ctx, target=target, state=ts, grid=grid_obj)
+            if kind == "entry"
+            else (),
         )
         if split_reads:
             ir = replace(
@@ -1307,6 +1312,22 @@ def _support_node(
             jax.ShapeDtypeStruct(leaf.shape[1:], leaf.dtype) for leaf in leaves
         ),
     )
+
+
+def _entry_params(
+    *, ctx: ModelContext, target: RegimeName, state: VarName, grid: Grid
+) -> tuple[tuple[ParameterName, ParamAddress], ...]:
+    """Bind the physical landing to the target's own process leaves."""
+    if not isinstance(grid, _ContinuousStochasticProcess):
+        return ()
+    names = process_param_names(
+        state=state, params=grid.params_to_pass_at_runtime, params_regime=None
+    )
+    for key, _ in names:
+        if key not in ctx.flat.get(target, {}):
+            msg = f"{target}.{state}: no process parameter {key!r} for entry"
+            raise NotRepresentable(msg)
+    return tuple((field, (target, key)) for key, field in names)
 
 
 def _runtime_points(
