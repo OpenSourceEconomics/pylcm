@@ -39,7 +39,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   budget that does not hold one code's values and one chunk of agents is refused before
   anything is solved, with the usual remedies (#711).
 
-### A repeated block-major solve compiles nothing
+### A repeated block-major solve reuses its compiled programs
 
 - Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
   between calls, as under the default schedule. Every `solve`, `simulate` and
@@ -68,6 +68,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - An outside option of a composition action now uses the action points that `params` or
   `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
   points, so the option counted as infeasible (#707).
+- The same holds for a gated edge whose closed landing is a projected value, also when
+  the points come from `fixed_params`.
+
+### `lookup_policy` refuses a period with an active composition action (breaking)
+
+- It used to return the best action of staying, also where `solve` and `simulate` choose
+  the outside option. Only `PCOnWeight` with a `state` was refused. Use `simulate` for
+  the decision of such a regime.
 
 ### Process parameters supplied in `params` belong to the regime that declares them
 
@@ -79,6 +87,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   always did for parameters in the process itself or in `fixed_params`. This holds for
   every solver. `DCEGM` also read the current regime's nodes in next period's
   `resources`; it now reads those of the regime the agent enters.
+- Two regimes that carry the same process may each fix some of its parameters and leave
+  the others to `params`. The model constructor used to refuse this where the fixed
+  values differed.
+- A joint transition may land on a process whose parameters `params` supplies. The value
+  function used to be NaN everywhere, which stopped the solve.
 
 ### `lcm.typing` exports a type for read-only NumPy arrays
 
@@ -92,6 +105,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   compile the solve of a regime with several members (`RET_CHECK failure
   (reduce_decomposer.cc)`).
 
+### No state, action or function may be named `self`
+
+- The model constructor refuses the name. It is a column of the simulated panel, and
+  pandas cannot assign a column called `self` by name.
+
 ### `MutualConsent` can let the stayer accept a transfer on equality
 
 - `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the
@@ -99,6 +117,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `tie`, as before. `MutualConsent(tie="stay", stayer_tie="leave")` lets the stayer
   accept such a transfer, while the member who wants to leave must still gain strictly.
   The solve and the simulation use the same selection.
+- The search for the transfer nearest the default goes by the candidates' order.
+  Before, two candidates whose distances from the default round to the same number
+  could be taken in the wrong order, also under `tie` alone.
 
 ### `FactoredGridSearch` evaluates products of more than 2^31 points
 
