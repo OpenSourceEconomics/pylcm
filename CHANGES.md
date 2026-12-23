@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` keeps the order of choices under taste shocks
+
+- A regime with extreme-value taste shocks, more than five actions, at least two of
+  them continuous and at least one discrete was solved with the smoothed maximum over
+  the discrete actions inside the maximum over the continuous ones, which gives values
+  that are too low. The continuous actions are now maximized first, as under
+  `GridSearch`. A plan with any other order raises an error instead of being solved.
+
 ### No state, action or function may be named `self`
 
 - The model constructor refuses the name. It is a column of the simulated panel, and
