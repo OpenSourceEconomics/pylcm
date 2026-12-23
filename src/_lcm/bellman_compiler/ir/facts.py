@@ -56,7 +56,7 @@ type BodyValue = ValueND | float
 
 @dataclass(frozen=True)
 class NodeShape:
-    """A structured input: one node of a joint transition's support.
+    """A structured value: a node of a joint support, or a function's output.
 
     The function reads it as a pytree (a mapping of arrays, say); the trace feeds one
     jaxpr input per leaf, and every leaf depends on the input as a whole.
@@ -72,6 +72,10 @@ class NodeShape:
 
 # How an argument is traced: a scalar of a dtype, or a structured node.
 type InputSpec = DTypeLike | NodeShape
+
+
+# The structure of a bare array.
+_ONE_LEAF = jax.tree.structure(0)
 
 
 def _n_leaves(spec: InputSpec | None) -> int:
@@ -228,6 +232,9 @@ class Facts:
     closed: ClosedJaxpr
     """The traced body; runtime parameters are its trailing inputs."""
 
+    output: InputSpec
+    """How the function's readers trace its output."""
+
     scope: frozenset[ReferenceName]
     """The inputs (variables and DAG nodes) the output depends on."""
 
@@ -321,7 +328,9 @@ def analyze(
         The facts of the body.
     """
     signature = tuple(get_free_arguments(fn, return_immutables=True))
-    closed, param_keys = trace(fn=fn, signature=signature, dtypes=dtypes, params=params)
+    closed, param_keys, output = trace(
+        fn=fn, signature=signature, dtypes=dtypes, params=params
+    )
     in_abstract: list[Abstract] = []
     invars: dict[ReferenceName, Var] = {}
     position = 0
@@ -355,10 +364,11 @@ def analyze(
     outs, unsupported = _evaluate(
         jaxpr=closed.jaxpr, in_abstract=tuple(in_abstract), top=True
     )
-    # a structured output (a joint transition's support) keeps only its dependence
+    # a structured output (a joint transition's support, a tuple of arrays) keeps only
+    # its dependence, also when it holds a single array
     out = (
         outs[0]
-        if len(outs) == 1
+        if not isinstance(output, NodeShape) or output.treedef == _ONE_LEAF
         else Abstract(deps=frozenset().union(*(o.deps for o in outs)), terms=None)
     )
     if opaque:
@@ -366,6 +376,7 @@ def analyze(
             name=name,
             signature=signature,
             closed=closed,
+            output=output,
             scope=out.deps,
             terms=_single(deps=out.deps, ref=None),
             mono=None,
@@ -393,6 +404,7 @@ def analyze(
         name=name,
         signature=signature,
         closed=closed,
+        output=output,
         scope=out.deps,
         terms=terms,
         mono=mono,
@@ -411,7 +423,7 @@ def trace(
     signature: tuple[ReferenceName, ...],
     dtypes: frozendict[ReferenceName, InputSpec],
     params: Params,
-) -> tuple[ClosedJaxpr, tuple[ParamKey, ...]]:
+) -> tuple[ClosedJaxpr, tuple[ParamKey, ...], InputSpec]:
     """Trace `fn` with scalar inputs; runtime parameters become trailing jaxpr inputs.
 
     A parameter read from `params` as it stands would enter the jaxpr as a constant
@@ -421,7 +433,8 @@ def trace(
     (`NodeShape`) is fed as its pytree, one jaxpr input per leaf.
 
     Returns:
-        The closed jaxpr and the (regime, key) of each trailing input.
+        The closed jaxpr, the (regime, key) of each trailing input, and how the
+        function's readers trace its output.
     """
     avals = [example_input(dtypes.get(a)) for a in signature]
     keys: list[ParamAddress] = []
@@ -452,7 +465,22 @@ def trace(
         )
 
     # the jaxpr's inputs: the arguments' leaves in order, then the parameters
-    return jax.make_jaxpr(call_with_params)(tuple(avals), tuple(specs)), tuple(keys)
+    closed, output = jax.make_jaxpr(call_with_params, return_shape=True)(
+        tuple(avals), tuple(specs)
+    )
+    return closed, tuple(keys), _output_spec(output)
+
+
+def _output_spec(output: ArgumentTree) -> InputSpec:
+    """Return how a function's readers trace its output.
+
+    A scalar at each point is a dtype; an array or a pytree at each point is a node,
+    which its readers see whole.
+    """
+    leaves, treedef = jax.tree.flatten(output)
+    if treedef == _ONE_LEAF and not leaves[0].shape:
+        return leaves[0].dtype
+    return NodeShape(treedef=treedef, leaves=tuple(leaves))
 
 
 def _array_like(leaf: object) -> bool:  # noqa: PAN001 - a parameter's leaf may be any value (a string, a callable)
