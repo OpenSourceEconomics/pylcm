@@ -135,7 +135,7 @@ def _conforms(
 def _conforms_container(
     *,
     value: object,  # noqa: PAN001 - any decoded JSON or Python payload is probed
-    origin: type[list[object] | dict[object, object]],  # noqa: PAN001 - the element types are checked per item below
+    origin: type[list[object] | dict[object, object]],
     arguments: tuple[object, ...],  # noqa: PAN001 - type expressions of any typing form
 ) -> bool:
     if origin is list:

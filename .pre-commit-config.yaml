@@ -205,10 +205,23 @@ repos:
           - python
           - jupyter
           - markdown
-      # One invocation sees every file, so its closing summary counts the whole run.
+      # `object`, `Any`, old-style aliases and jaxtyping shapes that ruff breaks
+      # (`PAN` codes); shared across projects, settings in pyproject.toml.
       - id: precise-annotations
         name: annotations name precise types
-        entry: pixi run -e type-checking python -m tests.ci.precise_annotations
+        entry: >-
+          pixi run -e type-checking python
+          .ai-instructions/hooks/precise_annotations.py
+        language: system
+        files: ^(src|tests|benchmarks)/.*\.py$
+        exclude: ^src/_lcm_regime_finder/
+        require_serial: true
+      # What the shared hook leaves out: bare `str` where a domain alias exists,
+      # and generics without type arguments (`LCM` codes).
+      # One invocation sees every file, so its closing summary counts the whole run.
+      - id: lcm-annotations
+        name: names carry their domain alias, generics their arguments
+        entry: pixi run -e type-checking python -m tests.ci.lcm_annotations
         language: system
         files: ^((src|tests|benchmarks)/.*\.py|docs/.*\.ipynb)$
         exclude: ^src/_lcm_regime_finder/
@@ -245,17 +258,12 @@ repos:
         files: ^(src/_lcm/.*|tests/ci/engine_mapping_annotations)\.py$
         pass_filenames: false
         require_serial: true
-      # Mutable containers at engine boundaries, mutable module and instance
-      # state, untyped ContextVars, TypedDicts, casts to frozendict/tuple/frozenset
-      # and stored or cached writable NumPy arrays (IMM001-IMM012, see the module
-      # docstring). Over `src/lcm` too: its private modules fully, its public
-      # modules except for the public-input positions the module docstring names.
-      # In both packages no object changes after construction (IMM013-IMM016:
-      # attributes set after construction, `global`/`nonlocal`, ContextVar.set,
-      # `cached_property`); the public-input positions exempt no rebinding.
-      - id: immutable-boundaries
-        name: engine boundaries carry immutable containers
-        entry: pixi run -e type-checking python -m tests.ci.immutable_boundaries
+      # Mutable values that others rely on, and changes to existing objects (`IMM`
+      # codes); shared across projects. `boundary` in `[tool.immutability]` names
+      # the public modules of `src/lcm`, which take what users write.
+      - id: immutability
+        name: values are immutable and stay unchanged
+        entry: pixi run -e type-checking python .ai-instructions/hooks/immutability.py
         language: system
         files: ^src/(_lcm|lcm)/.*\.py$
         require_serial: true
@@ -342,9 +350,10 @@ ci:
     - candidate-certificate-anchors
     - keyword-only-convention
     - precise-annotations
+    - lcm-annotations
     - mapping-order
     - engine-mapping-annotations
-    - immutable-boundaries
+    - immutability
     - dead-code
     - ty
     - pixi-lock-check

@@ -68,11 +68,11 @@ else:
 
     # Runtime construction deliberately reaches CoreProgram's exact, deterministic
     # validation instead of a decorator-generated annotation error.
-    type _RetainedArtifactKeys = object
-    type _RetainedArtifactPayloadTypes = object
+    type _RetainedArtifactKeys = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _RetainedArtifactPayloadTypes = object  # noqa: PAN001 - runtime fallback, explained in the comment above
     # The output layout module imports this one; as there, the claw checks no
     # role tree.
-    type OutputRoleTree = object
+    type OutputRoleTree = object  # noqa: PAN001 - runtime fallback, explained in the comment above
     # The solver contract reaches this module through the engine at import time,
     # so a kernel is checked as the graph publisher the body requires.
     type PeriodKernel = CoreProgramGraphAware

@@ -89,7 +89,7 @@ type FunctionEntry = UserFunction | Phased | CollectiveUtility | None
 type ConstraintEntry = ConstraintLike | Phased | None
 
 
-class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**other_slots` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
+class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM001 - types `**other_slots` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
     """The replaceable slots other than `functions`, each with its declared type.
 
     `Regime.with_engine_functions` writes `functions` itself and takes these
@@ -122,7 +122,7 @@ class _SlotsBesideFunctions(TypedDict, total=False):  # noqa: IMM005 - types `**
 _DECOMPOSED_FUNCTIONS = "_decomposed_functions"
 
 
-class RegimeReplacement(_SlotsBesideFunctions, total=False):  # noqa: IMM005 - types `**kwargs` of `Regime.replace` per keyword (PEP 692 `Unpack`); Python passes keyword arguments as a dict
+class RegimeReplacement(_SlotsBesideFunctions, total=False):
     """The slots `Regime.replace` may replace, each with its declared type.
 
     These are the slots a regime is constructed from. The derived slots

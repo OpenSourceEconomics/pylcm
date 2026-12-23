@@ -68,7 +68,7 @@ if TYPE_CHECKING:
 else:
     # beartype cannot build a check for a recursive alias over other recursive
     # pytree aliases; callers' operands are checked against `_OperandValue`.
-    type _Operand = object
+    type _Operand = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 @runtime_checkable

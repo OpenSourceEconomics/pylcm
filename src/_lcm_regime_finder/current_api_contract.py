@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '8b1ecc3a649f9cc0fd318bdf2f1cde5ea53ba5b2bec0835aa0ed878529f6f558'
+_TRANSITION_FILE = '1b88bfdfac2ce90de96dd79c8ffa3a87a940c66264684593373e8add1dea9fba'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -79,7 +79,7 @@ _AUTHORITIES = frozendict({
     ),
     'lcm.temporal._TemporalDecorator': (
         'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('519979ffb47be7b32f444a669bc0182ade61a61c8eeec1f7076c313cdde7aba6',),
+        ('1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -141,8 +141,8 @@ _CONVERTER_SOURCES = frozendict({
     'as_canonical_float': 'ef6ed4b3697c23cb57c944670ecdee2982143e2517e21a891cd289001b62b2b9',
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
-_CONVERTER_FILE = '4b89cff0daf9f7db1b8e18377739bf8008b719ea3e7c04e99714343792fd1c6e'
-_TEMPORAL_FILE = '519979ffb47be7b32f444a669bc0182ade61a61c8eeec1f7076c313cdde7aba6'
+_CONVERTER_FILE = '2e290a97a961c5cc31afcb23471f03d0966940230ad2ab6d9bac37d84ad9399a'
+_TEMPORAL_FILE = '1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967'
 _TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
 _TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
@@ -580,7 +580,7 @@ def inspect_native_first_array_return(
     try:
         source = Path(filename).read_bytes().replace(b'\r\n', b'\n')
         if hashlib.sha256(source).hexdigest() not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
-                                                     '3d5b78c553d9fc619eac7c9286ac30d72c717d729ad0eb0dbaf40286b73aad8b'}:
+                                                     'd61dd57b5067271178a6291d493803a9d242de8efeb8b8c50221d15a7e098033'}:
             return None
         evaluator = _native_array_alias_evaluator(alias, native_typing, source, filename, name='ValueND', dtype_name='Shaped')
         if evaluator is None:
@@ -881,7 +881,7 @@ def inspect_native_floatnd_alias(value: object) -> dict[str, JSONValue] | None:
         _, array_hash = _source_file(array_filename)
         if (file_hash not in {'581ff6f28b29a4a056bb072579518709555fb1b4a55bf6bd547690b1aa327bc7',
                              '5335c3c4cdfdcc48c231bd7ba3e44285d93be331242d77404d7778f977fe6c99',
-                             '3d5b78c553d9fc619eac7c9286ac30d72c717d729ad0eb0dbaf40286b73aad8b'}
+                             'd61dd57b5067271178a6291d493803a9d242de8efeb8b8c50221d15a7e098033'}
                 or array_hash != 'e63908f56c995f24cbed97d9ba820c8b5fd98bc0301dfb4095cde3ab7d5dd1e4'):
             return None
         from _lcm.solution import fingerprint as numerical

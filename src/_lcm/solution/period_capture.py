@@ -75,7 +75,7 @@ type KernelArgument = (
 
 # Shardings laid out like a compiled executable's inputs or outputs, whose nodes
 # may be registered dataclasses such as `EGMCarry`.
-type CompiledShardingTree = (  # noqa: IMM002 - jax: compiled executables report their shardings as lists and dicts
+type CompiledShardingTree = (  # noqa: IMM001 - jax: compiled executables report their shardings as lists and dicts
     ShardingTree
     | DataclassInstance
     | tuple[CompiledShardingTree, ...]

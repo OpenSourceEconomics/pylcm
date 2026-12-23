@@ -68,7 +68,7 @@ else:
     # The comparison answers `False` for any value outside the closed contract,
     # including plugin objects, without running their code; the claw checks nothing
     # here.
-    type ArtifactContractValue = object
+    type ArtifactContractValue = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 # Registered at import time by engine modules, keyed by the identity of the
 # class so that a lookup runs no metaclass equality or hashing. An entry is a

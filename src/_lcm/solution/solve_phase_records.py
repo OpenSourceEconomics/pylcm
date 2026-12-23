@@ -122,7 +122,7 @@ def solve_phase(
     logger.info("solve call %s phase %s begin", call_id, name)
     start = time.monotonic()
     status = "ok"
-    token = _OPEN_CALL.set((call_id, logger))  # noqa: IMM015 - routes log records of a nested phase to the open call's logger; no effect on results
+    token = _OPEN_CALL.set((call_id, logger))
     try:
         yield
     except BaseException:

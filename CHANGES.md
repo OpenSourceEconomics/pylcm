@@ -5,6 +5,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### No state, action or function may be named `self`
+
+- The model constructor refuses the name. It is a column of the simulated panel, and
+  pandas cannot assign a column called `self` by name.
+
 ### `MutualConsent` can let the stayer accept a transfer on equality
 
 - `MutualConsent(stayer_tie=...)` decides what the member who is willing to stay at the
@@ -232,17 +237,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ### The project's own lint rules check what they claim (development only)
 
-- `precise-annotations` gains `PAN009`: an import from a typing module (`typing`,
-  `collections.abc`, `types`, ...) inside a function or class belongs at module level,
-  where the annotation checks resolve names. The `CheckedFrozenDict` exemption of
-  `precise-annotations`, `immutable-boundaries` and `engine-mapping-annotations` is now
-  pinned to its definition in `src/_lcm/typing.py`, not to its text, and annotations
-  written into `__annotations__` through `dict(...)`, `.update` or `setattr` are checked.
-  `IMM005` also reports a `TypedDict` that derives from another one in its module.
-- `immutable-boundaries`: a local counts as a fresh copy only after an unconditional
-  copy in the function body itself and until the name is rebound; the pytree-callback
-  and `SharedCache` allowances exempt `IMM013` only, so `IMM014` to `IMM016` apply in
-  them.
+- The hooks on annotations and immutability are now the ones shared across projects in
+  `.ai-instructions/hooks`: `precise-annotations` (`PAN` codes) and `immutability`
+  (`IMM` codes), which replaces `immutable-boundaries`. Their codes are numbered anew.
+  The rules that only this project needs, a bare `str` where a domain alias exists and
+  generics without type arguments, are in the `lcm-annotations` hook (`LCM` codes).
+  Imports from typing modules inside a function, `functools.cached_property`,
+  `ContextVar.set` and attribute writes at module level are no longer reported.
+- `engine-mapping-annotations`: the `CheckedFrozenDict` exemption is pinned to its
+  definition in `src/_lcm/typing.py`, not to its text, and annotations written into
+  `__annotations__` through `dict(...)`, `.update` or `setattr` are checked.
 - `mapping-order`: `enumerate(iterable=...)`, keyed `min`/`max`/`sorted` over a
   display that unpacks a mapping, and chained assignments of a view are reported; a set
   may fill a mapping only where no two elements write different values under one key
@@ -250,9 +254,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `keyword-only-convention` gains `KWO005`: a `primary-argument` exemption is accepted
   only on a reviewed public loader (`lcm.persistence.load_snapshot`). Every other
   marked function, method and test double now takes keyword arguments only.
-- `precise-annotations` gains `PAN010`: a jaxtyping dtype with a shape
-  (`Float[Array, "n"]`) stands only in the value of a type alias, never inline in a
-  signature, where ruff's UP037 would remove the quotes of the shape.
 
 ### The candidate certificate checks code, not digests (development only)
 

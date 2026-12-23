@@ -535,10 +535,10 @@ if TYPE_CHECKING:
     type _ArtifactStoreBoundary = ArtifactStore
 else:
     # NetworkX is loaded only by explicit graph conversion, not Model imports.
-    type _TemporalGraphBoundary = object
+    type _TemporalGraphBoundary = object  # noqa: PAN001 - runtime fallback, explained in the comment above
     # Caller-visible result containers are validated and snapshotted explicitly;
     # runtime annotation traversal must not inspect hostile or lazy contents first.
-    type _ArtifactStoreBoundary = object
+    type _ArtifactStoreBoundary = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 def _same_exactly_typed(
@@ -577,7 +577,7 @@ class _ReplayPayloadSource(Protocol):
         """Return the payload stored at `ref` in the form `authority` declares."""
 
 
-class _PickledModel(TypedDict):  # noqa: IMM005 - the state dict of the pickle protocol (`__getstate__` and `__setstate__`)
+class _PickledModel(TypedDict):  # noqa: IMM001 - the state dict of the pickle protocol (`__getstate__` and `__setstate__`)
     """The attributes a pickled `Model` carries.
 
     `__setstate__` rebuilds everything else: the per-process state, the published
@@ -822,7 +822,7 @@ class _ConstructorContainerBinding:
 class _ConstructorNumericBinding:
     """Original supported mutable host leaf and its captured semantic bytes."""
 
-    owner: np.ndarray  # noqa: IMM011 - the user's own array, kept to detect a later write to it (binding seal)
+    owner: np.ndarray  # noqa: IMM002 - the user's own array, kept to detect a later write to it (binding seal)
     digest: str
 
 
@@ -830,7 +830,7 @@ class _ConstructorNumericBinding:
 class _ConstructorSeriesBinding:
     """Retained temporal/labelled source requiring a separate private contract."""
 
-    owner: pd.Series
+    owner: pd.Series  # noqa: IMM003 - the user's own Series, kept to detect a later write to it (binding seal)
 
 
 def _capture_constructor_bindings(
@@ -881,7 +881,7 @@ class _ModelConstructorInputs:
     shocks: frozendict[ShockGroupName, ShockGroup] = frozendict({})
     enable_jit: bool = True
     durable_identity: bool = True
-    fixed_params: UserParams = frozendict({})
+    fixed_params: UserParams = frozendict({})  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     derived_categoricals: frozendict[FunctionName, DiscreteGrid] = frozendict({})
     functions: frozendict[FunctionName, FunctionEntry] = frozendict({})
     constraints: frozendict[FunctionName, ConstraintEntry] = frozendict({})
@@ -993,7 +993,7 @@ class _ModelDeclarationPreparation:
     """One normalized declaration's genuine program-build inputs."""
 
     prepared_structure: PreparedModelStructure
-    fixed_params: UserParams
+    fixed_params: UserParams  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     params_already_consumed: frozenset[str]
     targets_by_regime: frozendict[RegimeName, frozenset[RegimeName]]
     execution_config: ExecutionConfig
@@ -1232,7 +1232,7 @@ class Model:
     enable_jit: bool = True
     """Whether to JIT-compile the functions of the internal regimes."""
 
-    fixed_params: UserParams
+    fixed_params: UserParams  # noqa: IMM002, IMM003 - the constructor's own copy of the caller's values
     """Parameters fixed at model initialization."""
 
     _params_template: ParamsTemplate
@@ -7612,7 +7612,7 @@ def _note_near_miss_params(
             default=(0.0, ""),
         )
         if score >= _PARAM_NAME_SIMILARITY_THRESHOLD:
-            template[arg_name] = (
+            template[arg_name] = (  # noqa: IMM008 - owner decision: fills the plain-dict template `get_params_template` returns
                 f"{node}  [close to {candidates[closest]} {closest!r}; typo?]"
             )
 
@@ -8232,7 +8232,7 @@ def _read_only_host_leaves[Tree](tree: Tree) -> Tree:
         if not isinstance(leaf, np.ndarray):
             return leaf
         if id(leaf) not in copies:
-            copies[id(leaf)] = read_only_host_array(value=leaf)
+            copies[id(leaf)] = read_only_host_array(value=leaf)  # noqa: IMM008 - memo of this call; `jax.tree.map` fixes the signature
         return copies[id(leaf)]
 
     return jax.tree.map(read_only, tree)

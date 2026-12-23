@@ -105,7 +105,7 @@ class Counter:
         return COUNTER_KEY
 
 
-def _counter_authority(*, template: Counter) -> ArtifactAuthority:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+def _counter_authority(*, template: Counter) -> ArtifactAuthority:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Describe the shared scalar continuation through the public API."""
     dtype = str(template.count.dtype)
     leaf = LeafAuthority(
@@ -174,7 +174,7 @@ def _value_and_counter(
     wealth: Float1D,
     productivity: Float1D,
     next_count: FloatND,
-) -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+) -> tuple[FloatND, Counter]:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Return the common value and continuation without replay assembly."""
     count = next_count + 1.0
     value = count * (wealth[:, None] + 0.0 * productivity[None, :])
@@ -188,7 +188,7 @@ def _solve_values_core(
     consumption: Float1D,  # noqa: ARG001
     next_count: FloatND,
     candidate_width: int,  # noqa: ARG001
-) -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+) -> tuple[FloatND, Counter]:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Solve values while deliberately constructing no replay payload."""
     return _value_and_counter(
         wealth=wealth,
@@ -204,7 +204,7 @@ def _solve_replay_core(
     consumption: Float1D,
     next_count: FloatND,
     candidate_width: int,  # noqa: ARG001
-) -> tuple[FloatND, Counter, Policy, FloatND]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+) -> tuple[FloatND, Counter, Policy, FloatND]:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Solve values and assemble the selected replay artifact."""
     value, counter = _value_and_counter(
         wealth=wealth,
@@ -239,7 +239,7 @@ def _build_scratch_core(
     return value, jnp.zeros_like(value)
 
 
-def _publishing_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+def _publishing_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     *, core: Callable[..., Result]
 ) -> Callable[..., Result]:
     """Return `core` publishing its value with the regime's member axis.
@@ -250,7 +250,7 @@ def _publishing_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # 
     return functools.partial(_value_with_member_axis, core=core)
 
 
-def _value_with_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+def _value_with_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     *, core: Callable[..., Result], **arguments: FloatND | int
 ) -> Result:
     """Run `core` and append the trailing member axis to its first output."""
@@ -258,7 +258,7 @@ def _value_with_member_axis[Result: tuple[FloatND | Counter | Policy, ...]](  # 
     return cast("Result", (cast("FloatND", value)[..., None], *rest))
 
 
-def _terminal_value_and_counter() -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+def _terminal_value_and_counter() -> tuple[FloatND, Counter]:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Publish the terminal scalar value and the counter's zero boundary."""
     zero = jnp.asarray(0.0)
     return zero, Counter(count=zero)
@@ -284,7 +284,7 @@ class _ArgumentBuilder:
         context = solve_context(context)
         state_action_space = context.state_action_space
         continuation = cast(
-            "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+            "Counter",  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],
         )
         return frozendict(
@@ -348,7 +348,7 @@ class _PeriodKernel:
         raw_output = compiled_cores[selected_name](**arguments)
         if selected_name == "replay":
             value, continuation, policy, optional_replay = cast(
-                "tuple[FloatND, Counter, Policy, FloatND]",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+                "tuple[FloatND, Counter, Policy, FloatND]",  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
                 raw_output,
             )
             scratch = (
@@ -370,7 +370,7 @@ class _PeriodKernel:
                 ),
                 auxiliary=frozendict({} if scratch is None else {SCRATCH_KEY: scratch}),
             )
-        value, continuation = cast("tuple[FloatND, Counter]", raw_output)  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+        value, continuation = cast("tuple[FloatND, Counter]", raw_output)  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
         return KernelOutput(
             value=value,
             continuations=frozendict({COUNTER_KEY: continuation}),
@@ -903,7 +903,7 @@ def _target_value_core(
     productivity: Float1D,
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     next_count: FloatND,
-) -> tuple[FloatND, Counter]:  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+) -> tuple[FloatND, Counter]:  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
     """Add the best next-period value of every target to the wealth grid.
 
     `next_regime_to_V_arr` is the engine's target-value channel: one stored
@@ -932,7 +932,7 @@ class _TargetValueArgumentBuilder:
         context = solve_context(context)
         state_action_space = context.state_action_space
         continuation = cast(
-            "Counter",  # noqa: PAN006 - Counter is the concrete continuation dataclass, not collections.Counter.
+            "Counter",  # noqa: LCM002 - Counter is the concrete continuation dataclass, not collections.Counter.
             context.next_regime_to_continuation[self.regime_name],
         )
         return frozendict(

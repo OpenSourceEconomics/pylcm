@@ -43,11 +43,11 @@ jobs:
         # The hook is pixi-backed and therefore runs here rather than on
         # pre-commit.ci, alongside the other static repository contract.
         run: pixi run -e type-checking prek run keyword-only-convention --all-files
-      - name: Enforce precise annotations
+      - name: Require domain aliases and type arguments
         shell: bash {0}
-        # Every annotation under `src/`, `tests/`, `benchmarks/` and the docs names a
-        # precise type, or carries a `# noqa: PANxxx - <reason>`.
-        run: pixi run -e type-checking prek run precise-annotations --all-files
+        # Every annotation under `src/`, `tests/`, `benchmarks/` and the docs, or it
+        # carries a `# noqa: LCMxxx - <reason>`.
+        run: pixi run -e type-checking prek run lcm-annotations --all-files
       - name: Take positions from names, not a mapping's order
         shell: bash {0}
         # No mapping view under `src/` feeds a splat, a tuple or list, an array
@@ -75,7 +75,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          # `notebook-cell-source-format` is a script in this submodule.
+          # `notebook-cell-source-format`, `precise-annotations` and
+          # `immutability` are scripts in this submodule.
           submodules: true
       - uses: prefix-dev/setup-pixi@v0.11.4
         with:
@@ -95,7 +96,7 @@ jobs:
           pixi run -e type-checking prek run --all-files --stage pre-push
           candidate-certificate-seals candidate-certificate-anchors
           pixi-lock-check ci-workload-manifest-format notebook-cell-source-format
-          immutable-boundaries
+          precise-annotations immutability
   # A required status check matches by exact check-run name, and `name:` above
   # overrides what gets reported -- so branch protection's context `ty` never
   # matched `Run ty on the codebase on 3.15` and sat "Expected -- Waiting for

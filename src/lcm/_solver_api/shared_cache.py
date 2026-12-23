@@ -137,7 +137,7 @@ class SharedCache[K, V]:
     def _keep_as_most_recent(self, *, key: K, entry: V) -> None:
         """Store `entry` as the most recently used, within the bounds; lock held."""
         if not self._is_bounded():
-            self._entries = self._entries | {key: entry}
+            self._entries = self._entries | {key: entry}  # noqa: IMM007 - cache: replaces a frozen snapshot of the entries under the lock
             return
         recency = (*(other for other in self._recency if other != key), key)
         if self._max_entries is not None:
@@ -148,17 +148,17 @@ class SharedCache[K, V]:
             while recency and total > self._max_weight:
                 total -= self._weight(entries[recency[0]])
                 recency = recency[1:]
-        self._entries = frozendict({other: entries[other] for other in recency})
-        self._recency = recency
+        self._entries = frozendict({other: entries[other] for other in recency})  # noqa: IMM007 - cache: replaces a frozen snapshot of the entries under the lock
+        self._recency = recency  # noqa: IMM007 - cache: replaces a frozen snapshot of the entries under the lock
 
     def discard(self, *, selected: Callable[[K], bool]) -> None:
         """Drop every entry whose key `selected` accepts."""
         with self._lock:
-            self._entries = frozendict(
+            self._entries = frozendict(  # noqa: IMM007 - cache: replaces a frozen snapshot of the entries under the lock
                 {
                     key: entry
                     for key, entry in self._entries.items()
                     if not selected(key)
                 }
             )
-            self._recency = tuple(key for key in self._recency if not selected(key))
+            self._recency = tuple(key for key in self._recency if not selected(key))  # noqa: IMM007 - cache: replaces a frozen snapshot of the entries under the lock

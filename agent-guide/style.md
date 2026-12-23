@@ -103,42 +103,41 @@ and grid kind (`ContinuousState`, `DiscreteState`, `ContinuousAction`,
 `agent-guide/model-interface.md`). `tools/rewrite_role_annotations.py` rewrites a tree
 that misses them.
 
-`object` and `Any` are for slots that genuinely hold unrelated types. The
-`precise-annotations` hook (`tests/ci/precise_annotations.py`) checks every annotation
-under `src/`, `tests/`, `benchmarks/` and in the `docs/` notebooks, string
-annotations and `cast` targets
-included:
+`object` and `Any` are for slots that genuinely hold unrelated types. Two hooks check
+every annotation under `src/`, `tests/` and `benchmarks/`, string annotations and `cast`
+targets included; the second also checks the notebooks in `docs/`.
+
+The shared `precise-annotations` hook
+(`.ai-instructions/hooks/precise_annotations.py`):
 
 - `PAN001` / `PAN002` ⇒ `object` / `Any` in an annotation
-- `PAN003` ⇒ a bare `str` on a regime, state, action, function, qualified or parameter
+- `PAN003` ⇒ an alias not written as a `type X = ...` statement
+- `PAN004` ⇒ a jaxtyping shape whose quotes ruff's UP037 removes, after which jaxtyping
+  fails when the annotation is evaluated. Write `type Values = Float[Array, "n"]` and
+  annotate with `Values`
+- `PAN005` ⇒ a `# noqa: PANxxx` on a line that reports no `PANxxx`
+
+The project's own `lcm-annotations` hook (`tests/ci/lcm_annotations.py`):
+
+- `LCM001` ⇒ a bare `str` on a regime, state, action, function, qualified or parameter
   name; on a target, source or argument name it asks for a domain alias picked by hand
-- `PAN006` ⇒ a generic without its type arguments (`Callable`, `dict`, `type`, ...),
-  which leaves them `Any`
-- `PAN007` ⇒ an alias not written as a `type X = ...` statement
-- `PAN008` ⇒ a `# noqa: PANxxx` on a line that reports no `PANxxx`
-- `PAN009` ⇒ an import from a typing module (`typing`, `collections.abc`, `types`,
-  `jaxtyping`, ...) inside a function or class; the checks resolve names through the
-  module-level imports only
-- `PAN010` ⇒ a jaxtyping dtype with a shape (`Float[Array, "n"]`, any jaxtyping class
-  but `PyTree`) outside the value of a type alias; ruff's UP037 removes the quotes of
-  an inline shape and jaxtyping then fails when the annotation is evaluated. Write
-  `type Values = Float[Array, "n"]` and annotate with `Values`
+- `LCM002` ⇒ a builtin or standard-library generic without its type arguments
+  (`Callable`, `dict`, `type`, ...), which leaves them `Any`
+- `LCM003` ⇒ a `# noqa: LCMxxx` on a line that reports no `LCMxxx`
+- `LCM004` ⇒ `object` or `Any` in a notebook
 
-Two placements are exempt by rule:
+One placement is exempt by rule: `object` in a parameter whose type the data model
+fixes, that is, every parameter of a comparison or containment dunder (`__eq__`,
+`__contains__`, ...), `__setattr__`'s `value` and `__deepcopy__`'s `memo`.
 
-- `object` in a parameter whose type the data model fixes: every parameter of a
-  comparison or containment dunder (`__eq__`, `__contains__`, ...), `__setattr__`'s
-  `value` and `__deepcopy__`'s `memo`
-- `object` or `Any` in an alias of the `else:` branch of `if TYPE_CHECKING:`, the
-  runtime fallback the beartype claw sees, when a comment directly above it, or above
-  the run of fallbacks it belongs to, gives the reason
+The runtime fallback that the beartype claw sees, in the `else:` branch of
+`if TYPE_CHECKING:`, needs a `# noqa` with its reason:
 
 ```python
 if TYPE_CHECKING:
     from _lcm.solution.model_authority import SolutionAuthority
 else:
-    # The authority imports this module, so the claw sees a wide fallback.
-    type SolutionAuthority = object
+    type SolutionAuthority = object  # noqa: PAN001 - the authority imports this module
 ```
 
 Write the fallback as `object`, not `Any`: beartype cannot build a check for a union

@@ -47,12 +47,12 @@ if TYPE_CHECKING:
 else:
     # Beartype evaluates dataclass fields even with init=False. Importing the
     # engine or model here would re-enter the partially initialized solver API.
-    type _EngineView = object
-    type _ConsumedViews = object
+    type _EngineView = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _ConsumedViews = object  # noqa: PAN001 - runtime fallback, explained in the comment above
     # Inspect the exact container before a type checker can read a lazy value or
     # hash an unvalidated omission key.
-    type _SolutionValuesInput = object
-    type _SolutionOmissionsInput = object
+    type _SolutionValuesInput = object  # noqa: PAN001 - runtime fallback, explained in the comment above
+    type _SolutionOmissionsInput = object  # noqa: PAN001 - runtime fallback, explained in the comment above
 
 
 def _is_value_table(
