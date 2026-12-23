@@ -493,7 +493,7 @@ def _cast_leaves_to_canonical_dtype[W: CanonicalArrayWriter | None](  # noqa: C9
     raise InvalidParamsError(msg)
 
 
-def fail_if_params_are_traced(params: UserParams) -> None:
+def fail_if_params_are_traced(params: FlatParams) -> None:
     """Refuse parameters without a value, as inside `jax.grad` or `jax.jit`."""
     for path, leaf in jax.tree_util.tree_leaves_with_path(params):
         if isinstance(leaf, jax.core.Tracer):

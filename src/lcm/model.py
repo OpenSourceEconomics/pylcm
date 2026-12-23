@@ -6973,7 +6973,6 @@ class Model:
         the dtype cast walks a uniform tree (no `pd.Series` to special-
         case).
         """
-        fail_if_params_are_traced(params)
         group_params = {
             name: value for name, value in params.items() if name in self.shocks
         }
@@ -6988,6 +6987,7 @@ class Model:
             template=self._params_template,
             required=True,
         )
+        fail_if_params_are_traced(flat_params)
         # The caller's NumPy leaves stay the caller's: the call holds read-only
         # copies from here on.
         flat_params = _read_only_host_leaves(flat_params)
@@ -7059,6 +7059,7 @@ class Model:
                     ),
                 ),
             )
+            fail_if_params_are_traced(group_flat_params)
             correlation_support = {
                 name: self.shocks[name].validate_runtime_correlation(
                     correlation=cast("Float2D | np.ndarray", slots["corr"])
