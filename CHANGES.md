@@ -21,6 +21,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   Before, two candidates whose distances from the default round to the same number
   could be taken in the wrong order, also under `tie` alone.
 
+### A period that reads no value of a discrete action solves with `GridSearch`
+
+- A period whose functions, constraints and active transitions read none of an action's
+  values still maximizes over that action's grid. The hard maximum is unchanged; the EV1
+  smoothed maximum adds `scale * log(n_values)` for the action instead of failing with
+  `KeyError` while lowering the period.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,

@@ -4876,6 +4876,7 @@ def _prepare_numerical_solution_phase(
             )
         decision_Q_and_F = functools.partial(
             _build_Q_and_F_per_period,
+            action_names=state_action_space.action_names,
             constraint_order=routing.evaluated_names,
             phase_name="solution",
             bound_specs=tuple(
@@ -6323,6 +6324,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         )
         decision_Q_and_F = functools.partial(
             _build_Q_and_F_per_period,
+            action_names=state_action_space.action_names,
             constraint_order=constraint_order,
             phase_name="simulation",
             bound_specs=tuple(
@@ -10423,6 +10425,7 @@ class _GroupedQAndF:
 
 def _build_Q_and_F_per_period(
     *,
+    action_names: tuple[ActionName, ...] = (),
     constraint_order: tuple[str, ...],
     phase_name: PhaseName,
     active_periods: tuple[int, ...],
@@ -10468,6 +10471,9 @@ def _build_Q_and_F_per_period(
     exactly as an age-invariant model.
 
     Args:
+        action_names: Every action the regime declares, so each closure takes the
+            full action product even in a period that reads none of an action's
+            values.
         constraint_order: Active constraints in declaration order.
         active_periods: The source regime's active periods (the periods built).
         phase_reachability: Static graph for this phase.
@@ -10578,6 +10584,7 @@ def _build_Q_and_F_per_period(
             }
         )
         built[key] = get_Q_and_F_collective(
+            action_names=action_names,
             constraint_order=constraint_order,
             phase_name=phase_name,
             bound_specs=bound_specs,

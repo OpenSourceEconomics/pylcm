@@ -1234,6 +1234,7 @@ def get_Q_and_F_collective(
     count_raise_landings: bool = False,
     bound_specs: tuple[PostDecisionBoundSpec, ...] = (),
     lottery_contraction_source: LotteryContractionSource | None = None,
+    action_names: tuple[ActionName, ...] = (),
 ) -> QAndFFunction:
     """Non-terminal (Q, F) for a collective regime — per-member continuation.
 
@@ -1311,6 +1312,9 @@ def get_Q_and_F_collective(
             from it is read as an ordinary value function.
         count_raise_landings: Whether the kernel counts raw raise-rule landings,
             as in `get_Q_and_F`.
+        action_names: Every action the regime declares. The kernel always
+            advertises them, so a period whose flow reads no value of an action
+            still evaluates that action's axis in the maximization.
 
     Returns:
         A function computing the stacked per-member state-action values
@@ -1409,7 +1413,7 @@ def get_Q_and_F_collective(
     arg_names_of_Q_and_F = _get_arg_names_of_Q_and_F(
         deps=(utilities_and_F, *continuation_deps),
         include=frozenset(
-            {"next_regime_to_V_arr", "period", "age"}
+            {"next_regime_to_V_arr", "period", "age", *action_names}
             | flat_param_names
             | continuation_arg_names
             | _build_W_kwargs.arg_names
