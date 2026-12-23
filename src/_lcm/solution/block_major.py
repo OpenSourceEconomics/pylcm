@@ -12,8 +12,8 @@ every period of the component is solved before the next code starts:
   functions, parameters, transitions, grids, labels and fingerprints are the
   model's own, and the code keeps its value.
 - `ComponentSchedule` runs one component through `backward_induction.solve`,
-  sharing the model's `ExecutableCache` across components and solves, so every
-  component runs the executables the first one compiled.
+  sharing the model's `ExecutableCache` across components and solves. Each
+  component reuses the programs already compiled for its lowering keys.
 - `RetainedComponentValues` copies a finished component's values to the host
   and deletes its device buffers. Its `ComponentCoverage` publishes a complete
   result only once every code is covered exactly once over the whole solved
@@ -1006,9 +1006,9 @@ class ComponentSchedule:
 
     Every component calls the ordinary backward-induction engine with the same
     arguments except the component view of the regimes, and shares the model's
-    executable cache, so codes after the first compile nothing. A component's
-    device values belong to the schedule until they are retained; whatever
-    fails while they are alive, they are deleted before the error propagates.
+    executable cache. The component code is a runtime operand. The schedule
+    owns each component's device values until retention and deletes them
+    before propagating an error.
     The schedule holds no retained value: the loop that solves the codes
     carries them in its `ComponentProgress`.
     """
@@ -1043,9 +1043,9 @@ class ComponentSchedule:
             budget_bytes: The model's device budget, for full materialization.
             solve: `backward_induction.solve` bound to every argument but the
                 regimes and the executable cache.
-            executable_cache: The model's compiled programs. Every component
-                runs and adds to them, so neither a later code nor a later solve
-                compiles a program again.
+            executable_cache: The model's compiled solve programs. Components
+                reuse matching entries and add missing ones. Changing grid
+                support in the parameters can change every lowering key.
             logger: Logger receiving the retention record at debug level.
             codes: The codes to solve, or `None` for every code. A selection
                 solves its codes in grid order; its retention holds those codes
