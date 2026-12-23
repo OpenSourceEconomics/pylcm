@@ -236,6 +236,12 @@ Functions retained only for reporting use the same parameter rules. Declare them
 this template and must be supplied even when solving without reporting those functions.
 See [Output-only functions](defining_models.md#output-only-functions).
 
+## Parameters Need Values
+
+`solve` and `simulate` read the values of the parameters, so they cannot run inside
+`jax.grad`, `jax.jit` or `jax.vmap`. In an estimation, use an optimizer that needs no
+derivatives or computes them by finite differences.
+
 ## See Also
 
 - [Defining Models](defining_models.md) — the `Model` constructor and `fixed_params`

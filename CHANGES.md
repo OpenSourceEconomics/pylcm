@@ -14,6 +14,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   had such a name or moved to a regime with such a name, building the model stopped with
   a `KeyError`.
 
+### Clear error for `solve` inside a JAX transformation
+
+- `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
+  `jax.vmap`. They now raise an `InvalidParamsError` that names the parameter and says
+  so. Before, they stopped with JAX's `TracerArrayConversionError`.
+
 ### The example models solve with `FactoredGridSearch`
 
 - `lcm_examples.mahler_yum_2024` declares `FactoredGridSearch()` on `WORKING_REGIME`,

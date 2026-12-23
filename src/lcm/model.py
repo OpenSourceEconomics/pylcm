@@ -90,6 +90,7 @@ from _lcm.params.numeric_roles import NumericRole, template_roles
 from _lcm.params.processing import (
     broadcast_to_template,
     cast_params_to_canonical_dtypes,
+    fail_if_params_are_traced,
     materialize_granular_transition_params,
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
@@ -6973,6 +6974,7 @@ class Model:
         the dtype cast walks a uniform tree (no `pd.Series` to special-
         case).
         """
+        fail_if_params_are_traced(params)
         group_params = {
             name: value for name, value in params.items() if name in self.shocks
         }
