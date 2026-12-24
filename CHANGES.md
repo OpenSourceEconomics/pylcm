@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A repeated call starts from the widths the first call admitted
+
+- Under a device-memory budget that refuses a program's full width, `solve` and
+  `simulate` no longer repeat the width search on every call. The model keeps the widths
+  its most recent plans admitted. A call with the same programs, budget, width policy,
+  devices and bytes kept on the device evaluates each program once, at the kept width,
+  and still admits it against the budget. If any of these differs, the widths are
+  searched again, so the selected widths are those of a first call (#657).
+- The search of a first call no longer compares each refused width with every program
+  evaluated before it.
+
 ### Names of regimes and states that contain `next_` (breaking)
 
 - The name of a regime or a state must not start with `next_`, because this prefix marks

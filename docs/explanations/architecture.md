@@ -493,7 +493,9 @@ concerns that the solve and simulate loops only consume:
 - **Scheduling.** `scheduler.py` turns the resolved programs into waves and fixes
   physical buffer lifetime once the ledger closes a count.
 - **Budget and width.** `execution_plan.py` resolves the device-memory budget and
-  `workspace_planning.py` selects the widest workspace widths that fit inside it.
+  `workspace_planning.py` selects the widest workspace widths that fit inside it. A
+  model keeps the widths its recent plans admitted, so a call with the same programs,
+  budget, width policy and resident bytes evaluates each core once, at the kept width.
 
 ### The transfer catalogue has six kinds
 
