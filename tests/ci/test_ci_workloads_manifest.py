@@ -765,3 +765,44 @@ def test_coverage_manifest_requires_the_exact_nonempty_population(
         (directory / "coverage.xml").write_text("<coverage/>\n")
     monkeypatch.setattr(ci_workloads, "coverage_contributors", lambda: expected)
     assert check_coverage_manifest.main([str(tmp_path)]) == expected_exit
+
+
+@pytest.mark.parametrize(("stray", "expected_exit"), [(False, 0), (True, 1)])
+def test_check_refuses_a_file_its_step_does_not_pass_to_pytest(
+    *,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    stray: bool,
+    expected_exit: int,
+) -> None:
+    """A file assigned to a step whose command does not select it fails `--check`.
+
+    The case without a stray file is the committed manifest against the committed
+    workflow, so it also fails while the repository holds such an assignment.
+    """
+    from tests.ci.generate_ci_workloads import main  # noqa: PLC0415
+
+    for path in (_REPO_ROOT / "tests").rglob("test_*.py"):
+        copy = tmp_path / path.relative_to(_REPO_ROOT)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.touch()
+    workflow = tmp_path / _WORKFLOW_PATH.relative_to(_REPO_ROOT)
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text(_workflow_text(), encoding="utf-8")
+    manifest = json.loads(ci_workloads.MANIFEST_PATH.read_text(encoding="utf-8"))
+    if stray:
+        invocation = next(
+            inv
+            for inv in manifest["invocations"]
+            if inv["id"] == "eight-device-agent-parallel-model-fp64-linux"
+        )
+        invocation["files"].append("tests/simulation/test_agent_batching.py")
+    (tmp_path / "tests/ci/ci-workloads.json").write_text(
+        ci_workloads.dump_manifest(manifest), encoding="utf-8"
+    )
+
+    exit_code = main(["--check", "--repo-root", str(tmp_path)])
+
+    output = capsys.readouterr().out
+    assert exit_code == expected_exit, output
+    assert ("tests/simulation/test_agent_batching.py" in output) is stray

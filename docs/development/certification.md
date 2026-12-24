@@ -243,9 +243,10 @@ pixi run -e tests-cpu python -m tests.ci.generate_ci_workloads --check
 
 The first call registers every unaccounted test file in `general_shard_universe` and
 `unweighted_files` and re-derives the `files` list of every general shard. The second
-exits non-zero whenever the committed manifest differs from regeneration, which is how
-you check a manifest you did not just write. Both leave `frozen_head`, the observed
-weights, the exclusion list, the shard counts and every non-general lane untouched.
+exits non-zero whenever the committed manifest differs from regeneration, or lists a
+file under a `cpu.yml` step that does not pass it to pytest, which is how you check a
+manifest you did not just write. Both leave `frozen_head`, the observed weights, the
+exclusion list, the shard counts and every non-general lane untouched.
 
 A new `cpu.yml` invocation is a different change and stays a reviewed hand edit, checked
 by `tests/ci/test_cpu_workflow_contract.py`.

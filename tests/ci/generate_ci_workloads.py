@@ -42,19 +42,26 @@ Exit codes:
 
 - `0` ⇒ the manifest already accounts for every test file (or, without
   `--check`, it was rewritten to)
-- `1` ⇒ under `--check`, regeneration would change the committed manifest
+- `1` ⇒ under `--check`, regeneration would change the committed manifest, or an
+  invocation lists a file that its `cpu.yml` step does not pass to pytest. No
+  regeneration repairs the second: correct the invocation or the step by hand
 """
 
 import argparse
 import glob
 import json
+import re
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+import yaml
 
 from tests.ci import ci_workloads
+from tests.ci._workflow_types import Workflow
+from tests.ci.cpu_suite_invocations import cpu_suite_invocation_argvs
 from tests.ci.shard_test_files import (
     general_shard_files,
     weighted_shard_report,
@@ -74,6 +81,51 @@ def unaccounted_test_files(
     selected = {file_ for inv in manifest["invocations"] for file_ in inv["files"]}
     excluded = set(manifest["excluded_files"])
     return tuple(sorted(present - selected - excluded))
+
+
+def files_not_passed_to_pytest(
+    *, manifest: ci_workloads.WorkloadManifest, workflow: Workflow
+) -> tuple[tuple[str, str], ...]:
+    """Return `(invocation id, file)` for files their step does not pass to pytest.
+
+    A step passes a file by naming it, one of its node ids or a directory above
+    it, unless the same command ignores it. A step that runs the files
+    `tests.ci.shard_test_files` prints passes the directory it shards. A step
+    `cpu.yml` does not have passes nothing.
+    """
+    run_blocks = {
+        (job_name, step.get("name", "")): step.get("run", "")
+        for job_name, job in workflow["jobs"].items()
+        for step in job.get("steps", ())
+    }
+    return tuple(
+        (inv["id"], file_)
+        for inv in manifest["invocations"]
+        for file_ in inv["files"]
+        if not _passes_file(
+            run_text=run_blocks.get((inv["job"], inv["step"]), ""), file_=file_
+        )
+    )
+
+
+def _passes_file(*, run_text: str, file_: str) -> bool:
+    """Return whether a pytest command of one `run:` block selects `file_`."""
+    sharded = re.findall(
+        r"tests\.ci\.shard_test_files\s+(tests\S*)", run_text.replace("\\\n", " ")
+    )
+    for argv in cpu_suite_invocation_argvs(run_text):
+        targets = [arg.split("::", 1)[0] for arg in argv]
+        if "${files[@]}" in argv:
+            targets += sharded
+        ignored = [
+            arg.removeprefix("--ignore=") for arg in argv if arg.startswith("--ignore=")
+        ]
+        path = PurePosixPath(file_)
+        if any(path.is_relative_to(t) for t in targets if t.startswith("tests")) and (
+            not any(path.is_relative_to(name) for name in ignored)
+        ):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -265,6 +317,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             measured=leg_weights_from_junit(repo_root=repo_root, junit_paths=reports),
             junit_source=args.junit_source,
         )
+    if args.check:
+        workflow = yaml.safe_load(
+            (repo_root / ".github/workflows/cpu.yml").read_text(encoding="utf-8")
+        )
+        stray = files_not_passed_to_pytest(manifest=manifest, workflow=workflow)
+        if stray:
+            sys.stdout.write(
+                "files assigned to a cpu.yml step that does not pass them to pytest:\n"
+                + "".join(f"  {id_}: {file_}\n" for id_, file_ in stray)
+                + "Remove them from the invocation and run this tool without "
+                "--check, or name them in the step.\n"
+            )
+            return 1
     additions = tuple(args.add) or unaccounted_test_files(
         repo_root=repo_root, manifest=manifest
     )
