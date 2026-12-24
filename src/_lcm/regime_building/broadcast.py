@@ -331,6 +331,7 @@ def prune_broadcast_variables(
     laws: RegimeLaws,
     broadcast_variables: frozendict[RegimeName, frozenset[StateOrActionName]],
     koopmans_aggregator: UserFunction,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     ages: TimeAxis | None = None,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
     discrete_names: frozenset[str] = frozenset(),
@@ -357,6 +358,9 @@ def prune_broadcast_variables(
         koopmans_aggregator: The model-level Bellman aggregator, used as a
             reachability root in every non-terminal regime that declares none
             of its own.
+        visited_periods_by_regime: Per regime, the periods an agent can be in
+            it, where the simulation slice is resolved; a regime without any
+            falls back to its coverage.
         ages: The model's `AgeGrid`, used to convert a representative period
             to an age before resolving `AgeSpecializedFunction` markers.
             `None` skips resolution (no marker can appear then).
@@ -383,6 +387,7 @@ def prune_broadcast_variables(
         koopmans_aggregator=koopmans_aggregator,
         ages=ages,
         active_periods_by_regime=active_periods_by_regime,
+        visited_periods_by_regime=visited_periods_by_regime,
         discrete_names=discrete_names,
     )
     reachable_targets = _reachable_targets(user_regimes=user_regimes, laws=laws)
@@ -580,6 +585,7 @@ def split_post_decision_states(
     discrete_names: frozenset[str],
     laws: RegimeLaws,
     koopmans_aggregator: UserFunction,
+    visited_periods_by_regime: frozendict[RegimeName, tuple[int, ...]],
     ages: TimeAxis | None = None,
     active_periods_by_regime: frozendict[RegimeName, tuple[int, ...]] | None = None,
 ) -> tuple[
@@ -608,6 +614,9 @@ def split_post_decision_states(
             derived categoricals. A process can feed a categorical code read.
         laws: Each regime's law, by regime name.
         koopmans_aggregator: The model-level Bellman aggregator.
+        visited_periods_by_regime: Per regime, the periods an agent can be in
+            it, where the simulation slice is resolved; a regime without any
+            falls back to its coverage.
         ages: The model's time axis, used to resolve age-specialized functions.
         active_periods_by_regime: The per-regime coverage.
 
@@ -646,10 +655,11 @@ def split_post_decision_states(
                 kept=every_state_kept,
                 discrete_names=discrete_names,
                 ages=ages,
-                active_periods=(
-                    None
-                    if active_periods_by_regime is None
-                    else active_periods_by_regime.get(name, ())
+                active_periods=_representative_periods(
+                    regime_name=name,
+                    phase_name=phase_name,
+                    active_periods_by_regime=active_periods_by_regime,
+                    visited_periods_by_regime=visited_periods_by_regime,
                 ),
             )
         if unread := {
