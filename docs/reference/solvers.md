@@ -547,6 +547,17 @@ prerequisite. The structural probes run only when `probe_schedule` selects them:
 `"never"` (the default) skips them, `"first_solve"` runs them once per model and
 `"every_solve"` on every parameter draw.
 
+A choice may lead to liquid wealth outside the next period's liquid grid. Below the first
+grid point NBEGM continues the value along the first segment of the grid, also when a
+declared jump lies below that point. There are two exceptions. If one of the first two
+points is infeasible, the first value is held. The first value is also held if liquid
+wealth is the only state and a declared jump lies between the first two points or on the second; values
+are then too high for agents who choose to land below the grid, so put a grid point
+between the first point and the jump. With a further state, NBEGM follows the first
+segment across the jump. Above the last grid point the last value is held. Start the
+liquid grid at or below the lowest wealth that the borrowing limit allows next period;
+see [Values outside a state grid](../user_guide/grids.md#values-outside-a-state-grid).
+
 Named current-IID shocks in an NB-EGM regime are solved on the node-state axis; see
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
 

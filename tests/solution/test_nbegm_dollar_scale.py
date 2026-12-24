@@ -12,6 +12,7 @@ and leave a corner-only policy the solve still reports as successful.
 import jax.numpy as jnp
 import numpy as np
 
+from _lcm.egm.interp import interp_on_padded_grid
 from _lcm.egm.nbegm_step import nbegm_multi_interval_step
 from tests.solution._crra_preferences import crra_preferences
 from tests.solution._nbegm_step_helpers import dense_brute_value
@@ -63,10 +64,10 @@ def test_dollar_scaled_marginals_match_the_dense_oracle() -> None:
     expected = dense_brute_value(
         liquid_grid=jnp.asarray(liquid_grid),
         coh_of_liquid=lambda liquid: liquid,
-        next_value_of_liquid=lambda liquid: jnp.interp(
-            liquid,
-            jnp.asarray(liquid_grid),
-            jnp.asarray(liquid_grid) ** (1.0 - CRRA) / (1.0 - CRRA),
+        next_value_of_liquid=lambda liquid: interp_on_padded_grid(
+            x_query=liquid,
+            xp=jnp.asarray(liquid_grid),
+            fp=jnp.asarray(liquid_grid) ** (1.0 - CRRA) / (1.0 - CRRA),
         ),
         crra=CRRA,
         discount_factor=jnp.asarray(DISCOUNT_FACTOR),

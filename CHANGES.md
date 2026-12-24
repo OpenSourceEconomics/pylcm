@@ -58,6 +58,25 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   support it. It now builds these functions only at ages at which agents can be in the
   regime.
 
+### `NBEGM` values below the first grid point
+
+- `NBEGM` continues the next period's value along the first segment of the liquid grid
+  when a choice leads to wealth below the first grid point, as `off_grid="extrapolate"`
+  promises. It used to hold the value of the first grid point. An agent who saved
+  nothing was credited with the wealth of that point, and values were too high.
+- Affected are regimes solved with `NBEGM` whose only state is the liquid state and whose
+  liquid grid starts above the lowest wealth a choice can reach, for example a grid from
+  1 with a borrowing limit of 0. Solve such models again. Regimes with a further state,
+  and grids that start at or below that lowest wealth, are not affected.
+- In regimes whose only state is the liquid state, the value of the first grid point is
+  still held if a declared jump lies between the first two grid points or on the second. Values are then
+  too high for agents who choose to land below the grid. Put a grid point between the
+  first point and the jump.
+- Extrapolation remains an approximation. Start the liquid grid at or below the lowest
+  wealth that the borrowing limit allows next period, or declare `off_grid="raise"` to
+  be told about next states outside the grid. Above the last grid point `NBEGM` still
+  holds the last value.
+
 ### `FactoredGridSearch` accepts regime functions that return several arrays
 
 - A regime function may return a tuple or another pytree of arrays for other functions
