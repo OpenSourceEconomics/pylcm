@@ -8,7 +8,6 @@ import ast
 from dataclasses import dataclass
 import functools
 import hashlib
-import marshal
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Never, TypedDict
@@ -17,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from _lcm_regime_finder.callable_identity import (
+    _code_digest,
     resolve_callable,
 )
 from _lcm_regime_finder.model_snapshot import (
@@ -79,6 +79,20 @@ def with_helper_default(history: int) -> int:
     return helper_default()
 
 
+def _shares_a_window(values: tuple[int, ...]) -> tuple[tuple[int, ...], str]:
+    return values[1:3], "a constant with spaces"
+
+
+def test_a_code_digest_ignores_other_references_to_the_code() -> None:
+    """A function keeps its digest while something else holds parts of its code."""
+    before = _code_digest(_shares_a_window)
+    code = _shares_a_window.__code__
+    held = (code.co_consts, *code.co_consts, code.co_varnames, code.co_linetable)
+    while_held = _code_digest(_shares_a_window)
+    del held
+    assert while_held == before
+
+
 @dataclass
 class BoundHelper:
     shift: int
@@ -98,9 +112,7 @@ def test_custom_alias_where_has_actual_helper_identity() -> None:
     assert (target["kind"]) == ("callable")
     assert (target["qualname"]) == (where.__qualname__)
     assert (target["module"]) == (where.__module__)
-    assert (target["code_sha256"]) == (
-        hashlib.sha256(marshal.dumps(where.__code__)).hexdigest()
-    )
+    assert (target["code_sha256"]) == _code_digest(where)
     assert (target["source_sha256"]) == (
         hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     )

@@ -11,7 +11,7 @@ import functools
 from inspect import Signature
 from types import CodeType, FunctionType, ModuleType, UnionType
 from typing import TypeAliasType
-from .callable_identity import _code_digest, note_lost_source
+from .callable_identity import _code_bytes, _code_digest, note_lost_source
 from .records import JSONValue
 
 NATIVE_INPUT_TYPES = frozenset({
@@ -286,7 +286,6 @@ def inspect_native_input_authority(value: object, raw: object) -> dict[str, JSON
                                file_sha256=authority['file_sha256']):
         return None
     import hashlib
-    import marshal
     result: dict[str, JSONValue] = {
         'class_source': authority, 'call_code_contract': 'compiled-native-source-code/v1',
         'call_code_sha256': _code_digest(raw),
@@ -638,7 +637,6 @@ def inspect_native_schedule_authority(value: object, raw: object) -> dict[str, J
     import builtins
     import hashlib
     import inspect
-    import marshal
     import sys
     import textwrap
 
@@ -744,7 +742,6 @@ def inspect_temporal_input_authority(
     import builtins
     import hashlib
     import inspect
-    import marshal
     from pathlib import Path
     import sys
     import textwrap
@@ -782,8 +779,8 @@ def inspect_temporal_input_authority(
         if len(found) != 1:
             return None
         template = found[0]
-        actual_code = marshal.dumps(value.__code__.replace(co_filename='<native-temporal>'))
-        template_code = marshal.dumps(template.replace(co_filename='<native-temporal>'))
+        actual_code = _code_bytes(value.__code__.replace(co_filename='<native-temporal>'))
+        template_code = _code_bytes(template.replace(co_filename='<native-temporal>'))
         if (actual_code != template_code or value.__globals__ is not vars(module)
                 or value.__code__.co_freevars != ('defaults', 'func', 'names', 'parameter_names', 'passes_period')):
             return None
