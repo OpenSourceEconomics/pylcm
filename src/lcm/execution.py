@@ -285,9 +285,10 @@ class ExecutionConfig:
 
     `BLOCK_MAJOR` requires a blocked state in `invariant_block_widths` that
     every regime carries; model construction refuses it otherwise. Simulating
-    from it requires the grouped forward route and an unbudgeted simulation
-    (`device_memory_bytes=None`); `simulate` refuses it otherwise. The
-    published values and simulated panels are those of the period-major route.
+    from it requires the grouped forward route; `simulate` refuses it otherwise.
+    A device budget covers the solve of one code and the simulation of its
+    agents beside that code's values. The published values and simulated panels are
+    those of the period-major route.
     """
 
     value_storage: Literal["device", "host"] | Path = "device"

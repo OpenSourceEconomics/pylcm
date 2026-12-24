@@ -15,7 +15,6 @@ import jax
 
 from _lcm.engine import Regime, placed_devices_for_ids
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
-from _lcm.execution.footprint import per_device_footprint
 from _lcm.execution.workspace_planning import (
     BOOTSTRAP_WIDTH_CAP,
     workspace_width_candidates,
@@ -45,6 +44,7 @@ from _lcm.simulation.programs import (
 )
 from _lcm.simulation.residency import (
     DeviceBufferFootprint,
+    declared_bytes_by_device,
     measure_buffer_footprint,
     resident_bytes_by_device,
     resolve_budget_devices,
@@ -55,7 +55,6 @@ from _lcm.solution.backward_induction import _abstract_value_key, _hashable_meta
 from _lcm.solution.host_values import (
     DeclaredValues,
     StoredPolicies,
-    StoredValues,
     is_device_read_view,
     planning_stand_in,
 )
@@ -153,7 +152,7 @@ def prepare_simulation_chunks(
     *,
     regimes: frozendict[RegimeName, Regime],
     flat_params: FlatParams,
-    values: StoredValues,
+    values: DeclaredValues,
     ages: TimeAxis,
     initial_conditions: InitialConditions,
     regime_names_to_ids: RegimeNamesToIds,
@@ -177,6 +176,10 @@ def prepare_simulation_chunks(
     `group_sizes` holds the number of real agents of each code when the
     regimes group agents by an invariant state: no candidate then exceeds the
     largest group, and each candidate is profiled for every group's chunks.
+
+    `values` given as `jax.ShapeDtypeStruct` descriptions are values the caller
+    places only while a chunk runs, such as one code's; every chunk is admitted
+    beside all of them.
     """
     runtime = values_by_position(mapping=regimes, position=lambda item: item.regime_id)[
         0
@@ -248,6 +251,19 @@ def prepare_simulation_chunks(
         live=memory.inputs,
         arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
+    )
+    unplaced = declared_bytes_by_device(
+        arrays=()
+        if is_device_read_view(values)
+        else tuple(
+            leaf
+            for leaf in jax.tree.leaves(values)
+            if isinstance(leaf, jax.ShapeDtypeStruct)
+        ),
+        devices=devices,
+    )
+    resident = frozendict(
+        {device: resident[device] + unplaced[device] for device in devices}
     )
     profiler = _ChunkProfiler(
         runtime=runtime,
@@ -366,7 +382,6 @@ def _prefetch_bytes(
     and policies while a period runs, so they sit beside that period's own reads.
     Every argument is a planning stand-in: nothing is read.
     """
-    by_id = {device.id: device for device in devices}
     active_by_period = forward_regimes_by_period(regimes=regimes, n_steps=n_steps)
     largest: dict[jax.Device, int] = {}
     for step in range(1, n_steps):
@@ -384,13 +399,7 @@ def _prefetch_bytes(
             for leaf in jax.tree.leaves((policies or {}).get(step, {}).get(name))
             if isinstance(leaf, jax.Array | jax.ShapeDtypeStruct)
         )
-        need: dict[jax.Device, int] = {}
-        for array in arrays:
-            footprint = per_device_footprint(array=array)
-            for device_id in footprint.device_ids:
-                if device_id in by_id:
-                    device = by_id[device_id]
-                    need[device] = need.get(device, 0) + footprint.bytes_per_device
+        need = declared_bytes_by_device(arrays=tuple(arrays), devices=devices)
         for device, bytes_ in need.items():
             largest[device] = max(largest.get(device, 0), bytes_)
     return frozendict(largest)

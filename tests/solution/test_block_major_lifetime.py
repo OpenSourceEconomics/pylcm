@@ -20,7 +20,7 @@ import logging
 import weakref
 from collections.abc import Hashable, Mapping
 from pathlib import Path
-from typing import Unpack
+from typing import Literal, Unpack
 
 import jax
 import jax.numpy as jnp
@@ -29,8 +29,14 @@ import pytest
 
 import tests.conftest as test_config
 from _lcm.execution.core_program import core_program_graph
+from _lcm.simulation import residency
+from _lcm.simulation import simulate as simulation
+from _lcm.simulation.agent_groups import ComponentProgress
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory
 from _lcm.solution import backward_induction, block_major
-from _lcm.typing import HostArray, PytreeValue
+from _lcm.solution.host_values import StoredValues
+from _lcm.typing import FootprintTree, HostArray, PytreeValue
 from lcm import (
     AgeGrid,
     AgeRange,
@@ -87,11 +93,17 @@ def _config(
     )
 
 
+# Fixed widths lower the same programs with and without a budget, which makes their
+# results comparable byte for byte.
+_FIXED_WIDTHS = frozendict({"cell": 2, "action_product": 2})
+
+
 def _life_cycle_model(
     *,
     schedule: InvariantBlockSchedule | None,
     budget: int | None = None,
     pref_law: Phased | None = None,
+    axis_widths: Mapping[str, int] = frozendict({}),
 ) -> Model:
     """The grouped-simulation life cycle with a typed dead regime."""
     model = life_cycle._model(typed_dead=True, pref_law=pref_law)
@@ -101,7 +113,9 @@ def _life_cycle_model(
         ages=model.ages,
         regime_id_class=life_cycle._RegimeId,
         initial_nodes={0: "work"},
-        execution_config=_config(schedule=schedule, budget=budget, agent_width=3),
+        execution_config=_config(
+            schedule=schedule, budget=budget, agent_width=3, axis_widths=axis_widths
+        ),
     )
 
 
@@ -862,7 +876,17 @@ def _long_affordable(
     return consumption <= wealth
 
 
-def _long_lived_model(*, schedule: InvariantBlockSchedule, budget: int | None) -> Model:
+# Fixed widths lower the same programs with and without a budget, so the budget
+# only decides what is admitted.
+_LONG_WIDTHS = frozendict({"cell": int(_LONG_WEALTH.n_points), "action_product": 2})
+
+
+def _long_lived_model(
+    *,
+    schedule: InvariantBlockSchedule,
+    budget: int | None,
+    axis_widths: Mapping[str, int] = _LONG_WIDTHS,
+) -> Model:
     """Many periods and types, few choices: retained values dominate the memory."""
     last_age = _LONG_AGES.exact_values[-1]
     pref_type = DiscreteGrid(category_class=_SixTypes)
@@ -891,12 +915,8 @@ def _long_lived_model(*, schedule: InvariantBlockSchedule, budget: int | None) -
                 "terminal": last_age - 1,
             }
         },
-        # Fixed widths lower the same programs with and without a budget, so
-        # the budget only decides what is admitted.
         execution_config=_config(
-            schedule=schedule,
-            budget=budget,
-            axis_widths={"cell": int(_LONG_WEALTH.n_points), "action_product": 2},
+            schedule=schedule, budget=budget, axis_widths=axis_widths
         ),
     )
 
@@ -963,15 +983,374 @@ def test_materializing_every_value_above_the_budget_is_refused_before_upload(
     assert assemblies.calls == [(0, "working")]
 
 
-def test_budgeted_block_major_simulation_is_refused_with_a_remedy() -> None:
-    """Chunk admission against per-code residency is not served; the call says so."""
-    model = _life_cycle_model(schedule=_BLOCK_MAJOR, budget=2**30)
-    params = life_cycle._params(typed_dead=True)
+def _long_initial(
+    *, codes: tuple[int, ...] = (0, 1, 2, 3, 4, 5, 0)
+) -> dict[str, np.ndarray]:
+    """Return agents of the long-lived model holding `codes`."""
+    n_agents = len(codes)
+    return {
+        "age": np.zeros(n_agents),
+        "wealth": np.linspace(1.0, 9.0, n_agents),
+        "pref_type": np.asarray(codes, dtype=np.int32),
+        "regime_id": np.zeros(n_agents, dtype=np.int32),
+    }
 
-    with pytest.raises(ExecutionPlanningError, match="device_memory_bytes=None"):
-        _simulate(
-            model=model, params=params, initial=life_cycle._initial(), solution=None
+
+def _simulated(
+    *,
+    model: Model,
+    params: UserParams,
+    initial: Mapping[str, np.ndarray],
+    combined: bool,
+) -> SimulationResult:
+    """Simulate while solving, or from a solution solved before."""
+    return _simulate(
+        model=model,
+        params=params,
+        initial=initial,
+        solution=None if combined else _solution(model=model, params=params),
+    )
+
+
+def _assert_same_result(*, got: SimulationResult, want: SimulationResult) -> None:
+    """Require the same panel and the same values, byte for byte."""
+    life_cycle._assert_panels_identical(got=got, want=want)
+    assert isinstance(got.solution, SolutionResult)
+    assert isinstance(want.solution, SolutionResult)
+    _assert_value_bytes_equal(got=got.solution.values, want=want.solution.values)
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+@pytest.mark.parametrize("codes", _POPULATIONS)
+def test_a_budgeted_block_major_simulation_equals_the_unbudgeted_one(
+    *, codes: tuple[int, ...], combined: bool
+) -> None:
+    """A budget decides what is admitted, not a value or an agent's outcome."""
+    params = life_cycle._params(typed_dead=True)
+    initial = life_cycle._initial(codes=codes)
+    budgeted, unbudgeted = (
+        _simulated(
+            model=_life_cycle_model(
+                schedule=_BLOCK_MAJOR, budget=budget, axis_widths=_FIXED_WIDTHS
+            ),
+            params=params,
+            initial=initial,
+            combined=combined,
         )
+        for budget in (2**30, None)
+    )
+
+    _assert_same_result(got=budgeted, want=unbudgeted)
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+def test_a_budget_below_all_values_simulates_one_code_at_a_time(
+    *, combined: bool
+) -> None:
+    """Admission charges one code's values, so all codes' need not fit together."""
+    budgeted, unbudgeted = (
+        _simulated(
+            model=_long_lived_model(schedule=_BLOCK_MAJOR, budget=budget),
+            params=_LONG_PARAMS,
+            initial=_long_initial(),
+            combined=combined,
+        )
+        for budget in (_long_value_bytes() // 2, None)
+    )
+
+    _assert_same_result(got=budgeted, want=unbudgeted)
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+def test_a_budget_below_one_code_and_one_chunk_is_refused_with_remedies(
+    *, combined: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One code's values fit the budget, but a chunk beside them does not.
+
+    The refusal names the budget and what to change, before any code is solved
+    or uploaded for the simulation.
+    """
+    # The solve of one code fits, and so does one chunk of this many agents on its
+    # own, but not the chunk beside the code's values.
+    n_agents = 250
+    budget = _long_value_bytes() // 6 * 9 // 5
+    model = _long_lived_model(
+        schedule=_BLOCK_MAJOR,
+        budget=budget,
+        axis_widths=frozendict({**_LONG_WIDTHS, "agent": n_agents}),
+    )
+    solution = None if combined else _solution(model=model, params=_LONG_PARAMS)
+    acquired: list[int] = []
+    for source in (
+        block_major.SolvingComponentValues,
+        block_major.UploadedComponentValues,
+    ):
+        monkeypatch.setattr(source, "acquire", acquired.append)
+
+    with pytest.raises(
+        ExecutionPlanningError, match=rf"(?s){budget} bytes\..*device_memory_bytes"
+    ):
+        _simulate(
+            model=model,
+            params=_LONG_PARAMS,
+            initial=_long_initial(codes=(0,) * n_agents),
+            solution=solution,
+        )
+    assert acquired == []
+
+
+def test_a_selected_code_with_one_chunk_offloads_what_admission_did_not_charge(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole population needs several chunks, the selected code one.
+
+    The chunk width was admitted for results leaving the device after each chunk,
+    so the single chunk's results leave it too.
+    """
+    offload = simulation.offload_chunk
+    offloaded: list[jax.Device] = []
+
+    def observed(
+        *,
+        tree: simulation.AgentChunkResults,
+        host_device: jax.Device,
+        memory: SimulationMemory | None,
+    ) -> tuple[simulation.AgentChunkResults, SimulationMemory | None]:
+        offloaded.append(host_device)
+        return offload(tree=tree, host_device=host_device, memory=memory)
+
+    monkeypatch.setattr(simulation, "offload_chunk", observed)
+    result, _ = _life_cycle_model(schedule=_BLOCK_MAJOR, budget=2**30)._simulate_codes(
+        params=life_cycle._params(typed_dead=True),
+        initial_conditions=life_cycle._initial(codes=(0, 0, 0, 0, 1)),
+        solution=None,
+        seed=7,
+        log_level="off",
+        component_codes=(1,),
+    )
+
+    assert result._agent_rows is not None
+    assert tuple(result._agent_rows) == (4,)
+    assert len(offloaded) == 1
+
+
+def test_placing_a_codes_values_needs_room_for_all_and_one_transfer() -> None:
+    """Three arrays of 40 bytes need 120 bytes and 40 bytes of transfer scratch."""
+    device = jax.devices()[0]
+    array = jax.ShapeDtypeStruct(
+        (10,),
+        np.dtype(np.int32),
+        sharding=jax.sharding.make_single_device_sharding(device),
+    )
+    exact, short = (
+        SimulationMemory.open(
+            budget_bytes=budget,
+            devices=(device,),
+            agent_devices=(device,),
+            operations=ProfiledSimulationOperations(),
+            inputs=residency.DeviceBufferFootprint(spans=frozendict({})),
+        )
+        for budget in (160, 159)
+    )
+
+    exact.before_placement(arrays=(array,) * 3)
+    with pytest.raises(ExecutionPlanningError, match="requires 160 bytes"):
+        short.before_placement(arrays=(array,) * 3)
+
+
+class _PlannedWidths(logging.Handler):
+    """Collect the widths each solve program was planned at, by cell and core."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.records: list[tuple[int, RegimeName, Mapping[str, int]]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        plan = getattr(record, "core_plan_record", None)
+        if plan is not None:
+            self.records.append((plan.period, plan.regime, plan.widths))
+
+
+def _planned_widths(
+    *, budget: int | None, simulates: bool
+) -> list[tuple[int, RegimeName, Mapping[str, int]]]:
+    """Solve the long-lived model at planner-chosen widths and return them."""
+    model = _long_lived_model(schedule=_BLOCK_MAJOR, budget=budget, axis_widths={})
+    planned = _PlannedWidths()
+    logger = logging.getLogger("lcm")
+    logger.addHandler(planned)
+    try:
+        if simulates:
+            model.simulate(
+                params=_LONG_PARAMS,
+                initial_conditions=_long_initial(),
+                solution=None,
+                seed=7,
+                log_level="debug",
+            )
+        else:
+            model.solve(params=_LONG_PARAMS, log_level="debug")
+    finally:
+        logger.removeHandler(planned)
+    return planned.records
+
+
+def test_a_budgeted_combined_simulation_plans_the_widths_of_the_budgeted_solve() -> (
+    None
+):
+    """Simulating beside the solve leaves the budgeted solve's wide tiles in place."""
+    budget = _long_value_bytes()
+    solved = _planned_widths(budget=budget, simulates=False)
+
+    assert solved
+    assert _planned_widths(budget=budget, simulates=True) == solved
+    assert _planned_widths(budget=None, simulates=True) != solved
+
+
+def _uncharged_bytes(
+    *, arrays: FootprintTree, live: residency.DeviceBufferFootprint
+) -> int:
+    """Return the bytes of `arrays` that `live` does not cover."""
+    return sum(
+        residency.resident_bytes_by_device(
+            live=residency.measure_buffer_footprint(tree=arrays),
+            arguments=live,
+            devices=tuple(jax.devices()),
+        ).values()
+    )
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+@pytest.mark.parametrize("value_storage", ["device", "host"])
+def test_a_budgeted_chunk_is_charged_its_codes_values_alone(
+    *,
+    combined: bool,
+    value_storage: Literal["device", "host"],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The live account of every chunk covers its code's values and no other's."""
+    base = _life_cycle_model(schedule=_BLOCK_MAJOR, budget=2**30)
+    model = Model(
+        edges=base.edges,
+        regimes=base.user_regimes,
+        ages=base.ages,
+        regime_id_class=life_cycle._RegimeId,
+        initial_nodes={0: "work"},
+        execution_config=dataclasses.replace(
+            _config(schedule=_BLOCK_MAJOR, budget=2**30, agent_width=3),
+            value_storage=value_storage,
+        ),
+    )
+    params = life_cycle._params(typed_dead=True)
+    run_chunk = simulation._simulate_agent_chunk
+    uncharged: list[int] = []
+    value_bytes: list[int] = []
+    input_bytes: list[int] = []
+
+    def observed(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> simulation.ChunkOutcome:
+        assert memory is not None
+        values = inputs.period_to_regime_to_V_arr
+        uncharged.append(_uncharged_bytes(arrays=values, live=memory.snapshot()))
+        value_bytes.append(sum(leaf.nbytes for leaf in jax.tree.leaves(values)))
+        input_bytes.append(
+            sum(
+                stop - start
+                for spans in memory.inputs.spans.values()
+                for start, stop in spans
+            )
+        )
+        return run_chunk(inputs=inputs, memory=memory)
+
+    monkeypatch.setattr(simulation, "_simulate_agent_chunk", observed)
+    _simulated(
+        model=model,
+        params=params,
+        initial=life_cycle._initial(codes=(0, 1, 2) * 3),
+        combined=combined,
+    )
+
+    assert uncharged == [0, 0, 0]
+    assert min(value_bytes) > 0
+    # The first code's values left the account before the second code's entered.
+    assert len(set(input_bytes)) == 1
+
+
+def test_a_budgeted_combined_solve_is_charged_the_simulation_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each code's solve is admitted beside the call's inputs and earlier results."""
+    model = _life_cycle_model(schedule=_BLOCK_MAJOR, budget=2**30)
+    solve_component = block_major.ComponentSchedule.solve_component
+    run_chunk = simulation._simulate_agent_chunk
+    offload = simulation.offload_chunk
+    results: list[simulation.AgentChunkResults] = []
+    inputs_seen: list[simulation.AgentChunkInputs] = []
+    charged: list[residency.DeviceBufferFootprint] = []
+    uncharged: list[int] = []
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def solved(
+        self: block_major.ComponentSchedule,
+        *,
+        code: int,
+        progress: ComponentProgress,
+        retained_input_arrays: tuple[tuple[FootprintTree, ...], ...] = (),
+    ) -> tuple[StoredValues, ComponentProgress]:
+        live = residency.measure_buffer_footprint(tree=retained_input_arrays)
+        charged.append(live)
+        uncharged.append(_uncharged_bytes(arrays=tuple(results), live=live))
+        return solve_component(
+            self,
+            code=code,
+            progress=progress,
+            retained_input_arrays=retained_input_arrays,
+        )
+
+    def simulated(
+        *, inputs: simulation.AgentChunkInputs, memory: SimulationMemory | None
+    ) -> simulation.ChunkOutcome:
+        inputs_seen.append(inputs)
+        return run_chunk(inputs=inputs, memory=memory)
+
+    def offloaded(
+        *,
+        tree: simulation.AgentChunkResults,
+        host_device: jax.Device,
+        memory: SimulationMemory | None,
+    ) -> tuple[simulation.AgentChunkResults, SimulationMemory | None]:
+        kept, memory = offload(tree=tree, host_device=host_device, memory=memory)
+        results.append(kept)
+        return kept, memory
+
+    monkeypatch.setattr(block_major.ComponentSchedule, "solve_component", solved)
+    monkeypatch.setattr(simulation, "_simulate_agent_chunk", simulated)
+    monkeypatch.setattr(simulation, "offload_chunk", offloaded)
+    _simulated(
+        model=model,
+        params=life_cycle._params(typed_dead=True),
+        initial=life_cycle._initial(codes=(0, 1, 2) * 3),
+        combined=True,
+    )
+
+    assert len(results) == 3
+    assert uncharged == [0, 0, 0]
+    population = tuple(array for _, array in inputs_seen[0].population_states)
+    call_inputs = inputs_seen[0].call_inputs
+    assert call_inputs is not None
+    assert [
+        _uncharged_bytes(
+            arrays=(
+                population,
+                inputs_seen[0].population_own_member,
+                inputs_seen[0].population_starting_periods,
+                call_inputs.array_roots,
+            ),
+            live=live,
+        )
+        for live in charged
+    ] == [0, 0, 0]
 
 
 def _simulate_another_models_result() -> None:
