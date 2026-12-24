@@ -143,7 +143,7 @@ def _tests_cpu_pytest_argvs(run_text: str) -> list[list[str]]:
         if segment.strip()
     ]
     return [
-        shlex.split(command)
+        shlex.split(command, comments=True)
         for command in commands
         if any(marker in command for marker in _CPU_SUITE_MARKERS)
     ]
