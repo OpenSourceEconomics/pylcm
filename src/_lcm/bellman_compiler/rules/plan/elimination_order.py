@@ -8,9 +8,10 @@
 
 Max-plus distributes over the sum, so each max only carries the terms that read its
 action. Which legal order is cheapest depends on the scopes, so the rule offers every
-legal order to the search (above `MAX_EXHAUSTIVE_ACTIONS` actions, the min-size greedy
-orders); disabled, the actions are reduced jointly, one run of
-commuting reductions at a time. An override names one order, checked by `check_order`.
+legal order to the search (above `MAX_EXHAUSTIVE_ACTIONS` actions, the Bellman
+equation's own order and the min-size greedy orders); disabled, the actions are reduced
+jointly, one run of commuting reductions at a time. An override names one order,
+checked by `check_order`.
 """
 
 import itertools
@@ -25,7 +26,7 @@ from _lcm.utils.containers import unique_in_order
 NAME: RuleName = "elimination_order"
 
 # Up to this many actions every legal order is offered (5! = 120 plans); above, the
-# min-size greedy orders, one per first action.
+# Bellman equation's own order and the min-size greedy orders, one per first action.
 MAX_EXHAUSTIVE_ACTIONS = 5
 
 # One reduction over actions: a single action, or several reduced jointly.
@@ -106,15 +107,19 @@ def legal_action_orders(ir: BellmanIR) -> tuple[tuple[VarName, ...], ...]:
 def _greedy_orders(
     *, ir: BellmanIR, nesting: tuple[tuple[VarName, Semiring], ...]
 ) -> tuple[tuple[VarName, ...], ...]:
-    """Return the declared order and one min-size greedy order per first action.
+    """Return the nesting's own order and one min-size greedy order per first action.
 
-    Each next action is the legal one whose max merges the smallest table: the
-    product of the sizes of the variables the factors reading it read. Polynomial in
-    the number of actions, where every legal order is factorial.
+    The nesting's order is always legal, so there is at least one. Each next action is
+    the legal one whose max merges the smallest table: the product of the sizes of the
+    variables the factors reading it read. Polynomial in the number of actions, where
+    every legal order is factorial.
     """
+    nested = tuple(a for a, _ in nesting)
 
     def legal(prefix: tuple[VarName, ...]) -> bool:
-        rest = tuple(a for a in ir.actions if a not in prefix)
+        # the rest in the nesting's order adds no conflict of its own, so this holds
+        # exactly if some completion of the prefix is legal
+        rest = tuple(a for a in nested if a not in prefix)
         return algebra.order_conflict(nesting=nesting, order=(*prefix, *rest)) is None
 
     def merged_size(*, scopes: tuple[frozenset[VarName], ...], a: VarName) -> int:
@@ -143,7 +148,7 @@ def _greedy_orders(
             )
         return order if len(order) == len(ir.actions) else None
 
-    orders = [tuple(ir.actions)] + [complete(a) for a in ir.actions]
+    orders = [nested] + [complete(a) for a in ir.actions]
     return tuple(
         o
         for o in unique_in_order(tuple(o for o in orders if o is not None))
@@ -182,9 +187,24 @@ def choose(
     enabled: frozenset[RuleName],
     action_order: tuple[VarName, ...] | None,
 ) -> tuple[ActionOrder, Decision]:
-    """Return the reductions one plan runs over its actions, and the rule's decision."""
+    """Return the reductions one plan runs over its actions, and the rule's decision.
+
+    Without an `action_order`, the actions are reduced in the Bellman equation's order.
+
+    Raises:
+        RuntimeError: If the order reduces two actions against the Bellman equation's
+            nesting although their reductions do not commute.
+    """
     if NAME in enabled:
-        order: ActionOrder = action_order or ir.actions
+        action_nesting = _action_nesting(ir)
+        order = action_order or tuple(a for a, _ in action_nesting)
+        conflict = algebra.order_conflict(nesting=action_nesting, order=order)
+        if conflict is not None:
+            msg = (
+                f"{ir.regime}: the planned action order {order} reduces "
+                f"{conflict[0]!r} before {conflict[1]!r}, but the two do not commute"
+            )
+            raise RuntimeError(msg)
         return order, Decision(
             NAME,
             "applied",
