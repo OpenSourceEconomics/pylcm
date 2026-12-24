@@ -825,6 +825,52 @@ def eight_actions_model() -> ModelAndParams:
     return _model(alive=alive), _interest_params()
 
 
+def taste_shocks_six_actions_model() -> ModelAndParams:
+    """Taste shocks over four binary choices, with two continuous actions.
+
+    The best value of each continuous action depends on the binary choices, so the
+    smoothed max over the choices and the max over the continuous actions do not
+    commute. Six actions are more than the planner tries every order of.
+    """
+    from lcm.taste_shocks import ExtremeValueTasteShocks  # noqa: PLC0415
+
+    effort = LinSpacedGrid(start=0.0, stop=2.0, n_points=3)
+    alive = Regime(
+        states={"wealth": LinSpacedGrid(start=1.0, stop=10.0, n_points=4)},
+        state_transitions={"wealth": _next_wealth_effort},
+        actions={
+            **{f"d{i}": DiscreteGrid(category_class=Work) for i in range(1, 5)},
+            "c1": effort,
+            "c2": effort,
+        },
+        functions={"utility": _u_six_actions},
+        taste_shocks=ExtremeValueTasteShocks(),
+    )
+    return _model(alive=alive), {
+        "discount_factor": 0.95,
+        "alive": {"taste_shocks": {"scale": 1.0}},
+    }
+
+
+def _next_wealth_effort(
+    *, wealth: ContinuousState, c1: ContinuousAction
+) -> ContinuousState:
+    return 0.5 * wealth + c1 + 1.0
+
+
+def _u_six_actions(
+    *,
+    d1: DiscreteAction,
+    d2: DiscreteAction,
+    d3: DiscreteAction,
+    d4: DiscreteAction,
+    c1: ContinuousAction,
+    c2: ContinuousAction,
+    wealth: ContinuousState,
+) -> FloatND:
+    return -((c1 - d1 - d2) ** 2) - (c2 - d3 - d4) ** 2 + 0.1 * wealth
+
+
 def shock_term_model() -> ModelAndParams:
     """A current-period shock read inside one summand of a split utility."""
     group, law = _shock_groups()["lognormal"]

@@ -1,7 +1,8 @@
 """stay_switch_split: the switch cost leaves the max.
 
     pattern     reduce[max over e](... + sign * [e != l] * d)
-    conditions  idempotent(max); l is a state; same_grid(e, l); d reads neither e nor l
+    conditions  one agent; idempotent(max); l is a state; same_grid(e, l); d reads
+                neither e nor l
     rewrite     max(g(l, l), reduce[max over e != l](g) + d)
 
 A plan rule: it does not rewrite the IR, it offers the planner an alternative step for
@@ -44,6 +45,12 @@ def _match(*, ir: BellmanIR, factor: Factor, action: VarName) -> SwitchMatch | N
     return SwitchMatch(ir=ir, factor=factor, action=action, state=state)
 
 
+def _one_agent(*, target: SwitchMatch) -> str:
+    if target.ir.collective:
+        return "the members choose jointly, so the max is not each member's own"
+    return ""
+
+
 def _idempotent(*, target: SwitchMatch) -> str:
     semiring = target.ir.semiring_of(target.action)
     if semiring.idempotent:
@@ -81,6 +88,7 @@ def _d_free(*, target: SwitchMatch) -> str:
 
 
 CONDITIONS: tuple[Condition[SwitchMatch], ...] = (
+    Condition("one_agent", _one_agent),
     Condition("idempotent", _idempotent),
     Condition("l_is_state", _l_is_state),
     Condition("same_grid", _same_grid),
