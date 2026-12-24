@@ -11,9 +11,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   for example one that only affects a state that is not handed on after the last period.
   `GridSearch` used to stop with a `KeyError` or `TypeError`, and so did `simulate` and
   `lookup_policy` after a solve with `FactoredGridSearch`. The action now stays in the
-  choice set. Without taste shocks its first value is chosen; under taste shocks all its
-  values are equally likely, and the `n` values of an unread discrete action add
-  `scale * log(n)` to the value.
+  choice set. Without taste shocks its first value is chosen. Under taste shocks all
+  values of an unread discrete action are equally likely, and its `n` values add
+  `scale * log(n)` to the value; an unread continuous action takes its first value.
 
 ### Interpolating next to an infeasible state
 
