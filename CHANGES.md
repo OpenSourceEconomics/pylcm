@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NBEGM` solves regimes that lead to a regime without states
+
+- A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
+  as an income process, may now be followed by a regime without states, for example
+  death with a constant value. The solve used to stop with a `KeyError` naming that
+  regime.
+- `NBEGM` on a regime whose only state is liquid wealth still needs that state in the
+  next regime. `Model(...)` now says so; it used to stop with the same `KeyError`.
+
 ### `FactoredGridSearch` accepts regime functions that return several arrays
 
 - A regime function may return a tuple or another pytree of arrays for other functions

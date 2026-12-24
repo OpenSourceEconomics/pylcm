@@ -120,6 +120,12 @@ one of:
 - `NBEGM` or `GridSearch`
 - `NNBEGM`, declaring the regime as a `NestedConsumptionSavingsRegime`
 
+An `NBEGM` regime whose only state is its liquid state cannot be followed by a regime
+that does not carry that state, such as a terminal regime without states. `Model(...)`
+refuses the pairing with a `RegimeInitializationError`. Give the next regime the liquid
+state or solve the regime with `GridSearch`. An `NBEGM` regime with a further state may
+be followed by a regime without states.
+
 (current-iid-egm)=
 ## Named current-IID shocks in endogenous-grid regimes
 

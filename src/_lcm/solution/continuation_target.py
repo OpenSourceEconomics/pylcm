@@ -172,7 +172,8 @@ def target_period_grid(
             f"regime '{target}', which does not carry the state "
             f"'{target_state_name}' (its continuous states are "
             f"{sorted(representative)}). There is no continuation for that state "
-            f"to read."
+            f"to read. Give '{target}' the state '{target_state_name}', or solve "
+            f"'{context.regime_name}' with GridSearch()."
         )
         raise RegimeInitializationError(msg)
 
