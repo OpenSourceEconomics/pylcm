@@ -287,12 +287,12 @@ unbounded) is compiled, checked against XLA's own memory report at the first sol
 The plan, and with it the order of the sums, depends on the budget and the device, so
 values can differ by rounding between machines and budgets, as `GridSearch`'s do
 between action-block widths. Up to five actions every legal order of their
-maximizations is planned; above five, the declared order (under taste shocks, with the
-continuous actions first) and one greedy order per legal first action (each next action
-the legal one whose maximization merges the smallest table), so planning time grows
-polynomially with the number of actions. Fixed parameters are read as pylcm binds them,
-like supplied ones. `verbose=True` logs each regime's planning and admission to the `lcm`
-logger at INFO.
+maximizations is planned; above five, pylcm's own order (discrete actions before
+continuous ones, under taste shocks the continuous ones first) and one greedy order per
+legal first action (each next action the legal one whose maximization merges the
+smallest table), so planning time grows polynomially with the number of actions. Fixed
+parameters are read as pylcm binds them, like supplied ones. `verbose=True` logs each
+regime's planning and admission to the `lcm` logger at INFO.
 
 Simulation recomputes each agent's choice from the stored values, as for `GridSearch`:
 per agent and action, the current utility and the expected next-period value at the

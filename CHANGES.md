@@ -5,6 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` accepts regime functions that return several arrays
+
+- A regime function may return a tuple or another pytree of arrays for other functions
+  to read, as under `GridSearch`. The readers used to get a single scalar in its place,
+  and the solve stopped with an error about the argument's type or shape.
+
 ### Factored plans for models solved one type at a time
 
 - Under `InvariantBlockSchedule.BLOCK_MAJOR`, `FactoredGridSearch` planned each program

@@ -22,7 +22,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from dags import get_free_arguments
-from jax.core import ShapedArray
 from numpy.typing import DTypeLike
 
 from _lcm.bellman_compiler.frontend.binding import (
@@ -587,9 +586,7 @@ def _trace_bodies(
                 params=params,
                 opaque=name in opaque,
             )
-            outs = bodies[name].closed.out_avals
-            if outs:
-                out_dtypes[name] = _output_spec(outs[0])
+            out_dtypes[name] = bodies[name].output
             if name in supports:
                 node = _support_node(name=name, fn=f, dtypes=dtypes, params=params)
                 law = supports[name]
@@ -1315,20 +1312,6 @@ def _support_node(
             jax.ShapeDtypeStruct(leaf.shape[1:], leaf.dtype) for leaf in leaves
         ),
     )
-
-
-def _output_spec(aval: ShapedArray) -> InputSpec:
-    """Return how a function's readers trace its output.
-
-    A scalar at each point is a dtype; an array at each point is a node, which its
-    readers see whole.
-    """
-    if aval.shape:
-        return NodeShape(
-            treedef=jax.tree.structure(0),
-            leaves=(jax.ShapeDtypeStruct(aval.shape, aval.dtype),),
-        )
-    return aval.dtype
 
 
 def _entry_params(
