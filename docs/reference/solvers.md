@@ -277,17 +277,19 @@ FactoredGridSearch(verbose=False)
 
 Computes the same values as `GridSearch`, to rounding, with the Bellman step split into
 small dense steps. Each regime is lowered to a factor graph of its functions and
-rewritten with exact rules: narrower scopes, utility split into additive terms, and
-expectations and maximizations reordered where the arithmetic allows. The cheapest plan
-whose memory fits the model's per-device budget
+rewritten with exact rules: narrower scopes and utility split into additive terms. Each
+sum and each maximization carries only the tables that read its variable; maximizations
+are reordered among themselves, and draws among themselves. The cheapest plan whose
+memory fits the model's per-device budget
 ([`ExecutionConfig.device_memory_bytes`](runtime_and_results.md#execution-configuration),
 after its headroom; when it budgets nothing, as by default on CPU, the plan is
 unbounded) is compiled, checked against XLA's own memory report at the first solve.
 The plan, and with it the order of the sums, depends on the budget and the device, so
 values can differ by rounding between machines and budgets, as `GridSearch`'s do
 between action-block widths. Up to five actions every legal order of their
-maximizations is planned; above five, one greedy order per first action (each next
-action the one whose maximization merges the smallest table), so planning time grows
+maximizations is planned; above five, the declared order (under taste shocks, with the
+continuous actions first) and one greedy order per legal first action (each next action
+the legal one whose maximization merges the smallest table), so planning time grows
 polynomially with the number of actions. Fixed parameters are read as pylcm binds them,
 like supplied ones. `verbose=True` logs each regime's planning and admission to the `lcm`
 logger at INFO.
