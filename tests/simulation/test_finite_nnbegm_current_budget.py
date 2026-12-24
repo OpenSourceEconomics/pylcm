@@ -101,7 +101,7 @@ def test_public_finite_replay_masks_the_higher_value_illegal_keeper() -> None:
     np.testing.assert_array_almost_equal(
         outer[:3, 0], [0.0, -0.5, 0.5], decimal=DECIMAL_PRECISION
     )
-    feasible = _replay._nnbegm_bank_feasibility(
+    _, feasible = _replay._trim_and_check_nnbegm_bank(
         candidate_inner=inner,
         candidate_outer=outer,
         optimal_actions=frozendict({}),

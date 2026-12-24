@@ -173,20 +173,57 @@ def test_nbegm_with_one_state_refuses_a_target_without_states() -> None:
     """With liquid wealth as the only state, the target must carry it too."""
     with pytest.raises(
         RegimeInitializationError,
-        match=r"'dead', which does not carry the state 'liquid'.*GridSearch",
+        match=r"'dead', which does not carry the state 'liquid'.*DCEGM",
     ):
-        Model(
-            regimes={
-                "a": _living_regime(
-                    solver=NBEGM(savings_grid=_SAVINGS_GRID), income=None
-                ),
-                "dead": Regime(functions={"utility": _utility_dead}),
-            },
-            ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
-            regime_id_class=_OneLivingRegimeId,
-            initial_nodes={0: ("a",)},
-            edges={"a": Transition(law=ByAge(cases={0: "dead"}))},
+        _one_state_model(
+            solver=NBEGM(savings_grid=_SAVINGS_GRID),
+            dead=Regime(functions={"utility": _utility_dead}),
         )
+
+
+@pytest.mark.parametrize("alternative", ["dcegm", "grid_search", "state_in_dead"])
+def test_each_alternative_the_refusal_names_solves_the_model(alternative: str) -> None:
+    """The agent consumes all resources and gets the discounted value of death."""
+    solver, dead = {
+        "dcegm": (
+            DCEGM(savings_grid=_SAVINGS_GRID),
+            Regime(functions={"utility": _utility_dead}),
+        ),
+        "grid_search": (
+            GridSearch(),
+            Regime(functions={"utility": _utility_dead}),
+        ),
+        "state_in_dead": (
+            NBEGM(savings_grid=_SAVINGS_GRID),
+            Regime(
+                states={"liquid": _LIQUID_GRID},
+                functions={"utility": _utility_dead_with_liquid},
+            ),
+        ),
+    }[alternative]
+    solution = _one_state_model(solver=solver, dead=dead).solve(
+        params={"discount_factor": _DISCOUNT_FACTOR}, log_level="debug"
+    )
+    # An agent without liquid wealth has nothing to consume.
+    liquid = _LIQUID_GRID.to_jax()[1:]
+    expected = (
+        jnp.log((1 + _INTEREST_RATE) * liquid) + _DISCOUNT_FACTOR * _VALUE_OF_DEATH
+    )
+    np.testing.assert_allclose(
+        np.squeeze(solution.values[0]["a"])[1:],
+        expected,
+        atol=2e-2 if alternative == "grid_search" else 10.0**-DECIMAL_PRECISION,
+    )
+
+
+def _one_state_model(*, solver: OneMarginSolver | GridSearch, dead: Regime) -> Model:
+    return Model(
+        regimes={"a": _living_regime(solver=solver, income=None), "dead": dead},
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_OneLivingRegimeId,
+        initial_nodes={0: ("a",)},
+        edges={"a": Transition(law=ByAge(cases={0: "dead"}))},
+    )
 
 
 @categorical(ordered=False)

@@ -265,12 +265,14 @@ def build_model(
     constraints: Mapping[str, UserFunction] | None = None,
     utility_function: UserFunction | AgeSpecializedFunction | Phased = utility,
     terminal_utility_function: UserFunction = terminal_utility,
+    terminal_has_states: bool = True,
     outer_post_decision_function: UserFunction | None = None,
     regime_transition: UserFunction | Phased = next_regime,
     koopmans_aggregator: UserFunction | Phased | None = None,
     second_passive_state: bool = False,
     carried_state: bool = False,
     extra_states: Mapping[str, Grid] | None = None,
+    extra_functions: Mapping[str, UserFunction] | None = None,
     wealth_law: UserFunction | Mapping[str, UserFunction] = next_wealth,
     fixed_params: UserParams | None = None,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
@@ -297,6 +299,8 @@ def build_model(
     pays. The default is singular one unit below zero durable, so a caller
     giving `illiquid_grid` a domain that reaches into durable debt supplies
     a bequest finite there as well.
+    `terminal_has_states=False` leaves the terminal regime without states; its
+    `terminal_utility_function` must then read none.
     `outer_post_decision_function` overrides `new_illiquid`, the outer
     post-decision margin every variant reads the chosen stock through. It is the
     map N-NB-EGM must invert, so a caller can declare one the solver is required
@@ -313,6 +317,8 @@ def build_model(
     which carries its own law; `wealth_law` overrides the liquid law of motion,
     per target where it is a mapping, so a caller can make it read such a
     process's draw.
+    `extra_functions` adds functions to the alive regime, such as a declared
+    piecewise-affine part of a patched `resources`.
     `constraints` overrides the constraint pool, which otherwise carries the
     budget predicate on the grid-search arm and is empty on the endogenous-grid
     arms, whose kernels enforce the budget identity intrinsically.
@@ -332,6 +338,7 @@ def build_model(
         ),
         "resources": resources,
         "liquid_savings": liquid_savings,
+        **(extra_functions or {}),
     }
     if variant == "negm":
         # With `outer_cost` declared, pylcm composes the resources function
@@ -438,7 +445,11 @@ def build_model(
             ),
         )
     dead = Regime(
-        states={"wealth": WEALTH_GRID, "illiquid": illiquid_grid},
+        states=(
+            {"wealth": WEALTH_GRID, "illiquid": illiquid_grid}
+            if terminal_has_states
+            else {}
+        ),
         functions={"utility": terminal_utility_function},
     )
     stays = {"alive": AgeRange(exclusive_stop=final_age_alive)} if n_periods > 2 else {}

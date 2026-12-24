@@ -10,9 +10,21 @@ stays inside the budget the solve enforces intrinsically.
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
+import pytest
 
-from lcm import IrregSpacedGrid
+from lcm import (
+    IrregSpacedGrid,
+    LinSpacedGrid,
+    LiquidMargin,
+    Model,
+    affine_breakpoint,
+    piecewise_affine,
+    post_decision_lower_bound,
+)
+from lcm.exceptions import NoFeasibleActionError
 from lcm.solver_api import SIMULATION_POLICY, SolutionResult
+from lcm.typing import ContinuousAction, ContinuousState, FloatND, UserParams
+from tests.conftest import X64_ENABLED
 from tests.test_models import n_nbegm_toy as toy
 from tests.test_models.n_nbegm_toy import RegimeId
 
@@ -152,4 +164,250 @@ def test_simulation_replays_the_nnbegm_candidate_when_the_action_grid_changes() 
         assert is_keeper or is_adjuster, (
             f"simulation emitted foreign outer target {target}; "
             f"keeper={current_illiquid}, outer_grid={outer_nodes}"
+        )
+
+
+def _constant_bequest() -> FloatND:
+    """A terminal value that no choice can change."""
+    return jnp.asarray(-0.7)
+
+
+def _constant_bequest_over_states(
+    *, wealth: ContinuousState, illiquid: ContinuousState
+) -> FloatND:
+    """The same constant for a terminal regime that carries both stocks."""
+    return -0.7 + 0.0 * (wealth + illiquid)
+
+
+def _resources_with_expensive_durable(
+    *,
+    wealth: ContinuousState,
+    illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
+) -> FloatND:
+    """Resources when one unit of the durable costs 200 units of the liquid asset."""
+    return wealth + 5.0 - 200.0 * (new_illiquid - illiquid)
+
+
+def _resources_convex_in_durable(
+    *,
+    wealth: ContinuousState,
+    illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
+) -> FloatND:
+    """Resources that are slightly curved between two nodes of the durable."""
+    return wealth + 5.0 - (new_illiquid - illiquid) + 0.01 * illiquid**2
+
+
+@piecewise_affine(
+    output="income_and_wealth",
+    variable="wealth",
+    breakpoints=(affine_breakpoint(threshold="cutoff", kind="continuous_kink"),),
+)
+def _income_and_wealth_with_floor(*, wealth: ContinuousState, cutoff: float) -> FloatND:
+    """A consumption floor: wealth below the cutoff does not raise resources."""
+    return jnp.maximum(wealth - cutoff, 0.0) + 3.0
+
+
+def _resources_with_floor(
+    *,
+    income_and_wealth: FloatND,
+    illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
+) -> FloatND:
+    return income_and_wealth - (new_illiquid - illiquid)
+
+
+def _first_period_choices(
+    *,
+    model: Model,
+    wealth: np.ndarray,
+    illiquid: np.ndarray,
+    params: UserParams = _PARAMS,
+) -> pd.DataFrame:
+    n_agents = len(wealth)
+    result = model.simulate(
+        params=params,
+        initial_conditions={
+            "wealth": jnp.asarray(wealth),
+            "illiquid": jnp.asarray(illiquid),
+            "age": jnp.full(n_agents, 20.0),
+            "regime_id": jnp.full(n_agents, RegimeId.alive, dtype=jnp.int32),
+        },
+        log_level="debug",
+        seed=1,
+    )
+    return result.to_dataframe().query("period == 0").sort_index()
+
+
+@pytest.mark.parametrize("terminal_has_states", [False, True])
+@pytest.mark.parametrize("durable_price", [1.0, 200.0])
+def test_agents_at_the_borrowing_limit_consume_all_their_resources(
+    *,
+    terminal_has_states: bool,
+    durable_price: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Agents who value nothing after today sell the durable and save nothing.
+
+    The published consumption is read between grid nodes, so it reaches
+    resources only up to rounding. No agent may lose its best choice to that
+    rounding, and no agent may consume more than its resources. Simulation keeps
+    consumption a few units of rounding below resources: the upper bound is exact,
+    and the comparison with the known best choice needs a tolerance.
+    """
+    if durable_price != 1.0:
+        monkeypatch.setattr(toy, "resources", _resources_with_expensive_durable)
+    n_agents = 2000
+    wealth = np.linspace(0.0, 25.0, n_agents)
+    illiquid = np.linspace(0.0, 15.0, n_agents)[::-1].copy()
+
+    choices = _first_period_choices(
+        model=toy.build_model(
+            variant="n_nbegm",
+            n_periods=2,
+            terminal_has_states=terminal_has_states,
+            terminal_utility_function=(
+                _constant_bequest_over_states
+                if terminal_has_states
+                else _constant_bequest
+            ),
+        ),
+        wealth=wealth,
+        illiquid=illiquid,
+    )
+
+    consumption = jnp.asarray(choices["consumption"].to_numpy())
+    investment = jnp.asarray(choices["illiquid_investment"].to_numpy())
+    assert bool(jnp.all(jnp.isfinite(consumption) & jnp.isfinite(investment)))
+    held = jnp.asarray(illiquid)
+    resources = toy.resources(
+        wealth=jnp.asarray(wealth),
+        illiquid=held,
+        new_illiquid=toy.new_illiquid(illiquid=held, illiquid_investment=investment),
+    )
+    assert bool(jnp.all(consumption <= resources))
+    is_fp32 = consumption.dtype == jnp.float32
+    np.testing.assert_allclose(
+        np.asarray(consumption),
+        wealth + 5.0 + durable_price * illiquid,
+        rtol=2e-5 if is_fp32 else 1e-12,
+    )
+
+
+@pytest.mark.parametrize("limit", [-2.7, 0.1, 1.3])
+def test_a_declared_borrowing_limit_that_binds_leaves_no_agent_without_a_choice(
+    *, limit: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The declared bound reads `resources - consumption >= limit`.
+
+    For a limit other than zero this rounds differently from
+    `consumption <= resources - limit`; the simulated choice satisfies both.
+    """
+    monkeypatch.setattr(
+        toy, "SAVINGS_GRID", LinSpacedGrid(start=limit, stop=35.0, n_points=60)
+    )
+    margin = LiquidMargin(
+        state="wealth",
+        action="consumption",
+        resources="resources",
+        post_decision_state="liquid_savings",
+    )
+    n_agents = 2000
+    wealth = np.linspace(0.0, 25.0, n_agents)
+    illiquid = np.linspace(0.0, 15.0, n_agents)[::-1].copy()
+
+    choices = _first_period_choices(
+        model=toy.build_model(
+            variant="n_nbegm",
+            n_periods=2,
+            terminal_has_states=False,
+            terminal_utility_function=_constant_bequest,
+            constraints={
+                "borrowing_limit": post_decision_lower_bound(margin=margin, lower=limit)
+            },
+        ),
+        wealth=wealth,
+        illiquid=illiquid,
+    )
+
+    consumption = choices["consumption"].to_numpy()
+    np.testing.assert_allclose(
+        consumption,
+        wealth + 5.0 + illiquid - limit,
+        rtol=2e-5 if consumption.dtype == np.float32 else 1e-12,
+    )
+
+
+@pytest.mark.skipif(
+    X64_ENABLED, reason="The curvature exceeds rounding in double precision."
+)
+def test_no_agent_loses_its_choice_to_rounding_between_two_programs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The trimmed choice also passes the second check of the constraints.
+
+    The choice is trimmed in one compiled program and its value is computed, with
+    the constraints, from another set of functions. The two can round a budget
+    with a product differently. With 100 nodes the curvature of these resources
+    is within single-precision rounding.
+    """
+    monkeypatch.setattr(toy, "resources", _resources_convex_in_durable)
+    n_agents = 20_000
+    draws = np.random.default_rng(5)
+    wealth = draws.uniform(0.0, 25.0, n_agents)
+    illiquid = draws.uniform(0.0, 15.0, n_agents)
+
+    choices = _first_period_choices(
+        model=toy.build_model(
+            variant="n_nbegm",
+            n_periods=2,
+            illiquid_grid=LinSpacedGrid(start=0.0, stop=20.0, n_points=100),
+            terminal_has_states=False,
+            terminal_utility_function=_constant_bequest,
+        ),
+        wealth=wealth,
+        illiquid=illiquid,
+    )
+
+    np.testing.assert_allclose(
+        choices["consumption"].to_numpy(),
+        wealth + 5.0 + illiquid + 0.01 * illiquid**2,
+        rtol=2e-5,
+    )
+
+
+def test_an_agent_without_a_feasible_candidate_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Simulation names the failing agent's state, not returning missing actions.
+
+    The first agent lies where resources are linear. The second lies between two
+    wealth nodes on either side of the kink of a consumption floor. There the
+    interpolated consumption exceeds resources by far more than rounding, for
+    every candidate, so no candidate is trimmed to the budget.
+    """
+    monkeypatch.setattr(toy, "resources", _resources_with_floor)
+    model = toy.build_model(
+        variant="n_nbegm",
+        n_periods=2,
+        terminal_has_states=False,
+        terminal_utility_function=_constant_bequest,
+        extra_functions={"income_and_wealth": _income_and_wealth_with_floor},
+    )
+    params = {**_PARAMS, "cutoff": 7.0}
+    wealth, illiquid = np.array([20.0, 7.0]), np.array([10.0, 1.0])
+    assert 7.0 not in np.asarray(toy.WEALTH_GRID.to_jax())
+
+    first = _first_period_choices(
+        model=model, wealth=wealth[:1], illiquid=illiquid[:1], params=params
+    )
+    np.testing.assert_allclose(first["consumption"], [26.0], rtol=2e-5)
+    with pytest.raises(
+        NoFeasibleActionError,
+        match=r"'alive', period 0, state \{'wealth': 7\.0, 'illiquid': 1\.0\}: "
+        r"no feasible action",
+    ):
+        _first_period_choices(
+            model=model, wealth=wealth, illiquid=illiquid, params=params
         )

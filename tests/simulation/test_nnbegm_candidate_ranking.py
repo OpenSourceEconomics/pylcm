@@ -189,6 +189,9 @@ def _synthetic_replay(
     def outer_target(*, outer: jax.Array) -> frozendict[str, jax.Array]:
         return frozendict({"outer_target": outer})
 
+    def ample_resources(state: jax.Array) -> jax.Array:
+        return state + 1000.0
+
     template = _synthetic_regime_template()
     regime = dataclasses.replace(
         template,
@@ -208,7 +211,7 @@ def _synthetic_replay(
             # The synthetic bank carries no constraints of the toy it borrows from.
             constraint_order=(),
             feasibility_pools_by_period=frozendict(
-                {0: (frozendict({}), frozendict({}))}
+                {0: (frozendict({"resources": ample_resources}), frozendict({}))}
             ),
             egm_policy_read=NNBEGMPolicyRead(
                 outer_target_function_by_period=frozendict({0: outer_target}),
@@ -231,6 +234,8 @@ def _synthetic_replay(
                 outer_grid_values=tuple(float(value) for value in outer),
                 n_keeper_candidates=0,
                 outer_state_domain_by_period=frozendict({0: (0.0, 200.0)}),
+                resources_target="resources",
+                savings_lower_bound=0.0,
             ),
         ),
     )

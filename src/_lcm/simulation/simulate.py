@@ -63,7 +63,10 @@ from _lcm.regime_building.Q_and_F import (
     _get_feasibility,
 )
 from _lcm.simulation import chunk_operations, population_operations
-from _lcm.simulation.additional_targets import _compute_targets
+from _lcm.simulation.additional_targets import (
+    _compute_targets,
+    _create_target_function,
+)
 from _lcm.simulation.agent_groups import (
     AgentGroupPlan,
     AgentRows,
@@ -2764,7 +2767,6 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             period=reported_period,
             memory=memory,
         )
-        del bank_agents
         # The payload names the complete finite candidate set, so the unrelated
         # Cartesian simulation argmax is neither compiled nor executed.
         (optimal_actions, V_arr, nested_fallback), memory = _execute_finite_replay(
@@ -2782,6 +2784,36 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             referenced_value_kwargs=referenced_value_kwargs,
             memory=memory,
         )
+        empty_row, memory = run_simulation_operation(
+            memory=memory,
+            function=_first_row_without_candidate,
+            arguments=frozendict({"value": V_arr, "in_regime": bank_agents}),
+            agent_arg_names=("value", "in_regime"),
+        )
+        del bank_agents
+        if int(empty_row) >= 0:
+            state, memory = physical_state_at_row(
+                regime=regime,
+                states=state_action_space.states,
+                row=int(empty_row),
+                regime_params=frozendict(
+                    {
+                        **regime.resolved_fixed_params,
+                        **regime_kernel_params(
+                            flat_params=flat_params, regime_name=regime_name
+                        ),
+                    }
+                ),
+                memory=memory,
+            )
+            raise NoFeasibleActionError(
+                f"Regime '{regime_name}', period {reported_period}, state "
+                f"{dict(state)}: no "
+                "feasible action with a finite value among the choices NNBEGM solved "
+                "for. They are read between grid nodes, so this also happens if a "
+                "neighbouring node has no feasible action, or if resources are so "
+                "curved between nodes that the consumption read there exceeds them."
+            )
         V_arr = _egm_value_with_member_axis(value=V_arr, regime=regime)
     else:
         taste_shock_kwargs = frozendict()
@@ -5303,7 +5335,7 @@ def _select_nnbegm_discrete_actions(
     return selected_codes, selected_actions
 
 
-def _nnbegm_bank_feasibility(
+def _trim_and_check_nnbegm_bank(
     *,
     candidate_inner: FloatND,
     candidate_outer: FloatND,
@@ -5315,8 +5347,12 @@ def _nnbegm_bank_feasibility(
     age: ScalarFloat | ScalarInt,
     canonical_states: frozendict[StateName, FloatND | IntND],
     action_names: tuple[ActionName, ...],
-) -> BoolND:
-    """Evaluate the period's constraints at every candidate tuple of the bank."""
+) -> tuple[FloatND, BoolND]:
+    """Trim rounding above the budget, then evaluate the period's constraints.
+
+    Returns the inner action of every candidate tuple of the bank, trimmed by
+    `_trim_to_budget`, and whether the tuple with it meets every constraint.
+    """
     functions, constraints = regime.simulation.feasibility_pools_by_period[period]
     dag_bounds = tuple(
         bound for bound in regime.simulation.post_decision_bounds if bound.kind == "dag"
@@ -5328,7 +5364,21 @@ def _nnbegm_bank_feasibility(
         bound_specs=dag_bounds,
         bound_periods=(period,) if dag_bounds else (),
     )
-    n_candidates = candidate_inner.shape[0]
+    policy_read = cast("NNBEGMPolicyRead", regime.simulation.egm_policy_read)
+    resources_name = policy_read.resources_target
+    literal_limit = policy_read.savings_lower_bound
+    if resources_name is None or literal_limit is None:
+        raise TypeError("A finite NNBEGM replay must declare its intrinsic budget.")
+    limit_names = tuple(
+        bound.lower_target
+        for bound in dag_bounds
+        if bound.action == sim_policy.inner_action_name
+        and bound.lower_target is not None
+    )
+    resources_and_limit = _create_target_function(
+        functions_pool=functions, targets=(resources_name, *limit_names)
+    )
+    n_nodes = max(sim_policy.candidate_value.shape[1:])
     codes = sim_policy.candidate_discrete_actions
     bank = frozendict(
         {
@@ -5346,20 +5396,62 @@ def _nnbegm_bank_feasibility(
         **canonical_states,
         **{name: optimal_actions[name] for name in action_names if name not in bank},
     }
+    budget_names = inspect.signature(resources_and_limit).parameters
     names = inspect.signature(feasibility).parameters
 
     # Constraints are written for one state-action point, so the bank is mapped
     # over candidates and agents alike.
-    def at_point(point: frozendict[str, FloatND | IntND]) -> BoolND:
+    def at_point(
+        point: frozendict[str, FloatND | IntND],
+    ) -> tuple[FloatND, BoolND]:
         pool = {**shared, **point}
-        evaluated = feasibility(**{name: pool[name] for name in names})
+        computed = resources_and_limit(**{name: pool[name] for name in budget_names})
+        resources = jnp.asarray(computed[resources_name])
+        action = _trim_to_budget(
+            action=jnp.asarray(pool[sim_policy.inner_action_name]),
+            resources=resources,
+            limit=jnp.asarray(
+                computed[limit_names[0]] if limit_names else literal_limit,
+                dtype=resources.dtype,
+            ),
+            n_nodes=n_nodes,
+        )
+        trimmed = {**pool, sim_policy.inner_action_name: action}
+        evaluated = feasibility(**{name: trimmed[name] for name in names})
         output = evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
-        return jnp.asarray(output, dtype=bool)
+        return action, jnp.asarray(output, dtype=bool)
 
-    def at_candidate(candidate: frozendict[ActionName, FloatND | IntND]) -> BoolND:
+    def at_candidate(
+        candidate: frozendict[ActionName, FloatND | IntND],
+    ) -> tuple[FloatND, BoolND]:
         return jax.vmap(at_point)(frozendict({**per_agent, **candidate}))
 
-    return jax.vmap(at_candidate)(bank).reshape(n_candidates, -1)
+    return jax.vmap(at_candidate)(bank)
+
+
+def _trim_to_budget(
+    *, action: FloatND, resources: FloatND, limit: FloatND, n_nodes: int
+) -> FloatND:
+    """Put an action that exceeds its budget by rounding just below the budget.
+
+    Where the borrowing limit binds, a candidate's inner action equals resources
+    minus the limit. Its read between grid nodes, and the outer action recovered
+    from its target, reproduce that equality only up to rounding, and the
+    constraint judges the action exactly. An action further above its budget
+    than rounding explains is returned as it is, for the constraint to reject.
+
+    The trimmed action stays a few units of rounding below the budget, because
+    the canonical Q checks the constraint again and may round its terms
+    differently.
+    """
+    eps = jnp.finfo(action.dtype).eps
+    budget = resources - limit
+    # A coordinate on an axis of n nodes carries a rounding of up to n units.
+    rounding = 8 * n_nodes * eps * jnp.maximum(1.0, jnp.abs(budget))
+    margin = 8 * eps * (jnp.abs(resources) + jnp.abs(limit))
+    return jnp.where(
+        action <= budget + rounding, jnp.minimum(action, budget - margin), action
+    )
 
 
 def _score_nnbegm_winner(
@@ -5721,7 +5813,7 @@ def _rank_nnbegm_candidate_bank(
     with no feasible represented candidate.
     """
     n_candidates = candidate_inner.shape[0]
-    feasible = _nnbegm_bank_feasibility(
+    candidate_inner, feasible = _trim_and_check_nnbegm_bank(
         candidate_inner=candidate_inner,
         candidate_outer=candidate_outer,
         optimal_actions=optimal_actions,
@@ -6113,6 +6205,13 @@ def _first_empty_action_row(*, indices: IntND, in_regime: BoolND) -> IntND:
     rows = jnp.arange(in_regime.shape[0], dtype=jnp.int32)
     first = jnp.min(jnp.where(in_regime & (indices < 0), rows, in_regime.shape[0]))
     return jnp.where(first < in_regime.shape[0], first, -1)
+
+
+def _first_row_without_candidate(*, value: FloatND, in_regime: BoolND) -> IntND:
+    """Find an owned row for which the finite NNBEGM ranking chose no candidate."""
+    return _first_empty_action_row(
+        indices=-jnp.isneginf(value).astype(jnp.int32), in_regime=in_regime
+    )
 
 
 def _lookup_values_from_indices(
