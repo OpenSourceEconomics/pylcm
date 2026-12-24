@@ -51,7 +51,11 @@ import pytest
 
 from _lcm.certainty_equivalent import LinearExpectation
 from _lcm.engine import Regime as InternalRegime
-from _lcm.params.edges import regime_kernel_params, target_points_name
+from _lcm.params.edges import (
+    POINTS,
+    regime_kernel_params,
+    target_grid_param_name,
+)
 from _lcm.regime_building.collective import NO_ROLE
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.gated_edges import (
@@ -677,9 +681,9 @@ def test_leg_fallback_reader_reads_the_fallback_regimes_own_runtime_grid() -> No
                 {
                     "koopmans_aggregator__discount_factor": jnp.asarray(_BETA),
                     # The parameter processing shares the fallback's points with src.
-                    target_points_name(target="fallback", state="z"): jnp.asarray(
-                        _FALLBACK_POINTS
-                    ),
+                    target_grid_param_name(
+                        target="fallback", state="z", param=POINTS
+                    ): jnp.asarray(_FALLBACK_POINTS),
                 }
             ),
             "target": frozendict(),

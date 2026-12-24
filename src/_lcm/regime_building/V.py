@@ -22,7 +22,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.grids.continuous import _clip_grid_value
 from _lcm.grids.coordinates import get_irreg_coordinate
 from _lcm.grids.discrete import read_at_codes
-from _lcm.params.edges import target_points_name
+from _lcm.params.edges import POINTS, process_param_names, target_grid_param_name
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.typing import ArrayTree, RegimeName, StateName
@@ -162,7 +162,7 @@ def get_V_interpolator(
             process's whole node axis.
         points_regime: Regime whose value the array holds, if the caller's parameters
             are another regime's: grid points supplied through the parameters are
-            then read under that regime's name (`target_points_name`).
+            then read under that regime's name (`target_grid_param_name`).
 
     Returns:
         A callable that lets you treat the result of pre-calculating a function on the
@@ -220,9 +220,17 @@ def get_V_interpolator(
 
     if _need_interpolation:
         for var in entered_process_names:
+            process = v_interpolation_info.discrete_states[var]
             funcs[f"__{var}_coord__"] = _get_entered_process_coordinate_finder(
                 in_name=state_prefix + var,
-                process=v_interpolation_info.discrete_states[var],
+                process=process,
+                param_names=process_param_names(
+                    state=var,
+                    params=process.params_to_pass_at_runtime,
+                    params_regime=points_regime,
+                )
+                if isinstance(process, _ContinuousStochasticProcess)
+                else (),
             )
         for var, grid_spec in v_interpolation_info.continuous_states.items():
             funcs[f"__{var}_coord__"] = _get_coordinate_finder(
@@ -532,6 +540,7 @@ def _get_entered_process_coordinate_finder(
     *,
     in_name: str,
     process: DiscreteGrid | _ContinuousStochasticProcess,
+    param_names: tuple[tuple[str, str], ...] = (),
 ) -> Callable[..., FloatND]:
     """Create a function placing a declared entry value on a process's node axis.
 
@@ -543,14 +552,29 @@ def _get_entered_process_coordinate_finder(
 
     Args:
         in_name: Name via which the declared physical value arrives.
-        process: The target's stochastic process, whose nodes the value is placed
-            on.
+        process: The target grid holding the landing value.
+        param_names: Each live argument paired with its process field.
 
     Returns:
-        A callable with the keyword-only argument `[in_name]` returning the
-        coordinate, or NaN for a value the process cannot represent.
+        A coordinate reader that poisons unsupported landings.
+
+    Raises:
+        ValueError: If the reader would lack a required process field.
 
     """
+    if (
+        isinstance(process, _ContinuousStochasticProcess)
+        and not process.is_fully_specified
+    ):
+        if (
+            tuple(field for _, field in param_names)
+            != process.params_to_pass_at_runtime
+        ):
+            msg = f"Incomplete process parameters for entry through {in_name!r}"
+            raise ValueError(msg)
+        return _EnteredProcessCoordinateFinder(
+            in_name=in_name, gridpoints=process, param_names=param_names
+        )
     return _EnteredProcessCoordinateFinder(in_name=in_name, gridpoints=process.to_jax())
 
 
@@ -582,9 +606,11 @@ def _get_coordinate_finder(
         if grid.pass_points_at_runtime:
             state_name = in_name.removeprefix("next_")
             points_param = (
-                qname_from_tree_path((state_name, "points"))
+                qname_from_tree_path((state_name, POINTS))
                 if points_regime is None
-                else target_points_name(target=points_regime, state=state_name)
+                else target_grid_param_name(
+                    target=points_regime, state=state_name, param=POINTS
+                )
             )
             return _RuntimePointsIrregCoordinateFinder(
                 in_name=in_name, points_param=points_param, off_grid=grid.off_grid
@@ -790,13 +816,18 @@ class _EnteredProcessCoordinateFinder:
 
     in_name: str
     """Name under which the declared physical value arrives."""
-    gridpoints: Float1D
-    """The process's nodes."""
+    gridpoints: Float1D | _ContinuousStochasticProcess
+    """Fixed nodes or a process completed at evaluation."""
+    param_names: tuple[tuple[str, str], ...] = ()
+    """Runtime arguments paired with the process fields they supply."""
 
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
-            args=((self.in_name, "FloatND"),),
+            args=(
+                (self.in_name, "FloatND"),
+                *((name, "FloatND") for name, _ in self.param_names),
+            ),
             return_annotation="FloatND",
             name="find_entered_process_coordinate",
         )
@@ -804,10 +835,18 @@ class _EnteredProcessCoordinateFinder:
     @no_type_check
     def __call__(self, *args: FloatND, **kwargs: FloatND) -> FloatND:
         kwargs = all_as_kwargs(
-            args=args, kwargs=frozendict(kwargs), arg_names=(self.in_name,)
+            args=args,
+            kwargs=frozendict(kwargs),
+            arg_names=(self.in_name, *(name for name, _ in self.param_names)),
         )
         value = kwargs[self.in_name]
-        coordinate = get_irreg_coordinate(value=value, points=self.gridpoints)
+        points = self.gridpoints
+        if isinstance(points, _ContinuousStochasticProcess):
+            points = points.compute_gridpoints(
+                **points.params,
+                **{field: kwargs[name] for name, field in self.param_names},
+            )
+        coordinate = get_irreg_coordinate(value=value, points=points)
         # The interpolation extrapolates outside the node range rather than
         # refusing, and the target has no representation out there, so an entry
         # naming such a value is poisoned here and the solve-time check names the
@@ -817,7 +856,7 @@ class _EnteredProcessCoordinateFinder:
         # stands in for the value where the map is invertible, which it is not on
         # a support of one node: there every value shares the sole index, so a
         # coordinate test would accept the whole real line.
-        on_support = (value >= self.gridpoints[0]) & (value <= self.gridpoints[-1])
+        on_support = (value >= points[0]) & (value <= points[-1])
         return jnp.where(on_support, coordinate, jnp.nan)
 
 

@@ -37,7 +37,7 @@ from _lcm.dtypes import (
 from _lcm.grids import ContinuousGrid
 from _lcm.grids.discrete import read_at_codes
 from _lcm.output_roles import OutputRole, in_role, target_role
-from _lcm.params.edges import target_points_name
+from _lcm.params.edges import POINTS, target_grid_param_name
 from _lcm.post_decision_bound import PostDecisionBoundSpec
 from _lcm.probability import (
     is_live,
@@ -744,7 +744,7 @@ class _TerminalCollectiveQAndF:
 EDGE_REF_V_ARG = "edge_reference_regime_to_V_arr"
 
 # Per-reference parameters for helpers other than irregular axes. Those axes
-# use target_points_name so fixed and live bindings follow the same route.
+# use target_grid_param_name so fixed and live bindings follow the same route.
 EDGE_REF_PARAMS_ARG = "edge_reference_regime_to_params"
 
 # The name under which the mapping of same-period reference regimes to their V
@@ -1020,7 +1020,7 @@ def _build_same_period_ref_reader(
     )
     point_args = frozendict(
         {
-            state: target_points_name(target=ref.regime, state=state)
+            state: target_grid_param_name(target=ref.regime, state=state, param=POINTS)
             for state, grid in v_interpolation_info.continuous_states.items()
             if params_mapping_arg == EDGE_REF_PARAMS_ARG
             and isinstance(grid, IrregSpacedGrid)
@@ -4745,7 +4745,7 @@ def _get_raise_landing_counter(
 ) -> _RaiseLandingCounter:
     """Build the per-node counter of one target's raw raise-rule landings."""
     points_params = tuple(
-        target_points_name(target=target, state=state)
+        target_grid_param_name(target=target, state=state, param=POINTS)
         if isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
         else None
         for state, grid in grids

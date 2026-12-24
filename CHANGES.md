@@ -92,6 +92,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   the outside option. Only `PCOnWeight` with a `state` was refused. Use `simulate` for
   the decision of such a regime.
 
+### Process parameters supplied in `params` belong to the regime that declares them
+
+- Two regimes may carry a process of the same name, leave parameters such as `rho`,
+  `sigma` or `mu` to `params`, and get different values. On the way from one regime to
+  the other, the solve weighted next period's shock with the current regime's values,
+  and the simulation drew it from them, so values, choices and panels were wrong without
+  an error. The process of the regime the agent enters now governs the draw, as it
+  always did for parameters in the process itself or in `fixed_params`. This holds for
+  every solver. `DCEGM` also read the current regime's nodes in next period's
+  `resources`; it now reads those of the regime the agent enters.
+- Two regimes that carry the same process may each fix some of its parameters and leave
+  the others to `params`. The model constructor used to refuse this where the fixed
+  values differed.
+- A joint transition may land on a process whose parameters `params` supplies. The value
+  function used to be NaN everywhere, which stopped the solve.
+
 ### `lcm.typing` exports a type for read-only NumPy arrays
 
 - `ReadOnlyHostArray` is a NumPy array that refuses writes, for an array stored in a

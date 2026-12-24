@@ -69,9 +69,9 @@ from _lcm.execution.reductions import (
     BoundWeightedExpectationReduction,
     WeightedExpectationAccumulator,
 )
-from _lcm.grids import Grid
 from _lcm.grids.discrete import read_at_codes
 from _lcm.logsum import logsum_and_softmax
+from _lcm.params.edges import process_param_names
 from _lcm.probability import (
     is_live,
     is_represented_zero,
@@ -150,13 +150,6 @@ type _ChildCarryResult = (
 type _WeightedNodeState = tuple[
     WeightedExpectationAccumulator, WeightedExpectationAccumulator
 ]
-
-
-def _is_runtime_process(grid: Grid) -> bool:
-    """Whether the grid is a process whose nodes resolve only at solve time."""
-    return (
-        isinstance(grid, _ContinuousStochasticProcess) and not grid.is_fully_specified
-    )
 
 
 def get_egm_continuation_targets(
@@ -281,18 +274,17 @@ class _ChildRead:
     """Per stochastic dimension: the node values fed into the resources query.
 
     Process dimensions carry the continuous AR(1) grid points (NaN when
-    supplied at runtime — `process_grid_names` then names the runtime grid
-    that overrides the placeholder); Markov-discrete dimensions carry the
+    supplied at runtime — `process_node_funcs` then computes the nodes that
+    override the placeholder); Markov-discrete dimensions carry the
     integer category codes (which equal the carry's leading-axis indices).
     """
 
-    process_grid_names: tuple[StateName | None, ...]
-    """Per stochastic dimension: the process state's name, or `None`.
+    process_node_funcs: tuple[Callable[..., Float1D] | None, ...]
+    """Per stochastic dimension: the process's nodes from the combo pool, or `None`.
 
-    A continuous AR(1) process state with runtime-supplied distribution params
-    has its grid points resolved only at solve time; this names the state whose
-    resolved grid the kernel substitutes for the build-time placeholder in
-    `stochastic_node_values`. `None` for Markov-discrete dimensions and for
+    A process with runtime-supplied distribution params has its nodes only at
+    solve time, from the target's params; they replace the build-time placeholder
+    in `stochastic_node_values`. `None` for Markov-discrete dimensions and for
     fully-specified processes (whose build-time grid is already final)."""
 
     weight_keys: tuple[str, ...]
@@ -424,7 +416,6 @@ def bind_continuation(
     next_regime_to_continuation: frozendict[RegimeName, EGMCarry],
     dtype: DTypeLike,
     stochastic_node_width: int | None = None,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     co_map_state_names: tuple[StateName, ...] = (),
     collect_continuation_read_counts: bool = False,
 ) -> Callable[
@@ -444,12 +435,6 @@ def bind_continuation(
     precomputing them outside the differentiated closure would silently drop
     those terms (Danskin does not cancel them: the probabilities are not the
     softmax of the values they weight).
-
-    `resolved_process_grids` maps each runtime-resolved process state name to
-    its solve-time grid (the node values its distribution params imply). A
-    child read whose stochastic dimension is such a process substitutes that
-    grid for the build-time NaN placeholder, so a resources function reading
-    the process node integrates over the resolved nodes.
 
     `stochastic_node_width` is the block width the child stochastic-node
     expectation is folded at, as the execution plan chose it; `None` folds the
@@ -502,7 +487,6 @@ def bind_continuation(
                 combo_pool=combo_pool,
                 post_decision_name=plan.post_decision_name,
                 stochastic_node_width=stochastic_node_width,
-                resolved_process_grids=resolved_process_grids,
                 risk_aversion=risk_aversion,
                 collect_continuation_read_counts=collect_continuation_read_counts,
             )
@@ -898,7 +882,6 @@ def _get_child_carry_reader(
     combo_pool: EconFunctionKwargs,
     post_decision_name: FunctionName,
     stochastic_node_width: int | None,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
     risk_aversion: FloatND | None = None,
     collect_continuation_read_counts: bool = False,
 ) -> Callable[[ScalarFloat], _ChildCarryResult]:
@@ -917,13 +900,13 @@ def _get_child_carry_reader(
     asset-row mode — the combo pool's Euler value, never on the savings
     node — validated).
 
-    A runtime-resolved process dimension reads its node values from
-    `resolved_process_grids` (keyed by the process state name) rather than the
-    build-time NaN placeholder in `read.stochastic_node_values`, so a resources
-    function reading the process node integrates over the resolved nodes.
+    A process whose parameters arrive at run time has the nodes the target's
+    parameters in the combo pool imply, not the build-time NaN placeholder in
+    `read.stochastic_node_values`, so a resources function reading the process
+    node integrates over the target's nodes.
     """
     stochastic_node_values, weight_vecs = _resolve_child_node_operands(
-        read=read, combo_pool=combo_pool, resolved_process_grids=resolved_process_grids
+        read=read, combo_pool=combo_pool
     )
     # Every stochastic row is interpolated before expectation. Monotone Hermite
     # interpolation is nonlinear where its slope limiter binds, so pre-folding
@@ -961,15 +944,12 @@ def _resolve_child_node_operands(
     *,
     read: _ChildRead,
     combo_pool: EconFunctionKwargs,
-    resolved_process_grids: frozendict[StateName, FloatND] = frozendict({}),
 ) -> tuple[tuple[FloatND | IntND, ...], tuple[Float1D, ...]]:
     """Resolve the canonical node supports and original probability factors."""
     stochastic_node_values = tuple(
-        resolved_process_grids[name]
-        if name is not None and name in resolved_process_grids
-        else values
-        for name, values in zip(
-            read.process_grid_names, read.stochastic_node_values, strict=True
+        values if nodes_func is None else nodes_func(combo_pool=combo_pool)
+        for nodes_func, values in zip(
+            read.process_node_funcs, read.stochastic_node_values, strict=True
         )
     )
     if read.local_support_func is not None:
@@ -3048,12 +3028,16 @@ def _build_child_reads(
             for name in stochastic_state_names
         )
         # A process state whose distribution params arrive at runtime has its
-        # `to_jax()` grid as a NaN placeholder above; name it so the kernel
-        # substitutes the resolved grid (the same node values the regime's own
-        # combo axes iterate, shared with the source regime) at solve time. A
-        # fully-specified process keeps its final build-time grid (`None`).
-        process_grid_names = tuple(
-            name if _is_runtime_process(target_info.discrete_states[name]) else None
+        # `to_jax()` grid as a NaN placeholder above; the kernel computes its nodes
+        # from the target's params at solve time. A fully-specified process keeps
+        # its final build-time grid (`None`).
+        process_node_funcs = tuple(
+            functools.partial(_get_process_nodes, grid=grid, state=name, target=target)
+            if isinstance(
+                grid := target_info.discrete_states[name], _ContinuousStochasticProcess
+            )
+            and not grid.is_fully_specified
+            else None
             for name in stochastic_state_names
         )
         draw_reads = _child_draw_reads(
@@ -3169,7 +3153,7 @@ def _build_child_reads(
             stochastic_flags=stochastic_flags,
             stochastic_state_names=stochastic_state_names,
             stochastic_node_values=stochastic_node_values,
-            process_grid_names=process_grid_names,
+            process_node_funcs=process_node_funcs,
             weight_keys=weight_keys,
             weights_func=weights_func,
             passive_state_names=passive_state_names,
@@ -3351,6 +3335,26 @@ def _child_draw_reads(
             if support_keys
             else None
         ),
+    )
+
+
+def _get_process_nodes(
+    *,
+    grid: _ContinuousStochasticProcess,
+    state: StateName,
+    target: RegimeName,
+    combo_pool: EconFunctionKwargs,
+) -> Float1D:
+    """Compute the nodes of a target's process from the target's parameters."""
+    names = process_param_names(
+        state=state, params=grid.params_to_pass_at_runtime, params_regime=target
+    )
+    return jnp.asarray(
+        grid.compute_gridpoints(
+            **grid.params,
+            **{param: cast("ScalarFloat", combo_pool[name]) for name, param in names},
+        ),
+        dtype=canonical_float_dtype(),
     )
 
 

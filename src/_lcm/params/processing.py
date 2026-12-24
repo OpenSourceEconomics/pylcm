@@ -220,7 +220,7 @@ def materialize_granular_transition_params(
     *,
     flat_params: FlatParams,
     expansions: frozendict[RegimeName, frozendict[str, tuple[str, ...]]],
-    target_points: frozendict[RegimeName, frozenset[QualifiedName]],
+    target_grid_params: frozendict[RegimeName, frozenset[QualifiedName]],
 ) -> FlatParams:
     """Spell what a regime reads per target with the target's name.
 
@@ -231,21 +231,23 @@ def materialize_granular_transition_params(
     per granular prefix, every target sharing the same leaf object —
     bit-identical arithmetic and no per-target copies.
 
-    A regime also interpolates on its targets' grids, so it gets the grid points
-    supplied for them under a tagged target key, again sharing the leaf.
+    A regime also interpolates on its targets' grids and draws from their processes,
+    so it gets the grid points and process parameters supplied for them under a tagged
+    target key, again sharing the leaf.
 
     Args:
         flat_params: Template-shaped output of `broadcast_to_template`
             (after dtype canonicalisation).
         expansions: Per regime, mapping of coarse law key to its granular
             qname prefixes (`Regime.granular_param_expansions`).
-        target_points: Per regime, the names of its targets' supplied grid points
-            (`Regime.target_points`). A name without a value in `flat_params` is
-            left out: fixed and call-time params hold different parts.
+        target_grid_params: Per regime, the names of its targets' supplied grid
+            parameters (`Regime.target_grid_params`). A name without a value in
+            `flat_params` is left out: fixed and call-time params hold different
+            parts.
 
     Returns:
         New immutable mapping with coarse transition-law entries replaced
-        by their granular spellings and the targets' points added.
+        by their granular spellings and the targets' grid parameters added.
 
     """
     result: dict[RegimeName, FlatRegimeParams | FlatEdgeParams] = {}
@@ -264,20 +266,20 @@ def materialize_granular_transition_params(
             else:
                 materialized[param_qname] = value
         result[regime_name] = frozendict(materialized)
-    for regime_name, names in target_points.items():
-        points = {
+    for regime_name, names in target_grid_params.items():
+        supplied = {
             name: value
             for name in names
             if (value := _target_leaf(flat_params=flat_params, name=name)) is not None
         }
-        if points:
+        if supplied:
             own = cast("FlatRegimeParams", result.get(regime_name, frozendict({})))
-            result[regime_name] = frozendict({**own, **points})
+            result[regime_name] = frozendict({**own, **supplied})
     return frozendict(result)
 
 
 def _target_leaf(*, flat_params: FlatParams, name: QualifiedName) -> ParamsLeaf | None:
-    """Resolve a key built by target_points_name in the owner's partition."""
+    """Resolve a key built by target_grid_param_name in the owner's partition."""
     _, target, state, field = tree_path_from_qname(name)
     leaves = cast("FlatRegimeParams", flat_params.get(target, frozendict({})))
     return leaves.get(qname_from_tree_path((state, field)))

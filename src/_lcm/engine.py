@@ -1573,10 +1573,10 @@ class Regime:
     are user-granular or absent.
     """
 
-    target_points: frozenset[QualifiedName] = frozenset()
-    """Names of the targets' grid points supplied through the parameters.
+    target_grid_params: frozenset[QualifiedName] = frozenset()
+    """Names of the targets' grid points and process parameters the parameters supply.
 
-    The regime's kernels read them under the tagged key from target_points_name.
+    The regime's kernels read them under the tagged key from `target_grid_param_name`.
     Canonical flat params add each under the regime, sharing the target's leaf.
     """
 
