@@ -22,7 +22,9 @@ neighbouring cells; the continuation's value interpolator is its only caller.
   outermost nodes of each axis, so a corner weight there is negative.
 - `-inf` marks a state at which no action is feasible. A read whose stencil
   gives such a corner a nonzero weight, of either sign, is itself `-inf`; a
-  corner of exactly zero weight contributes nothing, whatever stands at it.
+  corner of exactly zero weight contributes nothing, whatever stands at it. A
+  corner's weight is zero if its weight on one axis is, not if the product of
+  nonzero axis weights is too small to represent.
 """
 
 import functools
@@ -34,7 +36,7 @@ from jax import jit, lax
 
 from _lcm.probability import is_represented_zero
 from _lcm.zero_safe import zero_safe_weighted_term
-from lcm.typing import FloatND, IntND
+from lcm.typing import BoolND, FloatND, IntND
 
 
 @functools.partial(jit, static_argnames=("pinned_axes",))
@@ -103,27 +105,30 @@ def map_coordinates(
         )
     ]
 
+    axes_corners = tuple(
+        tuple((index, weight, _is_zero(weight)) for index, weight in corners)
+        for corners in interpolation_data
+    )
+
     interpolation_values = []
     touches_infeasible = jnp.zeros((), dtype=bool)
-    for indices_and_weights in itertools.product(*interpolation_data):
-        indices, weights = zip(*indices_and_weights, strict=True)
+    for corner in itertools.product(*axes_corners):
+        indices, weights, weights_are_zero = zip(*corner, strict=True)
         contribution = input[indices]
         corner_weight = _multiply_all(weights)
         # Only a floating grid can hold the `+-inf` that makes a zero-weight
         # corner undefined or marks an infeasible state, so an integer grid
         # multiplies as it always did. The corner weight is floating or, when
-        # every coordinate is an integer, integer: a floating weight is tested
-        # for a represented zero, an integer weight for equality with 0.
+        # every coordinate is an integer, integer.
         if jnp.issubdtype(contribution.dtype, jnp.floating):
+            weight_is_zero = functools.reduce(operator.or_, weights_are_zero)
             if jnp.issubdtype(corner_weight.dtype, jnp.floating):
                 weighted_value = zero_safe_weighted_term(
                     weight=corner_weight,
                     value=contribution,
                     subnormal_is_accounted_for=True,
                 )
-                weight_is_zero = is_represented_zero(corner_weight)
             else:
-                weight_is_zero = corner_weight == 0
                 safe_value = jnp.where(
                     weight_is_zero & ~jnp.isfinite(contribution),
                     jnp.zeros((), dtype=contribution.dtype),
@@ -182,6 +187,13 @@ def _compute_pinned_index_and_weight(
     # Shape and dtype as the interpolated weights of any other axis, so a
     # corner's weight product is formed in the dtype it would be either way.
     return ((index, jnp.ones_like(coordinate)),)
+
+
+def _is_zero(weight: FloatND | IntND) -> BoolND:
+    """Whether an axis weight is zero: by its bits if floating, else by value."""
+    if jnp.issubdtype(weight.dtype, jnp.floating):
+        return is_represented_zero(weight)
+    return weight == 0
 
 
 def _multiply_all(arrs: tuple[FloatND | IntND, ...]) -> FloatND | IntND:

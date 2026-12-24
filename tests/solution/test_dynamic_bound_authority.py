@@ -431,6 +431,7 @@ def test_terminal_action_evaluation_keeps_bound_status_separate_from_F(
         q_and_f_module.get_Q_and_F_terminal_collective(
             constraint_order=("borrowing",),
             flat_param_names=frozenset(),
+            action_names=(),
             functions=frozendict(functions),
             constraints=frozendict(
                 {"borrowing": cast("ConstraintFunction", borrowing)}

@@ -1222,6 +1222,13 @@ class NBEGM(OneMarginSolver):
             len(constraint.program.surfaces) for constraint in feasibility_constraints
         )
         for period, target in sorted(period_to_target.items()):
+            # Resolved first: it refuses a target that does not carry the liquid state.
+            next_liquid_grid = target_period_grid(
+                context=context,
+                period=period,
+                target=target,
+                target_state_name=liquid_state_name,
+            )
             plan = plans.get(period)
             child_slots, child_capabilities = _record_nbegm_scalar_child_slots(
                 plan=plan, period=period
@@ -1296,12 +1303,7 @@ class NBEGM(OneMarginSolver):
                     for name in context.regime_names_by_id
                     if name in context.transitions
                 ),
-                next_liquid_grid=target_period_grid(
-                    context=context,
-                    period=period,
-                    target=target,
-                    target_state_name=liquid_state_name,
-                ),
+                next_liquid_grid=next_liquid_grid,
                 publishes_breakpoints=n_boundaries > 0,
                 query_template=None
                 if query_template is None
@@ -1318,7 +1320,6 @@ class NBEGM(OneMarginSolver):
                     current_floor=current_floor,
                     owned_child_reads=bool(child_slots),
                 )
-            if current_floor is not None or child_slots:
                 kernel = _with_nbegm_scalar_output_roles(
                     kernel=kernel,
                     liquid_grid=liquid_grid,
@@ -1738,7 +1739,9 @@ class NBEGM(OneMarginSolver):
                     argument_builder=_RideAlongArgumentBuilder(
                         regime_name=context.regime_name,
                         transition_target_names=transition_target_names,
-                        stateful_targets=frozenset(plan.stateful_targets),
+                        stateful_targets=frozenset(
+                            plan.stateful_targets + plan.scalar_targets
+                        ),
                         n_intervals=(
                             statics.n_intervals
                             if statics.continuation_reads_liquid
@@ -1756,7 +1759,7 @@ class NBEGM(OneMarginSolver):
                 statics=statics_by_key[key],
                 cliff_candidates=cliff_candidates_by_key[key],
                 regime_name=context.regime_name,
-                stateful_targets=frozenset(plan.stateful_targets),
+                stateful_targets=frozenset(plan.stateful_targets + plan.scalar_targets),
                 transition_target_names=transition_target_names,
                 schedule_spec=group_spec,
                 continuation_plan=plan,
@@ -2445,7 +2448,10 @@ class _RideAlongArgumentBuilder:
     """Names of the regime's transition targets, whose params are unioned in."""
 
     stateful_targets: frozenset[RegimeName]
-    """Carry keys the programs read; the rolling carry is filtered to these."""
+    """Carry keys the programs read; the rolling carry is filtered to these.
+
+    Targets without states are included: their constant value is read off the carry.
+    """
 
     n_intervals: int
     """Number of declared continuation intervals, or zero on a smooth route."""

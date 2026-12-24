@@ -602,15 +602,15 @@ def read_linear(
     """Return pylcm's `map_coordinates` with one linear int32 index per corner.
 
     The arithmetic of `map_coordinates`: its index and weight helpers per axis, the
-    corners in `itertools.product` order, each corner's weight the product over the
-    axes in order, zero-safe corner terms summed in that order, and -inf where a
-    nonzero weight meets -inf. Each corner is one 1-D gather from the flattened values
-    at `sum_axis index * stride`, so no per-point index tuple over every axis (which a
-    vmapped or `take_along_axis` gather materializes) is built. A table with more
-    entries than int32 can index is read as a matrix, by a row index over its leading
-    axes and a column index over the others. `coords` maps the position of each
-    interpolated axis to (coordinate, its axes); every other axis of `values` must be in
-    `out_axes`.
+    corners in `itertools.product` order, each corner's weight the product over the axes
+    in order, zero-safe corner terms summed in that order, and -inf where a corner
+    without a zero axis weight holds -inf. Each corner is one 1-D gather from the
+    flattened values at `sum_axis index * stride`, so no per-point index tuple over
+    every axis (which a vmapped or `take_along_axis` gather materializes) is built. A
+    table with more entries than int32 can index is read as a matrix, by a row index
+    over its leading axes and a column index over the others. `coords` maps the position
+    of each interpolated axis to (coordinate, its axes); every other axis of `values`
+    must be in `out_axes`.
     """
     extents = values.shape
     n_row_axes = next(
@@ -645,6 +645,7 @@ def read_linear(
                 (
                     expand(x=idx, axes=c_axes, target=out_axes) * strides[i],
                     expand(x=w, axes=c_axes, target=out_axes),
+                    expand(x=is_represented_zero(w), axes=c_axes, target=out_axes),
                 )
                 for idx, w in helper(coordinate=c, input_size=values.shape[i])
             ]
@@ -655,11 +656,12 @@ def read_linear(
     total = touches = None
     for corner in itertools.product(*data):
         index = base
-        for i, (off, _) in zip(sorted(coords), corner, strict=True):
+        for i, (off, _, _) in zip(sorted(coords), corner, strict=True):
             index = _add_offset(index=index, offset=off, to_row=i < n_row_axes)
-        w = corner[0][1]
-        for _, wi in corner[1:]:
+        _, w, w_is_zero = corner[0]
+        for _, wi, wi_is_zero in corner[1:]:
             w = w * wi
+            w_is_zero = w_is_zero | wi_is_zero
         shape = jnp.broadcast_shapes(*map(jnp.shape, (*index, w)))
         row, column = (jnp.broadcast_to(part, shape) for part in index)
         contrib = (
@@ -670,7 +672,7 @@ def read_linear(
         term = zero_safe_weighted_term(
             weight=w, value=contrib, subnormal_is_accounted_for=True
         )
-        hit = jnp.isneginf(contrib) & ~is_represented_zero(w)
+        hit = jnp.isneginf(contrib) & ~w_is_zero
         total = term if total is None else total + term
         touches = hit if touches is None else touches | hit
     if total is None or touches is None:

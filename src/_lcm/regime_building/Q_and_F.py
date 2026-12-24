@@ -602,6 +602,7 @@ def _member_utility_name(member: str) -> FunctionName:
 def get_Q_and_F_terminal_collective(
     *,
     flat_param_names: frozenset[QualifiedName],
+    action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
     constraint_order: tuple[str, ...],
@@ -623,6 +624,9 @@ def get_Q_and_F_terminal_collective(
 
     Args:
         flat_param_names: Frozenset of flat parameter names for the regime.
+        action_names: The regime's actions. The kernel takes each of them, also one
+            that nothing reads in this period, since the reductions map it over
+            their whole product.
         functions: Immutable mapping of function names to internal user functions;
             carries `utility_<s>` for each member in place of `utility`.
         constraint_order: Names of the active constraints in declaration order.
@@ -644,7 +648,9 @@ def get_Q_and_F_terminal_collective(
 
     arg_names_of_Q_and_F = _get_arg_names_of_Q_and_F(
         deps=(utilities_and_F,),
-        include=frozenset({"next_regime_to_V_arr", "period", "age"} | flat_param_names),
+        include=frozenset(
+            {"next_regime_to_V_arr", "period", "age", *action_names} | flat_param_names
+        ),
     )
 
     return _TerminalCollectiveQAndF(
@@ -1224,6 +1230,7 @@ def get_Q_and_F_collective(
     *,
     phase_name: PhaseName,
     flat_param_names: frozenset[QualifiedName],
+    action_names: tuple[ActionName, ...],
     functions: EconFunctionsMapping,
     constraints: ConstraintFunctionsMapping,
     constraint_order: tuple[str, ...],
@@ -1277,6 +1284,9 @@ def get_Q_and_F_collective(
 
     Args:
         flat_param_names: Frozenset of flat parameter names for the regime.
+        action_names: The regime's actions. The kernel takes each of them, also one
+            that nothing reads in this period, since the reductions map it over
+            their whole product.
         functions: Immutable mapping of function names to internal user
             functions; carries `utility_<s>` for each member in place of
             `utility`, plus the shared `H`.
@@ -1420,7 +1430,7 @@ def get_Q_and_F_collective(
     arg_names_of_Q_and_F = _get_arg_names_of_Q_and_F(
         deps=(utilities_and_F, *continuation_deps),
         include=frozenset(
-            {"next_regime_to_V_arr", "period", "age"}
+            {"next_regime_to_V_arr", "period", "age", *action_names}
             | flat_param_names
             | continuation_arg_names
             | _build_W_kwargs.arg_names

@@ -23,6 +23,7 @@ from lcm import (
     JointTransition,
     LinSpacedGrid,
     Model,
+    NormalIIDProcess,
     Phased,
     categorical,
     fixed_transition,
@@ -37,6 +38,7 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     ScalarInt,
+    StateName,
 )
 from tests.conftest import DECIMAL_PRECISION
 
@@ -72,6 +74,19 @@ def _next_wealth(
     *, wealth: ContinuousState, consumption: ContinuousAction
 ) -> ContinuousState:
     return wealth - consumption
+
+
+def _utility_with_xi(*, consumption: ContinuousAction, xi: ContinuousState) -> FloatND:
+    return jnp.log(consumption) + 0.1 * xi
+
+
+def _next_wealth_net_of_draw(
+    *,
+    wealth: ContinuousState,
+    consumption: ContinuousAction,
+    next_xi: ContinuousState,
+) -> ContinuousState:
+    return wealth - consumption - next_xi
 
 
 def _bequest(wealth: ContinuousState) -> FloatND:
@@ -161,11 +176,12 @@ def _model(
     states: Mapping[str, DiscreteGrid] | None = None,
     state_transitions: Mapping[str, StateTransitionEntry] | None = None,
     initial_nodes: Mapping[AgeSelector, str | tuple[str, ...]] | None = None,
+    last_age: int = 2,
 ) -> Model:
     return Model(
         regimes=dict(regimes),
         edges=edges,
-        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        ages=AgeGrid(start=0, inclusive_stop=last_age, step="Y"),
         regime_id_class=_RegimeId,
         initial_nodes=dict(initial_nodes or {0: "work"}),
         states=dict(states or {}),
@@ -570,3 +586,92 @@ def test_the_closure_keeps_a_handed_over_state_without_age_information() -> None
     )
 
     assert "skill" in kept["work"]
+
+
+# `retired` is solved from age 1, but an agent is there at age 2 only.
+SOLVED_BEFORE_VISITED_EDGES = Phased(
+    solve={"work": {"retired": (0, 1)}, "retired": {"dead": (1, 2)}},
+    simulate={"work": {"work": 0, "retired": 1}, "retired": {"dead": (1, 2)}},
+)
+
+
+def _built_from_age_two(function: Callable[..., FloatND]) -> AgeSpecializedFunction:
+    def build(age: float) -> Callable[..., FloatND]:
+        if age < 2:
+            msg = f"no function before age 2, asked for age {age}"
+            raise ValueError(msg)
+        return function
+
+    return AgeSpecializedFunction(build=build, signature=_age_signature)
+
+
+@pytest.mark.parametrize(
+    ("solve", "simulate", "kept"),
+    [
+        (_utility, _utility_with_skill, True),
+        (_utility_with_skill, _utility, True),
+        (_utility, _utility, False),
+    ],
+    ids=["read-in-simulation", "read-in-solution", "read-in-neither"],
+)
+def test_pruning_builds_simulation_functions_only_at_visited_ages(
+    *,
+    solve: Callable[..., FloatND],
+    simulate: Callable[..., FloatND],
+    kept: bool,
+) -> None:
+    """A state is kept when either phase reads it, wherever the phases differ."""
+    model = _model(
+        regimes={
+            "work": _alive(with_skill=False),
+            "retired": _alive(
+                utility=Phased(solve=solve, simulate=_built_from_age_two(simulate)),
+                with_skill=False,
+            ),
+            "dead": _terminal(reads_skill=False),
+            "gone": _terminal(reads_skill=False),
+        },
+        edges=SOLVED_BEFORE_VISITED_EDGES,
+        states={"skill": DiscreteGrid(category_class=_Skill)},
+        state_transitions={"skill": fixed_transition("skill")},
+        last_age=3,
+    )
+
+    assert ("skill" in model.user_regimes["retired"].states) is kept
+    assert ("skill" in model.pruned_variables["retired"]) is not kept
+
+
+@pytest.mark.parametrize(
+    ("simulate", "state_names"),
+    [(_utility, {"wealth"}), (_utility_with_xi, {"wealth", "xi"})],
+    ids=["draw-only", "value-read-in-simulation"],
+)
+def test_post_decision_split_builds_simulation_functions_only_at_visited_ages(
+    *, simulate: Callable[..., FloatND], state_names: set[StateName]
+) -> None:
+    """A shock stays a state when only the simulation reads its current value."""
+    model = _model(
+        regimes=_work_retired_dead()
+        | {
+            "work": _alive(with_skill=False),
+            "retired": Regime(
+                actions={"consumption": CONSUMPTION_GRID},
+                states={
+                    "wealth": WEALTH_GRID,
+                    "xi": NormalIIDProcess(
+                        n_points=3, gauss_hermite=True, mu=0.0, sigma=0.1
+                    ),
+                },
+                state_transitions={"wealth": _next_wealth_net_of_draw},
+                functions={
+                    "utility": Phased(
+                        solve=_utility, simulate=_built_from_age_two(simulate)
+                    )
+                },
+            ),
+        },
+        edges=SOLVED_BEFORE_VISITED_EDGES,
+        last_age=3,
+    )
+
+    assert set(model.state_names(regime_name="retired")) == state_names
