@@ -10,6 +10,7 @@ to outer batching — before any breakpoint machinery enters.
 from collections.abc import Sequence
 from typing import Never
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -50,6 +51,16 @@ def _affine_outer_target(
     *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
 ) -> ContinuousAction:
     return illiquid + 2 * illiquid_investment
+
+
+def _constant_bequest() -> FloatND:
+    return jnp.asarray(-0.7)
+
+
+def _constant_bequest_over_states(
+    *, wealth: ContinuousState, illiquid: ContinuousState
+) -> FloatND:
+    return -0.7 + 0.0 * (wealth + illiquid)
 
 
 def test_public_nnbegm_contains_only_numerical_configuration() -> None:
@@ -170,6 +181,34 @@ def test_two_period_toy_agrees_with_nested_dcegm() -> None:
     # boundary, the two inner families integrate the same smooth Euler
     # equation, so agreement is tight.
     np.testing.assert_allclose(V_nested[2:-1, 1:-1], V_negm[2:-1, 1:-1], atol=2e-2)
+
+
+def test_terminal_regime_without_states_matches_states_that_do_not_matter() -> None:
+    """A terminal regime without states gives the values of a constant one with them.
+
+    Three periods let the first decision read a published carry and the second
+    read the terminal regime directly.
+    """
+    stateless, with_states = (
+        toy.build_model(
+            variant="n_nbegm",
+            n_periods=3,
+            terminal_has_states=terminal_has_states,
+            terminal_utility_function=bequest,
+        )
+        .solve(params=_PARAMS, log_level="debug")
+        .values
+        for terminal_has_states, bequest in (
+            (False, _constant_bequest),
+            (True, _constant_bequest_over_states),
+        )
+    )
+    for period in (0, 1):
+        np.testing.assert_allclose(
+            np.asarray(stateless[period]["alive"]),
+            np.asarray(with_states[period]["alive"]),
+            rtol=1e-5 if jnp.asarray(0.0).dtype == jnp.float32 else 1e-12,
+        )
 
 
 def test_two_period_toy_dominates_the_dense_brute_oracle() -> None:

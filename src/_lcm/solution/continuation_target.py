@@ -171,8 +171,10 @@ def target_period_grid(
             f"Regime '{context.regime_name}' reads its continuation from target "
             f"regime '{target}', which does not carry the state "
             f"'{target_state_name}' (its continuous states are "
-            f"{sorted(representative)}). There is no continuation for that state "
-            f"to read."
+            f"{sorted(representative)}). Solve '{context.regime_name}' with DCEGM; "
+            f"or with GridSearch() and the borrowing limit added as a constraint; or "
+            f"give '{target}' the state '{target_state_name}' and let its utility "
+            f"read it."
         )
         raise RegimeInitializationError(msg)
 
