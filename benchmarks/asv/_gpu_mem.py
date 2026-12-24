@@ -234,8 +234,7 @@ def with_factored_grid_search(
 class FactoredSolve:
     """Mixin for a solve-only series of a model under `FactoredGridSearch`.
 
-    The model's own classes measure `GridSearch`, solve and simulate; the mixin's
-    class measures the solve alone with `FactoredGridSearch`. Its `setup_cache`
+    It pairs with a class that times the same solve with `GridSearch`. Its `setup_cache`
     returns `None` on a revision without the solver, and `setup` then skips, so the
     series never records a `GridSearch` number under its name.
     """

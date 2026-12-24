@@ -88,6 +88,7 @@ type _BuilderInput = (
     | RegimeTransitionFunction
     | tuple[ReferenceName, ...]
     | tuple[int, ...]
+    | tuple[tuple[str, jax.tree_util.PyTreeDef, int], ...]
     | tuple[PostDecisionBoundSpec, ...]
     | CurrentIIDPlan
     | frozendict[
@@ -683,8 +684,13 @@ def _bound_identity(value: object) -> Hashable:  # noqa: PAN001 - any value a di
 
     A regime is identified by its contents except the program executor, so the
     executor-bound copy simulation dispatches keys the model regime's
-    executable.
+    executable. A tuple is identified item by item, and a pytree structure by its
+    value.
     """
+    if type(value) is tuple:
+        return (tuple, tuple(_bound_identity(item) for item in value))
+    if isinstance(value, jax.tree_util.PyTreeDef):
+        return (jax.tree_util.PyTreeDef, value)
     try:
         return _static_identity(value)
     except ExecutionPlanningError:

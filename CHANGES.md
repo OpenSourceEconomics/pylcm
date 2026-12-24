@@ -5,6 +5,105 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` keeps the order of choices under taste shocks
+
+- A regime with extreme-value taste shocks, more than five actions, at least two of
+  them continuous and at least one discrete was solved with the smoothed maximum over
+  the discrete actions inside the maximum over the continuous ones, which gives values
+  that are too low. The continuous actions are now maximized first, as under
+  `GridSearch`. A plan with any other order raises an error instead of being solved.
+
+### A repeated block-major solve reuses its compiled programs
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
+  between calls, as under the default schedule. Every `solve`, `simulate` and
+  `run_component_job` used to compile all of them again. New grid points in `params`
+  still need new programs.
+
+### A repeated call starts from the widths the first call admitted
+
+- Under a device-memory budget that refuses a program's full width, `solve` and
+  `simulate` no longer repeat the width search on every call. The model keeps the widths
+  its most recent plans admitted. A call with the same programs, budget, width policy,
+  devices and bytes kept on the device evaluates each program once, at the kept width,
+  and still admits it against the budget. If any of these differs, the widths are
+  searched again, so the selected widths are those of a first call (#657).
+- The search of a first call no longer compares each refused width with every program
+  evaluated before it.
+
+### Names of regimes and states that contain `next_` (breaking)
+
+- The name of a regime or a state must not start with `next_`, because this prefix marks
+  a value of the next period. Rename a regime `next_generation`, for example, to
+  `child_generation`.
+- `next_` may stand later in the name, as in `my_next_job`. If a random discrete state
+  had such a name or moved to a regime with such a name, building the model stopped with
+  a `KeyError`.
+
+### Clear error for `solve` inside a JAX transformation
+
+- `Model.solve` and `Model.simulate` cannot run inside `jax.grad`, `jax.jit` or
+  `jax.vmap`. If a value in `params` comes from such a transformation, they now raise an
+  `InvalidParamsError` that names the parameter and says so. Before, they stopped with
+  one of JAX's own errors.
+
+### Docs: collective household decisions
+
+- The guide shows how to declare public and private consumption, maps the rules for
+  separation to the terms of the literature on divorce, and says where a partner's
+  states come from. It says that PyLCM does not solve for a marriage market equilibrium.
+- The reference explains that a couple with different discount factors is
+  time-inconsistent under constant Pareto weights, and how to obtain the allocation
+  under commitment.
+- In `lcm_examples.collective_regimes`, the husband works full time at constant
+  earnings and all consumption is public. The choices are the same, the values are not.
+
+### Faster repeated `solve` calls with joint transitions
+
+- With `runtime_checks=True`, the check of a discrete state law that reads the draw of a
+  `JointTransition` compiled its program again in every period of every `solve`. The
+  program is now compiled once per law and reused, also with other parameter values.
+
+### Faster `solve` with `runtime_checks=True`
+
+- With runtime checks, a map over states or savings nodes that needs several blocks
+  filled its last block up to the full block size and computed the added rows. With 33
+  state combinations in blocks of 32, it computed 64. The blocks now split the rows
+  evenly, so 33 rows take two blocks of 17.
+
+### Grid points supplied in `params` belong to the regime that declares them
+
+- Two regimes may carry a state of the same name on `IrregSpacedGrid(n_points=...)` and
+  get different points in `params` or `fixed_params`. `GridSearch` used to read the next
+  regime's value on the current regime's points, so values and choices were wrong
+  without an error. The simulation and `lookup_policy` did so for `FactoredGridSearch`
+  as well. Every read of the next regime's value now uses that regime's points, also
+  for an `AdditiveShockTransition` and for `off_grid="raise"`. If the current regime does
+  not carry the state, the solve no longer stops with a `KeyError` (#703).
+- An outside option of a composition action now uses the action points that `params` or
+  `fixed_params` supply for its regime. Both solvers used to evaluate it on undefined
+  points, so the option counted as infeasible (#707).
+- The same holds for a gated edge whose closed landing is a projected value, also when
+  the points come from `fixed_params`.
+
+### `lookup_policy` refuses a period with an active composition action (breaking)
+
+- It used to return the best action of staying, also where `solve` and `simulate` choose
+  the outside option. Only `PCOnWeight` with a `state` was refused. Use `simulate` for
+  the decision of such a regime.
+
+### `lcm.typing` exports a type for read-only NumPy arrays
+
+- `ReadOnlyHostArray` is a NumPy array that refuses writes, for an array stored in a
+  frozen object; `ReadOnlyHostArray[np.float64]` also fixes the element type.
+  `read_only_host_array(value=...)` returns a read-only copy of an array.
+
+### jax 0.12.2 is the minimum version
+
+- pylcm needs `jax>=0.12.2` and `jaxlib>=0.12.2`. On a GPU, jax 0.12.1 can fail to
+  compile the solve of a regime with several members (`RET_CHECK failure
+  (reduce_decomposer.cc)`).
+
 ### No state, action or function may be named `self`
 
 - The model constructor refuses the name. It is a column of the simulated panel, and
@@ -20,6 +119,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The search for the transfer nearest the default goes by the candidates' order.
   Before, two candidates whose distances from the default round to the same number
   could be taken in the wrong order, also under `tie` alone.
+
+### `FactoredGridSearch` handles more than 2^31 points and values
+
+- A function evaluated over more than 2^31 combinations of grid points reads the right
+  grid points. In double precision the values beyond the first 2^31 were read at wrong
+  points without an error; in single precision the solve stopped with an
+  `OverflowError`, also when only a candidate plan that was never admitted had such a
+  step.
+- A value table with more than 2^31 entries is read at the right entries. Before, the
+  solver interpolated between wrong entries without an error.
+- A joint choice of several members among more than 2^31 - 1 combinations of actions is
+  refused with an `ExecutionPlanningError`.
 
 ### The example models solve with `FactoredGridSearch`
 

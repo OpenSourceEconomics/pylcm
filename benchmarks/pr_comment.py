@@ -77,12 +77,10 @@ _RESULTS_DIR = Path(".asv/results")
 _CLASS_DISPLAY = {
     "AcaBaseline": "ACA (reduced)",
     "AcaBaselineDebugLog": "ACA (reduced, debug logging)",
-    "AcaBaselineSolveFactored": "ACA (reduced) - FactoredGridSearch Solve",
     "MahlerYum": "Mahler-Yum",
     "MahlerYumGpuPeakMem": "Mahler-Yum",
     "MahlerYumBudgetedGpu": "Mahler-Yum",
     "MahlerYumBudgetedGpuPeakMem": "Mahler-Yum",
-    "MahlerYumBudgetedGpuSolveFactored": "Mahler-Yum - FactoredGridSearch Solve",
     "IskhakovEtAl2017DCEGMSolve": "Iskhakov et al. (2017) - DC-EGM Solve",
     "CollectiveHouseholdSolve": "Collective Household - Solve",
     "CollectiveHouseholdSolveFactored": (
@@ -137,18 +135,6 @@ _CLASS_METHOD_DISPLAY = {
     ),
     ("MahlerYumBudgetedGpu", "track_compilation_time"): (
         "cold solve + simulate (first run, includes compilation)"
-    ),
-    ("MahlerYumBudgetedGpuSolveFactored", "time_execution"): (
-        "warm solve (reuses compiled code)"
-    ),
-    ("MahlerYumBudgetedGpuSolveFactored", "track_compilation_time"): (
-        "cold solve (first run, includes compilation)"
-    ),
-    ("AcaBaselineSolveFactored", "time_execution"): (
-        "warm solve (reuses compiled code)"
-    ),
-    ("AcaBaselineSolveFactored", "track_compilation_time"): (
-        "cold solve (first run, includes compilation)"
     ),
 }
 

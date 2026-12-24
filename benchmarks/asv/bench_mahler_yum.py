@@ -143,8 +143,9 @@ class MahlerYumBudgetedGpu(_MahlerYum):
     still need a genuinely separate process.
     """
 
-    # A different capacity/width policy is a different measurement series.
-    version = f"6-{POLICY_LABEL}"
+    # A different capacity/width policy is a different measurement series. Version 7
+    # solves with `FactoredGridSearch`; version 6 used `GridSearch`.
+    version = f"7-{POLICY_LABEL}"
     simulation_seed = 0
 
     def _build(self):
@@ -201,65 +202,6 @@ class MahlerYumBudgetedGpu(_MahlerYum):
     track_peak_gpu_mem_automatic_solve_simulate.unit = "bytes"
 
 
-class MahlerYumBudgetedGpuSolveFactored(_gpu_mem.FactoredSolve, _MahlerYum):
-    """The capacity-admitted fp64 model solved with `FactoredGridSearch`: solve only.
-
-    `MahlerYumBudgetedGpu` measures `GridSearch` through solve and simulate; this
-    series times the solve alone, one cold call and `_WARM_SAMPLES` warm calls in one
-    isolated subprocess, as there.
-    """
-
-    version = f"1-{POLICY_LABEL}"
-
-    def _build(self):
-        self.model, self.capacity_receipt = create_mahler_gpu_model(
-            factored=self.factored
-        )
-        self._build_inputs()
-
-    def execute_for_measurement(self) -> None:
-        self.model.solve(
-            params=self.model_params, log_level="off", runtime_checks=False
-        )
-
-    def setup_cache(self) -> dict[str, float | list[float]] | None:
-        if not _gpu_mem.has_factored_grid_search():
-            return None
-        return _gpu_mem.measure_combined_with_warm_samples(
-            bench_module="benchmarks.asv.bench_mahler_yum",
-            bench_class="MahlerYumBudgetedGpuSolveFactored",
-            warm_samples=_WARM_SAMPLES,
-        )
-
-    def teardown(self, cache: dict[str, float | list[float]] | None = None) -> None:
-        del cache
-        super().teardown()
-
-    def track_execution_time(
-        self, cache: dict[str, float | list[float]] | None = None
-    ) -> float:
-        measurements = self._measurements if cache is None else cache
-        return statistics.median(measurements["warm_samples"])
-
-    track_execution_time.unit = "seconds"
-
-    def track_peak_cpu_mem(
-        self, cache: dict[str, float | list[float]] | None = None
-    ) -> float:
-        measurements = self._measurements if cache is None else cache
-        return measurements["peak_cpu_mem"]
-
-    track_peak_cpu_mem.unit = "bytes"
-
-    def track_compilation_time(
-        self, cache: dict[str, float | list[float]] | None = None
-    ) -> float:
-        measurements = self._measurements if cache is None else cache
-        return measurements["compilation_time"]
-
-    track_compilation_time.unit = "seconds"
-
-
 def _load_inputs_api():
     from lcm_examples.mahler_yum_2024 import START_PARAMS, create_inputs
 
@@ -275,7 +217,7 @@ class MahlerYumBudgetedGpuPeakMem(_gpu_mem.GpuPeakMemProfile):
     phases -- solve+save and load+simulate -- that genuinely need one.
     """
 
-    version = f"6-{POLICY_LABEL}"
+    version = f"7-{POLICY_LABEL}"
     phases = (
         _gpu_mem.SOLVE_SAVE_ALL_PERSISTABLE,
         _gpu_mem.LOAD_SUPPLIED_SOLUTION_SIMULATE,

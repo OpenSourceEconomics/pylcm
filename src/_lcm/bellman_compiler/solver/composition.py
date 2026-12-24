@@ -29,6 +29,7 @@ from typing import cast
 import jax.numpy as jnp
 import numpy as np
 from dags import get_free_arguments
+from dags.tree import qname_from_tree_path
 
 from _lcm.bellman_compiler.backend import codegen
 from _lcm.bellman_compiler.frontend.binding import Bound, bind
@@ -58,6 +59,7 @@ from _lcm.bellman_compiler.solver.admission import (
     PlanOptions,
     compile_group,
 )
+from _lcm.params.edges import POINTS
 from _lcm.solution.contract import SolverBuildContext
 from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import ArgumentTree, ParamsLeaf, QualifiedName, ReadOnlyHostArray
@@ -72,6 +74,7 @@ from lcm.composition_actions import (
     PCOnActions,
     PCOnWeight,
 )
+from lcm.grids import IrregSpacedGrid
 from lcm.phased import Phased
 from lcm.regime import Regime
 from lcm.typing import (
@@ -89,12 +92,14 @@ SOURCE = "source__"
 
 @dataclass(frozen=True, kw_only=True)
 class SolveGrids:
-    """The grids the solve hands the root regime's program, while its composition
-    is answered: a grid whose points are runtime parameters is known only then.
+    """The grids known only while a root regime's composition is answered: those the
+    solve hands the root regime's program, and those the parameters hold.
     """
 
     regime: RegimeName
     grids: frozendict[VarName, ValueND]
+    params: Params
+    """Every regime's parameters, with the points of a destination's action grid."""
 
 
 def unsupported_composition(  # noqa: C901, PLR0911, PLR0912 - one refusal per construct
@@ -326,6 +331,8 @@ class _Sub:
     v_rank: frozendict[RegimeName, int]
     inputs: frozendict[VarName, ReadOnlyHostArray]
     """The grids the program reads, by variable name."""
+    supplied: frozenset[VarName]
+    """The regime's actions whose grid points come from the parameters."""
 
     @property
     def ir(self) -> BellmanIR:
@@ -337,8 +344,9 @@ class _Sub:
         """The grids the program reads: the root's own as the solve hands them.
 
         The root regime's grids, and the source states every destination reads
-        through a projection, come from `solve_grids`; the rest are fixed at
-        build. Without `solve_grids` every grid is the one fixed at build.
+        through a projection, come from `solve_grids`, and so do a destination's
+        action points supplied through the parameters; the rest are fixed at build.
+        Without `solve_grids` every grid is the one fixed at build.
         """
         out = {k: jnp.asarray(v) for k, v in self.inputs.items()}
         if solve_grids is None:
@@ -349,6 +357,11 @@ class _Sub:
                 out[k] = jnp.asarray(grids[k])
             elif k.startswith(SOURCE) and k.removeprefix(SOURCE) in grids:
                 out[k] = jnp.asarray(grids[k.removeprefix(SOURCE)])
+            elif k in self.supplied:
+                points = solve_grids.params.get(
+                    regime=self.regime, key=qname_from_tree_path((k, POINTS))
+                )
+                out[k] = jnp.asarray(cast("ValueND", points))
         return frozendict(out)
 
     def grids(self, *, solve_grids: SolveGrids | None) -> frozendict[VarName, ValueND]:
@@ -435,6 +448,12 @@ def compile_sub(
             }
         ),
         inputs=frozendict({v: ctx.grids[v] for v in (*ir.states, *ir.actions)}),
+        supplied=frozenset(
+            action
+            for action in ir.actions
+            if isinstance(grid := ctx.user.actions.get(action), IrregSpacedGrid)
+            and grid.pass_points_at_runtime
+        ),
     )
 
 

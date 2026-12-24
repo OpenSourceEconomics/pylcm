@@ -422,6 +422,12 @@ type _KeyMetadata = (
 )
 
 
+# Plans whose admitted widths one `ExecutableCache` keeps. Calls that retain or
+# check different things plan beside different resident bytes, so one model needs
+# a few; a plan beyond them is searched again.
+_MAX_KEPT_WIDTH_PLANS = 8
+
+
 @dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class ExecutableCache:
     """Compiled programs that several solves of one model share, by lowering key.
@@ -432,6 +438,10 @@ class ExecutableCache:
     lower to the same keys can therefore run each other's executables: the
     components of a block-major solve differ only in the code their grids
     hold, which every program reads as an operand.
+
+    It also keeps the widths the most recent budgeted plans admitted, by the
+    inputs that decide them (`_width_selection_key`). A solve that repeats those
+    inputs starts at the kept widths instead of refusing the wider ones again.
     """
 
     _compiled: SharedCache[Hashable, jax.stages.Compiled] = dataclasses.field(
@@ -442,6 +452,16 @@ class ExecutableCache:
     )
     _memory: SharedCache[Hashable, CompilerMemoryReservation] = dataclasses.field(
         default_factory=SharedCache, init=False, repr=False, compare=False
+    )
+    _kept_widths: SharedCache[Hashable, frozendict[_CoreTriple, _WidthKey]] = (
+        dataclasses.field(
+            default_factory=functools.partial(
+                SharedCache, max_entries=_MAX_KEPT_WIDTH_PLANS
+            ),
+            init=False,
+            repr=False,
+            compare=False,
+        )
     )
 
     @property
@@ -458,6 +478,23 @@ class ExecutableCache:
     def memory(self) -> frozendict[Hashable, CompilerMemoryReservation]:
         """Compiler memory reservation of every lowering key admitted under a budget."""
         return self._memory.entries
+
+    def kept_widths(
+        self, *, key: Hashable
+    ) -> frozendict[_CoreTriple, _WidthKey] | None:
+        """Return the widths a plan of the same inputs admitted, or `None`.
+
+        `key` is that plan's `_width_selection_key`.
+        """
+        return self._kept_widths.get(key)
+
+    def keep_widths(
+        self, *, key: Hashable, widths: frozendict[_CoreTriple, _WidthKey]
+    ) -> None:
+        """Keep one plan's admitted widths as the most recently used plan."""
+        self._kept_widths.get_or_build(
+            key=key, build=functools.partial(_published, value=widths)
+        )
 
     def add(
         self,
@@ -3076,6 +3113,8 @@ type _CoreTriple = tuple[RegimeName, int, str]
 type _WidthKey = frozendict[str, int]
 type _CoreCandidate = tuple[_CoreTriple, _WidthKey]
 type _ConsumerKey = tuple[int, Hashable, Hashable]
+# The first candidate bound under a lowering key, and its callable's identity.
+type _CallablesByKey = frozendict[Hashable, tuple[_CoreCandidate, Hashable]]
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -5306,9 +5345,6 @@ def _prepare_solve_programs(
             logger=logger,
         )
 
-        _fail_if_one_key_covers_two_callables(
-            lowering_keys=lowering_keys, resolved_programs=resolved_programs
-        )
         fallback_programs = frozendict(
             {
                 candidate: resolved_programs[candidate]
@@ -5638,6 +5674,15 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 execution=execution,
                 logger=logger,
             )
+        selection_key = (
+            None
+            if budget_bytes is None
+            else _width_selection_key(
+                frontier=frontier,
+                resident_inventory=resident_inventory,
+                execution=execution,
+            )
+        )
     n_workers = _resolve_compilation_workers(
         max_compilation_workers=max_compilation_workers
     )
@@ -5655,8 +5700,13 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
     bounded = (
         execution.width_search.kind is WidthSearch.BOUNDED and budget_bytes is not None
     )
-    source: _RankedCandidateSource | _BoundedCandidateSource
-    if bounded:
+    kept_widths = (
+        None if selection_key is None else cache.kept_widths(key=selection_key)
+    )
+    source: _CandidateSource
+    if kept_widths is not None:
+        source = _KeptCandidateSource(order=frontier.order, widths=kept_widths)
+    elif bounded:
         source = _bounded_candidate_source(
             frontier=frontier,
             triples=eligible,
@@ -5673,7 +5723,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
     # or the only one a core admits, keeps XLA's error.
     searched = frozenset(
         ()
-        if bounded
+        if bounded or kept_widths is not None
         else (
             triple for triple, length in frontier.frontier_lengths.items() if length > 1
         )
@@ -5941,6 +5991,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
         selected_programs: dict[_CoreTriple, ResolvedCoreProgram] = {}
         selected_cores: dict[_CoreTriple, PlannedCore] = {}
         selected_fallbacks: dict[_CoreTriple, PlannedCore] = {}
+        admitted_widths: dict[_CoreTriple, _WidthKey] = {}
         if gather_checks is None:
             gather_checks = SharedCache()
         # Budget refusals are collected across every core so the caller narrows
@@ -5967,7 +6018,13 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
             representative = frontier.bound(candidates[0]).resolved
             try:
                 plan = (
-                    _bounded_plan(
+                    _admitted_plan(
+                        widths=source.widths[triple],
+                        compiled_by_width=compiled_by_width,
+                        memory_by_compiled_id=memory_by_compiled_id,
+                    )
+                    if isinstance(source, _KeptCandidateSource)
+                    else _bounded_plan(
                         triple=triple,
                         source=source,
                         compiled_by_width=compiled_by_width,
@@ -6065,6 +6122,7 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
                 failure.__cause__ = error
                 budget_refusals.append(failure)
                 continue
+            admitted_widths[triple] = plan.widths
             if execution.halve_on_materialised_gather:
                 plan, frontier = _halve_while_gather_materialises(
                     triple=triple,
@@ -6121,6 +6179,10 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
 
         if budget_refusals:
             raise _CellBudgetRefusalsError(tuple(budget_refusals))
+        # A width passed over because its compile ran out of device memory may
+        # compile the next time, so such a selection does not follow from the key.
+        if selection_key is not None and not out_of_memory:
+            cache.keep_widths(key=selection_key, widths=frozendict(admitted_widths))
 
     capture_admission: dict[
         tuple[str, int], dict[str, frozendict[str, int | None]]
@@ -6618,6 +6680,20 @@ def _bounded_plan(
             )
             raise WorkspaceBudgetError(msg)
         raise WorkspaceBudgetError(selector.exhaustion_message(budget=budget_bytes))
+    return _admitted_plan(
+        widths=widths,
+        compiled_by_width=compiled_by_width,
+        memory_by_compiled_id=memory_by_compiled_id,
+    )
+
+
+def _admitted_plan(
+    *,
+    widths: _WidthKey,
+    compiled_by_width: frozendict[_WidthKey, jax.stages.Compiled],
+    memory_by_compiled_id: frozendict[int, CompilerMemoryReservation],
+) -> WorkspacePlan[jax.stages.Compiled]:
+    """Return the plan that runs one core at widths a wave admitted."""
     executable = compiled_by_width[widths]
     memory = memory_by_compiled_id[id(executable)]
     return WorkspacePlan(
@@ -6829,6 +6905,114 @@ class _BoundedCandidateSource:
         )
 
 
+@dataclasses.dataclass(frozen=True, kw_only=True)
+class _KeptCandidateSource:
+    """Offer every core the width an earlier plan of the same inputs admitted.
+
+    One wave evaluates every core at its kept width. The wave admits it against
+    the budget as it admits a searched width; the inputs that decided the earlier
+    plan are the same, so a refusal here means the plan's key misses an input and
+    is an error rather than a reason to search on.
+    """
+
+    order: tuple[_CoreTriple, ...]
+    widths: frozendict[_CoreTriple, _WidthKey]
+    """The admitted width mapping of each core."""
+    evaluated: bool = False
+    """Whether the one wave has been evaluated."""
+
+    def pending(self) -> tuple[_CoreTriple, ...]:
+        """Name every core in the first wave, and none afterwards."""
+        return () if self.evaluated else self.order
+
+    def candidate(
+        self, *, frontier: _LazyCandidateFrontier, triple: _CoreTriple
+    ) -> tuple[_LazyCandidateFrontier, _CoreCandidate]:
+        """Bind the candidate at the kept width; return it and the frontier."""
+        return frontier.bind_widths(triple=triple, widths=self.widths[triple])
+
+    def record(
+        self,
+        *,
+        triple: _CoreTriple,
+        reservation_bytes: int,
+        resident_bytes: int,
+        peak_bytes: int,
+        admitted: bool,
+    ) -> _KeptCandidateSource:
+        """Accept an admission and raise on a refusal.
+
+        Raises:
+            ExecutionPlanningError: The kept width does not fit the budget.
+
+        """
+        del peak_bytes
+        if admitted:
+            return self
+        msg = (
+            f"The width {dict(self.widths[triple])!r} of "
+            f"{_describe_triple(triple=triple)}, kept from an earlier plan of the "
+            f"same inputs, needs {reservation_bytes} reservation bytes beside "
+            f"{resident_bytes} resident bytes, which exceeds the budget that "
+            "admitted it. This is an error in pylcm, please report it."
+        )
+        raise ExecutionPlanningError(msg)
+
+    def note_variants(
+        self,
+        *,
+        triple: _CoreTriple,
+        keys: tuple[Hashable, ...],
+        compiled_before: Container[Hashable],
+    ) -> _KeptCandidateSource:
+        """Ignore the variants a wave lowered; a kept plan reports no search."""
+        del triple, keys, compiled_before
+        return self
+
+    def advance(self) -> _KeptCandidateSource:
+        """Close the source after its one wave."""
+        return dataclasses.replace(self, evaluated=True)
+
+
+type _CandidateSource = (
+    _RankedCandidateSource | _BoundedCandidateSource | _KeptCandidateSource
+)
+
+
+def _width_selection_key(
+    *,
+    frontier: _LazyCandidateFrontier,
+    resident_inventory: frozendict[_CoreTriple, ResidentInventory],
+    execution: ResolvedExecution,
+) -> Hashable:
+    """Name every input a budgeted plan's widths follow from.
+
+    - The execution policy with the budget: which widths a search offers, in
+      which order, and what they are admitted against.
+    - Per core, its top-ranked candidate's lowering keys and axes. Every other
+      candidate of the core differs from it in the widths alone, so these fix each
+      candidate's program and with it the compiler reservation.
+    - Per core, its transfer plan and what its position keeps resident
+      (`ResidentInventory.admission_key`), which fix each candidate's resident
+      bytes.
+    """
+    return (
+        _execution_policy_key(execution=execution),
+        tuple(
+            (
+                triple,
+                top.lowering_key,
+                top.fallback_key,
+                top.resolved.requirements.axes,
+                top.resolved.input_transfer_plan,
+                resident_inventory[triple].admission_key(),
+            )
+            for triple in frontier.order
+            for top in (frontier.bound_records[triple][0],)
+        ),
+    )
+
+
 type _LoweringWave = tuple[tuple[Hashable, _CoreCandidate], ...]
 
 
@@ -6865,8 +7049,8 @@ def _refusable_keys(
 
 
 def _refuse_out_of_memory(
-    *, source: _RankedCandidateSource | _BoundedCandidateSource, triple: _CoreTriple
-) -> _RankedCandidateSource | _BoundedCandidateSource:
+    *, source: _CandidateSource, triple: _CoreTriple
+) -> _CandidateSource:
     """Refuse a core's candidate whose compile ran out of device memory.
 
     Only the ranked walk refuses on a compile that ran out of memory, and it
@@ -7401,12 +7585,13 @@ def _count_triples_per_lowering_key(
     return frozendict(counts)
 
 
-def _fail_if_one_key_covers_two_callables(
+def _callables_by_key(
     *,
     lowering_keys: frozendict[_CoreCandidate, Hashable],
     resolved_programs: frozendict[_CoreCandidate, ResolvedCoreProgram],
-) -> None:
-    """Reject a compilation key that two different callables would answer to.
+    known: _CallablesByKey = frozendict(),
+) -> _CallablesByKey:
+    """Add each candidate's callable under its key, one callable per key.
 
     A key is an assertion about what a program computes, and the callables are
     the oracle for it: two candidates that agree on the key while carrying
@@ -7424,13 +7609,18 @@ def _fail_if_one_key_covers_two_callables(
     Args:
         lowering_keys: The compilation key of every resolved candidate.
         resolved_programs: The candidates' resolved programs.
+        known: The callables of the candidates checked so far.
+
+    Returns:
+        `known` with, for each new key, the first candidate under it and the
+        identity of its callable.
 
     Raises:
         ExecutionPlanningError: If two candidates share a key over different
             callables.
 
     """
-    seen_by_key: dict[Hashable, tuple[_CoreCandidate, Hashable]] = {}
+    seen_by_key = dict(known)
     for candidate, lowering_key in lowering_keys.items():
         callable_key = _func_dedup_key(func=resolved_programs[candidate].function)
         known_candidate, known_callable = seen_by_key.setdefault(
@@ -7447,6 +7637,7 @@ def _fail_if_one_key_covers_two_callables(
                 "one callable object."
             )
             raise ExecutionPlanningError(msg)
+    return frozendict(seen_by_key)
 
 
 def _describe_triple(*, triple: _CoreTriple) -> str:
@@ -7645,6 +7836,8 @@ class _LazyCandidateFrontier:
         dataclasses.field(repr=False)
     )
     """Per core, every candidate bound so far, in the order it was bound."""
+    callables_by_key: _CallablesByKey = dataclasses.field(repr=False)
+    """The callable behind every lowering key bound so far."""
 
     def __post_init__(self) -> None:
         """Require bound candidates for exactly the cores in order."""
@@ -7685,11 +7878,18 @@ class _LazyCandidateFrontier:
         """Snapshot every bound candidate's internal-input templates."""
         return frozendict({r.candidate: r.internal_template for r in self._records()})
 
-    def nominations(
-        self,
+    def _nominations_at(
+        self, *, step: int, regime_name: RegimeName
     ) -> frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]]:
-        """Snapshot every bound candidate's nominated donations."""
-        return frozendict({r.candidate: r.nominations for r in self._records()})
+        """Snapshot the nominated donations of one regime and period's candidates."""
+        return frozendict(
+            {
+                record.candidate: record.nominations
+                for triple in self.order
+                if triple[:2] == (regime_name, step)
+                for record in self.bound_records[triple]
+            }
+        )
 
     def donations(self) -> frozendict[_CoreCandidate, tuple[ResolvedDonation, ...]]:
         """Snapshot every bound candidate's donations."""
@@ -7830,9 +8030,11 @@ class _LazyCandidateFrontier:
             if self.enable_jit and self.donate_buffers
             else ()
         )
-        _fail_if_a_unit_donates_one_artifact_twice(
-            donations=self.nominations() | {candidate: nominations}
-        )
+        if nominations:
+            _fail_if_a_unit_donates_one_artifact_twice(
+                donations=self._nominations_at(step=step, regime_name=regime_name)
+                | {candidate: nominations}
+            )
         donations = withhold_shared_donations(
             program=resolved,
             donations=nominations,
@@ -7844,9 +8046,10 @@ class _LazyCandidateFrontier:
             templates=templates,
             donations=donations,
         )
-        _fail_if_one_key_covers_two_callables(
-            lowering_keys=self.lowering_keys() | {candidate: lowering_key},
-            resolved_programs=self.resolved_programs() | {candidate: resolved},
+        callables_by_key = _callables_by_key(
+            lowering_keys=frozendict({candidate: lowering_key}),
+            resolved_programs=frozendict({candidate: resolved}),
+            known=self.callables_by_key,
         )
         record = _BoundCandidate(
             candidate=candidate,
@@ -7871,6 +8074,7 @@ class _LazyCandidateFrontier:
                 self,
                 bound_records=self.bound_records
                 | {triple: (*self.bound_records[triple], record)},
+                callables_by_key=callables_by_key,
             ),
             candidate,
         )
@@ -8363,6 +8567,9 @@ def _bind_structural_blueprint(
                 for candidate, resolved in resolved_programs.items()
             }
         ),
+        callables_by_key=_callables_by_key(
+            lowering_keys=lowering_keys, resolved_programs=resolved_programs
+        ),
     )
     return (
         layouts,
@@ -8441,20 +8648,8 @@ def _structural_key(
                     }
                 )
             ),
-            frozen_policy(
-                frozendict(
-                    {
-                        # Where values are kept shapes the plan; which directory
-                        # holds them does not.
-                        field.name: (
-                            execution.value_storage_kind
-                            if field.name == "value_storage"
-                            else getattr(execution, field.name)
-                        )
-                        for field in dataclasses.fields(execution)
-                        if field.name not in _ADMISSION_ONLY_EXECUTION_FIELDS
-                    }
-                )
+            _execution_policy_key(
+                execution=execution, omitted=_ADMISSION_ONLY_EXECUTION_FIELDS
             ),
             budgeted,
             enable_jit,
@@ -8462,6 +8657,28 @@ def _structural_key(
         )
     except UncacheableSchemaError:
         return None
+
+
+def _execution_policy_key(
+    *, execution: ResolvedExecution, omitted: frozenset[str] = frozenset()
+) -> Hashable:
+    """Render the execution facts a plan reads, without the `omitted` fields.
+
+    Where values are kept shapes the plan; which directory holds them does not.
+    """
+    return frozen_policy(
+        frozendict(
+            {
+                field.name: (
+                    execution.value_storage_kind
+                    if field.name == "value_storage"
+                    else getattr(execution, field.name)
+                )
+                for field in dataclasses.fields(execution)
+                if field.name not in omitted
+            }
+        )
+    )
 
 
 def _value_axis_names(

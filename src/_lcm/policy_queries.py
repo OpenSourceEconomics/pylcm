@@ -14,6 +14,7 @@ from typing import Literal, Self, TypeIs, cast
 import jax
 import jax.numpy as jnp
 from dags import with_signature
+from dags.tree import qname_from_tree_path
 from jax.core import Tracer
 
 from _lcm.current_iid import (
@@ -51,7 +52,12 @@ from _lcm.execution.value_transfer import (
 from _lcm.grids import Grid
 from _lcm.off_grid import ProjectedGridRule, count_projected_off_grid
 from _lcm.output_roles import OutputRole, target_role
-from _lcm.params.edges import EDGES, flat_namespaces, regime_kernel_params
+from _lcm.params.edges import (
+    EDGES,
+    POINTS,
+    flat_namespaces,
+    regime_kernel_params,
+)
 from _lcm.probability import is_represented_zero
 from _lcm.regime_building.collective import (
     collective_argmax_and_readout,
@@ -102,11 +108,12 @@ from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm._solver_api.shared_cache import SharedCache
 from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
-from lcm.grids import DiscreteGrid
+from lcm.grids import DiscreteGrid, IrregSpacedGrid
 from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName, ShockName
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
     FloatND,
     IntND,
     LoopIndex,
@@ -1703,7 +1710,9 @@ class _QueryArguments:
                 replace(
                     context,
                     period=self.node.read.period,
-                    state_action_space=self.node.context.state_action_space,
+                    state_action_space=_with_supplied_action_points(
+                        node=self.node, flat_params=context.flat_params
+                    ),
                 )
             )
         )
@@ -1735,7 +1744,10 @@ class _QueryArguments:
                                         replace(
                                             context,
                                             period=node.read.period,
-                                            state_action_space=node.context.state_action_space,
+                                            state_action_space=_with_supplied_action_points(
+                                                node=node,
+                                                flat_params=context.flat_params,
+                                            ),
                                         )
                                     ).items()
                                     if key in keys
@@ -1755,6 +1767,36 @@ class _QueryArguments:
                 ),
             )
         return frozendict(arguments)
+
+
+def _with_supplied_action_points(
+    *, node: QueryNode, flat_params: FlatParams
+) -> StateActionSpace:
+    """Return a query target's state-action space with its supplied action points.
+
+    The target's build holds a placeholder for an action grid whose points come from
+    the parameters. The states stay as built: a query maps them from its source.
+    """
+    space = node.context.state_action_space
+    params = regime_kernel_params(
+        flat_params=flat_params, regime_name=node.context.regime_name
+    )
+    return space.replace(
+        continuous_actions=frozendict(
+            {
+                name: cast(
+                    "ContinuousAction", params[qname_from_tree_path((name, POINTS))]
+                )
+                if _takes_points_at_runtime(node.context.grids[name])
+                else points
+                for name, points in space.continuous_actions.items()
+            }
+        )
+    )
+
+
+def _takes_points_at_runtime(grid: Grid) -> bool:
+    return isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
 
 
 def _sample_draws(*, node: QueryNode) -> FloatND:
@@ -2555,11 +2597,18 @@ def _landing_answer(
     interpolate = get_V_interpolator(
         v_interpolation_info=info, state_prefix="", V_arr_name="V_arr"
     )
+    points = {
+        name: arguments[name]
+        for state, grid in info.continuous_states.items()
+        if _takes_points_at_runtime(grid)
+        for name in (qname_from_tree_path((state, POINTS)),)
+    }
     stored = _value_arrays(arguments["next_regime_to_V_arr"])[target]
     value = jnp.stack(
         tuple(
             interpolate(
                 **{state: mapped[state] for state in info.state_names},
+                **points,
                 V_arr=stored[..., index],
             )
             for index, _ in enumerate(context.members)

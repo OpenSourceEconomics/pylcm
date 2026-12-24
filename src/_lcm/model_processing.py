@@ -82,7 +82,11 @@ from _lcm.typing import (
     VmappedRegimeTransitionFunction,
 )
 from _lcm.utils.containers import in_message_order
-from _lcm.utils.error_messages import format_messages, path_segment_name_errors
+from _lcm.utils.error_messages import (
+    format_messages,
+    next_prefix_name_errors,
+    path_segment_name_errors,
+)
 from _lcm.utils.functools import is_user_function
 from lcm._role_annotations import regime_roles
 from lcm.exceptions import (
@@ -231,6 +235,7 @@ def _build_regimes_and_template_with_fixed_params(
                 regime_params_template=regime.regime_params_template,
                 edge_params_template=regime.edge_params_template,
                 granular_param_expansions=regime.granular_param_expansions,
+                target_points=regime.target_points,
                 active_periods=regime.active_periods,
                 required_periods=tuple(
                     sorted(
@@ -333,6 +338,9 @@ def _normalize_fixed_parameters(
                 regime_name: regime.granular_param_expansions
                 for regime_name, regime in metadata.items()
             }
+        ),
+        target_points=frozendict(
+            {name: regime.target_points for name, regime in metadata.items()}
         ),
     )
 
@@ -583,6 +591,9 @@ def validate_model_inputs(
 
     error_messages.extend(
         path_segment_name_errors(kind="Regime", names=tuple(sorted(user_regimes)))
+    )
+    error_messages.extend(
+        next_prefix_name_errors(kind="Regime", names=tuple(sorted(user_regimes)))
     )
 
     # Assume all items in regimes are lcm.Regime instances beyond this point

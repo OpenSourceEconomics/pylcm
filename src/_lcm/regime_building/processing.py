@@ -131,6 +131,7 @@ from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
     is_gated_cell_slot,
     regime_kernel_params,
+    target_points_name,
 )
 from _lcm.params.processing import get_flat_param_names
 from _lcm.params.regime_template import (
@@ -1031,6 +1032,21 @@ def prepare_regime_builder(
             for regime_name in user_regimes
         }
     )
+    # Include projected landings. Inspect the declaration because a carried
+    # state's imputation can also have a free parameter named points.
+    regime_to_target_points = frozendict(
+        {
+            regime_name: frozenset(
+                target_points_name(target=target, state=state)
+                for target in frozenset(solve_nested_transitions[regime_name])
+                | frozenset(simulate_nested_transitions[regime_name])
+                | _edge_reference_regimes(law=laws[regime_name])
+                for state, grid in representative_user_regimes[target].states.items()
+                if isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
+            )
+            for regime_name in user_regimes
+        }
+    )
     regime_to_flat_param_names = frozendict(
         {
             regime_name: _engine_flat_param_names(
@@ -1040,6 +1056,7 @@ def prepare_regime_builder(
                 ],
                 edge_params_template=regime_to_edge_params_template[regime_name],
             )
+            | regime_to_target_points[regime_name]
             for regime_name in user_regimes
         }
     )
@@ -1102,6 +1119,7 @@ def prepare_regime_builder(
         regime_names_to_ids=regime_names_to_ids,
         regime_to_flat_param_names=regime_to_flat_param_names,
         regime_to_granular_param_expansions=regime_to_granular_param_expansions,
+        regime_to_target_points=regime_to_target_points,
         regime_to_params_template=regime_to_params_template,
         regime_to_edge_params_template=regime_to_edge_params_template,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
@@ -1326,6 +1344,7 @@ class RegimeParameterMetadata:
     regime_params_template: RegimeParamsTemplate
     edge_params_template: EdgeParamsTemplate
     granular_param_expansions: frozendict[FunctionName, tuple[str, ...]]
+    target_points: frozenset[QualifiedName]
     active_periods: tuple[int, ...]
     required_periods: tuple[int, ...]
 
@@ -1417,6 +1436,9 @@ class _CanonicalRegimeBuilder:
     ]
     """Immutable mapping of regime names to their coarse-key granular qname prefixes."""
 
+    regime_to_target_points: frozendict[RegimeName, frozenset[QualifiedName]]
+    """Immutable mapping of regime names to their targets' supplied grid points."""
+
     regime_to_params_template: frozendict[RegimeName, RegimeParamsTemplate]
     """Immutable mapping of regime names to their parameter templates."""
 
@@ -1493,9 +1515,6 @@ class _CanonicalRegimeBuilder:
         spec = self.specs[regime_name]
         regime_params_template = self.regime_to_params_template[regime_name]
         edge_params_template = self.regime_to_edge_params_template[regime_name]
-        granular_param_expansions = self.regime_to_granular_param_expansions[
-            regime_name
-        ]
 
         # Resolve the regime's Pareto weights once (equal weights when
         # undeclared) and thread the member names / weights into both
@@ -1569,7 +1588,6 @@ class _CanonicalRegimeBuilder:
             state_grids=self.state_grids,
             regime_params_template=regime_params_template,
             edge_params_template=edge_params_template,
-            granular_param_expansions=granular_param_expansions,
             regime_to_flat_param_names=self.regime_to_flat_param_names,
             regime_names_to_ids=self.regime_names_to_ids,
             variables=self.regime_to_variables[regime_name],
@@ -1688,7 +1706,7 @@ class _CanonicalRegimeBuilder:
             state_grids=self.state_grids,
             regime_params_template=regime_params_template,
             edge_params_template=edge_params_template,
-            granular_param_expansions=granular_param_expansions,
+            flat_param_names=self.regime_to_flat_param_names[regime_name],
             regime_names_to_ids=self.regime_names_to_ids,
             variables=self.regime_to_variables[regime_name],
             simulation_variables=simulate_variables_from_regime(
@@ -1746,6 +1764,7 @@ class _CanonicalRegimeBuilder:
             simulation=simulation,
             stochastic_state_transitions=stochastic_state_transitions,
             granular_param_expansions=granular_param_expansions,
+            target_points=self.regime_to_target_points[regime_name],
             has_taste_shocks=user_regime.taste_shocks is not None,
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             declared_state_order=user_regime.state_order,
@@ -4504,7 +4523,6 @@ def _prepare_solution_phase(
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
@@ -4593,7 +4611,6 @@ def _prepare_solution_phase(
         state_grids=state_grids,
         regime_params_template=regime_params_template,
         edge_params_template=edge_params_template,
-        granular_param_expansions=granular_param_expansions,
         regime_to_flat_param_names=regime_to_flat_param_names,
         regime_names_to_ids=regime_names_to_ids,
         variables=variables,
@@ -4644,7 +4661,6 @@ def _prepare_numerical_solution_phase(
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
     regime_to_flat_param_names: frozendict[RegimeName, frozenset[str]],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
@@ -4728,11 +4744,7 @@ def _prepare_numerical_solution_phase(
     if query_model is not None:
         solver = _solver_with_query_authority(solver=solver, query_model=query_model)
         post_decision_bounds = (query_model.authority.bound,)
-    flat_param_names = _engine_flat_param_names(
-        regime_params_template=regime_params_template,
-        granular_param_expansions=granular_param_expansions,
-        edge_params_template=edge_params_template,
-    )
+    flat_param_names = regime_to_flat_param_names[regime_name]
 
     routing_functions, routing_constraints = _canonical_constraint_routing_inputs(
         query_model=query_model,
@@ -5943,7 +5955,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     state_grids: frozendict[RegimeName, frozendict[StateName, Grid]],
     regime_params_template: RegimeParamsTemplate,
     edge_params_template: EdgeParamsTemplate,
-    granular_param_expansions: frozendict[FunctionName, tuple[str, ...]],
+    flat_param_names: frozenset[QualifiedName],
     regime_names_to_ids: RegimeNamesToIds,
     variables: Variables,
     simulation_variables: Variables,
@@ -6007,8 +6019,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_grids: Immutable mapping of regime names to the Grid spec objects
             of their states only, which is what a target offers a source to enter.
         regime_params_template: The regime's parameter template.
-        granular_param_expansions: Immutable mapping of coarse-template law
-            keys to granular qname prefixes.
+        flat_param_names: The names the regime's kernels bind parameters under.
         regime_names_to_ids: Immutable mapping of regime names to integer indices.
         variables: States and actions of the regime with kind/topology/process tags.
         simulation_variables: Simulate-phase variables (solve variables plus
@@ -6075,12 +6086,6 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         dict(spec.simulation.functions)
         | {name: spec.solution.functions[name] for name in carried_only}
     )
-    flat_param_names = _engine_flat_param_names(
-        regime_params_template=regime_params_template,
-        granular_param_expansions=granular_param_expansions,
-        edge_params_template=edge_params_template,
-    )
-
     routing = _route_constraints(
         constraint_order=user_regime.constraint_order,
         constraints=spec.simulation.constraints,
@@ -7202,14 +7207,14 @@ def _process_regime_core(
                 param_key=func_name,
                 names_key=names_key,
             ),
-            grid=flat_grids.get(func_name.replace("next_", "")),
+            grid=flat_grids.get(_target_state_qname(func_name)),
         )
 
     original_lottery_layouts: dict[str, OriginalLotteryLayout] = {}
     for func_name, func in stochastic_transition_functions.items():
         _fail_if_a_markov_law_names_a_continuous_state(
             func_name=func_name,
-            grid=flat_grids[func_name.replace("next_", "")],
+            grid=flat_grids[_target_state_qname(func_name)],
             state_transitions=state_transitions,
             source_regime_name=source_regime_name,
         )
@@ -7244,7 +7249,7 @@ def _process_regime_core(
             )
         processed_functions[func_name] = _get_discrete_markov_next_function(
             func=func,
-            grid=flat_grids[func_name.replace("next_", "")].to_jax(),
+            grid=flat_grids[_target_state_qname(func_name)].to_jax(),
         )
 
     # Transitions of continuous stochastic processes bypass the stub pipeline
@@ -8861,7 +8866,7 @@ def _fail_if_a_markov_law_names_a_continuous_state(
 
     tree_path = tree_path_from_qname(func_name)
     target = tree_path[0] if len(tree_path) > 1 else None
-    state_name = tree_path[-1].replace("next_", "")
+    state_name = tree_path[-1].removeprefix("next_")
     raw = state_transitions.get(state_name)
     if isinstance(raw, StochasticTransition):
         written_for = "every target it reaches"
@@ -10132,6 +10137,12 @@ def _fail_if_not_one_entry_per_regime(*, result: FloatND, n_regimes: int) -> Non
             "regime id, in `regime_id_class` order; `targets` names the "
             "support, not the vector's layout."
         )
+
+
+def _target_state_qname(law_qname: QualifiedName) -> QualifiedName:
+    """Name the target's state that the law `<target>__next_<state>` moves."""
+    *target, law_name = tree_path_from_qname(law_qname)
+    return qname_from_tree_path((*target, law_name.removeprefix("next_")))
 
 
 def _as_next_state_role(*, func: EconFunction, grid: Grid | None) -> EconFunction:

@@ -456,8 +456,9 @@ state used by forward transitions. Declare `fixed_transition("mu")` when the sta
 continues, so its selected node is also next period's node. A conflicting state law or
 joint update is refused. The feature uses the declared finite grid; it does not solve
 for continuous indifference. Other same-period Full recursion remains forbidden. Use
-`Model.simulate` for the routed decision. `lookup_policy` refuses an active `PCOnWeight`
-with a `state`, because it cannot return a changed state or a separation destination.
+`Model.simulate` for the routed decision. `lookup_policy` refuses a period in which a
+composition action is active, under any rule, because it cannot return a destination or
+a changed state.
 
 `available` reads states, parameters and observed shocks, and precedes unsafe benchmark
 evaluation. `observes` adds destination information available at the decision on the
