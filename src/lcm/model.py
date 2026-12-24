@@ -1864,6 +1864,7 @@ class Model:
             koopmans_aggregator=koopmans_aggregator,
             ages=self._time,
             active_periods_by_regime=schedules.context_periods_by_regime,
+            visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
             discrete_names=discrete_names,
         )
         # Every state left after pruning has its law, so each function of each
@@ -1917,6 +1918,7 @@ class Model:
             koopmans_aggregator=koopmans_aggregator,
             ages=self._time,
             active_periods_by_regime=schedules.context_periods_by_regime,
+            visited_periods_by_regime=schedules.simulation_context_periods_by_regime,
         )
         # A `Transition.roles` gate falls back to its target at the identity, over
         # the states pruning and the post-decision split leave the target.
