@@ -61,13 +61,17 @@ import yaml
 
 from tests.ci import ci_workloads
 from tests.ci._workflow_types import Workflow
-from tests.ci.cpu_suite_invocations import cpu_suite_invocation_argvs
+from tests.ci.cpu_suite_invocations import (
+    cpu_suite_invocation_argvs,
+    ignore_implicit_eight_device_collection,
+)
 from tests.ci.shard_test_files import (
     general_shard_files,
     weighted_shard_report,
 )
 
 MANIFEST_PATH = Path(__file__).with_name("ci-workloads.json")
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def unaccounted_test_files(
@@ -89,9 +93,13 @@ def files_not_passed_to_pytest(
     """Return `(invocation id, file)` for files their step does not pass to pytest.
 
     A step passes a file by naming it, one of its node ids or a directory above
-    it, unless the same command ignores it. A step that runs the files
-    `tests.ci.shard_test_files` prints passes the directory it shards. A step
-    `cpu.yml` does not have passes nothing.
+    it, unless the same command ignores it or `tests/conftest.py` drops it: an
+    eight-device file is collected only when the command names it. A step that
+    runs the files `tests.ci.shard_test_files` prints names each file of the
+    directory it shards. A step `cpu.yml` does not have passes nothing.
+
+    The filters `-k`, `-m` and `--deselect` are not examined: a passed file may
+    still run no test.
     """
     run_blocks = {
         (job_name, step.get("name", "")): step.get("run", "")
@@ -110,19 +118,24 @@ def files_not_passed_to_pytest(
 
 def _passes_file(*, run_text: str, file_: str) -> bool:
     """Return whether a pytest command of one `run:` block selects `file_`."""
-    sharded = re.findall(
-        r"tests\.ci\.shard_test_files\s+(tests\S*)", run_text.replace("\\\n", " ")
-    )
-    for argv in cpu_suite_invocation_argvs(run_text):
-        targets = [arg.split("::", 1)[0] for arg in argv]
-        if "${files[@]}" in argv:
-            targets += sharded
+    command = re.sub(r"(--ignore|--deselect)\s+", r"\1=", run_text.replace("\\\n", " "))
+    sharded = re.findall(r"tests\.ci\.shard_test_files\s+(tests\S*)", command)
+    path = PurePosixPath(file_)
+    for argv in cpu_suite_invocation_argvs(command):
+        targets = [arg for arg in argv if arg.startswith("tests")]
+        if "${files[@]}" in argv and any(path.is_relative_to(d) for d in sharded):
+            targets.append(file_)
         ignored = [
             arg.removeprefix("--ignore=") for arg in argv if arg.startswith("--ignore=")
         ]
-        path = PurePosixPath(file_)
-        if any(path.is_relative_to(t) for t in targets if t.startswith("tests")) and (
-            not any(path.is_relative_to(name) for name in ignored)
+        if (
+            any(path.is_relative_to(target.split("::", 1)[0]) for target in targets)
+            and not any(path.is_relative_to(name) for name in ignored)
+            and not ignore_implicit_eight_device_collection(
+                collection_path=_REPO_ROOT / file_,
+                root=_REPO_ROOT,
+                invocation_args=targets,
+            )
         ):
             return True
     return False
@@ -365,7 +378,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--repo-root",
         type=Path,
-        default=Path(__file__).resolve().parents[2],
+        default=_REPO_ROOT,
         help="repository root (default: derived from this script's location)",
     )
     parser.add_argument(

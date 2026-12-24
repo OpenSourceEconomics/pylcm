@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from tests.ci import ci_workloads
+from tests.ci._workflow_types import Workflow
 from tests.ci.cpu_suite_invocations import cpu_suite_invocation_argvs
 from tests.ci.shard_test_files import (
     general_shard_files,
@@ -767,17 +768,30 @@ def test_coverage_manifest_requires_the_exact_nonempty_population(
     assert check_coverage_manifest.main([str(tmp_path)]) == expected_exit
 
 
-@pytest.mark.parametrize(("stray", "expected_exit"), [(False, 0), (True, 1)])
+@pytest.mark.parametrize(
+    ("invocation_id", "stray"),
+    [
+        (None, None),
+        (
+            "eight-device-agent-parallel-model-fp64-linux",
+            "tests/simulation/test_agent_batching.py",
+        ),
+        ("rest-slow-fp64-linux", "tests/simulation/test_shock_paths_mesh.py"),
+    ],
+    ids=["committed", "not-named", "eight-device-file-below-a-named-directory"],
+)
 def test_check_refuses_a_file_its_step_does_not_pass_to_pytest(
     *,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
-    stray: bool,
-    expected_exit: int,
+    invocation_id: str | None,
+    stray: str | None,
 ) -> None:
     """A file assigned to a step whose command does not select it fails `--check`.
 
-    The case without a stray file is the committed manifest against the committed
+    `tests/conftest.py` drops an eight-device file from collection unless the
+    command names it, so a directory above it does not select it. The case
+    without a stray file is the committed manifest against the committed
     workflow, so it also fails while the repository holds such an assignment.
     """
     from tests.ci.generate_ci_workloads import main  # noqa: PLC0415
@@ -790,13 +804,11 @@ def test_check_refuses_a_file_its_step_does_not_pass_to_pytest(
     workflow.parent.mkdir(parents=True)
     workflow.write_text(_workflow_text(), encoding="utf-8")
     manifest = json.loads(ci_workloads.MANIFEST_PATH.read_text(encoding="utf-8"))
-    if stray:
+    if stray is not None:
         invocation = next(
-            inv
-            for inv in manifest["invocations"]
-            if inv["id"] == "eight-device-agent-parallel-model-fp64-linux"
+            inv for inv in manifest["invocations"] if inv["id"] == invocation_id
         )
-        invocation["files"].append("tests/simulation/test_agent_batching.py")
+        invocation["files"].append(stray)
     (tmp_path / "tests/ci/ci-workloads.json").write_text(
         ci_workloads.dump_manifest(manifest), encoding="utf-8"
     )
@@ -804,5 +816,40 @@ def test_check_refuses_a_file_its_step_does_not_pass_to_pytest(
     exit_code = main(["--check", "--repo-root", str(tmp_path)])
 
     output = capsys.readouterr().out
-    assert exit_code == expected_exit, output
-    assert ("tests/simulation/test_agent_batching.py" in output) is stray
+    if stray is None:
+        assert exit_code == 0, output
+    else:
+        assert exit_code == 1, output
+        assert f"{invocation_id}: {stray}" in output
+
+
+@pytest.mark.parametrize(
+    ("arguments", "passed"),
+    [
+        ("tests/test_a.py", True),
+        ("tests/test_a.py::test_one", True),
+        ("tests/test_b.py  # not tests/test_a.py", False),
+        ("tests --ignore tests/test_a.py", False),
+        ("tests/test_b.py --deselect tests/test_a.py::test_one", False),
+    ],
+)
+def test_only_a_collection_target_passes_a_file_to_pytest(
+    *, arguments: str, passed: bool
+) -> None:
+    """A file named in a comment or as an option's value is not passed."""
+    from tests.ci.generate_ci_workloads import (  # noqa: PLC0415
+        files_not_passed_to_pytest,
+    )
+
+    manifest: ci_workloads.WorkloadManifest = {
+        **ci_workloads.load_manifest(),
+        "invocations": [
+            {"id": "one", "job": "job", "step": "step", "files": ["tests/test_a.py"]}
+        ],
+    }
+    run = f"pixi run -e tests-cpu pytest {arguments}"
+    workflow: Workflow = {"jobs": {"job": {"steps": [{"name": "step", "run": run}]}}}
+
+    missing = files_not_passed_to_pytest(manifest=manifest, workflow=workflow)
+
+    assert missing == (() if passed else (("one", "tests/test_a.py"),))

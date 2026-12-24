@@ -229,6 +229,8 @@ jobs:
   # state -- behaviour that is expected to differ across operating systems.
   # The manifest lists them as `os_persistence_tests`, `tests/conftest.py` marks
   # them `os_persistence`, and this lane runs exactly those at two workers.
+  # An eight-device file is collected only when the command names it, so its
+  # persistence test is named beside the directory.
   tests-os-persistence:
     name: Run the persistence tests of the solution battery (${{ matrix.os }})
     if: github.event_name != 'schedule'
@@ -301,6 +303,7 @@ jobs:
           set -euo pipefail
           mkdir -p reports
           pixi run -e tests-cpu pytest tests/solution \
+            tests/solution/test_materialization_admission.py::test_refused_value_still_saves_from_the_host\
             -m "os_persistence and not manual" \
             --policy-child --ci-policy=full --hardware-profile=cpu \
             --timeout=600 --timeout-method=thread -v --max-worker-restart=0 \
