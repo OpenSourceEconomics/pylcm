@@ -445,8 +445,13 @@ def _eliminate(
             }
             d = min(todo, key=sizes.__getitem__)
         todo.remove(d)
-        used = tuple(t for t in tables if d in built.axes_of(t))
-        read = [t for t in used if t in by_factor and by_factor[t].interp]
+        # the last sum also multiplies in the tables no draw is left in
+        used = tuple(t for t in tables if not todo or d in built.axes_of(t))
+        read = [
+            t
+            for t in used
+            if t in by_factor and by_factor[t].interp and d in built.axes_of(t)
+        ]
         built, step = _infer(
             planning=planning,
             built=built,

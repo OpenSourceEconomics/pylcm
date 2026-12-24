@@ -154,9 +154,16 @@ class Composed:
                     a
                 ]  # the shock at this row
             elif a in feeds:
+                # the block draw's node; any node serves for a draw outside the
+                # factor's exact scope
+                draw = feeds[a].draw
                 kw[a] = feeds[a].value(
-                    values=values, period=period, params=params
-                )  # the block draw's node
+                    values=values
+                    if draw in values
+                    else values | {draw: jnp.asarray(low.vars[draw].values[0])},
+                    period=period,
+                    params=params,
+                )
             else:
                 # an argument outside the factor's exact scope does not change its
                 # value; any node serves, as a JAX array (pylcm type-checks arguments)

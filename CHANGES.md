@@ -5,6 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` accepts a law that ignores its draw
+
+- A law that takes a lottery's draw as an argument may leave it unused. The solve used to
+  stop with a `KeyError` on the draw's name, or with a `RuntimeError` if no law depended
+  on the draw. `GridSearch` solved such models.
+
 ### A block-major model simulates under a device-memory budget
 
 - `simulate` and `lcm.component_jobs.run_component_job` accept a block-major model

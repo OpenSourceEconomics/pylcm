@@ -109,7 +109,7 @@ from lcm.koopmans_aggregation import CESAggregator
 from lcm.persistence import load_solution, save_solution
 from lcm.shocks import MonteCarlo
 from lcm.solver_api import ResultRetention, SolutionResult
-from lcm.solvers import FactoredGridSearch, GridSearch
+from lcm.solvers import FactoredGridSearch, GridSearch, Solver
 from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import (
     ContinuousAction,
@@ -3980,6 +3980,140 @@ def test_a_law_that_reads_a_discrete_law_of_its_target_reads_its_code(
     got = _entry_value(mixed=mixed, with_employed=True)
     aaae(got["FactoredGridSearch"], expected, decimal=DECIMAL_PRECISION)
     aaae(got["FactoredGridSearch"], got["GridSearch"], decimal=DECIMAL_PRECISION)
+
+
+def _income_ignoring_the_shock(
+    *, income: ContinuousState, shock: FloatND
+) -> ContinuousState:
+    del shock
+    return 0.9 * income
+
+
+def _saving_and_shock(*, saving: ContinuousAction, shock: FloatND) -> ContinuousState:
+    return saving + shock
+
+
+def _saving_ignoring_the_shock(
+    *, saving: ContinuousAction, shock: FloatND
+) -> ContinuousState:
+    del shock
+    return saving
+
+
+def _saving_ignoring_income(
+    *, saving: ContinuousAction, next_income: ContinuousState
+) -> ContinuousState:
+    del next_income
+    return saving
+
+
+def _shock_probabilities() -> FloatND:
+    return jnp.array([0.25, 0.75])
+
+
+def _squared_loss(
+    *, wealth: ContinuousState, income: ContinuousState, saving: ContinuousAction
+) -> FloatND:
+    return -((wealth + income - saving) ** 2)
+
+
+def _wealth_and_income(*, wealth: ContinuousState, income: ContinuousState) -> FloatND:
+    return wealth + income
+
+
+def _saver(
+    *,
+    solver: Solver,
+    income: Grid,
+    state_transitions: Mapping[str, Callable[..., ContinuousState]],
+    outputs: Mapping[str, Callable[..., ContinuousState]],
+) -> Model:
+    """Two periods of saving out of wealth and income, then a final value.
+
+    `outputs` are the laws of a joint draw of `shock`; `state_transitions` the others.
+    """
+    grid = LinSpacedGrid(start=0.0, stop=1.0, n_points=4)
+    states = {"wealth": grid, "income": income}
+    draws = (
+        {
+            "shock": JointTransition(
+                support_size=2,
+                support=jnp.array([0.0, 0.1]),
+                probabilities=_shock_probabilities,
+                outputs=outputs,
+                output_order=tuple(outputs),
+            )
+        }
+        if outputs
+        else {}
+    )
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_ShockRegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": (0,), "last": (1,)}},
+        regimes={
+            "alive": Regime(
+                solver=solver,
+                states=states,
+                state_transitions=state_transitions,
+                actions={"saving": grid},
+                functions={"utility": _squared_loss},
+                joint_transitions={"alive": draws, "last": draws} if draws else {},
+            ),
+            "last": Regime(
+                solver=solver, states=states, functions={"utility": _wealth_and_income}
+            ),
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("income", "state_transitions", "outputs"),
+    [
+        (
+            LinSpacedGrid(start=0.0, stop=1.0, n_points=4),
+            {},
+            {"wealth": _saving_and_shock, "income": _income_ignoring_the_shock},
+        ),
+        (
+            LinSpacedGrid(start=0.0, stop=1.0, n_points=4),
+            {},
+            {
+                "wealth": _saving_ignoring_the_shock,
+                "income": _income_ignoring_the_shock,
+            },
+        ),
+        (
+            NormalIIDProcess(n_points=3, mu=0.5, sigma=0.2, gauss_hermite=True),
+            {"wealth": _saving_ignoring_income},
+            {},
+        ),
+    ],
+    ids=["one-law-of-two", "every-law", "a-drawn-state"],
+)
+def test_a_law_may_take_a_draw_and_ignore_it(
+    *,
+    income: Grid,
+    state_transitions: Mapping[str, Callable[..., ContinuousState]],
+    outputs: Mapping[str, Callable[..., ContinuousState]],
+) -> None:
+    """A draw no law depends on changes no value, however many laws take it."""
+    got, expected = (
+        _values(
+            model=_saver(
+                solver=solver,
+                income=income,
+                state_transitions=state_transitions,
+                outputs=outputs,
+            ),
+            params={"discount_factor": 0.9},
+        )
+        for solver in (FactoredGridSearch(), GridSearch())
+    )
+    assert got.keys() == expected.keys()
+    for key, value in expected.items():
+        aaae(got[key], value, decimal=DECIMAL_PRECISION)
 
 
 @pytest.mark.parametrize("limit", [100, 12, 5])
