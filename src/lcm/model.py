@@ -3434,6 +3434,7 @@ class Model:
                 call_id=call_id,
                 gather_checks=self._gather_checks,
             ),
+            executable_cache=self._solve_executable_cache,
             logger=log,
             codes=codes,
             archive=value_archive,

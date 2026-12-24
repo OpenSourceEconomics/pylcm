@@ -289,7 +289,7 @@ def test_block_major_values_match_the_enumerated_oracle() -> None:
 
 
 def test_block_major_values_follow_changed_params() -> None:
-    """A second solve with new parameters reuses nothing from the first."""
+    """A second solve uses the new parameters for every value."""
     model, params = _workload(name="sector_typed_terminal", schedule=_BLOCK_MAJOR)
     reference, _ = _workload(name="sector_typed_terminal", schedule=None)
     changed_params = stage3._sector_params(typed_terminal=True, scale=1.3)
@@ -1057,6 +1057,24 @@ def test_block_major_compiles_no_program_per_code(
     assert _count_compiles(
         monkeypatch=monkeypatch, model=model, params=params
     ) == _count_compiles(monkeypatch=monkeypatch, model=reference, params=params)
+
+
+@pytest.mark.parametrize("budgeted", [False, True], ids=["unbudgeted", "budgeted"])
+def test_a_repeated_block_major_solve_compiles_nothing(
+    *, monkeypatch: pytest.MonkeyPatch, budgeted: bool
+) -> None:
+    """Changing only the discount factor at fixed widths reuses all solve programs."""
+    model = _long_lived_model(
+        schedule=_BLOCK_MAJOR, budget=_long_value_bytes() // 2 if budgeted else None
+    )
+    changed_params = _LONG_PARAMS | {"discount_factor": 0.9}
+
+    first = _count_compiles(monkeypatch=monkeypatch, model=model, params=_LONG_PARAMS)
+    second = _count_compiles(
+        monkeypatch=monkeypatch, model=model, params=changed_params
+    )
+
+    assert (first > 0, second) == (True, 0)
 
 
 def test_component_programs_keep_the_original_type_code() -> None:
