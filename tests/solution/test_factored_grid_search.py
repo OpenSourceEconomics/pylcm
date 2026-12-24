@@ -51,7 +51,7 @@ from _lcm.bellman_compiler.ir.steps import EVAL_CHUNK, Step
 from _lcm.bellman_compiler.primitives import tables
 from _lcm.bellman_compiler.primitives.env import Grids, block_coordinates, evaluate
 from _lcm.bellman_compiler.rules.graph import split_reads
-from _lcm.bellman_compiler.rules.plan import elimination_order
+from _lcm.bellman_compiler.rules.plan import elimination_order, stay_switch
 from _lcm.bellman_compiler.solver import (
     adapter,
     admission,
@@ -334,6 +334,7 @@ def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
         "shock_in_a_split_term": fm.shock_term_model,
         "regime_law_reads_a_function": fm.law_reads_function_model,
         "eight_actions": fm.eight_actions_model,
+        "taste_shocks_six_actions": fm.taste_shocks_six_actions_model,
         "couple_action_only_a_constraint_reads": lambda: fm.couple_model(effort=True),
     }
     for variant in (
@@ -524,6 +525,7 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "mortality_brute_force": ("mortality", rules.ALL_RULES),
     "stochastic": ("stochastic", ()),
     "switching_cost": ("switching_cost", ()),
+    "taste_shocks_six_actions": ("taste_shocks_six_actions", ()),
     "taste_shocks_toy": ("taste_shocks_toy", ()),
     "two_targets": ("two_targets", ()),
 }
@@ -1465,6 +1467,41 @@ def test_a_nonlinear_certainty_equivalent_is_lowered_with_joint_reads_only() -> 
     )
 
 
+@pytest.mark.parametrize(
+    ("members", "n_offered"), [(("self",), 1), (("wife", "husband"), 0)]
+)
+def test_the_stay_switch_split_is_offered_to_one_agent_only(
+    *,
+    members: tuple[str, ...],
+    n_offered: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The switch cost leaves the max of a single, never the members' common choice.
+
+    Members choose jointly by the Pareto-weighted objective, so splitting the max
+    would let each member stay or switch on its own.
+    """
+    irs = _term_irs(case="switching_cost", monkeypatch=monkeypatch, disabled=())
+    ir, factor = next(
+        (ir, factor)
+        for _, ir in irs.values()
+        for factor in ir.factors
+        if factor.select is not None
+    )
+    assert factor.select is not None
+    action = next(a for a in (factor.select.a, factor.select.b) if a in ir.actions)
+
+    offered, refused = stay_switch.alternatives(
+        ir=dataclasses.replace(ir, members=members),
+        site=stay_switch.Site(action=action, terms=((factor.id, factor),)),
+        enabled=frozenset(rules.ALL_RULES),
+    )
+
+    assert len(offered) == n_offered
+    assert len(refused) == 1 - n_offered
+    assert all("members" in reason for reason in refused)
+
+
 def test_an_unknown_rule_name_is_refused_when_the_options_are_built() -> None:
     """`PlanOptions` takes only the rules the planner knows."""
     with pytest.raises(BeartypeCallHintParamViolation, match="disable_rules"):
@@ -1531,6 +1568,45 @@ def test_plan_overrides_that_change_the_bellman_equation_are_refused(
         rules.check_schedule(ir=ir, schedule=Schedule(loops=(("consumption", 1),)))
     with pytest.raises(rules.IllegalOverrideError, match="does not divide"):
         rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 4),)))
+
+
+def test_many_actions_with_taste_shocks_are_offered_legal_orders_only(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every offered order maximizes both continuous actions before the smoothed max.
+
+    Either continuous action may come first, and each gives an order of its own.
+    """
+    irs = _term_irs(
+        case="taste_shocks_six_actions", monkeypatch=monkeypatch, disabled=()
+    )
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+    assert len(ir.actions) > elimination_order.MAX_EXHAUSTIVE_ACTIONS
+
+    orders = elimination_order.legal_action_orders(ir)
+
+    assert {order[:2] for order in orders} == {("c1", "c2"), ("c2", "c1")}
+    assert all(set(order) == set(ir.actions) for order in orders)
+
+
+def test_an_order_that_changes_the_bellman_equation_is_never_planned(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an order the planner takes a legal one; an illegal one raises."""
+    irs = _term_irs(
+        case="taste_shocks_six_actions", monkeypatch=monkeypatch, disabled=()
+    )
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+    enabled = frozenset(rules.ALL_RULES)
+
+    order, _ = elimination_order.choose(ir=ir, enabled=enabled, action_order=None)
+    assert order[:2] == ("c1", "c2")
+    with pytest.raises(RuntimeError, match="do not commute"):
+        elimination_order.choose(
+            ir=ir,
+            enabled=enabled,
+            action_order=("d1", "d2", "d3", "d4", "c1", "c2"),
+        )
 
 
 def _stream_first_step(*, monkeypatch: pytest.MonkeyPatch, max_step: bool) -> None:
