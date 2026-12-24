@@ -128,6 +128,7 @@ def test_get_Q_and_F_function() -> None:
     solve = regimes["working_life"].solution
     Q_and_F = get_Q_and_F_terminal_collective(
         flat_param_names=flat_param_names,
+        action_names=(),
         functions=solve.functions,
         constraints=solve.constraints,
         constraint_order=solve.constraint_order,
@@ -624,6 +625,7 @@ def _build_two_target_closure(
         members=SELF,
         co_map_state_names=(),
         flat_param_names=flat_param_names,
+        action_names=(),
         functions=frozendict({"utility": cast("EconFunction", _sum_utility)}),
         koopmans_aggregator=cast("EconFunction", _epstein_zin_W),
         constraint_order=(),
@@ -679,6 +681,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
             phase_name="solution",
             members=member_names,
             flat_param_names=frozenset(),
+            action_names=(),
             functions=frozendict(
                 {
                     member_name(base="utility", member=member): cast(

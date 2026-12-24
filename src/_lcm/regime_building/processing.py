@@ -4856,6 +4856,7 @@ def _prepare_numerical_solution_phase(
                         bound for bound in post_decision_bounds if bound.kind == "dag"
                     ),
                     flat_param_names=flat_param_names,
+                    action_names=state_action_space.action_names,
                     functions=core.functions,
                     constraints=core.constraints,
                     constraint_order=routing.evaluated_names,
@@ -4918,6 +4919,7 @@ def _prepare_numerical_solution_phase(
             compute_regime_transition_probs=compute_regime_transition_probs,
             regime_to_v_interpolation_info=regime_to_v_interpolation_info,
             flat_param_names=flat_param_names,
+            action_names=state_action_space.action_names,
             period_to_regime_v_interp=period_to_regime_v_interp,
             # A blocked program reads every continuation carrying a bound state
             # through that code's block, which has the state's axis removed.
@@ -6251,6 +6253,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                         bound for bound in post_decision_bounds if bound.kind == "dag"
                     ),
                     flat_param_names=flat_param_names,
+                    action_names=state_action_space.action_names,
                     functions=functions,
                     constraints=constraints,
                     constraint_order=constraint_order,
@@ -6358,6 +6361,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             compute_regime_transition_probs=solve_compute_regime_transition_probs,
             regime_to_v_interpolation_info=regime_to_v_interpolation_info,
             flat_param_names=flat_param_names,
+            action_names=state_action_space.action_names,
             period_to_regime_v_interp=period_to_regime_v_interp,
             koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
             objective_aggregator=core.objective_aggregator,
@@ -10509,6 +10513,7 @@ def _build_Q_and_F_per_period(
     compute_regime_transition_probs: RegimeTransitionFunction,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     flat_param_names: frozenset[QualifiedName],
+    action_names: tuple[ActionName, ...],
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
     certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
@@ -10554,6 +10559,7 @@ def _build_Q_and_F_per_period(
         regime_to_v_interpolation_info: Mapping of regime names to representative
             V-interpolation info (the age-invariant fallback).
         flat_param_names: Frozenset of flat parameter names for the regime.
+        action_names: The regime's actions, each of which every closure takes.
         koopmans_aggregator: The regime's Bellman aggregator, with params
             renamed to qnames.
         objective_aggregator: The aggregator the actions are chosen with, params
@@ -10655,6 +10661,7 @@ def _build_Q_and_F_per_period(
             phase_name=phase_name,
             bound_specs=bound_specs,
             flat_param_names=flat_param_names,
+            action_names=action_names,
             koopmans_aggregator=koopmans_aggregator,
             objective_aggregator=objective_aggregator,
             certainty_equivalent=certainty_equivalent,
@@ -10793,8 +10800,8 @@ def _build_pointwise_Q_and_F_per_period(
     for period, Q_and_F in Q_and_F_functions.items():
         q_id = id(Q_and_F)
         if q_id not in built:
-            # A terminal period's Q_and_F takes no actions, so only the names it
-            # actually declares can be mapped over the agent axis.
+            # A Q_and_F takes every action but only the states it reads, so only the
+            # names it declares can be mapped over the agent axis.
             declared = frozenset(inspect.signature(Q_and_F).parameters)
             bounded = has_action_integrity(function=Q_and_F)
             actual = BoundedQAndF(function=Q_and_F) if bounded else Q_and_F
