@@ -200,20 +200,26 @@ for the other rules.
 
 pylcm computes the value function at the grid points and interpolates between them. A
 grid point at which no action is feasible has the value `-inf`. An interpolated value is
-`-inf` as soon as one grid point around it is, so a next state close to a constraint can
-read `-inf` although it satisfies the constraint. The action that leads there is then
-never chosen, and pylcm does not warn about it.
+`-inf` as soon as one of the grid points it uses with a nonzero weight is, so a next
+state close to a constraint can read `-inf` although it satisfies the constraint. The
+action that leads there is then never chosen, and pylcm does not warn about it.
 
 For example, let a house of value `house` carry at most `0.8 * house` of debt, with grid
 points 100 and 200 for `house` and 0, 80 and 160 for `debt`. A house of 150 with a debt
 of 100 is allowed. Its cell has the corner (100, 160), which is not, so the purchase
 reads `-inf`.
 
-Only cells that the constraint cuts through are affected. There are two remedies:
+In a single period, only cells that the constraint cuts through are affected. A grid
+point from which every action leads into such a cell becomes `-inf` as well, so the
+affected region can grow from period to period in the backward induction. There are two
+remedies:
 
 - Choose states in which the constraint is a fixed bound. With the loan-to-value ratio
   `debt / house` as the state in place of `debt`, the limit is 0.8 for every house. End
-  the grid there, and no cell is cut.
+  the grid there, and no cell is cut. The grid then no longer rules out a next state
+  above the limit, because values are extrapolated there. Put the limit on the choice
+  that leads there as well, for example the constraint `loan <= 0.8 * price` on the
+  purchase.
 - Use a finer grid near the constraint. This makes the affected region smaller but does
   not remove it.
 
