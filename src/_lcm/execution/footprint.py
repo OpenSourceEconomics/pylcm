@@ -183,6 +183,44 @@ class ResidentInventory:
         - `peer_bytes`, the outputs of the units dispatched alongside this one
         - `internal_bytes`, the cell's runtime internal-output reservation
         """
+        return max(
+            self._charges(
+                consumes=consumes,
+                consumed_copies=consumed_copies,
+                temporary_bytes=temporary_bytes,
+            ).values()
+        )
+
+    def admission_key(self) -> Hashable:
+        """Name everything a candidate's `resident_bytes` can follow from.
+
+        A candidate excludes declared inputs and shared copies only, so the key
+        holds each device's charge without them, and the declared inputs' alias
+        groups and the shared copies with their sizes. Every other live buffer
+        enters through its bytes alone. Two inventories with one key charge every
+        candidate alike.
+        """
+        declared = frozenset(self.declared_inputs)
+        return (
+            self._charges(),
+            frozendict(
+                {
+                    group: members
+                    for group, members in self.live.items()
+                    if not declared.isdisjoint(group)
+                }
+            ),
+            self.shared_copies,
+        )
+
+    def _charges(
+        self,
+        *,
+        consumes: tuple[Hashable, ...] | None = None,
+        consumed_copies: frozenset[Hashable] | None = None,
+        temporary_bytes: frozendict[int, int] = frozendict({}),
+    ) -> frozendict[int, int]:
+        """Return each admission device's charge, as `resident_bytes` defines it."""
         consumed = frozenset(self.declared_inputs if consumes is None else consumes)
         copies = (
             (frozenset(self.shared_copies) if consumes is None else frozenset())
@@ -190,22 +228,24 @@ class ResidentInventory:
             else consumed_copies
         )
         workspace = frozenset(self.device_ids)
-        return max(
-            _device_bytes(live=self.live, device=device, consumed=consumed)
-            + (
-                self.peer_bytes[device] + self.internal_bytes
-                if device in workspace
-                else 0
-            )
-            + self.fixed_bytes.get(device, 0)
-            + self.transfer_scratch_bytes.get(device, 0)
-            + temporary_bytes.get(device, 0)
-            + sum(
-                footprint.bytes_per_device
-                for key, footprint in self.shared_copies.items()
-                if key not in copies and device in footprint.device_ids
-            )
-            for device in self.admission_device_ids
+        return frozendict(
+            {
+                device: _device_bytes(live=self.live, device=device, consumed=consumed)
+                + (
+                    self.peer_bytes[device] + self.internal_bytes
+                    if device in workspace
+                    else 0
+                )
+                + self.fixed_bytes.get(device, 0)
+                + self.transfer_scratch_bytes.get(device, 0)
+                + temporary_bytes.get(device, 0)
+                + sum(
+                    footprint.bytes_per_device
+                    for key, footprint in self.shared_copies.items()
+                    if key not in copies and device in footprint.device_ids
+                )
+                for device in self.admission_device_ids
+            }
         )
 
     def resident_breakdown(self) -> ResidentBreakdown:

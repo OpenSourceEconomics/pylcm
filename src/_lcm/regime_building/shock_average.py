@@ -37,6 +37,7 @@ import numpy as np
 from dags import concatenate_functions, get_free_arguments
 from dags.tree import qname_from_tree_path
 
+from _lcm.params.edges import target_points_name
 from _lcm.probability import is_represented_zero
 from _lcm.regime_building.V import (
     VInterpolationInfo,
@@ -499,6 +500,7 @@ def get_shock_average_reader(
             funcs[f"__{name}_coord__"] = _get_coordinate_finder(
                 in_name=f"next_{name}",
                 grid=v_interpolation_info.continuous_states[name],
+                points_regime=target_regime_name,
             )
             continuous_coordinates.append(f"__{name}_coord__")
     funcs["__fval__"] = _get_interpolator(
@@ -510,7 +512,9 @@ def get_shock_average_reader(
     )
     inner_args = frozenset(get_union_of_args(inner))
     points_param = (
-        qname_from_tree_path((plan.state_name, "points")) if runtime_points else None
+        target_points_name(target=target_regime_name, state=plan.state_name)
+        if runtime_points
+        else None
     )
     integrated = tuple(
         _IntegratedDraw(
@@ -569,7 +573,9 @@ def get_shock_average_reader(
         array_state_names=array_state_names,
         state_name=plan.state_name,
         find_coordinate=_get_coordinate_finder(
-            in_name=f"next_{plan.state_name}", grid=grid
+            in_name=f"next_{plan.state_name}",
+            grid=grid,
+            points_regime=target_regime_name,
         ),
         grid_points=None if runtime_points else grid.to_jax(),
         points_param=points_param,

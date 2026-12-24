@@ -90,6 +90,7 @@ from _lcm.params.numeric_roles import NumericRole, template_roles
 from _lcm.params.processing import (
     broadcast_to_template,
     cast_params_to_canonical_dtypes,
+    fail_if_params_are_traced,
     materialize_granular_transition_params,
 )
 from _lcm.params.regime_template import EdgeVocabulary, create_edge_vocabulary
@@ -3433,6 +3434,7 @@ class Model:
                 call_id=call_id,
                 gather_checks=self._gather_checks,
             ),
+            executable_cache=self._solve_executable_cache,
             logger=log,
             codes=codes,
             archive=value_archive,
@@ -5842,9 +5844,8 @@ class Model:
                 taste shocks has no feasible action, as `simulate` refuses it. A
                 regime without actions returns the value negative infinity there
                 instead.
-            UnsupportedOperationError: An active `PCOnWeight` with a Pareto weight
-                state changes current states and routes destinations; use
-                `simulate` instead.
+            UnsupportedOperationError: A composition action is active in `period`, so
+                the decision may be to leave the regime; use `simulate` instead.
 
         """
         self._check_identity_runtime()
@@ -6987,6 +6988,7 @@ class Model:
             template=self._params_template,
             required=True,
         )
+        fail_if_params_are_traced(flat_params)
         # The caller's NumPy leaves stay the caller's: the call holds read-only
         # copies from here on.
         flat_params = _read_only_host_leaves(flat_params)
@@ -7038,6 +7040,9 @@ class Model:
                     for regime_name, regime in self._regimes.items()
                 }
             ),
+            target_points=frozendict(
+                {name: regime.target_points for name, regime in self._regimes.items()}
+            ),
         )
         ordinary_flat_params = flat_params
         if self.shocks:
@@ -7055,6 +7060,7 @@ class Model:
                     ),
                 ),
             )
+            fail_if_params_are_traced(group_flat_params)
             correlation_support = {
                 name: self.shocks[name].validate_runtime_correlation(
                     correlation=cast("Float2D | np.ndarray", slots["corr"])
@@ -7278,14 +7284,11 @@ def _fail_if_policy_lookup_unsupported(
     """Raise when policy lookup cannot reproduce the regime's simulated decision."""
     composition_plan = regime.simulation.composition_queries.get(period)
     if composition_plan is not None and composition_plan.full is not None:
-        queries = composition_plan.full
-        if queries.definitions[queries.root].state_updates:
-            raise UnsupportedOperationError(
-                "PCOnWeight with a Pareto weight state requires the routed simulate "
-                "decision; "
-                "policy lookup cannot return changed states and "
-                "separation destinations."
-            )
+        raise UnsupportedOperationError(
+            f"The composition action of regime {regime_name!r} is active in period "
+            f"{period}. Policy lookup evaluates the regime's own actions only, so it "
+            "cannot say when an agent leaves. Use `simulate` for the decision."
+        )
     if regime.simulation.current_iid_draw_plan is not None:
         raise UnsupportedOperationError(
             "Current IID policy queries require an explicit observation or "

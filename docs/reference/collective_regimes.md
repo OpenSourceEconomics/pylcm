@@ -349,6 +349,26 @@ member's continuation as into a single's. A slot keyed by member needs a solver 
 supports several members, such as `GridSearch()`; an endogenous-grid solver takes either
 slot as one bare value only.
 
+With different discount factors, a couple with constant Pareto weights is
+time-inconsistent {cite}`adamsConsumeNowLater2014`. PyLCM solves by backward recursion:
+in each period the members choose what is best for them from then on, given that they
+will do the same later. This is not the plan they would commit to at the start. That
+plan gives the more patient member a growing Pareto weight. In a couple without a
+composition action and with `LinearAggregator` for both members, declare weights that
+drift with the discount factors to obtain it:
+
+```python
+def her_weight(*, period, initial_weight_f, discount_factor_f):
+    return initial_weight_f * discount_factor_f**period
+
+
+def his_weight(*, period, initial_weight_f, discount_factor_m):
+    return (1.0 - initial_weight_f) * discount_factor_m**period
+```
+
+These discount factors are parameters under `pareto_objective`. Give them the same
+values as those of the members' aggregators.
+
 `Decoupled(objective=..., value=...)` is declared for the regime as a whole, never per
 member. Without taste shocks the members choose the action that maximizes the
 Pareto-weighted sum of their objectives, and store each member's `value` there. Ties in

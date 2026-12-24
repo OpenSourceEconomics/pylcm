@@ -13,31 +13,47 @@ and the refusal a core that fits at no width reports.
 
 import dataclasses
 import math
-from collections.abc import Hashable, Mapping
-from typing import Unpack, cast
+from collections.abc import Callable, Hashable, Mapping
+from typing import Literal, Unpack, cast
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 from _lcm.execution.core_program import ReducedAxis, TiledOutputAxis
-from _lcm.execution.workspace_planning import workspace_width_candidates
+from _lcm.execution.workspace_planning import (
+    CompilerMemoryReservation,
+    workspace_width_candidates,
+)
 from _lcm.solution import backward_induction
-from lcm import ExecutionConfig
+from _lcm.typing import FootprintTree, PytreeValue
+from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError
+from lcm.execution import WidthSearch, WidthSearchPolicy
 from lcm.solver_api import ValueStore
-from lcm.typing import FloatND, RegimeName, UserFacingRegimeParamsTemplate
+from lcm.typing import (
+    FloatND,
+    RegimeName,
+    UserFacingRegimeParamsTemplate,
+    UserParams,
+)
+from tests.execution.test_compiler_allocation_reservation import synthetic_memory
 from tests.solution._callback_types import (
     AbstractArgumentsKwargs,
     CompileFunctionsKwargs,
     CoreCandidatesKwargs,
+    LowerWaveKwargs,
+    MeasureVariantKwargs,
     PlanningKwargs,
     PlanningResult,
     filled_toy_params,
 )
+from tests.solution._candidate_census import _ResidencyKwargs
 from tests.solution.test_footprint_width_selection import (
     _ACTION_EXTENT,
     _FULL_WIDTH_PRODUCT,
+    RegimeId,
     _build_model,
     _fake_peak,
     _fixed_fixture_bytes,
@@ -321,3 +337,239 @@ def test_the_width_product_of_the_selection_is_unchanged(
         math.prod(observed.selected_widths[("acting", 2)].values())
         == _FULL_WIDTH_PRODUCT
     )
+
+
+@dataclasses.dataclass(kw_only=True)
+class _PlanningCounts:
+    """What the solves of one model evaluated, compiled and selected, per call."""
+
+    evaluations: list[backward_induction._CoreTriple]
+    """The core of every admission measurement since the counts were read last."""
+    lowerings: list[Hashable]
+    """Every key newly lowered since the counts were read last."""
+    callable_keys: list[Hashable]
+    """Every callable described for the shared-key check since the last read."""
+    widths: list[Mapping[backward_induction._CoreTriple, frozendict[str, int]]]
+    """The selected widths of each solve, in call order."""
+
+    def take(self) -> tuple[int, int]:
+        """Return the evaluations and lowerings counted so far and start anew."""
+        counts = len(self.evaluations), len(self.lowerings)
+        self.evaluations.clear()
+        self.lowerings.clear()
+        self.callable_keys.clear()
+        return counts
+
+
+# A peak this large per streamed cell leaves room for the simulation's own programs.
+_PEAK_PER_CELL = 2**20
+_WARM_BUDGET = _FULL_WIDTH_PRODUCT * _PEAK_PER_CELL - 1
+
+
+def _large_peak(
+    *, compiled: jax.stages.Compiled, widths: Mapping[str, int]
+) -> CompilerMemoryReservation:
+    """Report a peak whose full extent exceeds the budget in every acting period."""
+    del compiled
+    return synthetic_memory(_PEAK_PER_CELL * math.prod(widths.values()))
+
+
+@pytest.fixture
+def planning_counts(monkeypatch: pytest.MonkeyPatch) -> _PlanningCounts:
+    """Count the planning work of every solve in the test, under a fake peak."""
+    counts = _PlanningCounts(evaluations=[], lowerings=[], callable_keys=[], widths=[])
+    measure = backward_induction._measure_variant
+    lower = backward_induction._lower_and_compile_wave
+    describe = backward_induction._func_dedup_key
+    compile_all = backward_induction._compile_all_functions
+
+    def count_measurement(**kwargs: Unpack[MeasureVariantKwargs]) -> int:
+        counts.evaluations.append(kwargs["triple"])
+        return measure(**kwargs)
+
+    def count_lowerings(
+        **kwargs: Unpack[LowerWaveKwargs],
+    ) -> frozendict[Hashable, BaseException]:
+        counts.lowerings.extend(key for key, _ in kwargs["new_lowerings"])
+        return lower(**kwargs)
+
+    def count_callables(*, func: Callable[..., PytreeValue]) -> Hashable:
+        key = describe(func=func)
+        counts.callable_keys.append(key)
+        return key
+
+    def capture_widths(
+        **kwargs: Unpack[CompileFunctionsKwargs],
+    ) -> backward_induction._CompiledPrograms:
+        result = compile_all(**kwargs)
+        counts.widths.append(
+            {
+                (*cell, name): core.tile_widths
+                for cell, cores in result.executables.items()
+                for name, core in cores.items()
+            }
+        )
+        return result
+
+    monkeypatch.setattr(backward_induction, "compiler_memory_reservation", _large_peak)
+    monkeypatch.setattr(backward_induction, "_measure_variant", count_measurement)
+    monkeypatch.setattr(backward_induction, "_lower_and_compile_wave", count_lowerings)
+    monkeypatch.setattr(backward_induction, "_func_dedup_key", count_callables)
+    monkeypatch.setattr(backward_induction, "_compile_all_functions", capture_widths)
+    return counts
+
+
+def _budgeted_model(*, kind: WidthSearch = WidthSearch.EXHAUSTIVE) -> Model:
+    """Build the fixture under a budget no acting period's full extent fits."""
+    return _build_model(
+        execution_config=ExecutionConfig(
+            device_memory_bytes=_WARM_BUDGET,
+            width_search=WidthSearchPolicy(kind=kind, seed="widest"),
+        )
+    )
+
+
+def _call(*, model: Model, entry: Literal["solve", "simulate"]) -> list[np.ndarray]:
+    """Run one public call and return the numbers it published."""
+    params: UserParams = {"acting": {"koopmans_aggregator": {"discount_factor": 0.5}}}
+    if entry == "solve":
+        # Runtime checks off: their count producers are planned as cores of their own.
+        values = model.solve(params=params, log_level="off", runtime_checks=False)
+        return [np.asarray(leaf) for leaf in jax.tree.leaves(values.values)]
+    frame = model.simulate(
+        params=params,
+        initial_conditions={
+            "wealth": jnp.linspace(1.0, 2.0, 5),
+            "age": jnp.zeros(5),
+            "regime_id": jnp.full(5, RegimeId.acting),
+        },
+        seed=0,
+        log_level="off",
+        runtime_checks=False,
+    ).to_dataframe()
+    return [frame[column].to_numpy() for column in ("wealth", "consumption", "value")]
+
+
+_ENTRIES = pytest.mark.parametrize("entry", ["solve", "simulate"])
+_SEARCHES = pytest.mark.parametrize("kind", list(WidthSearch))
+
+
+@_ENTRIES
+@_SEARCHES
+def test_a_repeated_call_evaluates_each_core_once(
+    *,
+    planning_counts: _PlanningCounts,
+    entry: Literal["solve", "simulate"],
+    kind: WidthSearch,
+) -> None:
+    """The second call evaluates the width each core kept, and lowers nothing."""
+    model = _budgeted_model(kind=kind)
+    _call(model=model, entry=entry)
+    cold, _ = planning_counts.take()
+    _call(model=model, entry=entry)
+    n_cores = len(planning_counts.widths[0])
+
+    assert cold > n_cores
+    assert planning_counts.take() == (n_cores, 0)
+
+
+@_ENTRIES
+@_SEARCHES
+def test_a_repeated_call_keeps_the_first_calls_widths(
+    *,
+    planning_counts: _PlanningCounts,
+    entry: Literal["solve", "simulate"],
+    kind: WidthSearch,
+) -> None:
+    """A call that repeats a plan's inputs runs every core at the same width."""
+    model = _budgeted_model(kind=kind)
+    _call(model=model, entry=entry)
+    _call(model=model, entry=entry)
+    first, second = planning_counts.widths
+
+    assert second == first
+
+
+@_ENTRIES
+def test_a_repeated_call_publishes_the_first_calls_numbers(
+    *, planning_counts: _PlanningCounts, entry: Literal["solve", "simulate"]
+) -> None:
+    """A repeated call returns the first call's numbers bit for bit."""
+    del planning_counts
+    model = _budgeted_model()
+    first = _call(model=model, entry=entry)
+    second = _call(model=model, entry=entry)
+
+    for got, expected in zip(second, first, strict=True):
+        np.testing.assert_array_equal(got, expected)
+
+
+def test_a_changed_budget_is_searched_again(
+    *, planning_counts: _PlanningCounts
+) -> None:
+    """A smaller budget selects what a fresh model selects under it."""
+    smaller = _WARM_BUDGET // 2
+    warm, fresh = _budgeted_model(), _budgeted_model()
+    _call(model=warm, entry="solve")
+    for model in (warm, fresh):
+        model._execution = dataclasses.replace(
+            model._execution, device_memory_bytes=smaller
+        )
+        _call(model=model, entry="solve")
+    original, searched, expected = planning_counts.widths
+
+    assert searched == expected
+    assert searched != original
+
+
+def test_changed_resident_bytes_are_searched_again(
+    *, planning_counts: _PlanningCounts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More bytes kept on the device select what a fresh model selects beside them."""
+    warm, fresh = _budgeted_model(), _budgeted_model()
+    _call(model=warm, entry="solve")
+    measure = backward_induction.concrete_device_bytes
+
+    def measure_more(*, tree: FootprintTree) -> frozendict[int, int]:
+        return frozendict(
+            {
+                device: size + _WARM_BUDGET // 2
+                for device, size in measure(tree=tree).items()
+            }
+        )
+
+    monkeypatch.setattr(backward_induction, "concrete_device_bytes", measure_more)
+    for model in (warm, fresh):
+        _call(model=model, entry="solve")
+    original, searched, expected = planning_counts.widths
+
+    assert searched == expected
+    assert searched != original
+
+
+def test_a_repeated_call_admits_the_kept_widths_against_the_budget(
+    *, planning_counts: _PlanningCounts, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A kept width whose bytes exceed the budget is refused, never dispatched."""
+    del planning_counts
+    model = _budgeted_model()
+    _call(model=model, entry="solve")
+
+    def fill_the_budget(**kwargs: Unpack[_ResidencyKwargs]) -> int:
+        del kwargs
+        return _WARM_BUDGET
+
+    monkeypatch.setattr(
+        backward_induction, "_candidate_resident_bytes", fill_the_budget
+    )
+    with pytest.raises(ExecutionPlanningError, match="kept from an earlier plan"):
+        _call(model=model, entry="solve")
+
+
+def test_a_refused_candidate_is_checked_without_revisiting_the_others(
+    *, planning_counts: _PlanningCounts
+) -> None:
+    """Every bound candidate's callable is described once, however many are refused."""
+    _call(model=_budgeted_model(), entry="solve")
+
+    assert len(planning_counts.callable_keys) == len(planning_counts.evaluations)
