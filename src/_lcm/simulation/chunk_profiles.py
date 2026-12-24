@@ -146,6 +146,7 @@ lazy from _lcm.simulation.simulate import (
     _active_agents,
     _current_iid_invalid,
     _first_empty_action_row,
+    _first_row_without_candidate,
 )
 
 type _FiniteRankOutput = tuple[
@@ -497,6 +498,11 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 )
                 rank_outputs = tree_tuple(ranked)
                 actions, value, fallback = cast("_FiniteRankOutput", rank_outputs[:3])
+                _, inventory = inventory.operation(
+                    function=_first_row_without_candidate,
+                    arguments=frozendict({"value": value, "in_regime": mask}),
+                    agent_arg_names=("value", "in_regime"),
+                )
             else:
                 if "policy_first" in cores:
                     _, inventory = inventory.operation(

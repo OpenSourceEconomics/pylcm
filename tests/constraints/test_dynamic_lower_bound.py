@@ -987,3 +987,141 @@ def test_floor_reads_a_stochastic_process_at_its_node_values(process: str) -> No
         for eps in (-2.0, 0.0, 2.0)
     ]
     np.testing.assert_allclose(values[..., 0], expected, atol=1e-6)
+
+
+@categorical(ordered=False)
+class _LateRegimeId:
+    work: ScalarInt
+    ret: ScalarInt
+    dead: ScalarInt
+
+
+def _zero_of_wealth(*, wealth: ContinuousState) -> FloatND:
+    return 0.0 * wealth
+
+
+def _consumption_utility(*, consumption: ContinuousAction) -> FloatND:
+    return consumption
+
+
+def _next_wealth_is_savings(*, savings: FloatND) -> ContinuousState:
+    return savings
+
+
+def _floor_at_level(*, floor_level: FloatND) -> FloatND:
+    return floor_level
+
+
+def _level_one() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _built_only_at_age_two(function: UserFunction) -> AgeSpecializedFunction:
+    def build(age: float) -> UserFunction:
+        if age != 2:
+            msg = f"no function at age {age}"
+            raise ValueError(msg)
+        return function
+
+    return AgeSpecializedFunction(build=build, signature=_identity_signature)
+
+
+def _model_solved_before_visited(
+    *,
+    handwritten: bool,
+    functions: Mapping[FunctionName, UserFunction | Phased],
+) -> Model:
+    """Build a model that solves `ret` from age 1, though agents are there at 2."""
+    wealth = LinSpacedGrid(start=1.0, stop=3.0, n_points=3)
+    return Model(
+        regimes={
+            "work": Regime(
+                states={"wealth": wealth},
+                state_transitions={"wealth": fixed_transition("wealth")},
+                functions={"utility": _zero_of_wealth},
+            ),
+            "ret": ConsumptionSavingsRegime(
+                liquid=LIQUID,
+                states={"wealth": wealth},
+                actions={"consumption": LinSpacedGrid(start=0.0, stop=3.0, n_points=7)},
+                state_transitions={"wealth": _next_wealth_is_savings},
+                functions={
+                    "savings": savings,
+                    "resources": resources,
+                    **({"floor": _floor_at_level} if handwritten else {}),
+                    **functions,
+                },
+                constraints={
+                    "borrowing": ref("savings") >= ref("floor")
+                    if handwritten
+                    else post_decision_lower_bound(margin=LIQUID, lower=_floor_at_level)
+                },
+                solver=GridSearch(),
+            ),
+            "dead": Regime(
+                states={"wealth": wealth}, functions={"utility": _zero_of_wealth}
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
+        regime_id_class=_LateRegimeId,
+        initial_nodes={0: "work"},
+        edges=Phased(
+            solve={"work": {"ret": (0, 1)}, "ret": {"dead": (1, 2)}},
+            simulate={"work": {"work": 0, "ret": 1}, "ret": {"dead": (1, 2)}},
+        ),
+    )
+
+
+@pytest.mark.parametrize("handwritten", [False, True])
+def test_floor_validation_builds_only_the_functions_the_floor_reads(
+    *, handwritten: bool
+) -> None:
+    """A utility simulated from age 2 is not built at age 1 to check the floor."""
+    model = _model_solved_before_visited(
+        handwritten=handwritten,
+        functions={
+            "floor_level": _level_one,
+            "utility": Phased(
+                solve=_consumption_utility,
+                simulate=_built_only_at_age_two(_consumption_utility),
+            ),
+        },
+    )
+    params = {"discount_factor": 0.9}
+    solution = model.solve(params=params, log_level="off")
+    frame = model.simulate(
+        params=params,
+        solution=solution,
+        initial_conditions={
+            "wealth": jnp.array([2.0, 3.0]),
+            "age": jnp.array([0, 0]),
+            "regime_id": jnp.array([_LateRegimeId.work] * 2, dtype=jnp.int32),
+        },
+        log_level="off",
+    ).to_dataframe()
+
+    # The dead value nothing, so agents consume all wealth above the floor of 1.
+    np.testing.assert_allclose(
+        solution.values[1]["ret"][..., 0], [0.0, 1.0, 2.0], atol=1e-6
+    )
+    consumption = frame.loc[frame["regime_name"] == "ret", "consumption"]
+    np.testing.assert_allclose(consumption, [1.0, 2.0], atol=1e-6)
+
+
+@pytest.mark.parametrize("handwritten", [False, True])
+def test_floor_reading_a_function_specialized_in_simulation_only_is_refused(
+    *, handwritten: bool
+) -> None:
+    """The floor varies by phase, whatever ages the simulated function supports."""
+    with pytest.raises(
+        ModelInitializationError, match=r"borrowing.*phase-varying.*floor_level"
+    ):
+        _model_solved_before_visited(
+            handwritten=handwritten,
+            functions={
+                "utility": _consumption_utility,
+                "floor_level": Phased(
+                    solve=_level_one, simulate=_built_only_at_age_two(_level_one)
+                ),
+            },
+        )

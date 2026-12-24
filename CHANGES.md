@@ -5,14 +5,31 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### `NBEGM` solves regimes that lead to a regime without states
+### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
-  as an income process, may now be followed by a regime without states, for example
-  death with a constant value. The solve used to stop with a `KeyError` naming that
-  regime.
+  as an income process, may now be followed by a terminal regime without states, for
+  example death with a constant value. The solve used to stop with a `KeyError` naming
+  that regime.
 - `NBEGM` on a regime whose only state is liquid wealth still needs that state in the
-  next regime. `Model(...)` now says so; it used to stop with the same `KeyError`.
+  next regime. `Model(...)` now says so and names the alternatives; it used to stop with
+  the same `KeyError`.
+
+### `NNBEGM` no longer drops choices at the borrowing limit because of rounding
+
+- With a `FiniteOuterGrid`, an agent that consumes all it may could get a missing action
+  and the value `-inf`, or a worse choice than the best one, without an error. The
+  consumption read between grid points exceeded the budget by rounding and was treated
+  as infeasible. It is now set to the budget, less a few units of rounding. Simulations
+  of models in which the borrowing limit binds can change.
+- `simulate` now stops with a `NoFeasibleActionError` that names the state if none of the
+  solved choices is feasible for an agent. It used to return a missing action. This also
+  happens between a grid point with a feasible action and one without.
+- One problem remains. Where resources are curved between grid points, for example with a
+  consumption floor or a convex or concave adjustment cost, the consumption read there
+  can exceed the budget by more than rounding, and the choice is dropped. If no other
+  choice is left, `simulate` stops with the error above. If one is left, the agent gets a
+  worse choice without a warning.
 
 ### Actions that nothing reads in some periods
 
@@ -20,9 +37,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   for example one that only affects a state that is not handed on after the last period.
   `GridSearch` used to stop with a `KeyError` or `TypeError`, and so did `simulate` and
   `lookup_policy` after a solve with `FactoredGridSearch`. The action now stays in the
-  choice set. Without taste shocks its first value is chosen; under taste shocks all its
-  values are equally likely, and the `n` values of an unread discrete action add
-  `scale * log(n)` to the value.
+  choice set. Without taste shocks its first value is chosen. Under taste shocks all
+  values of an unread discrete action are equally likely, and its `n` values add
+  `scale * log(n)` to the value; an unread continuous action takes its first value.
 
 ### Interpolating next to an infeasible state
 

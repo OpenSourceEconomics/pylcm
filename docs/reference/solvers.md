@@ -122,9 +122,18 @@ one of:
 
 An `NBEGM` regime whose only state is its liquid state cannot be followed by a regime
 that does not carry that state, such as a terminal regime without states. `Model(...)`
-refuses the pairing with a `RegimeInitializationError`. Give the next regime the liquid
-state or solve the regime with `GridSearch`. An `NBEGM` regime with a further state may
-be followed by a regime without states.
+refuses the pairing with a `RegimeInitializationError`. There are three alternatives:
+
+- Solve the regime with `DCEGM`.
+- Solve it with `GridSearch` and add the borrowing limit as a constraint, for example
+  `savings >= 0`. `GridSearch` has no savings grid to take the limit from. Remove
+  `inverse_marginal_utility` if the regime declares it, because `GridSearch` does not
+  read it.
+- Give the next regime the liquid state and let its utility read it, for example as
+  `value + 0.0 * liquid`. `Model(...)` refuses a state that nothing reads.
+
+An `NBEGM` regime with a further state may be followed by a terminal regime without
+states.
 
 (current-iid-egm)=
 ## Named current-IID shocks in endogenous-grid regimes
@@ -651,7 +660,21 @@ during the solve. That bank lives on the regime's own state grids and is not
 extrapolated: `simulate` raises an `OffGridStateError` for an agent whose continuous
 state (other than a stochastic process) lies outside its grid, whether it started there
 or a predecessor regime's choice landed it there. Widen that grid to cover every start
-and every landing. With `AdaptiveOuterMesh` it republishes the mesh policies and the
+and every landing.
+
+If none of the candidates is feasible with a finite value at an agent's state,
+`simulate` raises a `NoFeasibleActionError` that names the state. This can happen
+although the state has a feasible action:
+
+- A neighbouring grid node has no feasible action.
+- Resources are curved between grid nodes, for example with a consumption floor or a
+  convex or concave adjustment cost. Where the borrowing limit binds, the consumption
+  read between nodes can then exceed the budget by more than rounding, and the candidate
+  is dropped. If another candidate is left, the agent gets that worse choice without a
+  warning. With a consumption floor, a finer grid makes this rarer but does not remove
+  it; with a concave adjustment cost it need not help.
+
+With `AdaptiveOuterMesh`, simulation republishes the mesh policies and the
 search settings, and re-refines per agent at that agent's own resources. The
 adaptive replay reads the exact generated mesh, whose nodes the result carries as the
 candidate axis of the policy's descriptor, so both the adaptive policy and the finite
