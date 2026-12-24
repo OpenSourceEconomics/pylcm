@@ -17,6 +17,7 @@ discarding them discards real signal rather than a null event.
 import functools
 import itertools
 import operator
+from collections.abc import Callable
 from fractions import Fraction
 
 import jax
@@ -24,6 +25,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.bellman_compiler.primitives import tables
 from _lcm.regime_building.ndimage import _compute_indices_and_weights, map_coordinates
 from lcm.typing import FloatND, IntND
 
@@ -31,6 +33,23 @@ from lcm.typing import FloatND, IntND
 def _infeasible() -> float:
     """The value of a state at which no action is feasible."""
     return -np.inf
+
+
+def _map_coordinates_read(
+    *, grid: FloatND, coordinates: tuple[FloatND, FloatND]
+) -> FloatND:
+    return map_coordinates(input=grid, coordinates=coordinates)
+
+
+def _factored_read(*, grid: FloatND, coordinates: tuple[FloatND, FloatND]) -> FloatND:
+    """The same read through the tables of `FactoredGridSearch`."""
+    return tables.read_linear(
+        values=grid,
+        axes=("x", "y"),
+        coords=frozendict({i: (c, ()) for i, c in enumerate(coordinates)}),
+        out_axes=(),
+        pinned=(),
+    )
 
 
 def _read_every_node(grid: FloatND) -> FloatND:
@@ -226,6 +245,20 @@ def test_interpolation_inside_the_grid_onto_an_infeasible_node_is_infeasible(
     read = _read(grid=grid, coordinate=10.25)
 
     assert float(read) == -np.inf
+
+
+@pytest.mark.usefixtures("x64_enabled")
+@pytest.mark.parametrize("dtype", _DTYPES, ids=["fp32", "fp64"])
+@pytest.mark.parametrize("read", [_map_coordinates_read, _factored_read])
+def test_tiny_weights_on_two_axes_do_not_hide_an_infeasible_node(
+    *, read: Callable[..., FloatND], dtype: jnp.dtype
+) -> None:
+    """A corner counts unless one axis weight is zero, also if their product is."""
+    tiny = jnp.asarray(1e-30 if dtype == jnp.float32 else 1e-200, dtype=dtype)
+    assert tiny * tiny == 0
+    grid = jnp.zeros((2, 2), dtype=dtype).at[1, 1].set(_infeasible())
+
+    assert read(grid=grid, coordinates=(tiny, tiny)) == -jnp.inf
 
 
 @pytest.mark.usefixtures("x64_enabled")

@@ -14,6 +14,33 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `NBEGM` on a regime whose only state is liquid wealth still needs that state in the
   next regime. `Model(...)` now says so; it used to stop with the same `KeyError`.
 
+### Actions that nothing reads in some periods
+
+- A regime may have an action that no utility, constraint or law reads in some period,
+  for example one that only affects a state that is not handed on after the last period.
+  `GridSearch` used to stop with a `KeyError` or `TypeError`, and so did `simulate` and
+  `lookup_policy` after a solve with `FactoredGridSearch`. The action now stays in the
+  choice set. Without taste shocks its first value is chosen; under taste shocks all its
+  values are equally likely, and the `n` values of an unread discrete action add
+  `scale * log(n)` to the value.
+
+### Interpolating next to an infeasible state
+
+- An interpolated value is `-inf` if a grid point with a nonzero weight is infeasible.
+  With two or more interpolated states, a grid point whose weights were so small that
+  their product rounded to zero was ignored. It now counts, in `GridSearch` and in
+  `FactoredGridSearch`.
+- The grids guide explains what this means where a constraint cuts through a grid cell,
+  and how to avoid it.
+
+### Simulation functions built per age are built only at ages agents reach
+
+- A regime can be solved at ages at which no agent is ever in it. `Model(...)` used to
+  build the simulation side of a function (`Phased(simulate=AgeSpecializedFunction(...))`)
+  at such an age, and stopped with the factory's own error if the factory did not
+  support it. It now builds these functions only at ages at which agents can be in the
+  regime.
+
 ### `FactoredGridSearch` accepts regime functions that return several arrays
 
 - A regime function may return a tuple or another pytree of arrays for other functions
