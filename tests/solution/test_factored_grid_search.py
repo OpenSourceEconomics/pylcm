@@ -92,7 +92,9 @@ from lcm import shocks as lcm_shocks
 from lcm.composition_actions import (
     CompositionAction,
     Consent,
+    Destination,
     MutualConsent,
+    PCOnActions,
     PCOnWeight,
     Transfer,
 )
@@ -324,8 +326,22 @@ def _building_block_models() -> dict[str, Callable[[], ModelAndParams]]:
         | _joint_transition_models()
         | _divorce_variant_models()
         | _review_models()
+        | _staged_models()
         | {"term_indexed": fm.indexed_term_model}
     )
+
+
+def _staged_models() -> dict[str, Callable[[], ModelAndParams]]:
+    """Models with two stages, whose edges stay in the period at every age or some."""
+    return {
+        f"stages_{variant}": lambda variant=variant: fm.staged_model(variant)
+        for variant in (
+            "linked",
+            "sometimes_linked",
+            "linked_entropic",
+            "sometimes_linked_entropic",
+        )
+    }
 
 
 def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
@@ -429,6 +445,8 @@ SIMULATED = (
     "normal_mixture_ar1",
     "off_grid_clip_state",
     "phased_law",
+    "stages_linked",
+    "stages_sometimes_linked",
     "stochastic",
     "switching_cost",
     "taste_shocks_toy",
@@ -777,6 +795,66 @@ def test_the_refusal_names_every_unsupported_action(
         "'first' declares off_grid='raise' (needs GridSearch's landing counts); "
         "'second' declares off_grid='raise' (needs GridSearch's landing counts)"
     )
+
+
+@categorical(ordered=False)
+class _LeavingRegimeId:
+    stay: ScalarInt
+    leave: ScalarInt
+
+
+def _offered_utility(*, offer: FloatND) -> FloatND:
+    return offer
+
+
+def _outside_utility() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _model_of_leaving(*, observes: tuple[str, ...]) -> Model:
+    """Staying gives zero; leaving gives an offer that only `leave` draws."""
+    return Model(
+        n_periods=1,
+        regimes={
+            "stay": Regime(
+                functions={"utility": _outside_utility},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(regime="leave", projection={}),
+                    },
+                    rule=PCOnActions(),
+                    observes=observes,
+                ),
+                solver=FactoredGridSearch(),
+            ),
+            "leave": Regime(
+                functions={"utility": _offered_utility}, shocks=("offers",)
+            ),
+        },
+        regime_id_class=_LeavingRegimeId,
+        initial_nodes=InitialNodes(by_period={0: ("stay",)}),
+        edges={},
+        shocks={
+            "offers": lcm_shocks.ShockGroup(
+                shocks={"offer": lcm_shocks.Normal(mu=0.0, sigma=1.0)},
+                nodes=lcm_shocks.Product(offer=lcm_shocks.GaussHermite(n=2)),
+            )
+        },
+    )
+
+
+def test_observing_a_shock_only_the_destination_draws_is_refused() -> None:
+    """The destination's own problem integrates its draw out before the choice.
+
+    `GridSearch` gives E max(0, offer) = 0.5 at the nodes -1 and 1. Choosing after
+    the expectation would give 0, so the factored solver refuses the regime. It
+    solves the same action when it does not observe the offer.
+    """
+    with pytest.raises(UnsupportedModelError, match=r"observes \('offer',\)"):
+        _model_of_leaving(observes=("offer",))
+    unseen = _model_of_leaving(observes=())
+    values = unseen.solve(params={}, log_level="off").values
+    aaae(np.asarray(values[0]["stay"]).ravel(), [0.0], decimal=DECIMAL_PRECISION)
 
 
 def test_a_composition_action_into_another_stage_is_refused() -> None:
@@ -2544,7 +2622,6 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
     nodes = model.initial_nodes
     start = nodes.by_period if nodes.by_period is not None else nodes.by_age
     assert start is not None, "the model declares no start regime"
-    assert model.ages is not None, "the model has no age grid"
     regime_name = next(iter(start.values()))[0]
     n_agents = 6
     out = {}
@@ -2553,7 +2630,10 @@ def _initial_conditions(model: Model) -> dict[str, FloatND]:
         points = np.asarray(grid.to_jax())
         spread = np.linspace(0, len(points) - 1, n_agents).round().astype(int)
         out[name] = jnp.asarray(points[spread])
-    out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
+    if model.ages is None:
+        out["period"] = jnp.zeros(n_agents, dtype=jnp.int32)
+    else:
+        out["age"] = jnp.full(n_agents, float(model.ages.values[0]))
     out["regime_id"] = jnp.full(n_agents, int(model.regime_names_to_ids[regime_name]))
     regime = model.user_regimes[regime_name]
     if regime.composition_action is not None and len(regime.members) > 1:
@@ -4116,7 +4196,7 @@ def test_a_law_may_take_a_draw_and_ignore_it(
         aaae(got[key], value, decimal=DECIMAL_PRECISION)
 
 
-@pytest.mark.parametrize("limit", [100, 12, 5])
+@pytest.mark.parametrize("limit", [100, 20, 5, 4])
 def test_a_table_beyond_the_index_limit_is_read_at_the_same_entries(
     *, monkeypatch: pytest.MonkeyPatch, limit: int
 ) -> None:

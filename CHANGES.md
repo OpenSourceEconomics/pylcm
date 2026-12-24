@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `FactoredGridSearch` solves regimes whose edges stay in the period
+
+- In a model with `stages`, a regime whose edges land in its own period, at every age or
+  at some, may use `FactoredGridSearch`. The model used to be refused with a message
+  about a custom Koopmans aggregator, which the user had not declared.
+- `FactoredGridSearch` refuses a composition action that `observes` a shock its regime
+  does not draw. It used to decide as if the shock were not observed, and returned wrong
+  values without a warning. Use `GridSearch` for such a regime.
+
 ### New run-time grid points reuse the compiled programs
 
 - A model whose grid points, or the parameters of a process, come from `params` no

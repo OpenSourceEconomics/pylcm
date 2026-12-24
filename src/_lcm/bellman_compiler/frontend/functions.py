@@ -5,6 +5,7 @@ node, a coordinate on a target grid, a runtime parameter) behind one signature:
 `(values=..., period=..., params=...)`. Each declares the parameters a call reads.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 
@@ -313,6 +314,30 @@ class RuntimeParameter:
     ) -> ArgumentTree:
         del values, period
         return params.get(regime=self.address[0], key=self.address[1])
+
+
+@dataclass(frozen=True, eq=False)
+class LinkedDiscount:
+    """The discount factor of a regime whose edges land in its own period at some age.
+
+    The regime's aggregator is linear, so its value at a utility of zero and a
+    continuation of one is its discount factor: one where the edges stay in the period.
+    """
+
+    aggregator: Callable[..., FloatND]
+    discount: FactorFunction
+
+    @property
+    def addresses(self) -> tuple[ParamAddress, ...]:
+        return self.discount.addresses
+
+    def __call__(self, *, values: VarValues, period: Period, params: Params) -> FloatND:
+        return self.aggregator(
+            utility=jnp.zeros(()),
+            CE=jnp.ones(()),
+            discount_factor=self.discount(values=values, period=period, params=params),
+            period=period,
+        )
 
 
 @dataclass(frozen=True, eq=False)

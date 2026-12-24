@@ -5,6 +5,7 @@ or from tables the plan built.
 """
 
 import jax.numpy as jnp
+from dags import get_free_arguments
 
 from _lcm.bellman_compiler.ir.steps import Koopmans, Step
 from _lcm.bellman_compiler.primitives import tables as tb
@@ -45,6 +46,8 @@ def _impl(*, ctx: EvalContext, step: Step, env: Env) -> EnvTable:
         else:
             a = as_table(env[tables[name]])
             kw[name] = tb.expand(x=value_of(a), axes=a.axes, target=axes)
+    if "period" in get_free_arguments(aggregator.fn):
+        kw["period"] = jnp.asarray(ctx.period)
     w = aggregator.fn(
         utility=tb.expand(x=value_of(u), axes=u.axes, target=axes),
         CE=tb.expand(x=value_of(ce), axes=ce.axes, target=axes),

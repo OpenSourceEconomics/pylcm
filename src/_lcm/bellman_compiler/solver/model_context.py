@@ -44,6 +44,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import in_message_order
 from lcm.exceptions import GridInitializationError
 from lcm.grids import IrregSpacedGrid
+from lcm.shocks import ShockName
 from lcm.typing import (
     FunctionName,
     RegimeName,
@@ -56,6 +57,22 @@ type TargetGrids = frozendict[RegimeName, frozendict[VarName, ReadOnlyHostArray 
 # ------------------------------------------------------------------------- deciding
 
 
+def _shocks_only_destinations_draw(build: SolverBuildContext) -> tuple[ShockName, ...]:
+    """Return the observed shocks that the regime itself does not draw."""
+    user = build.user_regimes[build.regime_name]
+    if user.composition_action is None:
+        return ()
+    drawn = {
+        name
+        for plan in build.current_iid_plans.values()
+        if plan is not None
+        for group, binding, _ in plan.bindings
+        if group in user.shocks
+        for name in binding.group.order
+    }
+    return tuple(name for name in user.composition_action.observes if name not in drawn)
+
+
 def _unsupported_destination(build: SolverBuildContext) -> str | None:
     """Return why a destination of the regime's composition action is not lowered.
 
@@ -63,9 +80,17 @@ def _unsupported_destination(build: SolverBuildContext) -> str | None:
     shares with the source would be integrated out instead of read at the source's
     draw, and a gate on its edges would be ignored. The composition lowers each
     destination's own problem, so a construct the IR refuses there refuses the source.
+    That problem integrates out the shocks only the destination draws, so the rule
+    cannot observe them.
     """
     regime = build.regime_name
     own = set(build.user_regimes[regime].shocks)
+    observed = _shocks_only_destinations_draw(build)
+    if observed:
+        return (
+            f"a composition action that observes {observed}, which {regime} does not "
+            "draw"
+        )
     for destination in reached_regimes(regime=regime, user_regimes=build.user_regimes):
         if destination == regime:
             continue  # the root's own shocks are the composition's draw

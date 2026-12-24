@@ -14,6 +14,7 @@ from _lcm.bellman_compiler.frontend.context import (
     NotRepresentable,
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent, aggregates_nonlinearly
+from _lcm.regime_building.finalize import links_stages
 from _lcm.solution.grid_search import GridSearch
 from _lcm.utils.containers import in_message_order
 from lcm import LinearExpectation, Phased, Regime
@@ -97,8 +98,9 @@ def aggregation(
     """Return the aggregator and certainty equivalent of a non-expected-utility regime.
 
     (None, None): W = utility + discount_factor * E[V'], which the IR folds into the
-    max-plus sum. Otherwise the aggregator the regime runs in the solve (its own, else
-    the model's) and its certainty equivalent, None when that is the linear
+    max-plus sum, with a discount factor of one where an edge lands in its own period
+    (`linking_aggregator`). Otherwise the aggregator the regime runs in the solve (its
+    own, else the model's) and its certainty equivalent, None when that is the linear
     expectation. A field the regime leaves unset takes the model's.
     """
     user = ctx.user
@@ -112,13 +114,19 @@ def aggregation(
     # restates either keeps its certainty equivalent and the joint lottery.
     if isinstance(ce, LinearExpectation) and not aggregates_nonlinearly(ce):
         ce = None
-    if type(agg) is LinearAggregator and ce is None:
+    if (type(agg) is LinearAggregator or links_stages(agg)) and ce is None:
         return None, None
     if isinstance(agg, Mapping) or isinstance(ce, Mapping):
         msg = f"{ctx.regime}: per-member aggregators (one value per member)"
         raise NotRepresentable(msg)
     # a user aggregator returns its value as an array
     return cast("Callable[..., FloatND]", agg), ce
+
+
+def linking_aggregator(ctx: ModelContext) -> Callable[..., FloatND] | None:
+    """Return the aggregator pylcm set for edges into the same period, if it did."""
+    agg = ctx.user.koopmans_aggregator
+    return cast("Callable[..., FloatND]", agg) if links_stages(agg) else None
 
 
 def _leaves(declaration: Declaration) -> Iterator[Declaration]:
@@ -166,9 +174,8 @@ def _unsupported_reasons(user: Regime) -> tuple[str, ...]:  # noqa: C901, PLR091
     for name in in_message_order(_DEFAULT_FIELDS):
         what = _DEFAULT_FIELDS[name]
         value = getattr(user, name)
-        if name == "koopmans_aggregator" and type(value) in (
-            LinearAggregator,
-            CESAggregator,
+        if name == "koopmans_aggregator" and (
+            type(value) in (LinearAggregator, CESAggregator) or links_stages(value)
         ):
             continue
         if name == "certainty_equivalent" and isinstance(value, CertaintyEquivalent):

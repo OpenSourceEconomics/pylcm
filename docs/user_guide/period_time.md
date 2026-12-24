@@ -197,8 +197,8 @@ agent's first stage.
 
 - **Within the same period**, the source adds the certainty equivalent of the
   continuation to its current utility, without discounting. The source uses `GridSearch`
-  and declares no Koopmans aggregator. If that source also crosses periods at other
-  dates, the model's aggregator must be `LinearAggregator`.
+  or `FactoredGridSearch` and declares no Koopmans aggregator. If that source also
+  crosses periods at other dates, the model's aggregator must be `LinearAggregator`.
 - **Into the next period**, the source applies intertemporal discounting once, even if
   the edge skips stages.
 - **For a composition action**, the value is the destination's value at its next

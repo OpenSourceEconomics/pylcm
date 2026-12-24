@@ -314,9 +314,10 @@ program over the source grid, and applying the composition rule to those values:
 `PCOnActions`, `PCOnWeight` without a Pareto-weight state, and `Consent` with an
 `available` predicate. The value is the current-shock expectation of the Full answer,
 as under `GridSearch`. Refused by name: `MutualConsent` (a transfer), `PCOnWeight` with
-a Pareto-weight state, sampled outside options (`nodes`), `Phased` projections, a
-destination that shares a shock group with the source or whose edges are gated, and
-destination grids that clip or raise on the projected state.
+a Pareto-weight state, sampled outside options (`nodes`), `Phased` projections, an
+action that `observes` a shock its regime does not draw, a destination that shares a
+shock group with the source or whose edges are gated, and destination grids that clip or
+raise on the projected state.
 
 A regime using a construct the compiler does not support raises
 `lcm.exceptions.UnsupportedModelError`; it is never solved by another solver.
