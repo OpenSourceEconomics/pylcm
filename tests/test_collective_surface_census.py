@@ -297,8 +297,9 @@ def test_partial_binding_preserves_the_engine_vocabulary_boundary(
 #: Modules that build or directly exercise the ENGINE form rather than the
 #: author form, and so write the engine vocabulary on purpose. One replaces
 #: `members` on a canonical regime the solver already produced, one mocks a
-#: canonical regime outright, and others unit-test lowered GridSearch reducers,
-#: provider context and mandatory bound integrity at the household kernel owner.
+#: canonical regime outright, one asks a planner rule about a lowered regime with
+#: several members, and others unit-test lowered GridSearch reducers, provider
+#: context and mandatory bound integrity at the household kernel owner.
 #: No exempt write reaches `Regime.__init__`, so none is a second way to
 #: write a model. Each is pinned here so that becoming one is a deliberate edit.
 _ENGINE_VOCABULARY_MODULES = frozenset(
@@ -306,6 +307,7 @@ _ENGINE_VOCABULARY_MODULES = frozenset(
         "tests/regime_building/test_simulate_gate_param_and_leg_selection.py",
         "tests/solution/test_dynamic_bound_runtime.py",
         "tests/solution/test_edge_topologies_build_each_target_once.py",
+        "tests/solution/test_factored_grid_search.py",
     }
 )
 
