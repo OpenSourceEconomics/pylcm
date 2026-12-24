@@ -65,6 +65,7 @@ def test_native_action_partition_replicates_active_owner_integrity(
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),

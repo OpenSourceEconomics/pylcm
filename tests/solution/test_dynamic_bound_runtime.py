@@ -106,6 +106,7 @@ class _StateOwnerKwargs(TypedDict, total=False):
 class _TerminalKwargs(TypedDict):
     constraint_order: tuple[str, ...]
     flat_param_names: frozenset[QualifiedName]
+    action_names: tuple[ActionName, ...]
     functions: EconFunctionsMapping
     constraints: ConstraintFunctionsMapping
     members: tuple[str, ...]
@@ -508,6 +509,7 @@ def test_action_partitions_keep_empty_owners_neutral_to_floor_integrity(
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -616,6 +618,7 @@ def test_household_action_owner_keeps_integrity_outside_pareto_weights(
     kernel = get_Q_and_F_terminal_collective(
         constraint_order=("borrowing",),
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility_a": cast("EconFunction", utility_a),
@@ -673,6 +676,7 @@ def test_ev1_dense_owner_retains_invalid_infeasible_floor() -> None:
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset({"taste_shocks__scale"}),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -728,6 +732,7 @@ def test_action_free_owner_preserves_mandatory_integrity(*, streamed: bool) -> N
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -890,6 +895,7 @@ def test_agent_tiles_fold_flags_before_concatenating_ordinary_rows(
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -964,6 +970,7 @@ def test_state_axis_owners_keep_integrity_independent_of_quadrature(
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -1026,6 +1033,7 @@ def test_actual_action_owners_preserve_invalid_infeasible_floor(
         constraint_order=("borrowing",),
         members=SELF,
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
@@ -1227,6 +1235,7 @@ def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
         return get_Q_and_F_terminal_collective(
             constraint_order=("borrowing",),
             flat_param_names=frozenset(),
+            action_names=(),
             functions=frozendict(
                 {
                     "utility_a": cast("EconFunction", utility),
@@ -1241,6 +1250,7 @@ def _marked_kernel(*, route: str, bounded: bool) -> QAndFFunction:
     return get_Q_and_F_terminal_collective(
         constraint_order=("borrowing",),
         flat_param_names=frozenset(),
+        action_names=(),
         functions=frozendict(
             {
                 "utility": cast("EconFunction", utility),
