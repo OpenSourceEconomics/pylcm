@@ -334,6 +334,7 @@ def _review_models() -> dict[str, Callable[[], ModelAndParams]]:
         "shock_in_a_split_term": fm.shock_term_model,
         "regime_law_reads_a_function": fm.law_reads_function_model,
         "eight_actions": fm.eight_actions_model,
+        "taste_shocks_six_actions": fm.taste_shocks_six_actions_model,
         "couple_action_only_a_constraint_reads": lambda: fm.couple_model(effort=True),
     }
     for variant in (
@@ -524,6 +525,7 @@ CANDIDATES: dict[str, tuple[str, tuple[rules.RuleName, ...]]] = {
     "mortality_brute_force": ("mortality", rules.ALL_RULES),
     "stochastic": ("stochastic", ()),
     "switching_cost": ("switching_cost", ()),
+    "taste_shocks_six_actions": ("taste_shocks_six_actions", ()),
     "taste_shocks_toy": ("taste_shocks_toy", ()),
     "two_targets": ("two_targets", ()),
 }
@@ -1531,6 +1533,45 @@ def test_plan_overrides_that_change_the_bellman_equation_are_refused(
         rules.check_schedule(ir=ir, schedule=Schedule(loops=(("consumption", 1),)))
     with pytest.raises(rules.IllegalOverrideError, match="does not divide"):
         rules.check_schedule(ir=ir, schedule=Schedule(loops=(("wealth", 4),)))
+
+
+def test_many_actions_with_taste_shocks_are_offered_legal_orders_only(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every offered order maximizes both continuous actions before the smoothed max.
+
+    Either continuous action may come first, and each gives an order of its own.
+    """
+    irs = _term_irs(
+        case="taste_shocks_six_actions", monkeypatch=monkeypatch, disabled=()
+    )
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+    assert len(ir.actions) > elimination_order.MAX_EXHAUSTIVE_ACTIONS
+
+    orders = elimination_order.legal_action_orders(ir)
+
+    assert {order[:2] for order in orders} == {("c1", "c2"), ("c2", "c1")}
+    assert all(set(order) == set(ir.actions) for order in orders)
+
+
+def test_an_order_that_changes_the_bellman_equation_is_never_planned(
+    *, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an order the planner takes a legal one; an illegal one raises."""
+    irs = _term_irs(
+        case="taste_shocks_six_actions", monkeypatch=monkeypatch, disabled=()
+    )
+    ir = next(ir for (regime, _), (_, ir) in irs.items() if regime == "alive")
+    enabled = frozenset(rules.ALL_RULES)
+
+    order, _ = elimination_order.choose(ir=ir, enabled=enabled, action_order=None)
+    assert order[:2] == ("c1", "c2")
+    with pytest.raises(RuntimeError, match="do not commute"):
+        elimination_order.choose(
+            ir=ir,
+            enabled=enabled,
+            action_order=("d1", "d2", "d3", "d4", "c1", "c2"),
+        )
 
 
 def _stream_first_step(*, monkeypatch: pytest.MonkeyPatch, max_step: bool) -> None:
