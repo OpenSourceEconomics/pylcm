@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Simulation functions built per age are built only at ages agents reach
+
+- A regime can be solved at ages at which no agent is ever in it. `Model(...)` used to
+  build the simulation side of a function (`Phased(simulate=AgeSpecializedFunction(...))`)
+  at such an age, and stopped with the factory's own error if the factory did not
+  support it. It now builds these functions only at ages at which agents can be in the
+  regime.
+
 ### `FactoredGridSearch` accepts regime functions that return several arrays
 
 - A regime function may return a tuple or another pytree of arrays for other functions

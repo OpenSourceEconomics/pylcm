@@ -1,7 +1,6 @@
 """Named, scalar borrowing floors and their model-owned dependency contract."""
 
 import inspect
-from collections.abc import Hashable
 from dataclasses import dataclass, replace
 from typing import Literal, no_type_check, overload
 
@@ -298,26 +297,14 @@ def _resolved_rhs_contract(
     for period in periods or (0,):
         age = specialization_coordinate_at(ages=ages, step=period)
         phase_paths = []
-        for phase in ("solve", "simulate"):
-            declared_pool = user_regime.get_all_functions(phase=phase, law=law)
-            pool = frozendict(
-                {
-                    key: resolve_node(node=node, age=age)
-                    for key, node in declared_pool.items()
-                }
-            )
-            canonical_producers = {
-                key: (source, source.signature(age))
-                for key, node in declared_pool.items()
-                if isinstance(
-                    source := get_floor_source(function=node),
-                    AgeSpecializedFunction,
-                )
-            }
-            paths, identity = _walk_rhs(
-                pool=pool,
+        solve_pool = user_regime.get_all_functions(phase="solve", law=law)
+        simulate_pool = user_regime.get_all_functions(phase="simulate", law=law)
+        for declared_pool in (solve_pool, simulate_pool):
+            paths, identity, pool = _walk_rhs(
+                declared_pool=declared_pool,
+                solve_pool=solve_pool,
+                age=age,
                 target=target,
-                canonical_producers=frozendict(canonical_producers),
                 fixed_inputs=frozenset(
                     {
                         *user_regime.states,
@@ -357,24 +344,36 @@ def _resolved_rhs_contract(
 
 def _walk_rhs(
     *,
-    pool: frozendict[str, UserFunction],
+    declared_pool: frozendict[FunctionName, UserFunction],
+    solve_pool: frozendict[FunctionName, UserFunction],
+    age: AgeValue,
     target: FunctionName,
-    canonical_producers: frozendict[FunctionName, tuple[UserFunction, Hashable]],
     fixed_inputs: frozenset[str],
     forbidden: frozenset[str],
     constraint_name: str,
     regime_name: RegimeName,
-) -> tuple[tuple[tuple[ReferenceName, ...], ...], tuple[BoundDependencyEntry, ...]]:
-    """Retain leaf paths and producer identities without walking the comparison LHS."""
+) -> tuple[
+    tuple[tuple[ReferenceName, ...], ...],
+    tuple[BoundDependencyEntry, ...],
+    frozendict[FunctionName, UserFunction],
+]:
+    """Retain leaf paths, producer identities and the functions the floor reads.
+
+    A function is built for `age` only when the walk reaches it, so a function the
+    floor does not read is never built. A regime can be solved at ages no agent
+    reaches, where a simulation-only factory need not be valid. If the floor reads
+    one, the floor varies by phase, which is refused before the factory is called.
+    """
     paths = []
     identity: list[BoundDependencyEntry] = []
+    reached: list[tuple[FunctionName, UserFunction]] = []
 
     def visit(*, name: ReferenceName, path: tuple[ReferenceName, ...]) -> None:
         if name in path:
             raise ModelInitializationError(
                 f"Borrowing floor has a dependency cycle: {' -> '.join((*path, name))}."
             )
-        function = pool.get(name)
+        node = declared_pool.get(name)
         new_path = (*path, name)
         if name in forbidden:
             raise ModelInitializationError(
@@ -382,20 +381,34 @@ def _walk_rhs(
                 f"'{regime_name}' reads forbidden dependency "
                 f"'{name}' through {' -> '.join(new_path)}."
             )
-        if function is None:
+        if node is None:
             paths.append(new_path)
             owner: tuple[
                 Literal["parameter"], RegimeName, FunctionName, ParameterName
             ] = ("parameter", regime_name, path[-1] if path else target, name)
             identity.append((new_path[1:], name if name in fixed_inputs else owner))
             return
-        original = canonical_producers.get(name, get_floor_source(function=function))
-        identity.append((new_path[1:], original))
+        if isinstance(node, AgeSpecializedFunction) and node != solve_pool.get(name):
+            raise ModelInitializationError(
+                f"Borrowing bound '{constraint_name}' in regime '{regime_name}' has "
+                f"phase-varying RHS dependencies at '{target}': ['{name}']."
+            )
+        function = resolve_node(node=node, age=age)
+        reached.append((name, function))
+        source = get_floor_source(function=node)
+        identity.append(
+            (
+                new_path[1:],
+                (source, source.signature(age))
+                if isinstance(source, AgeSpecializedFunction)
+                else source,
+            )
+        )
         for argument in sorted(inspect.signature(function).parameters):
             visit(name=argument, path=new_path)
 
     visit(name=target, path=())
-    return tuple(paths), tuple(identity)
+    return tuple(paths), tuple(identity), frozendict(reached)
 
 
 def _validate_scalar_trace(
