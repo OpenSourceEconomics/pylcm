@@ -63,6 +63,7 @@ from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
     FlatRegimeParams,
+    HostArray,
     ParamsLeaf,
     RegimeName,
     RegimeNamesToIds,
@@ -720,24 +721,30 @@ def fingerprint_model(
     Hardware placement, compiler, sharding, tiling controls, prose descriptions,
     and ``Phased.simulate`` truth are intentionally excluded.
 
-    The record is `fingerprint_model_programs` — everything the lowered
-    programs depend on — plus the canonical solution parameters, which are
-    traced inputs of those programs and so belong only to a stored solution.
+    The record is the model's structure and the nodes of every grid under
+    `flat_params`, plus the canonical solution parameters. The lowered programs
+    read those nodes and parameters as traced inputs, so their values belong only
+    to a stored solution and not to `fingerprint_model_programs`.
     A caller holding a model across many parameter vectors passes the
     structure digest it already computed, and pays the callable walk once
     rather than per solve.
     """
     record = (
         ("pylcm-model-fingerprint", 7),
-        fingerprint_model_programs(
-            ages=ages,
-            regimes=regimes,
-            user_regimes=user_regimes,
-            laws=laws,
-            regime_names_to_ids=regime_names_to_ids,
-            flat_params=flat_params,
-            structure=structure,
-            process_grid_resolver=process_grid_resolver,
+        _semantic_fingerprint(
+            (
+                ("pylcm-model-programs", 1),
+                *_structure_and_support(
+                    ages=ages,
+                    regimes=regimes,
+                    user_regimes=user_regimes,
+                    laws=laws,
+                    regime_names_to_ids=regime_names_to_ids,
+                    flat_params=flat_params,
+                    structure=structure,
+                    process_grid_resolver=process_grid_resolver,
+                ),
+            )
         ),
         project_solution_params(
             flat_params=flat_params, regimes=regimes, projection=projection
@@ -761,13 +768,45 @@ def fingerprint_model_programs(
 
     The record is the structure digest `fingerprint_model_structure` produces
     — topology, names, identities, declared callable semantics — plus the
-    concrete grid support read from `flat_params`. Fixed parameters enter
-    through the structure digest, since they can shape grids, topology and
-    static choices. Solve-time parameter values are traced inputs of every
-    program and are excluded: two parameter vectors of one model lower to
+    shape and dtype of every grid's nodes under `flat_params`. Fixed parameters
+    and the nodes a grid declares enter through the structure digest, since they
+    can shape grids, topology and static choices. Solve-time parameter values are
+    traced inputs of every program and are excluded, and so are the grid nodes
+    they supply or determine: two parameter vectors of one model lower to
     byte-identical programs, so they share this digest and the executables
     keyed on it.
     """
+    structure_digest, support = _structure_and_support(
+        ages=ages,
+        regimes=regimes,
+        user_regimes=user_regimes,
+        laws=laws,
+        regime_names_to_ids=regime_names_to_ids,
+        flat_params=flat_params,
+        structure=structure,
+        process_grid_resolver=process_grid_resolver,
+    )
+    return _semantic_fingerprint(
+        (
+            ("pylcm-model-programs", 2),
+            structure_digest,
+            jax.tree.map(_array_shape_signature, support),
+        )
+    )
+
+
+def _structure_and_support(
+    *,
+    ages: TimeAxis,
+    regimes: frozendict[RegimeName, Regime],
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
+    regime_names_to_ids: RegimeNamesToIds,
+    flat_params: FlatParams,
+    structure: str | None,
+    process_grid_resolver: ProcessGridResolver | None,
+) -> tuple[str, frozendict[RegimeName, _GridSupport]]:
+    """Return the structure digest and every regime's grid nodes."""
     structure_digest = structure
     if structure_digest is None:
         structure_digest = fingerprint_model_structure(
@@ -777,9 +816,7 @@ def fingerprint_model_programs(
             laws=laws,
             regime_names_to_ids=regime_names_to_ids,
         ).digest
-    record = (
-        ("pylcm-model-programs", 1),
-        structure_digest,
+    return structure_digest, frozendict(
         {
             name: _grid_support(
                 regime=regime,
@@ -789,9 +826,13 @@ def fingerprint_model_programs(
                 process_grid_resolver=process_grid_resolver,
             )
             for name, regime in regimes.items()
-        },
+        }
     )
-    return _semantic_fingerprint(record)
+
+
+def _array_shape_signature(value: Array | HostArray) -> tuple[tuple[int, ...], str]:
+    """Return the shape and dtype of one grid's nodes, never the nodes."""
+    return (tuple(value.shape), _dtype_code(np.dtype(value.dtype)))
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)
@@ -1096,17 +1137,21 @@ def _query_semantic_descriptor(spec: EGMQuerySpec) -> EGMQuerySpec:
     )
 
 
+# One regime's grid nodes: `states`, `discrete_actions` and `continuous_actions`.
+type _GridSupport = frozendict[
+    str,
+    frozendict[StateName, ContinuousState | DiscreteState]
+    | frozendict[ActionName, DiscreteAction]
+    | frozendict[ActionName, ContinuousAction],
+]
+
+
 def _grid_support(
     *,
     regime: Regime,
     regime_params: FlatRegimeParams,
     process_grid_resolver: ProcessGridResolver | None = None,
-) -> frozendict[
-    str,
-    frozendict[StateName, ContinuousState | DiscreteState]
-    | frozendict[ActionName, DiscreteAction]
-    | frozendict[ActionName, ContinuousAction],
-]:
+) -> _GridSupport:
     """Return one regime's concrete support under a canonical parameter vector."""
     state_action_space = regime.solution.state_action_space(
         regime_params=regime_params,

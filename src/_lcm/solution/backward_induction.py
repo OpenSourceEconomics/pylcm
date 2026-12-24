@@ -558,10 +558,10 @@ def solve(  # noqa: C901, PLR0912, PLR0915
         regimes: The internal regimes, that contain all necessary functions
             to solve the model.
         program_fingerprint: Digest of the model facts every lowered program
-            depends on — structure, fixed parameters, grid support, no
-            solve-time parameter values; enters every executable's compilation
-            key, so equivalent programs of equivalent models share one
-            executable and two models never do.
+            depends on — structure, fixed parameters, declared grids, shape and
+            dtype of run-time grids, no solve-time parameter values; enters every
+            executable's compilation key, so equivalent programs of equivalent
+            models share one executable and two models never do.
         logger: Logger carrying independent output and runtime-check policies.
             Enabled runtime checks stop at the first NaN period and raise.
         enable_jit: Whether to JIT-compile the functions of the internal regimes.
