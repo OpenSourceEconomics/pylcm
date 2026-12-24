@@ -33,6 +33,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   budget that does not hold one code's values and one chunk of agents is refused before
   anything is solved, with the usual remedies (#711).
 
+### `FactoredGridSearch` keeps the order of choices under taste shocks
+
+- A regime with extreme-value taste shocks, more than five actions, at least two of
+  them continuous and at least one discrete was solved with the smoothed maximum over
+  the discrete actions inside the maximum over the continuous ones, which gives values
+  that are too low. The continuous actions are now maximized first, as under
+  `GridSearch`. A plan with any other order raises an error instead of being solved.
+
 ### A repeated block-major solve reuses its compiled programs
 
 - Under `InvariantBlockSchedule.BLOCK_MAJOR` a model keeps its compiled solve programs
