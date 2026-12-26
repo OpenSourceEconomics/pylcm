@@ -56,6 +56,7 @@ from _lcm.egm.ez_kernel import (
 )
 from _lcm.egm.framed_arithmetic import binade_exponent, framed_difference
 from _lcm.egm.interp import (
+    interp_and_derivative_on_prepared_grid,
     interp_on_located_grid,
     prepare_padded_grid,
 )
@@ -372,6 +373,9 @@ def _interp_continuation_value(
     whose neighbour is ``-inf`` becomes NaN. This reader preserves exact nodes,
     returns ``-inf`` throughout an infeasible link, and performs ordinary linear
     interpolation only when both endpoints are finite.
+
+    Below the first node the read continues the edge segment (`_read_below_grid`);
+    above the last node it holds that node's value.
     """
     upper = jnp.searchsorted(grid, query, side="right")
     lower = jnp.clip(upper - 1, 0, grid.shape[0] - 1)
@@ -390,11 +394,74 @@ def _interp_continuation_value(
     interior = jnp.where(across_infeasible, -jnp.inf, interpolated)
     exact = query == left_grid
     inside = jnp.where(exact, left_value, interior)
-    return jnp.where(
+    on_grid = jnp.where(
         query <= grid[0],
         value[0],
         jnp.where(query >= grid[-1], value[-1], inside),
     )
+    below, _slope = _read_below_grid(query=query, grid=grid, values=value)
+    return jnp.where(query < grid[0], below, on_grid)
+
+
+def _read_below_grid(
+    *,
+    query: FloatND,
+    grid: Float1D,
+    values: Float1D,
+    jumps: Float1D | None = None,
+    equality_owner: EqualityOwner = "otherwise",
+) -> tuple[FloatND, FloatND]:
+    """Read the edge segment of a value carry and its slope, for queries below it.
+
+    A landing below the first node is worth what the edge segment's line says there,
+    as in the read a ride-along state uses (`interp_on_padded_grid`). Holding the
+    first node's value would credit a level of liquid the agent does not have.
+    The slope is the marginal value that belongs to this read, so the Euler
+    inversion and the value it is compared at describe the same continuation.
+
+    The first node's value is held, with slope zero, where the segment has no usable
+    slope: at an infeasible (`-inf`) endpoint, on a one-node grid, and where a jump
+    separates the first two nodes, which then lie on different branches. A jump below
+    the first node is not visible to this read, because no node samples its far side.
+
+    Only queries below `grid[0]` may use the result. Above the last node every
+    reader of this module holds the last value, the convention of `DCEGM` and of the
+    ride-along read.
+    """
+    edge_values = values[:2]
+    if jumps is not None:
+        # The node on a jump belongs to the side that owns equality.
+        side = "right" if equality_owner == "otherwise" else "left"
+        branch = jnp.searchsorted(jumps, grid[:2], side=side)
+        edge_values = jnp.where(branch == branch[0], edge_values, values[0])
+    edge_grid = grid[:2]
+    return interp_and_derivative_on_prepared_grid(
+        x_query=query,
+        search_grid=edge_grid,
+        valid_length=jnp.int32(edge_grid.shape[0]),
+        xp=edge_grid,
+        fp=edge_values,
+    )
+
+
+def _marginal_with_edge_slope(
+    *,
+    query: Float1D,
+    grid: Float1D,
+    values: Float1D,
+    marginal: Float1D,
+    jumps: Float1D | None = None,
+    equality_owner: EqualityOwner = "otherwise",
+) -> Float1D:
+    """Replace the marginal read below the first node by the value read's slope."""
+    _below, slope = _read_below_grid(
+        query=query,
+        grid=grid,
+        values=values,
+        jumps=jumps,
+        equality_owner=equality_owner,
+    )
+    return jnp.where(query < grid[0], slope, marginal)
 
 
 @overload
@@ -911,7 +978,12 @@ def _nbegm_continuous_euler_candidates(
         value_next = _interp_continuation_value(
             query=next_liquid, grid=next_liquid_grid, value=next_value
         )
-        marginal_next = jnp.interp(next_liquid, next_liquid_grid, next_marginal)
+        marginal_next = _marginal_with_edge_slope(
+            query=next_liquid,
+            grid=next_liquid_grid,
+            values=next_value,
+            marginal=jnp.interp(next_liquid, next_liquid_grid, next_marginal),
+        )
     else:
         value_next, marginal_next = next_value, next_marginal
     consumption = preferences.inverse_marginal_utility(
@@ -5099,11 +5171,18 @@ def nbegm_unified_step(
             breakpoints=jump_breakpoints,
             equality_owner=equality_owner,
         )
-        marginal_next = _jump_aware_interp(
+        marginal_next = _marginal_with_edge_slope(
             query=next_liquid,
             grid=next_liquid_grid,
-            values=next_marginal,
-            breakpoints=jump_breakpoints,
+            values=next_value,
+            marginal=_jump_aware_interp(
+                query=next_liquid,
+                grid=next_liquid_grid,
+                values=next_marginal,
+                breakpoints=jump_breakpoints,
+                equality_owner=equality_owner,
+            ),
+            jumps=jump_breakpoints,
             equality_owner=equality_owner,
         )
     else:
@@ -5435,6 +5514,18 @@ def _boundary_targeting_coh(
             )
         else:
             value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
+    if continuation_read is None:
+        # Below the first node a side limit is only the first node's value, while the
+        # Euler candidates are read off the edge segment's line. A line that falls
+        # across a jump between the first two nodes would exceed that value.
+        edge_value, _unused_slope = _read_below_grid(
+            query=target, grid=next_liquid_grid, values=next_value
+        )
+        value_at_target = jnp.where(
+            target < next_liquid_grid[0],
+            jnp.minimum(edge_value, value_at_target),
+            value_at_target,
+        )
     s_kink = _savings_reaching(
         target=target, savings_grid=savings_grid, next_liquid=next_liquid, side=side
     )
@@ -5828,11 +5919,18 @@ def _recurring_jump_case(
             breakpoints=jump_breakpoints,
             equality_owner=equality_owner,
         )
-        marginal_next = _jump_aware_interp(
+        marginal_next = _marginal_with_edge_slope(
             query=next_liquid,
             grid=next_liquid_grid,
-            values=next_marginal,
-            breakpoints=jump_breakpoints,
+            values=next_value,
+            marginal=_jump_aware_interp(
+                query=next_liquid,
+                grid=next_liquid_grid,
+                values=next_marginal,
+                breakpoints=jump_breakpoints,
+                equality_owner=equality_owner,
+            ),
+            jumps=jump_breakpoints,
             equality_owner=equality_owner,
         )
     else:
@@ -5963,6 +6061,7 @@ def _jump_aware_interp(
     from the two nearest same-side nodes; the owning side's node sits exactly on the
     cliff. A query then interpolates within one side of every cliff and never bridges
     a discontinuity — the N-cliff generalization of `_kink_aware_interp`.
+    Below the first node the read continues the edge segment (`_read_below_grid`).
     """
     n = grid.shape[0]
     n_bp = breakpoints.shape[0]
@@ -6002,7 +6101,18 @@ def _jump_aware_interp(
         [values, jnp.stack(below_values), jnp.stack(above_values)]
     )
     order = jnp.argsort(aug_grid)
-    return jnp.interp(query, aug_grid[order], aug_values[order])
+    below, _slope = _read_below_grid(
+        query=query,
+        grid=grid,
+        values=values,
+        jumps=breakpoints,
+        equality_owner=equality_owner,
+    )
+    return jnp.where(
+        query < grid[0],
+        below,
+        jnp.interp(query, aug_grid[order], aug_values[order]),
+    )
 
 
 @overload
@@ -6394,11 +6504,18 @@ def _case_step(
             limit=asset_limit,
             equality_owner=equality_owner,
         )
-        marginal_next = _kink_aware_interp(
+        marginal_next = _marginal_with_edge_slope(
             query=next_liquid,
             grid=next_liquid_grid,
-            values=next_marginal,
-            limit=asset_limit,
+            values=next_value,
+            marginal=_kink_aware_interp(
+                query=next_liquid,
+                grid=next_liquid_grid,
+                values=next_marginal,
+                limit=asset_limit,
+                equality_owner=equality_owner,
+            ),
+            jumps=jnp.atleast_1d(asset_limit),
             equality_owner=equality_owner,
         )
 
@@ -6671,6 +6788,18 @@ def _boundary_targeting_branch(
             )
         else:
             value_at_target = jnp.asarray(0.0, dtype=liquid_grid.dtype)
+    if continuation_read is None:
+        # Below the first node a side limit is only the first node's value, while the
+        # Euler candidates are read off the edge segment's line. A line that falls
+        # across a jump between the first two nodes would exceed that value.
+        edge_value, _unused_slope = _read_below_grid(
+            query=target, grid=next_liquid_grid, values=next_value
+        )
+        value_at_target = jnp.where(
+            target < next_liquid_grid[0],
+            jnp.minimum(edge_value, value_at_target),
+            value_at_target,
+        )
     s_kink = _savings_reaching(
         target=target, savings_grid=savings_grid, next_liquid=next_liquid, side=side
     )
@@ -6732,6 +6861,7 @@ def _kink_aware_interp(
     discontinuity. A grid node landing exactly on `limit` carries the owning
     side's value, so each one-sided stencil claims it only for that side; both
     sides share the stencil rule of the N-cliff reader.
+    Below the first node the read continues the edge segment (`_read_below_grid`).
     """
     n = grid.shape[0]
     owner_is_when = equality_owner == "when"
@@ -6762,7 +6892,18 @@ def _kink_aware_interp(
     aug_grid = jnp.concatenate([grid, jnp.stack([left_node, right_node])])
     aug_values = jnp.concatenate([values, jnp.stack([left_at_limit, right_at_limit])])
     order = jnp.argsort(aug_grid)
-    return jnp.interp(query, aug_grid[order], aug_values[order])
+    below, _slope = _read_below_grid(
+        query=query,
+        grid=grid,
+        values=values,
+        jumps=jnp.atleast_1d(limit),
+        equality_owner=equality_owner,
+    )
+    return jnp.where(
+        query < grid[0],
+        below,
+        jnp.interp(query, aug_grid[order], aug_values[order]),
+    )
 
 
 def _extrapolate(

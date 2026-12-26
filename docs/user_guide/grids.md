@@ -160,7 +160,7 @@ Continuous grids accept `off_grid=` with an explicit meaning:
 
 | Rule                      | Continuation or policy lookup         | Economic next state                                |
 | ------------------------- | ------------------------------------- | -------------------------------------------------- |
-| `"extrapolate"` (default) | Preserve ordinary extrapolation       | Preserve the raw law of motion                     |
+| `"extrapolate"` (default) | Continue the edge segment (see below) | Preserve the raw law of motion                     |
 | `"clip_lookup"`           | Read at the nearest closed endpoint   | Preserve the raw value in histories and later laws |
 | `"clip_state"`            | Read at the nearest closed endpoint   | Cap the next-period handoff to the grid            |
 | `"raise"`                 | Refuse a feasible exterior next state | Refuse an exterior realized next state             |
@@ -176,6 +176,13 @@ The clipped rules are honoured by `GridSearch`. The endogenous-grid solvers (`EG
 endogenous grids, so a model whose endogenous-grid regime, or any regime it transitions
 into, declares `clip_lookup` or `clip_state` is rejected at construction with
 `OffGridPolicyError`; declare `"raise"` or `"extrapolate"` there instead.
+
+Under `"extrapolate"`, `GridSearch` and `EGM` continue the nearest segment of the value
+beyond both ends of the liquid grid. `DCEGM` and `NBEGM` do so only below the first grid
+point; above the last one they hold the last value, which is too low when the value
+rises in wealth. Extrapolation is an approximation at either end. Start the liquid grid
+at or below the lowest next state that a feasible choice can reach, and end it above the
+highest one that matters. `"raise"` reports any next state outside the grid.
 
 For an age-dependent grid, the bounds belong to the target period. For a grid whose
 points arrive at runtime, those supplied points define the closed endpoints. Interior
