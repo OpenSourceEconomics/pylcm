@@ -847,9 +847,11 @@ class AgeSpecializedFunction[Coordinate: (int, float) = float](
     as a dedup key so ages resolving to the same closure share a single compiled
     program.
 
-    Usable in `functions` and `constraints` of non-terminal regimes. A
-    policy-dependent law of motion is expressed as a plain state transition that
-    reads an `AgeSpecializedFunction` entry of `functions`. A direct
+    Usable in `functions` and `constraints` of non-terminal regimes, as a member's
+    utility in a `CollectiveUtility`, and as the `lower` argument of
+    `post_decision_lower_bound`. A policy-dependent law of motion is expressed as a
+    plain state transition that reads an `AgeSpecializedFunction` entry of `functions`.
+    A direct
     `AgeSpecializedFunction` state-transition value and a
     `StochasticTransition(func=AgeSpecializedFunction(...))` state transition are
     rejected at `Regime` construction. A specialized regime transition law, a

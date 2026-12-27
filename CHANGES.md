@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Age-specialized member utilities and borrowing limits
+
+- An `AgeSpecializedFunction` now works as a member's utility in a `CollectiveUtility`,
+  also inside `Phased`. `Model(...)` used to accept it, and `solve` stopped with an
+  `InvalidParamsError` about the parameters `args` and `kwargs`.
+- An `AgeSpecializedFunction` now works as the `lower` argument of
+  `post_decision_lower_bound` in a model with a discrete state or a stochastic process.
+  `Model(...)` used to stop with an error about "a different producer". The same error
+  is gone for an ordinary `lower` function that reads a state declared with
+  `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
