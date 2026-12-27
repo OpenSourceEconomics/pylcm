@@ -9,7 +9,7 @@ from fractions import Fraction
 from functools import partial
 from itertools import pairwise
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, NamedTuple, cast
 
 import jax
 import numpy as np
@@ -55,10 +55,12 @@ from lcm.execution import ExecutionConfig
 from lcm.solver_api import SolutionResult
 from lcm.typing import (
     BoolND,
+    ContinuousAction,
     ContinuousState,
     Float1D,
     FloatND,
     Int1D,
+    ParameterName,
     RegimeName,
     ScalarFloat,
     ScalarInt,
@@ -581,6 +583,340 @@ def test_ar1_solve_rejects_nonstationary_runtime_persistence(
     params["alive"]["income"] = {**params["alive"]["income"], "rho": rho}
     with pytest.raises(GridInitializationError, match="no stationary distribution"):
         model.solve(params=params, log_level="off")
+
+
+class _ScaleCase(NamedTuple):
+    """A process whose standard deviations are still open."""
+
+    name: str
+    build: Callable[..., _Process]
+    scales: tuple[ParameterName, ...]
+    certain_value: float = math.nan
+    """The shock without risk, for an IID process."""
+
+
+_IID_SCALE_CASES = (
+    _ScaleCase(
+        name="NormalIIDProcess",
+        build=partial(NormalIIDProcess, gauss_hermite=True, mu=1.0),
+        scales=("sigma",),
+        certain_value=1.0,
+    ),
+    _ScaleCase(
+        name="NormalIIDProcess",
+        build=partial(NormalIIDProcess, gauss_hermite=False, n_std=2.0, mu=1.0),
+        scales=("sigma",),
+        certain_value=1.0,
+    ),
+    _ScaleCase(
+        name="LogNormalIIDProcess",
+        build=partial(LogNormalIIDProcess, gauss_hermite=True, mu=0.0),
+        scales=("sigma",),
+        certain_value=1.0,
+    ),
+    _ScaleCase(
+        name="LogNormalIIDProcess",
+        build=partial(LogNormalIIDProcess, gauss_hermite=False, n_std=2.0, mu=0.0),
+        scales=("sigma",),
+        certain_value=1.0,
+    ),
+    _ScaleCase(
+        name="NormalMixtureIIDProcess",
+        build=partial(NormalMixtureIIDProcess, n_std=2.0, p1=0.3, mu1=0.7, mu2=0.7),
+        scales=("sigma1", "sigma2"),
+        certain_value=0.7,
+    ),
+)
+_AR1_SCALE_CASES = (
+    _ScaleCase(
+        name="TauchenAR1Process",
+        build=partial(TauchenAR1Process, gauss_hermite=True, rho=0.5, mu=0.0),
+        scales=("sigma",),
+    ),
+    _ScaleCase(
+        name="TauchenAR1Process",
+        build=partial(
+            TauchenAR1Process, gauss_hermite=False, n_std=2.0, rho=0.5, mu=0.0
+        ),
+        scales=("sigma",),
+    ),
+    _ScaleCase(
+        name="RouwenhorstAR1Process",
+        build=partial(RouwenhorstAR1Process, rho=0.5, mu=0.0),
+        scales=("sigma",),
+    ),
+    _ScaleCase(
+        name="TauchenNormalMixtureAR1Process",
+        build=partial(
+            TauchenNormalMixtureAR1Process,
+            n_std=2.0,
+            rho=0.5,
+            mu=0.0,
+            p1=0.3,
+            mu1=0.7,
+            mu2=0.7,
+        ),
+        scales=("sigma1", "sigma2"),
+    ),
+)
+_SCALE_CASES = _IID_SCALE_CASES + _AR1_SCALE_CASES
+
+
+def _case_id(case: _ScaleCase) -> str:
+    return case.name
+
+
+@pytest.mark.parametrize("case", _SCALE_CASES, ids=_case_id)
+@pytest.mark.parametrize("value", [-0.2, math.nan, math.inf])
+def test_process_refuses_an_impossible_standard_deviation(
+    *, case: _ScaleCase, value: float
+) -> None:
+    """The message names the process and the parameter, for each parameter alone."""
+    build, names = case.build, case.scales
+    for name in names:
+        scales = dict.fromkeys(names, 0.2) | {name: value}
+        with pytest.raises(GridInitializationError, match=rf"{case.name}.*`{name}`"):
+            build(n_points=5, **scales)
+
+
+@pytest.mark.parametrize("entry", ["solve", "simulate"])
+@pytest.mark.parametrize("case", _SCALE_CASES, ids=_case_id)
+def test_negative_standard_deviation_in_params_is_refused(
+    *, case: _ScaleCase, entry: str
+) -> None:
+    """A value given at solve time meets the same check as one in the model."""
+    build, names = case.build, case.scales
+    for name in names:
+        model = _one_shock_model(
+            build(n_points=5, **(dict.fromkeys(names, 0.2) | {name: None}))
+        )
+        with pytest.raises(
+            GridInitializationError,
+            match=rf"{case.name} 'shock' of regime 'alive': `{name}`.*-0.2",
+        ):
+            _run_one_shock_model(
+                model=model, params=_shock_params({name: -0.2}), entry=entry, shock=1.0
+            )
+
+
+@pytest.mark.parametrize("at_runtime", [False, True])
+@pytest.mark.parametrize("case", _AR1_SCALE_CASES, ids=_case_id)
+def test_stationary_ar1_refuses_a_standard_deviation_of_zero(
+    *, case: _ScaleCase, at_runtime: bool
+) -> None:
+    """Without risk the grid is one point and holds no other value of the process."""
+    build, names = case.build, case.scales
+    zeros = dict.fromkeys(names, 0.0)
+    if not at_runtime:
+        with pytest.raises(GridInitializationError, match="standard deviation of zero"):
+            build(n_points=5, **zeros)
+        return
+    model = _one_shock_model(build(n_points=5))
+    with pytest.raises(GridInitializationError, match="standard deviation of zero"):
+        _run_one_shock_model(
+            model=model, params=_shock_params(zeros), entry="solve", shock=0.0
+        )
+
+
+@pytest.mark.parametrize("at_runtime", [False, True])
+@pytest.mark.parametrize("n_points", [4, 5])
+@pytest.mark.parametrize("case", _IID_SCALE_CASES, ids=_case_id)
+def test_iid_process_without_risk_gives_the_model_with_a_certain_shock(
+    *, case: _ScaleCase, n_points: int, at_runtime: bool
+) -> None:
+    """Values and simulated choices are those of a direct maximization."""
+    build, names = case.build, case.scales
+    zeros = dict.fromkeys(names, 0.0)
+    level = case.certain_value
+    process = build(n_points=n_points, **({} if at_runtime else zeros))
+    model = _one_shock_model(process)
+    params = _shock_params(zeros) if at_runtime else {}
+
+    solution = model.solve(params={"discount_factor": 0.95, **params}, log_level="off")
+    values = (
+        solution.value_array(step=0, regime="alive")
+        .squeeze("member")
+        .transpose("wealth", "shock")
+    )
+    grid = np.linspace(1.0, 5.0, 5)
+    expected = np.array(
+        [_value_with_certain_shock(wealth=w, level=level)[0] for w in grid]
+    )
+    aaae(
+        np.asarray(values),
+        np.repeat(expected[:, None], n_points, axis=1),
+        decimal=DECIMAL_PRECISION,
+    )
+
+    frame = _run_one_shock_model(
+        model=model, params=params, entry="simulate", shock=level
+    )
+    first = frame.query("period == 0")
+    simulated = [
+        _value_with_certain_shock(wealth=w, level=level) for w in (1.5, 3.0, 4.25)
+    ]
+    aaae(first["value"], [v for v, _ in simulated], decimal=DECIMAL_PRECISION)
+    aaae(first["consumption"], [c for _, c in simulated], decimal=DECIMAL_PRECISION)
+    last = frame.query("period == 1")
+    aaae(last["shock"], np.full(3, level), decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("n_points", [4, 5])
+@pytest.mark.parametrize("scales", [(0.0, 0.4), (0.4, 0.0), (0.0, 0.0)])
+def test_mixture_with_a_certain_component_keeps_its_probability_in_one_bin(
+    *, scales: tuple[float, float], n_points: int
+) -> None:
+    """A component without variance is a point, also on the edge of two bins."""
+    p1, mu1, mu2 = 0.25, -0.3, 0.1
+    process = NormalMixtureIIDProcess(
+        n_points=n_points,
+        n_std=2.0,
+        p1=p1,
+        mu1=mu1,
+        mu2=mu2,
+        sigma1=scales[0],
+        sigma2=scales[1],
+    )
+    nodes = np.asarray(process.get_gridpoints())
+    edges = (nodes[1:] + nodes[:-1]) / 2
+    expected = np.zeros(n_points)
+    for weight, mu, sigma in ((p1, mu1, scales[0]), (1 - p1, mu2, scales[1])):
+        below = norm.cdf(edges, loc=mu, scale=sigma) if sigma else edges >= mu
+        expected += weight * np.diff(np.concatenate([[0.0], below, [1.0]]))
+    aaae(process.get_transition_probs()[0], expected, decimal=DECIMAL_PRECISION)
+
+
+def test_symmetric_mixture_with_a_certain_component_on_a_bin_edge_sums_to_one() -> None:
+    """A point between two bins belongs to exactly one of them."""
+    for mean in (0.0, 0.1, 0.7, 3.3):
+        rows = NormalMixtureIIDProcess(
+            n_points=4, n_std=2.0, p1=0.5, mu1=mean, mu2=mean, sigma1=0.0, sigma2=0.3
+        ).get_transition_probs()
+        assert (np.asarray(rows) >= 0).all()
+        aaae(rows.sum(axis=1), np.ones(4), decimal=DECIMAL_PRECISION)
+
+
+def test_tauchen_on_nodes_without_risk_moves_to_the_conditional_mean() -> None:
+    """The nodes stay in place, so the next value is `rho * y`, split between nodes."""
+    nodes = np.array([-1.0, 0.0, 1.0])
+    build = partial(TauchenAR1Process.on_nodes, nodes=nodes, rho=0.25, sigma=0.0)
+    quadrature = build(transition_rule="innovation_quadrature").get_transition_probs()
+    aaae(
+        quadrature,
+        [[0.25, 0.75, 0.0], [0.0, 1.0, 0.0], [0.0, 0.75, 0.25]],
+        decimal=DECIMAL_PRECISION,
+    )
+    # The mean 0.5 of the last row lies on the edge and belongs to one bin.
+    midpoint = TauchenAR1Process.on_nodes(
+        nodes=nodes, rho=0.5, sigma=0.0
+    ).get_transition_probs()
+    aaae(np.asarray(midpoint).sum(axis=1), np.ones(3), decimal=DECIMAL_PRECISION)
+    np.testing.assert_array_equal(np.sort(np.asarray(midpoint))[:, :2], 0.0)
+    with pytest.raises(GridInitializationError, match="no density"):
+        build(transition_rule="density")
+
+
+def test_conditioned_standard_deviation_names_the_process() -> None:
+    """A category without a positive value is refused with process and parameter."""
+    for value in (0.0, -0.2):
+        with pytest.raises(
+            GridInitializationError, match=r"NormalIIDProcess: a conditioned `sigma`"
+        ):
+            NormalIIDProcess(
+                n_points=5,
+                gauss_hermite=False,
+                n_std=2.0,
+                mu=0.0,
+                sigma=StateConditioned(on="risk", by={"low": value, "high": 0.2}),
+            )
+
+
+@categorical(ordered=False)
+class _AliveDeadId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+_CONSUMPTION = np.linspace(0.5, 5.0, 46)
+
+
+def _utility_with_shock(
+    *, consumption: ContinuousAction, shock: ContinuousState
+) -> FloatND:
+    return jnp.log(consumption) + 0.1 * shock
+
+
+def _bequest_with_shock(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
+    return wealth + shock
+
+
+def _wealth_after_consumption(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _within_budget(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+    return consumption <= wealth
+
+
+def _one_shock_model(process: _Process) -> Model:
+    """Two periods of consumption and saving; the shock enters both of them."""
+    wealth = LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+    return Model(
+        regimes={
+            "alive": Regime(
+                states={"wealth": wealth, "shock": process},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.5, stop=5.0, n_points=46)
+                },
+                state_transitions={"wealth": _wealth_after_consumption},
+                functions={"utility": _utility_with_shock},
+                constraints={"budget": _within_budget},
+            ),
+            "dead": Regime(
+                states={"wealth": wealth, "shock": process},
+                functions={"utility": _bequest_with_shock},
+            ),
+        },
+        regime_id_class=_AliveDeadId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+
+
+def _shock_params(values: dict[ParameterName, float]) -> UserParams:
+    """Give both regimes the same parameters of the shock."""
+    return {regime: {"shock": values} for regime in ("alive", "dead")}
+
+
+def _value_with_certain_shock(*, wealth: float, level: float) -> tuple[float, float]:
+    """Maximize over the same choices when both shocks equal `level`."""
+    choices = _CONSUMPTION[wealth + 1e-6 >= _CONSUMPTION]
+    values = np.log(choices) + 0.1 * level + 0.95 * (wealth - choices + level)
+    best = int(np.argmax(values))
+    return float(values[best]), float(choices[best])
+
+
+def _run_one_shock_model(
+    *, model: Model, params: UserParams, entry: str, shock: float
+) -> pd.DataFrame:
+    params = {"discount_factor": 0.95, **params}
+    if entry == "solve":
+        model.solve(params=params, log_level="off")
+        return pd.DataFrame()
+    return model.simulate(
+        params=params,
+        initial_conditions={
+            "age": jnp.zeros(3),
+            "wealth": jnp.array([1.5, 3.0, 4.25]),
+            "shock": jnp.full(3, shock),
+            "regime_id": jnp.full(3, _AliveDeadId.alive, dtype=jnp.int32),
+        },
+        log_level="off",
+        seed=0,
+    ).to_dataframe()
 
 
 type _Ar1Kind = Literal["tauchen-gh", "tauchen-linspace", "rouwenhorst", "mixture"]

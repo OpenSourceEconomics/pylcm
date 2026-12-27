@@ -78,6 +78,15 @@ class _TauchenOnNodesProcess(TauchenAR1Process):
         if not np.isfinite(np.asarray(rho)).all():
             raise GridInitializationError("rho must be finite for supplied nodes.")
 
+    def _fail_with_certain_innovation(self, *, label: str) -> None:
+        """Refuse a certain innovation only for the rule that divides by its scale."""
+        if self.transition_rule == "density":
+            msg = (
+                f"{label}: `sigma` is zero, and the innovation then has no density. "
+                'Use `transition_rule="innovation_quadrature"`, which allows it.'
+            )
+            raise GridInitializationError(msg)
+
     def compute_gridpoints(self, **kwargs: ScalarFloat) -> Float1D:
         """Return the supplied nodes, independent of runtime law parameters."""
         del kwargs

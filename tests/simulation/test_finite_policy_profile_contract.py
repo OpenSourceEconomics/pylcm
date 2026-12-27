@@ -189,7 +189,7 @@ def test_public_finite_bank_floor_refuses_before_any_chunk_allocation(
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", _forbid_concrete)
     # Numerical preflight can exhaust this budget before bank profiling begins.
     refusal = (
-        "No workspace-width candidate fits" if runtime_checks else "no anchor map fits"
+        "No workspace-width candidate fits" if runtime_checks else "No simulation chunk"
     )
     with pytest.raises(ExecutionPlanningError, match=refusal):
         model.simulate(

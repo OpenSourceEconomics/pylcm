@@ -20,9 +20,11 @@ from _lcm.execution.core_program import (
 from _lcm.simulation import chunk_admission as admission
 from _lcm.simulation.chunk_planning import (
     IndependentChunkReceipt,
+    OverBudgetStage,
     SimulationChunkPlan,
     SimulationChunkProfile,
     SimulationStageProfile,
+    StageBudget,
     _required_bytes,
 )
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
@@ -102,12 +104,13 @@ def _selector(
     *,
     monkeypatch: pytest.MonkeyPatch,
     costs: dict[tuple[int, int], int],
+    pinned_agent: int | None = None,
     pinned_action: int | None = None,
     population: int = 6,
 ) -> tuple[admission._ChunkProfiler, list[SimulationChunkProfile]]:
     """Supply typed profile shells with scalar costs; execute no numerical body."""
     device = jax.devices()[0]
-    pins = {"agent": 2}
+    pins = {} if pinned_agent is None else {"agent": pinned_agent}
     if pinned_action is not None:
         pins["action_product"] = pinned_action
     # Only fields consumed by the selector are populated. No fake executable is
@@ -127,15 +130,23 @@ def _selector(
         "regimes": frozendict({}),
         "resident": frozendict({device: 5}),
         "devices": (device,),
+        "log_level": "off",
+        "runtime_checks": True,
     }.items():
         object.__setattr__(profiler, name, value)
-    axes = tuple(
-        TiledOutputAxis(
-            name=name, state_names=(name,), extent=extent, width_keyword=name
+
+    def common_axes(
+        *, regimes: Mapping[str, Regime], n_agents: int
+    ) -> tuple[TiledOutputAxis, ...]:
+        del regimes
+        return tuple(
+            TiledOutputAxis(
+                name=name, state_names=(name,), extent=extent, width_keyword=name
+            )
+            for name, extent in (("agent", n_agents), ("action_product", 8))
         )
-        for name, extent in (("agent", 2), ("action_product", 8))
-    )
-    monkeypatch.setattr(admission, "_common_axes", lambda **_: axes)
+
+    monkeypatch.setattr(admission, "_common_axes", common_axes)
     original_widths = admission.workspace_width_candidates
 
     def no_cartesian(
@@ -180,77 +191,36 @@ def test_independent_admits_a_fitting_largest_candidate_with_one_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fitting whole-population candidate is the only profile taken."""
-    profiler, profiles = _selector(
-        monkeypatch=monkeypatch, costs={(2, 8): 30, (4, 8): 40, (6, 8): 45}
-    )
+    profiler, profiles = _selector(monkeypatch=monkeypatch, costs={(6, 8): 45})
     selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert selected.profile is profiles[0]
     assert [dict(p.axis_widths) for p in profiles] == [
-        {"agent": 2, "action_product": 8}
+        {"agent": 6, "action_product": 8}
     ]
     receipt = selected.receipt
     assert receipt is not None
     assert len(receipt.attempts) == 1
-    assert receipt.anchor_map_reason == (
-        "preferred anchor-derived map admitted at largest candidate"
-    )
     assert [attempt.admitted for attempt in receipt.attempts] == [True]
-    assert receipt.frontier_version == 4
+    assert receipt.frontier_version == 5
     assert receipt.unique_backend_compile_requests is None
     assert receipt.attempts[0].devices[0].required_bytes == 65
 
 
-@pytest.mark.parametrize("larger_fits", [False, True])
-def test_independent_freezes_full_map_and_descends_after_top_refusal(
-    *, monkeypatch: pytest.MonkeyPatch, larger_fits: bool
-) -> None:
-    """After a top refusal the full anchor map is frozen and sizes descend."""
-    profiler, profiles = _selector(
-        monkeypatch=monkeypatch,
-        costs={(2, 8): 30, (4, 8): 40 if larger_fits else 90, (6, 8): 90},
-    )
-    selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
-    assert selected.profile is profiles[2 if larger_fits else 1]
-    assert [dict(p.axis_widths) for p in profiles] == [
-        {"agent": 2, "action_product": 8}
-    ] * 3
-    receipt = selected.receipt
-    assert receipt is not None
-    assert len(receipt.attempts) == 3
-    assert receipt.anchor_map_reason == "bootstrap skipped after full anchor admitted"
-    assert [attempt.admitted for attempt in receipt.attempts] == [
-        False,
-        True,
-        larger_fits,
-    ]
-    assert [attempt.n_agents for attempt in receipt.attempts] == [6, 2, 4]
-    assert receipt.stopping_reason == (
-        "first fitting descending candidate admitted"
-        if larger_fits
-        else "descending candidates rejected; admitted anchor retained"
-    )
-    assert receipt.frontier_version == 4
-    assert receipt.attempts[0].devices[0].required_bytes == 110
-
-
-def test_independent_bootstrap_anchor_is_frozen_for_larger_candidate(
+def test_independent_bootstrap_map_keeps_the_outer_extent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     profiler, profiles = _selector(
-        monkeypatch=monkeypatch,
-        costs={(6, 8): 90, (2, 8): 90, (2, 4): 30, (6, 4): 90, (4, 4): 40},
+        monkeypatch=monkeypatch, costs={(6, 8): 90, (6, 4): 40}
     )
     selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert [(p.n_agents, p.axis_widths["action_product"]) for p in profiles] == [
         (6, 8),
-        (2, 8),
-        (2, 4),
         (6, 4),
-        (4, 4),
     ]
-    assert selected.profile is profiles[4]
+    assert selected.profile is profiles[1]
     assert selected.receipt is not None
-    assert len(selected.receipt.attempts) == 5
+    assert [attempt.admitted for attempt in selected.receipt.attempts] == [False, True]
+    assert selected.receipt.stopping_reason == "bootstrap width map admitted"
 
 
 @pytest.mark.parametrize("population", [2, 4, 6])
@@ -265,41 +235,37 @@ def test_independent_pins_admit_the_largest_candidate_with_one_profile(
     )
     selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert [p.n_agents for p in profiles] == [population]
-    assert all(p.axis_widths == {"agent": 2, "action_product": 3} for p in profiles)
+    assert all(
+        p.axis_widths == {"agent": population, "action_product": 3} for p in profiles
+    )
     assert selected.receipt is not None
     assert selected.receipt.selected_agents == population
 
 
-def test_independent_pinned_singleton_frontier_refuses_after_one_profile(
+def test_independent_pinned_widths_refuse_after_one_profile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A pinned map on a collapsed frontier has nothing left to try once refused."""
+    """Fixed widths leave nothing to try once refused, whatever the population."""
     profiler, profiles = _selector(
-        monkeypatch=monkeypatch, costs={(2, 3): 90}, pinned_action=3, population=2
+        monkeypatch=monkeypatch, costs={(2, 3): 90}, pinned_agent=2, pinned_action=3
     )
-    with pytest.raises(ExecutionPlanningError, match="duplicate suppressed") as error:
+    with pytest.raises(ExecutionPlanningError, match="1 candidates profiled"):
         admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert len(profiles) == 1
-    assert "1 complete profiles" in str(error.value)
 
 
 def test_independent_bounded_refusal_does_not_probe_larger_or_intermediate_maps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     profiler, profiles = _selector(
-        monkeypatch=monkeypatch, costs={(6, 8): 90, (2, 8): 90, (2, 4): 100}
+        monkeypatch=monkeypatch, costs={(6, 8): 90, (6, 4): 100}
     )
-    with pytest.raises(
-        ExecutionPlanningError, match="no anchor map fits after top-first admission"
-    ) as error:
+    with pytest.raises(ExecutionPlanningError, match="needs 110 bytes, 10 of them"):
         admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert [(p.n_agents, p.axis_widths["action_product"]) for p in profiles] == [
         (6, 8),
-        (2, 8),
-        (2, 4),
+        (6, 4),
     ]
-    assert "rejected attempts" in str(error.value)
-    assert "required_bytes=110" in str(error.value)
 
 
 def test_independent_invalid_larger_metadata_propagates(
@@ -314,9 +280,7 @@ def test_independent_invalid_larger_metadata_propagates(
 def test_selected_plan_does_not_retain_transient_profiler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    profiler, _ = _selector(
-        monkeypatch=monkeypatch, costs={(2, 8): 30, (4, 8): 40, (6, 8): 45}
-    )
+    profiler, _ = _selector(monkeypatch=monkeypatch, costs={(6, 8): 45})
     transient = weakref.ref(profiler)
     selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
     del profiler
@@ -326,17 +290,14 @@ def test_selected_plan_does_not_retain_transient_profiler(
     assert len(selected.receipt.attempts) == 1
 
 
-def test_singleton_anchor_retains_agent_pin_without_manufacturing_axis() -> None:
-    assert admission._independent_outer_candidates(
-        population=3, alignment=1, agent_width=1
-    ) == (1, 2, 3)
-    choices = admission._independent_anchor_widths(
+def test_single_agent_chunk_retains_agent_pin_without_manufacturing_axis() -> None:
+    choices = admission._starting_width_maps(
         axes=(), configured=frozendict({"agent": 1}), ceilings=frozendict({})
     )
     assert choices == ({"agent": 1},)
 
 
-def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
+def test_independent_actual_profiles_recheck_live_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise independent selection/require_chunk with real helper profiles.
@@ -412,6 +373,8 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
         "regimes": frozendict({}),
         "resident": resident,
         "devices": (device,),
+        "log_level": "off",
+        "runtime_checks": True,
     }.items():
         object.__setattr__(profiler, name, value)
     requested = []
@@ -426,7 +389,7 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
 
     monkeypatch.setattr(admission._ChunkProfiler, "profile_widths", profile_widths)
     plan = admission._plan_independent_chunks(profiler=profiler, alignment=1)
-    assert requested == [256, 64, 128]
+    assert requested == [64]
     assert plan.profile is profiles[64]
     assert plan.required_bytes[device] == totals[64]
     memory = SimulationMemory.open(
@@ -454,7 +417,9 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
             devices=(device,),
         ),
     )
-    with pytest.raises(ExecutionPlanningError, match="bounded independent frontier"):
+    with pytest.raises(
+        ExecutionPlanningError, match="No simulation chunk of 64 agents"
+    ):
         admission._plan_independent_chunks(profiler=profiler, alignment=1)
     memory = memory.with_derived(tree=())
     del extra
@@ -470,48 +435,44 @@ def test_independent_actual_profiles_reject_larger_and_recheck_live_owner(
     assert recovered.required_bytes[device] == totals[64]
 
 
-def test_independent_frontier_doubles_the_inner_width_up_to_the_population() -> None:
-    """Outer candidates double from the inner width until one covers everyone."""
-    assert admission._independent_outer_candidates(
-        population=226848, alignment=8, agent_width=2048
-    ) == (2048, 4096, 8192, 16384, 32768, 65536, 131072, 226848)
+@pytest.mark.parametrize(
+    ("population", "alignment", "configured", "ceilings", "expected"),
+    [
+        (226848, 8, {}, {}, 226848),
+        (226848, 8, {"agent": 2048}, {}, 2048),
+        (226848, 3, {"agent": 2048}, {}, 2049),
+        (401, 1, {}, {"agent": 200}, 200),
+        (401, 1, {"agent": 300}, {"agent": 200}, 200),
+        (7, 1, {"agent": 200, "cell": 2}, {"cell": 3}, 7),
+    ],
+)
+def test_outer_chunk_holds_everyone_unless_an_agent_width_or_ceiling_is_smaller(
+    *,
+    population: int,
+    alignment: int,
+    configured: dict[str, int],
+    ceilings: dict[str, int],
+    expected: int,
+) -> None:
+    assert (
+        admission._outer_chunk_agents(
+            population=population,
+            alignment=alignment,
+            configured=frozendict(configured),
+            ceilings=frozendict(ceilings),
+        )
+        == expected
+    )
 
 
-def test_independent_frontier_aligns_every_candidate_to_the_device_count() -> None:
-    assert admission._independent_outer_candidates(
-        population=226848, alignment=3, agent_width=2048
-    ) == (2049, 4098, 8193, 16386, 32769, 65538, 131073, 226848)
-
-
-def test_independent_retains_the_last_admitted_extent_before_a_rejection(
+def test_independent_reports_the_full_map_when_it_fits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """After a top refusal the first fitting descending candidate is selected."""
-    profiler, profiles = _selector(
-        monkeypatch=monkeypatch, costs={(2, 8): 30, (4, 8): 40, (6, 8): 90}
-    )
-    selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
-    assert selected.profile is profiles[2]
-    assert selected.receipt is not None
-    assert len(selected.receipt.attempts) == 3
-    assert selected.receipt.selected_agents == 4
-    assert selected.receipt.stopping_reason == (
-        "first fitting descending candidate admitted"
-    )
-
-
-def test_independent_reports_skipped_smaller_profiles_when_the_top_fits(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    profiler, _ = _selector(
-        monkeypatch=monkeypatch, costs={(2, 8): 30, (4, 8): 40, (6, 8): 45}
-    )
+    profiler, _ = _selector(monkeypatch=monkeypatch, costs={(6, 8): 45})
     selected = admission._plan_independent_chunks(profiler=profiler, alignment=1)
     assert selected.receipt is not None
     assert selected.receipt.selected_agents == 6
-    assert selected.receipt.stopping_reason == (
-        "largest candidate admitted; smaller profiles skipped"
-    )
+    assert selected.receipt.stopping_reason == "full width map admitted"
 
 
 class _UnpinnedTile:
@@ -551,6 +512,8 @@ class _UnpinnedTile:
             "regimes": frozendict({}),
             "resident": frozendict({device: 5}),
             "devices": (device,),
+            "log_level": "off",
+            "runtime_checks": True,
         }.items():
             object.__setattr__(self.profiler, name, value)
 
@@ -763,24 +726,13 @@ def _narrowed_receipt(*, monkeypatch: pytest.MonkeyPatch) -> IndependentChunkRec
     return receipt
 
 
-@pytest.mark.parametrize(
-    ("field", "expected"),
-    [
-        (
-            "stopping_reason",
-            "largest candidate admitted with a narrower agent tile",
-        ),
-        (
-            "anchor_map_reason",
-            "agent tile narrowed; every other axis kept at its starting-map width",
-        ),
-    ],
-)
-def test_unpinned_narrowed_tile_receipt_states_its_reasons(
-    *, monkeypatch: pytest.MonkeyPatch, field: str, expected: str
+def test_unpinned_narrowed_tile_receipt_states_its_reason(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     receipt = _narrowed_receipt(monkeypatch=monkeypatch)
-    assert getattr(receipt, field) == expected
+    assert receipt.stopping_reason == (
+        "agent tile narrowed; every other axis kept at its starting-map width"
+    )
 
 
 def test_unpinned_narrowed_tile_receipt_records_attempts_in_profile_order(
@@ -797,3 +749,16 @@ def test_unpinned_narrowed_tile_receipt_records_attempts_in_profile_order(
         (4000, 1024, True),
         (4000, 2048, True),
     ]
+
+
+@pytest.mark.parametrize(("resident", "holds"), [(41, True), (40, False), (0, False)])
+def test_a_remembered_refusal_holds_only_while_its_program_does_not_fit(
+    *, resident: int, holds: bool
+) -> None:
+    """A 60-byte program fits a 100-byte budget once at most 40 bytes are in use."""
+    device = jax.devices()[0]
+    refusal = OverBudgetStage(name="decision", reservation_bytes=60, devices=(device,))
+    budget = StageBudget.beside(
+        budget_bytes=100, resident=frozendict({device: resident})
+    )
+    assert admission._entry_still_holds(refusal, stage_budget=budget) is holds

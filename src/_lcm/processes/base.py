@@ -23,7 +23,14 @@ from _lcm.grids.continuous import _validate_off_grid
 from _lcm.typing import PRNGKeyND
 from lcm.exceptions import GridInitializationError
 from lcm.state_conditioned import StateConditioned
-from lcm.typing import Float1D, FloatND, OffGrid, ScalarFloat
+from lcm.typing import (
+    Float1D,
+    FloatND,
+    IntND,
+    OffGrid,
+    ParameterName,
+    ScalarFloat,
+)
 
 
 def standard_normal(key: PRNGKeyND) -> ScalarFloat:
@@ -151,6 +158,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             raise GridInitializationError(msg)
         _validate_off_grid(self.off_grid)
         self._init_law_values_as_floats()
+        self.fail_if_invalid_law(label=self.constructor_name)
         self._init_conditioned_params()
 
     def has_same_law_as(self, other: _ContinuousStochasticProcess) -> bool:
@@ -186,6 +194,50 @@ class _ContinuousStochasticProcess(ContinuousGrid):
                 raise GridInitializationError(msg)
             object.__setattr__(self, name, float(value))
 
+    def fail_if_invalid_law(
+        self,
+        *,
+        label: str,
+        runtime_params: frozendict[ParameterName, FloatND | IntND] = frozendict(),
+    ) -> None:
+        """Refuse a standard deviation that no distribution has.
+
+        Args:
+            label: How the message names the process.
+            runtime_params: The parameters supplied at solve or simulation time,
+                which complete the fixed ones.
+
+        """
+        self._fail_if_invalid_values(
+            label=label,
+            law=frozendict(
+                {
+                    name: value
+                    for name in self._param_field_names
+                    if isinstance(value := getattr(self, name), float)
+                }
+            )
+            | runtime_params,
+        )
+
+    def _fail_if_invalid_values(
+        self,
+        *,
+        label: str,
+        law: frozendict[ParameterName, float | FloatND | IntND],
+    ) -> None:
+        """Check the parameters known so far, each `sigma` on its own."""
+        for name, value in law.items():
+            values = np.asarray(value)
+            if name.startswith("sigma") and not np.all(
+                np.isfinite(values) & (values >= 0)
+            ):
+                msg = (
+                    f"{label}: `{name}` is a standard deviation and must be finite "
+                    f"and not negative, but got {value}."
+                )
+                raise GridInitializationError(msg)
+
     def _init_conditioned_params(self) -> None:
         """List every conditioned parameter's declaration in `conditioned_params`.
 
@@ -209,7 +261,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             }
             if not declaration.by or unusable:
                 msg = (
-                    f"a conditioned `{name}` needs finite "
+                    f"{self.constructor_name}: a conditioned `{name}` needs finite "
                     f"{'positive ' if positive else ''}values for every category, "
                     f"but got {unusable or declaration.by}."
                 )
@@ -366,6 +418,23 @@ def _validate_gauss_hermite_grid(
         raise GridInitializationError(msg)
 
 
+def _mixture_variance(
+    *,
+    p1: float | ScalarFloat,
+    mu1: float | ScalarFloat,
+    sigma1: float | ScalarFloat,
+    mu2: float | ScalarFloat,
+    sigma2: float | ScalarFloat,
+) -> float | ScalarFloat:
+    """Variance of a two-component normal mixture.
+
+    Written as the variance within the components plus the variance between them, so
+    rounding cannot make it negative, and it is exactly zero for a certain draw.
+    """
+    within = p1 * sigma1**2 + (1 - p1) * sigma2**2
+    return within + p1 * (1 - p1) * (mu1 - mu2) ** 2
+
+
 def _mixture_cdf(
     *,
     x: FloatND,
@@ -381,4 +450,20 @@ def _mixture_cdf(
            + (1 - p_1) \\, \\Phi\\!\\left(\\frac{x - \\mu_2}{\\sigma_2}\\right)$
 
     """
-    return p1 * cdf((x - mu1) / sigma1) + (1 - p1) * cdf((x - mu2) / sigma2)
+    return p1 * cdf(_standardized(distance=x - mu1, sigma=sigma1)) + (1 - p1) * cdf(
+        _standardized(distance=x - mu2, sigma=sigma2)
+    )
+
+
+def _standardized(*, distance: FloatND, sigma: float | ScalarFloat) -> FloatND:
+    """Divide a distance from the mean by the standard deviation.
+
+    A law with `sigma=0` has all its probability at the mean, so the distance is
+    infinite there and the normal CDF jumps from zero to one at the mean.
+    """
+    certain = sigma == 0
+    return jnp.where(
+        certain,
+        jnp.where(distance >= 0, jnp.inf, -jnp.inf),
+        distance / jnp.where(certain, 1.0, sigma),
+    )

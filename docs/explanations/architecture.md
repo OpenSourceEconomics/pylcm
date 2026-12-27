@@ -752,9 +752,11 @@ Its manifest is JSON; every value or artifact leaf is a separately addressed num
 dataset whose checksum binds its logical address, shape, dtype, and bytes. The archive
 serializes no Python implementation. `load_solution` checks the manifest and exact
 format/solution/solver-interface versions, then returns lazy handles that reopen the
-archive and verify a leaf before caching it. A whole-archive checksum pass deliberately
-does not change load state. Plugin PyTrees are reconstructed only from an installed
-route's model-authoritative template.
+archive and verify a leaf before caching it. A simulation does not fill these caches
+with values: it reads them through the view that values stored off the device use, from
+pinned host memory or, when `value_storage` is a directory, from the archive. A
+whole-archive checksum pass deliberately does not change load state. Plugin PyTrees are
+reconstructed only from an installed route's model-authoritative template.
 
 Persistence is a per-artifact decision. `ArtifactDescriptor.persistence` is
 `MODEL_VERIFIABLE` only when another model process can independently rebuild the

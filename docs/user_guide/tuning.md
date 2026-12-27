@@ -308,10 +308,14 @@ solve, and no block stays in memory. See `value_storage` in
 [Execution configuration](../reference/runtime_and_results.md).
 
 The schedule is refused at model construction unless a state is named in
-`invariant_block_widths` and every regime carries it on a discrete grid. Simulating a
-block-major solution is refused when the simulate phase does not group agents by the
-state, or when `log_path` asks for snapshots that would hold every value at once. A
-solution loaded from an archive is read whole, as on any other model.
+`invariant_block_widths` and every non-terminal regime carries it on a discrete grid. A
+terminal regime may do without the state, for example death with a value that does not
+depend on the type. It is solved again with each code, which gives the same value each
+time, and the result holds that value once, without an axis for the state. While the
+result is in memory, the host keeps one copy per code. Simulating a block-major solution
+is refused when the simulate phase does not group agents by the state, or when
+`log_path` asks for snapshots that would hold every value at once. A solution loaded
+from an archive is read whole, as on any other model.
 
 ## Share a large action product over devices
 
@@ -543,70 +547,49 @@ three. Completed chunks are offloaded to host. Random keys retain their original
 population and global agent indices, so changing the width does not change simulated
 draws.
 
-Under a device-memory budget, every call is planned by the same top-first outer-cohort
-search, whether or not `axis_widths["agent"]` is pinned. Replay routes that cannot be
-budgeted refuse the budget, whether it is the device default or explicit.
+Under a device-memory budget, the size of the outer chunk is known before anything is
+compiled. It is the smallest of the population, `axis_widths["agent"]` and
+`axis_width_ceilings["agent"]`, rounded up to a multiple of the agent-device count.
+Without a width or a ceiling for `"agent"`, all agents are simulated in one chunk.
+Replay routes that cannot be budgeted refuse the budget, whether it is the device
+default or explicit.
 
-A pinned `axis_widths["agent"]` fixes the anchor width the frontier doubles from.
-Without a pin, the existing single-axis workspace search proposes the widest
-representable agent width the budget admits as that anchor; the frontier and its map
-selection then proceed identically either way. The anchor only seeds the search — it is
-not a memory verdict, and the admitted extent may use a different inner map than the
-anchor if a fallback runs.
+The planner then looks for the inner widths. It first tries every axis at its whole
+extent, or at the width that `axis_widths` fixes or `axis_width_ceilings` allows. What
+follows if this does not fit depends on the agent width:
 
-The planner constructs device-aligned outer sizes by repeatedly doubling the anchor
-width, clamping to the population, and suppressing duplicates. The largest size covers
-the population. It derives the preferred full inner-width map from the anchor's axis
-declarations, without compiling or admitting the anchor size first. It then profiles the
-largest size. If that complete profile fits, it returns immediately: one whole-chunk
-profile, no smaller-shape sweep, and no predicted memory verdict.
+- **`axis_widths["agent"]` is set.** Nothing else is tried. The simulation stops with an
+  `ExecutionPlanningError` that names the required bytes and the budget. Fix a smaller
+  agent width, or fix or cap the other axes, such as `"action_product"`.
+- **`axis_widths["agent"]` is not set.** The planner narrows the agent tile and keeps
+  every other axis, the action product included, at its width. The tiles are the powers
+  of two from 64 up to, but excluding, the chunk or the ceiling. The narrowest tile is
+  profiled first; if it fits, the planner bisects between the widest tile that fits and
+  the narrowest refused one, and selects the widest tile it saw fit. This bisection is
+  the one place the planner assumes memory grows with the width: where it does not, it
+  can select a narrower tile than the widest that would fit, but every selected tile has
+  its own admitted profile. Agents are independent, so a narrower agent tile adds no
+  reduction, while a narrower action block folds the product in many sequential blocks
+  and loses the structure of the action grids, which can be much slower. Only if even
+  the narrowest agent tile is refused is a conservative map tried that narrows the
+  action product too. If that is refused as well, the simulation stops with an
+  `ExecutionPlanningError`.
 
-After a largest-size refusal without an agent pin, it first narrows the agent tile at
-the largest size and keeps every other axis, the action product included, at its width
-in the full map: its whole extent unless `axis_widths` pins it or `axis_width_ceilings`
-caps it. The tiles are the powers of two from 64 up to, but excluding, the population.
-The narrowest tile is profiled first; if it fits, the planner bisects between the widest
-tile that fits and the narrowest refused one, the whole population counting as refused,
-and selects the widest tile it saw fit. This bisection is the one place the planner
-assumes memory grows with the width: where it does not, it can select a narrower tile
-than the widest that would fit, but every selected tile has its own admitted profile.
-Agents are independent, so a narrower agent tile adds no reduction, while a narrower
-action block folds the product in many sequential blocks and loses the structure of the
-action grids, which can be much slower.
+A candidate is refused at the first program that cannot fit beside the memory already in
+use. Its remaining programs are not lowered. With several compilation workers, a few
+programs already under way are still finished. The refusal appears in the log at
+`log_level="progress"` with the candidate's widths, the program, the bytes it needs and
+the budget. An admitted candidate is always profiled completely.
 
-If even the narrowest agent tile is refused, or the agent width is pinned, it selects
-the original full/bootstrap map at the anchor size. The full map is tried first; a
-distinct conservative bootstrap map is tried only if the full anchor fails. That
-complete admitted map then stays frozen while the remaining outer sizes are tried
-largest first. The first fitting descending candidate wins; otherwise the admitted
-anchor is retained. An already rejected extent/map pair is not repeated. If fallback
-changes the map, the largest size must receive its own new profile. If neither anchor
-map fits, the search refuses; unsearched configurations may still fit. There is no
-outer-by-inner width sweep, and outside the agent-tile bisection no assumption of
-monotone memory use.
+For example, take 226,848 agents, `axis_widths={"agent": 2048}` and eight agent devices.
+Every outer chunk has 2,048 agents, 256 on each device, and one candidate is profiled.
+Without the width, the first candidate is all 226,848 agents in one tile per device.
 
-For K distinct sizes, a fitting preferred full-population candidate uses one complete
-profile. If the full map remains selected, the worst case is K profiles. A distinct
-bootstrap fallback uses at most K + 2 profiles (two for a singleton frontier). Without
-an agent pin, narrowing the agent tile adds one profile when the narrowest tile is
-refused, and otherwise about one plus the base-2 logarithm of the number of tiles. This
-trade-off favors populations that fit whole; models fitting only small cohorts can pay
-more planning cost than an ascending search. Compiler exceptions are not caught as
-memory refusals. Compilation and its host-memory cost are not bounded by the simulated
-payload's device budget.
-
-For example, 226,848 agents, inner width 2,048 and eight agent devices give the
-geometric sizes 2,048, 4,096, 8,192, 16,384, 32,768, 65,536, 131,072 and 226,848. The
-last size is profiled first. Success selects one cohort immediately, with the inner map
-still fixed. Every attempted size uses its own compiled requirements, retained owners,
-padding, and output/assembly reservations. Different outer shapes are not
-interchangeable executables. Selection is largest-first feasibility, not a measured
-speed optimum.
-
-Receipts use frontier_version=4. Their candidates remain in ascending geometric order;
-attempts record actual profile order, including refusals and map fallback. Their number
-counts complete profiles, not backend compilations. Current inputs and resident owners
-are checked on each call, and live admission is still checked before chunk execution.
+Compiler exceptions are not caught as memory refusals. Compilation and its host-memory
+cost are not bounded by the simulated payload's device budget. Current inputs and
+resident owners are checked on each call, and live admission is still checked before
+chunk execution. A repeated call reuses the profiles, and also the refusals as long as
+the refused program still does not fit.
 
 The bound includes the retained solution, full-population inputs and RNG workspace,
 pending period owners, published results, padding, and final assembly. It is

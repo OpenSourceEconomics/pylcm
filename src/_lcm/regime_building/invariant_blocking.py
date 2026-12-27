@@ -83,10 +83,10 @@ def fail_if_invariant_blocking_route_is_unsupported(
     - a non-terminal regime carrying the state that is solved by another
       solver, or declares taste shocks, members or gated edges, or carries
       the state on a non-discrete grid;
-    - under the block-major schedule, no blocked state at all, or a regime
-      that does not carry the blocked state on a discrete grid: each code is
-      solved as one component, and a regime without the state would be solved
-      once per code.
+    - under the block-major schedule, no blocked state at all, a non-terminal
+      regime that does not carry the blocked state, or a regime that carries it
+      on a non-discrete grid: each code is solved as one component. A terminal
+      regime without the state is solved again with each code, to the same value.
 
     Edge-reference reads are refused once the regimes are built, where they are
     resolved.
@@ -179,17 +179,17 @@ def _block_major_failures(
         sorted(
             (
                 f"regime {regime_name!r} does not carry {name!r}, which the "
-                "block-major schedule requires of every regime"
+                "block-major schedule requires of every non-terminal regime"
                 if name not in regime.states
                 else f"regime {regime_name!r} carries {name!r} on a non-discrete grid"
             )
             for name in block_widths
             for regime_name, regime in user_regimes.items()
             if not isinstance(regime.states.get(name), DiscreteGrid)
-            # A non-terminal carrier's grid is already checked by the route itself.
-            and not (
-                regime.states.get(name) is not None and not laws[regime_name].terminal
-            )
+            # Left to refuse: a terminal regime that carries the state on another
+            # grid, since the route checks the other carriers' grids itself, and a
+            # non-terminal regime without the state.
+            and (name in regime.states) == laws[regime_name].terminal
         )
     )
 
@@ -306,26 +306,28 @@ def _fail_if_a_regime_drops_the_component_state(
     regimes: frozendict[RegimeName, Regime],
     block_widths: frozendict[StateName, int],
 ) -> None:
-    """Refuse the block-major schedule when a built regime solves without the state.
+    """Refuse the block-major schedule when a non-terminal regime drops the state.
 
     A regime may declare the state and still never read it, in which case the
     built regime carries no axis for it. Its value is then shared by every
-    code, and the component schedule would solve it once per code.
+    code, and the component schedule would solve it once per code. A terminal
+    regime may do so: its value reads no continuation.
 
     Raises:
-        ExecutionPlanningError: A built regime's value has no axis for the state.
+        ExecutionPlanningError: A built non-terminal regime's value has no axis
+            for the state.
 
     """
     (state_name,) = block_widths
     dropping = sorted(
         name
         for name, regime in regimes.items()
-        if state_name not in regime.solution.state_names
+        if not regime.terminal and state_name not in regime.solution.state_names
     )
     if dropping:
         msg = (
             "ExecutionConfig.invariant_block_schedule=BLOCK_MAJOR requires every "
-            f"regime's value to carry {state_name!r}, but regimes "
+            f"non-terminal regime's value to carry {state_name!r}, but regimes "
             f"{dropping!r} solve without it. Keep the default "
             "InvariantBlockSchedule.PERIOD_MAJOR for this model."
         )
