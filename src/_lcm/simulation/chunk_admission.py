@@ -54,7 +54,12 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.solution.backward_induction import _abstract_value_key, _hashable_metadata
+from _lcm.simulation.shock_paths import supplied_shock_argument_names
+from _lcm.solution.backward_induction import (
+    _abstract_value_key,
+    _hashable_metadata,
+    _trace_settings_key,
+)
 from _lcm.solution.host_values import (
     DeclaredValues,
     StoredPolicies,
@@ -455,12 +460,22 @@ def _simulation_chunk_profile_key(
       that leaves every covered shape untouched (extremely unlikely given how
       regimes are constructed) would not be distinguished by this key.
     """
-    version = 7  # bump when any component below changes meaning
+    version = 8  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
         frozenset(regimes),
         frozendict(
             {name: frozenset(regime.active_periods) for name, regime in regimes.items()}
+        ),
+        # A supplied shock is an argument of the transition, a drawn one is not.
+        frozendict(
+            {
+                (name, period): supplied_shock_argument_names(
+                    regime=regime, period=period
+                )
+                for name, regime in regimes.items()
+                for period in regime.simulation.programs.transition
+            }
         ),
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
@@ -494,7 +509,7 @@ def _simulation_chunk_profile_key(
         independent_taste,
         prng_impl or jax.config.jax_default_prng_impl,
         taste_prng_impl,
-        jax.config.jax_enable_x64,
+        _trace_settings_key(),
     )
     # Policies are rebuilt per solve, so their Python identity is never stable
     # across calls even for numerically identical content; key their abstract

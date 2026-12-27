@@ -20,6 +20,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Without either, the same widths are chosen as before, but a candidate that does not fit
   is given up at its first program over the budget. The refusal is logged at
   `log_level="progress"` with the widths, the program, its bytes and the budget.
+- The memory plan of a chunk now includes the program that evaluates the gates of a gated
+  transition, and describes the gate programs exactly as they run. They used to be
+  compiled a second time during the simulation.
+- A model that is simulated first with drawn and then with supplied `shock_paths`, or the
+  other way round, gets a memory plan for each. The second call used to reuse the first
+  plan, although another transition program runs.
 
 ### Age-specialized member utilities and borrowing limits
 
