@@ -11,11 +11,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   regimes, states and joint draws in every cell of the grids a law reads. They used to
   compute the probabilities of all these cells at once, which could take more memory
   than the solve itself. A law with more than 16,384 cells is now checked in blocks of
-  cells, so the memory no longer grows with the number of cells. The same models are
-  accepted and refused. For such a law, the message lists the failing cells of the first
-  block that has any.
+  cells, so the memory no longer grows with the number of cells. For such a law,
+  the message lists the failing cells of the first block that has any.
 - With a device-memory budget, the checks use the widest blocks the budget admits. They
-  used to refuse a model if the probabilities of all cells did not fit.
+  used to refuse a model if the probabilities of all cells did not fit. The budget now
+  also holds for the first check of the regime probabilities in `solve` and
+  `validate_transitions`, which ran without it.
+- A law of a state that returns one number per cell, not one probability per outcome, is
+  always refused with a message that says so. With as many cells as outcomes, the check
+  took the numbers of the different cells for one distribution. An example is a law
+  `next_health(health)` with two health states that returns only the probability of good
+  health, 0.4 in one state and 0.6 in the other.
 
 ### The block-major schedule accepts a terminal regime without the blocked state
 
