@@ -23,6 +23,7 @@ in `_lcm.processes`.
 
 import math
 from dataclasses import dataclass, field, fields
+from functools import partial
 from math import comb
 from typing import Literal
 
@@ -42,7 +43,7 @@ from _lcm.processes.ar1 import (
 )
 from _lcm.processes.base import (
     _gauss_hermite_normal,
-    _mixture_cdf,
+    _mixture_variance,
     _validate_gauss_hermite_grid,
     sealed,
     standard_normal,
@@ -56,7 +57,11 @@ from _lcm.processes.joint_normal import (
     _rounded_zero_pivots,
     covariance_factor,
 )
-from _lcm.processes.state_conditioned import tauchen_mixture_row, tauchen_row
+from _lcm.processes.state_conditioned import (
+    equal_step_normal_row,
+    tauchen_mixture_row,
+    tauchen_row,
+)
 from _lcm.typing import PRNGKeyND
 from lcm.exceptions import GridInitializationError
 from lcm.state_conditioned import StateConditioned
@@ -64,7 +69,9 @@ from lcm.typing import (
     Float1D,
     Float2D,
     FloatND,
+    IntND,
     OffGrid,
+    ParameterName,
     ScalarFloat,
     StateName,
 )
@@ -180,15 +187,8 @@ class NormalIIDProcess(_IIDProcess):
                 n_points=n_points, mu=mu, sigma=sigma
             )
             return jnp.full((n_points, n_points), fill_value=weights)
-        n_std = kwargs["n_std"]
-        x_min = mu - n_std * sigma
-        x_max = mu + n_std * sigma
-        x, stepsize = jnp.linspace(start=x_min, stop=x_max, num=n_points, retstep=True)
-        P = jnp.zeros(n_points)
-        P = P.at[1:].set(jnp.diff(cdf(x + 0.5 * stepsize, loc=mu, scale=sigma)))
-        P = P.at[0].set(cdf(x_min + 0.5 * stepsize, loc=mu, scale=sigma))
-        P = P.at[-1].set(1 - cdf(x_max - 0.5 * stepsize, loc=mu, scale=sigma))
-        return jnp.full((n_points, n_points), fill_value=P)
+        row = equal_step_normal_row(n_points=n_points, n_std=kwargs["n_std"])
+        return jnp.full((n_points, n_points), fill_value=row)
 
     def draw_shock(
         self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
@@ -252,15 +252,8 @@ class LogNormalIIDProcess(_IIDProcess):
                 n_points=n_points, mu=mu, sigma=sigma
             )
             return jnp.full((n_points, n_points), fill_value=weights)
-        n_std = kwargs["n_std"]
-        x_min = mu - n_std * sigma
-        x_max = mu + n_std * sigma
-        x, stepsize = jnp.linspace(start=x_min, stop=x_max, num=n_points, retstep=True)
-        P = jnp.zeros(n_points)
-        P = P.at[1:].set(jnp.diff(cdf(x + 0.5 * stepsize, loc=mu, scale=sigma)))
-        P = P.at[0].set(cdf(x_min + 0.5 * stepsize, loc=mu, scale=sigma))
-        P = P.at[-1].set(1 - cdf(x_max - 0.5 * stepsize, loc=mu, scale=sigma))
-        return jnp.full((n_points, n_points), fill_value=P)
+        row = equal_step_normal_row(n_points=n_points, n_std=kwargs["n_std"])
+        return jnp.full((n_points, n_points), fill_value=row)
 
     def draw_shock(
         self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
@@ -309,10 +302,9 @@ class NormalMixtureIIDProcess(_IIDProcess):
         mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
 
         mean_eps = p1 * mu1 + (1 - p1) * mu2
-        var_eps = (
-            p1 * (sigma1**2 + mu1**2) + (1 - p1) * (sigma2**2 + mu2**2) - mean_eps**2
+        std_eps = jnp.sqrt(
+            _mixture_variance(p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
         )
-        std_eps = jnp.sqrt(var_eps)
         return jnp.linspace(
             mean_eps - n_std * std_eps, mean_eps + n_std * std_eps, n_points
         )
@@ -324,26 +316,23 @@ class NormalMixtureIIDProcess(_IIDProcess):
         mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
 
         mean_eps = p1 * mu1 + (1 - p1) * mu2
-        var_eps = (
-            p1 * (sigma1**2 + mu1**2) + (1 - p1) * (sigma2**2 + mu2**2) - mean_eps**2
+        std_eps = jnp.sqrt(
+            _mixture_variance(p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
         )
-        std_eps = jnp.sqrt(var_eps)
-        x = jnp.linspace(
-            mean_eps - n_std * std_eps, mean_eps + n_std * std_eps, n_points
+        # Distances from the mean, which are exactly zero without any variance.
+        nodes = jnp.linspace(-n_std * std_eps, n_std * std_eps, n_points)
+        row = tauchen_mixture_row(
+            nodes=nodes,
+            from_value=0.0,
+            mu=0.0,
+            rho=0.0,
+            p1=p1,
+            mu1=mu1 - mean_eps,
+            sigma1=sigma1,
+            mu2=mu2 - mean_eps,
+            sigma2=sigma2,
         )
-        step = (2 * n_std * std_eps) / (n_points - 1)
-        half_step = 0.5 * step
-
-        upper = _mixture_cdf(
-            x=x + half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
-        )
-        lower = _mixture_cdf(
-            x=x - half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
-        )
-        w = upper - lower
-        w = w.at[0].set(upper[0])
-        w = w.at[-1].set(1 - lower[-1])
-        return jnp.full((n_points, n_points), fill_value=w)
+        return jnp.full((n_points, n_points), fill_value=row)
 
     def draw_shock(
         self, *, params: frozendict[str, ScalarFloat], key: PRNGKeyND
@@ -651,18 +640,14 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
             msg = f"`p1` is a probability and must lie in [0, 1], but got {self.p1}."
             raise GridInitializationError(msg)
 
-    @staticmethod
-    def _innovation_variance(
-        *,
-        p1: ScalarFloat,
-        mu1: ScalarFloat,
-        sigma1: ScalarFloat,
-        mu2: ScalarFloat,
-        sigma2: ScalarFloat,
-    ) -> ScalarFloat:
-        """Compute the variance of the mixture innovation."""
-        mean_eps = p1 * mu1 + (1 - p1) * mu2
-        return p1 * (sigma1**2 + mu1**2) + (1 - p1) * (sigma2**2 + mu2**2) - mean_eps**2
+    def _innovation_is_certain(
+        self, law: frozendict[ParameterName, float | FloatND | IntND]
+    ) -> bool:
+        """Whether the mixture's parameters are known and give it no variance."""
+        names = ("p1", "mu1", "sigma1", "mu2", "sigma2")
+        return all(name in law for name in names) and bool(
+            _mixture_variance(**{name: float(law[name]) for name in names}) == 0
+        )
 
     def compute_gridpoints(self, **kwargs: ScalarFloat) -> Float1D:
         n_points = self.n_points
@@ -671,7 +656,7 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
         p1, mu1, sigma1 = kwargs["p1"], kwargs["mu1"], kwargs["sigma1"]
         mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
 
-        sigma_eps_sq = self._innovation_variance(
+        sigma_eps_sq = _mixture_variance(
             p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
         )
         std_y = jnp.sqrt(sigma_eps_sq / (1 - rho**2))
@@ -681,36 +666,11 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
         return jnp.linspace(long_run_mean - x_max, long_run_mean + x_max, n_points)
 
     def compute_transition_probs(self, **kwargs: ScalarFloat) -> FloatND:
-        n_points = self.n_points
-        rho, mu = kwargs["rho"], kwargs["mu"]
-        n_std = kwargs["n_std"]
-        p1, mu1, sigma1 = kwargs["p1"], kwargs["mu1"], kwargs["sigma1"]
-        mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
-
-        sigma_eps_sq = self._innovation_variance(
-            p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
+        nodes = self.compute_gridpoints(**kwargs)
+        law = {name: value for name, value in kwargs.items() if name != "n_std"}
+        return jax.vmap(partial(tauchen_mixture_row, nodes=nodes, **law))(
+            from_value=nodes
         )
-        std_y = jnp.sqrt(sigma_eps_sq / (1 - rho**2))
-        mean_eps = p1 * mu1 + (1 - p1) * mu2
-        long_run_mean = (mu + mean_eps) / (1 - rho)
-        x_max = n_std * std_y
-        x = jnp.linspace(long_run_mean - x_max, long_run_mean + x_max, n_points)
-        step = (2 * x_max) / (n_points - 1)
-        half_step = 0.5 * step
-
-        # z[i, j] = x[j] - mu - rho * x[i]: the innovation needed to reach x[j]
-        # from x[i], shifted by -mu to center on the innovation distribution.
-        z = x[None, :] - mu - rho * x[:, None]
-
-        upper = _mixture_cdf(
-            x=z + half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
-        )
-        lower = _mixture_cdf(
-            x=z - half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
-        )
-        P = upper - lower
-        P = P.at[:, 0].set(upper[:, 0])
-        return P.at[:, -1].set(1 - lower[:, -1])
 
     def transition_row_at(
         self, *, from_value: ScalarFloat, **kwargs: ScalarFloat

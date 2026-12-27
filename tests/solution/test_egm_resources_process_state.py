@@ -16,9 +16,11 @@ consumption-grid resolution.
 """
 
 import functools
+from typing import Literal
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 
 from lcm import (
@@ -27,11 +29,17 @@ from lcm import (
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    NormalIIDProcess,
     RouwenhorstAR1Process,
+    TauchenAR1Process,
     Transition,
     categorical,
 )
-from lcm.consumption_savings_regime import ConsumptionSavingsRegime, LiquidMargin
+from lcm.consumption_savings_regime import (
+    ConsumptionSavingsRegime,
+    LiquidMargin,
+    post_decision_lower_bound,
+)
 from lcm.regime import Regime as UserRegime
 from lcm.solvers import DCEGM, RFCEnvelope
 from lcm.typing import (
@@ -43,7 +51,7 @@ from lcm.typing import (
     UserParams,
 )
 from lcm_examples.iskhakov_et_al_2017 import dead
-from tests.conftest import EXACT_KERNEL_SKIP_REASON
+from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
 
@@ -248,4 +256,174 @@ def test_dcegm_resources_reading_process_matches_dense_brute_force() -> None:
             atol=1e-2,
             rtol=1e-3,
             err_msg=f"period={period}",
+        )
+
+
+_MARGIN = LiquidMargin(
+    state="wealth",
+    action="consumption",
+    resources="resources",
+    post_decision_state="savings",
+)
+_LAWS = {
+    "normal": (
+        functools.partial(NormalIIDProcess, n_points=3, gauss_hermite=True),
+        {"mu": 0.1, "sigma": 0.2},
+    ),
+    "tauchen": (
+        functools.partial(TauchenAR1Process, n_points=3, gauss_hermite=False),
+        {"mu": 0.1, "sigma": 0.2, "rho": 0.5, "n_std": 2.0},
+    ),
+    "rouwenhorst": (
+        functools.partial(RouwenhorstAR1Process, n_points=3),
+        {"mu": 0.1, "sigma": 0.2, "rho": 0.5},
+    ),
+}
+type _Process = NormalIIDProcess | TauchenAR1Process | RouwenhorstAR1Process
+
+
+def bequest(wealth: ContinuousState) -> FloatND:
+    return jnp.log1p(wealth)
+
+
+def resources_with_shock(*, wealth: ContinuousState, shock: ContinuousState) -> FloatND:
+    return wealth + jnp.exp(shock)
+
+
+def resources_with_certain_income(*, wealth: ContinuousState, income: float) -> FloatND:
+    return wealth + income
+
+
+def _income_model(
+    *, process: _Process | None, replay: Literal["candidate", "grid"]
+) -> Model:
+    """Two periods of saving out of a risky income, then a bequest.
+
+    Without a process, income is the parameter `income`.
+    """
+    wealth = LinSpacedGrid(start=0.0, stop=10.0, n_points=21)
+    return Model(
+        regimes={
+            "alive": ConsumptionSavingsRegime(
+                states={"wealth": wealth}
+                | ({} if process is None else {"shock": process}),
+                actions={
+                    "consumption": LinSpacedGrid(start=0.01, stop=12.0, n_points=100)
+                },
+                state_transitions={"wealth": next_wealth},
+                functions={
+                    "utility": utility,
+                    "resources": resources_with_certain_income
+                    if process is None
+                    else resources_with_shock,
+                    "savings": savings,
+                    "inverse_marginal_utility": inverse_marginal_utility,
+                },
+                constraints={
+                    "borrowing": post_decision_lower_bound(margin=_MARGIN, lower=0.0)
+                },
+                liquid=_MARGIN,
+                solver=DCEGM(
+                    savings_grid=LinSpacedGrid(start=0.0, stop=12.0, n_points=121),
+                    replay=replay,
+                ),
+            ),
+            "dead": UserRegime(
+                states={"wealth": wealth}, functions={"utility": bequest}
+            ),
+        },
+        regime_id_class=ProcessResourcesRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "dead": 1}},
+    )
+
+
+def _solve_and_simulate(
+    *, model: Model, params: UserParams, shock: float | None
+) -> tuple[FloatND, pd.DataFrame]:
+    """First-period values with wealth first, and the simulated panel."""
+    params = {"discount_factor": 0.95, **params}
+    solution = model.solve(params=params, log_level="off")
+    values = solution.value_array(step=0, regime="alive").squeeze("member")
+    if shock is not None:
+        values = values.transpose("wealth", "shock")
+    wealth = jnp.array([0.7, 2.2, 5.0, 8.1])
+    frame = model.simulate(
+        params=params,
+        initial_conditions={
+            "age": jnp.zeros(4),
+            "wealth": wealth,
+            "regime_id": jnp.full(4, ProcessResourcesRegimeId.alive, dtype=jnp.int32),
+            **({} if shock is None else {"shock": jnp.full(4, shock)}),
+        },
+        solution=solution,
+        log_level="off",
+        seed=3,
+    ).to_dataframe()
+    return jnp.asarray(values), frame
+
+
+@pytest.mark.parametrize("law", list(_LAWS))
+def test_dcegm_with_runtime_process_parameters_matches_fixed_parameters(
+    law: str,
+) -> None:
+    """Parameters of an income shock give one result in the model and in `params`.
+
+    A regime whose process has parameters in `params` chooses from its action grid in
+    the simulation, so the model with fixed parameters does the same here.
+    """
+    build, parameters = _LAWS[law]
+    fixed, fixed_frame = _solve_and_simulate(
+        model=_income_model(process=build(**parameters), replay="grid"),
+        params={},
+        shock=0.15,
+    )
+    runtime, runtime_frame = _solve_and_simulate(
+        model=_income_model(process=build(), replay="candidate"),
+        params={"alive": {"shock": parameters}},
+        shock=0.15,
+    )
+    assert np.isfinite(np.asarray(fixed)).all()
+    np.testing.assert_array_almost_equal(runtime, fixed, decimal=DECIMAL_PRECISION - 1)
+    for column in ("value", "consumption", "wealth", "shock"):
+        np.testing.assert_array_almost_equal(
+            runtime_frame[column], fixed_frame[column], decimal=DECIMAL_PRECISION - 1
+        )
+
+
+@pytest.mark.parametrize("at_runtime", [False, True])
+@pytest.mark.parametrize("gauss_hermite", [False, True])
+def test_dcegm_with_a_shock_without_risk_matches_certain_income(
+    *, gauss_hermite: bool, at_runtime: bool
+) -> None:
+    """With `sigma=0`, values and simulated choices are those of the riskless model."""
+    build = functools.partial(
+        NormalIIDProcess,
+        n_points=3,
+        gauss_hermite=gauss_hermite,
+        n_std=None if gauss_hermite else 2.0,
+    )
+    parameters = {"mu": 0.1, "sigma": 0.0}
+    replay = "grid" if at_runtime else "candidate"
+    risky, risky_frame = _solve_and_simulate(
+        model=_income_model(
+            process=build(**({} if at_runtime else parameters)), replay=replay
+        ),
+        params={"alive": {"shock": parameters}} if at_runtime else {},
+        shock=0.1,
+    )
+    certain, certain_frame = _solve_and_simulate(
+        model=_income_model(process=None, replay=replay),
+        params={"alive": {"resources": {"income": float(np.exp(0.1))}}},
+        shock=None,
+    )
+    np.testing.assert_array_almost_equal(
+        risky,
+        np.repeat(np.asarray(certain)[:, None], 3, axis=1),
+        decimal=DECIMAL_PRECISION - 1,
+    )
+    for column in ("value", "consumption", "wealth"):
+        np.testing.assert_array_almost_equal(
+            risky_frame[column], certain_frame[column], decimal=DECIMAL_PRECISION - 1
         )

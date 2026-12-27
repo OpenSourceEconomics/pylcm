@@ -7166,6 +7166,24 @@ class Model:
                                 flat_params[regime_name][f"{state_name}__rho"],
                             )
                         )
+                    if isinstance(grid, _ContinuousStochasticProcess):
+                        grid.fail_if_invalid_law(
+                            label=(
+                                f"{grid.constructor_name} '{state_name}' of regime "
+                                f"'{regime_name}'"
+                            ),
+                            runtime_params=frozendict(
+                                {
+                                    name: cast(
+                                        "FloatND | IntND",
+                                        flat_params[regime_name][
+                                            f"{state_name}__{name}"
+                                        ],
+                                    )
+                                    for name in grid.params_to_pass_at_runtime
+                                }
+                            ),
+                        )
         if array_writer is None:
             # Under entry admission the caller validates after the process
             # grids are admitted; see `simulate`.

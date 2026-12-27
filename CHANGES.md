@@ -5,6 +5,28 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A standard deviation of zero or below in a process
+
+- Every process refuses a negative or non-finite standard deviation, in the model and in
+  `params`, with a message that names the process and the parameter. Most processes used
+  a negative value like a positive one, or had negative probabilities.
+- IID processes accept a standard deviation of zero with every kind of nodes, and give
+  the solution of the model in which the shock is certain. The solve used to stop with
+  "all values are NaN" unless the nodes were Gauss-Hermite nodes.
+- A stationary AR(1) process refuses a standard deviation of zero, because all its nodes
+  would lie at the long-run mean. `TauchenAR1Process.on_nodes` accepts it, except with
+  `transition_rule="density"`.
+
+### `DCEGM` accepts income shocks with parameters given at run time
+
+- A regime solved with `DCEGM` may have resources that depend on a process whose `mu`,
+  `sigma` or `rho` is given in `params`. `Model(...)` used to refuse it with a message
+  about the budget equation. The checks of the budget equation and of marginal utility
+  are skipped for functions that read such a process, as they are for functions that
+  read a parameter. The solve gives the values of the model with fixed parameters. As
+  the reference for solvers says, `simulate` then chooses from the regime's action grid
+  instead of the solved policy.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such

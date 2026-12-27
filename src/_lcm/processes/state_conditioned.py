@@ -23,13 +23,14 @@ from typing import Literal
 import jax.numpy as jnp
 from jax.scipy.stats.norm import cdf
 
-from _lcm.processes.base import _mixture_cdf, sealed
+from _lcm.processes.base import _mixture_cdf, _standardized, sealed
 from lcm.grids import DiscreteGrid
 from lcm.typing import Float1D, FloatND, ScalarFloat, ScalarInt
 
 __all__ = [
     "Family",
     "conditioned_row",
+    "equal_step_normal_row",
     "gather_sigma",
     "iid_normal_row",
     "sigma_array_by_code",
@@ -114,12 +115,13 @@ def _row_from_edge_cdf(cdf_at_edges: Float1D) -> Float1D:
     """Assemble an `(n,)` probability row from CDF values at the `(n-1)` bin edges.
 
     First bin is the lower tail, last bin the upper tail, interior bins the CDF diffs —
-    the same binning pylcm uses, so the row sums to one by construction.
+    the same binning pylcm uses, so the row sums to one by construction. A single node
+    has no edges and takes all probability.
     """
-    first = cdf_at_edges[:1]
-    interior = jnp.diff(cdf_at_edges)
-    last = 1.0 - cdf_at_edges[-1:]
-    return jnp.concatenate([first, interior, last])
+    dtype = cdf_at_edges.dtype
+    return jnp.diff(
+        cdf_at_edges, prepend=jnp.zeros(1, dtype), append=jnp.ones(1, dtype)
+    )
 
 
 def iid_normal_row(*, nodes: Float1D, mu: _Scalar, sigma: _Scalar) -> Float1D:
@@ -179,15 +181,22 @@ def tauchen_mixture_row(
     `TauchenNormalMixtureAR1Process.compute_transition_probs`.
     """
     half_step = 0.5 * (nodes[-1] - nodes[0]) / (nodes.shape[0] - 1)
-    z = nodes - mu - rho * from_value
-    upper = _mixture_cdf(
-        x=z + half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
+    # The innovation that reaches the upper edge of each bin but the last.
+    edges = nodes[:-1] + half_step - mu - rho * from_value
+    return _row_from_edge_cdf(
+        _mixture_cdf(x=edges, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
     )
-    lower = _mixture_cdf(
-        x=z - half_step, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2
-    )
-    row = (upper - lower).at[0].set(upper[0])
-    return row.at[-1].set(1 - lower[-1])
+
+
+def equal_step_normal_row(*, n_points: int, n_std: _Scalar) -> Float1D:
+    """Normal probabilities of the bins around equally spaced nodes.
+
+    The nodes span `n_std` standard deviations to either side of the mean, so the
+    probabilities depend neither on the mean nor on the standard deviation. They
+    remain valid at a standard deviation of zero, where all nodes coincide.
+    """
+    nodes, step = jnp.linspace(-n_std, n_std, n_points, retstep=True)
+    return _row_from_edge_cdf(cdf(nodes[:-1] + 0.5 * step))
 
 
 def _standardized_midpoints(
@@ -217,7 +226,10 @@ def _standardized_midpoints(
     )
     centred, centred_error = _sum_with_error(left=midpoint, right=-mean)
     correction = (centred_error + midpoint_error) - mean_error
-    return (centred + jnp.where(jnp.isfinite(centred), correction, 0.0)) / sigma
+    return _standardized(
+        distance=centred + jnp.where(jnp.isfinite(centred), correction, 0.0),
+        sigma=sigma,
+    )
 
 
 def _sum_with_error(*, left: FloatND, right: FloatND) -> tuple[FloatND, FloatND]:
