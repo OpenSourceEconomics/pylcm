@@ -567,14 +567,61 @@ class _LazyHdf5Entry(_LazyEntry):
                     "route's model-authoritative template."
                 )
 
-    def verify(self) -> None:
-        """Verify every leaf without changing load state."""
-        _read_and_verify_leaves(
+    def host_leaves(self) -> tuple[np.ndarray, ...]:
+        """Read and verify every leaf without caching it or changing load state."""
+        return _read_and_verify_leaves(
             path=self.path,
             label=self.label,
             address=self.address,
             identity=self.identity,
             leaves=self.leaves,
+        )
+
+    def verify(self) -> None:
+        """Verify every leaf without changing load state."""
+        self.host_leaves()
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class LoadedValueEntry(_LazyEntry):
+    """One value of a loaded archive, read and verified anew for every reader."""
+
+    source: _LazyHdf5Entry
+    """The value's handle in the archive; reading here never fills its cache."""
+
+    sharding: jax.sharding.Sharding
+    """Device placement a read hands the value out on."""
+
+    @property
+    def load_state(self) -> LoadState:
+        """Nothing of the value is kept in memory by this entry."""
+        return LoadState.UNLOADED
+
+    def device_stand_in(self) -> jax.ShapeDtypeStruct:
+        """Describe the value as the array a read places on its device."""
+        leaf = self.source.leaves[0]
+        return jax.ShapeDtypeStruct(
+            leaf.shape, np.dtype(leaf.dtype), sharding=self.sharding
+        )
+
+    def materialize(self, *, template: UncheckedArtifact | None = None) -> jax.Array:
+        """Read the value, verify its checksum and place it on its device.
+
+        Raises:
+            SolutionIntegrityError: The archive cannot be read or was changed.
+            IncompatibleSolutionError: The active JAX configuration would narrow it.
+
+        """
+        del template
+        return self.placed(sharding=self.sharding)
+
+    def placed(self, *, sharding: jax.sharding.Sharding) -> jax.Array:
+        """Read and verify the value, and place it on `sharding`."""
+        return place_stored_leaf(
+            array=self.source.host_leaves()[0],
+            sharding=sharding,
+            weak_type=False,
+            label=self.source.label,
         )
 
 

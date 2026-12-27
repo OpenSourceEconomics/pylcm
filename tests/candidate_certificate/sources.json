@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "73ab852b7209fa78e26c840f87fd8d214f28065c1e49b62abd1533f1a560fc7d",
+  "source_inventory_sha256": "27c438ef2f6ee4361ee2cfdc3b457f37b3358c9e9010234d04794cdd8c7ae906",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -282,7 +282,7 @@
     },
     {
       "path": "src/_lcm/persistence/solution.py",
-      "sha256": "7c14305e3a721ca525e69f9b4dcd6eae7482cb47309226b31a073af3a173e065"
+      "sha256": "5a2597a0bde8762a9ddcb54cc1eec804fb823aa04e2bc62d14dafad002d6ace7"
     },
     {
       "path": "src/_lcm/post_decision_bound.py",
@@ -598,7 +598,7 @@
     },
     {
       "path": "src/_lcm/solution/native_values.py",
-      "sha256": "1c92c8b147cb1007edfca111bb1d43d4d4d55fe62bd1f4a2de1f6f68af6fe46b"
+      "sha256": "55d3bcd1d4a4ff73def35cda3dd58dff0af92ef6f723f857154e0328fd21d82a"
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
@@ -686,7 +686,7 @@
     },
     {
       "path": "src/lcm/_solver_api/entries.py",
-      "sha256": "f6c5f408bc5fca5d35b2caf5973bc9855f2b7f855045f259026f6ed309765e86"
+      "sha256": "0e27f5acc95acd39eab92708b9cd6c337085256d5a3c0965c6363612ad03c3c3"
     },
     {
       "path": "src/lcm/_solver_api/replay.py",
@@ -698,7 +698,7 @@
     },
     {
       "path": "src/lcm/_solver_api/stores.py",
-      "sha256": "cf9c277b02afdfbfb63552be3cca40d8aa6d67e44921dca634291113959bc357"
+      "sha256": "434dfdd8a6cdef847fcb1f236b8079ca6d557985f9f26024fdd71956704ee260"
     },
     {
       "path": "src/lcm/consumption_savings_regime.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "00dd01d83a7bd511bec2f84b649022a2f0ed24c64f5e9c0ab40d1273ec46ccd4"
+      "sha256": "347537d43a2f28e15c4119e8a8f62b4a8f789db8a2cd11d600a1962569e8e76a"
     },
     {
       "path": "src/lcm/processes.py",

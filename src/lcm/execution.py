@@ -332,6 +332,13 @@ class ExecutionConfig:
     the device holds the window of one code, and keeps the pinned copies. A
     directory does the same and writes each code's blocks into one archive per
     solve, holding no block in memory. Component jobs take `"device"` only.
+
+    A simulation from a solution that `load_solution` restored never holds all its
+    values on the device: it copies each period's values there when they are read
+    and keeps at most four periods. Under `"device"` and `"host"` the values are
+    read from the archive once, into pinned host memory. Under a directory each
+    simulation reads them from the loaded archive itself, which must stay in place;
+    nothing is written to the directory.
     """
 
     action_partitions: Mapping[NonEmptyName, _PositiveCount] = field(

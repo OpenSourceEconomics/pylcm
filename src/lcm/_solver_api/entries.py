@@ -2,7 +2,7 @@
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Protocol, cast, runtime_checkable
+from typing import cast
 
 import jax
 import numpy as np
@@ -37,20 +37,6 @@ type _SolutionValue = (
 type _OwnedSolutionValue = (
     jax.Array | ReadOnlyHostArray | np.generic | bool | int | float
 )
-
-
-@runtime_checkable
-class _ValueMaterializer(Protocol):  # noqa: PYI046 — private store boundary protocol
-    """Call-local trusted value loader; never retained by a public store."""
-
-    def __call__[C: _ArrayCopier](
-        self, *, entry: _LazyEntry, array_copier: C
-    ) -> tuple[ArtifactPayload, C]:
-        """Materialize one explicitly admitted entry with its private ownership.
-
-        Returns the payload and the owner that holds its upload and copy.
-        """
-        ...
 
 
 class _LazyEntry(ABC):

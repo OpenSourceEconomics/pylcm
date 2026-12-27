@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Simulating from a loaded solution needs less device memory
+
+- `simulate` with a solution from `load_solution` used to place all values on the device,
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
+  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  values are larger than the device can be simulated. Simulated panels do not change.
+- The values are read from the archive once, into pinned host memory. If `value_storage`
+  is a directory, each simulation reads them from the archive instead. The archive must
+  then stay in place, and a damaged value stops the simulation when it is read.
+- Simulating no longer marks the values of the loaded solution as loaded.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such

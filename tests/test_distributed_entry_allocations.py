@@ -42,7 +42,7 @@ from _lcm.typing import (
 from _lcm.utils.logging import LogLevel
 from lcm import NormalIIDProcess
 from lcm.exceptions import ExecutionPlanningError
-from lcm.solver_api import SolutionResult
+from lcm.solver_api import LoadState, ValueStore
 from lcm.typing import (
     ActionName,
     FloatND,
@@ -295,10 +295,10 @@ def test_foreign_copy_cache_distinguishes_source_device_order() -> None:
 
 @pytest.mark.parametrize("order", [(3, 1, 2), (2, 3, 1)])
 @pytest.mark.parametrize("preloaded", [False, True])
-def test_native_archive_upload_and_copy_keep_actual_device_ownership(
+def test_archive_values_are_read_on_the_first_selected_device(
     *, tmp_path: Path, order: tuple[int, ...], preloaded: bool
 ) -> None:
-    """Native uploads use selected staging; preloaded banks keep their ordered mesh."""
+    """Reads go to the first selected device and leave values already loaded alone."""
     from pandas.testing import assert_frame_equal  # noqa: PLC0415
 
     from lcm import ExecutionConfig  # noqa: PLC0415
@@ -347,44 +347,26 @@ def test_native_archive_upload_and_copy_keep_actual_device_ownership(
         params=params, initial_conditions=initial, solution=loaded, log_level="off"
     ).to_dataframe()
     assert_frame_equal(actual, expected)
-    cache_arrays = tuple(_native_cache(entry).leaves[0] for entry in entries)
-    assert {value.ndim for value in cache_arrays} == {1, 2}
     if preloaded:
+        cache_arrays = tuple(_native_cache(entry).leaves[0] for entry in entries)
+        assert {value.ndim for value in cache_arrays} == {1, 2}
         for value in cache_arrays:
             expected_layout = scalar_layout if value.ndim == 1 else source_layout
+            assert not value.is_deleted()
             assert value.sharding == expected_layout
-            assert isinstance(value.sharding, jax.NamedSharding)
-            assert tuple(value.sharding.mesh.devices.flat) == devices
-            if value.ndim == 2:
-                shards = value.addressable_shards
-                assert len(shards) == 3
-                assert {shard.device for shard in shards} == set(devices)
-                assert len({repr(shard.index) for shard in shards}) == 3
-                assert all(shard.data.shape == (1, 1) for shard in shards)
-                assert not value.sharding.is_fully_replicated
     else:
-        # The public model resolves selected IDs in ascending order; staging uses
-        # that actual order, while the caller's preloaded source mesh stays ordered.
-        first_selected = jax.devices()[model.execution_devices[0]]
-        assert all(value.devices() == {first_selected} for value in cache_arrays)
-    # Resolved private leaves preserve cache layout even when its source mesh
-    # includes a same-platform device excluded from the simulation execution mesh.
+        assert all(entry.load_state is LoadState.UNLOADED for entry in entries)
+    # The public model resolves selected IDs in ascending order.
+    first_selected = jax.devices()[model.execution_devices[0]]
     resolved = next(iter(loaded._consumed_views.entries.values()))[0]
     for period, by_regime in resolved.items():
         for regime, value in by_regime.items():
-            cached = _native_cache(_native_entries(loaded)[(period, regime)]).leaves[0]
-            assert value.sharding == cached.sharding
-            assert value is not cached
-            np.testing.assert_array_equal(value, cached)
-    public = loaded.values[next(iter(loaded.values))][
-        next(iter(loaded.values[next(iter(loaded.values))]))
-    ]
-    public.delete()
-    assert all(not array.is_deleted() for array in cache_arrays)
+            assert value.devices() == {first_selected}
+            np.testing.assert_array_equal(value, solution.values[period][regime])
 
 
-def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_source_budget_includes_retained_bank_and_future_copy_scratch(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A real excluded-source bank leaves no room for its profiled transfer scratch."""
 
@@ -397,10 +379,6 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         union_buffer_footprints,
     )
     from lcm import ExecutionConfig  # noqa: PLC0415
-    from lcm.persistence import load_solution  # noqa: PLC0415
-    from tests.simulation.test_native_value_admission import (  # noqa: PLC0415
-        _native_entries,
-    )
     from tests.solution.test_solution_result import (  # noqa: PLC0415
         _small_grid_search_inputs,
     )
@@ -413,27 +391,30 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
         execution_config=ExecutionConfig(devices=(1, 2), device_memory_bytes=budget)
     )
     solution = model.solve(params=params, log_level="off")
-    loaded = load_solution(path=solution.save(path=tmp_path / "source-budget.h5"))
-    entries = tuple(_native_entries(loaded).values())
     source_mesh = jax.make_mesh(
         (3,), ("native_source",), devices=(source_device, *selected)
     )
 
-    def preload(
-        *, value: np.ndarray | jax.Array, dtype: np.dtype, name: str
-    ) -> jax.Array:
-        del name
-        assert value.dtype == dtype
+    def on_source_mesh(value: jax.Array) -> jax.Array:
         spec = jax.P(None) if value.ndim == 1 else jax.P("native_source", None)
         return jax.device_put(value, jax.NamedSharding(source_mesh, spec))
 
-    for entry in entries:
-        entry._materialize(
-            template=None,
-            template_snapshot=None,
-            array_copier=_FunctionWriter(write=preload),
-            host_uploads=True,
-        )
+    supplied = replace(
+        solution,
+        values=ValueStore(
+            frozendict(
+                {
+                    period: frozendict(
+                        {
+                            regime: on_source_mesh(value)
+                            for regime, value in by_regime.items()
+                        }
+                    )
+                    for period, by_regime in solution.values.items()
+                }
+            )
+        ),
+    )
     original_prepare = model_module.prepare_simulation_chunks
     original_required = chunk_admission._required_bytes
     banks: list[jax.Array] = []
@@ -486,34 +467,26 @@ def test_native_source_budget_includes_retained_bank_and_future_copy_scratch(
     )
     with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
         model.simulate(
-            params=params, initial_conditions=initial, solution=loaded, log_level="off"
+            params=params,
+            initial_conditions=initial,
+            solution=supplied,
+            log_level="off",
         )
     assert requirements, "The real compiler profile must establish source headroom"
     assert all(
         result[source_device] == budget + scratch for result, scratch in requirements
     )
-    _assert_native_bank_and_caches_readable(
-        banks=banks, solution=loaded, devices=(source_device, *selected)
-    )
-
-
-def _assert_native_bank_and_caches_readable(
-    *, banks: list[jax.Array], solution: SolutionResult, devices: tuple[jax.Device, ...]
-) -> None:
-    """Real test-owned storage and every published cache survive the refusal."""
-    from tests.simulation.test_native_value_admission import (  # noqa: PLC0415
-        _native_cache,
-        _native_entries,
-    )
-
+    # The caller's values and the test's own array survive the refusal.
     assert len(banks) == 1
     np.testing.assert_array_equal(banks[0], np.zeros(banks[0].shape, dtype=np.uint8))
-    for (period, regime), entry in _native_entries(solution).items():
-        value = _native_cache(entry).leaves[0]
-        assert not value.is_deleted()
-        assert isinstance(value.sharding, jax.NamedSharding)
-        assert tuple(value.sharding.mesh.devices.flat) == devices
-        np.testing.assert_array_equal(value, solution.values[period][regime])
+    for period, by_regime in supplied.values.items():
+        for regime, value in by_regime.items():
+            assert isinstance(value.sharding, jax.NamedSharding)
+            assert tuple(value.sharding.mesh.devices.flat) == (
+                source_device,
+                *selected,
+            )
+            np.testing.assert_array_equal(value, solution.values[period][regime])
 
 
 def _forbid_source_overflow_dispatch[T](**kwargs: T) -> Never:
