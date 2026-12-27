@@ -411,7 +411,7 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
     devices: tuple[int, ...],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """W=3 stays three while an unlimited budget admits one whole-population cohort."""
+    """W=3 stays three while the outer chunk rounds up to four on the devices."""
     import numpy as np
 
     import _lcm.simulation.simulate as simulation
@@ -428,6 +428,7 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
         "preference": jnp.arange(7, dtype=jnp.int32) % 4,
         "regime_id": jnp.full(7, _RegimeId.working),
     }
+    all_devices = {jax.devices()[index] for index in devices}
     chunks: list[int] = []
     widths: list[int] = []
     run_chunk = simulation._simulate_agent_chunk
@@ -437,7 +438,11 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
         *, inputs: AgentChunkInputs, memory: SimulationMemory | None
     ) -> simulation.ChunkOutcome:
         chunks.append(inputs.width)
-        return run_chunk(inputs=inputs, memory=memory)
+        outcome = run_chunk(inputs=inputs, memory=memory)
+        assert all(
+            array.devices() == all_devices for array in jax.tree.leaves(outcome[0])
+        )
+        return outcome
 
     def observe_width(
         self: SimulationRuntime, **call: Unpack[PrepareMaterializedKwargs]
@@ -457,14 +462,10 @@ def test_fixed_inner_agent_width_survives_outer_device_alignment(
             seed=0,
             log_level="off",
         )
-    assert chunks == [8]
+    assert chunks == [4, 4]
     assert widths
     assert set(widths) == {3}
     assert actual.n_agents == 7
-    all_devices = {jax.devices()[index] for index in devices}
-    assert all(
-        array.devices() == all_devices for array in jax.tree.leaves(actual.raw_results)
-    )
     _, expected, _ = _simulate(n_types=4, devices=(0,), sharded=False)
     got, want = (
         actual.to_dataframe(use_categorical_codes=True),
@@ -504,8 +505,9 @@ def test_no_peer_replica_outlives_its_period_turnover(
     lifetimes = _turnover_lifetimes(devices=devices, keep=False)
     assert {replica.next_period for replica in lifetimes.replicas} == {1, 2, 3}
     assert not [replica for replica in lifetimes.replicas if replica.alive]
-    assert lifetimes.owners_alive == ((1, 0), (2, 0), (3, 0))
-    assert lifetimes.period_locals_alive == ((1, 0), (2, 0), (3, 0))
+    # Seven agents run in two chunks of four, each through every turnover.
+    assert lifetimes.owners_alive == ((1, 0), (2, 0), (3, 0)) * 2
+    assert lifetimes.period_locals_alive == ((1, 0), (2, 0), (3, 0)) * 2
 
 
 @pytest.mark.parametrize("devices", [(0, 1, 2, 3), (1, 3)])
@@ -595,7 +597,7 @@ class _WindowRun:
     n_agents: int
 
 
-def _observe_window_sources(  # noqa: C901, PLR0915 - one closure per observed seam
+def _observe_window_sources(  # noqa: PLR0915 - one closure per observed seam
     *,
     monkeypatch: pytest.MonkeyPatch,
     devices: tuple[int, ...],
@@ -606,26 +608,15 @@ def _observe_window_sources(  # noqa: C901, PLR0915 - one closure per observed s
 ) -> _WindowRun:
     """Simulate two period-major windows and look at each raw window after placement.
 
-    Budgeted, the candidate list is restricted to `width` at a large budget, so the
-    run is period-major under a memory owner. With `keep`, the observer holds each
+    The fixed `width` splits the agents into chunks, so a budgeted run is
+    period-major under a memory owner. With `keep`, the observer holds each
     raw window itself: the positive control of the weak observation.
     """
     import gc
     import weakref
 
     import _lcm.simulation.simulate as simulation
-    from _lcm.simulation import chunk_admission
 
-    def only_the_width(
-        *, population: int, alignment: int, agent_width: int
-    ) -> tuple[int, ...]:
-        del population, alignment, agent_width
-        return (width,)
-
-    if budgeted:
-        monkeypatch.setattr(
-            chunk_admission, "_independent_outer_candidates", only_the_width
-        )
     model = _build_model(
         n_types=4,
         devices=devices,

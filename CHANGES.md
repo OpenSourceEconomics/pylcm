@@ -5,6 +5,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
+
+- `ExecutionConfig(axis_widths={"agent": k})` now simulates chunks of `k` agents under a
+  device-memory budget, rounded up to a multiple of the agent devices, as it already did
+  without a budget. The planner used to try all agents at once and then larger chunks
+  than `k`, and compiled every program again for each of them.
+- If `k` does not fit, `simulate` raises an `ExecutionPlanningError` with the required
+  bytes and the budget. It used to narrow the action product instead. To get such a
+  simulation back, fix a smaller agent width, or fix or cap `"action_product"`.
+- `axis_width_ceilings={"agent": k}` now caps the chunk under a budget too. It used to cap
+  only the inner agent width.
+- With `simulation_sharding="agents"`, both values count agents over all devices.
+- Without either, the same widths are chosen as before, but a candidate that does not fit
+  is given up at its first program over the budget. The refusal is logged at
+  `log_level="progress"` with the widths, the program, its bytes and the budget.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
@@ -737,7 +753,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   the action product. Splitting agents adds no reduction, while a narrow action block
   reduces the product in many sequential blocks and loses the structure of the action
   grids, which can make a simulation several times slower.
-- Chunk receipts report `frontier_version=4`.
 
 ### An argument naming another regime's state or action is refused
 

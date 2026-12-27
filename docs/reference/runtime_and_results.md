@@ -308,10 +308,10 @@ Its fields:
 - `devices` names the device ids the model may use, ascending; `None` (the default)
   means every device JAX reports. Every id must be one JAX reports.
 
-- A device-memory budget, derived or explicit, selects the top-first outer-cohort
-  planner for simulation regardless of whether `axis_widths["agent"]` is pinned; without
-  a pin the planner resolves its own starting anchor. It changes simulation planning
-  only and does not enter the economic fingerprint.
+- Under a device-memory budget, derived or explicit, `axis_widths["agent"]` is the only
+  agent width simulation tries, and it raises `ExecutionPlanningError` if that does not
+  fit. `axis_width_ceilings["agent"]` caps the simulated chunk as well as the inner
+  width. Both change simulation planning only and do not enter the economic fingerprint.
 
 - `donate_buffers` is an exact Boolean, defaulting to `True`. `False` disables compiled
   solve input donation without changing the model fingerprint or economic inputs.
@@ -758,7 +758,7 @@ replay artifact is absent or invalid. Use the default
 `ExecutionConfig(axis_widths={"agent": width})` controls the model's agent chunks and
 fixes their inner compiled width. The outer chunk is aligned to the selected agent
 devices; this alignment does not increase the fixed inner width. With a memory budget
-and no explicit width, complete chunk profiles select the widest fitting candidate.
+and no explicit width, complete chunk profiles select the widest fitting inner width.
 Retained full-population inputs and result assembly remain part of the bound even when
 chunks shrink. Each simulation takes its population from the initial conditions, so the
 same model accepts different call-time populations. `seed` controls random draws
@@ -771,13 +771,14 @@ budgeted entry inventory, and profiles distinguish the taste root's actual PRNG
 implementation. A collective model may require an addressed dissolution replay artifact
 and `own_member`; see [Collective regimes](collective_regimes.md).
 
-Under a device-memory budget, the top-first outer-cohort planner profiles the
-whole-population candidate first and descends only on refusal, using either the pinned
-agent width or an automatically resolved one as its starting anchor. Without an agent
-pin, a refused whole-population candidate first narrows the inner agent tile and keeps
-the action product at its full, pinned or capped width; only when no such tile fits does
-it narrow the action product further. Existing live storage and transfer checks remain
-active on every call. See
+Under a device-memory budget, an explicit agent width or a ceiling on it also bounds the
+outer chunk; without either, all agents form one chunk. An explicit width is the only
+one tried: if it does not fit, the simulation raises an `ExecutionPlanningError` with
+the required bytes and the budget. Without an explicit width, a refused first candidate
+narrows the inner agent tile and keeps the action product at its full, pinned or capped
+width; only when no such tile fits does it narrow the action product further. A refused
+candidate stops at its first program over the budget and is logged at `progress`.
+Existing live storage and transfer checks remain active on every call. See
 [Batch forward simulation](../user_guide/tuning.md#batch-forward-simulation) for the
 search limits and memory scope.
 

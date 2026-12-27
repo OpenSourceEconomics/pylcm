@@ -229,7 +229,8 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
         log_level="debug",
     )
     assert result.n_agents == 5
-    assert len(before) == 1
+    # Five agents in chunks of two.
+    assert len(before) == 3
     assert all(count == len(runtime.cache) for runtime, count in before)
 
 

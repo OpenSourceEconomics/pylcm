@@ -294,7 +294,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         sources.append((name, queries, holders))
     if sources:
         with _compilation_wave(
-            max_compilation_workers=max_compilation_workers, logger=logger
+            inventory=inventory,
+            max_compilation_workers=max_compilation_workers,
+            logger=logger,
         ) as opened:
             wave: CompilationWave | None = opened
             for name, _, holders in sources:
@@ -441,7 +443,9 @@ def profile_composition_period(  # noqa: C901, PLR0915 - retain replay's ordered
         holders = cast("jax.ShapeDtypeStruct", moving)
         moving_holders[name] = holders
     with _compilation_wave(
-        max_compilation_workers=max_compilation_workers, logger=logger
+        inventory=inventory,
+        max_compilation_workers=max_compilation_workers,
+        logger=logger,
     ) as opened:
         wave: CompilationWave | None = opened
         for name, holders in moving_holders.items():
@@ -647,7 +651,10 @@ def _profile_window(
 
 
 def _compilation_wave(
-    *, max_compilation_workers: int | None, logger: logging.Logger
+    *,
+    inventory: ChunkProfileInventory,
+    max_compilation_workers: int | None,
+    logger: logging.Logger,
 ) -> CompilationWave:
     """Use the forward compiler's worker and publication contract for one frontier."""
     return CompilationWave.open(
@@ -658,4 +665,5 @@ def _compilation_wave(
         log_kernel_memory=False,
         cache=ExecutableCache(),
         compile_phase="simulation_compilation",
+        admit=inventory.admission(),
     )
