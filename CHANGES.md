@@ -5,6 +5,18 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### The checks of transition probabilities use less memory
+
+- `solve`, `simulate` and `validate_transitions` check the transition probabilities of
+  regimes, states and joint draws in every cell of the grids a law reads. They used to
+  compute the probabilities of all these cells at once, which could take more memory
+  than the solve itself. A law with more than 16,384 cells is now checked in blocks of
+  cells, so the memory no longer grows with the number of cells. The same models are
+  accepted and refused. For such a law, the message lists the failing cells of the first
+  block that has any.
+- With a device-memory budget, the checks use the widest blocks the budget admits. They
+  used to refuse a model if the probabilities of all cells did not fit.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such

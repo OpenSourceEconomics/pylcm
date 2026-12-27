@@ -84,9 +84,11 @@ type _BuilderInput = (
     CurrentIIDDrawPlan
     | Callable[..., PytreeValue]
     | bool
+    | int
     | RegimeName
     | RegimeTransitionFunction
     | tuple[ReferenceName, ...]
+    | tuple[Callable[..., PytreeValue], ...]
     | tuple[int, ...]
     | tuple[tuple[str, jax.tree_util.PyTreeDef, int], ...]
     | tuple[PostDecisionBoundSpec, ...]

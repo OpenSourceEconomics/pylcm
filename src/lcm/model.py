@@ -6928,7 +6928,10 @@ class Model:
         def validate() -> bool:
             with naming_cells_without_edges(self._cells_without_edges):
                 validate_regime_selection(
-                    regimes=self._regimes, flat_params=flat_params, ages=self._time
+                    regimes=self._regimes,
+                    flat_params=flat_params,
+                    ages=self._time,
+                    producers=self._simulate_entry_operations,
                 )
             return True
 
