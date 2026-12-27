@@ -1283,7 +1283,11 @@ def _boundary_savings_corners(
 
 
 def _invert_coh_with_linear_extension(
-    *, coh_endog: Float1D, coh_case_grid: Float1D, liquid_grid: Float1D
+    *,
+    coh_endog: Float1D,
+    coh_case_grid: Float1D,
+    liquid_grid: Float1D,
+    edge_slopes: tuple[ScalarFloat, ScalarFloat] | None = None,
 ) -> Float1D:
     """Invert the case's monotone coh map, extending linearly past its range.
 
@@ -1293,8 +1297,28 @@ def _invert_coh_with_linear_extension(
     then falls back to a corner there. Continuing the boundary segments'
     slopes keeps the branch extending past the first/last grid point; the
     per-case interval mask still bounds where its candidates may live.
+
+    A grid that carries both sides of a jump can have edge nodes a few floats apart,
+    whose cash-on-hand is equal or too coarsely rounded to give a slope. The caller
+    then passes the slopes of the budget at the first and the last node.
     """
     inner = jnp.interp(coh_endog, coh_case_grid, liquid_grid)
+    if edge_slopes is not None:
+        below, above = (
+            jnp.where(
+                slope > 0.0,
+                liquid_grid[edge]
+                + (coh_endog - coh_case_grid[edge])
+                / jnp.where(slope > 0.0, slope, 1.0),
+                inner,
+            )
+            for edge, slope in zip((0, -1), edge_slopes, strict=True)
+        )
+        return jnp.where(
+            coh_endog < coh_case_grid[0],
+            below,
+            jnp.where(coh_endog > coh_case_grid[-1], above, inner),
+        )
     # Every difference here is framed rather than formed in the working dtype,
     # for the reason given in `framed_difference`: a raw `a - b` overflows on
     # opposite-signed top-binade operands even though both are finite normals,
@@ -4412,16 +4436,17 @@ def nbegm_unified_step_savings(
     savings node (the transition-aware reader has integrated the regime
     transition, stochastic shocks, and ride-along co-state transition), so the
     Euler inversion reads the marginal directly with no explicit gross-return
-    term, and the no-save corner reads `cont_value[0]`.
+    term.
 
     The jumps partition the liquid axis into cases on each of which cash-on-hand
     is continuous (kinks only); within a case the EGM inverts the case's
     continuous `coh(liquid)` — recovered by clamping the interval index to the
     case's range — and the case is masked to its liquid interval. Each case adds
-    its hard-borrowing corner. The cases plus corners merge by the branch-aware
-    upper envelope. The pure-kink budget (no jump) reduces to the same answer as
-    `nbegm_multi_interval_step_savings`. Coincident breakpoints form one group (see
-    `_case_interval_ranges`): which of them carries the jump does not matter.
+    the corners at the lowest and the highest savings node. The cases plus corners
+    merge by the branch-aware upper envelope. The pure-kink budget (no jump) reduces
+    to the same answer as `nbegm_multi_interval_step_savings`. Coincident breakpoints
+    form one group (see `_case_interval_ranges`): which of them carries the jump does
+    not matter.
 
     Args:
         cont_value: Expected continuation value at each savings node.
@@ -4471,7 +4496,6 @@ def nbegm_unified_step_savings(
     )
     coh_endog = consumption + savings_grid
     interp_value = preferences.utility(consumption) + discount_factor * cont_value
-    value_at_no_save = cont_value[0]
     degenerate = _degenerate_inversion(marginal=cont_marginal, consumption=consumption)
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
@@ -4486,6 +4510,10 @@ def nbegm_unified_step_savings(
             coh_endog=coh_endog,
             coh_case_grid=coh_case_grid,
             liquid_grid=liquid_grid,
+            edge_slopes=(
+                coh_slopes[case_grid_interval[0]],
+                coh_slopes[case_grid_interval[-1]],
+            ),
         )
         endog_interval = jnp.clip(
             jnp.searchsorted(breakpoints, liquid_endog, side="right"), start, end
@@ -4519,29 +4547,18 @@ def nbegm_unified_step_savings(
             ),
         )
 
-        # Hard borrowing corner (save nothing) over this case's liquid range, dead
-        # wherever cash-on-hand affords no action.
-        s0 = _fixed_savings_corner(
+        # Both finite savings endpoints compete over this case's liquid range.
+        case_parts = case_parts + _savings_endpoint_corners(
             endog_grid=liquid_grid,
             coh=coh_case_grid,
-            savings=savings_grid[0],
+            savings_grid=savings_grid,
+            continuation_at_savings=cont_value,
             preferences=preferences,
             discount_factor=discount_factor,
-            continuation=value_at_no_save,
             coh_slope=coh_slopes[case_grid_interval],
             valid=in_case_range,
-        )
-        case_parts = case_parts + _CandidateParts(
-            endog=(s0[0],),
-            value=(s0[1],),
-            policy=(s0[2],),
-            marginal=(s0[3],),
-            segment=(jnp.full_like(liquid_grid, next_segment),),
-            saving=(
-                (jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan),)
-                if retain_query
-                else ()
-            ),
+            first_segment=next_segment,
+            retain_saving=retain_query,
         )
         parts = parts + _case_envelope_on_nodes(
             candidates=case_parts,
@@ -5202,6 +5219,10 @@ def nbegm_unified_step(
             coh_endog=coh_endog,
             coh_case_grid=coh_case_grid,
             liquid_grid=liquid_grid,
+            edge_slopes=(
+                coh_slopes[case_grid_interval[0]],
+                coh_slopes[case_grid_interval[-1]],
+            ),
         )
         endog_interval = jnp.clip(
             jnp.searchsorted(breakpoints, liquid_endog, side="right"), start, end

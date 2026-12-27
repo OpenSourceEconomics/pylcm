@@ -313,6 +313,7 @@ lazy from _lcm.egm.interp import locate_on_grid
 lazy from _lcm.egm.nbegm import collect_nbegm_metadata
 lazy from _lcm.egm.nbegm_breakpoints import (
     affine_coefficients,
+    align_cut_with_grid_sides,
     clamp_breakpoints_to_grid,
     linear_asset_selection_preimage,
 )
@@ -4899,6 +4900,7 @@ def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
                     materializer=materializer,
                 )
         thresholds: list[float] = []
+        neighbours: list[tuple[float, float]] = []
         values: list[list[float]] = []
         for source in schedule.jumps:
             threshold, materializer = _resolved_probe_threshold(
@@ -4923,13 +4925,18 @@ def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
                 materializer=materializer,
             )
             thresholds.append(float(threshold))
+            first, _, last = jax.device_get(points).tolist()
+            neighbours.append((first, last))
             values.append(jax.device_get(at_points).tolist())
         for position, source in enumerate(schedule.jumps):
-            # Two jumps at one threshold with opposite sides meet in a point that
-            # equals neither neighbour.
+            # Another jump between the threshold and a neighbour also moves the value
+            # there, so the neighbours do not tell to which side the threshold belongs.
+            # The same holds for two jumps at one threshold with opposite sides.
+            first, last = neighbours[position]
             if any(
-                threshold == thresholds[position]
-                and other.equality_owner != source.equality_owner
+                first <= threshold <= last
+                and (threshold, other.equality_owner)
+                != (thresholds[position], source.equality_owner)
                 for other, threshold in zip(schedule.jumps, thresholds, strict=True)
             ):
                 continue
@@ -6432,15 +6439,19 @@ def _schedule_breakpoints(
     )
     if "continuous_kink" not in kinds:
         return _sorted_thresholds(raw=cuts, kinds=kinds)
-    # The budget is continuous at a kink, so a kink that shares its threshold with a
-    # jump takes the cut of that jump whichever side it declares. A jump may not move,
-    # or its threshold would change sides.
+    # Two jumps at one threshold may declare different sides in either order; sorting
+    # their cuts leaves the threshold between them.
     is_jump = jnp.asarray([kind == "jump" for kind in kinds])
+    jump_slots = jnp.asarray(
+        [slot for slot, kind in enumerate(kinds) if kind == "jump"], dtype=jnp.int32
+    )
+    cuts = cuts.at[jump_slots].set(jnp.sort(a=cuts[jump_slots]))
+    # The budget is continuous at a kink, so a kink that shares its threshold with a
+    # jump takes the cut of that jump whichever side it declares.
     next_jump = jax.lax.cummin(jnp.where(is_jump, cuts, jnp.inf), reverse=True)
     ascending = jax.lax.cummax(jnp.minimum(cuts, next_jump))
-    keeps_jumps = jnp.all(~is_jump | (ascending == cuts))
     declared = _sorted_thresholds(raw=thresholds, kinds=kinds)
-    return jnp.where(jnp.isnan(declared) | ~keeps_jumps, jnp.nan, ascending)
+    return jnp.where(jnp.isnan(declared), jnp.nan, ascending)
 
 
 def _sorted_thresholds(*, raw: Float1D, kinds: tuple[str, ...]) -> Float1D:
@@ -7649,6 +7660,7 @@ def _nbegm_cell_breakpoints(
                         cell=cell,
                         dtype=dtype,
                         action_binding=action_binding,
+                        liquid_grid=liquid_grid,
                     )
                     for source in statics.sources
                 ]
@@ -7675,12 +7687,15 @@ def _cell_breakpoint(
     cell: EconFunctionKwargs,
     dtype: DTypeLike,
     action_binding: EconFunctionKwargs,
+    liquid_grid: Float1D | None = None,
 ) -> FloatND:
     """One source's threshold as the liquid value where the cell crosses it.
 
     A liquid-state schedule's threshold is its own asset value, with the exact
     boundary point given to the side that owns equality; a derived-variable
-    schedule's threshold is mapped through the per-cell affine preimage.
+    schedule's threshold is mapped through the per-cell affine preimage. The preimage
+    of a jump is a rounded number, so with a `liquid_grid` it is moved to where every
+    grid node lies on the side that the schedule itself gives it.
     """
     threshold_value = _indexed_threshold_value(
         table=kwargs[source.threshold_param_name],
@@ -7698,24 +7713,34 @@ def _cell_breakpoint(
         )
     dag = source.derived_of_liquid_dag
     dag_arg_names = frozenset(inspect.signature(dag).parameters)
-    return linear_asset_selection_preimage(
-        z_of_liquid=_BoundScalarFunction(
-            func=dag,
-            argument_name=liquid_name,
-            bound=frozendict(
-                {
-                    **{name: cell[name] for name in source.derived_state_names},
-                    **{name: kwargs[name] for name in source.derived_param_names},
-                    **{
-                        name: value
-                        for name, value in action_binding.items()
-                        if name in dag_arg_names
-                    },
-                }
-            ),
+    z_of_liquid = _BoundScalarFunction(
+        func=dag,
+        argument_name=liquid_name,
+        bound=frozendict(
+            {
+                **{name: cell[name] for name in source.derived_state_names},
+                **{name: kwargs[name] for name in source.derived_param_names},
+                **{
+                    name: value
+                    for name, value in action_binding.items()
+                    if name in dag_arg_names
+                },
+            }
         ),
+    )
+    preimage = linear_asset_selection_preimage(
+        z_of_liquid=z_of_liquid,
         threshold=threshold,
         equality_owner=source.equality_owner,
+    )
+    if liquid_grid is None or source.kind != "jump":
+        return preimage
+    return align_cut_with_grid_sides(
+        cut=preimage,
+        z_of_liquid=z_of_liquid,
+        threshold=threshold,
+        equality_owner=source.equality_owner,
+        liquid_grid=liquid_grid,
     )
 
 
@@ -7732,8 +7757,8 @@ def cliff_target_margin(
     slope: FloatND,
     intercept: FloatND,
     dtype: DTypeLike,
-) -> FloatND:
-    """Return the savings displacement that lands just past each cliff preimage.
+) -> tuple[FloatND, FloatND]:
+    """Return the savings steps that land just below and just above each cliff.
 
     The target reaches the child's liquid axis through the affine savings law
     `next_liquid = slope * s + intercept`, whose evaluation rounds by about
@@ -7743,9 +7768,10 @@ def cliff_target_margin(
     a margin scaled by `|s_star|` alone is both wrong in scale (it ignores the
     intercept) and precision-dependent in relative size.
 
-    The step is also capped at a share of the distance to the nearest other
-    preimage, so a nudge can never overshoot a neighbouring cliff. Preimages no
-    further apart than the step itself are one cliff: the step passes all of them.
+    Each step is also capped at a share of the distance to the next preimage on its
+    own side, so it stays inside the interval between two cliffs however narrow that
+    is, while the steps out of the interval keep their full size. Preimages that
+    coincide are one cliff and do not cap each other.
 
     Args:
         s_star: Savings preimage of each jump, shape `(n_jumps,)`.
@@ -7754,16 +7780,18 @@ def cliff_target_margin(
         dtype: Floating dtype the solve runs in.
 
     Returns:
-        Per-jump displacement, same shape as `s_star`.
+        Per-jump steps down and up, each of the shape of `s_star`.
 
     """
     rounding = jnp.finfo(dtype).eps * (jnp.abs(slope * s_star) + jnp.abs(intercept))
     margin = _CLIFF_MARGIN_ROUNDINGS * rounding / jnp.abs(slope)
-    n_jumps = s_star.shape[0]
-    separation = jnp.abs(s_star[:, None] - s_star[None, :])
-    is_same_cliff = jnp.eye(n_jumps, dtype=bool) | (separation <= margin[:, None])
-    separation = jnp.where(is_same_cliff, jnp.inf, separation)
-    return jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * jnp.min(separation, axis=-1))
+    distance = s_star[None, :] - s_star[:, None]
+    gap_below = jnp.min(jnp.where(distance < 0.0, -distance, jnp.inf), axis=-1)
+    gap_above = jnp.min(jnp.where(distance > 0.0, distance, jnp.inf), axis=-1)
+    return (
+        jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * gap_below),
+        jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * gap_above),
+    )
 
 
 def _cliff_savings_targets(
@@ -7981,10 +8009,10 @@ def _cliff_targets_at_node(
         - intercept
     )
     s_star = (jumps - intercept) / slope
-    margin = cliff_target_margin(
+    step_down, step_up = cliff_target_margin(
         s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
     )
-    candidates = jnp.stack([s_star - margin, s_star + margin], axis=-1).reshape(-1)
+    candidates = jnp.stack([s_star - step_down, s_star + step_up], axis=-1).reshape(-1)
     valid = (
         (candidates >= savings_grid[0])
         & (candidates <= savings_grid[-1])
@@ -11592,7 +11620,8 @@ def _augment_liquid_with_jump_sides(
         ]
     )
     published_abscissae = jnp.concatenate([liquid_grid, jumps, jumps])
-    sort_order = jnp.argsort(evaluation_points)
+    # The points of two close jumps can coincide; the published abscissae order them.
+    sort_order = jnp.lexsort((published_abscissae, evaluation_points))
     return (
         evaluation_points[sort_order],
         published_abscissae[sort_order],

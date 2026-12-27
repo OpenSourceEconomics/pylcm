@@ -52,6 +52,7 @@ _MARGIN = LiquidMargin(
     resources="resources",
     post_decision_state="savings",
 )
+_NO_HELPERS: frozendict[str, UserFunction] = frozendict()
 _NODE_POSITIONS = {"first node": 0, "inner node": 40, "last node": 80}
 
 
@@ -112,7 +113,10 @@ def _budget(
     sides: tuple[_Side, ...],
     declared_sides: tuple[_Side, ...] | None = None,
 ) -> UserFunction:
-    """Build cash on hand with up to two breakpoints and their declaration."""
+    """Build cash on hand with up to three breakpoints and their declaration.
+
+    The third one is a kink.
+    """
 
     @lcm.piecewise_affine(
         output="resources",
@@ -120,7 +124,10 @@ def _budget(
         breakpoints=tuple(
             lcm.affine_breakpoint(threshold=threshold, kind=kind, equality=side)
             for threshold, kind, side in zip(
-                ("cut", "second_cut"), kinds, declared_sides or sides, strict=False
+                ("cut", "second_cut", "third_cut"),
+                kinds,
+                declared_sides or sides,
+                strict=False,
             )
         ),
     )
@@ -131,10 +138,15 @@ def _budget(
         size: float,
         second_cut: float,
         second_size: float,
+        third_cut: float,
     ) -> FloatND:
         cash = liquid + _INCOME
         for threshold, change, kind, side in zip(
-            (cut, second_cut), (size, second_size), kinds, sides, strict=False
+            (cut, second_cut, third_cut),
+            (size, second_size, 0.0),
+            kinds,
+            sides,
+            strict=False,
         ):
             cash = cash + _change(
                 liquid=liquid,
@@ -156,6 +168,8 @@ def _model(
     further_axis: _FurtherAxis = "none",
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never",
     probe_failure: Literal["reject", "assume_declared"] = "reject",
+    highest_savings: float = 26.0,
+    helpers: frozendict[str, UserFunction] = _NO_HELPERS,
 ) -> Model:
     liquid = LinSpacedGrid(start=start, stop=_STOP, n_points=_N_LIQUID)
     labels = DiscreteGrid(category_class=_Label)
@@ -177,13 +191,16 @@ def _model(
             "resources": budget,
             "savings": _savings,
             "inverse_marginal_utility": _inverse_marginal_utility,
+            **helpers,
         },
         constraints={
             "borrowing_limit": post_decision_lower_bound(margin=_MARGIN, lower=start)
         },
         liquid=_MARGIN,
         solver=NBEGM(
-            savings_grid=LinSpacedGrid(start=start, stop=26.0, n_points=1601),
+            savings_grid=LinSpacedGrid(
+                start=start, stop=highest_savings, n_points=1601
+            ),
             probe_schedule=probe_schedule,
             probe_failure=probe_failure,
         ),
@@ -201,7 +218,12 @@ def _model(
 
 
 def _params(
-    *, cut: float, size: float, second_cut: float = 9.03, second_size: float = -0.5
+    *,
+    cut: float,
+    size: float,
+    second_cut: float = 9.03,
+    second_size: float = -0.5,
+    third_cut: float = 16.0,
 ) -> UserParams:
     return {
         "discount_factor": _DISCOUNT,
@@ -211,6 +233,7 @@ def _params(
                 "size": size,
                 "second_cut": second_cut,
                 "second_size": second_size,
+                "third_cut": third_cut,
             }
         },
     }
@@ -239,11 +262,16 @@ def _cash(
     size: float,
     second_cut: float = 9.03,
     second_size: float = -0.5,
+    third_cut: float = 16.0,
 ) -> np.ndarray:
     """Cash on hand written with NumPy, independent of the model function."""
     cash = np.asarray(liquid, dtype=float) + _INCOME
     for threshold, change, kind, side in zip(
-        (cut, second_cut), (size, second_size), kinds, sides, strict=False
+        (cut, second_cut, third_cut),
+        (size, second_size, 0.0),
+        kinds,
+        sides,
+        strict=False,
     ):
         if kind == "continuous_kink":
             cash = cash - _KINK_SLOPE * np.maximum(liquid - threshold, 0.0)
@@ -253,9 +281,11 @@ def _cash(
     return cash
 
 
-def _last_value(*, cash: np.ndarray, start: float = 1.0) -> np.ndarray:
-    """Maximum of `log(cash - s) + discount * slope * s` over `start <= s < cash`."""
-    savings = np.maximum(start, cash - 1.0 / (_DISCOUNT * _BEQUEST_SLOPE))
+def _last_value(
+    *, cash: np.ndarray, start: float = 1.0, highest_savings: float = 26.0
+) -> np.ndarray:
+    """Maximum of `log(cash - s) + discount * slope * s` over the affordable savings."""
+    savings = np.clip(cash - 1.0 / (_DISCOUNT * _BEQUEST_SLOPE), start, highest_savings)
     return np.log(cash - savings) + _DISCOUNT * _BEQUEST_SLOPE * savings
 
 
@@ -276,6 +306,7 @@ def _solved(*, model: Model, params: UserParams, period: int = 1) -> np.ndarray:
         ("inner node", 0, 1.4),
         ("inner node", 0, -1.4),
         ("inner node", 1, -1.4),
+        ("last node", -1, -1.4),
         ("last node", 0, -1.4),
     ],
 )
@@ -452,3 +483,171 @@ def test_a_threshold_between_two_jumps_gets_a_budget_of_its_own() -> None:
         )
     )
     np.testing.assert_allclose(got, expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("spacings", [2, 3, 4, 16])
+def test_saving_into_a_narrow_interval_between_two_jumps(spacings: int) -> None:
+    """A transfer paid only between two close jumps is reached by saving in between.
+
+    With a further state the solution holds the value on both sides of each jump, so no
+    grid point has to lie in the interval.
+    """
+    dtype = canonical_float_dtype()
+    cut = float(dtype(5.005))
+    size = 8.0
+    breakpoints = {
+        "cut": cut,
+        "size": size,
+        "second_cut": cut + spacings * float(np.spacing(dtype(cut))),
+        "second_size": -size,
+    }
+    sides: tuple[_Side, ...] = ("above", "above")
+    got = _solved(
+        model=_model(
+            budget=_budget(kinds=("jump", "jump"), sides=sides),
+            further_axis="state",
+        ),
+        params=_params(**breakpoints),
+        period=0,
+    )
+    liquid = _liquid_nodes(start=1.0)
+    cash = _cash(liquid=liquid, kinds=("jump", "jump"), sides=sides, **breakpoints)
+    savings = np.sort(np.append(np.linspace(1.0, 26.0, 20_001), cut))
+    continuation = _last_value(
+        cash=_cash(liquid=savings, kinds=("jump", "jump"), sides=sides, **breakpoints)
+    )
+    consumption = cash[:, None] - savings
+    expected = np.where(
+        consumption > 0.0,
+        np.log(np.maximum(consumption, 1e-300)) + _DISCOUNT * continuation,
+        -np.inf,
+    )
+    assert np.any(savings[expected.argmax(axis=1)] == cut)
+    np.testing.assert_allclose(got, expected.max(axis=1), atol=3e-3)
+
+
+@pytest.mark.parametrize("further_axis", ["none", "state", "action"])
+@pytest.mark.parametrize("sides", [("below", "above"), ("above", "below")])
+def test_two_jumps_at_one_threshold_and_a_kink_solve_in_either_order(
+    *, sides: tuple[_Side, _Side], further_axis: _FurtherAxis
+) -> None:
+    """The order in which two jumps of different sides are declared does not matter."""
+    kinds: tuple[_Kind, ...] = ("jump", "jump", "continuous_kink")
+    liquid = _liquid_nodes(start=1.0)
+    cut = float(liquid[40])
+    breakpoints = {"cut": cut, "size": 1.4, "second_cut": cut, "second_size": -0.5}
+    got = _solved(
+        model=_model(
+            budget=_budget(kinds=kinds, sides=(*sides, "above")),
+            further_axis=further_axis,
+        ),
+        params=_params(**breakpoints),
+    )
+    expected = _last_value(
+        cash=_cash(liquid=liquid, kinds=kinds, sides=(*sides, "above"), **breakpoints)
+    )
+    np.testing.assert_allclose(got, expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("further_axis", ["none", "state", "action"])
+@pytest.mark.parametrize("kinds", [("jump",), ("jump", "continuous_kink")])
+def test_the_highest_savings_node_is_a_choice_on_both_sides_of_a_jump(
+    *, kinds: tuple[_Kind, ...], further_axis: _FurtherAxis
+) -> None:
+    """Where the best saving lies above the savings grid, its last node is chosen."""
+    sides: tuple[_Side, ...] = ("above", "above")
+    liquid = _liquid_nodes(start=1.0)
+    got = _solved(
+        model=_model(
+            budget=_budget(kinds=kinds, sides=sides[: len(kinds)]),
+            further_axis=further_axis,
+            highest_savings=4.0,
+        ),
+        params=_params(cut=15.03, size=1.4, second_cut=18.0),
+    )
+    cash = _cash(
+        liquid=liquid, kinds=kinds, sides=sides, cut=15.03, size=1.4, second_cut=18.0
+    )
+    expected = _last_value(cash=cash, highest_savings=4.0)
+    np.testing.assert_allclose(got, expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("further_axis", ["none", "state", "action"])
+def test_two_jumps_one_number_apart_pass_the_check_of_the_sides(
+    further_axis: _FurtherAxis,
+) -> None:
+    """A second jump next to the first one is not read as a wrong declared side.
+
+    The affinity check cannot look between the two and warns.
+    """
+    cut = float(_liquid_nodes(start=1.0)[40])
+    params = _params(
+        cut=cut,
+        size=0.5,
+        second_cut=_shifted(node=canonical_float_dtype()(cut), shift=1),
+        second_size=2.0,
+    )
+    with pytest.warns(UserWarning, match="could not verify"):
+        checked, unchecked = (
+            _solved(
+                model=_model(
+                    budget=_budget(kinds=("jump", "jump"), sides=("above", "above")),
+                    further_axis=further_axis,
+                    probe_schedule=probe_schedule,
+                    probe_failure="assume_declared",
+                ),
+                params=params,
+            )
+            for probe_schedule in ("every_solve", "never")
+        )
+    np.testing.assert_array_equal(checked, unchecked)
+
+
+def _gross(*, liquid: ContinuousState, rate: float, shift: float) -> FloatND:
+    return rate * liquid + shift
+
+
+@lcm.piecewise_affine(
+    output="transfer",
+    variable="gross",
+    breakpoints=(lcm.affine_breakpoint(threshold="limit", kind="jump"),),
+)
+def _transfer(*, gross: FloatND, limit: float, amount: float) -> FloatND:
+    return jnp.where(gross >= limit, amount, 0.0)
+
+
+def _resources_with_transfer(*, liquid: ContinuousState, transfer: FloatND) -> FloatND:
+    return liquid + _INCOME + transfer
+
+
+@pytest.mark.parametrize("rate", [1.0, -1.0, 0.5, 2.0])
+def test_a_node_gets_the_side_that_its_rounded_derived_variable_has(
+    rate: float,
+) -> None:
+    """The test `gross >= limit` decides the transfer, also where `gross` is rounded."""
+    dtype = canonical_float_dtype()
+    liquid = _liquid_nodes(start=1.0)
+    node = liquid[8]
+    # `rate * node + shift` rounds to `limit`, and `(limit - shift) / rate` is not the
+    # node.
+    shift = dtype(rate) * np.nextafter(dtype(16.0), dtype(0.0))
+    limit = dtype(rate) * node + shift
+    assert (limit - shift) / dtype(rate) != node
+    got = _solved(
+        model=_model(
+            budget=_resources_with_transfer,
+            further_axis="state",
+            helpers=frozendict({"gross": _gross, "transfer": _transfer}),
+        ),
+        params={
+            "discount_factor": _DISCOUNT,
+            "working": {
+                "gross": {"rate": rate, "shift": float(shift)},
+                "transfer": {"limit": float(limit), "amount": 4.0},
+            },
+        },
+    )
+    transfer = np.where(dtype(rate) * liquid + shift >= limit, 4.0, 0.0)
+    np.testing.assert_allclose(
+        got, _last_value(cash=liquid + _INCOME + transfer), atol=1e-4
+    )

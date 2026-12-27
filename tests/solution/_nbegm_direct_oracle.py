@@ -636,6 +636,7 @@ def _cell_geometry(
                 cell=cell,
                 dtype=dtype,
                 action_binding=action_binding,
+                liquid_grid=liquid_grid,
             )
             for source in statics.sources
         ],
@@ -668,7 +669,7 @@ def _cell_geometry(
         ]
     )
     published = np.concatenate([liquid_grid, jumps, jumps])
-    sort_order = np.argsort(evaluation_points, kind="stable")
+    sort_order = np.lexsort((published, evaluation_points))
     return _CellGeometry(
         breakpoints=breakpoints,
         jump_positions=jump_positions,
@@ -687,8 +688,13 @@ def _source_preimage(
     cell: Mapping[StateName, jax.Array],
     dtype: WorkingDType,
     action_binding: Mapping[ActionName, IntND],
+    liquid_grid: np.ndarray,
 ) -> float:
-    """One breakpoint's liquid preimage in one cell, ownership resolved."""
+    """One breakpoint's liquid preimage in one cell, ownership resolved.
+
+    A grid node belongs to the side its own coordinate gives it, so the preimage of a
+    jump moves past the nodes that the rounding of the inverse puts on the other side.
+    """
     table = kwargs[source.threshold_param_name]
     if source.threshold_subkey is not None:
         assert isinstance(table, MappingLeaf)
@@ -719,9 +725,43 @@ def _source_preimage(
     intercept = _scalar(derived_of_liquid(jnp.zeros(())))
     preimage = (threshold - intercept) / slope
     liquid_right_owns = (slope > 0.0) == (source.equality_owner == "above")
-    if liquid_right_owns:
+    if not liquid_right_owns:
+        preimage = float(_nextafter(values=preimage, direction=np.inf, dtype=dtype))
+    if source.kind != "jump" or slope == 0.0:
         return preimage
-    return float(_nextafter(values=preimage, direction=np.inf, dtype=dtype))
+    coordinates = np.array(
+        [
+            _scalar(derived_of_liquid(jnp.asarray(node, dtype=dtype)))
+            for node in liquid_grid
+        ]
+    )
+    is_above = (
+        coordinates >= threshold
+        if source.equality_owner == "above"
+        else coordinates > threshold
+    )
+    return _move_past_misplaced_nodes(
+        preimage=preimage,
+        liquid_grid=liquid_grid,
+        is_right=is_above == (slope > 0.0),
+        dtype=dtype,
+    )
+
+
+def _move_past_misplaced_nodes(
+    *,
+    preimage: float,
+    liquid_grid: np.ndarray,
+    is_right: np.ndarray,
+    dtype: WorkingDType,
+) -> float:
+    """The preimage, moved past each node that lies on the wrong side of it."""
+    for node, right in zip(liquid_grid, is_right, strict=True):
+        if right:
+            preimage = min(preimage, float(node))
+        elif node >= preimage:
+            preimage = float(_nextafter(values=node, direction=np.inf, dtype=dtype))
+    return preimage
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -960,10 +1000,16 @@ def _cliff_targets_at_node(
     s_star = (jumps - intercept) / slope
     rounding = np.finfo(dtype).eps * (np.abs(slope * s_star) + abs(intercept))
     margin = 4.0 * rounding / abs(slope)
-    separation = np.abs(s_star[:, None] - s_star[None, :])
-    np.fill_diagonal(separation, np.inf)
-    margin = np.minimum(margin, 0.25 * separation.min(axis=-1))
-    candidates = np.stack([s_star - margin, s_star + margin], axis=-1).reshape(-1)
+    distance = s_star[None, :] - s_star[:, None]
+    gap_below = np.where(distance < 0.0, -distance, np.inf).min(axis=-1)
+    gap_above = np.where(distance > 0.0, distance, np.inf).min(axis=-1)
+    candidates = np.stack(
+        [
+            s_star - np.minimum(margin, 0.25 * gap_below),
+            s_star + np.minimum(margin, 0.25 * gap_above),
+        ],
+        axis=-1,
+    ).reshape(-1)
     valid = (
         (candidates >= savings_grid[0])
         & (candidates <= savings_grid[-1])
@@ -1913,7 +1959,8 @@ def _jump_step_candidates(
     continuous. Each case extends its own affine pieces over the whole grid,
     inverts that continuous map for the Euler roots, and offers the whole chain to
     the query points inside the case (lower-closed, upper-open); it adds one chain of
-    hard-borrowing corners over its own query points. Every finite save-to-cliff
+    corners at the lowest and one at the highest savings node over its own query
+    points. Every finite save-to-cliff
     target is offered as a point candidate at every query point, consuming that
     point's own-interval cash-on-hand minus the target.
     """
@@ -1930,6 +1977,10 @@ def _jump_step_candidates(
         case_grid_interval = np.clip(grid_interval, start, end)
         coh_case_grid = (
             slopes[case_grid_interval] * query_grid + intercepts[case_grid_interval]
+        )
+        edges = (
+            float(slopes[case_grid_interval[0]]),
+            float(slopes[case_grid_interval[-1]]),
         )
         lower = -math.inf if case == 0 else float(breakpoints[start - 1])
         upper = math.inf if case == n_cases - 1 else float(breakpoints[end])
@@ -1948,33 +1999,37 @@ def _jump_step_candidates(
             savings_grid=savings_grid,
             cont_value=continuation.value,
             cont_marginal=continuation.marginal,
-            liquid_of_coh=lambda *, coh, coh_case_grid=coh_case_grid: (
+            liquid_of_coh=lambda *, coh, coh_case_grid=coh_case_grid, ends=edges: (
                 invert_cash_on_hand(
-                    target=coh, coh_grid=coh_case_grid, liquid_grid=query_grid
+                    target=coh,
+                    coh_grid=coh_case_grid,
+                    liquid_grid=query_grid,
+                    edge_slopes=ends,
                 )
             ),
             slope_at=slope_in_case,
             in_case=lambda *, liquid: True,  # noqa: ARG005
             query_range=(lower, upper),
         )
-        previous_liquid = math.nan
-        previous_added = False
-        for point, liquid in enumerate(query_grid):
-            if not lower <= liquid < upper:
-                previous_added = False
-                continue
-            added = _point_candidate(
-                budget=budget,
-                candidates=candidates,
-                liquid=float(liquid),
-                coh=float(coh_case_grid[point]),
-                savings=0.0,
-                cont_value=float(continuation.value[0]),
-                slope=float(slopes[case_grid_interval[point]]),
-                linked_to_previous=previous_added and liquid > previous_liquid,
-            )
-            previous_liquid = float(liquid)
-            previous_added = added
+        for node in (0, -1):
+            previous_liquid = math.nan
+            previous_added = False
+            for point, liquid in enumerate(query_grid):
+                if not lower <= liquid < upper:
+                    previous_added = False
+                    continue
+                added = _point_candidate(
+                    budget=budget,
+                    candidates=candidates,
+                    liquid=float(liquid),
+                    coh=float(coh_case_grid[point]),
+                    savings=float(savings_grid[node]),
+                    cont_value=float(continuation.value[node]),
+                    slope=float(slopes[case_grid_interval[point]]),
+                    linked_to_previous=previous_added and liquid > previous_liquid,
+                )
+                previous_liquid = float(liquid)
+                previous_added = added
     for point, liquid in enumerate(query_grid):
         interval = grid_interval[point]
         point_coh = float(slopes[interval] * liquid + intercepts[interval])
@@ -2155,13 +2210,23 @@ def invert_euler(
 
 
 def invert_cash_on_hand(
-    *, target: float, coh_grid: np.ndarray, liquid_grid: np.ndarray
+    *,
+    target: float,
+    coh_grid: np.ndarray,
+    liquid_grid: np.ndarray,
+    edge_slopes: tuple[float, float] | None = None,
 ) -> float:
     """Liquid value whose cash-on-hand equals `target`.
 
-    Piecewise linear through the grid nodes, continued along the end brackets'
-    secants outside the grid.
+    Piecewise linear through the grid nodes, continued outside the grid along the
+    budget's slopes at the end nodes, or along the end brackets' secants without them.
     """
+    if edge_slopes is not None and not coh_grid[0] <= target <= coh_grid[-1]:
+        edge = 0 if target < coh_grid[0] else -1
+        if edge_slopes[edge] > 0.0:
+            return float(
+                liquid_grid[edge] + (target - coh_grid[edge]) / edge_slopes[edge]
+            )
     if target < coh_grid[0]:
         lower, upper = 0, 1
     elif target > coh_grid[-1]:

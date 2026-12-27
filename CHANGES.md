@@ -12,10 +12,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   a state besides liquid wealth, a single jump was enough. Refining the grids did not
   help, and the error spread to other grid points in earlier periods. A value could also
   be too high with a jump on a grid point, or with two breakpoints close to the first
-  grid point. Solve such models again. Models without a declared jump do not change.
+  grid point. Solve such models again. Models without a declared jump keep their values,
+  except where a kink lies one floating-point step above the lowest grid point, or two
+  kinks lie one step apart. There the solver could read the slope on the wrong side of
+  the kink, which moves cash on hand at that grid point by about one step. This is
+  visible only if cash on hand is itself close to zero.
+- With a state besides liquid wealth and a jump, `NBEGM` never offered the highest point
+  of the savings grid. Values were too low wherever the best saving is at or above that
+  point.
+- If the jump is declared in a variable that is computed from liquid wealth, a grid point
+  next to the threshold could be solved on the wrong side because of rounding. The side
+  now follows from the variable at the grid point, as in a simulation.
 - With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
   all values were NaN. It now solves such models. Two jumps at the same threshold no
-  longer give wrong values in earlier periods.
+  longer give wrong values in earlier periods, and two such jumps with different sides
+  can be declared in either order.
 - In regimes whose only state is liquid wealth, `NBEGM` ignored
   `affine_breakpoint(equality="below")` and solved the threshold itself with the budget
   above the jump. It now uses the declared side. This changes the value at a grid point
