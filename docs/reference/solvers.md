@@ -543,7 +543,8 @@ NBEGM(
 `jump_read` selects topology-preserving one-sided continuation reads or a faster bridged
 finite-grid read. `probe_failure="assume_declared"` turns an unexecutable structural
 probe into an author assertion and warning; it does not relax the mathematical
-prerequisite. The structural probes run only when `probe_schedule` selects them:
+prerequisite. The structural probes check, among other things, that a budget puts the
+threshold of each jump on the side that its `equality` declares. They run only when `probe_schedule` selects them:
 `"never"` (the default) skips them, `"first_solve"` runs them once per model and
 `"every_solve"` on every parameter draw.
 

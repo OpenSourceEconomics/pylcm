@@ -388,8 +388,11 @@ The numerical checks fired at solve / simulate time live outside `regime_buildin
 - `_lcm/transition_checks.py` runs from `Model.solve()` / `Model.simulate()` before
   backward induction starts. It evaluates the regime and state transition functions on
   the regime's grid Cartesian product and verifies output shape, [0, 1] range, and
-  sum-to-1. Numerical checks are gated by `runtime_checks` because the Cartesian product
-  can blow up on models with many continuous-grid-dependent stochastic states.
+  sum-to-1. A product that does not fit one block of source cells is evaluated in
+  blocks, each reduced to its flags before the next, so that memory is bounded by one
+  block; under a device-memory budget the widest admitted block is used. Numerical
+  checks are gated by `runtime_checks` because their run time grows with the product,
+  which can blow up on models with many continuous-grid-dependent stochastic states.
 - `_lcm/solution/validate_V.py` runs *during* backward induction (after each period in
   `backward_induction.py`, and once on the V handed to `simulate.py`). On NaN it invokes
   the diagnostic-intermediates closure built in `regime_building/diagnostics.py` to
@@ -749,9 +752,11 @@ Its manifest is JSON; every value or artifact leaf is a separately addressed num
 dataset whose checksum binds its logical address, shape, dtype, and bytes. The archive
 serializes no Python implementation. `load_solution` checks the manifest and exact
 format/solution/solver-interface versions, then returns lazy handles that reopen the
-archive and verify a leaf before caching it. A whole-archive checksum pass deliberately
-does not change load state. Plugin PyTrees are reconstructed only from an installed
-route's model-authoritative template.
+archive and verify a leaf before caching it. A simulation does not fill these caches
+with values: it reads them through the view that values stored off the device use, from
+pinned host memory or, when `value_storage` is a directory, from the archive. A
+whole-archive checksum pass deliberately does not change load state. Plugin PyTrees are
+reconstructed only from an installed route's model-authoritative template.
 
 Persistence is a per-artifact decision. `ArtifactDescriptor.persistence` is
 `MODEL_VERIFIABLE` only when another model process can independently rebuild the

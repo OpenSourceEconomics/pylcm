@@ -1918,15 +1918,18 @@ def _validate_model_query_spec(
         if query_constraints is not None
         else None
     )
-    functions = regime.solution.continuation_functions
-    if query_constraints is not None:
-        functions = cast(
-            "EconFunctionsMapping",
-            resolve_periodized_nodes(
-                mapping=frozendict({**query_constraints, **functions}),
-                period=regime.active_periods[0],
+    functions = cast(
+        "EconFunctionsMapping",
+        resolve_periodized_nodes(
+            mapping=frozendict(
+                {
+                    **(query_constraints or {}),
+                    **regime.solution.continuation_functions,
+                }
             ),
-        )
+            period=regime.active_periods[0],
+        ),
+    )
     validate_query_evaluator_authority(
         spec=expected,
         functions=functions,

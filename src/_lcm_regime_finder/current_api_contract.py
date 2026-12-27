@@ -27,7 +27,7 @@ NATIVE_SCHEDULE_TYPES = frozenset(name for name in NATIVE_INPUT_TYPES
     if name.startswith(('_lcm.regime_building.schedules.', '_lcm.regime_building.transition_support.'))
     or name == 'lcm.transition.StochasticTransition')
 
-_TRANSITION_FILE = '1b88bfdfac2ce90de96dd79c8ffa3a87a940c66264684593373e8add1dea9fba'
+_TRANSITION_FILE = '82df52f04dc6501b8f09371c5d40fcc4bb57e7baaf2cdaa9edd12d868d1bc236'
 # Schedule files whose `_PeriodDispatch` and `_ProbabilityConstant` are identical.
 # The second counts every period a gated source reads in `gated_source_periods`; the
 # third lands each edge at its target's next occurrence in `resolve_demand`; the
@@ -89,7 +89,8 @@ _AUTHORITIES = frozendict({
           '6b61c1555294edd1251709de1a6e3a98bee71bdbadc6675132ea003c098dfa35',
           'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
           '243b20c3974aef2f46327ccd2c9c40f2886ddd4b8dba0eb1711295ebe6d47a0c',
-          '6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d')),
+          '6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d',
+          '4a87693f46e3f852d1ecd13c97cf68eb56f0cf7f5abe02a5ee999dabfa1dfaab')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -126,6 +127,8 @@ _NATIVE_CALL_SOURCES = frozendict({
         ('a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d',
+         'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
+        ('4a87693f46e3f852d1ecd13c97cf68eb56f0cf7f5abe02a5ee999dabfa1dfaab',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),

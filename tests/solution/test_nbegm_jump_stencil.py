@@ -9,8 +9,10 @@ Each side's stencil must stay within the interval bounded by the adjacent cliffs
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from _lcm.egm.nbegm_step import (
+    EqualityOwner,
     _boundary_targeting_coh,
     _bounded_limit_above,
     _bounded_limit_below,
@@ -62,6 +64,45 @@ def test_jump_aware_interp_below_side_does_not_bridge_previous_jump() -> None:
         )
     )
     np.testing.assert_allclose(out, [50.0], atol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("equality_owner", "query", "expected"),
+    [("otherwise", 3.5, 12.5), ("when", 2.5, 6.5)],
+)
+def test_jump_aware_interp_uses_the_value_of_a_node_on_the_cliff(
+    *, equality_owner: EqualityOwner, query: float, expected: float
+) -> None:
+    """The side that owns a cliff on a node reads the node's own value there.
+
+    On that side the squares 4, 9 and 16 belong to the nodes 2, 3 and 4, and the read
+    halfway between two of them is their mean.
+    """
+    grid = jnp.arange(7.0)
+    in_owner = grid >= 3.0 if equality_owner == "otherwise" else grid <= 3.0
+    values = jnp.where(in_owner, grid**2, 100.0)
+    out = _jump_aware_interp(
+        query=jnp.asarray([query]),
+        grid=grid,
+        values=values,
+        breakpoints=jnp.asarray([3.0, 9.0]),
+        equality_owner=equality_owner,
+    )
+    np.testing.assert_allclose(np.asarray(out), [expected], atol=1e-6)
+
+
+def test_limit_below_a_cliff_uses_a_node_on_the_previous_cliff() -> None:
+    """A node on the lower cliff belongs to the interval above that cliff."""
+    grid = jnp.arange(7.0)
+    values = jnp.where(grid >= 2.0, 10.0 * grid, 0.0)
+    out = _bounded_limit_below(
+        grid=grid,
+        values=values,
+        limit=jnp.asarray(3.5),
+        prev_limit=jnp.asarray(2.0),
+        n=7,
+    )
+    np.testing.assert_allclose(float(out), 35.0, atol=1e-5)
 
 
 def test_bounded_limit_below_uses_only_nodes_above_the_previous_cliff() -> None:

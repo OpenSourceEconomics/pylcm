@@ -211,6 +211,7 @@ def test_an_unresolvable_joint_argument_is_refused_in_debug() -> None:
     with pytest.raises(InvalidStateTransitionProbabilitiesError) as excinfo:
         _evaluate_joint_weights(
             func=_weights,
+            weight_names=("match",),
             state_action_space=StateActionSpace(
                 states=frozendict({}),
                 discrete_actions=frozendict({}),

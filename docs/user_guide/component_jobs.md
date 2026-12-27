@@ -36,12 +36,13 @@ model = Model(
 )
 ```
 
-This route requires one invariant discrete state, width one, carried by every regime,
-and the `BLOCK_MAJOR` schedule. Combined solve/simulation also requires the forward
-phase to group agents by that state. The other admission restrictions in the linked
-tuning guide still apply. A device-memory budget holds for each job: the job solves and
-simulates one code at a time within it. The collector needs the same number of agents
-per chunk from every job. Jobs with the same budget and population plan the same number.
+This route requires one invariant discrete state, width one, carried by every
+non-terminal regime on a discrete grid, and the `BLOCK_MAJOR` schedule. Combined
+solve/simulation also requires the forward phase to group agents by that state. The
+other admission restrictions in the linked tuning guide still apply. A device-memory
+budget holds for each job: the job solves and simulates one code at a time within it.
+The collector needs the same number of agents per chunk from every job. Jobs with the
+same budget and population plan the same number.
 
 Use the same model, parameters, precision and pylcm build for planning, workers and
 collection. Workers and the collector must also match their recorded execution choices:

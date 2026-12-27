@@ -36,11 +36,10 @@ def test_cliff_candidates_recover_the_save_to_cliff_payoff(
 ) -> None:
     """A 12-node solve recovers the cliff payoff its nodes alone forfeit.
 
-    With savings-node candidates only, the coarse solve sits far below the
-    720-node solve at the states whose optimum is save-to-cliff; the explicit
-    cliff candidates close most of that gap (the remainder is the coarse
-    grid's smooth-EGM resolution), and they never lower the value anywhere —
-    the envelope only gains candidates.
+    With savings-node candidates only, the coarse solve sits below the 720-node
+    solve at the states whose optimum is save-to-cliff; the explicit cliff
+    candidates close nearly all of that gap there, and they never lower the value
+    anywhere — the envelope only gains candidates.
     """
     dense = _solve_alive_p0(n_savings=720)
     with_candidates = _solve_alive_p0(n_savings=12)
@@ -55,8 +54,8 @@ def test_cliff_candidates_recover_the_save_to_cliff_payoff(
 
     improvement = with_candidates - nodes_only
     assert improvement.min() >= -1e-9
-    assert improvement.max() > 0.4
+    assert improvement.max() > 0.05
 
     hugger = np.unravel_index(improvement.argmax(), improvement.shape)
-    assert abs(nodes_only[hugger] - dense[hugger]) > 0.7
-    assert abs(with_candidates[hugger] - dense[hugger]) < 0.35
+    assert abs(nodes_only[hugger] - dense[hugger]) > 0.05
+    assert abs(with_candidates[hugger] - dense[hugger]) < 0.01

@@ -46,6 +46,22 @@ def test_the_margin_never_reaches_a_neighbouring_cliff(dtype: DTypeLike) -> None
     np.testing.assert_array_less(np.asarray(margin), 0.25 * 1e-3 + 1e-12)
 
 
+@pytest.mark.usefixtures("x64_enabled")
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_the_margin_passes_cliffs_at_one_threshold_together(dtype: DTypeLike) -> None:
+    """Jumps at one threshold, or one number apart, are stepped past as one cliff."""
+    first = jnp.asarray(10.0, dtype=dtype)
+    s_star = jnp.stack([first, first, jnp.nextafter(first, jnp.asarray(11, dtype))])
+    margin = cliff_target_margin(
+        s_star=s_star,
+        slope=jnp.asarray(1.0, dtype=dtype),
+        intercept=jnp.asarray(0.0, dtype=dtype),
+        dtype=dtype,
+    )
+    assert float(jnp.max(s_star - margin)) < float(s_star[0])
+    assert float(jnp.min(s_star + margin)) > float(s_star[2])
+
+
 def _relative_margin_in_eps(dtype: DTypeLike) -> float:
     """Displacement as a share of `s_star`, expressed in units of the dtype's eps."""
     slope = jnp.asarray(1.0, dtype=dtype)

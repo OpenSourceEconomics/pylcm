@@ -5,6 +5,47 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NBEGM` values at and next to a jump
+
+- `NBEGM` gave too low a value at a grid point on a declared jump, or close to it, if
+  the budget declares more than one breakpoint and at least one of them is a jump. With
+  a state besides liquid wealth, a single jump was enough. Refining the grids did not
+  help, and the error spread to other grid points in earlier periods. A value could also
+  be too high with a jump on a grid point, or with two breakpoints close to the first
+  grid point. Solve such models again. Models without a declared jump do not change.
+- With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
+  all values were NaN. It now solves such models. Two jumps at the same threshold no
+  longer give wrong values in earlier periods.
+- In regimes whose only state is liquid wealth, `NBEGM` ignored
+  `affine_breakpoint(equality="below")` and solved the threshold itself with the budget
+  above the jump. It now uses the declared side. This changes the value at a grid point
+  that lies exactly on such a jump.
+- `NBEGM` can now find a budget that contradicts the declared side of a jump, for example
+  `liquid <= limit` without `equality="below"`, and stops with an error that names the
+  side to declare. The check belongs to the checks that `probe_schedule` selects, so it
+  is off by default. Set `probe_schedule="first_solve"` to run it once per model.
+
+### The checks of transition probabilities use less memory
+
+- `solve`, `simulate` and `validate_transitions` check the transition probabilities of
+  regimes, states and joint draws in every cell of the grids a law reads. They used to
+  compute the probabilities of all these cells at once, which could take more memory
+  than the solve itself. A law with more than 16,384 cells is now checked in blocks of
+  cells, so the memory no longer grows with the number of cells. The same models are
+  accepted and refused. For such a law, the message lists the failing cells of the first
+  block that has any.
+- With a device-memory budget, the checks use the widest blocks the budget admits. They
+  used to refuse a model if the probabilities of all cells did not fit.
+
+### The block-major schedule accepts a terminal regime without the blocked state
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR`, a terminal regime no longer has to carry
+  the state named in `invariant_block_widths`. Death with a value that does not depend
+  on the preference type, for example, needs no payoff that reads the type and ignores
+  it. The result holds one value of such a regime for all types. Values and simulated
+  panels equal those of the default schedule. Every non-terminal regime must still carry
+  the state.
+
 ### A standard deviation of zero or below in a process
 
 - Every process refuses a negative or non-finite standard deviation, in the model and in
@@ -51,6 +92,51 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   read a parameter. The solve gives the values of the model with fixed parameters. As
   the reference for solvers says, `simulate` then chooses from the regime's action grid
   instead of the solved policy.
+
+### Simulating from a loaded solution needs less device memory
+
+- `simulate` with a solution from `load_solution` used to place all values on the device,
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
+  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  values are larger than the device can be simulated. Simulated panels do not change.
+- The values are read from the archive once, into pinned host memory. If `value_storage`
+  is a directory, each simulation reads them from the archive instead. The archive must
+  then stay in place, and a damaged value stops the simulation when it is read.
+- Simulating no longer marks the values of the loaded solution as loaded.
+
+### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
+
+- `ExecutionConfig(axis_widths={"agent": k})` now simulates chunks of `k` agents under a
+  device-memory budget, rounded up to a multiple of the agent devices, as it already did
+  without a budget. The planner used to try all agents at once and then larger chunks
+  than `k`, and compiled every program again for each of them.
+- If `k` does not fit, `simulate` raises an `ExecutionPlanningError` with the required
+  bytes and the budget. It used to narrow the action product instead. To get such a
+  simulation back, fix a smaller agent width, or fix or cap `"action_product"`.
+- `axis_width_ceilings={"agent": k}` now caps the chunk under a budget too. It used to cap
+  only the inner agent width.
+- With `simulation_sharding="agents"`, both values count agents over all devices.
+- Without either, the same widths are chosen as before, but a candidate that does not fit
+  is given up at its first program over the budget. The refusal is logged at
+  `log_level="progress"` with the widths, the program, its bytes and the budget.
+
+### Age-specialized member utilities and borrowing limits
+
+- An `AgeSpecializedFunction` now works as a member's utility in a `CollectiveUtility`,
+  also inside `Phased`. `Model(...)` used to accept it, and `solve` stopped with an
+  `InvalidParamsError` about the parameters `args` and `kwargs`.
+- An `AgeSpecializedFunction` now works as the `lower` argument of
+  `post_decision_lower_bound` in a model with a discrete state or a stochastic process.
+  `Model(...)` used to stop with an error about "a different producer". The same error
+  is gone for an ordinary `lower` function that reads a state declared with
+  `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+- With the `EGM` solver, `lower` may now be an `AgeSpecializedFunction` or read a function
+  that is one. `solve` used to stop with a `TypeError` about "canonical model authority".
+- `Model(...)` now refuses an `AgeSpecializedFunction` as a Koopmans aggregator, a Pareto
+  weight, or a function in a `JointTransition`, a `Gate` or a `CompositionAction`. The
+  error names the place and says to write a function that reads `age` instead. Such a model
+  used to stop with an error that did not say so, for example one in `solve` about the
+  parameters `args` and `kwargs`.
 
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
@@ -784,7 +870,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   the action product. Splitting agents adds no reduction, while a narrow action block
   reduces the product in many sequential blocks and loses the structure of the action
   grids, which can make a simulation several times slower.
-- Chunk receipts report `frontier_version=4`.
 
 ### An argument naming another regime's state or action is refused
 

@@ -178,6 +178,7 @@ def test_discrete_schedule_returns_the_reads_of_each_branch_in_order() -> None:
             discrete_actions=(("work", (0, 1)),),
             threshold_param_names=("limit",),
             breakpoint_kinds=("jump",),
+            equality_owners=("above",),
         ),
         taste_shock_scale=0.0,
         envelope_arithmetic="ordinary",

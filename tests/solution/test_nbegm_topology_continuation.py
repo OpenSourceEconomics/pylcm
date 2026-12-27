@@ -1,22 +1,13 @@
-"""Acceptance target for the topology-preserving continuation read.
+"""The topology-preserving continuation read agrees with dense brute.
 
 A NBEGM regime whose child value carries a recurring jump (next period's
 budget has the same cliff) must read that child value without averaging
 across the cliff: a query on the cliff's bad side must see the bad side's
-continuation. The side-faithful read delivers that; full agreement with
-dense brute additionally needs the parent's candidate set to contain the
-save-to-cliff action, whose optimum can fall strictly between savings
-nodes.
-
-Until that off-grid candidate lands this is an xfail (strict): the
-remaining residual is savings-grid resolution at the cliff preimage,
-documented in `test_nbegm_jump_ride_along_recurring_is_resolution_limited`.
-When the candidate lands, this test flips to XPASS and that residual test
-retires.
+continuation. The best choice then can lie between two savings nodes, on
+either side of the cliff, and the solve has to agree with dense brute there.
 """
 
 import numpy as np
-import pytest
 
 from tests.test_models import nbegm_jump_ride_along_toy as toy
 
@@ -26,14 +17,6 @@ _CLIFF_BY_KIND = (15.0 - 1.0, 15.0 - 4.0)
 _EDGE = (_LIQUID > 1.5) & (_LIQUID < 27.0)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "the optimal save-to-cliff action can fall between savings nodes; "
-        "closing this needs an explicit candidate at each child breakpoint "
-        "preimage in savings space"
-    ),
-)
 def test_recurring_jump_period_matches_brute_with_side_faithful_read() -> None:
     """Deep-period NBEGM equals dense brute across each slice's cliff."""
     brute_model = toy.build_model(

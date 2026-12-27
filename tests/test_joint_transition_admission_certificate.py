@@ -328,7 +328,9 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     weights = _definition(tree=tree, name="_evaluate_joint_weights")
     weights_source = ast.unparse(weights)
     if (
-        "function = partial(_joint_weight_law, grid_names=tuple((name for name in inspect.signature(func).parameters if name in grid_args)), func=func)"
+        "grid_names = tuple((name for name in inspect.signature(func).parameters if name in grid_args))"
+        not in weights_source
+        or "function = partial(_joint_weight_law, grid_names=grid_names, func=func)"
         not in weights_source
     ):
         errors.append("joint weight evaluator must bind its complete producer")
@@ -336,8 +338,8 @@ def _joint_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
     if len(admitted) != 1 or _keyword(call=admitted[0], name="memory") != "memory":
         errors.append("joint weight mapping must use admitted producer")
     if (
-        "n_cells = prod((array.size for array in grid_args.values())) if grid_args "
-        "else None" not in weights_source
+        "return (produced, _n_rows(block_args) if block_args else None, memory)"
+        not in weights_source
     ):
         errors.append("joint source-cell count must derive from declared grid shapes")
 
@@ -371,8 +373,8 @@ def test_joint_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_transition_sequence",
-            "    memory = validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )",
-            "    memory = validate_joint_transitions_all_periods(\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=None,\n    )",
+            "    memory = validate_joint_transitions_all_periods(\n        producers=simulation_producers,\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=memory,\n    )",
+            "    memory = validate_joint_transitions_all_periods(\n        producers=simulation_producers,\n        regimes=regimes,\n        flat_params=flat_params,\n        ages=ages,\n        logger=logger,\n        summary=summary,\n        process_grid_resolver=process_grid_resolver,\n        memory=None,\n    )",
             "transition sequence must forward memory to joint validation",
         ),
         (
@@ -527,8 +529,8 @@ def test_joint_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_evaluate_joint_weights",
-            "n_cells = prod(array.size for array in grid_args.values()) if grid_args else None",
-            "n_cells = 0 if grid_args else None",
+            "_n_rows(block_args) if block_args else None",
+            "0 if block_args else None",
             "joint source-cell count must derive from declared grid shapes",
         ),
         (

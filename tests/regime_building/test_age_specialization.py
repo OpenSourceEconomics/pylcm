@@ -9,6 +9,10 @@ Two contracts, promoted from the Pro-review counterexample RT1:
   specialized-transition compositions v1 does not support.
 """
 
+import re
+from collections.abc import Callable
+from typing import TypedDict
+
 import jax.numpy as jnp
 import pytest
 
@@ -22,10 +26,51 @@ from _lcm.user_regime_validation import (
     _validate_law_consistency,
     _validate_logical_consistency,
 )
+from lcm import (
+    AgeGrid,
+    AgeRange,
+    CollectiveUtility,
+    Decoupled,
+    Gate,
+    JointTransition,
+    LinearAggregator,
+    LinSpacedGrid,
+    MemberRoute,
+    Model,
+    ParetoObjective,
+    Phased,
+    ProjectedRegimeValue,
+    Regime,
+    Transition,
+    categorical,
+    fixed_transition,
+)
+from lcm.composition_actions import (
+    CompositionAction,
+    Consent,
+    Counterparty,
+    Destination,
+    MutualConsent,
+    PCOnActions,
+    Transfer,
+)
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
-from lcm.transition import AgeSpecializedFunction, StochasticTransition
-from lcm.typing import Float1D, FloatND
+from lcm.transition import (
+    AgeSpecializedFunction,
+    ByAge,
+    PeriodSpecializedFunction,
+    StochasticTransition,
+)
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    Float1D,
+    FloatND,
+    ScalarInt,
+    UserFunction,
+)
 from tests.mock_regime import MockRegime
 
 
@@ -335,4 +380,355 @@ def test_a_node_disagreement_names_the_offending_values() -> None:
             regime_name="working",
             solve_nodes=_table({0: {"illiquid": _nodes(0.0, 1.0, 2.0)}}),
             simulate_axes=_table({0: {"illiquid": _nodes(0.0, 1.0, 9.0)}}),
+        )
+
+
+@categorical(ordered=False)
+class _LifeRegimeId:
+    start: ScalarInt
+    couple: ScalarInt
+    single: ScalarInt
+    couple_end: ScalarInt
+    single_end: ScalarInt
+
+
+def _log_utility(consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _final_utility(wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _one() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _wealth_is_positive(wealth: ContinuousState) -> BoolND:
+    return wealth > 0
+
+
+def _same_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _draws() -> FloatND:
+    return jnp.array([0.0, 1.0])
+
+
+def _draw_probabilities() -> FloatND:
+    return jnp.array([0.5, 0.5])
+
+
+def _wealth_after_draw(*, wealth: ContinuousState, draw: FloatND) -> ContinuousState:
+    return wealth + draw
+
+
+def _same_wealth_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _same_wealth
+
+
+def _age_signature(age: float) -> float:
+    return age
+
+
+_MARKER = AgeSpecializedFunction(build=_same_wealth_at_age, signature=_age_signature)
+
+
+def _single_end_draw(
+    *,
+    support: UserFunction = _draws,
+    probabilities: Callable[..., FloatND] = _draw_probabilities,
+    output: UserFunction = _wealth_after_draw,
+) -> JointTransition:
+    return JointTransition(
+        support_size=2,
+        support=support,
+        probabilities=probabilities,
+        outputs={"wealth": output},
+    )
+
+
+def _couple_gate(
+    *,
+    predicate: UserFunction = _wealth_is_positive,
+    fallback: UserFunction = _same_wealth,
+    simulated_fallback: UserFunction = _same_wealth,
+) -> Gate:
+    return Gate(
+        predicate=predicate,
+        routes={
+            "self": MemberRoute(
+                target_member="f",
+                fallback=Phased(
+                    solve=ProjectedRegimeValue(
+                        regime="single", projection={"wealth": fallback}
+                    ),
+                    simulate=ProjectedRegimeValue(
+                        regime="single", projection={"wealth": simulated_fallback}
+                    ),
+                ),
+            )
+        },
+    )
+
+
+def _separation(
+    *,
+    projection: UserFunction = _same_wealth,
+    simulated_projection: UserFunction = _same_wealth,
+    adjustment: UserFunction = _one,
+    available: UserFunction = _wealth_is_positive,
+    transfer: UserFunction | None = None,
+) -> CompositionAction:
+    destination = Destination(
+        regime="single",
+        projection=Phased(
+            solve={"wealth": projection}, simulate={"wealth": simulated_projection}
+        ),
+        utility_adjustment=adjustment,
+    )
+    return CompositionAction(
+        rule=PCOnActions()
+        if transfer is None
+        else MutualConsent(
+            transfer=Transfer(
+                name="share",
+                candidates=LinSpacedGrid(start=0.0, stop=1.0, n_points=3),
+                default=transfer,
+                increasing_favours="f",
+            )
+        ),
+        available=available,
+        destinations={"f": destination, "m": destination},
+    )
+
+
+def _marriage_with_marked_counterparty() -> CompositionAction:
+    return CompositionAction(
+        destinations={
+            "self": Destination(
+                regime="couple", role="f", projection={"wealth": _same_wealth}
+            )
+        },
+        rule=Consent(
+            counterparty=Counterparty(
+                regime="single", role="m", projection={"wealth": _MARKER}
+            )
+        ),
+    )
+
+
+def _build_life_model(
+    *,
+    model_aggregator: UserFunction = LinearAggregator(),
+    couple_aggregator: UserFunction
+    | Phased
+    | Decoupled
+    | dict[str, UserFunction]
+    | None = None,
+    weight: UserFunction = _one,
+    gate: Gate | None = None,
+    separation: CompositionAction | None = None,
+    marriage: CompositionAction | None = None,
+    draw: JointTransition | Phased | None = None,
+) -> Model:
+    """A single person who may form a couple, which may separate."""
+    wealth = LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+    actions = {"consumption": LinSpacedGrid(start=0.5, stop=1.0, n_points=3)}
+    return Model(
+        regimes={
+            "start": Regime(
+                states={"wealth": wealth},
+                actions=actions,
+                state_transitions={"wealth": fixed_transition("wealth")},
+                functions={"utility": _log_utility},
+                composition_action=marriage,
+            ),
+            "couple": Regime(
+                states={"wealth": wealth},
+                actions=actions,
+                state_transitions={"wealth": fixed_transition("wealth")},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _log_utility, "m": _log_utility},
+                        tie_order=("f", "m"),
+                        objective=ParetoObjective(weights={"f": weight, "m": 1.0}),
+                    )
+                },
+                koopmans_aggregator=couple_aggregator,
+                composition_action=separation or _separation(),
+            ),
+            "single": Regime(
+                states={"wealth": wealth},
+                actions=actions,
+                functions={"utility": _log_utility},
+                joint_transitions={"single_end": {"draw": draw or _single_end_draw()}},
+            ),
+            "couple_end": Regime(
+                states={"wealth": wealth},
+                functions={
+                    "utility": CollectiveUtility(
+                        utilities={"f": _final_utility, "m": _final_utility},
+                        tie_order=("f", "m"),
+                    )
+                },
+            ),
+            "single_end": Regime(
+                states={"wealth": wealth}, functions={"utility": _final_utility}
+            ),
+        },
+        regime_id_class=_LifeRegimeId,
+        koopmans_aggregator=model_aggregator,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "start"},
+        edges={
+            "start": Transition(
+                law=ByAge(
+                    cases={
+                        AgeRange(exclusive_stop=1): {
+                            "couple": StochasticTransition(func=_one)
+                        }
+                    }
+                ),
+                gates={"couple": gate or _couple_gate()},
+            ),
+            "couple": {"couple_end": 1},
+            "single": {"single_end": 1},
+        },
+    )
+
+
+class _LifeDeclarations(TypedDict, total=False):
+    """The slot of `_build_life_model` a case fills."""
+
+    model_aggregator: UserFunction
+    couple_aggregator: UserFunction | Phased | Decoupled | dict[str, UserFunction]
+    weight: UserFunction
+    gate: Gate
+    separation: CompositionAction
+    marriage: CompositionAction
+    draw: JointTransition | Phased
+
+
+_COUPLE = "regimes['couple']"
+_SEPARATION = f"{_COUPLE}.composition_action"
+_MARRIAGE = "regimes['start'].composition_action"
+_GATE = "edges['start'].gates['couple']"
+_DRAW = "regimes['single'].joint_transitions['single_end']['draw']"
+
+
+@pytest.mark.parametrize(
+    ("declarations", "place"),
+    [
+        ({"model_aggregator": _MARKER}, "koopmans_aggregator"),
+        ({"couple_aggregator": _MARKER}, f"{_COUPLE}.koopmans_aggregator"),
+        (
+            {"couple_aggregator": Phased(solve=LinearAggregator(), simulate=_MARKER)},
+            f"{_COUPLE}.koopmans_aggregator.simulate",
+        ),
+        (
+            {"couple_aggregator": {"f": _MARKER, "m": LinearAggregator()}},
+            f"{_COUPLE}.koopmans_aggregator['f']",
+        ),
+        (
+            {
+                "couple_aggregator": Decoupled(
+                    objective=_MARKER, value=LinearAggregator()
+                )
+            },
+            f"{_COUPLE}.koopmans_aggregator.objective",
+        ),
+        (
+            {
+                "couple_aggregator": Decoupled(
+                    objective=LinearAggregator(), value=_MARKER
+                )
+            },
+            f"{_COUPLE}.koopmans_aggregator.value",
+        ),
+        ({"weight": _MARKER}, f"{_COUPLE}.pareto_objective.weights['f']"),
+        ({"gate": _couple_gate(predicate=_MARKER)}, f"{_GATE}.predicate"),
+        (
+            {"gate": _couple_gate(fallback=_MARKER)},
+            f"{_GATE}.routes['self'].fallback.solve.projection['wealth']",
+        ),
+        (
+            {"gate": _couple_gate(simulated_fallback=_MARKER)},
+            f"{_GATE}.routes['self'].fallback.simulate.projection['wealth']",
+        ),
+        (
+            {"separation": _separation(projection=_MARKER)},
+            f"{_SEPARATION}.destinations['f'].projection.solve['wealth']",
+        ),
+        (
+            {"separation": _separation(simulated_projection=_MARKER)},
+            f"{_SEPARATION}.destinations['m'].projection.simulate['wealth']",
+        ),
+        (
+            {"separation": _separation(adjustment=_MARKER)},
+            f"{_SEPARATION}.destinations['f'].utility_adjustment",
+        ),
+        (
+            {"separation": _separation(available=_MARKER)},
+            f"{_SEPARATION}.available",
+        ),
+        (
+            {"separation": _separation(transfer=_MARKER)},
+            f"{_SEPARATION}.rule.transfer.default",
+        ),
+        (
+            {"marriage": _marriage_with_marked_counterparty()},
+            f"{_MARRIAGE}.rule.counterparty.projection['wealth']",
+        ),
+        ({"draw": _single_end_draw(support=_MARKER)}, f"{_DRAW}.support"),
+        (
+            {"draw": _single_end_draw(probabilities=_MARKER)},
+            f"{_DRAW}.probabilities",
+        ),
+        (
+            {"draw": _single_end_draw(output=_MARKER)},
+            f"{_DRAW}.outputs['wealth']",
+        ),
+        (
+            {
+                "draw": Phased(
+                    solve=_single_end_draw(), simulate=_single_end_draw(output=_MARKER)
+                )
+            },
+            f"{_DRAW}.simulate.outputs['wealth']",
+        ),
+    ],
+)
+def test_age_specialized_function_is_refused_with_its_place(
+    *,
+    declarations: _LifeDeclarations,
+    place: str,
+) -> None:
+    """`Model(...)` names the place and what to write instead."""
+    message = (
+        f"{place}: an `AgeSpecializedFunction` is not supported here. Write a plain "
+        "function that reads `age` instead."
+    )
+    with pytest.raises(RegimeInitializationError, match=re.escape(message)):
+        _build_life_model(**declarations)
+
+
+def test_period_specialized_state_transition_is_told_to_read_period() -> None:
+    """A regime refuses the marker in a state law and names the model's clock."""
+    message = (
+        "state_transitions['wealth'].func: a `PeriodSpecializedFunction` is not "
+        "supported here. Write a plain function that reads `period` instead."
+    )
+    with pytest.raises(RegimeInitializationError, match=re.escape(message)):
+        Regime(
+            states={"wealth": LinSpacedGrid(start=1.0, stop=5.0, n_points=5)},
+            state_transitions={
+                "wealth": StochasticTransition(
+                    func=PeriodSpecializedFunction(
+                        build=_same_wealth_at_age, signature=_age_signature
+                    )
+                )
+            },
+            functions={"utility": _final_utility},
         )
