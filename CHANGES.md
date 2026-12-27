@@ -14,6 +14,66 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   panels equal those of the default schedule. Every non-terminal regime must still carry
   the state.
 
+### A standard deviation of zero or below in a process
+
+- Every process refuses a negative or non-finite standard deviation, in the model and in
+  `params`, with a message that names the process and the parameter. Most processes used
+  a negative value like a positive one, or had negative probabilities.
+- IID processes accept a standard deviation of zero with every kind of nodes, and give
+  the solution of the model in which the shock is certain. The solve used to stop with
+  "all values are NaN" unless the nodes were Gauss-Hermite nodes.
+- A stationary AR(1) process refuses a standard deviation of zero, because all its nodes
+  would lie at the long-run mean. `TauchenAR1Process.on_nodes` accepts it, except with
+  `transition_rule="density"`.
+
+### `DCEGM` accepts income shocks with parameters given at run time
+
+- A regime solved with `DCEGM` may have resources that depend on a process whose `mu`,
+  `sigma` or `rho` is given in `params`. `Model(...)` used to refuse it with a message
+  about the budget equation. The checks of the budget equation and of marginal utility
+  are skipped for functions that read such a process, as they are for functions that
+  read a parameter. The solve gives the values of the model with fixed parameters. As
+  the reference for solvers says, `simulate` then chooses from the regime's action grid
+  instead of the solved policy.
+
+### Simulating from a loaded solution needs less device memory
+
+- `simulate` with a solution from `load_solution` used to place all values on the device,
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
+  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  values are larger than the device can be simulated. Simulated panels do not change.
+- The values are read from the archive once, into pinned host memory. If `value_storage`
+  is a directory, each simulation reads them from the archive instead. The archive must
+  then stay in place, and a damaged value stops the simulation when it is read.
+- Simulating no longer marks the values of the loaded solution as loaded.
+
+### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
+
+- `ExecutionConfig(axis_widths={"agent": k})` now simulates chunks of `k` agents under a
+  device-memory budget, rounded up to a multiple of the agent devices, as it already did
+  without a budget. The planner used to try all agents at once and then larger chunks
+  than `k`, and compiled every program again for each of them.
+- If `k` does not fit, `simulate` raises an `ExecutionPlanningError` with the required
+  bytes and the budget. It used to narrow the action product instead. To get such a
+  simulation back, fix a smaller agent width, or fix or cap `"action_product"`.
+- `axis_width_ceilings={"agent": k}` now caps the chunk under a budget too. It used to cap
+  only the inner agent width.
+- With `simulation_sharding="agents"`, both values count agents over all devices.
+- Without either, the same widths are chosen as before, but a candidate that does not fit
+  is given up at its first program over the budget. The refusal is logged at
+  `log_level="progress"` with the widths, the program, its bytes and the budget.
+
+### Age-specialized member utilities and borrowing limits
+
+- An `AgeSpecializedFunction` now works as a member's utility in a `CollectiveUtility`,
+  also inside `Phased`. `Model(...)` used to accept it, and `solve` stopped with an
+  `InvalidParamsError` about the parameters `args` and `kwargs`.
+- An `AgeSpecializedFunction` now works as the `lower` argument of
+  `post_decision_lower_bound` in a model with a discrete state or a stochastic process.
+  `Model(...)` used to stop with an error about "a different producer". The same error
+  is gone for an ordinary `lower` function that reads a state declared with
+  `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
@@ -746,7 +806,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   the action product. Splitting agents adds no reduction, while a narrow action block
   reduces the product in many sequential blocks and loses the structure of the action
   grids, which can make a simulation several times slower.
-- Chunk receipts report `frontier_version=4`.
 
 ### An argument naming another regime's state or action is refused
 

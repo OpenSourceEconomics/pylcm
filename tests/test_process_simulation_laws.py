@@ -397,7 +397,7 @@ def test_node_kernel_accepts_empty_agent_keys() -> None:
 
 def test_nonfinite_simulation_law_fails_with_output_disabled() -> None:
     solve = NormalIIDProcess(n_points=3, gauss_hermite=True, mu=0.0, sigma=1.0)
-    model = _model(Phased(solve=solve, simulate=replace(solve, sigma=float("nan"))))
+    model = _model(Phased(solve=solve, simulate=replace(solve, mu=float("nan"))))
     initial = {
         "income": jnp.zeros(2),
         "age": jnp.zeros(2),

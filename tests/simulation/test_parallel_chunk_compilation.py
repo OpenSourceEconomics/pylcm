@@ -15,6 +15,7 @@ import pytest
 
 import lcm.model as model_module
 from _lcm.execution.compiler_memory import CompilerMemoryReport
+from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.simulation.chunk_planning import SimulationChunkPlan
 from _lcm.simulation.chunk_profile_inventory import ChunkProfileInventory
 from _lcm.simulation.runtime import (
@@ -209,10 +210,11 @@ def _simulate_and_observe(  # noqa: C901, PLR0915 - keep scoped observers at the
         self: SimulationRuntime,
         *,
         executable: jax.stages.Compiled,
+        memory: CompilerMemoryReservation,
         key: Hashable,
         widths: frozendict[str, int],
     ) -> None:
-        publish(self, executable=executable, key=key, widths=widths)
+        publish(self, executable=executable, memory=memory, key=key, widths=widths)
         if planning[0] and id(executable) in compiled_names:
             entry = self.cache[key]
             assert entry.memory is not None
@@ -547,11 +549,12 @@ def test_composition_action_frontiers_refuse_compile_and_report_failures(  # noq
         self: SimulationRuntime,
         *,
         executable: jax.stages.Compiled,
+        memory: CompilerMemoryReservation,
         key: Hashable,
         widths: frozendict[str, int],
     ) -> None:
         try:
-            publish(self, executable=executable, key=key, widths=widths)
+            publish(self, executable=executable, memory=memory, key=key, widths=widths)
         finally:
             cached.extend(id(entry.executable) for entry in self.cache.values())
 

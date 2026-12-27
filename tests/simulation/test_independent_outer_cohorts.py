@@ -426,7 +426,7 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         "age": np.zeros(count),
         "regime_id": np.zeros(count, dtype=np.int32),
     }
-    frontier = chunk_admission._independent_outer_candidates
+    outer_chunk_agents = chunk_admission._outer_chunk_agents
     profile_widths, chunks = _observe_execution(
         monkeypatch=monkeypatch, device_count=device_count
     )
@@ -436,21 +436,23 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         chunks.clear()
         profile_widths.clear()
 
-        def force_candidate(
-            *, index: int = arm, population: int, alignment: int, agent_width: int
-        ) -> tuple[int, ...]:
-            return (
-                frontier(
-                    population=population,
-                    alignment=alignment,
-                    agent_width=agent_width,
-                )[index],
+        def force_extent(
+            *,
+            whole: bool = arm == -1,
+            population: int,
+            alignment: int,
+            configured: frozendict[str, int],
+            ceilings: frozendict[str, int],
+        ) -> int:
+            return outer_chunk_agents(
+                population=population,
+                alignment=alignment,
+                configured=frozendict() if whole else configured,
+                ceilings=ceilings,
             )
 
         with monkeypatch.context() as forced:
-            forced.setattr(
-                chunk_admission, "_independent_outer_candidates", force_candidate
-            )
+            forced.setattr(chunk_admission, "_outer_chunk_agents", force_extent)
             result = model.simulate(
                 params=params,
                 solution=solution,
@@ -494,27 +496,16 @@ def test_independent_outer_cohorts_preserve_profiled_shapes_and_real_rows(
         pd.testing.assert_frame_equal(left, right, rtol=eps, atol=eps)
 
 
-def test_scalar_anchor_preserves_agent_pin_for_larger_outer_candidate(
+def test_agent_width_of_one_simulates_one_agent_per_chunk(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A scalar anchor must retain the pin needed by the largest candidate."""
+    """A one-agent chunk has no agent axis, yet keeps the fixed width of one."""
     if jax.default_backend() != "cpu":
         pytest.skip("Requires an actual CPU device")
     model = _model(devices=(0,), width=1)
     params = {"discount_factor": 0.5}
     solution = model.solve(params=params, log_level="off")
     profiles, chunks = _observe_execution(monkeypatch=monkeypatch, device_count=1)
-    receipts = []
-    original_plan = chunk_admission._plan_independent_chunks
-
-    def record_plan(
-        *, profiler: chunk_admission._ChunkProfiler, alignment: int
-    ) -> SimulationChunkPlan:
-        plan = original_plan(profiler=profiler, alignment=alignment)
-        receipts.append(plan.receipt)
-        return plan
-
-    monkeypatch.setattr(chunk_admission, "_plan_independent_chunks", record_plan)
     result = model.simulate(
         params=params,
         solution=solution,
@@ -527,27 +518,11 @@ def test_scalar_anchor_preserves_agent_pin_for_larger_outer_candidate(
         seed=17,
         log_level="off",
     )
-    assert len(receipts) == 1
-    receipt = receipts[0]
-    assert receipt.candidates == (1, 2, 3)
-    assert receipt.selected_agents == 3
-    assert dict(receipt.axis_widths)["agent"] == 1
-    assert [attempt.n_agents for attempt in receipt.attempts] == [3]
-    assert all(dict(attempt.axis_widths)["agent"] == 1 for attempt in receipt.attempts)
     assert profiles
-    assert any("agent" in widths for widths in profiles)
-    assert all(widths["agent"] == 1 for widths in profiles if "agent" in widths)
-    assert chunks == [(slice(0, 3), 3, 3)]
-    assert result.n_agents == 3
+    assert chunks == [(slice(i, i + 1), 3, 3) for i in range(3)]
     np.testing.assert_array_equal(
         result.raw_results["working"][0].states["wealth"], [20.0, 21.0, 22.0]
     )
-
-
-def test_independent_frontier_preserves_2048_inner_width_on_three_devices() -> None:
-    assert chunk_admission._independent_outer_candidates(
-        population=226848, alignment=3, agent_width=2048
-    ) == (2049, 4098, 8193, 16386, 32769, 65538, 131073, 226848)
 
 
 @pytest.mark.parametrize("partitionable", [False, True])
@@ -686,25 +661,27 @@ def test_finite_replay_outer_extent_matches_profile_without_changing_candidates(
 
     monkeypatch.setattr(SimulationRuntime, "prepare_abstract", record_profile)
     monkeypatch.setattr(SimulationRuntime, "dispatch", record_dispatch)
-    frontier = chunk_admission._independent_outer_candidates
+    outer_chunk_agents = chunk_admission._outer_chunk_agents
     results = []
     for arm in (0, -1):
 
-        def force_candidate(
-            *, index: int = arm, population: int, alignment: int, agent_width: int
-        ) -> tuple[int, ...]:
-            return (
-                frontier(
-                    population=population,
-                    alignment=alignment,
-                    agent_width=agent_width,
-                )[index],
+        def force_extent(
+            *,
+            whole: bool = arm == -1,
+            population: int,
+            alignment: int,
+            configured: frozendict[str, int],
+            ceilings: frozendict[str, int],
+        ) -> int:
+            return outer_chunk_agents(
+                population=population,
+                alignment=alignment,
+                configured=frozendict() if whole else configured,
+                ceilings=ceilings,
             )
 
         with monkeypatch.context() as forced:
-            forced.setattr(
-                chunk_admission, "_independent_outer_candidates", force_candidate
-            )
+            forced.setattr(chunk_admission, "_outer_chunk_agents", force_extent)
             results.append(
                 model.simulate(
                     params=params,

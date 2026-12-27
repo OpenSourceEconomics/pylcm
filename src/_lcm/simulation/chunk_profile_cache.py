@@ -2,8 +2,9 @@
 
 A cache entry holds only the immutable `SimulationChunkProfile` returned by
 `profile_simulation_chunk` (compiled executables, compiler reports, and byte
-counts) never caller arrays, results, masks, probabilities, grids, or
-closures over one call's arguments. A hit never skips admission: the caller
+counts), or the `OverBudgetStage` at which profiling a candidate stopped, never
+caller arrays, results, masks, probabilities, grids, or closures over one call's
+arguments. A hit never skips admission: the caller
 still runs the unchanged `_required_bytes` formula against the returned
 profile and the call-local resident-bytes ledger.
 
@@ -28,7 +29,7 @@ rebuilt on a miss, so a copy or a pickle of the registry starts empty.
 import weakref
 from collections.abc import Callable, Hashable
 
-from _lcm.simulation.chunk_planning import SimulationChunkProfile
+from _lcm.simulation.chunk_planning import OverBudgetStage, SimulationChunkProfile
 from lcm._solver_api.shared_cache import SharedCache
 
 # Capacity policy: documented, fixed bounds shared by every model runtime in
@@ -58,8 +59,7 @@ def _metadata_bytes[ProfileT](profile: ProfileT) -> int:
     heterogeneous population of runtimes each contributes many stages. It is
     deliberately not the device-resident byte totals the profile reserves;
     those remain part of the unchanged admission formula, not cache policy.
-    Non-`SimulationChunkProfile` values (only ever exercised by this module's
-    own unit tests, never by production dispatch) get a fixed minimal size.
+    Any other value, such as an `OverBudgetStage`, gets a fixed minimal size.
     """
     if not isinstance(profile, SimulationChunkProfile):
         return 128
@@ -125,8 +125,11 @@ class ChunkProfileCacheRegistry[ProfileT]:
         runtime_token: ProfileCacheToken,
         key: Hashable,
         build: Callable[[], ProfileT],
+        accept: Callable[[ProfileT], bool] | None = None,
     ) -> ProfileT:
         """Resolve one immutable profile, keyed by identity.
+
+        An entry `accept` turns down is built again and replaced.
 
         A build runs without the cache's lock, so a request for any other
         profile never waits for it. Concurrent callers requesting the same
@@ -142,7 +145,7 @@ class ChunkProfileCacheRegistry[ProfileT]:
         """
         self._release_dropped_runtimes()
         return self._profiles.get_or_build_outside_lock(
-            key=(weakref.ref(runtime_token), key), build=build
+            key=(weakref.ref(runtime_token), key), build=build, accept=accept
         )
 
 
@@ -157,9 +160,11 @@ def _every_key(key: _ProfileKey) -> bool:
     return True
 
 
-_REGISTRY = ChunkProfileCacheRegistry[SimulationChunkProfile]()
+_REGISTRY = ChunkProfileCacheRegistry[SimulationChunkProfile | OverBudgetStage]()
 
 
-def profile_cache_registry() -> ChunkProfileCacheRegistry[SimulationChunkProfile]:
+def profile_cache_registry() -> ChunkProfileCacheRegistry[
+    SimulationChunkProfile | OverBudgetStage
+]:
     """Return the one process-wide registry shared by every model runtime."""
     return _REGISTRY
