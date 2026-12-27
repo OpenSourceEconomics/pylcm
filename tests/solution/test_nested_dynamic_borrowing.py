@@ -7,6 +7,7 @@ from typing import Literal, TypedDict, Unpack, cast
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 from dags import rename_arguments
 
@@ -48,6 +49,7 @@ from lcm.solver_api import (
     KernelOutput,
 )
 from lcm.solvers import DCEGM, NBEGM, NEGM, NNBEGM, FiniteOuterGrid
+from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
@@ -144,7 +146,29 @@ def chosen_floor(*, chosen_floor_helper: FloatND) -> FloatND:
     return chosen_floor_helper
 
 
-def _model(*, family: Family, lower: float | UserFunction) -> Model:
+def _floor_of_age(age: float) -> UserFunction:
+    share = 0.25 if age < 20 else 0.5
+
+    def floor_at_age(illiquid: ContinuousState) -> FloatND:
+        return share * illiquid
+
+    return floor_at_age
+
+
+def _age_signature(age: float) -> float:
+    return age
+
+
+def floor_reading_age(*, illiquid: ContinuousState, age: float) -> FloatND:
+    return jnp.where(age < 20, 0.25, 0.5) * illiquid
+
+
+def _model(
+    *,
+    family: Family,
+    lower: float | UserFunction,
+    two_decisions: bool = False,
+) -> Model:
     """Use the finite nested toy's public margin and resource declarations."""
     resource = (
         NetOfAdjustmentCost(
@@ -211,8 +235,12 @@ def _model(*, family: Family, lower: float | UserFunction) -> Model:
             ),
             "alive": alive,
         },
-        ages=AgeGrid(exact_values=(10, 20)),
-        edges={"alive": {"done": (10,)}},
+        ages=AgeGrid(exact_values=(10, 20, 30) if two_decisions else (10, 20)),
+        edges={
+            "alive": {"alive": (10,), "done": (20,)}
+            if two_decisions
+            else {"done": (10,)}
+        },
         initial_nodes={10: "alive"},
         regime_id_class=RegimeId,
     )
@@ -475,6 +503,43 @@ def test_finite_nested_current_stock_floor_preserves_candidate_identity(
         [1.0, 0.5],
         decimal=DECIMAL_PRECISION,
     )
+
+
+@pytest.mark.parametrize("family", ["negm", "nnbegm"])
+def test_age_specialized_floor_matches_a_floor_that_reads_age(
+    *, family: Family
+) -> None:
+    """An age-built floor gives the values and simulation of one that reads `age`."""
+    params = {"discount_factor": 0.9}
+    liquid = jnp.array([0.5, 1.0, 2.0, 3.0])
+    solved, simulated = [], []
+    for lower in (
+        AgeSpecializedFunction(build=_floor_of_age, signature=_age_signature),
+        floor_reading_age,
+    ):
+        model = _model(family=family, lower=lower, two_decisions=True)
+        solution = model.solve(params=params, log_level="off")
+        solved.append(solution.values)
+        simulated.append(
+            model.simulate(
+                params=params,
+                initial_conditions={
+                    "age": jnp.full(4, 10.0),
+                    "regime_id": jnp.full(4, RegimeId.alive),
+                    "liquid": liquid,
+                    "illiquid": jnp.array([0.0, 1.0, 1.0, 2.0]),
+                },
+                solution=solution,
+                seed=0,
+                log_level="off",
+            ).to_dataframe(use_categorical_codes=True)
+        )
+    for period in (0, 1):
+        np.testing.assert_array_equal(
+            np.asarray(solved[0][period]["alive"]),
+            np.asarray(solved[1][period]["alive"]),
+        )
+    pd.testing.assert_frame_equal(simulated[0], simulated[1])
 
 
 @pytest.mark.parametrize("family", ["negm", "nnbegm"])

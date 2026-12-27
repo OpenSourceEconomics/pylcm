@@ -344,10 +344,10 @@ Exact function placement:
 
 - accepted in `functions` and `constraints` of non-terminal regimes, as a member's
   utility in a `CollectiveUtility`, and as the `lower` argument of
-  `post_decision_lower_bound`; with the `EGM` solver, `lower` may not depend on one, so
-  let it read `age` instead;
-- not accepted as a Pareto weight, a Koopmans aggregator, a part of a `JointTransition`,
-  a `Gate` or a `CompositionAction`; let these functions read `age` instead;
+  `post_decision_lower_bound`;
+- not accepted as a Pareto weight, a Koopmans aggregator, or a function in a
+  `JointTransition`, a `Gate` or a `CompositionAction`; `Model(...)` stops with an error
+  that names the place, and a plain function that reads `age` works there;
 - not accepted as the regime transition, inside `StochasticTransition`, or directly as a
   state-transition value;
 - a state law may be a plain function that reads an age-specialized helper;
