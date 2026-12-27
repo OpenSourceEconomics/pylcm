@@ -74,5 +74,7 @@ def test_budgeted_public_chunks_prepare_without_real_prewarm_templates(
         log_level="off",
     )
     assert result.n_agents == count
-    assert chunk_sizes == [count]
-    assert set(abstract_preparations) == {count}
+    # The fixed width of two, or everyone if fewer.
+    width = min(2, count)
+    assert chunk_sizes == [width] * (count // width)
+    assert set(abstract_preparations) == {width}

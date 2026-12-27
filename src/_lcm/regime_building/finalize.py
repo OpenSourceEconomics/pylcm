@@ -69,6 +69,7 @@ from lcm.grids import DiscreteGrid
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
+from lcm.regime import generated_floor_names
 from lcm.transition import _AgeSpecialized
 from lcm.typing import (
     FloatND,
@@ -293,14 +294,27 @@ def finalize_regimes(
         # The engine composed these from `decomposed_functions`, so writing
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
+        # A lower bound owns the function that publishes it, so the bound's
+        # declaration is adapted and its function is read off the result.
+        bounded = user_regime.rebuild(
+            constraints=_adapt_slot(
+                slot=frozendict(user_regime.constraints),
+                value_grids=value_grids,
+                encoded=frozenset(),
+                adapters=adapters,
+            )
+        )
+        floor_names = generated_floor_names(bounded.constraints)
         engine_functions = _adapt_slot(
-            slot=frozendict(functions),
+            slot=frozendict(
+                {name: f for name, f in functions.items() if name not in floor_names}
+            ),
             value_grids=value_grids,
             encoded=frozenset(merged),
             adapters=adapters,
-        )
+        ) | {name: bounded.decomposed_functions[name] for name in floor_names}
         declaring = _with_adapted_household(
-            user_regime=user_regime,
+            user_regime=bounded,
             engine_functions=engine_functions,
             value_grids=value_grids,
             adapters=adapters,
@@ -327,12 +341,6 @@ def finalize_regimes(
                         for target, kernels in declaring.joint_transitions.items()
                     }
                 ),
-                value_grids=value_grids,
-                encoded=frozenset(),
-                adapters=adapters,
-            ),
-            constraints=_adapt_slot(
-                slot=frozendict(user_regime.constraints),
                 value_grids=value_grids,
                 encoded=frozenset(),
                 adapters=adapters,

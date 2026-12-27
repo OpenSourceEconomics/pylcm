@@ -31,6 +31,7 @@ from _lcm.dtypes import name_of
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import Grid
 from _lcm.identity_transition import _IdentityTransition
+from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaw, RegimeLaws
@@ -826,7 +827,7 @@ def _adapt_reference(
     return dataclasses.replace(reference, projection=projection)
 
 
-def adapt_entry(  # noqa: PLR0911
+def adapt_entry(  # noqa: C901, PLR0911 - one case per kind of declaration
     *,
     entry: AdaptableEntry,
     value_grids: frozendict[StateOrActionName, AdapterGrid],
@@ -838,9 +839,11 @@ def adapt_entry(  # noqa: PLR0911
     Walks `Phased` sides, per-target mappings, both functions of a `Decoupled` Koopmans
     aggregator, the function of a `DeterministicTransition`, the callables of a
     `JointTransition`, the probability function of a `StochasticTransition`, which is
-    decoded only: it returns probabilities over codes, and every function an
-    `AgeSpecializedFunction` builds. With `adapters`, one authored function gets one
-    adapter wherever it appears, so a function shared by both phases stays one function.
+    decoded only: it returns probabilities over codes, every function an
+    `AgeSpecializedFunction` builds, and the producer of a post-decision lower bound,
+    which the regime publishes as a function of its own. With `adapters`, one authored
+    function gets one adapter wherever it appears, so a function shared by both phases
+    stays one function.
     """
     # Without value grids nothing changes. A grid declares no function. A
     # condition is a tree of names, not a function; the model refuses one that
@@ -883,6 +886,10 @@ def adapt_entry(  # noqa: PLR0911
     if isinstance(entry, Phased):
         return _adapt_phased(
             entry=entry, value_grids=value_grids, encode=encode, adapters=adapters
+        )
+    if isinstance(entry, _PostDecisionLowerBound):
+        return _adapt_lower_bound(
+            entry=entry, value_grids=value_grids, adapters=adapters
         )
     if isinstance(entry, Mapping):
         adapted = {
@@ -936,6 +943,29 @@ def _adapt_phased(
     if solve is entry.solve and simulate is entry.simulate:
         return entry
     return Phased(solve=solve, simulate=simulate)
+
+
+def _adapt_lower_bound(
+    *,
+    entry: _PostDecisionLowerBound,
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
+    adapters: AdapterMemo,
+) -> _PostDecisionLowerBound:
+    """Adapt the producer of a lower bound, keeping the entry if nothing changes."""
+    if not callable(entry.lower_bound):
+        return entry
+    lower_bound = cast(
+        "UserFunction",
+        adapt_entry(
+            entry=cast("UserFunction", entry.lower_bound),
+            value_grids=value_grids,
+            encode=None,
+            adapters=adapters,
+        ),
+    )
+    if lower_bound is entry.lower_bound:
+        return entry
+    return dataclasses.replace(entry, lower_bound=lower_bound)
 
 
 def _adapt_age_specialized(

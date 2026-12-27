@@ -937,12 +937,7 @@ class Regime:
         declaration = self.functions.get("utility")
         engine_functions = self._restore_floor_sources(frozendict(engine_functions))
         expected_function_names = frozenset(engine_functions)
-        generated = {
-            f"{name}_lower"
-            for name, constraint in self.constraints.items()
-            if isinstance(constraint, _PostDecisionLowerBound)
-            and callable(constraint.lower_bound)
-        }
+        generated = generated_floor_names(self.constraints)
         # Which bound is refused first: sorted at the message boundary.
         for target in sorted(generated):
             if (
@@ -1163,6 +1158,18 @@ def decompose_functions(
             continue
         decomposed[entry] = cast("UserFunction | Phased | None", utility)
     return frozendict(decomposed)
+
+
+def generated_floor_names(
+    constraints: Mapping[FunctionName, ConstraintEntry],
+) -> frozenset[FunctionName]:
+    """Return the `<name>_lower` functions that lower bounds in `constraints` own."""
+    return frozenset(
+        f"{name}_lower"
+        for name, constraint in constraints.items()
+        if isinstance(constraint, _PostDecisionLowerBound)
+        and callable(constraint.lower_bound)
+    )
 
 
 def decompose_constraints(

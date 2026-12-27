@@ -16,7 +16,6 @@ import pandas as pd
 import pytest
 
 import _lcm.simulation.simulate as simulation
-from _lcm.simulation import chunk_admission
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import DeviceBufferFootprint
 from _lcm.typing import ArrayTree, PytreeValue
@@ -130,13 +129,6 @@ def test_budgeted_panel_of_stored_egm_policies_is_the_device_panel(
     pd.testing.assert_frame_equal(stored, _egm_panel("device"), check_exact=True)
 
 
-def _anchor_width_only(
-    *, population: int, alignment: int, agent_width: int
-) -> tuple[int, ...]:
-    """Admit the pinned agent width alone, so the population runs in chunks."""
-    return (-(-min(agent_width, population) // alignment) * alignment,)
-
-
 def test_each_chunk_turn_runs_on_the_memory_its_driver_handed_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -176,9 +168,6 @@ def test_each_chunk_turn_runs_on_the_memory_its_driver_handed_it(
         turns.append(step)
         return with_period(results=results, step=step, period=period)
 
-    monkeypatch.setattr(
-        chunk_admission, "_independent_outer_candidates", _anchor_width_only
-    )
     monkeypatch.setattr(SimulationMemory, "with_parked", park)
     monkeypatch.setattr(SimulationMemory, "budget_snapshot", snapshot)
     monkeypatch.setattr(simulation, "_with_period", record_turn)
