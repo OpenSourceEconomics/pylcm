@@ -76,8 +76,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - With the `EGM` solver, `lower` may now be an `AgeSpecializedFunction` or read a function
   that is one. `solve` used to stop with a `TypeError` about "canonical model authority".
 - `Model(...)` now refuses an `AgeSpecializedFunction` as a Koopmans aggregator, a Pareto
-  weight, or a function in a `JointTransition`, a `Gate` or a `CompositionAction`. The
-  error names the place and says to write a function that reads `age` instead. Such a model
+  weight, a function in a `JointTransition`, a `Gate` or a `CompositionAction`, or the
+  predicate inside a `Condition`. A shock law refuses one as a parameter. The error names
+  the place and says to write a function that reads `age` instead. Such a model
   used to stop with an error that did not say so, for example one in `solve` about the
   parameters `args` and `kwargs`.
 
