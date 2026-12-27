@@ -561,8 +561,9 @@ def validate_model_inputs(
                 solve_functions=solver_validation_phase_specs[
                     regime_name
                 ].solution.functions,
+                # Two variants may agree at the representative age only.
                 phase_variation_paths=phase_variation_paths(
-                    user_regime=user_regime, law=laws[regime_name]
+                    user_regime=user_regimes[regime_name], law=laws[regime_name]
                 ),
                 shock_node_states=shock_node_states,
             )
