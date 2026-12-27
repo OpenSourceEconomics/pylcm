@@ -898,10 +898,11 @@ candidates, so the lookup refuses such a regime.
 `to_dataframe(additional_targets=None, use_categorical_codes=False, terminal_rows="first")`
 materializes a flat DataFrame. `additional_targets` accepts a sequence of selected DAG
 output names (including the tuple `result.available_targets`), `"all"`, or `None`. Other
-bare strings raise `InvalidAdditionalTargetsError`. `terminal_rows="all"` retains every
-frozen absorbing row; the default keeps only terminal entry. Discrete columns are pandas
-Categoricals: a category class's labels, or, for a grid declared with `values`, an
-ordered Categorical over those numbers that `.astype(float)` turns into numbers.
+bare strings raise `InvalidAdditionalTargetsError`, and so does a target that returns an
+array instead of one number per row, also with `"all"`. `terminal_rows="all"` retains
+every frozen absorbing row; the default keeps only terminal entry. Discrete columns are
+pandas Categoricals: a category class's labels, or, for a grid declared with `values`,
+an ordered Categorical over those numbers that `.astype(float)` turns into numbers.
 `use_categorical_codes=True` gives integer codes instead. The columns are `agent_id`,
 `period`, `stage` (with stages), `regime_name`, `own_member` (with a collective regime),
 `value` and the `value_<member>` columns, the states in `state_names` order, the actions

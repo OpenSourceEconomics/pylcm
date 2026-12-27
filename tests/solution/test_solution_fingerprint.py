@@ -3854,3 +3854,82 @@ def test_bound_and_unbound_function_visits_are_distinct() -> None:
     for graph in ((instance.first, carried), (carried, instance.first)):
         with pytest.raises(TypeError, match="Unsupported durable callback"):
             digest(graph)
+
+
+@categorical(ordered=False)
+class _Work:
+    no: ScalarInt
+    part_time: ScalarInt
+    full_time: ScalarInt
+
+
+_N_WORK = len(dataclasses.fields(_Work))
+
+
+def _counts_fields(*, wealth: ContinuousState) -> FloatND:
+    return wealth * len(dataclasses.fields(_Work))
+
+
+def _counts_annotations(*, wealth: ContinuousState) -> FloatND:
+    return wealth * len(_Work.__annotations__)
+
+
+def _calls_a_counting_helper(*, wealth: ContinuousState) -> FloatND:
+    return 2.0 * _counts_fields(wealth=wealth)
+
+
+def _uses_the_constant(*, wealth: ContinuousState) -> FloatND:
+    return wealth * _N_WORK
+
+
+@pytest.mark.parametrize(
+    ("utility", "named"),
+    [
+        (_counts_fields, "_counts_fields"),
+        (_counts_annotations, "_counts_annotations"),
+        (_calls_a_counting_helper, "_counts_fields"),
+    ],
+)
+def test_refused_class_use_names_the_function_and_the_way_out(
+    *, utility: Callable[..., FloatND], named: str
+) -> None:
+    """The message says where the class is used and what to write instead."""
+    with pytest.raises(ModelInitializationError) as raised:
+        _model_with_utility(utility)
+    message = str(raised.value)
+    assert "In regime 'alive', `functions` entry 'utility': " in message
+    assert message.count("This happened in the function ") == 1
+    assert message.endswith(f"in the function {__name__}.{named}.")
+    assert "`N_WORK = len(fields(_Work))`" in message
+    _model_with_utility(_uses_the_constant)
+
+
+def test_refused_declaration_names_every_regime_that_holds_it() -> None:
+    """A function shared by two regimes is reported for both, the others are not."""
+    living = UserRegime(
+        states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+        functions={"utility": _counts_fields},
+    )
+    with pytest.raises(ModelInitializationError) as raised:
+        lcm_model.Model(
+            regimes={
+                "low": living,
+                "middle": living.replace(functions={"utility": _uses_the_constant}),
+                "high": living,
+            },
+            n_periods=1,
+            regime_id_class=_LowMiddleHigh,
+            initial_nodes=InitialNodes(by_period={0: ("low", "middle", "high")}),
+            edges={},
+        )
+    assert (
+        "In regime 'high', `functions` entry 'utility'; "
+        "regime 'low', `functions` entry 'utility': "
+    ) in str(raised.value)
+
+
+@categorical(ordered=False)
+class _LowMiddleHigh:
+    low: ScalarInt
+    middle: ScalarInt
+    high: ScalarInt

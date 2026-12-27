@@ -356,7 +356,8 @@ class SimulationResult:
 
         These can be passed to `to_dataframe(additional_targets=...)`. Includes utility
         functions, auxiliary functions, and constraints from all regimes, sorted
-        by name: a regime declares no order for its functions.
+        by name: a regime declares no order for its functions. The names include
+        functions that return an array, which `to_dataframe` refuses.
 
         """
         return self._available_targets
@@ -376,7 +377,8 @@ class SimulationResult:
                 - None (default): No additional targets
                 - Sequence[FunctionName]: Specific target names to compute
                 - "all": Compute all available targets (see `available_targets`);
-                  their columns are sorted by name
+                  their columns are sorted by name. Raises an error if one of
+                  them returns an array instead of one number per row
                 Targets can be any function defined in a regime. Each target is
                 computed for the regimes where it exists; rows from regimes without
                 that target will have NaN. The result's saved outer chunk extent

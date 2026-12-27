@@ -1054,7 +1054,15 @@ def fingerprint_model_structure(
         },
     )
     hasher = _SemanticHasher(array_recorder=array_recorder)
-    hasher.visit(value=record)
+    try:
+        hasher.visit(value=record)
+    except (TypeError, ValueError) as error:
+        places = _places_of_failure(
+            error=error, regimes=regimes, user_regimes=user_regimes, laws=laws
+        )
+        if not places:
+            raise
+        raise TypeError(f"In {'; '.join(places)}: {error}") from error
     if shock_groups:
         hasher.visit(
             value=(
@@ -1170,11 +1178,58 @@ def _grid_support(
 _TRANSITION_SLOTS = frozenset({"state_transitions", "transition"})
 
 
+def _places_of_failure(
+    *,
+    error: Exception,
+    regimes: frozendict[RegimeName, Regime],
+    user_regimes: UserRegimesMapping,
+    laws: RegimeLaws,
+) -> tuple[str, ...]:
+    """Name the regime entries whose own walk stops with the same error."""
+    places: tuple[str, ...] = ()
+    for regime_name in in_message_order(regimes):
+        fields = _semantic_regime_fields(
+            regime=user_regimes[regime_name], law=laws[regime_name]
+        )
+        for slot in in_message_order(fields):
+            value = fields[slot]
+            entries = (
+                tuple(
+                    (f"`{slot}` entry {name!r}", value[name])
+                    for name in in_message_order(frozenset(value))
+                )
+                if isinstance(value, Mapping)
+                else ((f"`{slot}`", value),)
+            )
+            for label, entry in entries:
+                try:
+                    _SemanticHasher().visit(value=entry)
+                except (TypeError, ValueError) as own_error:
+                    if str(own_error) == str(error):
+                        places = (*places, f"regime {regime_name!r}, {label}")
+    return places
+
+
 def _project_user_regime_declaration(
     *,
     regime: FinalizedUserRegime,
     law: RegimeLaw,
 ) -> frozendict[str, str | frozendict[str, _Reachable]]:
+    """Return the type of the regime with its and its law's semantic fields."""
+    declaration_type = type(regime)
+    return frozendict(
+        {
+            "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
+            "fields": _semantic_regime_fields(regime=regime, law=law),
+        }
+    )
+
+
+def _semantic_regime_fields(
+    *,
+    regime: FinalizedUserRegime,
+    law: RegimeLaw,
+) -> frozendict[str, _Reachable]:
     """Return the semantic dataclass fields of the regime and its law.
 
     The regime's law joins its fields as `transition` and `gated_edges`, read as
@@ -1198,26 +1253,18 @@ def _project_user_regime_declaration(
             for declaration in dataclasses.fields(law)
         ),
     )
-    declaration_type = type(regime)
     return frozendict(
         {
-            "type": f"{declaration_type.__module__}.{declaration_type.__qualname__}",
-            "fields": frozendict(
-                {
-                    name: (
-                        _project_transition_slot_to_solve(value)
-                        if name in _TRANSITION_SLOTS
-                        else value
-                    )
-                    for name, value in all_fields
-                    if name != "description"
-                    # An empty reporting declaration adds no semantic facts to
-                    # the pre-existing feature-free model identity.
-                    and not (
-                        name in {"output_only_functions", "shocks"} and value == ()
-                    )
-                }
-            ),
+            name: (
+                _project_transition_slot_to_solve(value)
+                if name in _TRANSITION_SLOTS
+                else value
+            )
+            for name, value in all_fields
+            if name != "description"
+            # An empty reporting declaration adds no semantic facts to
+            # the pre-existing feature-free model identity.
+            and not (name in {"output_only_functions", "shocks"} and value == ())
         }
     )
 
@@ -1325,6 +1372,16 @@ class _FunctionVisit:
     events: tuple[_DigestEvent, ...]
     entered: frozenset[tuple[int, bool]]
     entered_bound_methods: frozenset[tuple[int, int]]
+
+
+class _FunctionFingerprintError(TypeError):
+    """The walk of a function met something it cannot hash; names the function."""
+
+    def __init__(self, *, error: TypeError, function: types.FunctionType) -> None:
+        super().__init__(
+            f"{error} This happened in the function "
+            f"{function.__module__}.{function.__qualname__}."
+        )
 
 
 class _IdentityMemberError(TypeError):
@@ -1881,11 +1938,19 @@ class _SemanticHasher:
                 self._visit_referenced_bound_method(value)
                 return
             if inspect.isfunction(value):
-                self._visit_function(
-                    function=value,
-                    ignore_beartype_guards=_ignore_beartype_guards,
-                    bound=bound,
-                )
+                try:
+                    self._visit_function(
+                        function=value,
+                        ignore_beartype_guards=_ignore_beartype_guards,
+                        bound=bound,
+                    )
+                except _FunctionFingerprintError, _IdentityMemberError:
+                    # The innermost function is named already.
+                    raise
+                except TypeError as error:
+                    raise _FunctionFingerprintError(
+                        error=error, function=value
+                    ) from error
                 return
             if inspect.isbuiltin(value):
                 self.frame(
@@ -2535,6 +2600,7 @@ class _SemanticHasher:
         msg = (
             f"Cannot durably fingerprint direct {kind} dependency {type_name}; "
             "reference a statically inspectable attribute instead."
+            f"{_constant_hint(value)}"
         )
         raise TypeError(msg)
 
@@ -3649,9 +3715,26 @@ def _bind_referenced_member(
         msg = (
             "Cannot durably fingerprint dynamic descriptor "
             f"{descriptor_type} at referenced attribute {dotted!r}."
+            f"{_constant_hint(value)}"
         )
         raise TypeError(msg)
     return resolved
+
+
+def _constant_hint(value: _Reachable) -> str:
+    """Say how a function can use a number that it computes from a class."""
+    if not isinstance(value, type):
+        return ""
+    name = value.__name__
+    example = (
+        f", for example `N_{name.strip('_').upper()} = len(fields({name}))`"
+        if dataclasses.is_dataclass(value)
+        else ""
+    )
+    return (
+        f" Compute what the function needs from {name} outside the function and "
+        f"use the constant inside it{example}."
+    )
 
 
 def _read_array_metadata(

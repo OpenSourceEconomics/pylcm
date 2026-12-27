@@ -63,6 +63,33 @@ fractional values and out-of-range starts fail even with `log_level="off"`. Vali
 and feasibility methods use the same rules. Results always identify periods; only age
 models publish an `age` column, including after a result is saved and loaded.
 
+### Whole numbers: `age` and `period` in formulas
+
+`period` is always a 32-bit integer, and so is `age` if all ages of the model are whole
+numbers. A grid with a fractional age, for example a half-yearly grid, passes floats.
+Two things follow for integers, also when 64-bit floats are switched on:
+
+- **High powers overflow without an error.** The largest 32-bit integer is
+  2,147,483,647. `age**4` stays below it up to age 215, but `age**5` exceeds it from age
+  74 and `age**6` from age 36. The result is then a wrong number: at age 80,
+  `1e-8 * age**5` gives -10.18 instead of 32.77.
+- **Some operations use single precision.** Dividing an integer by a whole number, as in
+  `age**3 / 10_000`, and functions such as `jnp.log(age)` give 32-bit floats with a
+  relative error of about 1e-8 to 1e-7. The error of the final result is larger if large
+  terms of opposite sign cancel, as in many estimated age profiles.
+
+To avoid both, turn the integer into a float first:
+
+```python
+def log_wage_profile(age: Age) -> FloatND:
+    age_float = 1.0 * age
+    return 0.1 * age_float - 0.2 * age_float**2 / 100 + 1e-8 * age_float**5
+```
+
+Use `age` and `period` without this step where you need an integer, for example to index
+an array with `period`. Discrete grids with integer values behave
+[in the same way](grids.md).
+
 ## Temporal parameters
 
 ```python
@@ -90,9 +117,12 @@ params = {
 
 The function receives wage 20 in period 0 and wage 22 in period 1. It receives the
 selected scalar or remaining tensor, with the time axis removed. It may also request
-`period` for other logic. A scalar parameter is constant over time. A `TimeVarying`
-input requires a declared temporal slot; an unlabelled array cannot fill one. Names in
-the decorator must be parameter arguments, never states or other DAG nodes.
+`period` for other logic. A scalar parameter is constant over time. If you call the
+decorated function yourself, for example in a test, pass `period` as well; you can leave
+it out if all its temporal parameters are scalars. In a model, let another function take
+`earnings` as an argument instead of calling it. A `TimeVarying` input requires a
+declared temporal slot; an unlabelled array cannot fill one. Names in the decorator must
+be parameter arguments, never states or other DAG nodes.
 
 Use `ages=(...)` for an age model. A Series with a named `age` or `period` index is an
 equivalent labelled input. MultiIndex data retain named categorical dimensions; names
