@@ -110,24 +110,35 @@ class SharedCache[K, V]:
             self._keep_as_most_recent(key=key, entry=entry)
             return entry
 
-    def get_or_build_outside_lock(self, *, key: K, build: Callable[[], V]) -> V:
-        """Return the entry for `key`, building a missing one without the lock.
+    def get_or_build_outside_lock(
+        self,
+        *,
+        key: K,
+        build: Callable[[], V],
+        accept: Callable[[V], bool] | None = None,
+    ) -> V:
+        """Return the entry for `key`, building without the lock if needed.
 
-        For a value that is a pure function of its key. A hit is a use. On a
-        miss `build` runs while other keys stay available; the result is then
-        published under the lock unless another caller published the key
-        meanwhile, in which case that entry is returned and this one dropped.
+        A missing entry is built, and so is one `accept` turns down. A hit is a
+        use. On a miss `build` runs while other keys stay available; the result
+        is then published under the lock unless another caller published an
+        accepted entry meanwhile, in which case that entry is returned and this
+        one dropped.
         """
         with self._lock:
             entry = self._entries.get(key)
-            if entry is not None:
+            if entry is not None and (accept is None or accept(entry)):
                 if self._is_bounded():
                     self._keep_as_most_recent(key=key, entry=entry)
                 return entry
         built = build()
         with self._lock:
             published = self._entries.get(key)
-            entry = built if published is None else published
+            entry = (
+                built
+                if published is None or (accept is not None and not accept(published))
+                else published
+            )
             self._keep_as_most_recent(key=key, entry=entry)
             return entry
 

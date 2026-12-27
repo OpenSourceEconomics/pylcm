@@ -12,7 +12,7 @@ import jax
 import numpy as np
 import pytest
 
-from _lcm.simulation import chunk_admission, host_operations
+from _lcm.simulation import host_operations
 from _lcm.simulation.entry_allocations import (
     SimulationEntryAllocations,
     _pad_initial_leaf,
@@ -53,18 +53,6 @@ def test_padded_public_calls_reuse_entry_code_and_accept_new_shapes(
     model = _model(devices=(0, 1, 2), width=2)
     params = {"discount_factor": 0.5}
     solution = model.solve(params=params, log_level="off")
-    frontier = chunk_admission._independent_outer_candidates
-
-    def force_anchor(
-        *, population: int, alignment: int, agent_width: int
-    ) -> tuple[int, ...]:
-        return (
-            frontier(
-                population=population, alignment=alignment, agent_width=agent_width
-            )[0],
-        )
-
-    monkeypatch.setattr(chunk_admission, "_independent_outer_candidates", force_anchor)
     compile_candidate = ProfiledSimulationOperations.compile_candidate
     misses = []
 

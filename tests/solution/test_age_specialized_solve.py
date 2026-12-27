@@ -898,3 +898,49 @@ def test_floor_reads_the_values_and_codes_of_a_value_grid(
     _assert_same_values_and_simulation(
         model=model, reference=reference, health=jnp.array([0.0, 0.2, 0.0, 0.2])
     )
+
+
+def _low_floor_of_health(health: DiscreteState) -> FloatND:
+    return 0.35 + 0.2 * health
+
+
+def _saves_low_floor_of_health(*, savings: FloatND, health: DiscreteState) -> BoolND:
+    return savings >= 0.35 + 0.2 * health
+
+
+@pytest.mark.parametrize("grid", list(_HEALTH_GRIDS))
+def test_floor_of_a_couple_whose_member_utilities_are_adapted(*, grid: str) -> None:
+    """A couple's lower bound equals the constraint written by hand.
+
+    Finalization rewrites both the members' utilities, one of them built per age
+    and the other a reader of health, and the bound.
+    """
+    health = _HEALTH_GRIDS[grid]
+    specialized = AgeSpecializedFunction(
+        build=_utility_of_age, signature=_age_signature
+    )
+    couple = CollectiveUtility(
+        utilities={"f": specialized, "m": _log_utility_with_health},
+        tie_order=("f", "m"),
+    )
+    model, reference = (
+        _saver_model(
+            functions={"utility": couple},
+            constraints={"borrowing": entry},
+            bequest=CollectiveUtility(
+                utilities={"f": _bequest, "m": _bequest}, tie_order=("f", "m")
+            ),
+            health=health,
+        )
+        for entry in (
+            post_decision_lower_bound(margin=_LIQUID, lower=_low_floor_of_health),
+            _saves_low_floor_of_health,
+        )
+    )
+    _assert_same_values_and_simulation(
+        model=model,
+        reference=reference,
+        health=(
+            health.to_jax() if health.values is None else jnp.asarray(health.values)
+        )[jnp.array([0, 1, 0, 1])],
+    )

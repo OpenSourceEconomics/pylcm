@@ -260,7 +260,8 @@ def test_budgeted_padded_chunks_preserve_independent_taste_keys_and_choices(
                 log_level="off",
             )
             frames.append(result.to_dataframe(use_categorical_codes=True))
-    assert len(captured) == 2
+    # The whole population once, then seven agents in chunks of three.
+    assert len(captured) == 1 + 3
     np.testing.assert_array_equal(captured[0], np.concatenate(captured[1:])[:7])
     # This control owns exact RNG, state and selected-action semantics. Value
     # arithmetic remains covered by the separate width-comparison contracts.
@@ -307,8 +308,10 @@ def test_typed_seed_matches_integer_draws_and_choices(
                 taste_shock_seed=seeds["taste_shock_seed"],
             ).to_dataframe(use_categorical_codes=True)
         )
-    assert len(captured) == 2
-    np.testing.assert_array_equal(captured[0], captured[1])
+    # Seven agents in chunks of three when budgeted, in one chunk otherwise.
+    n_chunks = 3 if budgeted else 1
+    assert len(captured) == 2 * n_chunks
+    np.testing.assert_array_equal(captured[:n_chunks], captured[n_chunks:])
     pd.testing.assert_frame_equal(frames[0], frames[1], check_exact=True)
 
 

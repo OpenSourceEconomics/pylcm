@@ -43,7 +43,7 @@ that shards states has its own fp32 caveats (see
 ## Whole cohorts and local tiles are different
 
 For 226,848 agents and eight selected GPUs, a full-cohort simulation has exactly 28,356
-rows on each GPU. With an inner agent width of 2,048, each device evaluates 13 complete
+rows on each GPU. With an inner agent tile of 2,048, each device evaluates 13 complete
 local tiles and a final tile of 1,732 rows, padded to 2,048. Each device executes its
 own loop concurrently; Python does not run eight separate simulations.
 
@@ -59,7 +59,6 @@ execution_config = ExecutionConfig(
     devices=tuple(range(8)),
     sharded_states=("assets",),  # Keep the intended SOLVE policy; not required here.
     simulation_sharding="agents",
-    axis_widths={"agent": 2048},
     device_memory_bytes=per_device_budget_bytes,  # Measured allocator envelope.
 )
 ```
@@ -69,10 +68,12 @@ positive integer resolved for the selected hardware and existing owners; the pop
 count is not a memory budget. Other valid solve-state declarations, including
 `sharded_states=()`, can use the same forward mode.
 
-A device-memory budget, derived by default on a GPU or TPU or passed explicitly, lets
-the top-first planner explore larger **global** outer cohorts. It does not force
-full-population admission. Inspect the selected global extent and divide by the number
-of agent devices to obtain the local row count.
+Under a device-memory budget, derived by default on a GPU or TPU or passed explicitly,
+all agents form one **global** chunk and the planner chooses the inner tile. An explicit
+`axis_widths["agent"]` or `axis_width_ceilings["agent"]` bounds the global chunk, not
+only the tile: a value of 2,048 on eight GPUs simulates 2,048 agents at a time, 256 on
+each GPU. To simulate 2,048 agents per GPU at a time, set it to 16,384. Divide the
+selected global extent by the number of agent devices to obtain the local row count.
 
 In `"agents"` mode the configured inner agent width is an upper bound per device,
 clamped to the local population. In `"legacy"` mode its meaning is unchanged.
