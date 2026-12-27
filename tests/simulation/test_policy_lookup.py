@@ -718,60 +718,74 @@ def _final_decision_lookup(
     return result
 
 
-@pytest.mark.parametrize("archive_state", ["cold", "warm"])
-def test_restored_budgeted_lookup_refuses_when_cache_and_view_exceed_budget(
-    *, tmp_path: Path, archive_state: StateName
+def test_restored_budgeted_lookup_refuses_when_loaded_values_fill_the_budget(
+    tmp_path: Path,
 ) -> None:
-    """A budget below archive cache plus resolved view refuses the lookup.
+    """Values the caller loaded onto the device count against a lookup.
 
-    The restored result keeps its archive cache (`S`) while lookup resolves a
-    detached value view (`S`). Under a `3S/2` budget both owners cannot coexist,
-    so the public call must refuse rather than return.
+    Loading every value of the result keeps their payload `S` on the device, so a
+    budget of `S` has no room for the lookup. While the values are in the archive,
+    the same budget admits the lookup, which reads one period.
     """
     restored, params, build_budgeted, payload = _restored_owner_fixture(
-        tmp_path=tmp_path, archive_state=archive_state
+        tmp_path=tmp_path, archive_state="cold"
     )
-    consumer = build_budgeted(3 * payload // 2)
+    _assert_final_decision(
+        _final_decision_lookup(
+            model=build_budgeted(payload), params=params, restored=restored
+        )
+    )
+    assert isinstance(restored.values, ValueStore)
+    jax.block_until_ready(restored.values.materialize())
     with pytest.raises(ExecutionPlanningError):
-        _final_decision_lookup(model=consumer, params=params, restored=restored)
+        _final_decision_lookup(
+            model=build_budgeted(payload), params=params, restored=restored
+        )
 
 
 def test_restored_budgeted_lookup_refuses_after_other_consumers_add_views(
     tmp_path: Path,
 ) -> None:
-    """Views that other models leave on the result count against a later lookup.
+    """Values that other models keep for the result count against a later lookup.
 
-    Let `S` be the restored value payload, at least fifteen wealth-grid-sized
-    arrays (one per working-life decision period). At its peak the cold first
-    call holds the archive cache, one transient copy and the resolved view of
-    every value array (at most `3S`) plus the model's own grids and the lookup
-    workspace, which together stay below one further `S`. So a `4S` budget
-    admits it, and it returns the analytic policy. Afterwards the result keeps
-    the cache and that view (`2S`). Three unbudgeted consumers of the same
-    result each retain one more resolved view, so the repeat call by
-    the budgeted consumer starts with at least `5S > 4S` held and must refuse.
+    The values are at most sixteen wealth-grid-sized arrays, `S` bytes. Each other
+    model reads four periods and keeps them on the device, so four models keep
+    sixteen arrays, at least `S` bytes. A budget of `S` admits the lookup before and
+    must refuse it afterwards.
     """
     restored, params, build_budgeted, payload = _restored_owner_fixture(
         tmp_path=tmp_path, archive_state="cold"
     )
-    consumer = build_budgeted(4 * payload)
-    first = _final_decision_lookup(model=consumer, params=params, restored=restored)
-    assert first.actions is not None
+    consumer = build_budgeted(payload)
+    _assert_final_decision(
+        _final_decision_lookup(model=consumer, params=params, restored=restored)
+    )
+    others = tuple(build_budgeted(None) for _ in range(4))
+    for other in others:
+        for period in range(4):
+            other.lookup_policy(
+                params=params,
+                solution=restored,
+                period=period,
+                regime_name="working_life",
+                states={"wealth": jnp.array([2.0])},
+            )
+    with pytest.raises(ExecutionPlanningError):
+        _final_decision_lookup(model=consumer, params=params, restored=restored)
+
+
+def _assert_final_decision(result: PolicyLookup) -> None:
+    """At wealth 2, consuming 2 and not working is optimal and worth log(2)."""
+    assert result.actions is not None
     np.testing.assert_allclose(
         [
-            first.actions["consumption"][0],
-            first.actions["labor_supply"][0],
-            first.value[0, 0],
+            result.actions["consumption"][0],
+            result.actions["labor_supply"][0],
+            result.value[0, 0],
         ],
         [2.0, 1.0, log(2)],
         rtol=1e-5,
     )
-    for _ in range(3):
-        _final_decision_lookup(
-            model=build_budgeted(None), params=params, restored=restored
-        )
-    with pytest.raises(ExecutionPlanningError):
-        _final_decision_lookup(model=consumer, params=params, restored=restored)
 
 
 @pytest.mark.parametrize("archive_state", ["cold", "warm"])

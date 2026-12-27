@@ -7236,8 +7236,10 @@ def _lower_resolved_candidate(
 class _SubmittedCompile:
     """One program a wave lowered, with the compile it handed to the pool."""
 
-    future: Future[tuple[Hashable, jax.stages.Compiled]]
-    """The pool's compile of the lowered program."""
+    future: Future[
+        tuple[Hashable, jax.stages.Compiled, CompilerMemoryReservation | None]
+    ]
+    """The pool's compile of the lowered program, with its memory report if read."""
 
     label: str
     """Names the program in logs and error notes."""
@@ -7283,6 +7285,10 @@ class CompilationWave:
     cancelled, running ones finish in the background with their results
     discarded, and nothing from the wave is published.
 
+    With `admit`, a program too large for its caller ends the wave the same way:
+    the compile thread calls `admit` with the program's memory report, and an
+    error `admit` raises counts as that program's compile error.
+
     A compile of a key in `refusable` that runs out of device memory is no
     error: `close` returns XLA's error for that key, and the key gets no
     executable.
@@ -7306,6 +7312,9 @@ class CompilationWave:
     refusable: frozenset[Hashable] = frozenset()
     """Lowering keys whose compile may run out of device memory."""
 
+    admit: Callable[..., None] | None = None
+    """Called with `name=` and `memory=` of each program whose report is read."""
+
     submitted: frozendict[Hashable, _SubmittedCompile] = frozendict()
     """The programs lowered so far, by lowering key."""
 
@@ -7322,6 +7331,7 @@ class CompilationWave:
         cache: ExecutableCache,
         compile_phase: str | None = None,
         refusable: frozenset[Hashable] = frozenset(),
+        admit: Callable[..., None] | None = None,
     ) -> CompilationWave:
         """Open an empty wave on a pool of `n_workers` compile threads.
 
@@ -7333,6 +7343,8 @@ class CompilationWave:
             compile_phase: Phase record bracketing each compile, if any.
             refusable: Lowering keys whose compile may run out of device memory
                 without failing the wave.
+            admit: Called on the compile thread as `admit(name=label, memory=...)`
+                for each program whose `lower` call names a `read_memory`.
 
         """
         return cls(
@@ -7342,6 +7354,7 @@ class CompilationWave:
             cache=cache,
             compile_phase=compile_phase,
             refusable=refusable,
+            admit=admit,
         )
 
     def __enter__(self) -> Self:
@@ -7353,6 +7366,7 @@ class CompilationWave:
         lowering_key: Hashable,
         label: str,
         lower: Callable[[], jax.stages.Lowered],
+        read_memory: Callable[..., CompilerMemoryReservation] | None = None,
         publish: Callable[..., None] | None = None,
         wait: bool = False,
     ) -> tuple[CompilationWave, ShapeDtypePytree]:
@@ -7364,8 +7378,10 @@ class CompilationWave:
             lowering_key: The program's compiler identity.
             label: Names the program in logs and error notes.
             lower: Traces and lowers the program.
-            publish: Receives the executable as `executable=` on the caller when
-                the wave closes.
+            read_memory: Reads the executable's memory report, passed as
+                `compiled=`, on the compile thread.
+            publish: Receives the executable as `executable=` and its report, or
+                `None`, as `memory=` on the caller when the wave closes.
             wait: Whether to wait for the compile and return the executable's
                 output descriptors, whose shardings are the compiler's.
 
@@ -7378,14 +7394,18 @@ class CompilationWave:
             self
             if lowering_key in self.submitted
             else self._submit(
-                lowering_key=lowering_key, label=label, lower=lower, publish=publish
+                lowering_key=lowering_key,
+                label=label,
+                lower=lower,
+                read_memory=read_memory,
+                publish=publish,
             )
         )
         submitted = wave.submitted[lowering_key]
         if not wait:
             return wave, submitted.out_info
         try:
-            _, executable = submitted.future.result()
+            _, executable, _ = submitted.future.result()
         except BaseException as error:
             error.add_note(f"while compiling {submitted.label}")
             raise
@@ -7397,6 +7417,7 @@ class CompilationWave:
         lowering_key: Hashable,
         label: str,
         lower: Callable[[], jax.stages.Lowered],
+        read_memory: Callable[..., CompilerMemoryReservation] | None,
         publish: Callable[..., None] | None,
     ) -> CompilationWave:
         """Lower one program on the calling thread and hand its compile to the pool."""
@@ -7412,13 +7433,19 @@ class CompilationWave:
             "  lowered in %s", format_duration(seconds=time.monotonic() - start)
         )
         compile_one = functools.partial(
-            _compile_and_log,
-            lowering_key=lowering_key,
-            low=low,
+            _compile_and_admit,
+            compile_program=functools.partial(
+                _compile_and_log,
+                lowering_key=lowering_key,
+                low=low,
+                label=label,
+                log_kernel_memory=self.log_kernel_memory,
+                logger=self.logger,
+                phase=self.compile_phase,
+            ),
             label=label,
-            log_kernel_memory=self.log_kernel_memory,
-            logger=self.logger,
-            phase=self.compile_phase,
+            read_memory=read_memory,
+            admit=self.admit,
         )
         context = contextvars.copy_context()
         future = self.pool.submit(lambda: context.run(compile_one))
@@ -7462,11 +7489,12 @@ class CompilationWave:
             for key in self.order
         }
         executables: dict[Hashable, jax.stages.Compiled] = {}
+        reports: dict[Hashable, CompilerMemoryReservation | None] = {}
         out_of_memory: dict[Hashable, BaseException] = {}
         for future in as_completed(labels):
             key, label = labels[future]
             try:
-                lowering_key, executable = future.result()
+                lowering_key, executable, memory = future.result()
             except BaseException as error:
                 if self._refused(key=key, error=error):
                     out_of_memory[key] = error
@@ -7475,12 +7503,16 @@ class CompilationWave:
                 self.pool.shutdown(wait=False, cancel_futures=True)
                 raise
             executables[lowering_key] = executable
+            reports[lowering_key] = memory
         self.pool.shutdown()
         self.cache.add(compiled=frozendict(executables))
         for lowering_key in self.order:
             publish = self.submitted[lowering_key].publish
             if publish is not None and lowering_key not in out_of_memory:
-                publish(executable=self.cache.compiled[lowering_key])
+                publish(
+                    executable=self.cache.compiled[lowering_key],
+                    memory=reports[lowering_key],
+                )
         return frozendict(out_of_memory)
 
     def _raise_first_compile_error(self) -> None:
@@ -7519,6 +7551,21 @@ def close_lowered_wave(*, wave: CompilationWave | None) -> None:
             "device memory is raised."
         )
     wave.close()
+
+
+def _compile_and_admit(
+    *,
+    compile_program: Callable[[], tuple[Hashable, jax.stages.Compiled]],
+    label: str,
+    read_memory: Callable[..., CompilerMemoryReservation] | None,
+    admit: Callable[..., None] | None,
+) -> tuple[Hashable, jax.stages.Compiled, CompilerMemoryReservation | None]:
+    """Compile a program, read its memory report once and hand it to `admit`."""
+    lowering_key, executable = compile_program()
+    memory = None if read_memory is None else read_memory(compiled=executable)
+    if admit is not None and memory is not None:
+        admit(name=label, memory=memory)
+    return lowering_key, executable, memory
 
 
 def _compile_and_log(

@@ -84,9 +84,11 @@ type _BuilderInput = (
     CurrentIIDDrawPlan
     | Callable[..., PytreeValue]
     | bool
+    | int
     | RegimeName
     | RegimeTransitionFunction
     | tuple[ReferenceName, ...]
+    | tuple[Callable[..., PytreeValue], ...]
     | tuple[int, ...]
     | tuple[tuple[str, jax.tree_util.PyTreeDef, int], ...]
     | tuple[PostDecisionBoundSpec, ...]
@@ -283,7 +285,8 @@ class ProfiledSimulationOperations:
 
         The wave compiles the operation off the calling thread and publishes its
         executable and compiler accounting to the shared cache when it closes. An
-        operation already in the cache is not lowered again. The call waits for
+        operation already in the cache is not lowered again; the wave's `admit`
+        still sees its memory report. The call waits for
         the compile, so the descriptors carry the shardings the compiler chose.
 
         Returns:
@@ -299,6 +302,8 @@ class ProfiledSimulationOperations:
         )
         cached = self._cache.get(key)
         if cached is not None:
+            if wave.admit is not None:
+                wave.admit(name=label, memory=cached.memory)
             return wave, cached.executable.out_info
         return wave.lower(
             lowering_key=key,
@@ -310,6 +315,7 @@ class ProfiledSimulationOperations:
                 static_arguments=static,
                 output_sharding=output_sharding,
             ),
+            read_memory=partial(compiler_memory_reservation, widths=frozendict({})),
             publish=partial(self._publish, key=key),
             wait=True,
         )
@@ -448,14 +454,15 @@ class ProfiledSimulationOperations:
             future.set_result(compiled)
         return compiled
 
-    def _publish(self, *, executable: jax.stages.Compiled, key: Hashable) -> None:
-        """Cache an executable compiled by a wave under its operation key."""
-        compiled = _ProfiledOperation(
-            executable=executable,
-            memory=compiler_memory_reservation(
-                compiled=executable, widths=frozendict({})
-            ),
-        )
+    def _publish(
+        self,
+        *,
+        executable: jax.stages.Compiled,
+        memory: CompilerMemoryReservation,
+        key: Hashable,
+    ) -> None:
+        """Cache an executable compiled by a wave, and its report, under its key."""
+        compiled = _ProfiledOperation(executable=executable, memory=memory)
         self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 
 

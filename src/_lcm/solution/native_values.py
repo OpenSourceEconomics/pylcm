@@ -1,26 +1,38 @@
-"""Call-local admission for built-in, independently verified archive value arrays.
+"""The values of a loaded solution archive, read by a simulation off the device.
 
-Public store code receives only the structural loader protocol. This engine boundary
-recognizes the exact native handle and never dispatches an arbitrary lazy decoder.
+Public store code receives only lazy entries. This engine boundary recognizes the
+exact built-in archive handle and never dispatches an arbitrary lazy decoder.
 """
 
 from typing import cast
 
-from _lcm.typing import ArtifactPayload
-from lcm._solver_api.authority import _ArrayCopier
-from lcm._solver_api.entries import _LazyEntry
+import jax
+
+from _lcm.solution.host_values import (
+    HOST_MEMORY_KIND,
+    StoredValues,
+    copy_values_to_host,
+    device_read_view,
+)
+from lcm._solver_api.entries import _CanonicalValueEntry, _LazyEntry
 from lcm.exceptions import ExecutionPlanningError
-lazy from _lcm.persistence.solution import _LazyHdf5Entry
+from lcm.typing import RegimeName
+lazy from _lcm.persistence.solution import LoadedValueEntry, _LazyHdf5Entry
+
+
+def is_native_value_entry(*, entry: _LazyEntry) -> bool:
+    """Whether `entry` is an exact built-in single-array archive handle."""
+    return (
+        type(entry) is _LazyHdf5Entry
+        and entry.payload_kind == "array"
+        and len(entry.leaves) == 1
+        and entry.standard_template_snapshot is None
+    )
 
 
 def require_native_value_entry(*, entry: _LazyEntry) -> None:
     """Reject unsupported decoders before any archive leaf is read."""
-    if (
-        type(entry) is not _LazyHdf5Entry
-        or entry.payload_kind != "array"
-        or len(entry.leaves) != 1
-        or entry.standard_template_snapshot is not None
-    ):
+    if not is_native_value_entry(entry=entry):
         raise ExecutionPlanningError(
             "Budgeted native materialization requires an exact built-in "
             "single-array value entry; arbitrary decoders and artifacts "
@@ -28,19 +40,62 @@ def require_native_value_entry(*, entry: _LazyEntry) -> None:
         )
 
 
-def materialize_native_value[C: _ArrayCopier](
-    *, entry: _LazyEntry, array_copier: C
-) -> tuple[ArtifactPayload, C]:
-    """Verify/upload one cache bank, then return an admitted detached copy.
+def native_read_view(
+    *,
+    # The store's entries, not the store: a runtime check of a store samples a
+    # value, which would load it onto the device.
+    entries: frozendict[tuple[int, RegimeName], _LazyEntry],
+    device: jax.Device,
+    read_from_archive: bool,
+) -> StoredValues | None:
+    """Return a loaded archive's values as a view that hands out device copies.
 
-    The owner admits the verified host leaf on the first selected device and the
-    detached copy in the cached array's exact layout; it comes back holding both.
+    With `read_from_archive` every read goes to the archive file; otherwise each
+    value is read once, now, into pinned host memory. Either way a value's checksum
+    is verified whenever it is read from the file, and the device holds only the
+    periods the view keeps. An eager value stored beside archive values goes to
+    pinned host memory.
+
+    `None` without archive values, or with a lazy entry of another kind.
     """
-    require_native_value_entry(entry=entry)
-    native = cast("_LazyHdf5Entry", entry)
-    return native._materialize(  # noqa: SLF001 — trusted native engine boundary
-        template=None,
-        template_snapshot=None,
-        array_copier=array_copier,
-        host_uploads=True,
+    native = {
+        coordinate
+        for coordinate, entry in entries.items()
+        if is_native_value_entry(entry=entry)
+    }
+    if not native or any(
+        type(entry) is not _CanonicalValueEntry
+        for coordinate, entry in entries.items()
+        if coordinate not in native
+    ):
+        return None
+    on_device = jax.sharding.make_single_device_sharding(device, memory_kind="device")
+
+    def stored(*, step: int, regime: RegimeName) -> jax.Array | LoadedValueEntry:
+        entry = entries[step, regime]
+        if (step, regime) not in native:
+            value = cast("jax.Array", cast("_CanonicalValueEntry", entry).value)
+            return copy_values_to_host(period=step, values=frozendict({regime: value}))[
+                regime
+            ]
+        loaded = LoadedValueEntry(
+            source=cast("_LazyHdf5Entry", entry), sharding=on_device
+        )
+        if read_from_archive:
+            return loaded
+        return loaded.placed(sharding=on_device.with_memory_kind(HOST_MEMORY_KIND))
+
+    return device_read_view(
+        values=frozendict(
+            {
+                step: frozendict(
+                    {
+                        regime: stored(step=step, regime=regime)
+                        for period, regime in entries
+                        if period == step
+                    }
+                )
+                for step in sorted({step for step, _ in entries})
+            }
+        )
     )

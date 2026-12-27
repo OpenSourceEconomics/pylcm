@@ -9027,9 +9027,8 @@ def _validate_conditioned_grid_is_fixed(
     # Finiteness is not enough. The direct-CDF row bins on the MIDPOINTS of these nodes,
     # so a strictly increasing axis of >= 2 points is what makes the CDF differences
     # probabilities at all. All of this is reachable from the
-    # public API: `sigma=-0.3` or `n_std=-3.0` yields a DESCENDING axis (pylcm does not
-    # require a positive sigma), `sigma=0.0` collapses every node, and a large `mu` in
-    # float32 rounds them together. The descending case is the dangerous one — the row
+    # public API: `n_std=-3.0` yields a DESCENDING axis, and a large `mu` in float32
+    # rounds the nodes together. The descending case is the dangerous one — the row
     # still sums to 1.0, so a row-sum check passes while masses go negative and a
     # continuation decision flips sign.
     if nodes.ndim != 1 or nodes.shape[0] < _MIN_CONDITIONED_NODES:
@@ -9044,7 +9043,7 @@ def _validate_conditioned_grid_is_fixed(
             f"state-conditioned process '{name}' resolved to a node axis that is not "
             f"strictly increasing: {nodes}. Midpoint-CDF binning would return negative "
             f"transition masses (which still sum to 1.0, so this fails silently). "
-            f"Check for a negative or zero sigma / n_std, or nodes collapsed by "
+            f"Check for a negative or zero n_std, or nodes collapsed by "
             f"float32 precision at a large mu."
         )
         raise ModelInitializationError(msg)

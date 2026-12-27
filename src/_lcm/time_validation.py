@@ -10,7 +10,7 @@ from _lcm.params.temporal import temporal_parameter_names
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaws
-from _lcm.shock_registry import _iter_declared_callables
+from _lcm.shock_registry import iter_declared_callables
 from _lcm.time import ModelTime, TimeAxis, coordinate_kind, format_age
 from _lcm.utils.functools import is_user_function
 from lcm.composition_actions import CompositionAction, Consent
@@ -483,7 +483,7 @@ def _reads(*, regime: Regime) -> frozenset[str]:
     """
     return frozenset(
         name
-        for func in _iter_declared_callables(regime)
+        for _, func in iter_declared_callables(value=regime)
         for name in inspect.signature(func).parameters
     ) | frozenset(
         () if regime.composition_action is None else regime.composition_action.observes

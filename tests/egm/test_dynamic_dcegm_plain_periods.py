@@ -13,6 +13,7 @@ from _lcm.solution.egm import _EGMCore, _RegimeMassGuardedCore
 from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
+    CESAggregator,
     ConsumptionSavingsRegime,
     IrregSpacedGrid,
     LinearAggregator,
@@ -64,11 +65,6 @@ def _discount_at_age(age: float) -> UserFunction:
         return jnp.asarray(beta)
 
     return discount_factor
-
-
-def _linear_aggregator_at_age(age: float) -> UserFunction:  # noqa: ARG001
-    """Build the default aggregator through a public specialization marker."""
-    return LinearAggregator()
 
 
 def _grouping_model(
@@ -199,14 +195,10 @@ def test_plain_parent_groups_only_matching_actual_child_evaluators(
 
 
 @pytest.mark.parametrize("phased", [False, True])
-def test_plain_parent_dc_child_rejects_specialized_solve_aggregator(
-    *, phased: bool
-) -> None:
+def test_plain_parent_dc_child_rejects_custom_solve_aggregator(*, phased: bool) -> None:
     """Reject a custom solve aggregator before constructing an Euler reader."""
-    marker = AgeSpecializedFunction(
-        build=_linear_aggregator_at_age, signature=_age_signature
-    )
-    aggregator = Phased(solve=marker, simulate=LinearAggregator()) if phased else marker
+    custom = CESAggregator()
+    aggregator = Phased(solve=custom, simulate=LinearAggregator()) if phased else custom
     with pytest.raises(
         ModelInitializationError,
         match="Regime 'child' declares a custom solve-phase Koopmans aggregator",

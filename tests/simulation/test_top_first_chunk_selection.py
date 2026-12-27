@@ -33,7 +33,8 @@ class _Profiler:
         self,
         *,
         population: int = 12,
-        width: int = 2,
+        width: int | None = None,
+        ceiling: int | None = None,
         devices: int = 1,
         budget: int | None = 100,
         cost: Callable[[int, int], int | Mapping[int, int]] | None = None,
@@ -52,17 +53,21 @@ class _Profiler:
         self.foreign = available[devices] if needs_foreign else None
         self.population = population
         self.original_population = population
-        pins = {"agent": width}
+        pins = {} if width is None else {"agent": width}
         if pinned_action is not None:
             pins["action_product"] = pinned_action
         self.runtime = SimpleNamespace(
             execution=SimpleNamespace(
                 device_memory_bytes=budget,
                 axis_widths=frozendict(pins),
-                axis_width_ceilings=frozendict({}),
+                axis_width_ceilings=frozendict(
+                    {} if ceiling is None else {"agent": ceiling}
+                ),
                 device_memory_cap_note=lambda: "",
             )
         )
+        self.log_level = "off"
+        self.runtime_checks = True
         self.regimes: frozendict[str, Regime] = frozendict({})
         self.resident = frozendict.fromkeys(self.devices, 5)
         self.cost = cost or (lambda _n, _a: 30)
@@ -140,10 +145,16 @@ def _width_choices(
     budget_bytes: int | None,
     width_ceilings: Mapping[str, int],
 ) -> tuple[dict[str, int], ...]:
-    assert not width_ceilings
     assert budget_bytes is None
     return (
-        {axis.name: min(fixed_widths.get(axis.name, 4), axis.extent) for axis in axes},
+        {
+            axis.name: min(
+                fixed_widths.get(axis.name, 4),
+                axis.extent,
+                width_ceilings.get(axis.name, axis.extent),
+            )
+            for axis in axes
+        },
     )
 
 
@@ -167,6 +178,8 @@ def _select(*, profiler: _Profiler) -> SimulationChunkPlan:
         "regimes",
         "resident",
         "devices",
+        "log_level",
+        "runtime_checks",
     ):
         object.__setattr__(shell, name, getattr(profiler, name))
     object.__setattr__(shell, "profile_widths", profiler.profile_widths)
@@ -178,10 +191,10 @@ def _select(*, profiler: _Profiler) -> SimulationChunkPlan:
 def _check_receipt(*, plan: SimulationChunkPlan, profiler: _Profiler) -> None:
     receipt = plan.receipt
     assert receipt is not None
-    assert receipt.frontier_version == 4
+    assert receipt.frontier_version == 5
     assert len(receipt.attempts) == len(profiler.calls)
     assert len(profiler.calls) == len(set(profiler.calls))
-    assert receipt.candidates == tuple(sorted(set(receipt.candidates)))
+    assert {attempt.n_agents for attempt in receipt.attempts} == {plan.profile.n_agents}
     assert receipt.selected_agents == plan.profile.n_agents
     assert dict(receipt.axis_widths) == dict(plan.profile.axis_widths)
     assert all(value <= 100 for value in plan.required_bytes.values())
@@ -192,67 +205,83 @@ def _check_receipt(*, plan: SimulationChunkPlan, profiler: _Profiler) -> None:
 
 
 @pytest.mark.parametrize(
-    ("population", "width", "devices", "largest"),
-    [(226848, 2048, 8, 226848), (12, 2, 1, 12), (7, 3, 4, 8), (1, 1, 1, 1)],
+    ("population", "devices", "largest"),
+    [(226848, 8, 226848), (12, 1, 12), (7, 4, 8), (1, 1, 1)],
 )
 def test_full_population_needs_only_one_complete_profile(
-    *, population: int, width: int, devices: int, largest: int
+    *, population: int, devices: int, largest: int
 ) -> None:
-    profiler = _Profiler(population=population, width=width, devices=devices)
+    profiler = _Profiler(population=population, devices=devices)
     plan = _select(profiler=profiler)
     assert profiler.calls == [(largest, 8)]
     assert plan.profile.padded_population // largest == 1
-    assert dict(plan.profile.axis_widths)["agent"] == min(width, largest)
+    assert dict(plan.profile.axis_widths)["agent"] == largest
     _check_receipt(plan=plan, profiler=profiler)
 
 
 @pytest.mark.parametrize(
-    ("last_fit", "expected"),
-    [
-        (8, [(12, 8), (2, 8), (8, 8)]),
-        (4, [(12, 8), (2, 8), (8, 8), (4, 8)]),
-        (2, [(12, 8), (2, 8), (8, 8), (4, 8)]),
-    ],
+    ("population", "width", "devices", "extent"),
+    [(226848, 2048, 8, 2048), (12, 2, 1, 2), (7, 3, 4, 4), (2, 5, 1, 2)],
 )
-def test_refusal_descends_with_the_admitted_anchor_map(
-    *, last_fit: int, expected: list[tuple[int, int]]
+def test_explicit_agent_width_is_the_only_candidate(
+    *, population: int, width: int, devices: int, extent: int
 ) -> None:
-    profiler = _Profiler(cost=lambda n, _a: 30 if n <= last_fit else 90)
+    """The fixed width, clamped and aligned to the devices, is the outer chunk."""
+    profiler = _Profiler(population=population, width=width, devices=devices)
     plan = _select(profiler=profiler)
-    assert profiler.calls == expected
-    assert plan.profile.n_agents == last_fit
+    assert profiler.calls == [(extent, 8)]
+    assert dict(plan.profile.axis_widths)["agent"] == min(width, population)
     _check_receipt(plan=plan, profiler=profiler)
 
 
-@pytest.mark.parametrize("last_fit", [2, 4, 8, 12])
-def test_bootstrap_map_is_selected_once_then_frozen(*, last_fit: int) -> None:
-    profiler = _Profiler(cost=lambda n, a: 90 if a == 8 or n > last_fit else 30)
+def test_explicit_agent_width_is_refused_without_a_search() -> None:
+    """The refusal names the required bytes (5 + 90 + 5 + 10) and the budget."""
+    profiler = _Profiler(width=2, cost=lambda n, _a: 90 if n == 2 else 30)
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=r"2 agents fits the 100-byte device budget.*needs 110 bytes",
+    ):
+        _select(profiler=profiler)
+    assert profiler.calls == [(2, 8)]
+
+
+@pytest.mark.parametrize(
+    ("width", "ceiling", "devices", "extent"),
+    [(None, 3, 1, 3), (None, 3, 4, 4), (4, 2, 1, 2), (2, 4, 1, 2), (None, 50, 1, 12)],
+)
+def test_agent_ceiling_bounds_the_outer_chunk(
+    *, width: int | None, ceiling: int, devices: int, extent: int
+) -> None:
+    profiler = _Profiler(width=width, ceiling=ceiling, devices=devices)
     plan = _select(profiler=profiler)
-    assert profiler.calls[:3] == [(12, 8), (2, 8), (2, 4)]
-    assert profiler.calls[3] == (12, 4)  # Same extent, genuinely different map.
-    assert all(a == 4 for _n, a in profiler.calls[2:])
-    assert plan.profile.n_agents == last_fit
+    assert profiler.calls == [(extent, 8)]
     _check_receipt(plan=plan, profiler=profiler)
 
 
-@pytest.mark.parametrize("top_fits", [False, True])
-def test_duplicate_width_maps_are_not_profiled_twice(*, top_fits: bool) -> None:
+def test_bootstrap_map_is_tried_after_the_full_map_at_the_same_extent() -> None:
+    profiler = _Profiler(cost=lambda _n, a: 90 if a == 8 else 30)
+    plan = _select(profiler=profiler)
+    assert profiler.calls == [(12, 8), (12, 4)]
+    assert dict(plan.profile.axis_widths)["action_product"] == 4
+    _check_receipt(plan=plan, profiler=profiler)
+
+
+def test_duplicate_width_maps_are_not_profiled_twice() -> None:
+    """With every width fixed, the bootstrap map is the full map."""
     profiler = _Profiler(
-        pinned_action=3, cost=lambda n, _a: 30 if top_fits or n == 2 else 90
+        population=4, pinned_action=3, ceiling=4, cost=lambda _n, _a: 90
     )
-    plan = _select(profiler=profiler)
-    assert all(a == 3 for _n, a in profiler.calls)
-    assert plan.profile.n_agents == (12 if top_fits else 2)
-    _check_receipt(plan=plan, profiler=profiler)
+    with pytest.raises(ExecutionPlanningError, match="1 candidates profiled"):
+        _select(profiler=profiler)
+    assert profiler.calls == [(4, 3)]
 
 
 @pytest.mark.parametrize("bootstrap_fits", [False, True])
-def test_collapsed_frontier_profiles_each_map_at_most_once(
+def test_padded_single_agent_profiles_each_map_at_most_once(
     *, bootstrap_fits: bool
 ) -> None:
     profiler = _Profiler(
         population=1,
-        width=8,
         devices=4,
         cost=lambda _n, a: 30 if bootstrap_fits and a == 4 else 90,
     )
@@ -261,47 +290,28 @@ def test_collapsed_frontier_profiles_each_map_at_most_once(
         assert plan.profile.n_agents == 4
         _check_receipt(plan=plan, profiler=profiler)
     else:
-        with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
+        with pytest.raises(ExecutionPlanningError, match="No simulation chunk"):
             _select(profiler=profiler)
     assert profiler.calls == [(4, 8), (4, 4)]
 
 
-def test_top_fit_does_not_depend_on_unmeasured_smaller_shapes() -> None:
-    profiler = _Profiler(cost=lambda n, _a: 30 if n == 12 else 90)
-    plan = _select(profiler=profiler)
-    assert profiler.calls == [(12, 8)]
-    assert plan.profile.n_agents == 12
-    _check_receipt(plan=plan, profiler=profiler)
-
-
-def test_nonmonotone_refusals_do_not_skip_an_admissible_descending_candidate() -> None:
-    profiler = _Profiler(cost=lambda n, _a: 30 if n in {2, 8} else 90)
-    plan = _select(profiler=profiler)
-    assert profiler.calls == [(12, 8), (2, 8), (8, 8)]
-    assert plan.profile.n_agents == 8
-    _check_receipt(plan=plan, profiler=profiler)
-
-
-def test_no_anchor_fit_refuses_without_a_width_by_outer_sweep() -> None:
+def test_refusal_reports_every_profiled_map() -> None:
     profiler = _Profiler(cost=lambda _n, _a: 90)
-    with pytest.raises(ExecutionPlanningError, match="3 complete profiles"):
+    with pytest.raises(ExecutionPlanningError, match="2 candidates profiled"):
         _select(profiler=profiler)
-    assert profiler.calls == [(12, 8), (2, 8), (2, 4)]
+    assert profiler.calls == [(12, 8), (12, 4)]
 
 
 @pytest.mark.parametrize("fixed", [80, 81])
 def test_exact_budget_boundary_is_checked_on_every_device(*, fixed: int) -> None:
     profiler = _Profiler(
         population=12,
-        width=2,
         devices=3,
-        cost=lambda n, _a: {0: 30, 1: fixed if n == 12 else 30, 2: 30},
+        cost=lambda _n, a: {0: 30, 1: fixed if a == 8 else 30, 2: 30},
     )
     plan = _select(profiler=profiler)
-    # The two-agent pin aligns to three devices before the frontier doubles.
     assert plan.receipt is not None
-    assert plan.receipt.candidates == (3, 6, 12)
-    assert plan.profile.n_agents == (12 if fixed == 80 else 6)
+    assert plan.profile.axis_widths["action_product"] == (8 if fixed == 80 else 4)
     receipt = plan.receipt.attempts[0].devices[1]
     assert receipt.required_bytes == 5 + fixed + 5 + 10
     assert plan.receipt.attempts[0].admitted is (fixed == 80)
@@ -345,9 +355,9 @@ def test_admission_is_rechecked_when_current_residency_changes() -> None:
     profiler = _Profiler()
     assert _select(profiler=profiler).profile.n_agents == 12
     profiler.resident = frozendict.fromkeys(profiler.devices, 90)
-    with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
+    with pytest.raises(ExecutionPlanningError, match="No simulation chunk"):
         _select(profiler=profiler)
-    assert profiler.calls == [(12, 8), (12, 8), (2, 8), (2, 4)]
+    assert profiler.calls == [(12, 8), (12, 8), (12, 4)]
 
 
 def test_pin_is_retained_when_scalar_anchor_omits_the_agent_axis(
@@ -364,4 +374,4 @@ def test_pin_is_retained_when_scalar_anchor_omits_the_agent_axis(
     profiler = _Profiler(population=5, width=1)
     plan = _select(profiler=profiler)
     assert dict(plan.profile.axis_widths) == {"agent": 1, "action_product": 8}
-    assert profiler.calls == [(5, 8)]
+    assert profiler.calls == [(1, 8)]

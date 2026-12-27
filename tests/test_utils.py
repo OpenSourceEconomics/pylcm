@@ -1,4 +1,5 @@
 import copy
+import operator
 import pickle
 import threading
 from collections.abc import Callable
@@ -344,6 +345,19 @@ def test_two_builds_of_one_key_outside_the_lock_keep_the_first_published() -> No
     assert kept == ["early"]
     assert results[0] is kept
     assert len(cache) == 1
+
+
+def test_an_entry_turned_down_outside_the_lock_is_built_again_and_replaced() -> None:
+    cache: SharedCache[str, str] = SharedCache()
+    cache.get_or_build_outside_lock(key="a", build=partial(str, "old"))
+
+    assert (
+        cache.get_or_build_outside_lock(
+            key="a", build=partial(str, "new"), accept=partial(operator.eq, "new")
+        )
+        == "new"
+    )
+    assert cache.entries == frozendict({"a": "new"})
 
 
 def test_a_hit_outside_the_lock_is_a_use_and_does_not_build() -> None:

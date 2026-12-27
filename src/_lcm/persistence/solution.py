@@ -567,14 +567,61 @@ class _LazyHdf5Entry(_LazyEntry):
                     "route's model-authoritative template."
                 )
 
-    def verify(self) -> None:
-        """Verify every leaf without changing load state."""
-        _read_and_verify_leaves(
+    def host_leaves(self) -> tuple[np.ndarray, ...]:
+        """Read and verify every leaf without caching it or changing load state."""
+        return _read_and_verify_leaves(
             path=self.path,
             label=self.label,
             address=self.address,
             identity=self.identity,
             leaves=self.leaves,
+        )
+
+    def verify(self) -> None:
+        """Verify every leaf without changing load state."""
+        self.host_leaves()
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class LoadedValueEntry(_LazyEntry):
+    """One value of a loaded archive, read and verified anew for every reader."""
+
+    source: _LazyHdf5Entry
+    """The value's handle in the archive; reading here never fills its cache."""
+
+    sharding: jax.sharding.Sharding
+    """Device placement a read hands the value out on."""
+
+    @property
+    def load_state(self) -> LoadState:
+        """Nothing of the value is kept in memory by this entry."""
+        return LoadState.UNLOADED
+
+    def device_stand_in(self) -> jax.ShapeDtypeStruct:
+        """Describe the value as the array a read places on its device."""
+        leaf = self.source.leaves[0]
+        return jax.ShapeDtypeStruct(
+            leaf.shape, np.dtype(leaf.dtype), sharding=self.sharding
+        )
+
+    def materialize(self, *, template: UncheckedArtifact | None = None) -> jax.Array:
+        """Read the value, verify its checksum and place it on its device.
+
+        Raises:
+            SolutionIntegrityError: The archive cannot be read or was changed.
+            IncompatibleSolutionError: The active JAX configuration would narrow it.
+
+        """
+        del template
+        return self.placed(sharding=self.sharding)
+
+    def placed(self, *, sharding: jax.sharding.Sharding) -> jax.Array:
+        """Read and verify the value, and place it on `sharding`."""
+        return place_stored_leaf(
+            array=self.source.host_leaves()[0],
+            sharding=sharding,
+            weak_type=False,
+            label=self.source.label,
         )
 
 
@@ -3471,7 +3518,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
     """One block-major solve's archive, filled one code's blocks at a time.
 
     Each value has one dataset of its full shape; a code's block goes into the
-    code's slice along the blocked state's axis. A value's checksum covers the
+    code's slice along the blocked state's axis, or fills the dataset of a value
+    without that axis, which is the same for every code. A value's checksum covers the
     complete value, so it is computed at completion, reading each value back once.
     """
 
@@ -3493,7 +3541,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         )
         self._codes: tuple[int, ...] = ()
         self._coordinates: tuple[tuple[int, RegimeName], ...] = ()
-        self._datasets: dict[tuple[int, RegimeName], tuple[str, int]] = {}  # noqa: IMM001 - writer-owned dataset per value, filled per block; never handed out
+        self._datasets: dict[tuple[int, RegimeName], tuple[str, int | None]] = {}  # noqa: IMM001 - writer-owned dataset per value, filled per block; never handed out
         self._written_codes: tuple[int, ...] = ()
 
     def prepare(
@@ -3509,7 +3557,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         code: int,
         coordinate: tuple[int, RegimeName],
         block: np.ndarray,
-        axis: int,
+        axis: int | None,
         full_shape: tuple[int, ...],
     ) -> None:
         """Write one code's block of one value into the value's dataset."""
@@ -3612,8 +3660,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
             written=frozendict(written),
         )
 
-    def _slice(self, *, code: int, axis: int, ndim: int) -> tuple[slice, ...]:
-        """Select one code's position along the blocked axis."""
+    def _slice(self, *, code: int, axis: int | None, ndim: int) -> tuple[slice, ...]:
+        """Select one code's position along the blocked axis; everything without one."""
         position = self._codes.index(code)
         return tuple(
             slice(position, position + 1) if dim == axis else slice(None)
