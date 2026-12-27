@@ -204,6 +204,11 @@ class ExecutionConfig:
     the choice: each regime is fixed independently, so two regimes of opposite
     shape need not share a width. Simulation plans without a regime in hand, so
     an axis only its programs declare takes the bare-integer form.
+
+    The width of `"agent"` also sets how many agents are simulated at a time,
+    rounded up to a multiple of the agent devices. Under a memory budget it is
+    the only width simulation tries: one that does not fit raises
+    `ExecutionPlanningError` with the required bytes and the budget.
     """
 
     axis_width_ceilings: Mapping[NonEmptyName, _PositiveCount] = field(
@@ -219,6 +224,9 @@ class ExecutionConfig:
 
     A ceiling below an axis's narrowest legal width is refused when the axis is
     planned, naming the axis and the value.
+
+    Under a memory budget, a ceiling on `"agent"` also caps how many agents are
+    simulated at a time, rounded up to a multiple of the agent devices.
     """
 
     covered_axes: tuple[NonEmptyName, ...] = ()
@@ -332,6 +340,13 @@ class ExecutionConfig:
     the device holds the window of one code, and keeps the pinned copies. A
     directory does the same and writes each code's blocks into one archive per
     solve, holding no block in memory. Component jobs take `"device"` only.
+
+    A simulation from a solution that `load_solution` restored never holds all its
+    values on the device: it copies each period's values there when they are read
+    and keeps at most four periods. Under `"device"` and `"host"` the values are
+    read from the archive once, into pinned host memory. Under a directory each
+    simulation reads them from the loaded archive itself, which must stay in place;
+    nothing is written to the directory.
     """
 
     action_partitions: Mapping[NonEmptyName, _PositiveCount] = field(

@@ -279,7 +279,11 @@ from _lcm.solution.generation import (
     canonical_generation_roots,
     canonical_parameter_schema,
 )
-from _lcm.solution.host_values import StoredPolicyForm, stored_form
+from _lcm.solution.host_values import (
+    StoredPolicyForm,
+    planning_stand_in,
+    stored_form,
+)
 from _lcm.solution.lower_candidate import lower_period_candidate
 from _lcm.solution.lowering_descriptors import describe_lowering_value
 from _lcm.solution.model_authority import (
@@ -292,7 +296,7 @@ from _lcm.solution.model_authority import (
     snapshot_solution_authority,
 )
 from _lcm.solution.model_seal import SealedBindings
-from _lcm.solution.native_values import materialize_native_value
+from _lcm.solution.native_values import native_read_view
 from _lcm.solution.preconditions import (
     check_pareto_weights,
     check_solver_params,
@@ -4022,12 +4026,18 @@ class Model:
             ) from error
         try:
             value_store = cast("ValueStore", solution.values)
-            values, entry_allocations = value_store._materialize_with_copy(  # noqa: SLF001
-                array_copier=entry_allocations,
-                value_materializer=(
-                    None if entry_allocations is None else materialize_native_value
-                ),
+            values = native_read_view(
+                entries=value_store._entries,  # noqa: SLF001
+                device=placed_devices_for_ids(
+                    submesh_device_ids=(),
+                    visible_device_ids=self._execution.device_ids,
+                )[0],
+                read_from_archive=self._execution.value_storage_kind == "disk",
             )
+            if values is None:
+                values, entry_allocations = value_store._materialize_with_copy(  # noqa: SLF001
+                    array_copier=entry_allocations
+                )
         except (TypeError, ValueError) as error:
             raise InvalidSimulationInputError(
                 f"SolutionResult values cannot be materialized: {error}"
@@ -4036,7 +4046,8 @@ class Model:
             metadata=metadata,
             authority=authority,
             expected_coverage=expected_coverage,
-            values=values,
+            # Shapes suffice; reading a view would copy its values to the device.
+            values=planning_stand_in(values),
         )
         return authority, values, solution, entry_allocations
 
@@ -4471,7 +4482,7 @@ class Model:
             value = values[period][regime_name]
             schema = schemas[(period, regime_name)]
             descriptor = authority.values[(period, regime_name)]  # noqa: PD011
-            if not isinstance(value, descriptor.payload_type):
+            if not isinstance(value, (descriptor.payload_type, jax.ShapeDtypeStruct)):
                 schema_defects.append(
                     f"({period}, {regime_name!r}) payload type="
                     f"{type(value).__name__!r}, expected="

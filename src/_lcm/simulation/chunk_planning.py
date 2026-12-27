@@ -61,6 +61,70 @@ class SimulationStageProfile:
 
 
 @dataclass(frozen=True, kw_only=True)
+class OverBudgetStage:
+    """A compiled stage that alone does not fit beside the resident storage."""
+
+    name: str
+    reservation_bytes: int
+    devices: tuple[jax.Device, ...]
+
+
+class StageOverBudgetError(ExecutionPlanningError):
+    """A chunk candidate was given up at the first stage that cannot fit."""
+
+    def __init__(self, stage: OverBudgetStage) -> None:
+        super().__init__(
+            f"Simulation program {stage.name!r} reserves {stage.reservation_bytes} "
+            "bytes, more than the device budget leaves."
+        )
+        self.stage = stage
+
+
+@dataclass(frozen=True, kw_only=True)
+class StageBudget:
+    """Device bytes left for one stage once the resident storage is counted.
+
+    `_required_bytes` adds nonnegative reservations to the largest stage, so a
+    stage above these bytes proves that the complete profile is refused too.
+    """
+
+    available_bytes: frozendict[jax.Device, int]
+
+    @classmethod
+    def beside(
+        cls, *, budget_bytes: int, resident: frozendict[jax.Device, int]
+    ) -> StageBudget:
+        """Subtract each device's resident bytes from the budget."""
+        return cls(
+            available_bytes=frozendict(
+                {device: budget_bytes - held for device, held in resident.items()}
+            )
+        )
+
+    def refuses(self, stage: OverBudgetStage) -> bool:
+        """Tell whether a stage exceeds the bytes left on a device it runs on."""
+        return any(
+            stage.reservation_bytes > self.available_bytes[device]
+            for device in stage.devices
+            if device in self.available_bytes
+        )
+
+    def require(
+        self,
+        *,
+        name: str,
+        memory: CompilerMemoryReservation,
+        devices: tuple[jax.Device, ...],
+    ) -> None:
+        """Raise `StageOverBudgetError` for a stage that cannot fit."""
+        stage = OverBudgetStage(
+            name=name, reservation_bytes=memory.reservation_bytes, devices=devices
+        )
+        if self.refuses(stage):
+            raise StageOverBudgetError(stage)
+
+
+@dataclass(frozen=True, kw_only=True)
 class SimulationChunkProfile:
     """Compiled stages plus conservative future storage for one chunk extent."""
 
@@ -130,16 +194,25 @@ class ChunkDeviceReceipt:
 
 @dataclass(frozen=True, kw_only=True)
 class ChunkCandidateReceipt:
-    """One bounded profile attempt, containing no executable or caller owner."""
+    """One bounded profile attempt, containing no executable or caller owner.
+
+    A candidate given up at its first over-budget stage is not `complete`. Its
+    receipt counts the resident bytes and that stage alone, so its required bytes
+    are a lower bound.
+    """
 
     n_agents: int
-    padded_population: int
-    chunk_count: int
     axis_widths: frozendict[str, int]
     admitted: bool
+    complete: bool
     devices: tuple[ChunkDeviceReceipt, ...]
     profile_seconds: float
     stage_entries: int
+
+    @property
+    def limiting_device(self) -> ChunkDeviceReceipt:
+        """The device that needs the most bytes."""
+        return max(self.devices, key=_device_required_bytes)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -154,13 +227,10 @@ class IndependentChunkReceipt:
     original_population: int
     entry_population: int
     alignment: int
-    agent_width: int
-    candidates: tuple[int, ...]
     attempts: tuple[ChunkCandidateReceipt, ...]
     selected_agents: int
     axis_widths: frozendict[str, int]
     stopping_reason: str
-    anchor_map_reason: str
     planning_seconds: float
     """Bounded search wall time, excluding the preceding call-input preparation."""
     mode: str = "independent"
@@ -226,6 +296,11 @@ def _required_bytes(
             for device in devices
         }
     )
+
+
+def _device_required_bytes(device: ChunkDeviceReceipt) -> int:
+    """Order devices by the bytes they need."""
+    return device.required_bytes
 
 
 def _validate_devices(*, devices: tuple[jax.Device, ...]) -> None:
