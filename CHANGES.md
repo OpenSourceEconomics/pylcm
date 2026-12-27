@@ -8,13 +8,27 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Simulating from a loaded solution needs less device memory
 
 - `simulate` with a solution from `load_solution` used to place all values on the device,
-  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
-  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now copies them there
+  period by period, as after a solve with `value_storage="host"`. A solution whose
   values are larger than the device can be simulated. Simulated panels do not change.
-- The values are read from the archive once, into pinned host memory. If `value_storage`
-  is a directory, each simulation reads them from the archive instead. The archive must
-  then stay in place, and a damaged value stops the simulation when it is read.
+- The values are read from the archive once, into pinned host memory, also if several
+  models simulate the same loaded solution. If `value_storage` is a directory, a
+  simulation reads each value from the archive when it needs it. The archive must then
+  stay in place, and a damaged value stops the simulation when it is read.
 - Simulating no longer marks the values of the loaded solution as loaded.
+- Models with `shocks=` still place all values on the device.
+
+### Simulating from values kept off the device
+
+This concerns `value_storage="host"`, a directory, and solutions from `load_solution`.
+
+- `simulate` stopped with "The source array changed for value artifact" if two regimes
+  had transitions into the same five or more later stages. It now works.
+- A simulation used to keep the values of four periods on the device, and the memory
+  budget did not count all of them. It could therefore use more than
+  `ExecutionConfig.device_memory_bytes`. It now keeps the values that the current period
+  reads and, with several chunks of agents, those of the next period. All of them count,
+  so the smallest budget that suffices can be larger or smaller than before.
 
 ### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
 

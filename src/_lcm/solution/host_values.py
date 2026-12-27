@@ -7,6 +7,8 @@ memory. Every reader instead receives a device copy, so results, reads and panel
 are those of device storage.
 """
 
+import operator
+import weakref
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -36,7 +38,8 @@ HOST_MEMORY_KIND: Literal["pinned_host"] = "pinned_host"
 # Periods whose device copies a read-through view keeps at once: a simulation
 # step reads its own period, the one its agents land in and, replaying a
 # same-period decision on the composition, the one after that; the next period's
-# reads, copied early while this period runs, add one more.
+# reads, copied early while this period runs, add one more. A simulation also drops
+# the periods it has finished; the bound is for readers that do not.
 _CACHED_PERIODS = 4
 
 # What a read-through view reads from, hands out, and describes to planners: a
@@ -245,8 +248,10 @@ class _RecentDeviceCopies:
     The copies of one period live in a cache of their own, and the caches of
     the `_CACHED_PERIODS` periods read most recently in a bounded one: opening
     a period beyond the bound drops the period read least recently, and with
-    it the only owner of that period's copies. A copy is a pure function of its
-    stored value and is made again when its period is read again.
+    it the cache's hold on that period's copies. A copy is a pure function of its
+    stored value and is made again when its period is read again, unless a reader
+    still holds the earlier copy: then that array is handed out again, so a step
+    that reads more periods than the cache keeps sees one array per value.
     """
 
     def __init__(
@@ -259,6 +264,10 @@ class _RecentDeviceCopies:
         self._periods: SharedCache[int, SharedCache[RegimeName, _OnDevice | Future]] = (
             SharedCache(max_entries=_CACHED_PERIODS)
         )
+        # The array last handed out for each value, for as long as anyone holds it.
+        self._handed_out: SharedCache[
+            tuple[int, RegimeName], weakref.ref[jax.Array]
+        ] = SharedCache()
         self.stand_in = stand_in
         """The view's values as shapes on their device placement, for planners."""
         self.stored = stored
@@ -282,9 +291,10 @@ class _RecentDeviceCopies:
         return tuple(
             frozendict(
                 {
-                    regime: copy
+                    regime: copy.result() if isinstance(copy, Future) else copy
                     for regime, copy in copies.entries.items()
                     if not isinstance(copy, Future)
+                    or (copy.done() and copy.exception() is None)
                 }
             )
             for copies in self._periods.entries.values()  # noqa: MOR002 - retained buffers are counted without positional reads
@@ -298,13 +308,23 @@ class _RecentDeviceCopies:
         must outlive one that was merely copied earlier.
         """
         copies = self._open_period(period=period)
-        copy = copies.get_or_build(key=regime, build=partial(_device_copy, stored))
+        address = (period, regime)
+        copy = copies.get_or_build(
+            key=regime,
+            build=partial(self._held_or_copied, address=address, stored=stored),
+        )
         if isinstance(copy, Future):
             # Waited for outside the period's lock; the copy replaces its future.
             copy = copies.get_or_build(
                 key=regime,
                 build=partial(_same, cast("_OnDevice", copy.result())),
                 accept=_is_copied,
+            )
+        if isinstance(copy, jax.Array):
+            self._handed_out.get_or_build(
+                key=address,
+                build=partial(weakref.ref, copy),
+                accept=partial(_refers_to, copy),
             )
         return cast("_OnDevice", copy)
 
@@ -316,8 +336,28 @@ class _RecentDeviceCopies:
         while the file is read. The next read of the value waits for it.
         """
         self._open_period(period=period).get_or_build(
-            key=regime, build=partial(_early_device_copy, stored)
+            key=regime,
+            build=partial(
+                self._held_or_copied,
+                address=(period, regime),
+                stored=stored,
+                early=True,
+            ),
         )
+
+    def drop_before(self, *, period: int) -> None:
+        """Drop the copies of every period before `period`."""
+        self._periods.discard(selected=partial(operator.gt, period))
+
+    def _held_or_copied(
+        self, *, address: tuple[int, RegimeName], stored: _Stored, early: bool = False
+    ) -> _OnDevice | Future:
+        """Return the array a reader still holds for the value, or a new copy."""
+        reference = self._handed_out.get(address)
+        held = None if reference is None else reference()
+        if held is not None and not held.is_deleted():
+            return held
+        return _early_device_copy(stored) if early else _device_copy(stored)
 
     def _open_period(
         self, *, period: int
@@ -349,6 +389,12 @@ def _is_copied(copy: _OnDevice | Future) -> bool:
     return not isinstance(copy, Future)
 
 
+# keyword-only-exempt: library-callback=functools.partial
+def _refers_to(copy: jax.Array, reference: weakref.ref[jax.Array]) -> bool:
+    """Tell whether `reference` is one to `copy`."""
+    return reference() is copy
+
+
 def _same[T](value: T) -> T:
     """Return `value`; the builder of an entry that is already made."""
     return value
@@ -377,6 +423,17 @@ def prefetch_from_view(
     if copies is None or regime not in copies.stored.get(period, {}):
         return
     copies.prefetch(period=period, regime=regime, stored=copies.stored[period][regime])
+
+
+def drop_copies_before(*, view: StoredValues | StoredPolicies, period: int) -> None:
+    """Drop the device copies a read-through view keeps of periods before `period`.
+
+    A simulation never reads back in time, so once every chunk is past a period
+    its copies serve nobody. Anything that is not a view is left alone.
+    """
+    copies = _copies_of(view)
+    if copies is not None:
+        copies.drop_before(period=period)
 
 
 class _DeviceReadPeriod[V: _OnDevice](Mapping[RegimeName, V]):
@@ -581,8 +638,8 @@ def _copies_of(
     return values.copies if isinstance(values, _ViewPeriods) else None
 
 
-def is_device_read_view(values: DeclaredValues) -> bool:
-    """Whether `values` is a read-through view of values kept off the device."""
+def is_device_read_view(values: DeclaredValues | StoredPolicies | None) -> bool:
+    """Whether `values`, or policies, are a view of arrays kept off the device."""
     return isinstance(values, _ViewPeriods)
 
 

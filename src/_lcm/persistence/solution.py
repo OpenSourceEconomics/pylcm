@@ -64,6 +64,7 @@ from _lcm.typing import (
 from _lcm.utils.containers import freeze_json, in_message_order
 from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.authority import _ArrayCopier
+from lcm._solver_api.shared_cache import SharedCache
 from lcm._solver_api.stores import ArtifactStoreBoundary, ValueStoreBoundary
 from lcm.exceptions import (
     IncompatibleSolutionError,
@@ -361,6 +362,10 @@ class _LazyHdf5Entry(_LazyEntry):
     fixes completely, so it reads back without a model; `None` for every
     payload that needs the consuming model's template."""
     _cache: _EntryCache = field(default_factory=_EntryCache, repr=False, compare=False)
+    host_copies: SharedCache[jax.sharding.Sharding, jax.Array] = field(
+        default_factory=SharedCache, repr=False, compare=False
+    )
+    """The value's pinned host copies, shared by every model that simulates it."""
 
     @property
     def load_state(self) -> LoadState:

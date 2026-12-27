@@ -40,7 +40,7 @@ from _lcm.simulation.chunk_profile_cache import profile_cache_registry
 from _lcm.simulation.chunk_profiles import profile_simulation_chunk
 from _lcm.simulation.current_iid_overrides import CurrentIIDOverrideSchema
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.simulation.period_inputs import period_read_targets
+from _lcm.simulation.period_inputs import first_period_read, period_read_targets
 from _lcm.simulation.programs import (
     budgeted_simulation_programs_ready,
     forward_regimes_by_period,
@@ -255,15 +255,26 @@ def prepare_simulation_chunks(
         arguments=DeviceBufferFootprint(spans=frozendict({})),
         devices=devices,
     )
-    unplaced = declared_bytes_by_device(
-        arrays=()
+    # A view keeps what the running period reads on the device until it ends.
+    unplaced = (
+        _read_bytes(
+            regimes=regimes,
+            values=planning_stand_in(values),
+            policies=planning_stand_in(policies)
+            if is_device_read_view(policies)
+            else None,
+            n_steps=step_count(ages),
+            devices=devices,
+        )
         if is_device_read_view(values)
-        else tuple(
-            leaf
-            for leaf in jax.tree.leaves(values)
-            if isinstance(leaf, jax.ShapeDtypeStruct)
-        ),
-        devices=devices,
+        else declared_bytes_by_device(
+            arrays=tuple(
+                leaf
+                for leaf in jax.tree.leaves(values)
+                if isinstance(leaf, jax.ShapeDtypeStruct)
+            ),
+            devices=devices,
+        )
     )
     resident = frozendict(
         {device: resident[device] + unplaced[device] for device in devices}
@@ -306,13 +317,8 @@ def prepare_simulation_chunks(
             initial_conditions=initial_conditions,
             agent_devices=runtime.agent_devices,
         )
-        prefetch = _prefetch_bytes(
-            regimes=regimes,
-            values=planning_stand_in(values),
-            policies=planning_stand_in(policies),
-            n_steps=step_count(ages),
-            devices=devices,
-        )
+        # The next period's reads are copied while a period runs.
+        prefetch = unplaced
         try:
             plan = _plan_independent_chunks(
                 profiler=replace(
@@ -371,7 +377,7 @@ def _population_carry_bytes(
     return frozendict.fromkeys(agent_devices, share)
 
 
-def _prefetch_bytes(
+def _read_bytes(
     *,
     regimes: frozendict[RegimeName, Regime],
     values: DeclaredValues,
@@ -379,21 +385,24 @@ def _prefetch_bytes(
     n_steps: int,
     devices: tuple[jax.Device, ...],
 ) -> frozendict[jax.Device, int]:
-    """Estimate each device's bytes of the largest read set one period copies early.
+    """Estimate each device's most bytes of copies a period's reads keep on it.
 
-    The period-by-period loop starts copying the next period's declared values
-    and policies while a period runs, so they sit beside that period's own reads.
-    Every argument is a planning stand-in: nothing is read.
+    They are the values and policies the period declares, with the values an
+    earlier period read that the simulation has not dropped yet. Every argument is
+    a planning stand-in: nothing is read.
     """
     active_by_period = forward_regimes_by_period(regimes=regimes, n_steps=n_steps)
     largest: dict[jax.Device, int] = {}
-    for step in range(1, n_steps):
+    kept: frozenset[tuple[int, RegimeName]] = frozenset()
+    for step in range(n_steps):
         active = active_by_period[step]
+        first = first_period_read(active=active, period=step, values=values)
+        kept = frozenset(target for target in kept if target[0] >= first) | (
+            period_read_targets(active=active, period=step, values=values)
+        )
         arrays = [
             values[target_period][regime]
-            for target_period, regime in period_read_targets(  # noqa: MOR006 - byte counts are summed per device
-                active=active, period=step, values=values
-            )
+            for target_period, regime in kept  # noqa: MOR006 - byte counts are summed per device
             if regime in values.get(target_period, {})
         ]
         arrays.extend(

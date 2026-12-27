@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "c0b59a1a99cc748522a042c74a19e0c24d6cb1919a7f759da950a11da7a84527",
+  "source_inventory_sha256": "2089317065aa2abc2857d7de19ad8584c07dfd885315a2aaf06c02527c3d9ea5",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -282,7 +282,7 @@
     },
     {
       "path": "src/_lcm/persistence/solution.py",
-      "sha256": "5a2597a0bde8762a9ddcb54cc1eec804fb823aa04e2bc62d14dafad002d6ace7"
+      "sha256": "d32796d765007409fc64b469fea128148cb654167619f13797e7e0eb140fc2e5"
     },
     {
       "path": "src/_lcm/post_decision_bound.py",
@@ -370,7 +370,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_admission.py",
-      "sha256": "7df03c5efff37869a305e0c5dc12f96cd139a0f1204e58ebeea665cb888aaef0"
+      "sha256": "87ec8ca383f4ab95862644c6cd141b4294a8f423465bea9fe1e603bfae6dc070"
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
@@ -446,7 +446,7 @@
     },
     {
       "path": "src/_lcm/simulation/memory.py",
-      "sha256": "73ecc2bcc8acaf439db7783bb1ce410bead0b937e88ebbbbb416cdba67f2182e"
+      "sha256": "cdbfe367a2c21563114c57e1329002240804ad328c8630acc991b7b5c87ae640"
     },
     {
       "path": "src/_lcm/simulation/operand_placement.py",
@@ -454,7 +454,7 @@
     },
     {
       "path": "src/_lcm/simulation/period_inputs.py",
-      "sha256": "e4632ab11d8cc7cddfa4111faadb783cef9d5b21e0b833c0b3fe43de8f21d413"
+      "sha256": "766e26a577a29d58319b50962d651987276e162bd69bf113a06d96a516f94e7c"
     },
     {
       "path": "src/_lcm/simulation/policy_programs.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "3d4ff15c9d21628ef1f57d4d37fa1c4e618a688854fb9c8e2464e36dcedf9249"
+      "sha256": "c516202f8c25385c42186d35e3a0e6e025b8c0d785f04b9810a72794be0140ed"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -598,7 +598,7 @@
     },
     {
       "path": "src/_lcm/solution/native_values.py",
-      "sha256": "55d3bcd1d4a4ff73def35cda3dd58dff0af92ef6f723f857154e0328fd21d82a"
+      "sha256": "bf775552c1fc64cebc0274967e805dc9047cb645266a383029f12f8bdba06ec9"
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
