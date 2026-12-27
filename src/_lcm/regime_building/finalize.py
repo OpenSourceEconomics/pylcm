@@ -294,8 +294,6 @@ def finalize_regimes(
         # The engine composed these from `decomposed_functions`, so writing
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
-        # A lower bound owns the function that publishes it, so the bound's
-        # declaration is adapted and its function is read off the result.
         bounded = user_regime.rebuild(
             constraints=_adapt_slot(
                 slot=frozendict(user_regime.constraints),
@@ -312,13 +310,18 @@ def finalize_regimes(
             value_grids=value_grids,
             encoded=frozenset(merged),
             adapters=adapters,
-        ) | {name: bounded.decomposed_functions[name] for name in floor_names}
+        )
         declaring = _with_adapted_household(
             user_regime=bounded,
             engine_functions=engine_functions,
             value_grids=value_grids,
             adapters=adapters,
         )
+        # A lower bound owns the function that publishes it, and every rebuilt
+        # regime publishes its own, so read it off the regime written back below.
+        engine_functions |= {
+            name: declaring.decomposed_functions[name] for name in floor_names
+        }
         finalized = declaring.with_engine_functions(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
