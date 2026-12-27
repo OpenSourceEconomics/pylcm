@@ -21,8 +21,10 @@ from lcm import (
     AgeGrid,
     AgeRange,
     CollectiveUtility,
+    ConsumptionSavingsRegime,
     DeterministicTransition,
     DiscreteGrid,
+    IrregSpacedGrid,
     LinSpacedGrid,
     LiquidMargin,
     Model,
@@ -33,12 +35,14 @@ from lcm import (
     fixed_transition,
     post_decision_lower_bound,
 )
+from lcm.condition import ref
 from lcm.exceptions import (
     InvalidAdditionalTargetsError,
     InvalidInitialConditionsError,
 )
 from lcm.regime import ConstraintEntry, FunctionEntry
 from lcm.regime import Regime as UserRegime
+from lcm.solvers import DCEGM, LTMEnvelope
 from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     BoolND,
@@ -675,6 +679,10 @@ def _next_wealth_from_savings(savings: FloatND) -> ContinuousState:
     return savings + 0.5
 
 
+def _next_wealth_plus_one(savings: FloatND) -> ContinuousState:
+    return savings + 1.0
+
+
 def _bequest(wealth: ContinuousState) -> FloatND:
     return jnp.log(wealth)
 
@@ -944,3 +952,197 @@ def test_floor_of_a_couple_whose_member_utilities_are_adapted(*, grid: str) -> N
             health.to_jax() if health.values is None else jnp.asarray(health.values)
         )[jnp.array([0, 1, 0, 1])],
     )
+
+
+def _utility_of_period(*, consumption: ContinuousAction, period: Period) -> FloatND:
+    return (1.0 + period) * consumption
+
+
+def _utility_of_period_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _utility_of_period
+
+
+def _linear_utility(consumption: ContinuousAction) -> FloatND:
+    return consumption
+
+
+def _next_wealth_of_period(*, savings: FloatND, period: Period) -> ContinuousState:
+    return 1.0 + 0.5 * savings * period
+
+
+def _next_wealth_plain(savings: FloatND) -> ContinuousState:
+    return 1.0 + 0.5 * savings
+
+
+def _floor_of_period(period: Period) -> FloatND:
+    return 0.25 + 0.5 * period
+
+
+def _floor_of_period_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _floor_of_period
+
+
+def _saves_floor_of_period(*, savings: FloatND, period: Period) -> BoolND:
+    return savings >= 0.25 + 0.5 * period
+
+
+def _saver_regimes(
+    *,
+    utility: FunctionEntry = _linear_utility,
+    next_wealth: UserFunction = _next_wealth_plain,
+    constraint: ConstraintEntry | None = None,
+) -> frozendict[RegimeName, UserRegime]:
+    wealth = LinSpacedGrid(start=1, stop=2, n_points=2)
+    return frozendict(
+        {
+            "alive": UserRegime(
+                states={"wealth": wealth},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.25, stop=0.75, n_points=2)
+                },
+                state_transitions={"wealth": next_wealth},
+                functions={
+                    "utility": utility,
+                    "resources": _resources,
+                    "savings": _savings,
+                },
+                constraints={} if constraint is None else {"limit": constraint},
+            ),
+            "dead": UserRegime(
+                states={"wealth": wealth}, functions={"utility": _resources}
+            ),
+        }
+    )
+
+
+def _bind_savers(
+    *, regimes: Mapping[RegimeName, UserRegime], staged: bool = False
+) -> Model:
+    return Model(
+        regimes=regimes,
+        regime_id_class=_SaverRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        stages=(("finish", ("dead",)), ("spend", ("alive",))) if staged else None,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "dead": 1}},
+        fixed_params={"discount_factor": 0.5},
+    )
+
+
+@pytest.mark.parametrize(
+    "regimes",
+    [
+        _saver_regimes(utility=_utility_of_period),
+        _saver_regimes(
+            utility=AgeSpecializedFunction(
+                build=_utility_of_period_at_age, signature=_age_signature
+            )
+        ),
+        _saver_regimes(next_wealth=_next_wealth_of_period),
+        _saver_regimes(constraint=_saves_floor_of_period),
+        _saver_regimes(constraint=(ref("period") < 1) | (ref("savings") >= 0.75)),
+        _saver_regimes(
+            constraint=post_decision_lower_bound(margin=_LIQUID, lower=_floor_of_period)
+        ),
+        _saver_regimes(
+            constraint=post_decision_lower_bound(
+                margin=_LIQUID,
+                lower=AgeSpecializedFunction(
+                    build=_floor_of_period_at_age, signature=_age_signature
+                ),
+            )
+        ),
+    ],
+    ids=[
+        "function",
+        "age-specialized function",
+        "state law",
+        "constraint",
+        "condition",
+        "lower bound",
+        "age-specialized lower bound",
+    ],
+)
+def test_regimes_of_a_staged_model_read_the_clock_of_the_model_they_enter(
+    regimes: frozendict[RegimeName, UserRegime],
+) -> None:
+    """Regimes taken from a model with stages solve as the declared ones do.
+
+    A model with two stages per period hands its functions half of its step. A model
+    without stages that takes these regimes counts whole periods.
+    """
+    taken = _bind_savers(regimes=regimes, staged=True).user_regimes
+    _assert_same_values_and_simulation(
+        model=_bind_savers(regimes=taken), reference=_bind_savers(regimes=regimes)
+    )
+
+
+def _half_log_utility(consumption: ContinuousAction) -> FloatND:
+    return 0.5 * jnp.log(consumption)
+
+
+def _halved_after_age_zero(age: float) -> UserFunction:
+    """Return the solved utility at age 0 and half of it later."""
+    return _log_utility if age == 0 else _half_log_utility
+
+
+@pytest.mark.parametrize("of_member", [False, True])
+def test_simulated_utility_that_differs_at_a_later_age_only_is_used_there(
+    *, of_member: bool
+) -> None:
+    """Agents maximize their own utility at an age at which it departs from the solve.
+
+    With `a * log(c) + 0.5 * (5 - c)`, the best consumption out of 4 is `2 * a`: 2 at
+    age 0 with `a = 1`, and 1 at age 1 with `a = 0.5`. Both are grid points.
+    """
+    utility = Phased(
+        solve=_log_utility,
+        simulate=AgeSpecializedFunction(
+            build=_halved_after_age_zero, signature=_age_signature
+        ),
+    )
+    model = Model(
+        regimes={
+            "alive": ConsumptionSavingsRegime(
+                liquid=_LIQUID,
+                solver=DCEGM(
+                    savings_grid=IrregSpacedGrid(points=np.arange(25) / 4.0),
+                    envelope=LTMEnvelope(),
+                ),
+                states={"wealth": LinSpacedGrid(start=1, stop=6, n_points=21)},
+                actions={"consumption": IrregSpacedGrid(points=np.arange(1, 9) / 2.0)},
+                functions={
+                    "resources": _resources,
+                    "savings": _savings,
+                    "utility": CollectiveUtility(utilities={"f": utility})
+                    if of_member
+                    else utility,
+                },
+                state_transitions={"wealth": _next_wealth_plus_one},
+            ),
+            "dead": UserRegime(
+                states={"wealth": LinSpacedGrid(start=1, stop=7, n_points=25)},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _resources})
+                    if of_member
+                    else _resources
+                },
+            ),
+        },
+        regime_id_class=_SaverRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "alive", 1: "alive"},
+        edges={"alive": {"dead": (0, 1)}},
+        fixed_params={"discount_factor": 0.5},
+    )
+    panel = model.simulate(
+        params={},
+        initial_conditions={
+            "age": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([4.0, 4.0]),
+            "regime_id": jnp.full(2, _SaverRegimeId.alive),
+        },
+        log_level="off",
+    ).to_dataframe()
+    alive = panel.query("regime_name == 'alive'").sort_values("age")
+    np.testing.assert_array_equal(alive["consumption"], [2.0, 1.0])

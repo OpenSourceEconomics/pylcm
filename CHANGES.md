@@ -45,6 +45,12 @@ This concerns `value_storage="host"`, a directory, and solutions from `load_solu
 - Without either, the same widths are chosen as before, but a candidate that does not fit
   is given up at its first program over the budget. The refusal is logged at
   `log_level="progress"` with the widths, the program, its bytes and the budget.
+- The memory plan of a chunk now includes the program that evaluates the gates of a gated
+  transition, and describes the gate programs exactly as they run. They used to be
+  compiled a second time during the simulation.
+- A model that is simulated first with drawn and then with supplied `shock_paths`, or the
+  other way round, gets a memory plan for each. The second call used to reuse the first
+  plan, although another transition program runs.
 
 ### Age-specialized member utilities and borrowing limits
 
@@ -56,6 +62,16 @@ This concerns `value_storage="host"`, a directory, and solutions from `load_solu
   `Model(...)` used to stop with an error about "a different producer". The same error
   is gone for an ordinary `lower` function that reads a state declared with
   `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+- `simulate` now uses the `simulate` side of a `Phased` function at every age. If one
+  side was an `AgeSpecializedFunction` that returned the function of the other side at
+  the regime's first age, a regime solved with `DCEGM` or `NBEGM` could simulate the
+  solved policy at the later ages as well, without a message.
+- Regimes taken from `model.user_regimes` of a model with `stages` and passed to a model
+  without `stages` now read the period of the new model. Their age-specialized functions,
+  state laws, constraints and borrowing limits kept the period of the old model and gave
+  wrong values without a message.
+- A function can read the code `<member>_code` of a member of a `CompositeState`, as it
+  can without the composite state. The code used to become a parameter of the function.
 
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
