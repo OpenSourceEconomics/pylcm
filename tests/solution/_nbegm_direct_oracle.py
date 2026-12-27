@@ -1717,8 +1717,13 @@ def _euler_chain(
     liquid_of_coh: Callable[..., float],
     slope_at: Callable[..., float],
     in_case: Callable[..., bool],
+    query_range: tuple[float, float] = (-math.inf, math.inf),
 ) -> None:
-    """Add one chain of interior Euler-root candidates, one per live savings node."""
+    """Add one chain of interior Euler-root candidates, one per live savings node.
+
+    `in_case` drops roots by their own liquid; `query_range` keeps every root and
+    limits the query points that may read the chain.
+    """
     previous_liquid = math.nan
     previous_added = False
     for node, savings in enumerate(savings_grid):
@@ -1742,6 +1747,7 @@ def _euler_chain(
             marginal=slope_at(liquid=liquid)
             * budget.flow_marginal(consumption=consumption, value=value),
             linked_to_previous=previous_added and liquid > previous_liquid,
+            query_range=query_range,
         )
         previous_liquid = liquid
         previous_added = added
@@ -1905,8 +1911,8 @@ def _jump_step_candidates(
 
     The jumps cut the liquid axis into cases on each of which cash-on-hand is
     continuous. Each case extends its own affine pieces over the whole grid,
-    inverts that continuous map for the Euler roots, and keeps only the roots
-    landing inside the case (lower-closed, upper-open); it adds one chain of
+    inverts that continuous map for the Euler roots, and offers the whole chain to
+    the query points inside the case (lower-closed, upper-open); it adds one chain of
     hard-borrowing corners over its own query points. Every finite save-to-cliff
     target is offered as a point candidate at every query point, consuming that
     point's own-interval cash-on-hand minus the target.
@@ -1948,7 +1954,8 @@ def _jump_step_candidates(
                 )
             ),
             slope_at=slope_in_case,
-            in_case=lambda *, liquid, lower=lower, upper=upper: lower <= liquid < upper,
+            in_case=lambda *, liquid: True,  # noqa: ARG005
+            query_range=(lower, upper),
         )
         previous_liquid = math.nan
         previous_added = False
@@ -2178,6 +2185,7 @@ class _Candidates:
         self.policy: list[float] = []
         self.marginal: list[float] = []
         self.links: list[tuple[int, int]] = []
+        self.query_ranges: list[tuple[float, float]] = []
 
     def add(
         self,
@@ -2187,8 +2195,12 @@ class _Candidates:
         policy: float,
         marginal: float,
         linked_to_previous: bool,
+        query_range: tuple[float, float] = (-math.inf, math.inf),
     ) -> bool:
-        """Record a candidate; a non-finite abscissa or value is dead and skipped."""
+        """Record a candidate that queries in the half-open `query_range` may read.
+
+        A non-finite abscissa or value is dead and skipped.
+        """
         if not (math.isfinite(liquid) and math.isfinite(value)):
             return False
         index = len(self.liquid)
@@ -2196,6 +2208,7 @@ class _Candidates:
         self.value.append(value)
         self.policy.append(policy)
         self.marginal.append(marginal)
+        self.query_ranges.append(query_range)
         if linked_to_previous:
             self.links.append((index - 1, index))
         return True
@@ -2212,15 +2225,23 @@ class _Candidates:
         ]
         return np.asarray(ties, dtype=np.float64).reshape(-1, 2)
 
+    def _bracketing_links(self, *, query: float) -> Iterator[tuple[int, int, int]]:
+        """Position and ends of every link that brackets and may serve the query."""
+        all_links = [*self.links, *((i, i) for i in range(len(self.liquid)))]
+        for position, (left, right) in enumerate(all_links):
+            x_left, x_right = self.liquid[left], self.liquid[right]
+            lower, upper = self.query_ranges[left]
+            if min(x_left, x_right) <= query <= max(x_left, x_right) and (
+                lower <= query < upper
+            ):
+                yield position, left, right
+
     def _bracketing_reads(
         self, *, query: float
     ) -> Iterator[tuple[float, float, float]]:
         """Every link bracketing the query, read at it, in candidate order."""
-        all_links = [*self.links, *((i, i) for i in range(len(self.liquid)))]
-        for left, right in all_links:
+        for _position, left, right in self._bracketing_links(query=query):
             x_left, x_right = self.liquid[left], self.liquid[right]
-            if not min(x_left, x_right) <= query <= max(x_left, x_right):
-                continue
             value_read, policy_read, marginal_read = (
                 _along_link(
                     query=query,
@@ -2242,12 +2263,9 @@ class _Candidates:
         """
         best_rank: tuple[float, float, float, int] | None = None
         best: tuple[float, float, float] = (math.nan, math.nan, math.nan)
-        all_links = [*self.links, *((i, i) for i in range(len(self.liquid)))]
-        for position, (left, right) in enumerate(all_links):
+        for position, left, right in self._bracketing_links(query=query):
             x_left, x_right = self.liquid[left], self.liquid[right]
-            low, high = min(x_left, x_right), max(x_left, x_right)
-            if not low <= query <= high:
-                continue
+            high = max(x_left, x_right)
             value_read, policy_read, marginal_read = (
                 _along_link(
                     query=query,

@@ -13,9 +13,8 @@ period's value itself has the cliff. The transition-aware reader
 (`bind_continuation`) reads it side-faithfully — the jump rides inside the carry
 as a duplicated abscissa with exact one-sided limits, so a straddling bracket
 interpolates between the nearest own-side node and the cliff's side limit and
-never averages across the jump. The remaining error is grid resolution at the
-cliff preimage, shrinking as the savings grid refines
-(`test_nbegm_jump_ride_along_recurring_is_resolution_limited` below).
+never averages across the jump. The solve therefore reproduces the dense
+`GridSearch` value there too.
 """
 
 from collections.abc import Mapping
@@ -39,14 +38,14 @@ def _interior_for_kind(kind: int) -> np.ndarray:
 
 
 def _solve(
-    *, variant: str, n_consumption: int = 160
+    *, variant: str, n_consumption: int = 160, n_savings: int = 220
 ) -> Mapping[int, Mapping[RegimeName, FloatND]]:
     """Solve the jump-ride-along toy on the shared comparison grids."""
     model = toy.build_model(
         variant=variant,
         n_liquid=_N_LIQUID,
         liquid_max=30.0,
-        n_savings=220,
+        n_savings=n_savings,
         savings_max=28.0,
         n_consumption=n_consumption,
     )
@@ -84,50 +83,21 @@ def test_nbegm_jump_matches_brute_across_the_cliff_smooth_continuation() -> None
         )
 
 
-def test_nbegm_jump_ride_along_recurring_is_resolution_limited() -> None:
-    """The recurring-jump residual shrinks with the savings grid.
+def test_nbegm_jump_ride_along_matches_brute_with_a_recurring_jump() -> None:
+    """The first period, whose continuation has the cliff, equals brute.
 
-    The side-faithful continuation read never averages across next period's
-    value cliff: straddling brackets interpolate between the nearest own-side
-    node and the cliff's exact side limit. The deeper periods' error is then
-    resolution, not topology — the save-to-cliff distance shrinks with the
-    savings grid, and the node-to-limit secant shrinks with the liquid grid —
-    so refining the savings grid improves on the coarse residual. Closing
-    the remainder needs an explicit save-to-cliff candidate (an off-grid
-    savings candidate at each child breakpoint preimage).
+    The best choice below the cliff can lie between two Euler points on opposite
+    sides of it, so the agreement needs the whole Euler path of each side.
+    `test_nbegm_topology_continuation.py` has the same on a coarser savings grid.
     """
     brute = _solve(variant="brute", n_consumption=1800)
+    nbegm = _solve(variant="nbegm", n_savings=880)
     period = min(period for period in brute if "alive" in brute[period])
-
-    def _worst_recurring_error(n_savings: int) -> float:
-        model = toy.build_model(
-            variant="nbegm",
-            n_liquid=_N_LIQUID,
-            liquid_max=30.0,
-            n_savings=n_savings,
-            savings_max=28.0,
-            n_consumption=160,
-        )
-        nbegm_v = np.asarray(
-            model.solve(params=toy.build_params(), log_level="debug").values[period][
-                "alive"
-            ]
-        )
-        brute_v = np.asarray(brute[period]["alive"])
-        worst = 0.0
-        for kind in range(brute_v.shape[0]):
-            interior = _interior_for_kind(kind)
-            worst = max(
-                worst,
-                float(np.abs(nbegm_v[kind, interior] - brute_v[kind, interior]).max()),
-            )
-        return worst
-
-    coarse = _worst_recurring_error(220)
-    fine = _worst_recurring_error(880)
-    # Above tolerance at the coarse savings grid, but shrinking with 4x more
-    # nodes: the residual is grid resolution at the cliff preimage, not a
-    # grid-independent topology error.
-    assert coarse > 2e-2
-    assert fine < coarse
-    assert fine < 6e-2
+    kinds = np.arange(len(_CLIFF_BY_KIND))
+    interior = np.stack([_interior_for_kind(int(kind)) for kind in kinds])
+    np.testing.assert_allclose(
+        np.asarray(nbegm[period]["alive"])[interior],
+        np.asarray(brute[period]["alive"])[interior],
+        atol=2e-2,
+        rtol=5e-3,
+    )

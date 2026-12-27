@@ -5,10 +5,11 @@ from collections.abc import Callable
 import jax.numpy as jnp
 from jax.typing import DTypeLike
 
-from _lcm.egm.nbegm_breakpoints import clamp_breakpoints_to_grid
+from _lcm.egm.nbegm_breakpoints import clamp_breakpoints_to_grid, next_liquid_above
 from _lcm.materialization import DatedGenerationMaterializer
 from _lcm.typing import PytreeValue
 from lcm.typing import (
+    Float1D,
     FloatND,
     ReferenceName,
     ScalarBool,
@@ -113,6 +114,13 @@ def probe_selected_threshold(
         equality_above,
         threshold,
         jnp.nextafter(threshold, jnp.asarray(jnp.inf, dtype=dtype)),
+    )
+
+
+def probe_threshold_and_neighbours(*, threshold: ScalarFloat) -> Float1D:
+    """Stack the last value below a threshold, the threshold, and the first above."""
+    return jnp.stack(
+        [-next_liquid_above(-threshold), threshold, next_liquid_above(threshold)]
     )
 
 

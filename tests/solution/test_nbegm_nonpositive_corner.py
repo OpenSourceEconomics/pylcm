@@ -135,7 +135,7 @@ def test_multi_interval_step_publishes_minus_inf_where_cash_on_hand_is_non_posit
 
 def test_recurring_jump_case_marks_its_non_positive_corner_dead() -> None:
     """The recurring-cliff case emits no live corner at a non-positive budget."""
-    (_value, _policy, _marginal, endog, _segment), _ = _recurring_jump_case(
+    candidates, _reads = _recurring_jump_case(
         next_value=NEXT_VALUE,
         next_marginal=NEXT_MARGINAL,
         liquid_grid=LIQUID_GRID,
@@ -149,8 +149,8 @@ def test_recurring_jump_case_marks_its_non_positive_corner_dead() -> None:
         jump_breakpoints=jnp.asarray([2.0]),
         equality_owner="otherwise",
     )
-    # The corner is the trailing block of `liquid_grid`-length columns.
-    corner_endog = np.asarray(endog)[-LIQUID_GRID.shape[0] :]
+    # The corner at the last savings node is the last block of candidates.
+    corner_endog = np.asarray(candidates.endog[-1])
     assert np.isnan(corner_endog[INFEASIBLE]).all()
 
 

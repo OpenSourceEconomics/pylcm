@@ -35,11 +35,15 @@ def resources(*, liquid, first_threshold, asset_test, transfer):
 
 ## `affine_breakpoint`
 
-`affine_breakpoint(threshold, kind="continuous_kink", indexed_by=None, static_index=None, threshold_subkey=None)`
+`affine_breakpoint(threshold, kind="continuous_kink", equality="above", indexed_by=None, static_index=None, threshold_subkey=None)`
 identifies one boundary.
 
 - `threshold` names the flat parameter or parameter table.
 - `kind` is `"continuous_kink"`, `"jump"`, or `"hard_constraint"`.
+- `equality` is `"above"` or `"below"`: the side of a jump that contains the threshold
+  itself. It must agree with the comparison in the function. `liquid < limit` and
+  `liquid >= limit` put the threshold on the upper side (`"above"`), `liquid <= limit`
+  and `liquid > limit` on the lower side (`"below"`).
 - `indexed_by` names a categorical state when the threshold varies across categories.
 - `static_index` selects a fixed table position.
 - `threshold_subkey` selects a nested parameter leaf.
@@ -58,6 +62,13 @@ assembled economic DAG and rejects hidden non-affinity or current-state dependen
 would invalidate the per-run inversion. `NBEGM(probe_failure="assume_declared")` is an
 explicit author assertion for a probe that cannot execute; it should be paired with
 independent grid-search comparisons and is not the default.
+
+`NBEGM` solves the threshold of a jump with the budget of the declared side, while a
+simulation evaluates the function as written. If the two disagree, the solution at a
+grid point on the jump is wrong. The solver validation evaluates each schedule at its
+jumps and raises an error that names the side to declare. It runs only when
+`NBEGM(probe_schedule=...)` is `"first_solve"` or `"every_solve"`; the default is
+`"never"`.
 
 Use [case pieces](case_pieces.md) for one supported binary formula split. Feasibility
 comparisons belong to [structured Conditions](conditions.md).
