@@ -308,10 +308,14 @@ solve, and no block stays in memory. See `value_storage` in
 [Execution configuration](../reference/runtime_and_results.md).
 
 The schedule is refused at model construction unless a state is named in
-`invariant_block_widths` and every regime carries it on a discrete grid. Simulating a
-block-major solution is refused when the simulate phase does not group agents by the
-state, or when `log_path` asks for snapshots that would hold every value at once. A
-solution loaded from an archive is read whole, as on any other model.
+`invariant_block_widths` and every non-terminal regime carries it on a discrete grid. A
+terminal regime may do without the state, for example death with a value that does not
+depend on the type. It is solved again with each code, which gives the same value each
+time, and the result holds that value once, without an axis for the state. While the
+result is in memory, the host keeps one copy per code. Simulating a block-major solution
+is refused when the simulate phase does not group agents by the state, or when
+`log_path` asks for snapshots that would hold every value at once. A solution loaded
+from an archive is read whole, as on any other model.
 
 ## Share a large action product over devices
 

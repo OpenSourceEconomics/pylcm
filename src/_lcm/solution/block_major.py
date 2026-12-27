@@ -1,16 +1,18 @@
 """Block-major lifetime execution: one invariant component at a time.
 
-Under `InvariantBlockSchedule.BLOCK_MAJOR`, a model whose every regime carries
-the blocked state is solved one *component* — one code of that state — at a
-time. A component runs through the ordinary backward-induction engine on a view
-of the canonical regimes in which the state's grid holds only that code, so
-every period of the component is solved before the next code starts:
+Under `InvariantBlockSchedule.BLOCK_MAJOR`, a model whose every non-terminal
+regime carries the blocked state is solved one *component* — one code of that
+state — at a time. A component runs through the ordinary backward-induction
+engine on a view of the canonical regimes in which the state's grid holds only
+that code, so every period of the component is solved before the next code
+starts:
 
 - `component_regimes` narrows each regime's grid of the state to the
   component's code, and each bound program to the one evaluating that code, at
   position zero of the component's values. Nothing else of a regime changes:
   functions, parameters, transitions, grids, labels and fingerprints are the
-  model's own, and the code keeps its value.
+  model's own, and the code keeps its value. A terminal regime without the
+  state is not narrowed: every component solves it whole, to the same value.
 - `ComponentSchedule` runs one component through `backward_induction.solve`,
   sharing the model's `ExecutableCache` across components and solves. Each
   component reuses the programs already compiled for its lowering keys.
@@ -170,6 +172,8 @@ def invariant_components(
 ) -> tuple[InvariantComponent, ...]:
     """Return one component per code of the blocked state, in grid order.
 
+    The codes are those of the regimes that carry the state.
+
     Raises:
         ExecutionPlanningError: Two regimes hold different codes for the state.
 
@@ -182,6 +186,7 @@ def invariant_components(
             ].tolist()
         )
         for name, regime in regimes.items()
+        if state_name in regime.solution.state_names
     }
     layouts = frozenset(grids.values())
     if len(layouts) != 1:
@@ -216,7 +221,8 @@ def component_regimes(
     the host in the grid's dtype and placed like the grid, so binding a code
     compiles no program. Each kernel bound to the state keeps only the program
     evaluating that code, rebound to position zero: inside the component every
-    value carrying the state holds that one code there.
+    value carrying the state holds that one code there. A regime without the
+    state is returned as it is.
 
     Raises:
         ExecutionPlanningError: A kernel binds the state but is not a GridSearch
@@ -243,6 +249,8 @@ def component_regimes(
                     ),
                 ),
             )
+            if component.state_name in regime.solution.state_names
+            else regime
             for name, regime in regimes.items()
         }
     )
@@ -365,15 +373,17 @@ class ValueLayout:
     shape: tuple[int, ...]
     """Shape of the complete value."""
 
-    axis: int
-    """Position of the blocked state's axis in the value."""
+    axis: int | None
+    """Position of the blocked state's axis; `None` for a value without the state."""
 
     sharding: jax.sharding.Sharding
     """Layout the period-major solve publishes the value on."""
 
     @property
     def component_shape(self) -> tuple[int, ...]:
-        """Shape of one code's block of the value."""
+        """Shape of one code's block: the whole value when it lacks the state."""
+        if self.axis is None:
+            return self.shape
         return (*self.shape[: self.axis], 1, *self.shape[self.axis + 1 :])
 
 
@@ -714,10 +724,17 @@ class RetainedComponentValues:
         return self.with_retained(retained=self._codes | {code: record})
 
     def assemble_host_value(self, *, period: int, regime: RegimeName) -> np.ndarray:
-        """Return one complete value on the host, codes in grid order."""
+        """Return one complete value on the host, codes in grid order.
+
+        Every code holds the same value of a regime without the state, so the
+        first code's is copied.
+        """
         coverage = self.coverage
         coverage.fail_if_incomplete()
         layout = self._layouts[(period, regime)]
+        if layout.axis is None:
+            block = self._retained_code(code=coverage.codes[0]).blocks[(period, regime)]
+            return np.array(_block_array(block))
         return np.concatenate(
             [
                 np.asarray(
@@ -1163,12 +1180,21 @@ class ComponentSchedule:
             defer_feasibility_warnings=True,
             retained_input_arrays=retained_input_arrays,
         )
+        # Every code solves the same cells of a regime without the state, so only
+        # the first code counts them.
+        counts = frozendict(
+            {
+                row: count
+                for row, count in result.feasibility_warnings.items()
+                if not progress.codes
+                or component.state_name
+                in self._regimes[row.regime_name].solution.state_names
+            }
+        )
         progress = dataclasses.replace(
             progress,
             codes=(*progress.codes, code),
-            feasibility=add_feasibility_counts(
-                left=progress.feasibility, right=result.feasibility_warnings
-            ),
+            feasibility=add_feasibility_counts(left=progress.feasibility, right=counts),
         )
         values = result.value_functions
         # A component solves under device or host value storage, never disk.
@@ -1501,7 +1527,7 @@ def value_layouts(
         {
             (period, name): ValueLayout(
                 shape=tuple(topology[name].shape),
-                axis=axes[name].index(state_name),
+                axis=axes[name].index(state_name) if state_name in axes[name] else None,
                 sharding=topology[name].sharding,
             )
             for name, regime in regimes.items()

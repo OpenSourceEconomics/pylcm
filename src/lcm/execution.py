@@ -284,11 +284,12 @@ class ExecutionConfig:
       Simulating a block-major result reads one code's values at a time.
 
     `BLOCK_MAJOR` requires a blocked state in `invariant_block_widths` that
-    every regime carries; model construction refuses it otherwise. Simulating
-    from it requires the grouped forward route; `simulate` refuses it otherwise.
-    A device budget covers the solve of one code and the simulation of its
-    agents beside that code's values. The published values and simulated panels are
-    those of the period-major route.
+    every non-terminal regime carries; model construction refuses it otherwise.
+    A terminal regime without the state is solved again with each code, and its
+    value is published once. Simulating from the schedule requires the grouped
+    forward route; `simulate` refuses it otherwise. A device budget covers the solve of
+    one code and the simulation of its agents beside that code's values. The
+    published values and simulated panels are those of the period-major route.
     """
 
     value_storage: Literal["device", "host"] | Path = "device"

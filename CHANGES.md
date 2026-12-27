@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### The block-major schedule accepts a terminal regime without the blocked state
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR`, a terminal regime no longer has to carry
+  the state named in `invariant_block_widths`. Death with a value that does not depend
+  on the preference type, for example, needs no payoff that reads the type and ignores
+  it. The result holds one value of such a regime for all types. Values and simulated
+  panels equal those of the default schedule. Every non-terminal regime must still carry
+  the state.
+
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 
 - A regime solved with `NBEGM` or `NNBEGM` that has a state besides liquid wealth, such
