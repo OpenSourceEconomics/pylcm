@@ -340,6 +340,7 @@ lazy from _lcm.egm.preferences import (
     newton_action_ceiling,
     preferences_from_utility,
 )
+lazy from _lcm.egm.regime_introspection import _IdentityResources
 lazy from _lcm.egm.validation import (
     fail_if_declared_lower_bound_disagrees_with_the_grid,
     fail_if_kernel_grids_withhold_their_points,
@@ -1710,13 +1711,9 @@ class NBEGM(OneMarginSolver):
                         "use GridSearch() for this regime."
                     )
                     raise RegimeInitializationError(msg)
-                # Save-to-cliff candidates need the regime's own carry read
-                # (the cliffs are the self-schedule's); a period whose targets
-                # exclude the regime itself solves without them.
-                cliff_candidates = (
-                    statics.n_published_jumps > 0
-                    and context.regime_name in plan.child_reads
-                )
+                # The regime's own rows are on its liquid grid too, so a period
+                # that reads the regime's own cliffs has such a target.
+                cliff_candidates = bool(_targets_on_liquid_grid(plan=plan))
                 envelope_build, materializer = _build_nbegm_envelope_core(
                     savings_grid=savings_grid,
                     schedule_spec=group_spec
@@ -2558,10 +2555,11 @@ class _RideAlongNBEGMPeriodKernel:
     """Build-time config: the cell block width and the per-cell parameter splits."""
 
     cliff_candidates: bool
-    """Whether this period's programs read save-to-cliff candidate columns.
+    """Whether this period's programs read savings-target candidate columns.
 
-    True only when the carry publishes jump topology and the period's targets
-    include the regime itself (the cliffs are the self-schedule's).
+    True when the rows of a target regime are on its liquid grid: then the savings
+    that lead to its last liquid node are a candidate. The regime's own cliffs add
+    theirs when its carry publishes jump topology.
     """
 
     regime_name: RegimeName
@@ -7870,6 +7868,102 @@ def _cliff_savings_targets(
     )(midpoints)
 
 
+def _targets_on_liquid_grid(*, plan: ContinuationPlan) -> tuple[RegimeName, ...]:
+    """The target regimes whose rows are on their own liquid grid."""
+    return tuple(
+        name
+        for name in plan.stateful_targets
+        if isinstance(plan.child_reads[name].resources_func, _IdentityResources)
+    )
+
+
+def _last_node_savings_targets(
+    *,
+    continuation_plan: ContinuationPlan,
+    liquid_name: StateName,
+    carry: frozendict[RegimeName, EGMCarry],
+    combo_pool: EconFunctionKwargs,
+    savings_grid: Float1D,
+    dtype: DTypeLike,
+    midpoints: Float1D | None,
+) -> FloatND:
+    """Savings that lead exactly to the last liquid node of each target regime.
+
+    Above its last node a target's value stays constant, so saving more is worth
+    nothing extra. That kink can be the best choice, and the Euler equation does not
+    produce it. One entry per target regime and per node of the draws its liquid law
+    reads; NaN where no savings on the grid's span lead there. With `midpoints` the
+    law depends on the interval, and there is one row per interval.
+    """
+    targets_for_pool = functools.partial(
+        _last_node_targets_for_pool,
+        plan=continuation_plan,
+        last_nodes=frozendict(
+            {
+                name: jnp.nanmax(carry[name].endog_grid)
+                for name in _targets_on_liquid_grid(plan=continuation_plan)
+            }
+        ),
+        savings_grid=savings_grid,
+        dtype=dtype,
+    )
+    if midpoints is None:
+        return targets_for_pool(pool=combo_pool)
+    return jax.vmap(
+        functools.partial(
+            _cliff_targets_at_midpoint,
+            targets_for_pool=targets_for_pool,
+            combo_pool=combo_pool,
+            liquid_name=liquid_name,
+        )
+    )(midpoints)
+
+
+def _last_node_targets_for_pool(
+    *,
+    pool: EconFunctionKwargs,
+    plan: ContinuationPlan,
+    last_nodes: frozendict[RegimeName, ScalarFloat],
+    savings_grid: Float1D,
+    dtype: DTypeLike,
+) -> FloatND:
+    """Invert each target's liquid law at its last node, once per draw it reads."""
+
+    # keyword-only-exempt: library-callback=jax.vmap
+    def target_at(
+        draws: frozendict[str, FloatND | IntND],
+        *,
+        read: _ChildRead,
+        last_node: ScalarFloat,
+    ) -> FloatND:
+        intercept, slope = _liquid_law_line(
+            pool=frozendict({**pool, **draws}),
+            next_state_func=read.euler_state_func,
+            next_state_key=read.next_state_key,
+            post_decision_name=plan.post_decision_name,
+            dtype=dtype,
+        )
+        savings = (last_node - intercept) / slope
+        valid = (
+            (savings >= savings_grid[0]) & (savings <= savings_grid[-1]) & (slope > 0.0)
+        )
+        return jnp.where(valid, savings, jnp.nan)
+
+    targets = []
+    for name in _targets_on_liquid_grid(plan=plan):
+        read = plan.child_reads[name]
+        at = functools.partial(target_at, read=read, last_node=last_nodes[name])
+        draw_nodes = euler_draw_nodes(read=read, combo_pool=pool)
+        if not draw_nodes:
+            targets.append(at(frozendict({})).reshape(1))
+            continue
+        names = tuple(draw for draw, _ in draw_nodes)
+        mesh = jnp.meshgrid(*(values for _, values in draw_nodes), indexing="ij")
+        flat = key_by_names(names=names, values=tuple(grid.ravel() for grid in mesh))
+        targets.append(jax.vmap(at)(flat))
+    return jnp.concatenate(targets)
+
+
 # keyword-only-exempt: library-callback=jax.vmap
 def _cliff_targets_at_midpoint(
     midpoint: FloatND,
@@ -7878,7 +7972,7 @@ def _cliff_targets_at_midpoint(
     combo_pool: EconFunctionKwargs,
     liquid_name: str,
 ) -> FloatND:
-    """The cliff targets with the liquid state bound to one interval's node."""
+    """The savings targets with the liquid state bound to one interval's node."""
     return targets_for_pool(pool=frozendict({**combo_pool, liquid_name: midpoint}))
 
 
@@ -8000,6 +8094,39 @@ def _cliff_targets_at_node(
     dtype: DTypeLike,
 ) -> FloatND:
     """One-sided savings targets of every jump with every input in `pool` fixed."""
+    intercept, slope = _liquid_law_line(
+        pool=pool,
+        next_state_func=next_state_func,
+        next_state_key=next_state_key,
+        post_decision_name=post_decision_name,
+        dtype=dtype,
+    )
+    s_star = (jumps - intercept) / slope
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=savings_grid[-1],
+        dtype=dtype,
+    )
+    candidates = jnp.stack([s_star - step_down, s_star + step_up], axis=-1).reshape(-1)
+    valid = (
+        (candidates >= savings_grid[0])
+        & (candidates <= savings_grid[-1])
+        & (slope > 0.0)
+    )
+    return jnp.where(valid, candidates, jnp.nan)
+
+
+def _liquid_law_line(
+    *,
+    pool: EconFunctionKwargs,
+    next_state_func: NextStateSolutionFunction,
+    next_state_key: str,
+    post_decision_name: str,
+    dtype: DTypeLike,
+) -> tuple[FloatND, FloatND]:
+    """Intercept and slope in savings of the affine liquid law under `pool`."""
     intercept = _next_euler_state(
         savings_value=jnp.asarray(0.0, dtype=dtype),
         pool=pool,
@@ -8019,21 +8146,7 @@ def _cliff_targets_at_node(
         )
         - intercept
     )
-    s_star = (jumps - intercept) / slope
-    step_down, step_up = cliff_target_margin(
-        s_star=s_star,
-        slope=slope,
-        intercept=intercept,
-        highest_savings=savings_grid[-1],
-        dtype=dtype,
-    )
-    candidates = jnp.stack([s_star - step_down, s_star + step_up], axis=-1).reshape(-1)
-    valid = (
-        (candidates >= savings_grid[0])
-        & (candidates <= savings_grid[-1])
-        & (slope > 0.0)
-    )
-    return jnp.where(valid, candidates, jnp.nan)
+    return intercept, slope
 
 
 def _next_euler_state(
@@ -9232,7 +9345,7 @@ class _NBEGMCellContinuation:
     """Name of the regime being solved."""
 
     cliff_candidates: bool
-    """Whether the rows carry the save-to-cliff savings targets."""
+    """Whether the rows carry savings targets (cliffs and last liquid nodes)."""
 
     schedule_spec: _NBEGMScheduleSpec
     """The composed budget, its thresholds, and the discrete actions."""
@@ -9524,14 +9637,29 @@ class _NBEGMCellContinuation:
         combo_pool: EconFunctionKwargs,
         midpoints: Float1D | None,
     ) -> FloatND:
-        """The cell's save-to-cliff savings targets under one combo pool.
+        """The cell's savings targets under one combo pool.
 
-        Under the one-sided read, the cell also evaluates the blended continuation
-        at each self-read cliff's one-sided savings targets; the extra columns ride
-        at the end of the savings axis and the envelope solve adds them as point
-        candidates.
+        The cell also evaluates the continuation at the savings that lead to a
+        target regime's last liquid node and, under the one-sided read, at each
+        self-read cliff's one-sided savings targets. The extra columns ride at the
+        end of the savings axis and the envelope solve adds them as candidates.
         """
-        return _cliff_savings_targets(
+        last_nodes = _last_node_savings_targets(
+            continuation_plan=self.continuation_plan,
+            liquid_name=self.statics.liquid_name,
+            carry=self.carry,
+            combo_pool=combo_pool,
+            savings_grid=self.savings_grid,
+            dtype=self.dtype,
+            midpoints=midpoints,
+        )
+        if (
+            self.statics.n_published_jumps == 0
+            or self.regime_name not in self.continuation_plan.child_reads
+            or self.carry[self.regime_name].breakpoints is None
+        ):
+            return last_nodes
+        cliffs = _cliff_savings_targets(
             continuation_plan=self.continuation_plan,
             regime_name=self.regime_name,
             statics=self.statics,
@@ -9541,6 +9669,7 @@ class _NBEGMCellContinuation:
             dtype=self.dtype,
             midpoints=midpoints,
         )
+        return jnp.concatenate([cliffs, last_nodes], axis=-1)
 
     def _interval_rows_for(
         self, *, combo_pool: EconFunctionKwargs
@@ -10105,7 +10234,10 @@ class _NBEGMCellSolver:
             cont_marginal=cont_marginal,
             interval_continuation=interval_continuation,
             savings_grid=binder.savings_grid,
-            cliff_savings=cliff_savings,
+            # Without a jump the targets are further nodes of the savings grid.
+            cliff_savings=cliff_savings
+            if statics.has_jump or statics.continuation_reads_liquid
+            else None,
         )
         cell = frozendict(zip(statics.ride_names, ride_values, strict=True))
 
@@ -10565,6 +10697,15 @@ class _NBEGMBranchSolver:
             raise ValueError(
                 "a smooth NB-EGM cell cannot use an interval continuation."
             )
+        savings_grid = binder.savings_grid
+        if branch_cliff_savings is not None and not statics.has_jump:
+            savings_grid = _query_with_targets(
+                savings_grid=savings_grid, targets=branch_cliff_savings
+            )
+            order = jnp.argsort(savings_grid)
+            savings_grid = savings_grid[order]
+            branch_cont_value = branch_cont_value[order]
+            branch_cont_marginal = branch_cont_marginal[order]
         step = _solve_ride_along_cell_step(
             has_jump=statics.has_jump,
             jump_positions=branch_jump_positions,
@@ -10573,7 +10714,7 @@ class _NBEGMBranchSolver:
             cont_value=branch_cont_value,
             cont_marginal=branch_cont_marginal,
             liquid_grid=query_grid,
-            savings_grid=binder.savings_grid,
+            savings_grid=savings_grid,
             discount_factor=branch_discount_factor,
             preferences=preferences,
             coh_slopes=coh_slopes,

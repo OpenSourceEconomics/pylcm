@@ -262,10 +262,10 @@ def _require_original_row(
     *, files: Mapping[str, Mapping[str, ArrayRecord]], entry: SavedRecord, dtype: str
 ) -> None:
     shapes = {
-        "continuation_V": [150],
-        "continuation_M": [150],
+        "continuation_V": [151],
+        "continuation_M": [151],
         "liquid": [120],
-        "savings_nodes": [150],
+        "savings_nodes": [151],
         "discount": [],
         "coh_slopes": [2],
         "coh_intercepts": [2],

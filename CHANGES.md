@@ -76,6 +76,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   check stays silent if the jump is not larger than the change of the budget from one
   floating-point number to the next.
 
+### `NBEGM` offers the savings that lead to the last liquid grid point
+
+- Above the last point of the liquid grid, `NBEGM` keeps next period's value constant.
+  The best choice of a rich agent can then be to save exactly the amount that leads to
+  that point. `NBEGM` did not offer this choice, so values were too low if
+  `savings_grid` leads beyond the liquid grid. The error was largest for a declared jump
+  and for models whose only state is liquid wealth. With other states and no jump it was
+  below the distance between two points of `savings_grid`. Solve such models again.
+
+### `NBEGM` with a jump solves faster
+
+- `NBEGM` models with a declared jump and the default `envelope_arithmetic="ordinary"`
+  solve faster and use less memory. Values change by a few units in the last digit at
+  most.
+
 ### `NBEGM` next to grid points without a feasible choice
 
 - `NBEGM` stopped with "all values are NaN" or returned NaN if some grid points of the

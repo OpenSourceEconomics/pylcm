@@ -123,6 +123,8 @@ _FINITE_GRID_N_ULP = 4
 # Re-pinned when the NB-EGM savings-node refinement replaced snapped node savings
 # by the interior Euler saving; a dense-savings brute force of each inner kernel
 # (keeper, adjuster at the first and last node) lies closer to the new values.
+# The sum was re-pinned again when the savings that lead to the last liquid node became
+# a candidate: one rich cell gains 0.0017 and then equals a dense-savings solve.
 _FINITE_GRID_BASELINE_HEAD = (
     -25.3364945027119,
     -19.63865641086448,
@@ -131,7 +133,7 @@ _FINITE_GRID_BASELINE_HEAD = (
     -11.11563242312385,
     -9.679228617945437,
 )
-_FINITE_GRID_BASELINE_SUM = -2538.4604986950126
+_FINITE_GRID_BASELINE_SUM = -2538.4587731415163
 _FINITE_GRID_BASELINE_SIZE = 240
 
 
