@@ -5,6 +5,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Simulated choices with an `AgeSpecializedGrid`
+
+- **Results change** for a regime with an `AgeSpecializedGrid` in two cases: the solver
+  is `NBEGM` with the varying grid on the liquid state and a further state, or the
+  solver is `NNBEGM` with a `FiniteOuterGrid`. The simulation read the solved policy as
+  if the grid of the first age held at every age. Choices and reported values were wrong
+  from the second grid on. Simulate such models again. The solution was right, and
+  solved values do not change.
+- `lookup_policy` read the `NBEGM` policy with the same wrong grid. It now uses the grid
+  of the period you ask for.
+- With an `AgeSpecializedFunction` in the resources, `simulate` and `lookup_policy`
+  stopped with `InvalidAdditionalTargetsError` for `DCEGM` and `NBEGM`. They now use
+  the function of the simulated age.
+
 ### Grid points are the round numbers you write
 
 - **Results change slightly.** The points of `LinSpacedGrid`, `LogSpacedGrid`,

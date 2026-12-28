@@ -28,6 +28,7 @@ from _lcm.egm.outer_inversion import DeclaredOuterInverse
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from _lcm.egm.published_policy import EGMSimPolicy
 from _lcm.engine import EGMPolicyRead, Regime
+from _lcm.simulation import host_operations
 from _lcm.simulation.policy_programs import ReplayPayload
 from _lcm.simulation.simulate import (
     _interp_rows_with_support,
@@ -116,7 +117,11 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
     )
     regime = _StubRegime(
         simulation=SimpleNamespace(
-            egm_policy_read=read, grids={}, Q_and_F={0: lambda **_kwargs: None}
+            egm_policy_read=read,
+            grids={},
+            grids_by_period=frozendict({}),
+            age_specialized_function_names=frozenset(),
+            Q_and_F={0: lambda **_kwargs: None},
         )
     )
     sim_policy = EGMSimPolicy(
@@ -126,6 +131,8 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
         marginal_utility=jnp.array([1.0, 0.5]),
     )
     resources = jnp.array([1.5, 3.0])
+    # The stub has no other fields by which its compiled read could be identified.
+    monkeypatch.setattr(host_operations, "_regime_identity", id)
     monkeypatch.setattr(
         simulation_module,
         "_compute_targets",
