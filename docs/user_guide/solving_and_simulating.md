@@ -485,10 +485,13 @@ refused, so the row carries the best admissible baseline instead. That baseline 
 chosen by the canonical Q, not by the action grid alone — the grid-argmax pair and every
 published replay branch are scored, the higher score is emitted, and the grid pair takes
 an exact tie. Inference must refuse whenever any entry is `True`. Discrete variables are
-pandas Categorical with string labels. In an EGM-family regime, `value` is the solved
-value representation read at the agent's realized resources, not the utility plus
-continuation along the replayed path; on a coarse savings grid the two can differ
-slightly in either direction.
+pandas Categorical with string labels. For an agent who follows the solved policy of
+`EGM`, `DCEGM` or `NBEGM`, `value` is the solved value read at the agent's state, not
+the utility plus continuation along the simulated path; on coarse grids the two can
+differ slightly in either direction. For an agent who decides on the action grid, and in
+an `NNBEGM` regime, `value` is computed from the chosen actions. The
+[solver reference](../reference/solvers.md#simulated-continuous-actions) says who reads
+the solved policy.
 
 The columns come in a fixed order: `agent_id`, `period`, `stage` (with stages),
 `regime_name`, `own_member` (see below), `value` and the `value_<member>` columns, the

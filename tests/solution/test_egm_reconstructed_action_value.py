@@ -37,6 +37,7 @@ from lcm import (
     post_decision_lower_bound,
 )
 from lcm.exceptions import InvalidValueFunctionError
+from lcm.solver_api import ResultRetention
 from lcm.solvers import EGM
 from lcm.typing import (
     BoolND,
@@ -258,9 +259,19 @@ def test_scalar_valuation_coverage_obeys_the_reconstructed_action_mask(
                 InvalidValueFunctionError,
                 match=r"query_coverage_missing.*saving.*period 1",
             ):
-                model.solve(params=params, runtime_checks=False, log_level="off")
+                model.solve(
+                    params=params,
+                    runtime_checks=False,
+                    log_level="off",
+                    retention=ResultRetention.VALUES,
+                )
         else:
-            solution = model.solve(params=params, runtime_checks=False, log_level="off")
+            solution = model.solve(
+                params=params,
+                runtime_checks=False,
+                log_level="off",
+                retention=ResultRetention.VALUES,
+            )
             np.testing.assert_allclose(
                 np.asarray(solution.values[0]["parent"])[..., 0],
                 np.log([0.1375, 2.475]),

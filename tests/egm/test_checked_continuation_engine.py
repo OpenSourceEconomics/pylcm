@@ -46,6 +46,7 @@ from lcm.solver_api import (
     ArtifactAuthority,
     ArtifactKey,
     KernelOutput,
+    ResultRetention,
 )
 from lcm.typing import (
     BoolND,
@@ -546,7 +547,8 @@ def _observe_engine(*, monkeypatch: pytest.MonkeyPatch) -> Generator[_Observatio
 
     def select(**kwargs: Unpack[_SelectInputs]) -> Mapping[str, CoreProgram]:
         selected = original_select(**kwargs)
-        for name, declared in kwargs["graph"].items():
+        for name, chosen in selected.items():
+            declared = kwargs["graph"][name]
             builder = declared.argument_builder
             if (
                 isinstance(builder, _EGMArgumentBuilder)
@@ -557,7 +559,7 @@ def _observe_engine(*, monkeypatch: pytest.MonkeyPatch) -> Generator[_Observatio
                         observed.run,
                         kwargs.get("collect_continuation_read_counts", False),
                         declared,
-                        selected[name],
+                        chosen,
                     )
                 )
         return selected
@@ -677,11 +679,22 @@ def _assert_ordinary_parity(*, observed: _Observations) -> None:
 def _healthy_solves(
     *, model: Model, params: UserParams, observed: _Observations
 ) -> None:
+    """Solve twice for the values alone, so that the program `main` runs."""
     observed.run = "unchecked"
-    model.solve(params=params, log_level="warning", runtime_checks=False)
+    model.solve(
+        params=params,
+        log_level="warning",
+        runtime_checks=False,
+        retention=ResultRetention.VALUES,
+    )
     jax.effects_barrier()
     observed.run = "checked"
-    model.solve(params=params, log_level="warning", runtime_checks=True)
+    model.solve(
+        params=params,
+        log_level="warning",
+        runtime_checks=True,
+        retention=ResultRetention.VALUES,
+    )
     jax.effects_barrier()
 
 
@@ -712,7 +725,12 @@ def test_runtime_checks_selects_actual_counted_parent_before_lowering(
                 InvalidValueFunctionError,
                 match=r"borrowing.*nonfinite borrowing floor.*child.*period 1",
             ) as failure:
-                model.solve(params=bad, log_level="warning", runtime_checks=enabled)
+                model.solve(
+                    params=bad,
+                    log_level="warning",
+                    runtime_checks=enabled,
+                    retention=ResultRetention.VALUES,
+                )
             errors.append(str(failure.value))
             jax.effects_barrier()
         assert errors[0] == errors[1]

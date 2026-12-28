@@ -36,6 +36,19 @@ from lcm.typing import Bool1D, Float1D, Int1D, ScalarFloat
 lazy from _lcm.typing import PytreeChild
 
 
+class EndogenousRow(NamedTuple):
+    """The solved points of one step, one per savings node, before interpolation."""
+
+    liquid: Float1D
+    """Liquid wealth at which the node's savings are optimal."""
+    consumption: Float1D
+    """Optimal consumption at that wealth."""
+    value: Float1D
+    """Value at that wealth."""
+    viable: Bool1D
+    """Whether the node is a solved point: finite, with positive consumption."""
+
+
 class RetiredEGMResult(NamedTuple):
     """A retired EGM step's value, marginal value of liquid, and consumption policy."""
 
@@ -53,6 +66,8 @@ class RetiredEGMResult(NamedTuple):
     """Legal cash queries without represented viable support."""
     rescore_interior: Bool1D | None = None
     """Strict original adjacent interiors whose reconstructed actions need valuation."""
+    endogenous: EndogenousRow | None = None
+    """The solved points the regular row was interpolated from."""
 
 
 class _EGMSavingsSupport(NamedTuple):
@@ -253,6 +268,14 @@ def egm_one_asset_step(
         consumption=consumption_on_grid,
         savings=jnp.where(constrained, min_savings, interior_savings),
         rescore_interior=rescore_interior,
+        endogenous=EndogenousRow(
+            liquid=liquid_endog,
+            consumption=consumption,
+            value=value_endog,
+            viable=jnp.isfinite(liquid_endog)
+            & jnp.isfinite(value_endog)
+            & (consumption > 0.0),
+        ),
     )
 
 
@@ -285,7 +308,7 @@ def _solve_viable_feature_row(
             | (marginal_next < 0.0)
             | ~jnp.isfinite(marginal_return)
         )
-        viable = jnp.isfinite(value_next)
+        viable = solved = jnp.isfinite(value_next)
     else:
         invalid = jnp.any(
             savings_support.active
@@ -307,17 +330,19 @@ def _solve_viable_feature_row(
         )
         floor_index = jnp.argmax(savings_support.candidate_id == 0)
         viable = active & jnp.isfinite(value_next)
+        # An exact repeat of a savings node leaves the support but stays solved.
+        solved = savings_support.active & jnp.isfinite(value_next)
     consumption = invert_euler(
         expected_marginal_continuation=jnp.where(
-            viable, marginal_return * marginal_next, 1.0
+            solved, marginal_return * marginal_next, 1.0
         ),
         discount_factor=discount_factor,
         inverse_marginal_utility=preferences.inverse_marginal_utility,
     )
-    consumption = jnp.where(viable, consumption, 1.0)
+    consumption = jnp.where(solved, consumption, 1.0)
     liquid_endog = consumption + savings_grid
     value_endog = preferences.utility(consumption) + discount_factor * jnp.where(
-        viable, value_next, 0.0
+        solved, value_next, 0.0
     )
     invalid |= jnp.any(
         viable
@@ -418,6 +443,12 @@ def _solve_viable_feature_row(
             & jnp.isfinite(value)
             & jnp.isfinite(marginal)
             & jnp.isfinite(saving_on_grid)
+        ),
+        endogenous=EndogenousRow(
+            liquid=liquid_endog,
+            consumption=consumption,
+            value=value_endog,
+            viable=~invalid & solved,
         ),
     )
 

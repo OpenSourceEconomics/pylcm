@@ -88,6 +88,8 @@ def validate_nbegm_grid_policy(
             None
             if all(leaf is None for leaf in branch_leaves)
             and policy.action.shape == expected_lengths
+            and policy.value is not None
+            and policy.value.shape == (*expected_lengths, 1)
             else "layout"
         )
     else:
@@ -98,6 +100,7 @@ def validate_nbegm_grid_policy(
             if inner is not None
             and value is not None
             and codes is not None
+            and policy.value is None
             and policy.action.shape == expected_lengths
             and inner.shape == bank_shape
             and value.shape == bank_shape
@@ -106,11 +109,18 @@ def validate_nbegm_grid_policy(
             == expected_codes
             else "layout"
         )
+    jump_shape = None if policy.jumps is None else policy.jumps.shape
+    if jump_shape != (
+        policy_read.jump_shape(period=period) if policy_read.n_jumps else None
+    ):
+        layout_defect = "jumps"
     if layout_defect is not None:
         return f"{label} arrays or branch codes do not match model authority"
     return _validate_float_array_dtypes(
         arrays=tuple(
-            leaf for leaf in (policy.action, *branch_leaves[:2]) if leaf is not None
+            leaf
+            for leaf in (policy.action, *branch_leaves[:2], policy.value, policy.jumps)
+            if leaf is not None
         ),
         expected=policy_read.float_dtype,
         label=label,

@@ -5,6 +5,32 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `simulate` uses the consumption function that `EGM` solved
+
+- In regimes solved by `EGM`, simulated consumption used to be a point of the action
+  grid. Small differences in wealth had no effect on it, and on a coarse grid it was far
+  from the optimum. `simulate` and `lookup_policy` now read the solved consumption
+  function at each agent's wealth, as they do for `DCEGM`. Simulated results change. The
+  solved values do not.
+- Agents with more wealth than the solution covers still choose on the action grid.
+- A solution of an `EGM` regime that was saved before this change holds no consumption
+  function and is refused with an error. Solve and save the model again.
+
+### `NBEGM` reports the solved value in simulations
+
+- With a state besides liquid wealth, the simulated `value` was too low for agents who
+  save up to a declared jump, and a finer grid did not help. `simulate` and
+  `lookup_policy` now report the solved value. For an agent on a grid point it equals
+  the value in the solution. Between grid points it is a linear interpolation, so it
+  changes slightly in models without a jump too.
+- For an agent between two grid points with a jump between them, the action and the value
+  are now read from the grid points on the agent's side of the jump. Such agents can get
+  a different action.
+- A solution of such a regime that was saved before this change is refused with an
+  error. Solve and save the model again.
+- Not changed: agents who choose on the action grid, regimes whose only state is liquid
+  wealth, and `NNBEGM`. They can still report a value that is too low next to a jump.
+
 ### A function can be declared as a piece or a schedule only once
 
 - `piece` and `piecewise_affine` raise an `NBEGMCaseError` if the same function was

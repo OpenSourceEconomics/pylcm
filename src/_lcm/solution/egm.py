@@ -10,6 +10,7 @@ numerical engine modules.
 import functools
 import inspect
 import logging
+import operator
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from typing import Literal, NamedTuple, cast, overload
@@ -35,6 +36,7 @@ from _lcm.egm.nbegm_query import NBEGMQuery, NBEGMQueryResult, build_nbegm_query
 from _lcm.egm.nbegm_query_model import NBEGMQueryModel
 from _lcm.egm.one_asset_egm_step import RetiredEGMResult, _EGMSavingsSupport
 from _lcm.egm.preferences import Preferences
+from _lcm.egm.published_policy import EGMSimPolicy, egm_sim_policy_role_tree
 from _lcm.egm.query_data import (
     EGMQueryData,
     QueryNodeKind,
@@ -53,12 +55,18 @@ from _lcm.execution.core_program import (
     CoreExecutionDisposition,
     CoreExecutionRequirements,
     CoreProgram,
+    ProgramScope,
     SolveBuildContext,
     _CheckedCoreVariant,
     bind_core_program_fixed_params,
     solve_context,
 )
-from _lcm.execution.output_layout import VALUE, OutputRoleLeaf, StateAxesLeading
+from _lcm.execution.output_layout import (
+    VALUE,
+    OutputRoleLeaf,
+    OutputRoleTree,
+    StateAxesLeading,
+)
 from _lcm.grids import ContinuousGrid
 from _lcm.post_decision_bound import PostDecisionBoundSpec, grid_origin_bound_spec
 from _lcm.probability import is_negative, regime_mass_is_a_distribution
@@ -132,6 +140,7 @@ from lcm.exceptions import (
 from lcm.solver_api import (
     EGM_CONTINUATION,
     EGM_ENDOGENOUS_COORDINATE,
+    SIMULATION_POLICY,
     ArtifactKey,
     ContinuationCapabilities,
     KernelOutput,
@@ -183,15 +192,23 @@ lazy from _lcm.regime_building.age_normalization import (
 lazy from lcm.solvers import DCEGM
 
 # A jit-able one-row core: the value array and the marginal-value carry on the
-# liquid grid.
+# liquid grid. A core that publishes the consumption function returns it last.
 type BoundedOneRowOutput = (
     BoundedResult[tuple[FloatND, EGMCarry]]
     | BoundedResult[
-        tuple[FloatND, EGMCarry, FeasibilityCounts | None, ScalarBool | None]
+        tuple[
+            FloatND,
+            EGMCarry,
+            FeasibilityCounts | None,
+            ScalarBool | None,
+            *tuple[EGMSimPolicy, ...],
+        ]
     ]
     | BoundedResult[tuple[FloatND, EGMCarry, FeasibilityCounts, BoolND]]
 )
-type OneRowOutput = tuple[FloatND, EGMCarry] | BoundedOneRowOutput
+type OneRowOutput = (
+    tuple[FloatND, EGMCarry, *tuple[EGMSimPolicy, ...]] | BoundedOneRowOutput
+)
 type OneRowCore = Callable[..., OneRowOutput]
 
 
@@ -209,6 +226,11 @@ class EGM(OneMarginSolver):
     value of liquid backward (the envelope theorem makes it exact, unlike a
     finite difference of a coarse value array), so each period both reads its
     continuation's marginal and publishes its own.
+
+    Each period also publishes its consumption function: consumption and value at
+    the wealth levels the inversion found, one per savings node. `simulate` reads
+    it at every agent's wealth, so simulated consumption does not lie on the action
+    grid.
     """
 
     @property
@@ -257,6 +279,11 @@ class EGM(OneMarginSolver):
                 ),
             ),
         )
+
+    @property
+    def publishes_simulation_policy(self) -> bool:
+        """The kernel can publish its consumption function on every active period."""
+        return True
 
     @property
     def required_continuation_keys(self) -> frozenset[ArtifactKey]:
@@ -639,7 +666,8 @@ class EGM(OneMarginSolver):
             | frozenset(context.state_action_space.discrete_actions)
         )
         period_to_target = period_to_continuation_target(context=context)
-        cores: dict[Hashable, tuple[OneRowCore, OneRowCore]] = {}
+        # Per program name, the core and its variant that counts the child reads.
+        cores: dict[Hashable, frozendict[str, tuple[OneRowCore, OneRowCore]]] = {}
         source_queries: dict[Hashable, ScalarEGMQuery | None] = {}
         child_capabilities: dict[Hashable, ContinuationCapabilities] = {}
         reader_capabilities: dict[
@@ -778,12 +806,17 @@ class EGM(OneMarginSolver):
                         ),
                     ),
                 )
-                cores[group_key] = (
-                    guard_regime_mass(core=core, enable_jit=context.enable_jit),
-                    guard_regime_mass(
-                        core=replace(core, collect_continuation_read_counts=True),
-                        enable_jit=context.enable_jit,
-                    ),
+                cores[group_key] = frozendict(
+                    {
+                        name: _guarded_core_pair(
+                            core=replace(core, n_policy_nodes=n_policy_nodes),
+                            enable_jit=context.enable_jit,
+                        )
+                        for name, n_policy_nodes in (
+                            ("main", 0),
+                            ("replay", int(savings_grid.size)),
+                        )
+                    }
                 )
                 source_queries[group_key] = core.current_query
                 if core.next_query is not None:
@@ -803,8 +836,9 @@ class EGM(OneMarginSolver):
             if query_slots is not None:
                 query_slots_by_period[period] = query_slots
             period_kernels[period] = _build_egm_period_kernel(
-                core=cores[group_key][0],
-                checked_core=cores[group_key][1],
+                core=cores[group_key]["main"][0],
+                checked_core=cores[group_key]["main"][1],
+                replay_cores=cores[group_key]["replay"],
                 declared_law=laws[group_key],
                 compute_regime_transition_probs=context.compute_regime_transition_probs,
                 savings_grid=savings_grid,
@@ -939,7 +973,7 @@ def declare_egm_carry_reads(
 def _with_declared_carry_reads(
     *, kernel: PeriodKernel, context: SolverBuildContext, period: int
 ) -> PeriodKernel:
-    """Return one period's adapter with its three carry-row reads declared."""
+    """Return one period's adapter with each program's carry-row reads declared."""
     if not isinstance(kernel, _EGMPeriodKernel):
         return kernel
     template = published_continuation_template(
@@ -954,15 +988,16 @@ def _with_declared_carry_reads(
             programs=kernel.core_programs(),
             reads_by_core_key=frozendict(
                 {
-                    "main": continuation_leaf_reads(
+                    name: continuation_leaf_reads(
                         template=template,
                         artifact_key=EGM_CONTINUATION,
                         target=kernel.continuation_target,
                         source_regime=kernel.regime_name,
                         source_period=period,
-                        core_key="main",
+                        core_key=name,
                         argument_by_leaf=_EGM_ARGUMENT_BY_LEAF,
                     )
+                    for name in kernel.core_programs()
                 }
             ),
         ),
@@ -1088,15 +1123,19 @@ def _build_egm_period_kernel(
     | None = None,
     literal_dc_resources: _LiteralDCResourceTransport | None = None,
     checked_core: OneRowCore | None = None,
+    replay_cores: tuple[OneRowCore, OneRowCore] | None = None,
     augment_plain_savings: bool = False,
 ) -> _EGMPeriodKernel:
     """Declare one period's EGM program graph around a shared core.
 
     The core is shared by every period of one solver group, so those periods'
     programs share one compiled function; the argument builder and the kernel
-    are the period's own. The single program `main` publishes the value array
+    are the period's own. The program `main` publishes the value array
     and the one-row carry, both replicated across any device mesh: the regime's
-    only state is the liquid axis the rows sit on. `publishes_breakpoints` says
+    only state is the liquid axis the rows sit on. With `replay_cores`, a core and
+    its counting variant that also return the consumption function, the program
+    `replay` takes the place of `main` in a solve that retains simulation policies.
+    `publishes_breakpoints` says
     whether the core's carry carries a breakpoints row (a single-liquid NB-EGM
     core with feasibility boundaries does; the plain EGM core does not).
 
@@ -1118,86 +1157,64 @@ def _build_egm_period_kernel(
         literal_dc_resources=literal_dc_resources,
         augment_plain_savings=augment_plain_savings,
     )
-    scalar_role = StateAxesLeading(state_names=(), shape=())
-    ordinary_roles = (
-        VALUE,
-        egm_carry_role_tree(
-            row=StateAxesLeading(state_names=()),
-            scalar=scalar_role,
-            breakpoints=StateAxesLeading(state_names=())
-            if publishes_breakpoints
-            else None,
-            policy=None,
-            query_data=None
-            if query_template is None
-            else egm_query_role_tree(query_data=query_template, state_names=()),
-        ),
+    has_status = bool(
+        own_bound_specs or inherited_bound_specs or query_input_authorities
     )
-    output_roles = ordinary_roles
-    if own_bound_specs or inherited_bound_specs or query_input_authorities:
-        numeric_template = BoundedResult(
-            output=(
-                jnp.zeros_like(savings_grid),
-                replace(
-                    _build_one_asset_carry_template(liquid_grid=savings_grid),
-                    query_data=query_template,
-                ),
-                (jnp.int32(0), jnp.int32(0)),
-                jnp.asarray(a=False),
+    programs = {
+        name: CoreProgram(
+            name=name,
+            function=function,
+            argument_builder=argument_builder,
+            requirements=CoreExecutionRequirements(),
+            output_roles=roles,
+            disposition=CoreExecutionDisposition.PLANNED,
+            donation_candidates=(),
+            checked_variant=None
+            if checked is None
+            else _CheckedCoreVariant(
+                function=checked, output_roles=_counted_one_row_roles(roles=roles)
             ),
-            bound_status=tuple(
-                BoundInputStatus(
-                    nonfinite_floor=jnp.asarray(a=False),
-                    invalid_shifted_grid=jnp.asarray(a=False),
-                )
-                for _ in (*own_bound_specs, *inherited_bound_specs)
+            scope=scope,
+            retained_artifact_keys=(SIMULATION_POLICY,) if publishes_policy else (),
+            retained_artifact_payload_types=frozendict(
+                {SIMULATION_POLICY: EGMSimPolicy} if publishes_policy else {}
             ),
-            query_status=None
-            if query_input_authorities is None
-            else tuple(
-                QueryInputStatus(*(jnp.asarray(a=False) for _ in range(3)))
-                for _ in query_input_authorities
+            replaces_program="main" if publishes_policy else None,
+        )
+        for name, (function, checked), publishes_policy, scope in (
+            (
+                "main",
+                (core, checked_core),
+                False,
+                ProgramScope.ANY if replay_cores is None else ProgramScope.VALUES_ONLY,
+            ),
+            *(
+                ()
+                if replay_cores is None
+                else (("replay", replay_cores, True, ProgramScope.REPLAY),)
             ),
         )
-        output_roles = jax.tree.map_with_path(_scalar_egm_output_role, numeric_template)
-    program = CoreProgram(
-        name="main",
-        function=core,
-        argument_builder=argument_builder,
-        requirements=CoreExecutionRequirements(),
-        output_roles=output_roles,
-        disposition=CoreExecutionDisposition.PLANNED,
-        donation_candidates=(),
-        checked_variant=None
-        if checked_core is None
-        else _CheckedCoreVariant(
-            function=checked_core,
-            output_roles=replace(
-                output_roles,
-                continuation_read_counts=_unflatten_continuation_read_counts(
-                    None,
-                    tuple(
-                        StateAxesLeading(state_names=(), shape=(), dtype=jnp.int32)
-                        for _ in range(2)
-                    ),
-                ),
+        for roles in (
+            _bounded_one_row_roles(
+                savings_grid=savings_grid,
+                query_template=query_template,
+                n_bound_statuses=len(own_bound_specs) + len(inherited_bound_specs),
+                n_query_statuses=None
+                if query_input_authorities is None
+                else len(query_input_authorities),
+                publishes_policy=publishes_policy,
             )
-            if isinstance(output_roles, BoundedResult)
-            else BoundedResult(
-                output=(*output_roles, None, None),
-                bound_status=(),
-                continuation_read_counts=_unflatten_continuation_read_counts(
-                    None,
-                    tuple(
-                        StateAxesLeading(state_names=(), shape=(), dtype=jnp.int32)
-                        for _ in range(2)
-                    ),
-                ),
+            if has_status
+            else _plain_one_row_roles(
+                savings_grid=savings_grid,
+                query_template=query_template,
+                publishes_breakpoints=publishes_breakpoints,
+                publishes_policy=publishes_policy,
             ),
-        ),
-    )
+        )
+    }
     return _EGMPeriodKernel(
-        _core_programs=frozendict({"main": program}),
+        _core_programs=frozendict(programs),
         regime_name=regime_name,
         continuation_target=continuation_target,
         liquid_state=liquid_state,
@@ -1207,6 +1224,109 @@ def _build_egm_period_kernel(
         inherited_bound_specs=inherited_bound_specs,
         source_period=source_period,
         query_input_authorities=query_input_authorities,
+    )
+
+
+def _plain_one_row_roles(
+    *,
+    savings_grid: Float1D,
+    query_template: EGMQueryData | None,
+    publishes_breakpoints: bool,
+    publishes_policy: bool,
+) -> tuple[OutputRoleTree, ...]:
+    """Describe the outputs of a one-row core without integrity records."""
+    value_and_carry = (
+        VALUE,
+        egm_carry_role_tree(
+            row=StateAxesLeading(state_names=()),
+            scalar=StateAxesLeading(state_names=(), shape=()),
+            breakpoints=StateAxesLeading(state_names=())
+            if publishes_breakpoints
+            else None,
+            policy=None,
+            query_data=None
+            if query_template is None
+            else egm_query_role_tree(query_data=query_template, state_names=()),
+        ),
+    )
+    if not publishes_policy:
+        return value_and_carry
+    return (*value_and_carry, _consumption_function_roles(savings_grid=savings_grid))
+
+
+def _consumption_function_roles(*, savings_grid: Float1D) -> OutputRoleTree:
+    """Describe the published consumption function, one point per savings node."""
+    return egm_sim_policy_role_tree(
+        row=StateAxesLeading(state_names=(), shape=savings_grid.shape),
+        row_discrete_state_names=(),
+        row_passive_state_names=(),
+        row_discrete_action_names=(),
+    )
+
+
+def _bounded_one_row_roles(
+    *,
+    savings_grid: Float1D,
+    query_template: EGMQueryData | None,
+    n_bound_statuses: int,
+    n_query_statuses: int | None,
+    publishes_policy: bool,
+) -> BoundedResult[OutputRoleTree]:
+    """Describe the outputs of a one-row core that carries integrity records."""
+    row = jnp.zeros_like(savings_grid)
+    numeric_template = BoundedResult(
+        output=(
+            row,
+            replace(
+                _build_one_asset_carry_template(liquid_grid=savings_grid),
+                query_data=query_template,
+            ),
+            (jnp.int32(0), jnp.int32(0)),
+            jnp.asarray(a=False),
+        ),
+        bound_status=tuple(
+            BoundInputStatus(
+                nonfinite_floor=jnp.asarray(a=False),
+                invalid_shifted_grid=jnp.asarray(a=False),
+            )
+            for _ in range(n_bound_statuses)
+        ),
+        query_status=None
+        if n_query_statuses is None
+        else tuple(
+            QueryInputStatus(*(jnp.asarray(a=False) for _ in range(3)))
+            for _ in range(n_query_statuses)
+        ),
+    )
+    roles = jax.tree.map_with_path(_scalar_egm_output_role, numeric_template)
+    if not publishes_policy:
+        return roles
+    return replace(
+        roles,
+        output=(*roles.output, _consumption_function_roles(savings_grid=savings_grid)),
+    )
+
+
+def _counted_one_row_roles(
+    *, roles: tuple[OutputRoleTree, ...] | BoundedResult[OutputRoleTree]
+) -> BoundedResult[OutputRoleTree]:
+    """Add the continuation read counts to one program's output roles."""
+    bounded = (
+        roles
+        if isinstance(roles, BoundedResult)
+        else BoundedResult[OutputRoleTree](
+            output=(*roles[:2], None, None, *roles[2:]), bound_status=()
+        )
+    )
+    return replace(
+        bounded,
+        continuation_read_counts=_unflatten_continuation_read_counts(
+            None,
+            tuple(
+                StateAxesLeading(state_names=(), shape=(), dtype=jnp.int32)
+                for _ in range(2)
+            ),
+        ),
     )
 
 
@@ -1540,10 +1660,12 @@ class _EGMArgumentBuilder:
 
 @dataclass(frozen=True, kw_only=True)
 class _EGMPeriodKernel:
-    """The 1-D EGM period kernel: one native program around the shared core.
+    """The 1-D EGM period kernel: the native programs around the shared core.
 
     `main` runs `egm_one_asset_step` for the period and publishes the value
-    array and the marginal-value carry a parent EGM regime interpolates. The
+    array and the marginal-value carry a parent EGM regime interpolates. `replay`,
+    which only a plain `EGM` regime declares, also publishes the consumption
+    function that `simulate` reads; the solve runs exactly one of the two. The
     one-row kernel reads its continuation from the target's carry alone and
     declares no target value access; its regime carries no stochastic state, so
     it declares no streamed axis either and the plan owns nothing to widen.
@@ -1552,7 +1674,7 @@ class _EGMPeriodKernel:
     """
 
     _core_programs: frozendict[str, CoreProgram]
-    """The immutable one-node program graph, `main`."""
+    """The immutable program graph: `main`, and `replay` if a policy is published."""
 
     regime_name: RegimeName
     """Name of the regime whose flat params this kernel projects."""
@@ -1584,12 +1706,12 @@ class _EGMPeriodKernel:
     """Actual DC child slots, independent of scalar source/child bound slots."""
 
     def __post_init__(self) -> None:
-        """Snapshot the graph and require exactly the `main` program."""
+        """Snapshot the graph and require `main`, alone or with `replay`."""
         programs = frozendict(self._core_programs)
-        if programs.keys() != {"main"}:
+        if programs.keys() not in ({"main"}, {"main", "replay"}):
             msg = (
-                "An EGM kernel publishes exactly the program 'main'; got "
-                f"{sorted(programs)}."
+                "An EGM kernel publishes the program 'main', alone or with "
+                f"'replay'; got {sorted(programs)}."
             )
             raise ValueError(msg)
         object.__setattr__(self, "_core_programs", programs)
@@ -1598,8 +1720,12 @@ class _EGMPeriodKernel:
         """Return the native graph used by eager, JIT, AOT, and replay paths."""
         return self._core_programs
 
+    def core_program_order(self) -> tuple[str, ...]:
+        """Return the order of the programs: the values program, then its replay."""
+        return tuple(name for name in ("main", "replay") if name in self._core_programs)
+
     def with_fixed_params(self, *, fixed_flat_params: FlatParams) -> _EGMPeriodKernel:
-        """Bind the regime's and its targets' fixed params into the program.
+        """Bind the regime's and its targets' fixed params into every program.
 
         The core receives them as bound keywords; the builder keeps them so the
         declared law reads the same params the core does.
@@ -1611,13 +1737,11 @@ class _EGMPeriodKernel:
         )
         if not bound:
             return self
-        program = self._core_programs["main"]
-        argument_builder = cast("_EGMArgumentBuilder", program.argument_builder)
         return replace(
             self,
             _core_programs=frozendict(
                 {
-                    "main": replace(
+                    name: replace(
                         bind_core_program_fixed_params(program=program, params=bound),
                         argument_builder=replace(
                             argument_builder,
@@ -1625,6 +1749,10 @@ class _EGMPeriodKernel:
                                 {**argument_builder.bound_params, **bound}
                             ),
                         ),
+                    )
+                    for name, program in self._core_programs.items()
+                    for argument_builder in (
+                        cast("_EGMArgumentBuilder", program.argument_builder),
                     )
                 }
             ),
@@ -1653,9 +1781,14 @@ class _EGMPeriodKernel:
         ages: TimeAxis,
         logger: logging.Logger,  # noqa: ARG002
     ) -> KernelOutput:
-        """Run the compiled `main` program and publish its typed continuation."""
+        """Run the program the retention selected and publish its typed outputs.
+
+        `replay` is run whenever it was compiled; a values-only solve compiles
+        `main` alone and publishes no simulation policy.
+        """
         self._validate_query_period(period=period)
-        program = self._core_programs["main"]
+        name = "replay" if "replay" in compiled_cores else "main"
+        program = self._core_programs[name]
         arguments = program.argument_builder(
             SolveBuildContext(
                 state_action_space=state_action_space,
@@ -1666,7 +1799,9 @@ class _EGMPeriodKernel:
                 ages=ages,
             )
         )
-        evaluated = compiled_cores["main"](**arguments)
+        evaluated = compiled_cores[name](**arguments)
+        # The consumption function, if published, is the last output.
+        published = 1 if name == "replay" else 0
         if (
             self.own_bound_specs
             or self.inherited_bound_specs
@@ -1689,7 +1824,7 @@ class _EGMPeriodKernel:
                 regime_name=self.continuation_target,
                 period=period + 1,
             )
-            V_arr, carry, counts, coverage = evaluated.output
+            V_arr, carry, counts, coverage, *policy = evaluated.output
             if counts is None or coverage is None:
                 raise TypeError("Mandatory scalar output requires measured summaries.")
             if len(evaluated.query_status or ()) != len(
@@ -1714,6 +1849,7 @@ class _EGMPeriodKernel:
             return FeasibilityKernelOutput(
                 value=V_arr,
                 continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=_published_replay(policy=tuple(policy)),
                 feasibility_counts=counts,
                 bound_status=evaluated.bound_status[:own_count],
                 query_status=evaluated.query_status,
@@ -1728,19 +1864,32 @@ class _EGMPeriodKernel:
                 raise TypeError(
                     "Count-only scalar output cannot declare integrity slots."
                 )
-            V_arr, carry, feasibility, coverage = evaluated.output
+            V_arr, carry, feasibility, coverage, *policy = evaluated.output
             if feasibility is not None or coverage is not None:
                 raise TypeError("Count-only scalar output cannot measure feasibility.")
             return ContinuationCountedKernelOutput(
                 value=V_arr,
                 continuations=frozendict({EGM_CONTINUATION: carry}),
+                replay=_published_replay(policy=tuple(policy)),
                 continuation_read_counts=evaluated.continuation_read_counts,
             )
-        V_arr, carry = output_channels(evaluated=evaluated, count=2)
+        V_arr, carry, *policy = output_channels(
+            evaluated=evaluated, count=2 + published
+        )
         return KernelOutput(
             value=cast("FloatND", V_arr),
             continuations=frozendict({EGM_CONTINUATION: cast("EGMCarry", carry)}),
+            replay=_published_replay(policy=tuple(policy)),
         )
+
+
+def _published_replay(
+    *, policy: tuple[PytreeValue, ...]
+) -> frozendict[ArtifactKey, EGMSimPolicy]:
+    """Key the consumption function a program returned, if it returned one."""
+    return frozendict(
+        {SIMULATION_POLICY: cast("EGMSimPolicy", policy[0])} if policy else {}
+    )
 
 
 def _has_mandatory_child_failure(
@@ -1890,6 +2039,47 @@ def _build_egm_core(
     )
 
 
+def _published_consumption_function(
+    *,
+    step: RetiredEGMResult,
+    n_nodes: int,
+    savings_support: _EGMSavingsSupport | None,
+    preferences: Preferences,
+) -> EGMSimPolicy:
+    """Publish the step's solved points as one row over liquid wealth.
+
+    The row holds the declared savings nodes in ascending order. Nodes without a
+    solved point leave it, and the free slots at its end are NaN. A read is linear
+    between neighbours, so a missing node inside the row, or wealth that falls
+    from one node to the next, leaves no valid read: the whole row is then NaN and
+    `simulate` decides on the action grid.
+
+    The row leaves out the extra savings candidates at a child's breakpoints.
+    Savings are then exact to within the savings cell that holds the breakpoint.
+    """
+    if step.endogenous is None:
+        raise TypeError("An EGM step published no solved points.")
+    solved = step.endogenous
+    if savings_support is not None:
+        declared = jnp.nonzero(savings_support.candidate_id >= 0, size=n_nodes)[0]
+        solved = jax.tree.map(operator.itemgetter(declared), solved)
+    kept = jnp.nonzero(solved.viable, size=n_nodes, fill_value=0)[0]
+    live = jnp.arange(n_nodes) < jnp.sum(solved.viable, dtype=jnp.int32)
+    liquid = solved.liquid[kept]
+    connected = (kept[1:] == kept[:-1] + 1) & (liquid[1:] >= liquid[:-1])
+    live &= jnp.all(connected | ~live[1:])
+    # Every read slot is live, so the marginal is not evaluated at a filler.
+    consumption = jnp.where(live, solved.consumption[kept], 1.0)
+    return EGMSimPolicy(
+        endog_grid=jnp.where(live, liquid, jnp.nan),
+        policy=jnp.where(live, consumption, jnp.nan),
+        value=jnp.where(live, solved.value[kept], jnp.nan),
+        marginal_utility=jnp.where(
+            live, preferences.marginal_utility(consumption), jnp.nan
+        ),
+    )
+
+
 class _PreparedChildContinuation(NamedTuple):
     """The actual initial read and immutable floor operands reused by valuation."""
 
@@ -1927,6 +2117,9 @@ class _EGMCore:
     """Installed one-row target adapter in resources or native NB liquid."""
     collect_continuation_read_counts: bool = False
     """Static diagnostic specialization, absent from the dynamic argument tree."""
+    n_policy_nodes: int = 0
+    """Length of the published consumption function, the number of declared savings
+    nodes; `0` publishes none."""
 
     def __call__(
         self,
@@ -1947,7 +2140,7 @@ class _EGMCore:
         next_resource_age: ParamsLeaf | None = None,
         **params: ValueND,
     ) -> OneRowOutput:
-        """Run one EGM step and return the value array and the marginal-value carry."""
+        """Run one EGM step and return its value array, carry and optional policy."""
         prepared = self._prepare_child_read(
             next_liquid=next_liquid,
             next_liquid_grid=next_liquid_grid,
@@ -2071,6 +2264,18 @@ class _EGMCore:
             taste_shock_scale=jnp.asarray(0.0, dtype=value.dtype),
             query_data=query_data,
         )
+        policy = (
+            (
+                _published_consumption_function(
+                    step=step,
+                    n_nodes=self.n_policy_nodes,
+                    savings_support=savings_support,
+                    preferences=preferences,
+                ),
+            )
+            if self.n_policy_nodes
+            else ()
+        )
         if (
             self.current_query is not None
             or self.next_query is not None
@@ -2083,18 +2288,18 @@ class _EGMCore:
                 active_states=jnp.ones(liquid.shape, dtype=jnp.bool_),
             )
             return BoundedResult(
-                output=(value, carry, counts, coverage),
+                output=(value, carry, counts, coverage, *policy),
                 bound_status=statuses,
                 query_status=query_status,
                 continuation_read_counts=read_counts,
             )
         if self.collect_continuation_read_counts:
             return BoundedResult(
-                output=(value, carry, None, None),
+                output=(value, carry, None, None, *policy),
                 bound_status=(),
                 continuation_read_counts=read_counts,
             )
-        return value, carry
+        return value, carry, *policy
 
     def _prepare_child_read(
         self,
@@ -2569,6 +2774,19 @@ def _reduce_one_query_status(
     return reduced[0]
 
 
+def _guarded_core_pair(
+    *, core: _EGMCore, enable_jit: bool
+) -> tuple[OneRowCore, OneRowCore]:
+    """Guard a core and its variant that counts the reads of its child."""
+    return (
+        guard_regime_mass(core=core, enable_jit=enable_jit),
+        guard_regime_mass(
+            core=replace(core, collect_continuation_read_counts=True),
+            enable_jit=enable_jit,
+        ),
+    )
+
+
 def guard_regime_mass(*, core: OneRowCore, enable_jit: bool) -> OneRowCore:
     """Wrap a one-row core in the lost-mass guard, compiled when JIT is enabled."""
     guarded = _RegimeMassGuardedCore(core=core)
@@ -2582,8 +2800,9 @@ class _RegimeMassGuardedCore:
     The one-row core reads its single target's carry at weight one. Where the
     regime sends mass to a target inactive next period, that weight is wrong and
     the core's finite output ignores the missing mass. The guard publishes NaN in
-    the value and in both carry channels instead, as the grid-search and blended
-    NB-EGM continuations do. The arithmetic states it, so no log level skips it.
+    the value, in both carry channels and in the consumption function instead, as
+    the grid-search and blended NB-EGM continuations do. The arithmetic states it,
+    so no log level skips it.
     """
 
     core: OneRowCore
@@ -2592,14 +2811,14 @@ class _RegimeMassGuardedCore:
     def __call__(
         self, *, retains_regime_mass: BoolND, **kwargs: PytreeValue
     ) -> OneRowOutput:
-        """Run the core and poison its value and carry channels on lost mass."""
+        """Run the core and poison its economic channels on lost mass."""
         evaluated = self.core(**kwargs)
         if isinstance(evaluated, BoundedResult):
             bounded = evaluated
-            value, carry = evaluated.output[:2]
+            value, carry, *others = evaluated.output
         else:
             bounded = None
-            value, carry = evaluated
+            value, carry, *others = evaluated
         leaves = carry.leaves()
         guarded = (
             jnp.where(retains_regime_mass, value, jnp.nan),
@@ -2610,11 +2829,18 @@ class _RegimeMassGuardedCore:
                     retains_regime_mass, leaves[("marginal_utility",)], jnp.nan
                 ),
             ),
+            *(
+                jax.tree.map(
+                    lambda row: jnp.where(retains_regime_mass, row, jnp.nan), other
+                )
+                if isinstance(other, EGMSimPolicy)
+                else other
+                for other in others
+            ),
         )
-        return (
-            guarded
-            if bounded is None
-            else replace(bounded, output=(*guarded, *bounded.output[2:]))
+        return cast(
+            "OneRowOutput",
+            guarded if bounded is None else replace(bounded, output=guarded),
         )
 
 

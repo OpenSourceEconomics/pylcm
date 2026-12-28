@@ -1017,6 +1017,11 @@ class EGMPolicyRead:
     float_dtype: str
     """Canonical dtype of every numeric array leaf in the payload."""
 
+    n_nodes: int | None = dataclasses.field(
+        default=None, metadata={"fingerprint_omit_if_default": True}
+    )
+    """Length of a published row, or `None` if it is that of the regime's carry."""
+
     @property
     def replay_mode(self) -> ReplayMode:
         """The stored rows name the decision; simulation reads them off-grid."""
@@ -1050,7 +1055,8 @@ class NBEGMPolicyRead:
     The stored policy is the optimal inner action on the regime's state grid;
     simulation reads it at each agent's realized state instead of argmaxing
     over the action grid. A discrete action is chosen by the largest read of its
-    published conditional value.
+    published conditional value. The reported value is the solved value read the
+    same way, and no read crosses a declared jump of the liquid state.
     """
 
     action_name: ActionName
@@ -1083,6 +1089,24 @@ class NBEGMPolicyRead:
 
     integer_dtype: str
     """Canonical dtype of the branch-code leaf in the payload."""
+
+    n_jumps: int
+    """Number of jump positions the solver publishes for every other state."""
+
+    def jump_shape(self, *, period: int) -> tuple[int, ...]:
+        """Return the shape of the published jump positions in one period."""
+        return (
+            *(
+                length
+                for name, length in zip(
+                    self.state_names,
+                    self.state_axis_lengths_by_period[period],
+                    strict=True,
+                )
+                if name != self.liquid_state_name
+            ),
+            self.n_jumps,
+        )
 
     @property
     def replay_mode(self) -> ReplayMode:

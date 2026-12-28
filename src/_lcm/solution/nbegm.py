@@ -2768,6 +2768,10 @@ class _RideAlongNBEGMPeriodKernel:
                     branch_value=branch_value,
                     branch_discrete_actions=branch_discrete_actions,
                     discrete_action_names=self.statics.discrete_action_names,
+                    value=None if self.statics.n_action_branches else V_arr,
+                    jumps=_jump_positions(
+                        carry=carry, n_ride_axes=len(self.statics.ride_names)
+                    ),
                 )
             }
         )
@@ -2786,6 +2790,17 @@ class _RideAlongNBEGMPeriodKernel:
             continuations=frozendict({EGM_CONTINUATION: carry}),
             replay=replay,
         )
+
+
+def _jump_positions(*, carry: EGMCarry, n_ride_axes: int) -> FloatND | None:
+    """Read a carry's jump positions, one row per combination of ride states.
+
+    A conditional carry repeats the same positions for every discrete action.
+    """
+    jumps = carry.breakpoints
+    if jumps is None or jumps.ndim == n_ride_axes + 1:
+        return jumps
+    return jumps[(slice(None),) * n_ride_axes + (0,) * (jumps.ndim - n_ride_axes - 1)]
 
 
 @dataclass(frozen=True, kw_only=True)

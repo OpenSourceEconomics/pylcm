@@ -119,8 +119,10 @@ def test_a_carry_is_still_an_opaque_keyed_artifact() -> None:
 
 # Local names that hold something other than a published carry in the modules
 # the probe reads, even though they carry a field name in common:
+# `preferences.marginal_utility` is a function,
 # `self.marginal_utility` in `_lcm/solution/nnbegm.py` is a utility-DAG
-# callable, `step.value` in `_lcm/solution/egm.py` is a step result, and
+# callable, `step.value` and `solved.value` in `_lcm/solution/egm.py` are a step
+# result and its solved points, and
 # `keeper_output`/`keeper_result`/`adjuster_result`/`result` are readouts of a
 # reduction, and `valuation`/`nb_result` in `_lcm/solution/egm.py` are query
 # results, not a carry. Excluding by base name rather than allowing by it
@@ -129,6 +131,8 @@ def test_a_carry_is_still_an_opaque_keyed_artifact() -> None:
 _NON_CARRY_BASES = frozenset(
     {
         "step",
+        "solved",
+        "preferences",
         "keeper_output",
         "result",
         "keeper_result",

@@ -353,6 +353,18 @@ EGM(savings_grid=...)
 Plain one-margin EGM. It validates the exact cash-on-hand identity summarized in the
 capability table and takes no upper envelope.
 
+`simulate` reads the solved consumption function at each agent's wealth. The solution
+holds consumption and value at the wealth levels that the solver found, one per point of
+`savings_grid`. Below the first of them the borrowing limit binds, and the agent consumes
+all wealth above the limit. Simulated consumption therefore does not lie on the action
+grid, and the `savings_grid` sets its accuracy.
+
+An agent decides on the declared action grid only if there is nothing to read: with
+wealth above the last solved point, or if some savings level has no finite value next
+period and wealth lies below the first solved point. The conditions on the regime, and
+the checks that each read must pass, are those of `DCEGM`; see
+[Solved and simulated continuous actions](#simulated-continuous-actions).
+
 (api-dcegm)=
 ### `DCEGM`
 
@@ -417,6 +429,8 @@ the same result. A loop of a single cell has nothing to tile and carries no
 declaration, so its name is refused for such a model. Grids declare economic support;
 execution widths belong in `ExecutionConfig.axis_widths`.
 
+(simulated-continuous-actions)=
+
 :::{important} Solved and simulated continuous actions
 With the default `replay="candidate"`, `simulate` reads a plain DC-EGM regime's solved
 policy at each agent's realized state (policy-first). For every discrete-action branch
@@ -473,19 +487,29 @@ choice-specific values.
 
 An `NBEGM` regime that carries a state besides its liquid state (a discrete state or a
 process state riding along) reads its solved policy the same way, under the same
-eligibility. Its policy is published on the regime's state grid: the liquid state reads
-linearly between its two bracketing grid nodes, and a process state between its nodes
-blends the bracketing node rows as above. With discrete actions, the branch whose
+eligibility. Its policy and value are published on the regime's state grid: the liquid
+state reads linearly between its two bracketing grid nodes, and a process state between
+its nodes blends the bracketing node rows as above. If a declared jump lies between the
+two nodes, the read uses the two nearest nodes on the agent's side of the jump instead.
+With `jump_read="bridged"` the solver publishes no jumps, and the read stays linear
+across them. With discrete actions, the branch whose
 published conditional value reads largest wins and its conditional policy supplies the
 continuous action. Acceptance requires the liquid state inside its grid, a live branch,
 and a finite, positive action within the intrinsic budget that the regime's constraints
-admit; rejected agents take the action-grid argmax. The reported value is the
-canonical evaluation at the emitted actions, since the policy carries no value at an
-off-grid state. A read between grid nodes is a linear interpolation of the solved
-policy: across a jump or kink of that policy it is not the optimum at the realized
-state, and no rescoring against the grid argmax corrects it. An `NBEGM` regime whose
-only state is its liquid state publishes no state-grid policy and simulates by the
-action-grid argmax.
+admit; rejected agents take the action-grid argmax. The reported value is the solved
+value, read with the same weights as the action, so on a grid node it equals the value
+in the solution. Only next to a node whose value is minus infinity is the value computed
+from the emitted actions. The read is a linear interpolation: where the solved policy
+itself jumps or bends, for example because agents begin to save up to an asset limit, it
+is not the optimum at the realized state, and no rescoring against the grid argmax
+corrects it. An `NBEGM` regime whose only state is its liquid state publishes no
+state-grid policy and simulates by the action-grid argmax.
+
+The action-grid argmax ranks actions by utility plus next period's value, interpolated
+linearly between grid nodes. It does not know a declared jump of the next period. An
+agent who saves up to a jump can therefore get a value that is too low, and possibly
+another action. This concerns agents whose read was rejected and `NBEGM` regimes whose
+only state is liquid. An `NNBEGM` regime reports a value computed the same way.
 
 Regimes reading named current-IID shocks are node-state regimes and simulate by the
 action-grid argmax at the realized draw; see
