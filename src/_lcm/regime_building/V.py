@@ -20,7 +20,7 @@ from dags.tree import qname_from_tree_path
 
 from _lcm.grids import ContinuousGrid
 from _lcm.grids.continuous import _clip_grid_value
-from _lcm.grids.coordinates import get_irreg_coordinate
+from _lcm.grids.coordinates import get_irreg_coordinate, get_process_coordinate
 from _lcm.grids.discrete import read_at_codes
 from _lcm.params.edges import POINTS, process_param_names, target_grid_param_name
 from _lcm.processes import _ContinuousStochasticProcess
@@ -846,7 +846,7 @@ class _EnteredProcessCoordinateFinder:
                 **points.params,
                 **{field: kwargs[name] for name, field in self.param_names},
             )
-        coordinate = get_irreg_coordinate(value=value, points=points)
+        coordinate = get_process_coordinate(value=value, nodes=points)
         # The interpolation extrapolates outside the node range rather than
         # refusing, and the target has no representation out there, so an entry
         # naming such a value is poisoned here and the solve-time check names the

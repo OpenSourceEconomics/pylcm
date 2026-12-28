@@ -57,6 +57,7 @@ lazy from _lcm.shock_nodes import resolve_nodes
 lazy from _lcm.shock_quantile import mixture_quantile
 lazy from _lcm.solution.fingerprint import _semantic_fingerprint
 lazy from _lcm.typing import read_only_host_array
+lazy from _lcm.user_regime_validation import age_specialized_errors
 
 type ShockName = str
 type ShockGroupName = str
@@ -198,6 +199,9 @@ class _Law:
     """A law's parameters are fixed, runtime-supplied, or current-state callables."""
 
     def __post_init__(self) -> None:
+        errors = age_specialized_errors(place=type(self).__name__, declaration=self)
+        if errors:
+            raise ShockDeclarationError(format_messages(errors))
         for item in fields(self):
             value = getattr(self, item.name)
             if (

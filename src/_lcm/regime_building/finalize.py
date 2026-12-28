@@ -35,12 +35,12 @@ from _lcm.regime_building.value_adapter import (
     AdapterGrid,
     AdapterMemo,
     DeclaredDerivedCategoricals,
-    StageClock,
     ValueAdapter,
     adapt_collective_utility,
     adapt_entry,
     adapt_user_function,
     bind_reading_regimes,
+    clock_grids,
     collect_adapter_grids,
     encoding_grid,
 )
@@ -449,8 +449,7 @@ def _adapt_composition_action(
                 ),
             ),
         )
-    clock = source_grids.get("period")
-    if isinstance(rule, MutualConsent) and isinstance(clock, StageClock):
+    if isinstance(rule, MutualConsent):
         # The transfer default reads codes, and the period through the clock.
         rule = replace(
             rule,
@@ -458,7 +457,7 @@ def _adapt_composition_action(
                 rule.transfer,
                 default=adapt_user_function(
                     func=rule.transfer.default,
-                    value_grids=frozendict({"period": clock}),
+                    value_grids=clock_grids(source_grids),
                     encode=None,
                     adapters=adapters,
                 ),

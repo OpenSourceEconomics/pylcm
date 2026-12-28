@@ -47,7 +47,7 @@ from _lcm.simulation.transitions import transition_lottery_names
 from _lcm.simulation.value_placement import simulation_value_sharding
 from _lcm.solution.backward_induction import CompilationWave, _states_for_period
 from _lcm.solution.host_values import DeclaredValues
-from _lcm.time import TimeAxis, landing_step, step_count
+from _lcm.time import TimeAxis, coordinate_at, landing_step, step_count
 from _lcm.transition_plans import supplied_draw_is_discrete
 from _lcm.typing import (
     FlatParams,
@@ -227,7 +227,9 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 **gate_fold_arguments(
                     edge_values=_shared_tree(tree=edge_values, devices=devices),
                     flat_params=_shared_tree(tree=flat_params, devices=devices),
-                    fold_age=age,
+                    fold_age=gate_age_descriptor(
+                        ages=ages, period=period, sharding=shared
+                    ),
                 ),
                 # As the live fold: edge values only, substitutions merged below.
                 "next_regime_to_V_arr": frozendict({}),
@@ -660,6 +662,20 @@ def _profile_finite_decision(
         feeds_forward=True,
     )
     return outputs, prepared | ranked, wave
+
+
+def gate_age_descriptor(
+    *, ages: TimeAxis, period: int, sharding: jax.sharding.Sharding
+) -> jax.ShapeDtypeStruct:
+    """Describe the age a gate of `period` reads: the next step's coordinate.
+
+    Dispatch passes that coordinate as a Python number, so the descriptor is
+    weakly typed, unlike the age the other programs read from the age grid.
+    """
+    return _placed_abstract(
+        leaf=jax.eval_shape(jnp.asarray, coordinate_at(ages=ages, step=period + 1)),
+        sharding=sharding,
+    )
 
 
 # keyword-only-exempt: library-callback=jax.tree.map

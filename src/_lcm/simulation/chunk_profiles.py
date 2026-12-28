@@ -65,6 +65,7 @@ from _lcm.simulation.entry_allocations import _pad_initial_leaf
 from _lcm.simulation.forward_program_profiles import (
     ForwardProgramProfile,
     _profile_program,
+    gate_age_descriptor,
     profile_forward_unit,
 )
 from _lcm.simulation.gated_routing import (
@@ -445,6 +446,10 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 agent_arg_names=("regime_ids",),
                 agent_outputs=True,
             )
+            if "gate_fold" in cores:
+                _, inventory = _record_core(
+                    inventory=inventory, profile=cores["gate_fold"], family="gate_fold"
+                )
             if name not in prepared_composition_actions and regime.has_taste_shocks:
                 inventory = _profile_taste(
                     inventory=inventory,
@@ -617,7 +622,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     own_roles=own_roles,
                     flat_params=flat_params,
                     values=values,
-                    age=jax.ShapeDtypeStruct((), ages.values.dtype, sharding=shared),
+                    ages=ages,
                     widths=widths,
                     scalar_int=scalar_int,
                     regime_names_to_ids=regime_names_to_ids,
@@ -712,7 +717,7 @@ def _profile_next_agents(
     own_roles: jax.ShapeDtypeStruct,
     flat_params: FlatParams,
     values: DeclaredValues,
-    age: jax.ShapeDtypeStruct,
+    ages: TimeAxis,
     widths: frozendict[str, int],
     scalar_int: jax.ShapeDtypeStruct,
     regime_names_to_ids: RegimeNamesToIds,
@@ -912,7 +917,7 @@ def _profile_next_agents(
                 flat_params=abstract_tree(tree=flat_params, sharding=shared),
                 own_member=own_roles,
                 new_own_member=own_roles,
-                fold_age=age,
+                fold_age=gate_age_descriptor(ages=ages, period=period, sharding=shared),
             ),
             period=period,
             n_agents=mask.shape[0],

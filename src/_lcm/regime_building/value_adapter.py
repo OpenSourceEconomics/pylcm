@@ -845,32 +845,33 @@ def adapt_entry(  # noqa: C901, PLR0911 - one case per kind of declaration
     function gets one adapter wherever it appears, so a function shared by both phases
     stays one function.
     """
-    # Without value grids nothing changes. A grid declares no function. A
-    # condition is a tree of names, not a function; the model refuses one that
-    # reads a value or a code, and one that reads the period of a staged model
-    # reads it through the clock as a function does, offering a solver no
-    # structure. In a regime with several members, the member bodies are
+    # A regime finalized for another model holds that model's adapters, so every
+    # entry is walked, also where this model has no grid to read through. A grid
+    # declares no function. A condition is a tree of names, not a function; the
+    # model refuses one that reads a value or a code, and one that reads the period
+    # of a staged model reads it through the clock as a function does, offering a
+    # solver no structure. In a regime with several members, the member bodies are
     # adapted as the regime's `utility_<s>` functions. An identity law maps
     # codes to codes exactly as it maps values to values.
-    clock = value_grids.get("period")
-    if (
-        isinstance(entry, Condition)
-        and isinstance(clock, StageClock)
-        and "period" in entry.dependencies
-    ):
+    if isinstance(entry, Condition):
         expression = entry.expression
-        return Condition.from_callable(
-            adapt_user_function(
-                func=expression.func if isinstance(expression, Opaque) else entry,
-                value_grids=frozendict({"period": clock}),
-                encode=None,
-                adapters=adapters,
-            )
+        func = expression.func if isinstance(expression, Opaque) else entry
+        adapted_condition = adapt_user_function(
+            func=func,
+            value_grids=clock_grids(value_grids),
+            encode=None,
+            adapters=adapters,
         )
-    if not value_grids or isinstance(
+        if adapted_condition is func:
+            return entry
+        return (
+            adapted_condition
+            if isinstance(adapted_condition, Condition)
+            else Condition.from_callable(adapted_condition)
+        )
+    if isinstance(
         entry,
-        Condition
-        | CollectiveUtility
+        CollectiveUtility
         | _IdentityTransition
         | AgeSpecializedGrid
         | Grid
@@ -983,6 +984,10 @@ def _adapt_age_specialized(
     shared by both phases stays one and a marker read in two regimes binds each
     regime's own grids.
     """
+    # As for a function, re-adapting starts from the factory the user wrote.
+    build = entry.build.build if isinstance(entry.build, AdaptedBuild) else entry.build
+    if not value_grids and build is entry.build:
+        return entry
     key = (
         id(entry),
         id(encode),
@@ -994,10 +999,10 @@ def _adapt_age_specialized(
     adapted = dataclasses.replace(
         entry,
         build=AdaptedBuild(
-            build=entry.build,
-            value_grids=frozendict(value_grids),
-            encode=encode,
-        ),
+            build=build, value_grids=frozendict(value_grids), encode=encode
+        )
+        if value_grids
+        else build,
     )
     # The marker is kept with its adapted twin, which holds every keyed grid, so
     # no keyed id can be reused while the memo lives.
@@ -1266,6 +1271,14 @@ def _value_grid_name(
         if isinstance(grid, DiscreteGrid) and grid.values is not None:
             return grid_name
     return None
+
+
+def clock_grids(
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
+) -> frozendict[StateOrActionName, AdapterGrid]:
+    """Return only the clock of a staged model, or nothing in an unstaged one."""
+    clock = value_grids.get("period")
+    return frozendict({"period": clock} if isinstance(clock, StageClock) else {})
 
 
 def encoding_grid(

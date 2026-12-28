@@ -55,6 +55,7 @@ from lcm.composition_actions import (
     MutualConsent,
     PCOnWeight,
 )
+from lcm.condition import Condition
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
@@ -1039,7 +1040,7 @@ def _validate_logical_consistency(regime: Regime) -> None:
     error_messages.extend(_state_transition_grammar_errors(regime))
     error_messages.extend(_joint_transition_grammar_errors(regime))
     error_messages.extend(
-        _age_specialized_errors(
+        age_specialized_errors(
             place="state_transitions", declaration=regime.state_transitions
         )
     )
@@ -1102,7 +1103,7 @@ def _iter_transition_nodes(value: _TransitionValue) -> Iterator[_TransitionLeaf]
         yield value
 
 
-def _age_specialized_errors(
+def age_specialized_errors(
     *,
     place: str,
     declaration: object,  # noqa: PAN001 - a slot's value, walked by `iter_declared_callables`
@@ -1128,8 +1129,9 @@ def fail_if_an_age_specialized_function_is_misplaced(
     """Refuse an `AgeSpecializedFunction` in the slots whose functions read `age`.
 
     These are the Koopmans aggregators, the Pareto weights, the joint transitions, the
-    composition actions and the gates. State transitions are checked when the regime is
-    built, and the laws of the regime transitions when their edges are bound.
+    composition actions, the gates, and the predicates inside a `Condition`. State
+    transitions are checked when the regime is built, and the laws of the regime
+    transitions when their edges are bound.
 
     Raises:
         RegimeInitializationError: Naming every place that holds one.
@@ -1147,11 +1149,20 @@ def fail_if_an_age_specialized_function_is_misplaced(
                 "composition_action",
             )
         ),
+        *(
+            (f"{place}.expression", condition.expression)
+            for name in in_message_order(regimes)
+            for slot in ("functions", "constraints")
+            for place, condition in iter_declared_callables(
+                value=getattr(regimes[name], slot), place=f"regimes[{name!r}].{slot}"
+            )
+            if isinstance(condition, Condition)
+        ),
     )
     errors = tuple(
         error
         for place, declaration in slots
-        for error in _age_specialized_errors(place=place, declaration=declaration)
+        for error in age_specialized_errors(place=place, declaration=declaration)
     )
     if errors:
         raise RegimeInitializationError(format_messages(errors))
@@ -1253,7 +1264,7 @@ def _age_specialized_scope_errors(
       built once and shared across all periods.
 
     The markers inside state transitions need no law and are rejected by
-    `_age_specialized_errors`.
+    `age_specialized_errors`.
     """
     error_messages: list[str] = []
 
