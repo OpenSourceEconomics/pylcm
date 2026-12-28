@@ -37,6 +37,7 @@ from lcm.consumption_savings_regime import (
 from lcm.exceptions import ModelInitializationError
 from lcm.regime import Regime
 from lcm.solvers import DCEGM, EGM, NBEGM, GridSearch
+from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -86,7 +87,7 @@ _SOLVERS: Mapping[str, Callable[[IrregSpacedGrid], EGM | DCEGM | NBEGM]] = {
 }
 
 # What `lower=` receives: today's float, or a function of fixed states and params.
-type _Lower = float | UserFunction
+type _Lower = float | UserFunction | AgeSpecializedFunction
 type _Values = Mapping[int, Mapping[str, FloatND]]
 
 _EXACT = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -179,6 +180,28 @@ def age_lower(*, age: int, limit_share: float) -> FloatND:
     return -limit_share * income_of_age(age)
 
 
+def _lower_of_age(age: float) -> UserFunction:
+    income = _INCOME_LOW if age == 0 else _INCOME_HIGH
+
+    def lower_at_age(limit_share: float) -> FloatND:
+        return jnp.asarray(-limit_share * income)
+
+    return lower_at_age
+
+
+def _age_signature(age: float) -> float:
+    return age
+
+
+AGE_SPECIALIZED_LOWER = AgeSpecializedFunction(
+    build=_lower_of_age, signature=_age_signature
+)
+
+
+def lower_from_helper(lower_level: FloatND) -> FloatND:
+    return lower_level
+
+
 def income_lower(*, income: DiscreteState, limit_share: float) -> FloatND:
     return -limit_share * income_of_node(income)
 
@@ -226,7 +249,9 @@ def _model(*, solver: str, limit: str, lower: _Lower, taxed: bool) -> Model:
     if limit == "income":
         states["income"] = DiscreteGrid(category_class=Income)
         transitions["income"] = {"saving": StochasticTransition(func=income_transition)}
-    functions: dict[str, UserFunction] = {"utility": utility}
+    functions: dict[str, UserFunction | AgeSpecializedFunction] = {"utility": utility}
+    if lower is lower_from_helper:
+        functions["lower_level"] = AGE_SPECIALIZED_LOWER
     if taxed:
         functions.update(
             {"tax": tax, "resources": taxed_resources, "savings": taxed_savings}
@@ -329,6 +354,10 @@ def _lower_and_param(*, limit: str, lower_kind: str) -> tuple[_Lower, str | None
         return _CONSTANT_LIMIT, None
     if limit == "constant":
         return constant_lower, "limit_level"
+    if lower_kind == "age_specialized":
+        return AGE_SPECIALIZED_LOWER, "limit_share"
+    if lower_kind == "age_specialized_helper":
+        return lower_from_helper, "limit_share"
     return (age_lower if limit == "age" else income_lower), "limit_share"
 
 
@@ -441,6 +470,38 @@ def test_state_dependent_limit_policy_agrees_with_grid_search(
         solver="grid", limit=limit, lower_kind="function", taxed=taxed
     )
     np.testing.assert_allclose(got, want, rtol=0.0, atol=3 * _CONSUMPTION_STEP)
+
+
+@pytest.mark.parametrize("lower_kind", ["age_specialized", "age_specialized_helper"])
+@pytest.mark.parametrize("solver", _SOLVER_PARAMS)
+def test_age_specialized_lower_matches_a_lower_that_reads_age(
+    *, solver: str, lower_kind: str
+) -> None:
+    """An age-built bound, or a bound reading an age-built helper, is the bound that
+    reads `age`: the two give the same values and simulated consumption.
+    """
+    taxed = solver == "nbegm"
+    want = _values(solver=solver, limit="age", lower_kind="function", taxed=taxed)
+    got = _values(solver=solver, limit="age", lower_kind=lower_kind, taxed=taxed)
+    tolerance = 1e2 * float(np.finfo(np.asarray(want[0]["saving"]).dtype).eps)
+    for period in _solved_periods(want):
+        np.testing.assert_allclose(
+            np.asarray(got[period]["saving"]),
+            np.asarray(want[period]["saving"]),
+            rtol=tolerance,
+            atol=tolerance,
+            err_msg=f"period={period}",
+        )
+    np.testing.assert_allclose(
+        _period0_consumption(
+            solver=solver, limit="age", lower_kind=lower_kind, taxed=taxed
+        ),
+        _period0_consumption(
+            solver=solver, limit="age", lower_kind="function", taxed=taxed
+        ),
+        rtol=tolerance,
+        atol=tolerance,
+    )
 
 
 @pytest.mark.parametrize("solver", _SOLVER_PARAMS)

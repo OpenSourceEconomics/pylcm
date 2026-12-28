@@ -600,7 +600,7 @@ def _regime_shock_errors(
     ordinary = (law.transition, law.gated_edges) if law is not None else None
     code_reads = frozenset(
         tuple(sorted(set(inspect.signature(func).parameters) & continuous_codes))
-        for func in _iter_declared_callables((regime, ordinary))
+        for _, func in iter_declared_callables(value=(regime, ordinary))
     ) - {()}
     return (
         (
@@ -660,7 +660,7 @@ def _fail_if_shock_reads_are_unlowered(
             if isinstance(value, RegimeLaw)
             else value
         )
-        for func in _iter_declared_callables(ordinary):
+        for _, func in iter_declared_callables(value=ordinary):
             reads = set(inspect.signature(func).parameters) & (
                 shock_names | {f"{name}_code" for name in shock_names}
             )
@@ -671,22 +671,34 @@ def _fail_if_shock_reads_are_unlowered(
                 )
 
 
-def _iter_declared_callables(  # noqa: C901 - one branch per declaration container
+def iter_declared_callables(  # noqa: C901 - one branch per declaration container
+    *,
     value: object,  # noqa: PAN001 - walk heterogeneous user declaration fields without evaluating them
-) -> Iterator[UserFunction]:
+    place: str = "",
+) -> Iterator[tuple[str, UserFunction]]:
+    """Yield each callable inside a declaration with the place that holds it.
+
+    A place is `place` followed by the mapping keys and field names that lead to the
+    callable, such as `koopmans_aggregator.simulate`. A callable of a class that pylcm
+    does not define is one function: what it stores is its own data.
+    """
     if callable(value) and not isinstance(value, type):
-        yield cast("UserFunction", value)
+        yield place, cast("UserFunction", value)
+        if type(value).__module__.partition(".")[0] not in {"lcm", "_lcm"}:
+            return
     if isinstance(value, Mapping):
         for key in in_message_order(frozenset(value)):
-            yield from _iter_declared_callables(value[key])
-    elif isinstance(value, Phased):
-        yield from _iter_declared_callables((value.solve, value.simulate))
+            yield from iter_declared_callables(
+                value=value[key], place=f"{place}[{key!r}]"
+            )
     elif isinstance(value, ByAge):
-        yield from _iter_declared_callables(value.laws)
+        yield from iter_declared_callables(value=value.laws, place=place)
     elif isinstance(value, tuple | list):
-        for item in value:
-            yield from _iter_declared_callables(item)
+        for index, item in enumerate(value):
+            yield from iter_declared_callables(value=item, place=f"{place}[{index}]")
     elif is_dataclass(value) and not isinstance(value, type):
         for item in fields(value):
             if item.init:
-                yield from _iter_declared_callables(getattr(value, item.name))
+                yield from iter_declared_callables(
+                    value=getattr(value, item.name), place=f"{place}.{item.name}"
+                )

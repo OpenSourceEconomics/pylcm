@@ -105,6 +105,15 @@ This concerns `value_storage="host"`, a directory, and solutions from `load_solu
   `Model(...)` used to stop with an error about "a different producer". The same error
   is gone for an ordinary `lower` function that reads a state declared with
   `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+- With the `EGM` solver, `lower` may now be an `AgeSpecializedFunction` or read a function
+  that is one. `solve` used to stop with a `TypeError` about "canonical model authority".
+- `Model(...)` now refuses an `AgeSpecializedFunction` as a Koopmans aggregator, a Pareto
+  weight, a function in a `JointTransition`, a `Gate` or a `CompositionAction`, or the
+  predicate inside a `Condition`. A shock law refuses one as a parameter. The error names
+  the place and says to write a function that reads `age` instead. Such a model
+  used to stop with an error that did not say so, for example one in `solve` about the
+  parameters `args` and `kwargs`.
+
 - `simulate` now uses the `simulate` side of a `Phased` function at every age. If one
   side was an `AgeSpecializedFunction` that returned the function of the other side at
   the regime's first age, a regime solved with `DCEGM` or `NBEGM` could simulate the

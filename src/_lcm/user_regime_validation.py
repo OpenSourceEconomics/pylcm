@@ -55,6 +55,7 @@ from lcm.composition_actions import (
     MutualConsent,
     PCOnWeight,
 )
+from lcm.condition import Condition
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
 from lcm.grids import DiscreteGrid
@@ -69,11 +70,14 @@ from lcm.transition import (
     AgeSpecializedFunction,
     AgeSpecializedGrid,
     ByAge,
+    DeclaredModelEdges,
     JointTransition,
+    PeriodSpecializedFunction,
     StochasticTransition,
 )
 from lcm.typing import MemberName, Phase, UserFunction
 lazy from _lcm.composition_actions import composition_action_for_phase
+lazy from _lcm.shock_registry import iter_declared_callables
 lazy from lcm.collective import CollectiveUtility
 lazy from lcm.regime import Regime, StateEntry, StateTransitionEntry
 
@@ -81,6 +85,10 @@ lazy from lcm.regime import Regime, StateEntry, StateTransitionEntry
 # law as declared, or a function or constraint. State laws reach the walkers
 # before their entries are validated, so at runtime the alias admits any value.
 type _TransitionValue = DecomposedTransition | StateTransitionEntry | ConstraintLike
+# How a message names a specialized function, by the argument its replacement reads.
+_NAME_OF_MARKER = frozendict(
+    {"age": "an `AgeSpecializedFunction`", "period": "a `PeriodSpecializedFunction`"}
+)
 # What `_iter_transition_nodes` yields once `Phased` sides and per-target cells
 # are unwrapped.
 type _TransitionLeaf = ConstraintLike | StochasticTransition | ByAge | None
@@ -1032,7 +1040,9 @@ def _validate_logical_consistency(regime: Regime) -> None:
     error_messages.extend(_state_transition_grammar_errors(regime))
     error_messages.extend(_joint_transition_grammar_errors(regime))
     error_messages.extend(
-        _state_transition_marker_errors(frozendict(regime.state_transitions))
+        age_specialized_errors(
+            place="state_transitions", declaration=regime.state_transitions
+        )
     )
 
     if error_messages:
@@ -1093,32 +1103,69 @@ def _iter_transition_nodes(value: _TransitionValue) -> Iterator[_TransitionLeaf]
         yield value
 
 
-@beartype(conf=REGIME_CONF)
-def _state_transition_marker_errors(
-    state_transitions: frozendict[StateName, StateTransitionEntry],
+def age_specialized_errors(
+    *,
+    place: str,
+    declaration: object,  # noqa: PAN001 - a slot's value, walked by `iter_declared_callables`
 ) -> tuple[str, ...]:
-    """Collect errors for `AgeSpecializedFunction` markers inside state transitions."""
-    error_messages: list[str] = []
-    for name in in_message_order(state_transitions):
-        value = state_transitions[name]
-        for node in _iter_transition_nodes(value):
-            if isinstance(node, StochasticTransition) and isinstance(
-                node.func, AgeSpecializedFunction
-            ):
-                error_messages.append(
-                    f"state_transitions['{name}']: a `StochasticTransition` "
-                    "wrapping an "
-                    f"`AgeSpecializedFunction` (a policy-specialized stochastic "
-                    f"transition) is not supported.",
-                )
-            elif isinstance(node, AgeSpecializedFunction):
-                error_messages.append(
-                    f"state_transitions['{name}']: an `AgeSpecializedFunction` cannot "
-                    f"be a state-transition value. Express the policy-dependent law of "
-                    f"motion as a plain transition function that reads an "
-                    f"`AgeSpecializedFunction` entry of `functions` instead.",
-                )
-    return tuple(error_messages)
+    """Collect an error per `AgeSpecializedFunction` in a slot that takes none."""
+    return tuple(
+        f"{found}: {_NAME_OF_MARKER[clock]} is not supported here. Write a plain "
+        f"function that reads `{clock}` instead."
+        for found, function in iter_declared_callables(value=declaration, place=place)
+        if isinstance(function, AgeSpecializedFunction)
+        for clock in (
+            "period" if isinstance(function, PeriodSpecializedFunction) else "age",
+        )
+    )
+
+
+def fail_if_an_age_specialized_function_is_misplaced(
+    *,
+    regimes: frozendict[RegimeName, Regime],
+    edges: DeclaredModelEdges,
+    koopmans_aggregator: UserFunction,
+) -> None:
+    """Refuse an `AgeSpecializedFunction` in the slots whose functions read `age`.
+
+    These are the Koopmans aggregators, the Pareto weights, the joint transitions, the
+    composition actions, the gates, and the predicates inside a `Condition`. State
+    transitions are checked when the regime is built, and the laws of the regime
+    transitions when their edges are bound.
+
+    Raises:
+        RegimeInitializationError: Naming every place that holds one.
+    """
+    slots = (
+        ("koopmans_aggregator", koopmans_aggregator),
+        ("edges", edges),
+        *(
+            (f"regimes[{name!r}].{slot}", getattr(regimes[name], slot))
+            for name in in_message_order(regimes)
+            for slot in (
+                "koopmans_aggregator",
+                "pareto_objective",
+                "joint_transitions",
+                "composition_action",
+            )
+        ),
+        *(
+            (f"{place}.expression", condition.expression)
+            for name in in_message_order(regimes)
+            for slot in ("functions", "constraints")
+            for place, condition in iter_declared_callables(
+                value=getattr(regimes[name], slot), place=f"regimes[{name!r}].{slot}"
+            )
+            if isinstance(condition, Condition)
+        ),
+    )
+    errors = tuple(
+        error
+        for place, declaration in slots
+        for error in age_specialized_errors(place=place, declaration=declaration)
+    )
+    if errors:
+        raise RegimeInitializationError(format_messages(errors))
 
 
 def _first_age_specialized_ancestor_of_transition(
@@ -1217,7 +1264,7 @@ def _age_specialized_scope_errors(
       built once and shared across all periods.
 
     The markers inside state transitions need no law and are rejected by
-    `_state_transition_marker_errors`.
+    `age_specialized_errors`.
     """
     error_messages: list[str] = []
 

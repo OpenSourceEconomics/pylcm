@@ -360,6 +360,7 @@ from _lcm.typing import (
     read_only_host_array,
 )
 from _lcm.user_regime_validation import (
+    fail_if_an_age_specialized_function_is_misplaced,
     validate_composition_action_targets,
     validate_regimes,
 )
@@ -1778,6 +1779,11 @@ class Model:
         self.fixed_params = ensure_containers_are_immutable(fixed_params)
         declared_function_regimes = merged_regimes
         self._param_name_candidates = _get_param_name_candidates(merged_regimes)
+        fail_if_an_age_specialized_function_is_misplaced(
+            regimes=merged_regimes,
+            edges=self._edges,
+            koopmans_aggregator=koopmans_aggregator,
+        )
         validate_time_declarations(regimes=merged_regimes, laws=laws, ages=self._time)
         validate_regimes(regimes=merged_regimes, laws=laws)
         validate_composition_action_targets(regimes=merged_regimes, laws=laws)
