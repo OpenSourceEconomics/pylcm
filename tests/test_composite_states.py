@@ -25,19 +25,22 @@ from lcm import (
     DiscreteGrid,
     ExecutionConfig,
     LinSpacedGrid,
+    LiquidMargin,
     Model,
     Phased,
     Regime,
     StochasticTransition,
     categorical,
     fixed_transition,
+    post_decision_lower_bound,
 )
 from lcm.exceptions import (
     InvalidInitialConditionsError,
     InvalidSimulationInputError,
     ModelInitializationError,
 )
-from lcm.regime import ConstraintEntry, StateTransitionEntry
+from lcm.regime import ConstraintEntry, FunctionEntry, StateTransitionEntry
+from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     BoolND,
     ContinuousAction,
@@ -49,6 +52,7 @@ from lcm.typing import (
     RegimeName,
     ScalarInt,
     StateName,
+    UserFunction,
 )
 from tests.conftest import assert_agrees_to_ulp
 
@@ -149,6 +153,7 @@ def _model(
     count_a_law: StateTransitionEntry = _next_count_a,
     retired_count_c: DiscreteGrid | None = None,
     extra_constraints: Mapping[FunctionName, ConstraintEntry] | None = None,
+    extra_functions: Mapping[FunctionName, FunctionEntry] | None = None,
 ) -> Model:
     """Counters move in `alive`, freeze in `retired`, and `dead` is terminal."""
     alive = Regime(
@@ -168,7 +173,7 @@ def _model(
             "choice": DiscreteGrid(category_class=_Choice),
             "consumption": LinSpacedGrid(start=0.5, stop=3, n_points=4),
         },
-        functions={"utility": _utility},
+        functions={"utility": _utility, **(extra_functions or {})},
         constraints={
             "c_needs_a": _c_needs_a,
             "b_needs_offer": _b_needs_offer,
@@ -281,6 +286,71 @@ def test_simulated_panel_equals_dense_panel() -> None:
     pd.testing.assert_frame_equal(
         _panel(model=_composite(), composite=True),
         _panel(model=_model(), composite=False),
+        check_dtype=False,
+    )
+
+
+def _resources(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
+    return resources - consumption
+
+
+def _saves_unless_experienced(
+    *, savings: FloatND, count_a_code: DiscreteState
+) -> BoolND:
+    return savings >= 0.5 - 0.25 * count_a_code
+
+
+def _floor_of_experience(count_a_code: DiscreteState) -> FloatND:
+    return 0.5 - 0.25 * count_a_code
+
+
+def _floor_of_experience_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _floor_of_experience
+
+
+def _age_signature(age: float) -> float:
+    return age
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        _saves_unless_experienced,
+        post_decision_lower_bound(
+            margin=LiquidMargin(
+                state="wealth",
+                action="consumption",
+                resources="resources",
+                post_decision_state="savings",
+            ),
+            lower=AgeSpecializedFunction(
+                build=_floor_of_experience_at_age, signature=_age_signature
+            ),
+        ),
+    ],
+    ids=["constraint", "age-specialized lower bound"],
+)
+def test_function_reading_a_member_s_code_gives_the_dense_panel(
+    limit: ConstraintEntry,
+) -> None:
+    """`<member>_code` reads the member's code, as it does without a composite state."""
+    functions = {"resources": _resources, "savings": _savings}
+    dense = _model(
+        extra_constraints={"limit": _saves_unless_experienced},
+        extra_functions=functions,
+    )
+    composite = _model(
+        composite_states=_history(),
+        extra_constraints={"limit": limit},
+        extra_functions=functions,
+    )
+    pd.testing.assert_frame_equal(
+        _panel(model=composite, composite=True),
+        _panel(model=dense, composite=False),
         check_dtype=False,
     )
 

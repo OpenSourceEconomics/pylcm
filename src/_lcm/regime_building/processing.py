@@ -125,7 +125,7 @@ from _lcm.execution.placement import (
 )
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import ContinuousGrid, Grid
-from _lcm.grids.coordinates import get_irreg_coordinate
+from _lcm.grids.coordinates import get_irreg_coordinate, get_process_coordinate
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
@@ -722,7 +722,14 @@ def prepare_regime_builder(
     # Validation reads the representative regimes: the contract is about a state's
     # kind and shape, both invariant across ages, and a raw `AgeSpecializedGrid`
     # marker is not a `Grid`, so a type-filtered collection of continuous states
-    # would drop it.
+    # would drop it. Phase variation is read off the declarations instead: two
+    # variants may agree at the representative age and differ at a later one.
+    phase_variations = frozendict(
+        {
+            name: phase_variation_paths(user_regime=regime, law=laws[name])
+            for name, regime in user_regimes.items()
+        }
+    )
     for regime_name, user_regime in representative_user_regimes.items():
         fail_if_solver_is_not_shipped(
             solver=user_regime.solver, regime_name=regime_name
@@ -733,9 +740,7 @@ def prepare_regime_builder(
                 user_regimes=representative_user_regimes,
                 laws=laws,
                 solve_functions=phased_specs[regime_name].solution.functions,
-                phase_variation_paths=phase_variation_paths(
-                    user_regime=user_regime, law=laws[regime_name]
-                ),
+                phase_variation_paths=phase_variations[regime_name],
                 solution_reachability=reachability.solution,
             )
         )
@@ -1132,6 +1137,7 @@ def prepare_regime_builder(
         original_periods_by_regime=prepared_structure.original_periods_by_regime,
         query_periods_by_phase=prepared_structure.query_periods_by_phase,
         representative_user_regimes=representative_user_regimes,
+        phase_variations=phase_variations,
         laws=laws,
         simulate_nested_transitions=frozendict(simulate_nested_transitions),
         solve_nested_transitions=frozendict(solve_nested_transitions),
@@ -1468,6 +1474,9 @@ class _CanonicalRegimeBuilder:
     representative_user_regimes: frozendict[RegimeName, FinalizedUserRegime]
     """Immutable mapping of regime names to their age-normalized user regimes."""
 
+    phase_variations: frozendict[RegimeName, tuple[str, ...]]
+    """Per regime, the declared slots whose solve and simulate variants differ."""
+
     laws: RegimeLaws
     """Each regime's law, bound from `Model(edges=...)`, by regime name."""
 
@@ -1581,6 +1590,7 @@ class _CanonicalRegimeBuilder:
             # so the representative grid answers it exactly. Node *values*,
             # which do vary by age, come from the period's own axes.
             user_regimes=self.representative_user_regimes,
+            phase_variations=self.phase_variations[regime_name],
             laws=self.laws,
             declared_regime_transition=self.phased_specs[
                 regime_name
@@ -4530,6 +4540,7 @@ def _prepare_solution_phase(
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: frozendict[RegimeName, UserRegime],
+    phase_variations: tuple[str, ...],
     laws: RegimeLaws,
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
@@ -4618,6 +4629,7 @@ def _prepare_solution_phase(
         spec=spec,
         regime_name=regime_name,
         user_regimes=user_regimes,
+        phase_variations=phase_variations,
         laws=laws,
         declared_regime_transition=declared_regime_transition,
         phase_reachability=phase_reachability,
@@ -4668,6 +4680,7 @@ def _prepare_numerical_solution_phase(
     spec: PhasedRegimeSpec,
     regime_name: RegimeName,
     user_regimes: frozendict[RegimeName, UserRegime],
+    phase_variations: tuple[str, ...],
     laws: RegimeLaws,
     declared_regime_transition: _PhaseRegimeTransition,
     phase_reachability: PhaseReachability,
@@ -5036,9 +5049,7 @@ def _prepare_numerical_solution_phase(
         user_regimes=user_regimes,
         laws=laws,
         solve_functions=spec.solution.functions,
-        phase_variation_paths=phase_variation_paths(
-            user_regime=user_regimes[regime_name], law=laws[regime_name]
-        ),
+        phase_variation_paths=phase_variations,
         state_action_space=state_action_space,
         solution_reachability=phase_reachability,
         Q_and_F_functions=Q_and_F_functions,
@@ -5817,8 +5828,7 @@ def _validated_bound_nnbegm(
     *,
     solver: Solver,
     regime_name: RegimeName,
-    user_regime: UserRegime,
-    law: RegimeLaw,
+    phase_variations: tuple[str, ...],
 ) -> _BoundNNBEGM | None:
     """Return a bound NNBEGM after validating replay-phase invariance."""
     if not isinstance(solver, NNBEGM):
@@ -5826,7 +5836,7 @@ def _validated_bound_nnbegm(
 
     _fail_if_nnbegm_phase_variation(
         regime_name=regime_name,
-        variations=phase_variation_paths(user_regime=user_regime, law=law),
+        variations=phase_variations,
     )
     return cast("_BoundNNBEGM", solver)
 
@@ -6488,8 +6498,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     # argmax per agent. A ride-along NB-EGM regime reads its state-grid policy
     # under the same conditions.
     phase_invariant = (
-        not regime_declares_phased(user_regime=user_regime, law=law)
-        and not spec.carried_only_state_names
+        not solver_context.phase_variation_paths and not spec.carried_only_state_names
     )
     own_v_info = regime_to_v_interpolation_info[regime_name]
     egm_policy_read = None
@@ -6497,8 +6506,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     bound_nnbegm = _validated_bound_nnbegm(
         solver=solver,
         regime_name=regime_name,
-        user_regime=user_regime,
-        law=law,
+        phase_variations=solver_context.phase_variation_paths,
     )
     if bound_nnbegm is not None and phase_invariant and not has_taste_shocks:
         replay_actions = frozenset(
@@ -6957,16 +6965,6 @@ def _fail_if_solver_cannot_consume_transition_local_lotteries(
         "nodes in its continuation kernel; use GridSearch until that solver "
         "declares and implements this capability."
     )
-
-
-def regime_declares_phased(*, user_regime: UserRegime, law: RegimeLaw) -> bool:
-    """Whether the regime has genuine solve/simulate declaration variation.
-
-    ``Phased(solve=value, simulate=value)`` is invariant because both sides are
-    the same object. The complete public phase grammar, including the Koopmans
-    aggregator, is classified by the shared phase-normalization helper.
-    """
-    return bool(phase_variation_paths(user_regime=user_regime, law=law))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -9550,7 +9548,7 @@ def _get_explicit_entry_weights_for_process(
             if fixed_points is None
             else fixed_points
         )
-        coordinate = get_irreg_coordinate(value=value, points=gridpoints)
+        coordinate = get_process_coordinate(value=value, nodes=gridpoints)
         distance = jnp.abs(jnp.arange(n_points, dtype=gridpoints.dtype) - coordinate)
         weights = jnp.clip(1.0 - distance, 0.0, 1.0)
         # Outside the support every hat is zero, which would read as a silent

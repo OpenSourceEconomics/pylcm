@@ -141,6 +141,28 @@ def period_read_targets(
     )
 
 
+def first_period_read(
+    *,
+    active: tuple[tuple[RegimeName, Regime], ...],
+    period: int,
+    values: DeclaredValues,
+) -> int:
+    """Return the earliest period whose stored values `period` declares it reads.
+
+    No later period reads an earlier one, so device copies of the values before it
+    serve nobody. A period that reads no values returns itself.
+    """
+    return min(
+        (
+            target_period
+            for target_period, _ in period_read_targets(
+                active=active, period=period, values=values
+            )
+        ),
+        default=period,
+    )
+
+
 def gate_reads(
     *,
     regime: Regime,

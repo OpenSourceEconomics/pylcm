@@ -45,6 +45,7 @@ from _lcm.simulation.runtime import (
     simulation_family_program,
 )
 from _lcm.simulation.value_reads import PeriodSimulationReads
+from _lcm.solution.host_values import _RecentDeviceCopies
 from _lcm.typing import (
     ArrayTree,
     FootprintTree,
@@ -102,6 +103,10 @@ class SimulationMemory:
     """The measured live values of `reads`."""
     ledger: OwnerLedger = field(repr=False)
     """Call-local span metadata for every owner this memory binds."""
+    view_copies: tuple[_RecentDeviceCopies, ...] = ()
+    """Device copies the read-through views of stored values and policies keep.
+
+    They change with every read, so each snapshot measures them anew."""
 
     @classmethod
     def open(
@@ -115,6 +120,7 @@ class SimulationMemory:
         producers: ProfiledSimulationOperations | None = None,
         axis_widths: frozendict[str, int] = frozendict({}),
         budget_note: str = "",
+        view_copies: tuple[_RecentDeviceCopies, ...] = (),
     ) -> SimulationMemory:
         """Start a call's accounting with only its entry inputs bound.
 
@@ -143,6 +149,7 @@ class SimulationMemory:
             ledger=OwnerLedger.open(projections=(devices,)).with_bound(
                 owner="inputs", footprint=inputs
             ),
+            view_copies=view_copies,
         )
 
     def snapshot(
@@ -153,12 +160,21 @@ class SimulationMemory:
     ) -> DeviceBufferFootprint:
         """Inventory the current explicit live roots, and `additional` afresh."""
         base = self.ledger.union(devices=devices)
+        moving = tuple(
+            footprint
+            for footprint in (
+                self.period,
+                *(
+                    measure_buffer_footprint(tree=copies.device_arrays())
+                    for copies in self.view_copies
+                ),
+            )
+            if footprint.spans
+        )
         combined = (
             base
-            if not self.period.spans
-            else union_buffer_footprints(
-                footprints=(base, self.period), devices=devices
-            )
+            if not moving
+            else union_buffer_footprints(footprints=(base, *moving), devices=devices)
         )
         if _is_empty(tree=additional):
             return combined

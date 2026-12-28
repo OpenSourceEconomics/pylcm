@@ -182,20 +182,6 @@ def _landing_projection(
     return projection
 
 
-def reached_regimes(
-    *, regime: RegimeName, user_regimes: frozendict[RegimeName, Regime]
-) -> tuple[RegimeName, ...]:
-    """Return every regime whose problem the composition kernel of `regime` solves."""
-    declaration = cast("CompositionAction", user_regimes[regime].composition_action)
-    out = [declaration.destinations[m].regime for m in user_regimes[regime].members]
-    if isinstance(declaration.rule, Consent):
-        out.append(declaration.rule.counterparty.regime)
-        inner = user_regimes[out[0]].composition_action
-        if inner is not None:
-            out += [inner.destinations[m].regime for m in user_regimes[out[0]].members]
-    return unique_in_order(tuple(out))
-
-
 # ------------------------------------------------------------------ substitution
 
 
@@ -991,6 +977,5 @@ __all__ = [
     "Answer",
     "compile_sub",
     "expectation",
-    "reached_regimes",
     "unsupported_composition",
 ]

@@ -625,7 +625,8 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('temporal consume source/code or finite interface is unauthenticated')
         bindings = record.get('bindings')
         if not isinstance(bindings, Mapping) or set(bindings) != {
-                'defaults', 'dict', 'func', 'len', 'names', 'np', 'parameter_names', 'passes_period', 'zip'}:
+                'TypeError', 'defaults', 'dict', 'func', 'getattr', 'len', 'names', 'np', 'parameter_names',
+                'passes_period', 'zip'}:
             return unknown('temporal consume closure/global inventory differs')
         defaults = binding(bindings.get('defaults'), {'builtins.tuple'})
         names = binding(bindings.get('names'), {'builtins.tuple'})
@@ -635,6 +636,7 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
         passes_period = bindings.get('passes_period')
         numpy = bindings.get('np')
         length = complete(bindings.get('len'), 'callable')
+        attribute = complete(bindings.get('getattr'), 'callable')
         if (not isinstance(defaults, (list, tuple)) or defaults
                 or not isinstance(names, (list, tuple)) or not names
                 or any(type(name) is not str for name in names) or len(set(names)) != len(names)
@@ -644,6 +646,8 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
                 or list(names) != authority.get('temporal_names')
                 or bindings.get('dict') != {'kind': 'type', 'type': 'builtins.dict'}
                 or bindings.get('zip') != {'kind': 'type', 'type': 'builtins.zip'}
+                or bindings.get('TypeError') != {'kind': 'type', 'type': 'builtins.TypeError'}
+                or attribute is None or attribute.get('module') != 'builtins' or attribute.get('qualname') != 'getattr'
                 or length is None or length.get('module') != 'builtins' or length.get('qualname') != 'len'
                 or not isinstance(numpy, Mapping) or numpy.get('kind') != 'module' or numpy.get('name') != 'numpy'):
             return unknown('temporal closure/default/target/time metadata or fixed globals differ')

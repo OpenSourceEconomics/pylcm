@@ -1144,6 +1144,12 @@ def _first_failing_blocks(
     """
     sizes = tuple(grid_args[name].shape[0] for name in grid_names)
     split = _n_looped_axes(sizes=sizes, block_rows=block_rows)
+    n_blocks = prod(sizes[:split])
+    if n_blocks > np.iinfo(np.int32).max:
+        raise ExecutionPlanningError(
+            f"The check of a transition law needs {n_blocks} blocks, more than one "
+            "int32 loop can address."
+        )
 
     def flags_of_block(index: ScalarInt | int) -> jax.Array:
         return block_flags(
@@ -1159,12 +1165,12 @@ def _first_failing_blocks(
         )
 
     # keyword-only-exempt: library-callback=jax.lax.fori_loop
-    def step(index: ScalarInt, first: jax.Array) -> jax.Array:
+    def step(index: ScalarInt | int, first: jax.Array) -> jax.Array:
         return jnp.where((first == 0) & flags_of_block(index), index + 1, first)
 
     return jax.lax.fori_loop(
         jnp.int32(0),
-        jax.lax.optimization_barrier(jnp.int32(prod(sizes[:split]))),
+        jax.lax.optimization_barrier(jnp.int32(n_blocks)),
         step,
         jnp.zeros(jax.eval_shape(flags_of_block, jnp.int32(0)).shape, dtype=jnp.int32),
     )
@@ -2161,23 +2167,24 @@ def _validate_regime_transition_single(
         phase = regime.simulation if realized else regime.solution
         if not phase.constraints:
             raise
-        del regime_transition_probs, point
-        return _validate_regime_law_on_feasible_rows(
-            producers=producers,
-            law=law,
-            phase=phase,
-            available_grids=frozendict(available_grids),
-            # The feasibility pools are not partialled over fixed params, while
-            # `regime_params` holds only the free ones: bind both.
-            regime_params=frozendict({**regime.resolved_fixed_params, **regime_params}),
-            scalar_kwargs=frozendict(period_kwargs),
-            regime_order=regime_order,
-            active_regimes_next_period=active_regimes_next_period,
-            regime_name=regime_name,
-            period=period,
-            ages=ages,
-            memory=memory,
-        )
+    # Outside the handler, whose exception holds the probabilities it refused.
+    del regime_transition_probs, point
+    return _validate_regime_law_on_feasible_rows(
+        producers=producers,
+        law=law,
+        phase=phase,
+        available_grids=frozendict(available_grids),
+        # The feasibility pools are not partialled over fixed params, while
+        # `regime_params` holds only the free ones: bind both.
+        regime_params=frozendict({**regime.resolved_fixed_params, **regime_params}),
+        scalar_kwargs=frozendict(period_kwargs),
+        regime_order=regime_order,
+        active_regimes_next_period=active_regimes_next_period,
+        regime_name=regime_name,
+        period=period,
+        ages=ages,
+        memory=memory,
+    )
 
 
 def _validate_regime_law_on_feasible_rows(
@@ -2521,7 +2528,12 @@ def _validate_regime_transition_probs(
         # Lets the model name graph edges whose missing cells explain the mass.
         error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]
         error.mass_detail = mass_detail  # ty: ignore[missing-attribute]
-        raise error
+        try:
+            raise error
+        finally:
+            # The error refers to this frame, so a name here would keep the
+            # probabilities alive after the caller has handled it.
+            del error
 
     for r, has_mass in zip(inactive, inactive_flags, strict=True):
         if has_mass:
@@ -2544,7 +2556,10 @@ def _validate_regime_transition_probs(
                 f"{format_age(age)}."
             )
             error.outside_target = r  # ty: ignore[missing-attribute]
-            raise error
+            try:
+                raise error
+            finally:
+                del error  # As above.
     return memory
 
 
@@ -4847,10 +4862,13 @@ def _state_probability_law(
 
     The validation reads the declared law, so it receives the user's
     probabilities here and takes them at the canonical float dtype, as the
-    solve and simulation do through `StochasticTransition`.
+    solve and simulation do through `StochasticTransition`. The first axis runs
+    over the cells, also for a law without grid arguments, which has one cell.
     """
     if not grid_names:
-        return as_canonical_float(value=func(**scalar_kwargs), source=_law_source(func))
+        return as_canonical_float(
+            value=func(**scalar_kwargs), source=_law_source(func)
+        )[None]
     mesh = jnp.meshgrid(*(grid_args[name] for name in grid_names), indexing="ij")
     flat_arrays = tuple(array.ravel() for array in mesh)
     return as_canonical_float(
@@ -5067,7 +5085,10 @@ def _check_state_outcome_axis(
     age: float | ScalarInt | ScalarFloat,
     summary: _ValidationSummary | None,
 ) -> str:
-    """Check each occurrence's declared shape and preserve its diagnostic label."""
+    """Check each occurrence's declared shape and preserve its diagnostic label.
+
+    `shape` starts with the cell axis, which cannot stand for the outcome axis.
+    """
     qualifiers = []
     if transition.target_regime_name is not None:
         qualifiers.append(f"target regime '{transition.target_regime_name}'")
@@ -5079,9 +5100,17 @@ def _check_state_outcome_axis(
     if qualifiers:
         state_label += f" ({', '.join(qualifiers)})"
 
-    if shape[-1] != transition.n_outcomes:
+    _, *point_shape = shape
+    if not point_shape or point_shape[-1] != transition.n_outcomes:
         if summary is not None:
             raise _SerialValidationRequired
+        if not point_shape:
+            raise InvalidStateTransitionProbabilitiesError(
+                f"StochasticTransition for {state_label} in regime '{regime_name}' "
+                f"at age {format_age(age)} returned a single number without an "
+                f"outcome axis; expected {transition.n_outcomes} probabilities from "
+                f"the state's DiscreteGrid."
+            )
         raise InvalidStateTransitionProbabilitiesError(
             f"StochasticTransition for {state_label} in regime '{regime_name}' "
             f"at age {format_age(age)} returned an outcome axis of size "

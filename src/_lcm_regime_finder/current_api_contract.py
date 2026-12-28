@@ -78,8 +78,8 @@ _AUTHORITIES = frozendict({
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
-        'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967',),
+        '77bba0e634f67910649ad8773e806a09664683ec7f2cd30e1d93893d7fd120b4',
+        ('209631114b489ed5ecd3eec40b223e73f77f7afd1d5ccea616d0088b89edfa04',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -90,7 +90,7 @@ _AUTHORITIES = frozendict({
           'a4f434fb66144e1a7dd7431ba55b4999a621f425c4453c8553ef042092fb0b9e',
           '243b20c3974aef2f46327ccd2c9c40f2886ddd4b8dba0eb1711295ebe6d47a0c',
           '6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d',
-          '4a87693f46e3f852d1ecd13c97cf68eb56f0cf7f5abe02a5ee999dabfa1dfaab')),
+          '83b600fe9e292afb42aadde777e77335094da553f226feeb4492d8de05779ebe')),
         ('46d796380a1afe65bf0c94fe9264db510394599c4a34f2adcfd949e94849c5b5',
          ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',)),
     ),
@@ -128,7 +128,7 @@ _NATIVE_CALL_SOURCES = frozendict({
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('6b6057e060bfd342b67d6d2f736a222d24c73aab9b1495293c639da5e5e1ad2d',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
-        ('4a87693f46e3f852d1ecd13c97cf68eb56f0cf7f5abe02a5ee999dabfa1dfaab',
+        ('83b600fe9e292afb42aadde777e77335094da553f226feeb4492d8de05779ebe',
          'e2e8d9e1f6f034ed3564ec474f2ac1520eff6284683a44382824bc2738b42b1d'),
         ('030fdfaf3842033b43ba4544c9f245c14e44ad24633f352b746100751f0f8e32',
          '991053e32d97e7ea21bf0cb93648389d63d2cb6133e858de90074786457ed618'),
@@ -145,9 +145,9 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = '2e290a97a961c5cc31afcb23471f03d0966940230ad2ab6d9bac37d84ad9399a'
-_TEMPORAL_FILE = '1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967'
-_TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
-_TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
+_TEMPORAL_FILE = '209631114b489ed5ecd3eec40b223e73f77f7afd1d5ccea616d0088b89edfa04'
+_TEMPORAL_FACTORY = 'be4fe362fb5d33fb11d85483c186dc28dd705965a90cf2a3494d65c3776283bc'
+_TEMPORAL_BODY = 'c759bfd891756126b13a5ef267b5c2f9bcee130863c0de67ed19c3370b7420ce'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 
 _SCHEDULE_CALLS = frozendict({
@@ -790,7 +790,7 @@ def inspect_temporal_input_authority(
         numpy = sys.modules.get('numpy')
         if numpy is None or value.__globals__.get('np') is not numpy:
             return None
-        for name in ('dict', 'len', 'zip'):
+        for name in ('TypeError', 'dict', 'getattr', 'len', 'zip'):
             if value.__globals__.get(name, value.__builtins__.get(name)) is not getattr(builtins, name):
                 return None
         if value.__closure__ is None:

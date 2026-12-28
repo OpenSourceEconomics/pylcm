@@ -151,6 +151,11 @@ solution = model.solve(params=params, log_level="debug", log_path="./debug/")
 | `"progress"` | warnings and timing                   |
 | `"debug"`    | warnings, timing and value statistics |
 
+The messages go to the Python logger `lcm`. pylcm prints them itself only if neither
+this logger nor the root logger has a handler. The import of pylcm's dependencies may
+add a handler to the root logger, which then puts `WARNING:lcm:` or similar before each
+message.
+
 `log_path` is optional. A checked NaN failure saves a partial solve snapshot at any log
 level when a path is supplied. Debug logging additionally saves completed solves.
 `runtime_checks=False` skips numerical validation; it does not make an invalid result
@@ -528,6 +533,12 @@ result.available_targets  # ('borrowing_constraint', 'earnings', 'utility', ...)
 ```
 
 Each target is computed for regimes where it exists; rows from other regimes get NaN.
+
+A target must return one number per agent and period. If a function returns an array,
+for example a vector of probabilities, `to_dataframe` raises an
+`InvalidAdditionalTargetsError` that names the function, the regime and the shape of the
+array. This also applies to `"all"`: list the targets you want by name instead. To
+report one entry of the array, add a function that returns this entry.
 
 ### Integer codes instead of labels
 

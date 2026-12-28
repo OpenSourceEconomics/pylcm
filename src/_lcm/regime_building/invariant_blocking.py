@@ -17,6 +17,7 @@ agents by the state's code; otherwise it keeps the ungrouped route.
 
 import dataclasses
 
+from _lcm.composition_actions import reached_regimes
 from _lcm.engine import Regime
 from _lcm.reachability import ModelReachability
 from _lcm.regime_building.finalize import FinalizedUserRegime
@@ -29,7 +30,7 @@ from _lcm.regime_law import RegimeLaw, RegimeLaws
 from _lcm.simulation.agent_groups import AgentGroupingRoute
 from _lcm.solution.backward_induction import _value_axis_names
 from _lcm.solution.grid_search import GridSearch
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, stage_position
 from _lcm.typing import RegimeName, StateName
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import InvariantBlockSchedule
@@ -88,8 +89,8 @@ def fail_if_invariant_blocking_route_is_unsupported(
       on a non-discrete grid: each code is solved as one component. A terminal
       regime without the state is solved again with each code, to the same value.
 
-    Edge-reference reads are refused once the regimes are built, where they are
-    resolved.
+    Edge-reference reads, and a composition action's reads under the block-major
+    schedule, are refused once the regimes are built, where they are resolved.
 
     Raises:
         ExecutionPlanningError: The request is not served.
@@ -241,8 +242,9 @@ def admit_invariant_blocking(
     Nothing is analysed when no state is blocked. Forward simulation groups
     agents by the blocked state only when the simulate phase preserves it as
     well, and every regime draws through the ordinary grid decision: no regime
-    declares taste shocks or gated edges, or replays a solve payload. Any other
-    model keeps the ungrouped forward route.
+    declares taste shocks or gated edges, replays a solve payload, or reads a stored
+    value that carries the state through its composition action. Any other model
+    keeps the ungrouped forward route.
 
     Returns:
         The regimes, whose forward programs carry the grouping route when
@@ -271,13 +273,36 @@ def admit_invariant_blocking(
         components=components, block_widths=block_widths, phase="solve"
     )
     (state_name,) = block_widths
+    composition_reads = _composition_reads(
+        state_name=state_name,
+        user_regimes=user_regimes,
+        regimes=regimes,
+        reachability=reachability,
+        ages=ages,
+    )
+    if composition_reads and schedule is InvariantBlockSchedule.BLOCK_MAJOR:
+        msg = (
+            "ExecutionConfig.invariant_block_schedule=BLOCK_MAJOR solves one code "
+            f"of {state_name!r} at a time, but "
+            + "; ".join(
+                f"regime {source!r} reads the value of {target!r}"
+                for source, target in composition_reads
+            )
+            + " through its composition action, whose projection can set any code. "
+            "Keep the default InvariantBlockSchedule.PERIOD_MAJOR."
+        )
+        raise ExecutionPlanningError(msg)
     component = components[state_name]
-    if not component.simulate.eligible or any(
-        regime.has_taste_shocks
-        or regime.gated_edges
-        or regime.simulation.replay_route.policy_applicable
-        or regime.simulation.external_replay_route is not None
-        for regime in regimes.values()
+    if (
+        composition_reads
+        or not component.simulate.eligible
+        or any(
+            regime.has_taste_shocks
+            or regime.gated_edges
+            or regime.simulation.replay_route.policy_applicable
+            or regime.simulation.external_replay_route is not None
+            for regime in regimes.values()
+        )
     ):
         return frozendict(regimes)
     route = AgentGroupingRoute(
@@ -301,6 +326,50 @@ def admit_invariant_blocking(
     )
 
 
+def _composition_reads(
+    *,
+    state_name: StateName,
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    regimes: frozendict[RegimeName, Regime],
+    reachability: ModelReachability,
+    ages: TimeAxis,
+) -> tuple[tuple[RegimeName, RegimeName], ...]:
+    """Return the stored values with the state that composition actions read.
+
+    A destination in a later stage is read as its stored value. A destination in
+    the same stage is solved on the spot and reads the stored values of its own
+    next regimes. A projection sets the destination's states freely, so such a read
+    can need any code of the state, whichever code the source is solved for.
+
+    Returns:
+        Pairs of the regime that declares the composition action and the regime
+        whose stored value it reads, in name order.
+
+    """
+    return tuple(
+        sorted(
+            {
+                (source, target)
+                for source, user_regime in user_regimes.items()
+                if user_regime.composition_action is not None
+                for destination in reached_regimes(
+                    regime=source, user_regimes=user_regimes
+                )
+                for target in (
+                    (destination,)
+                    if stage_position(ages=ages, regime=destination)
+                    != stage_position(ages=ages, regime=source)
+                    else (
+                        *reachability.solution.union_targets(source=destination),
+                        *reachability.simulation.union_targets(source=destination),
+                    )
+                )
+                if state_name in regimes[target].solution.state_names
+            }
+        )
+    )
+
+
 def _fail_if_a_regime_drops_the_component_state(
     *,
     regimes: frozendict[RegimeName, Regime],
@@ -311,7 +380,9 @@ def _fail_if_a_regime_drops_the_component_state(
     A regime may declare the state and still never read it, in which case the
     built regime carries no axis for it. Its value is then shared by every
     code, and the component schedule would solve it once per code. A terminal
-    regime may do so: its value reads no continuation.
+    regime may do so: its value reads no continuation, and
+    `admit_invariant_blocking` refuses one whose composition action reads a stored
+    value that carries the state.
 
     Raises:
         ExecutionPlanningError: A built non-terminal regime's value has no axis

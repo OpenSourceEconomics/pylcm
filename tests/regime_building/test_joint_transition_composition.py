@@ -12,7 +12,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from _lcm.regime_building.processing import regime_declares_phased
+from _lcm.regime_building.phases import phase_variation_paths
 from _lcm.regime_law import bind_regime_law
 from lcm import (
     AgeGrid,
@@ -376,7 +376,7 @@ def _phase_kernel(probabilities: Callable[..., FloatND]) -> JointTransition:
     )
 
 
-def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
+def test_phase_variation_paths_see_nested_joint_transition_variants() -> None:
     """Phase-sensitive policy reuse sees `Phased` nested below target and kernel."""
     regime = Regime(
         functions={"utility": _zero_utility},
@@ -393,7 +393,7 @@ def test_regime_declares_phased_sees_nested_joint_transition_variants() -> None:
         transition=frozendict({"target": StochasticTransition(func=_certain_target)})
     )
 
-    assert regime_declares_phased(user_regime=regime, law=law)
+    assert phase_variation_paths(user_regime=regime, law=law)
 
 
 def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
@@ -407,7 +407,7 @@ def test_identity_invariant_nested_joint_transition_is_not_phased() -> None:
         transition=frozendict({"target": StochasticTransition(func=_certain_target)})
     )
 
-    assert not regime_declares_phased(user_regime=regime, law=law)
+    assert not phase_variation_paths(user_regime=regime, law=law)
 
 
 def _support_reading_wealth(wealth: ContinuousState) -> FloatND:
