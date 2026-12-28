@@ -34,7 +34,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `CompositionAction`s and all programs of their period, the programs that send agents
   through a gated transition, the choices of regimes that read the solved policy of an
   endogenous-grid solver, and everything in regimes with their own policy reader. The
-  same holds for all programs if agents are spread over several devices without a budget.
+  same holds for all programs if agents are spread over several devices without a budget,
+  or if `lookup_policy` was called for the same number of agents before.
 - With a device-memory budget and gates that act in different periods, `simulate` no
   longer compiles the gate programs twice.
 

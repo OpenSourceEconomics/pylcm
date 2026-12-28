@@ -152,7 +152,9 @@ def compile_forward_programs(
     its later programs follow from the actions that reader returns.
 
     Only a runtime without compiled programs compiles ahead, so a repeated call
-    pays nothing for it. With agents on several devices nothing is compiled ahead:
+    pays nothing for it. A policy lookup for the same number of agents fills the
+    runtime too, and the loop then compiles the rest when it reaches it. With agents
+    on several devices nothing is compiled ahead:
     the loop's uncompiled steps let JAX choose where their outputs are placed, so
     the programs that take them are not known before.
     """
