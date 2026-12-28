@@ -2,7 +2,7 @@
 
 import inspect
 from fractions import Fraction
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 from typing import Literal, NotRequired, cast
 
@@ -1699,3 +1699,40 @@ def test_model_function_may_call_a_decorated_function_with_constants() -> None:
         for flow in (calls, multiplies)
     )
     np.testing.assert_array_equal(called, expected)
+
+
+def _flow_with_premium(*, wage: FloatND, premium: FloatND) -> FloatND:
+    return wage + premium
+
+
+def _with_stored_signature(function: UserFunction) -> UserFunction:
+    """Give a function the `__signature__` attribute that many decorators set."""
+
+    @wraps(function)
+    def wrapper(*, wage: FloatND, premium: FloatND) -> FloatND:
+        return cast("FloatND", function(wage=wage, premium=premium))
+
+    object.__setattr__(wrapper, "__signature__", inspect.signature(function))
+    return wrapper
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        pytest.param(
+            lcm.time_varying_params("premium")(_flow_with_premium), id="decorated-twice"
+        ),
+        pytest.param(_with_stored_signature(_flow_with_premium), id="stored-signature"),
+    ],
+)
+def test_decorator_accepts_a_function_that_another_decorator_wrapped(
+    *, inner: UserFunction
+) -> None:
+    """The model is built and reads both parameters at the current period."""
+    model = _model(flow=lcm.time_varying_params("wage")(inner))
+    wage = lcm.TimeVarying(values=jnp.array([3.0, 5.0]), periods=(0, 1))
+    solution = model.solve(params={"wage": wage, "premium": 2.0}, log_level="off")
+    last_working_period = 5.0 + 2.0 + 0.5 * 8.0
+    np.testing.assert_array_equal(
+        solution.values[0]["work"], 3.0 + 2.0 + 0.5 * last_working_period
+    )
