@@ -91,7 +91,7 @@ from _lcm.solution.landing_counts import (
     fail_on_query_landings,
     query_landing_check,
 )
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, period_of_step
 from _lcm.typing import (
     AvailableOperands,
     FlatEdgeParams,
@@ -3103,13 +3103,17 @@ def _closed_over_key(
     return (type(leaf), leaf.hex() if isinstance(leaf, float) else leaf)
 
 
-def _check_query_answer(
-    *, name: str, node: QueryNode, status: bool, totals: IntND
-) -> None:
+def _check_query_answer(*, node: QueryNode, status: bool, totals: IntND) -> None:
     """Check mandatory numerical status before this producer's reached landings."""
     if not status:
+        period = period_of_step(ages=node.context.ages, step=node.read.period)
         raise ExecutionPlanningError(
-            f"Policy query {name!r} has unresolved numerical status."
+            f"The composition actions in period {period} need the value of regime "
+            f"{node.read.target!r}, which cannot be computed at some state. Check that "
+            "no feasible action and no `utility_adjustment` has the value NaN, that "
+            "each projection into this regime gives finite states, and for a discrete "
+            "state a value on its grid, and that the parameters of its shocks are "
+            "valid."
         )
     fail_on_query_landings(
         totals=totals,
@@ -3352,7 +3356,6 @@ class _PolicyQueryKernel:
                 strict=True,
             ):
                 _check_query_answer(
-                    name=step.name,
                     node=self.definitions[step.name],
                     status=status,
                     totals=total,
@@ -3383,9 +3386,7 @@ class _PolicyQueryKernel:
             owner.before(devices=devices)
             output = _answer_triple(compiled_cores[name](**arguments))
             owner.record(outputs=output, devices=devices)
-            _check_query_answer(
-                name=name, node=definitions[key], status=True, totals=output[2]
-            )
+            _check_query_answer(node=definitions[key], status=True, totals=output[2])
             tables[name] = frozendict(
                 {
                     spec.label: output[cast("int", spec.path[0])]

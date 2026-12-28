@@ -1,8 +1,10 @@
 """A composition action declares a current choice and immutable mapped targets."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import cast
 
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -18,6 +20,7 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     IntND,
+    ScalarInt,
     StateName,
     UserFunction,
     UserParams,
@@ -131,7 +134,6 @@ def _declared_model(
     grid: Grid | None = None,
 ) -> Model:
     from lcm import InitialNodes, LinSpacedGrid, Model, Phased, Regime  # noqa: PLC0415
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -201,17 +203,14 @@ def test_bound_composition_action_model_cannot_silently_run_a_stay_only_problem(
 
 
 def _switch_wealth(wealth: DiscreteState) -> FloatND:
-    import jax.numpy as jnp  # noqa: PLC0415
 
     return jnp.where(wealth > 15, 10.0, 20.0)
 
 
 def test_transfer_reads_physical_grid_values_and_returns_target_codes() -> None:
     """A transfer decodes source values and encodes destination codes."""
-    import jax.numpy as jnp  # noqa: PLC0415
 
     from lcm import DiscreteGrid, InitialNodes, Model, Regime  # noqa: PLC0415
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -254,7 +253,6 @@ def test_composition_action_destination_must_be_a_complete_declared_policy_conte
 ) -> None:
     """Destination names, collective roles and projected states are model-owned."""
     from lcm import InitialNodes, LinSpacedGrid, Model, Regime  # noqa: PLC0415
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -325,7 +323,6 @@ def test_fixed_composition_action_parameter_is_removed_from_the_runtime_template
 )
 def test_consent_counterparty_is_a_coherent_declared_policy_context(kind: str) -> None:
     """Consent binds the other destination member to a complete Raw stay context."""
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -346,8 +343,9 @@ def test_consent_counterparty_is_a_coherent_declared_policy_context(kind: str) -
         ModelInitializationError if kind == "inactive" else RegimeInitializationError
     )
     message = (
-        r"a Raw simulation policy query requires 'other' at age 0, .*"
-        r"no simulate edge out of 'other' at that age"
+        r"the composition action of 'source' requires 'other' at age 0, where "
+        r"`edges` declares no simulate edge out of 'other' at that age\. "
+        r"Declare one in `Model\(edges=\.\.\.\)`\."
         if kind == "inactive"
         else r"[Cc]ounterparty"
     )
@@ -431,7 +429,6 @@ def test_composition_action_observed_shock_and_helper_reads_are_not_parameters()
     They also keep their helper slots.
     """
     from lcm.shocks import GaussHermite, Normal, Product, ShockGroup  # noqa: PLC0415
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -546,7 +543,6 @@ def test_composition_action_time_only_availability_can_exclude_inactive_contexts
     available: lcm.typing.UserFunction,
 ) -> None:
     """An unavailable composition action needs no inactive destination policy."""
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -771,7 +767,6 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
         StateEntry,
         StateTransitionEntry,
     )
-    from lcm.typing import ScalarInt  # noqa: PLC0415
 
     @lcm.categorical(ordered=False)
     class RegimeId:
@@ -878,3 +873,124 @@ def test_composition_action_payments_and_conditions_are_common_to_solve_and_simu
         return
     with pytest.raises(RegimeInitializationError, match=message):
         build()
+
+
+@lcm.categorical(ordered=False)
+class _MeetingIds:
+    source: ScalarInt
+    other: ScalarInt
+    couple: ScalarInt
+
+
+@lcm.categorical(ordered=False)
+class _TwoWaysIds:
+    source: ScalarInt
+    other: ScalarInt
+    couple: ScalarInt
+    third: ScalarInt
+
+
+def _one() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _regime(*members: str) -> lcm.Regime:
+    """A regime with these members, or with one member if none is named."""
+    if not members:
+        return lcm.Regime(functions={"utility": _one})
+    return lcm.Regime(
+        functions={
+            "utility": lcm.CollectiveUtility(
+                utilities=dict.fromkeys(members, _one), tie_order=members
+            )
+        }
+    )
+
+
+def _joining(rule: CompositionRule) -> CompositionAction:
+    return CompositionAction(
+        destinations={"self": Destination(regime="couple", role="f", projection={})},
+        rule=rule,
+    )
+
+
+_WITH_OTHER = Consent(
+    counterparty=Counterparty(regime="other", role="m", projection={})
+)
+
+
+@pytest.mark.parametrize(
+    ("other", "couple", "match"),
+    [
+        (
+            _regime("a", "b"),
+            _regime("f", "m"),
+            (
+                r"action of regime 'source' uses `Consent`, which joins two agents "
+                r"from regimes with one member each, but regime 'other' has the "
+                r"members \('a', 'b'\)\."
+            ),
+        ),
+        (
+            _regime(),
+            _regime("f", "m", "k"),
+            (
+                r"action of regime 'source' uses `Consent`, which joins two agents, "
+                r"but its destination 'couple' has the members \('f', 'm', 'k'\)\. The "
+                r"roles of the two agents, 'f' and 'm', must be all its members\."
+            ),
+        ),
+    ],
+    ids=["counterparty_with_two_members", "destination_with_three_members"],
+)
+def test_consent_joins_two_agents_who_are_all_members_of_the_destination(
+    *, other: lcm.Regime, couple: lcm.Regime, match: str
+) -> None:
+    """The refusal names the regime whose members do not fit."""
+    with pytest.raises(RegimeInitializationError, match=match):
+        Model(
+            regimes={
+                "source": replace(_regime(), composition_action=_joining(_WITH_OTHER)),
+                "other": other,
+                "couple": couple,
+            },
+            n_periods=1,
+            regime_id_class=_MeetingIds,
+            initial_nodes=lcm.InitialNodes(
+                by_period={0: ("source", "other", "couple")}
+            ),
+            edges={},
+        )
+
+
+def test_a_couple_entered_by_consent_and_by_another_rule_is_refused() -> None:
+    """The couple's own composition action applies in only one of the two cases."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"Regime 'couple', which has a composition action of its own, can be "
+        r"entered in period 0 in two ways: .*\(by consent from 'source'; otherwise "
+        r"from 'third'\)\. Allow only one of the two in a period\.",
+    ):
+        Model(
+            regimes={
+                "source": replace(_regime(), composition_action=_joining(_WITH_OTHER)),
+                "third": replace(_regime(), composition_action=_joining(PCOnActions())),
+                "other": _regime(),
+                "couple": replace(
+                    _regime("f", "m"),
+                    composition_action=CompositionAction(
+                        destinations={
+                            member: Destination(regime="other", projection={})
+                            for member in ("f", "m")
+                        },
+                        rule=PCOnActions(),
+                    ),
+                ),
+            },
+            n_periods=1,
+            regime_id_class=_TwoWaysIds,
+            initial_nodes=lcm.InitialNodes(
+                by_period={0: ("source", "other", "couple", "third")}
+            ),
+            edges={},
+        )

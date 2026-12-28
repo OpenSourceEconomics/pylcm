@@ -2497,15 +2497,15 @@ def _validate_regime_transition_probs(
     if nonfinite:
         raise InvalidRegimeTransitionProbabilitiesError(
             f"Non-finite values in regime transition probabilities from "
-            f"'{regime_name}' {span}. Check the "
-            f"'next_regime' function of the '{regime_name}' regime."
+            f"'{regime_name}' {span}. Check the law of '{regime_name}' in "
+            "`Model(edges=...)`."
         )
 
     if outside_bounds:
         raise InvalidRegimeTransitionProbabilitiesError(
             f"Regime transition probabilities from '{regime_name}' {span} contain "
-            f"values outside [0, 1]. Check the 'next_regime' "
-            f"function of the '{regime_name}' regime."
+            f"values outside [0, 1]. Check the law of '{regime_name}' in "
+            "`Model(edges=...)`."
         )
 
     if invalid_mass:
@@ -2522,8 +2522,7 @@ def _validate_regime_transition_probs(
             f"sum to 1.0. {detail}"
         )
         error = InvalidRegimeTransitionProbabilitiesError(
-            f"{mass_detail}\n"
-            f"Check the 'next_regime' function of the '{regime_name}' regime."
+            f"{mass_detail}\nCheck the law of '{regime_name}' in `Model(edges=...)`."
         )
         # Lets the model name graph edges whose missing cells explain the mass.
         error.unit_mass_violation = (regime_name, period)  # ty: ignore[missing-attribute]

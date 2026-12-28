@@ -184,7 +184,14 @@ def test_edge_does_not_fold_when_an_unread_periods_reference_is_unsolved() -> No
 
 def test_edge_with_an_unsolved_reference_at_a_read_period_is_rejected() -> None:
     """An unsolved reference whose ``Wbar`` a source reads rejects the model."""
-    with pytest.raises(ModelInitializationError, match="src_fallback"):
+    with pytest.raises(
+        ModelInitializationError,
+        match=(
+            r"'src' can enter 'src' in period 1, but the fallback regime\(s\) "
+            r"\('src_fallback',\) are not solved in that period\. "
+            r"Change `Model\(edges=\.\.\.\)`"
+        ),
+    ):
         edge_may_fold_at_period(
             edge=_edge(target="src", fallbacks=("src_fallback",)),
             source_name="src",

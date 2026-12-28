@@ -56,6 +56,8 @@ from lcm.typing import (
     StateName,
 )
 
+_UNCOMPUTED = r"need the value of regime '\w+', which cannot be computed at some state"
+
 
 @categorical(ordered=False)
 class _Household:
@@ -1129,7 +1131,7 @@ def test_feasible_objective_integrity_survives_composition_action_replacement(
     if case.undefined:
         with pytest.raises(ValueError, match="undefined feasible"):
             expected_values(case=case)
-        with pytest.raises(ExecutionPlanningError, match="unresolved numerical status"):
+        with pytest.raises(ExecutionPlanningError, match=_UNCOMPUTED):
             model.solve(params={}, log_level="off", runtime_checks=True)
     else:
         expected = expected_values(case=case)
@@ -1149,7 +1151,7 @@ def test_phase_specific_undefined_objective_fails_before_routing(
     )
     model = build_model(case=case, replay=replay, enable_jit=enable_jit)
     if not replay:
-        with pytest.raises(ExecutionPlanningError, match="unresolved numerical status"):
+        with pytest.raises(ExecutionPlanningError, match=_UNCOMPUTED):
             model.solve(params={}, log_level="off", runtime_checks=True)
         return
     solution = model.solve(params={}, log_level="off", runtime_checks=True)

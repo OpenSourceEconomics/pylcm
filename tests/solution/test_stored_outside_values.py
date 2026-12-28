@@ -1011,7 +1011,10 @@ def test_a_failed_stored_cell_fails_only_the_read_that_takes_it(
     stored = _solve_arm(model=avoided, stored=True, monkeypatch=monkeypatch)
     assert (bool(failed[True].gathers), bool(stored.gathers)) == (True, True)
     assert failed[True].failure == failed[False].failure
-    assert "unresolved numerical status" in failed[True].failure
+    assert (
+        "need the value of regime 'destination', which cannot be computed at some state"
+        in failed[True].failure
+    )
     _assert_agree(got=stored.values, expected=point.values)
 
 
@@ -1212,7 +1215,7 @@ def test_a_read_that_takes_a_failed_kept_node_fails_in_both_routes(
     }
     assert bool(failed[True].tables)
     assert failed[True].failure == failed[False].failure
-    assert "unresolved numerical status" in failed[True].failure
+    assert "which cannot be computed at some state" in failed[True].failure
 
 
 @pytest.mark.parametrize("case", ["normal", "two kept"])
@@ -1269,7 +1272,7 @@ def test_a_failed_law_fails_every_kept_node(monkeypatch: pytest.MonkeyPatch) -> 
         fails=True,
     )
     assert bool(failed.tables)
-    assert "unresolved numerical status" in failed.failure
+    assert "which cannot be computed at some state" in failed.failure
 
 
 @categorical(ordered=False)

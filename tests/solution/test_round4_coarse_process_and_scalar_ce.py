@@ -186,7 +186,10 @@ def test_a_coarse_transition_into_an_ar1_target_is_refused() -> None:
     assert "'mu', 'n_std', 'rho', 'sigma'" in message
     assert "at construction" in message
     assert "declare it on 'alive'" in message
-    assert "narrow the transition's static target support" in message
+    assert (
+        "remove the edge 'alive' -> 'gone' at this age from `Model(edges=...)`"
+        in message
+    )
 
 
 def _solve_with_entry_law(level: float) -> Mapping[int, Mapping[str, FloatND]]:

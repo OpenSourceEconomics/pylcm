@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "ec66ed4bcdbe50436a93fe3d6f0ff046968fd683424b2958889e91129f22e3c7",
+  "source_inventory_sha256": "09ca01f06070f1c48d6ba70c485dd85a6a950120edab9fc406e92c9e37c95e66",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -230,7 +230,7 @@
     },
     {
       "path": "src/_lcm/execution/workspace_planning.py",
-      "sha256": "23292319a537a98d8cdf562d6cf1f8b09498b6d673286904696218dc89aea5aa"
+      "sha256": "326c593c8de58004946a8564efaeb783a0dce30b713f472f6963517a68a4fbc4"
     },
     {
       "path": "src/_lcm/grids/__init__.py",
@@ -262,7 +262,7 @@
     },
     {
       "path": "src/_lcm/model_processing.py",
-      "sha256": "731512ae5237e2dcda2b78193e29ffa8226e83097edb7964f04ff2b2ac1f1712"
+      "sha256": "afb3b46a946665e63fea972d14bbfbcd4b8dee3c747374d108208de0f4e8bb9b"
     },
     {
       "path": "src/_lcm/optimization/golden_section.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "f9e1e4a1f9f5578b673aa0daa070c594a7e38351abc2e04181c8f46b44ae603f"
+      "sha256": "e7bb2f1be2aea8e34c67db4a699e1b938e2f3430868a9ac46cb19bb7aa209efc"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -506,7 +506,7 @@
     },
     {
       "path": "src/_lcm/simulation/runtime.py",
-      "sha256": "02ab6f307da41d9f545b43267ca1f79eaa7c724ccb6985d743b2adbb490f2014"
+      "sha256": "c7f9d7e463201aa76b019b18f839639461c2b5ea82b7036e5693b8d141a012be"
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
@@ -542,7 +542,7 @@
     },
     {
       "path": "src/_lcm/solution/backward_induction.py",
-      "sha256": "57aa934f1f4c404dd0d519c6dbbad23ca2a161fbdf30dfcfaddd0d4eb914e3e2"
+      "sha256": "159621729cfcbe3f64055d9471e0c9b316f2fb3e732085f03384c356069230a8"
     },
     {
       "path": "src/_lcm/solution/collective_action_reduction.py",
@@ -646,7 +646,7 @@
     },
     {
       "path": "src/_lcm/transition_checks.py",
-      "sha256": "41d91fc81407e0dfa4620010ab047dfba2275d5eb12a3bdb7b8ccfa84fa48d8c"
+      "sha256": "c180aaebe185749d158019cebc3b68fd9fd6493fa19427626e1d984d2cf0269c"
     },
     {
       "path": "src/_lcm/utils/containers.py",
@@ -710,11 +710,11 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "d87b3f73680b41b1c1f37aa4d97db604d3262e22faae923fadabac310bf273dc"
+      "sha256": "87c587894c8fda3d9e804da1b0f9e4194b208bb6f8b7cf5b23816c39663e7aa5"
     },
     {
       "path": "src/lcm/processes.py",
-      "sha256": "69e079a4b73689bd2a720e631c5fc34f112d35ccb7f4793b5c0e972680e78190"
+      "sha256": "3c47d24fe829d5b66324c0d95c1f6611fc0c4dd885296f0b2454d3ab9f6b5e15"
     },
     {
       "path": "src/lcm/regime.py",

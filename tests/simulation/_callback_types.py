@@ -13,6 +13,7 @@ import _lcm.utils.logging as lcm_logging
 import lcm.model as model_module
 from _lcm.execution.core_program import (
     CoreProgram,
+    MaterializedCoreProgram,
     ReducedAxis,
     TiledOutputAxis,
     ValueRead,
@@ -47,6 +48,13 @@ class RuntimeDispatch(TypedDict):
     residency: NotRequired[SimulationDispatchContext | None]
 
 
+class CandidateCompilation(TypedDict):
+    program: MaterializedCoreProgram
+    n_agents: int
+    widths: frozendict[str, int]
+    abstract_inputs: NotRequired[bool]
+
+
 class WidthProfileInputs(TypedDict):
     n_agents: int
     widths: frozendict[str, int]
@@ -62,6 +70,7 @@ class WorkspacePlanning[Compiled](TypedDict):
     resident_bytes: NotRequired[int]
     resident_bytes_for: NotRequired[Callable[[Compiled], int] | None]
     covered_axes: NotRequired[frozenset[str]]
+    skipped_widths: NotRequired[frozenset[frozendict[str, int]]]
 
 
 class OperandPlacement(TypedDict):

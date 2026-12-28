@@ -49,6 +49,7 @@ _SCHEDULES_FILES = (
     '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
     '11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a',
     '32836251c45a50b165705886d0370997124ed145aa9348bd75d4e516252f5914',
+    '02a7b09970be076453110f18965d20a6606c63bfa79b598bd67e055f324d85d0',
 )
 _AUTHORITIES = frozendict({
     '_lcm.regime_building.schedules._PeriodDispatch': (
@@ -63,7 +64,8 @@ _AUTHORITIES = frozendict({
           '38e66229e544b0051f7d7deed5f333012afca032ed90c2ff8d02e553f3f740e0',
           '1b569ed28f942ad95720f5ac612abd941979a6a26a9972c0beaafa025de485b7',
           '11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a',
-          '32836251c45a50b165705886d0370997124ed145aa9348bd75d4e516252f5914')),
+          '32836251c45a50b165705886d0370997124ed145aa9348bd75d4e516252f5914',
+          '02a7b09970be076453110f18965d20a6606c63bfa79b598bd67e055f324d85d0')),
     ),
     '_lcm.regime_building.schedules._ProbabilityConstant': (
         '6fa244c9f417ab0ad7bdf9b4d8c9d93f7dadeef8a4eb61c3f3dbe8baa36bb38d',
@@ -168,6 +170,8 @@ _SCHEDULE_CALLS = frozendict({
         ('11a392a8d921c7332063058c42c7b0d9a5b2a5475d723bc4ebd714b51cf79e6a',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
         ('32836251c45a50b165705886d0370997124ed145aa9348bd75d4e516252f5914',
+         '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
+        ('02a7b09970be076453110f18965d20a6606c63bfa79b598bd67e055f324d85d0',
          '3b3154c6c5a0fd3dbc8029b19a372ae229784b413397b5ccabbb9c00d02bd0c8'),
     }),
     '_lcm.regime_building.schedules._ProbabilityConstant': frozenset({

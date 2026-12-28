@@ -1120,7 +1120,7 @@ def _fail_if_role_invalid(
     if "self" in target_members:
         raise ModelInitializationError(
             f"{entry}, but '{target}' is not collective: a role names one of a "
-            "collective target's members. Reach a singleton target by a "
+            "collective target's members. Reach a target with one member by a "
             "plain edge."
         )
     if role not in target_members:

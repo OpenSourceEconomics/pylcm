@@ -817,7 +817,8 @@ def test_failed_query_chunks_never_publish_and_drain(
     monkeypatch.setattr(queries.PendingSolveWork, "close", drain)
     monkeypatch.setattr(type(kernel), "__call__", observe)
     with pytest.raises(
-        (RuntimeError, backward.ExecutionPlanningError), match=r"failure|'root'.*status"
+        (RuntimeError, backward.ExecutionPlanningError),
+        match=r"failure|'root', which cannot be computed",
     ):
         model.solve(params={}, log_level="off", runtime_checks=False)
     assert events == ["chunks", "drain"]
@@ -958,7 +959,9 @@ def test_query_uses_current_call_and_target_fixed_params(*, enable_jit: bool) ->
 def test_query_mapped_category_domain_is_mandatory() -> None:
     """A code-reading finite payoff cannot hide an invalid mapped category."""
     model = _native_model(enable_jit=True, invalid_mapped_code=True)
-    with pytest.raises(backward.ExecutionPlanningError, match="status"):
+    with pytest.raises(
+        backward.ExecutionPlanningError, match="'target', which cannot be computed"
+    ):
         model.solve(params={}, log_level="off", runtime_checks=False)
 
 

@@ -43,6 +43,7 @@ from lcm.shocks import (
     Normal,
     Product,
     ShockGroup,
+    ShockName,
 )
 from lcm.typing import (
     ContinuousAction,
@@ -51,8 +52,14 @@ from lcm.typing import (
     FloatND,
     IntND,
     ScalarInt,
+    UserFunction,
 )
 from tests.conftest import DECIMAL_PRECISION
+
+_UNDRAWN = (
+    r"A function of regime 'alive' reads \['eps'\], which belongs to a shock that the "
+    r"regime does not draw\. Add the group of this shock to `shocks` of regime 'alive'"
+)
 
 
 @categorical(ordered=False)
@@ -183,7 +190,7 @@ def _shock_utility(eps: ContinuousState) -> FloatND:
 
 def test_unlowered_physical_draw_is_not_an_ordinary_parameter() -> None:
 
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         _consumer(
             regime=Regime(functions={"utility": _shock_utility}),
             group=_group(),
@@ -326,7 +333,7 @@ def test_empty_shocks_preserves_legacy_declaration_projection() -> None:
 
 
 def test_state_law_draw_is_not_an_ordinary_parameter() -> None:
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         Model(
             n_periods=2,
             regimes={
@@ -391,7 +398,7 @@ class _CallableUtility:
 
 
 def test_callable_dataclass_draw_is_not_a_free_parameter() -> None:
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         _consumer(
             regime=Regime(functions={"utility": _CallableUtility()}), group=_group()
         )
@@ -438,6 +445,89 @@ def test_group_namespace_is_separate_from_function_and_time_inputs(
     )
 
 
+@categorical(ordered=False)
+class StagedStatus:
+    early: ScalarInt
+    late: ScalarInt
+
+
+def _model_with_named_shock(*, name: ShockName, has_stages: bool) -> Model:
+    """A model whose only shock is `name`, with two stages or none."""
+    names = ("early", "late") if has_stages else ("alive",)
+    return Model(
+        n_periods=1,
+        stages=(("first", ("early",)), ("second", ("late",))) if has_stages else None,
+        regimes={regime: Regime(functions={"utility": _utility}) for regime in names},
+        regime_id_class=StagedStatus if has_stages else Status,
+        initial_nodes=InitialNodes(by_period={0: names[0]}),
+        edges={"early": {"late": Periods(values=(0,))}} if has_stages else {},
+        shocks={
+            "earnings": ShockGroup(
+                shocks={name: Normal(mu=0.0, sigma=1.0)},
+                nodes=Product(**{name: GaussHermite(3)}),
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "has_stages"),
+    [
+        ("age", False),
+        ("agent_id", False),
+        ("nested_policy_fallback", False),
+        ("own_member", False),
+        ("period", False),
+        ("regime_name", False),
+        ("value", False),
+        ("stage", True),
+    ],
+)
+def test_a_shock_named_like_a_result_column_is_refused(
+    *, name: ShockName, has_stages: bool
+) -> None:
+    """A shock has a column of its own name in the simulated panel."""
+    with pytest.raises(
+        ShockDeclarationError, match=f"Shock '{name}': the name is reserved"
+    ):
+        _model_with_named_shock(name=name, has_stages=has_stages)
+
+
+def _model_with_shock_value_f(*, utility: UserFunction | CollectiveUtility) -> Model:
+    """A model whose shock is named like the value column of a member `f`."""
+    return _consumer(
+        regime=Regime(functions={"utility": utility}),
+        group=ShockGroup(
+            shocks={"value_f": Normal(mu=0.0, sigma=1.0)},
+            nodes=Product(value_f=GaussHermite(3)),
+        ),
+    )
+
+
+def test_a_shock_named_like_the_value_column_of_a_member_is_refused() -> None:
+    """A regime with the members `f` and `m` publishes `value_f` and `value_m`."""
+    with pytest.raises(
+        ShockDeclarationError, match="Shock 'value_f': the name is reserved"
+    ):
+        _model_with_shock_value_f(
+            utility=CollectiveUtility(
+                utilities={"m": _utility, "f": _utility}, tie_order=("f", "m")
+            )
+        )
+
+
+def test_a_shock_may_be_named_value_f_in_a_model_without_a_member_f() -> None:
+    """Such a model has no `value_f` column."""
+    model = _model_with_shock_value_f(utility=_utility)
+    assert model.shocks["earnings"].order == ("value_f",)
+
+
+def test_a_shock_may_be_named_stage_in_a_model_without_stages() -> None:
+    """Such a model has no `stage` column."""
+    model = _model_with_named_shock(name="stage", has_stages=False)
+    assert model.shocks["earnings"].order == ("stage",)
+
+
 def test_physical_name_cannot_shadow_generated_collective_function() -> None:
     group = ShockGroup(
         shocks={"utility_f": Normal(mu=0.0, sigma=1.0)},
@@ -462,7 +552,7 @@ def _shock_regime_transition(eps: ContinuousState) -> ScalarInt:
 
 def test_regime_law_draw_is_not_an_ordinary_parameter() -> None:
     """A source's ordinary transition cannot read an unbound physical draw."""
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         Model(
             n_periods=2,
             regimes={"alive": Regime(functions={"utility": _utility})},

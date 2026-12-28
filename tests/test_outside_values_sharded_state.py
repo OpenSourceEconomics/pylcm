@@ -1109,8 +1109,8 @@ def test_a_projection_names_every_state_its_destination_declares() -> None:
     with pytest.raises(
         RegimeInitializationError,
         match=re.escape(
-            "Composition action of source solve projection must name destination "
-            "states ['kind', 'wealth']."
+            "Composition action of source: `projection` must name every state that "
+            "its `regime` has in the solve phase, and no others: ['kind', 'wealth']."
         ),
     ):
         build_model(devices=(0,), sharded=(), destination_law=None, project_kind=False)

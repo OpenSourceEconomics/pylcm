@@ -1821,14 +1821,10 @@ def edge_may_fold_at_period(
         return False
     msg = (
         f"Regime {source_name!r}, value-dependent transition into "
-        f"{edge.target!r}: the target "
-        f"regime '{edge.target}' is solved at period {fold_period}, but the "
-        f"edge's reference regime(s) {missing} are not — a malformed "
-        "edge (a fallback regime must be solved at the same "
-        "period as the target whenever the target itself is, and this period's "
-        f"Wbar is read by '{source_name}' at period {fold_period - 1}). "
-        f"Extend the missing reference regime's schedule to period {fold_period}, "
-        "or drop the route."
+        f"{edge.target!r}: '{source_name}' can enter '{edge.target}' in period "
+        f"{fold_period}, but the fallback regime(s) {missing} are not solved in that "
+        "period. Change `Model(edges=...)` so that they are, or name another fallback "
+        "regime."
     )
     raise ModelInitializationError(msg)
 

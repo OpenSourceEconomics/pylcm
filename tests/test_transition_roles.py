@@ -501,7 +501,10 @@ def _marriage_law() -> ByAge:
     [
         (
             {"couple": "f", "single_end": "f"},
-            r"'single'.*'single_end'.*'f'.*not collective",
+            (
+                r"'single'.*'single_end'.*'f'.*not collective.*Reach a "
+                r"target with one member by a plain edge"
+            ),
         ),
         (
             {"couple": "x"},
@@ -554,5 +557,5 @@ def test_a_target_with_both_a_role_and_a_gate_is_refused() -> None:
 
 def test_a_plain_edge_into_a_collective_target_points_at_roles() -> None:
     """Without `roles` or a gate, the edge stays refused."""
-    with pytest.raises(NotImplementedError, match=r"members.*roles="):
+    with pytest.raises(NotImplementedError, match=r"A source with one member .*roles="):
         _model_with_edges(_edges_with_single(single=Transition(law=_marriage_law())))

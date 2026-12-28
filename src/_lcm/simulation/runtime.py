@@ -194,6 +194,15 @@ class SimulationRuntime:
     )
     """Transient shared results for keys whose candidates are being compiled."""
 
+    _out_of_memory_widths: SharedCache[Hashable, frozenset[frozendict[str, int]]] = (
+        dataclasses.field(default_factory=SharedCache, init=False, repr=False)
+    )
+    """Widths of each program whose compile ran out of device memory.
+
+    They are recorded once a narrower width fits, and not tried again. A program
+    that fits at no width records none, so a later call tries them all.
+    """
+
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock, repr=False)
     """Protect cache ownership and publication while compilation runs outside it.
 
@@ -548,6 +557,9 @@ class SimulationRuntime:
             resident_lookup = _SimulationResidentBytes(
                 live=live, arguments=program.arguments, devices=self.agent_devices
             )
+        program_key = _simulation_lowering_key(
+            runtime=self, program=program, n_agents=n_agents, widths=frozendict()
+        )
         plan = plan_workspace(
             axes=program.requirements.axes,
             fixed_widths=_dispatch_widths(
@@ -564,7 +576,16 @@ class SimulationRuntime:
             resident_bytes=resident,
             resident_bytes_for=resident_lookup,
             memory_for=_simulation_memory,
+            skipped_widths=self._out_of_memory_widths.get(program_key) or frozenset(),
         )
+        if plan.out_of_memory_widths:
+            with self.lock:
+                known = self._out_of_memory_widths.get(program_key) or frozenset()
+                store_entry(
+                    cache=self._out_of_memory_widths,
+                    key=program_key,
+                    value=known | plan.out_of_memory_widths,
+                )
         return plan.compiled
 
     def _require_budget_context(

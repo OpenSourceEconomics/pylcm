@@ -49,7 +49,7 @@ _DEFAULT_FIELDS = frozendict(
         "koopmans_aggregator": "a custom Koopmans aggregator",
         "certainty_equivalent": "a certainty equivalent",
         "shocks": "current-period shocks (ShockGroup)",
-        "composition_action": "a composition action (exit, entry)",
+        "composition_action": "a composition action",
     }
 )
 

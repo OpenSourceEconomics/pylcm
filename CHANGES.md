@@ -5,12 +5,43 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Clearer error messages
+
+- Several errors about shocks, composition actions, gates and the edges between regimes
+  now say in plain words what is wrong, in which regime, and what to change. Their
+  types and the conditions under which they are raised are the same.
+
+### Functions and shocks cannot replace pylcm's own columns
+
+- **Some names of functions and constraints are refused (breaking).** A function or a
+  constraint cannot have the name `age`, `agent_id`, `nested_policy_fallback`,
+  `own_member`, `period`, `regime_name` or `value`, and in a model with stages not
+  `stage`. Before, `to_dataframe(additional_targets=["value"])` replaced the value
+  function by the numbers of the function `value`, without an error. A model declared
+  with `n_periods` has no `age` column and may still have a function `age`.
+- The same names are refused for the shocks of a `ShockGroup`, because each shock has a
+  column of its own name. If a regime has several members, `value_<member>` is refused for
+  shocks, too, as it already is for states, actions and functions.
+- `nested_policy_fallback` is now refused for states and actions, too.
+
+### `RouwenhorstAR1Process` works with many points
+
+- The transition matrix is computed without binomial coefficients. Before, it failed
+  from 35 points in 32 bit and from 68 points in 64 bit. At smaller sizes only the last
+  digits of the probabilities can change.
+
 ### Repeated solves no longer retry blocks that did not fit
 
 - Under a memory budget, a model remembers the block widths of its last solves. It now
   does so also when the compilation of a wider block ran out of device memory. Before,
   every later `solve` compiled all such blocks again, only to fail again. Results do not
   change.
+
+### Repeated policy lookups no longer retry blocks that did not fit
+
+- The same holds for `lookup_policy`: a block whose compilation ran out of device memory
+  is not compiled again in later lookups by the same model. If no block fits, a later
+  lookup tries all of them again. Results do not change.
 
 ### Continuous actions between the points of their grid
 

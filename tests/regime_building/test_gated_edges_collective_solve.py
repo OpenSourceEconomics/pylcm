@@ -365,7 +365,9 @@ def test_raw_ungated_mixed_transition_still_rejected() -> None:
     # Drop the gate but keep the singleton -> collective transition.
     laws = _consent_laws(None)
     ages = AgeGrid(start=0, inclusive_stop=2, step="Y")
-    with pytest.raises(NotImplementedError, match="members"):
+    with pytest.raises(
+        NotImplementedError, match="a regime with one member cannot target a collective"
+    ):
         process_regimes(
             prepared_structure=build_prepared_structure(
                 regime_order=(
@@ -488,9 +490,123 @@ def test_edge_leg_naming_a_missing_target_member_is_rejected() -> None:
     """A gate route naming a member the target lacks is rejected."""
     with pytest.raises(
         ModelInitializationError,
-        match=r"target_member 'not_a_member', which is not one of the target's",
+        match=r"route 'f': names target_member 'not_a_member', which is not one of the "
+        r"target's",
     ):
         _consent_model(_gate_edge(target_member="not_a_member"))
+
+
+def _route(
+    *,
+    target_member: str | None = None,
+    regime: RegimeName = "single_f_terminal",
+    member: str | None = None,
+) -> MemberRoute:
+    return MemberRoute(
+        target_member=target_member,
+        fallback=ProjectedRegimeValue(
+            regime=regime, member=member, projection={"wage": _identity_wage}
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("route", "match"),
+    [
+        (
+            _route(),
+            (
+                r"route 'f': the target regime 'married_terminal' is collective .*Name "
+                r"the member that the agent becomes when the gate is open with "
+                r"`target_member="
+            ),
+        ),
+        (
+            _route(target_member="f", member="f"),
+            (
+                r"route 'f': fallback names member 'f', but the reference regime "
+                r"'single_f_terminal' has only one member\. Drop `member`\."
+            ),
+        ),
+    ],
+    ids=["no_target_member", "member_of_one_member_fallback"],
+)
+def test_a_route_that_names_the_wrong_member_is_refused(
+    *, route: MemberRoute, match: str
+) -> None:
+    """The refusal names the route and what to change in it."""
+    with pytest.raises(ModelInitializationError, match=match):
+        _consent_model(
+            Gate(predicate=_open_where_both_marry, routes={"f": route}),
+        )
+
+
+def test_a_target_member_of_a_regime_with_one_member_is_refused() -> None:
+    """A target regime with one member has no member to name."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=r"route 'f': names target_member 'f', but the target regime "
+        r"'single_m_terminal' has only one member\. Drop `target_member`\.",
+    ):
+        Model(
+            regimes={
+                name: regime
+                for name, regime in _make_consent_regimes().items()
+                if name in ("single_f", "single_m_terminal")
+            },
+            ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+            regime_id_class=_OneMemberTargetId,
+            initial_nodes={0: "single_f"},
+            edges={
+                "single_f": Transition(
+                    law="single_m_terminal",
+                    gates={
+                        "single_m_terminal": Gate(
+                            predicate=_open_where_both_marry,
+                            routes={
+                                "f": _route(
+                                    target_member="f", regime="single_m_terminal"
+                                )
+                            },
+                        )
+                    },
+                )
+            },
+        )
+
+
+@categorical(ordered=False)
+class _OneMemberTargetId:
+    single_f: ScalarInt
+    single_m_terminal: ScalarInt
+
+
+@pytest.mark.parametrize(
+    ("source", "routes", "match"),
+    [
+        ("single_f", {}, "must declare at least one route"),
+        (
+            "married_terminal",
+            {"f": _route(target_member="f")},
+            (
+                r"the routes must be keyed by exactly the source members \['f', 'm'\]; "
+                r"got \['f'\]"
+            ),
+        ),
+    ],
+    ids=["none", "not_the_members"],
+)
+def test_routes_that_do_not_cover_the_source_members_are_refused(
+    *, source: RegimeName, routes: Mapping[str, MemberRoute], match: str
+) -> None:
+    """A gate needs one route per member of the regime that is left."""
+    with pytest.raises(RegimeInitializationError, match=match):
+        validate_regime_law(
+            regime=_make_consent_regimes()[source],
+            law=_consent_laws(Gate(predicate=_open_where_both_marry, routes=routes))[
+                "single_f"
+            ],
+        )
 
 
 # Full mini-EKL topology in ONE model via the public API.
@@ -783,7 +899,10 @@ def test_singleton_source_with_two_legs_is_rejected() -> None:
             ),
         },
     )
-    with pytest.raises(RegimeInitializationError, match="exactly one leg"):
+    with pytest.raises(
+        RegimeInitializationError,
+        match="a source regime with one member must declare exactly one route",
+    ):
         _consent_model(two_routes)
 
 
@@ -830,7 +949,9 @@ def test_gated_edge_reference_uncovered_in_consumed_period_is_rejected() -> None
     )
     with pytest.raises(
         ModelInitializationError,
-        match=r"single_m_terminal.*solved.*\[1\]",
+        match=r"the fallback regime 'single_m_terminal' must be solved in every period "
+        r"in which 'single_f' can enter 'married_terminal', but it is not solved in "
+        r"period\(s\) \[1\]",
     ):
         _fail_if_gated_edge_references_inactive(
             prefix=(

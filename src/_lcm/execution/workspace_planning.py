@@ -136,6 +136,8 @@ class WorkspacePlan[Compiled]:
     compiled: Compiled
     reservation_bytes: int | None = None
     """Selected represented compiler requirement, or None without a budget."""
+    out_of_memory_widths: frozenset[frozendict[str, int]] = frozenset()
+    """The candidates passed over because their compile ran out of device memory."""
 
 
 def workspace_width_candidates(
@@ -192,6 +194,7 @@ def plan_workspace[Compiled](
     resident_bytes: int = 0,
     resident_bytes_for: Callable[[Compiled], int] | None = None,
     covered_axes: frozenset[str] = frozenset(),
+    skipped_widths: frozenset[frozendict[str, int]] = frozenset(),
 ) -> WorkspacePlan[Compiled]:
     """Compile the width frontier widest-first and return the first candidate that fits.
 
@@ -215,7 +218,9 @@ def plan_workspace[Compiled](
     whose compilation runs out of device memory, as XLA's autotuner can when it
     places a fusion's operands on the device; when every candidate does, the
     refusal chains XLA's error. A single candidate's compile error, and any compile
-    error that is not a device out-of-memory, propagates unchanged.
+    error that is not a device out-of-memory, propagates unchanged. The plan names the
+    candidates passed over; a caller that plans the same program again can give them as
+    `skipped_widths`, and they are not compiled.
 
     ``resident_bytes_for`` may refine that lower bound for each executable, for
     example when compilation removes an argument whose owner stays live. It
@@ -262,7 +267,8 @@ def plan_workspace[Compiled](
     least_reservation: int | None = None
     least_resident = resident
     out_of_memory: list[Exception] = []
-    for widths in candidates:
+    out_of_memory_widths: frozenset[frozendict[str, int]] = frozenset()
+    for widths in itertools.filterfalse(skipped_widths.__contains__, candidates):
         compiled, compile_errors = _compile_unless_out_of_memory(
             compile_candidate=compile_candidate,
             widths=widths,
@@ -270,6 +276,7 @@ def plan_workspace[Compiled](
         )
         out_of_memory.extend(compile_errors)
         if compiled is None:
+            out_of_memory_widths |= {widths}
             continue
         memory = _memory_for_candidate(
             compiled=compiled, widths=widths, memory_for=memory_for
@@ -292,6 +299,7 @@ def plan_workspace[Compiled](
                 peak_bytes=memory.peak_bytes,
                 reservation_bytes=memory.reservation_bytes,
                 compiled=compiled,
+                out_of_memory_widths=out_of_memory_widths,
             )
 
     raise _no_admission_error(
