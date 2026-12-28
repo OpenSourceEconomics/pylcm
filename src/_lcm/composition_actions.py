@@ -4,6 +4,7 @@ from dataclasses import replace
 from typing import cast
 
 from _lcm.output_roles import OutputRole, in_role
+from _lcm.utils.containers import unique_in_order
 from lcm.composition_actions import (
     CompositionAction,
     CompositionRule,
@@ -14,6 +15,7 @@ from lcm.composition_actions import (
     PCOnActions,
 )
 from lcm.phased import Phased
+from lcm.regime import Regime
 from lcm.typing import (
     Phase,
     ReferenceName,
@@ -42,6 +44,20 @@ def transfer_names(declaration: CompositionAction | None) -> frozenset[Reference
     if declaration is None or not isinstance(declaration.rule, MutualConsent):
         return frozenset()
     return frozenset({declaration.rule.transfer.name})
+
+
+def reached_regimes(
+    *, regime: RegimeName, user_regimes: frozendict[RegimeName, Regime]
+) -> tuple[RegimeName, ...]:
+    """Return every regime whose value the composition action of `regime` compares."""
+    declaration = cast("CompositionAction", user_regimes[regime].composition_action)
+    out = [declaration.destinations[m].regime for m in user_regimes[regime].members]
+    if isinstance(declaration.rule, Consent):
+        out.append(declaration.rule.counterparty.regime)
+        inner = user_regimes[out[0]].composition_action
+        if inner is not None:
+            out += [inner.destinations[m].regime for m in user_regimes[out[0]].members]
+    return unique_in_order(tuple(out))
 
 
 def composition_action_for_phase(

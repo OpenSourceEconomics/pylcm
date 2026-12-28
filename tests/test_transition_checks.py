@@ -10,6 +10,7 @@ import json
 import logging
 import math
 import re
+import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, NotRequired, Unpack
@@ -36,6 +37,7 @@ from _lcm.simulation.residency import (
 from _lcm.solution import backward_induction as backward_induction_module
 from _lcm.time import TimeAxis
 from _lcm.typing import (
+    EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
     FlatRegimeParams,
@@ -61,6 +63,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import (
+    ExecutionPlanningError,
     InvalidRegimeTransitionProbabilitiesError,
     InvalidStateTransitionProbabilitiesError,
     InvalidValueFunctionError,
@@ -1856,6 +1859,7 @@ def _model_for_blocks(
     draw_law: Callable[..., FloatND] | None = None,
     regime_law: Callable[..., FloatND] | None = None,
     constrained: bool = False,
+    constraint: Callable[..., BoolND] = _block_affordable,
     budget: int | None = None,
 ) -> Model:
     """Build a model with one law of interest that reads all 60 cells."""
@@ -1874,7 +1878,7 @@ def _model_for_blocks(
         states={"wealth": _BLOCK_WEALTH, "kind": kinds},
         actions={"consumption": _BLOCK_CONSUMPTION},
         functions={"utility": _block_utility},
-        constraints={"affordable": _block_affordable} if constrained else {},
+        constraints={"affordable": constraint} if constrained else {},
         state_transitions={
             "wealth": fixed_transition("wealth"),
             **(
@@ -2138,20 +2142,16 @@ def _many_cells_utility(
     return wealth + assets + consumption
 
 
-def test_a_budget_below_the_whole_product_admits_the_transition_checks() -> None:
-    """A budget that cannot hold a law's whole product checks it in blocks.
-
-    The law has 100 x 100 x 100 cells with two probabilities each, at least 8 MB
-    in single precision, and the budget is 4 MB.
-    """
-    nodes = LinSpacedGrid(start=0.0, stop=1.0, n_points=100)
+def _model_with_many_cells(*, n_points: int, budget: int | None) -> Model:
+    """Build a model with one joint law over three axes of `n_points` nodes."""
+    nodes = LinSpacedGrid(start=0.0, stop=1.0, n_points=n_points)
     draw = JointTransition(
         support_size=2,
         support=jnp.asarray([0, 1], dtype=jnp.int32),
         probabilities=_draw_over_many_cells,
         outputs={"kind": _kind_of_draw},
     )
-    model = Model(
+    return Model(
         regimes={
             "alive": UserRegime(
                 states={"wealth": nodes, "assets": nodes},
@@ -2172,6 +2172,142 @@ def test_a_budget_below_the_whole_product_admits_the_transition_checks() -> None
         regime_id_class=_RegimeId,
         initial_nodes={0: "alive"},
         edges={"alive": {"terminal": 0}},
-        execution_config=ExecutionConfig(device_memory_bytes=4_000_000),
+        execution_config=ExecutionConfig(device_memory_bytes=budget),
     )
+
+
+def test_a_budget_below_the_whole_product_admits_the_transition_checks() -> None:
+    """A budget that cannot hold a law's whole product checks it in blocks.
+
+    The law has 100 x 100 x 100 cells with two probabilities each, at least 8 MB
+    in single precision, and the budget is 4 MB.
+    """
+    model = _model_with_many_cells(n_points=100, budget=4_000_000)
     model.validate_transitions(params={"discount_factor": 0.95})
+
+
+def _kind_scalar_by_wealth(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
+    """Return one number per cell; the four kinds of one wealth level sum to one."""
+    return 0.25 + 0.0 * (wealth + kind)
+
+
+def _kind_scalar(kind: DiscreteState) -> FloatND:
+    return 0.25 + 0.0 * kind
+
+
+def _kind_constant_scalar() -> FloatND:
+    return jnp.asarray(0.25)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+@pytest.mark.parametrize(
+    ("kind_law", "rows"),
+    [(_kind_scalar_by_wealth, 4), (_kind_scalar, 20), (_kind_constant_scalar, 20)],
+    ids=["blocks-of-four-cells", "four-cells", "no-grid"],
+)
+def test_a_state_law_without_an_outcome_axis_is_refused(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    kind_law: Callable[..., FloatND],
+    rows: int,
+    budget: int | None,
+) -> None:
+    """Numbers of four cells are not the distribution over four outcomes."""
+    _use_blocks_of(monkeypatch=monkeypatch, rows=rows)
+    message = _validation_message(_model_for_blocks(kind_law=kind_law, budget=budget))
+    assert message is not None
+    assert "state 'kind'" in message
+    assert "in regime 'alive' at age 0" in message
+    assert "without an outcome axis; expected 4 probabilities" in message
+
+
+def test_every_regime_probability_is_admitted_under_a_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No evaluation of a regime law runs outside the device-memory budget."""
+    admitted: list[bool] = []
+    evaluate = transition_checks_module._evaluate_regime_probability_law
+
+    def observe(
+        *,
+        func: Callable[..., frozendict[RegimeName, FloatND]],
+        grid_args: frozendict[StateOrActionName, FloatND | IntND],
+        scalar_kwargs: EconFunctionKwargs,
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, FloatND],
+        frozendict[StateOrActionName, FloatND | IntND],
+    ]:
+        admitted.append(memory is not None)
+        return evaluate(
+            func=func, grid_args=grid_args, scalar_kwargs=scalar_kwargs, memory=memory
+        )
+
+    monkeypatch.setattr(
+        transition_checks_module, "_evaluate_regime_probability_law", observe
+    )
+    model = _model_for_blocks(
+        regime_law=_dated_regime_law(_regime_fails_where_unaffordable),
+        constrained=True,
+        budget=2**27,
+    )
+    assert _validation_message(model) is None
+    assert admitted
+    assert all(admitted)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+def test_the_retry_on_feasible_rows_holds_no_earlier_probabilities(
+    *, monkeypatch: pytest.MonkeyPatch, budget: int | None
+) -> None:
+    """The block that failed on all rows is gone before the feasible rows start."""
+    failed: list[weakref.ref[FloatND]] = []
+    alive: list[int] = []
+    evaluate = transition_checks_module._evaluate_regime_probability_law
+
+    def observe(
+        *,
+        func: Callable[..., frozendict[RegimeName, FloatND]],
+        grid_args: frozendict[StateOrActionName, FloatND | IntND],
+        scalar_kwargs: EconFunctionKwargs,
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, FloatND],
+        frozendict[StateOrActionName, FloatND | IntND],
+    ]:
+        probabilities, point = evaluate(
+            func=func, grid_args=grid_args, scalar_kwargs=scalar_kwargs, memory=memory
+        )
+        failed[:] = [
+            weakref.ref(array) for array in (*probabilities.values(), *point.values())
+        ]
+        return probabilities, point
+
+    def affordable(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+        if failed:
+            alive.append(sum(reference() is not None for reference in failed))
+        return consumption <= wealth
+
+    monkeypatch.setattr(
+        transition_checks_module, "_evaluate_regime_probability_law", observe
+    )
+    model = _model_for_blocks(
+        regime_law=_dated_regime_law(_regime_fails_where_unaffordable),
+        constrained=True,
+        constraint=affordable,
+        budget=budget,
+    )
+    assert _validation_message(model) is None
+    assert alive
+    assert not any(alive)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+def test_a_law_with_more_blocks_than_int32_counts_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch, budget: int | None
+) -> None:
+    """The check refuses 1300 x 1300 x 1300 blocks of one cell, more than 2^31 - 1."""
+    _use_blocks_of(monkeypatch=monkeypatch, rows=1)
+    model = _model_with_many_cells(n_points=1300, budget=budget)
+    with pytest.raises(ExecutionPlanningError, match="needs 2197000000 blocks"):
+        model.validate_transitions(params={"discount_factor": 0.95})

@@ -43,12 +43,15 @@ from lcm import (
     AgeGrid,
     AgeRange,
     CollectiveUtility,
+    CompositionAction,
+    Destination,
     DiscreteGrid,
     ExecutionConfig,
     InvariantBlockSchedule,
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    PCOnActions,
     Phased,
     Regime,
     categorical,
@@ -1965,5 +1968,304 @@ def test_a_household_with_type_free_terminal_values_gives_the_same_result() -> N
     np.testing.assert_array_almost_equal(
         solution.values[3]["terminal"],
         np.stack([0.7 * np.log(1.0 + wealth), 0.4 * np.sqrt(1.0 + wealth)], axis=-1),
+        decimal=test_config.DECIMAL_PRECISION,
+    )
+
+
+@categorical(ordered=False)
+class _LandingRegimeId:
+    work: ScalarInt
+    choice: ScalarInt
+    outside: ScalarInt
+
+
+@categorical(ordered=False)
+class _TwoTypes:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _type_flow(*, pref_type: DiscreteState) -> FloatND:
+    return 1.0 * pref_type
+
+
+def _stay_payoff() -> FloatND:
+    return jnp.asarray(1.5)
+
+
+def _outside_payoff(*, pref_type: DiscreteState) -> FloatND:
+    return 1.0 + pref_type
+
+
+def _project_low() -> ScalarInt:
+    return jnp.asarray(_TwoTypes.low, dtype=jnp.int32)
+
+
+def _landing_model(
+    *, schedule: InvariantBlockSchedule | None, outside_stage: Literal["early", "late"]
+) -> Model:
+    """Two periods of work, then a type-free choice to stay or leave as a low type.
+
+    `choice` and `outside` have no edges, so both are terminal. `choice` compares
+    1.5 with the value of `outside` for the low type, whatever type the agent had.
+    """
+    pref_type = {"pref_type": DiscreteGrid(category_class=_TwoTypes)}
+    early = ("choice", "outside") if outside_stage == "early" else ("choice",)
+    late = ("work",) if outside_stage == "early" else ("work", "outside")
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        stages=(("early", early), ("late", late)),
+        regimes={
+            "work": Regime(
+                states=pref_type,
+                state_transitions={"pref_type": fixed_transition("pref_type")},
+                functions={"utility": _type_flow},
+            ),
+            "choice": Regime(
+                functions={"utility": _stay_payoff},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="outside", projection={"pref_type": _project_low}
+                        )
+                    },
+                    rule=PCOnActions(),
+                ),
+            ),
+            "outside": Regime(states=pref_type, functions={"utility": _outside_payoff}),
+        },
+        regime_id_class=_LandingRegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"work": 0, "choice": 1}},
+        execution_config=_config(schedule=schedule),
+    )
+
+
+_LANDING_INITIAL = frozendict(
+    {
+        "age": np.zeros(2),
+        "pref_type": np.asarray([0, 1], dtype=np.int32),
+        "regime_id": np.zeros(2, dtype=np.int32),
+    }
+)
+
+
+def test_a_type_free_terminal_regime_that_reads_a_typed_value_is_refused() -> None:
+    """A stored value read across types is not available while one type is solved."""
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=r"'pref_type'.*'choice' reads the value of 'outside'",
+    ):
+        _landing_model(schedule=_BLOCK_MAJOR, outside_stage="late")
+
+
+@categorical(ordered=False)
+class _OnwardRegimeId:
+    work: ScalarInt
+    choice: ScalarInt
+    outside: ScalarInt
+    end: ScalarInt
+
+
+def _onward_model(schedule: InvariantBlockSchedule) -> Model:
+    """`choice` leads to `outside` in its own stage, which reads the value of `end`."""
+    pref_type = {"pref_type": DiscreteGrid(category_class=_TwoTypes)}
+    keep = {"pref_type": fixed_transition("pref_type")}
+    solver = FactoredGridSearch()
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        stages=(("early", ("choice", "outside")), ("late", ("work", "end"))),
+        regimes={
+            "work": Regime(
+                states=pref_type,
+                state_transitions=keep,
+                functions={"utility": _type_flow},
+                solver=solver,
+            ),
+            "choice": Regime(
+                functions={"utility": _stay_payoff},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="outside", projection={"pref_type": _project_low}
+                        )
+                    },
+                    rule=PCOnActions(),
+                ),
+                solver=solver,
+            ),
+            "outside": Regime(
+                states=pref_type,
+                state_transitions=keep,
+                functions={"utility": _outside_payoff},
+                solver=solver,
+            ),
+            "end": Regime(
+                states=pref_type, functions={"utility": _outside_payoff}, solver=solver
+            ),
+        },
+        regime_id_class=_OnwardRegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"choice": 0}, "outside": {"end": 1}},
+        execution_config=_config(schedule=schedule),
+    )
+
+
+def test_a_destination_that_reads_a_typed_value_is_refused() -> None:
+    """The next regime of a destination in the same stage is read across types too."""
+    with pytest.raises(
+        ExecutionPlanningError, match=r"'choice' reads the value of 'end'"
+    ):
+        _onward_model(_BLOCK_MAJOR)
+
+
+def test_a_destination_reads_the_projected_type_under_the_default_schedule() -> None:
+    """Every type leaves as the low type, for 1 in each of the two stages.
+
+    `choice` is therefore worth 2. With discount factor 0.5 between periods, `work`
+    is worth `k + 1`.
+    """
+    got = _simulate(
+        model=_onward_model(_PERIOD_MAJOR),
+        params={"discount_factor": 0.5},
+        initial=_LANDING_INITIAL,
+        solution=None,
+    )
+
+    assert isinstance(got.solution, SolutionResult)
+    values = got.solution.values
+    assert float(values[2]["choice"][0]) == 2.0
+    assert np.asarray(values[1]["work"])[:, 0].tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "outside_stage"),
+    [
+        (_BLOCK_MAJOR, "early"),
+        (_PERIOD_MAJOR, "early"),
+        (_PERIOD_MAJOR, "late"),
+        (None, "late"),
+    ],
+)
+def test_a_type_free_terminal_regime_prices_the_projected_type(
+    *,
+    schedule: InvariantBlockSchedule | None,
+    outside_stage: Literal["early", "late"],
+) -> None:
+    """Every type stays for 1.5, since leaving as the low type pays 1.
+
+    With discount factor 0.5, type `k` has value `k + 0.75` in the second period
+    of work and `k + 0.5 * (k + 0.75)` in the first.
+    """
+    model = _landing_model(schedule=schedule, outside_stage=outside_stage)
+    got = _simulate(
+        model=model,
+        params={"discount_factor": 0.5},
+        initial=_LANDING_INITIAL,
+        solution=None,
+    )
+
+    assert isinstance(got.solution, SolutionResult)
+    values = {
+        (step, regime): np.asarray(value)[..., 0].tolist()
+        for step, regimes in got.solution.values.items()
+        for regime, value in regimes.items()
+        if regime != "outside"
+    }
+    assert sorted(values.items()) == [
+        ((1, "work"), [0.375, 1.875]),
+        ((3, "work"), [0.75, 1.75]),
+        ((4, "choice"), 1.5),
+    ]
+    frame = got.to_dataframe()
+    last = frame[frame["regime_name"] == "choice"]
+    assert last["value"].tolist() == [1.5, 1.5]
+
+
+def _member_flow(*, consumption: ContinuousAction, member: DiscreteState) -> FloatND:
+    return (1.0 + member) * jnp.log(1.0 + consumption)
+
+
+def _member_model(*, schedule: InvariantBlockSchedule | None) -> Model:
+    """The enumerated consumption problem with the blocked state named `member`."""
+    wealth = LinSpacedGrid(start=0, stop=4, n_points=5)
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regimes={
+            "work": Regime(
+                states={
+                    "wealth": wealth,
+                    "member": DiscreteGrid(category_class=_TwoTypes),
+                },
+                state_transitions={
+                    "wealth": _long_next_wealth,
+                    "member": fixed_transition("member"),
+                },
+                actions={"consumption": wealth},
+                functions={"utility": _member_flow},
+                constraints={"affordable": _long_affordable},
+            ),
+            "dead": Regime(
+                states={"wealth": wealth},
+                functions={"utility": _type_free_bequest_m},
+            ),
+        },
+        regime_id_class=life_cycle._RegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"work": 0, "dead": 1}},
+        execution_config=ExecutionConfig(
+            invariant_block_widths={} if schedule is None else {"member": 1},
+            invariant_block_schedule=_PERIOD_MAJOR if schedule is None else schedule,
+        ),
+    )
+
+
+@pytest.mark.parametrize("schedule", [_BLOCK_MAJOR, _PERIOD_MAJOR, None])
+def test_a_blocked_state_may_be_named_member(
+    schedule: InvariantBlockSchedule | None,
+) -> None:
+    """A state named like the last axis of a value is solved and simulated as any."""
+    got = _simulate(
+        model=_member_model(schedule=schedule),
+        params={"discount_factor": 0.9},
+        initial={
+            "age": np.zeros(4),
+            "wealth": np.asarray([1.0, 2.0, 3.0, 4.0]),
+            "member": np.asarray([0, 1, 0, 1], dtype=np.int32),
+            "regime_id": np.zeros(4, dtype=np.int32),
+        },
+        solution=None,
+    )
+
+    following = np.broadcast_to(0.4 * np.sqrt(1.0 + np.arange(5)), (2, 5))
+    expected = {(2, "dead"): following[0]}
+    for period in (1, 0):
+        current = np.empty((2, 5))
+        for code, wealth in np.ndindex(current.shape):
+            consumption = np.arange(wealth + 1)
+            current[code, wealth] = np.max(
+                (1.0 + code) * np.log(1.0 + consumption)
+                + 0.9 * following[code, wealth - consumption]
+            )
+        expected[period, "work"] = following = current
+    assert isinstance(got.solution, SolutionResult)
+    assert {
+        (step, regime)
+        for step, regimes in got.solution.values.items()
+        for regime in regimes
+    } == set(expected)
+    for (step, regime), want in expected.items():
+        np.testing.assert_array_almost_equal(
+            got.solution.values[step][regime][..., 0],
+            want,
+            decimal=test_config.DECIMAL_PRECISION,
+        )
+    first = got.to_dataframe().query("period == 0")
+    np.testing.assert_array_almost_equal(
+        first["value"],
+        [
+            expected[0, "work"][code, wealth]
+            for code, wealth in ((0, 1), (1, 2), (0, 3), (1, 4))
+        ],
         decimal=test_config.DECIMAL_PRECISION,
     )

@@ -32,7 +32,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.regime_building.finalize import _adapt_composition_action
 from _lcm.regime_building.value_adapter import (
+    AdapterGrid,
     AdapterMemo,
     StageClock,
     adapt_entry,
@@ -42,18 +44,26 @@ from lcm import (
     AgeGrid,
     AgeSpecializedFunction,
     DiscreteGrid,
+    LinSpacedGrid,
     Model,
     NormalIIDProcess,
     Regime,
     categorical,
 )
 from lcm._solver_api.shared_cache import SharedCache
+from lcm.composition_actions import (
+    CompositionAction,
+    Destination,
+    MutualConsent,
+    Transfer,
+)
 from lcm.exceptions import ModelInitializationError
 from lcm.typing import (
     ContinuousState,
     DiscreteAction,
     DiscreteState,
     FloatND,
+    Period,
     ScalarInt,
     UserFunction,
     ValueND,
@@ -288,3 +298,37 @@ def test_one_age_specialized_marker_reads_each_binding_s_value_grid() -> None:
     )
     built = cast("AgeSpecializedFunction", tens).build(0)
     assert jnp.asarray(built(x=jnp.int32(1))).tolist() == 20
+
+
+def _share_of_period(period: Period) -> FloatND:
+    return jnp.asarray(0.5 * period)
+
+
+def test_transfer_default_of_a_staged_model_is_unwrapped_in_an_unstaged_one() -> None:
+    """Without a clock, a composition action holds the function the author wrote."""
+    declaration = CompositionAction(
+        destinations={
+            member: Destination(regime="single", projection={}) for member in ("f", "m")
+        },
+        rule=MutualConsent(
+            transfer=Transfer(
+                name="share",
+                candidates=LinSpacedGrid(start=0, stop=1, n_points=3),
+                default=_share_of_period,
+                increasing_favours="f",
+            )
+        ),
+    )
+    empty: frozendict[str, AdapterGrid] = frozendict()
+    grids_by_regime = frozendict({"single": empty})
+    for grids in (frozendict({"period": StageClock(n_stages=2)}), empty):
+        adapted = _adapt_composition_action(
+            declaration=declaration,
+            source_grids=grids,
+            grids_by_regime=grids_by_regime,
+            adapters=SharedCache(),
+        )
+        assert adapted is not None
+        declaration = adapted
+    assert isinstance(declaration.rule, MutualConsent)
+    assert declaration.rule.transfer.default is _share_of_period

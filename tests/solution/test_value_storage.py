@@ -19,6 +19,7 @@ import filecmp
 import gc
 import importlib
 import json
+import logging
 import os
 import re
 import subprocess
@@ -51,20 +52,32 @@ from _lcm.simulation import chunk_admission
 from _lcm.simulation import simulate as simulate_module
 from _lcm.simulation.agent_groups import AgentRows, ComponentProgress
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.simulation.residency import measure_buffer_footprint
+from _lcm.simulation.residency import (
+    measure_buffer_footprint,
+    union_buffer_footprints,
+)
 from _lcm.simulation.simulate import AgentChunkResults
 from _lcm.solution import backward_induction, block_major, diagnostics, host_values
 from _lcm.solution.host_values import HostValueEntry, copy_values_to_host
 from _lcm.solution.result_snapshot import own_value_store
 from _lcm.typing import (
-    ArrayTree,
     ArtifactPayload,
     JSONValue,
     PeriodToRegimeToSimulationPolicy,
     PeriodToRegimeToVArr,
     SimulationPolicy,
 )
-from lcm import ExecutionConfig, InvariantBlockSchedule, Model
+from lcm import (
+    AgeGrid,
+    ExecutionConfig,
+    InvariantBlockSchedule,
+    LinSpacedGrid,
+    Model,
+    StochasticTransition,
+    Transition,
+    categorical,
+)
+from lcm import Regime as UserRegime
 from lcm.exceptions import (
     ExecutionPlanningError,
     IncompatibleSolutionError,
@@ -79,7 +92,16 @@ from lcm.solver_api import (
     ValueStore,
 )
 from lcm.solvers import GridSearch
-from lcm.typing import Int1D, RegimeName, UserParams
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    Int1D,
+    RegimeName,
+    ScalarFloat,
+    ScalarInt,
+    UserParams,
+)
 from lcm_examples import collective_household as household
 from tests import test_nan_diagnostics as nan_diagnostics
 from tests.conftest import EXACT_KERNEL_SKIP_REASON
@@ -2438,10 +2460,10 @@ def test_disk_values_loaded_early_are_read_off_the_simulation_thread(
         active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
         values: PeriodToRegimeToVArr,
         policies: PeriodToRegimeToSimulationPolicy,
-    ) -> tuple[jax.Array, ...]:
+    ) -> None:
         inside_prefetch[0] = True
         try:
-            return prefetch(
+            prefetch(
                 period=period,
                 active_by_period=active_by_period,
                 values=values,
@@ -2521,7 +2543,7 @@ def test_the_planner_reserves_what_one_period_copies_early(
         seed=3,
         log_level="off",
     )
-    reserved = chunk_admission._prefetch_bytes(
+    reserved = chunk_admission._read_bytes(
         regimes=model._regimes,
         values=host_values.planning_stand_in(engine_view.values),
         policies=None,
@@ -2533,57 +2555,78 @@ def test_the_planner_reserves_what_one_period_copies_early(
     assert sum(reserved.values()) >= max(copied_early)
 
 
-def test_the_runtime_ledger_charges_the_early_copies(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("one_agent_per_chunk", [False, True])
+def test_a_budgeted_simulation_charges_every_copy_its_view_keeps(
+    *, monkeypatch: pytest.MonkeyPatch, one_agent_per_chunk: bool
 ) -> None:
-    """While chunks run, the copies loaded early count as live device memory."""
-    _one_agent_per_budgeted_chunk(monkeypatch)
-    events: list[tuple[str, frozenset[int]]] = []
-    prefetch = simulate_module._prefetch_period_reads
-    with_parked = SimulationMemory.with_parked
+    """The view keeps no copy of a finished period, and what it keeps is charged.
 
-    def _recording_prefetch(
-        *,
-        period: int,
-        active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
-        values: PeriodToRegimeToVArr,
-        policies: PeriodToRegimeToSimulationPolicy,
-    ) -> tuple[jax.Array, ...]:
-        early = prefetch(
-            period=period,
-            active_by_period=active_by_period,
-            values=values,
-            policies=policies,
-        )
-        copies = (
-            values.copies.device_arrays()
-            if isinstance(values, host_values._ViewPeriods)
-            else ()
-        )
-        events.append(("early", frozenset(id(copy) for copy in copies)))
-        return early
-
-    # keyword-only-exempt: library-callback=Python.descriptor_binding
-    def _recording_parked(
-        self: SimulationMemory, *, tree: ArrayTree
-    ) -> SimulationMemory:
-        if tree != ():
-            events.append(
-                (
-                    "parked",
-                    frozenset(
-                        id(leaf)
-                        for leaf in jax.tree.leaves(tree)
-                        if isinstance(leaf, jax.Array)
-                    ),
-                )
-            )
-        return with_parked(self, tree=tree)
-
-    monkeypatch.setattr(simulate_module, "_prefetch_period_reads", _recording_prefetch)
-    monkeypatch.setattr(SimulationMemory, "with_parked", _recording_parked)
+    Checked at the end of every period, when the period's reads are closed.
+    """
+    if one_agent_per_chunk:
+        _one_agent_per_budgeted_chunk(monkeypatch)
     model = _three_regime_model(_budgeted(value_storage="host"))
     solution = model.solve(params=_PARAMS, log_level="off")
+    engine_view = solution._engine_view
+    assert engine_view is not None
+    assert isinstance(engine_view.values, host_values._ViewPeriods)
+    copies = engine_view.values.copies
+    step = [-1]
+    kept: list[tuple[int, tuple[int, ...]]] = []
+    activate = simulate_module.activate_agent_membership
+    validate = simulate_module._validate_period_values
+
+    def _marking_activate(
+        *,
+        period: int,
+        starting_periods: Int1D,
+        initial_regime_ids: Int1D,
+        initial_own_member: Int1D,
+        regime_ids: Int1D,
+        own_member: Int1D,
+        memory: SimulationMemory | None = None,
+    ) -> tuple[tuple[Int1D, Int1D], SimulationMemory | None]:
+        step[0] = period
+        return activate(
+            period=period,
+            starting_periods=starting_periods,
+            initial_regime_ids=initial_regime_ids,
+            initial_own_member=initial_own_member,
+            regime_ids=regime_ids,
+            own_member=own_member,
+            memory=memory,
+        )
+
+    def _checking_validate(
+        *,
+        logger: logging.Logger,
+        age: ScalarInt | ScalarFloat,
+        age_label: str,
+        time_kind: Literal["age", "period"],
+        period_results: tuple[tuple[RegimeName, PeriodRegimeSimulationData], ...],
+        memory: SimulationMemory | None,
+    ) -> SimulationMemory | None:
+        assert memory is not None
+        arrays = copies.device_arrays()
+        charged = memory.budget_snapshot()
+        assert (
+            union_buffer_footprints(
+                footprints=(charged, measure_buffer_footprint(tree=arrays))
+            )
+            == charged
+        )
+        kept.append((step[0], tuple(copies._periods.entries)))
+        return validate(
+            logger=logger,
+            age=age,
+            age_label=age_label,
+            time_kind=time_kind,
+            period_results=period_results,
+            memory=memory,
+        )
+
+    monkeypatch.setattr(simulate_module, "activate_agent_membership", _marking_activate)
+    monkeypatch.setattr(simulate_module, "_validate_period_values", _checking_validate)
     model.simulate(
         params=_PARAMS,
         initial_conditions=_three_regime_initial_conditions(),
@@ -2592,25 +2635,20 @@ def test_the_runtime_ledger_charges_the_early_copies(
         log_level="off",
     )
 
-    checked = 0
-    early: frozenset[int] = frozenset()
-    for kind, ids in events:
-        if kind == "early":
-            early = ids
-        elif early:
-            assert early <= ids
-            checked += 1
-    assert checked
+    assert any(periods for _, periods in kept)
+    assert all(min(periods, default=now) >= now for now, periods in kept)
+    assert copies.device_arrays() == ()
 
 
 def test_a_budget_without_room_for_the_early_copies_is_refused(
     *, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Room for one period's reads alone does not suffice for several chunks."""
     _one_agent_per_budgeted_chunk(monkeypatch)
     monkeypatch.setattr(
         chunk_admission,
-        "_prefetch_bytes",
-        lambda **_: dict.fromkeys(jax.devices(), _AMPLE_BUDGET),
+        "_read_bytes",
+        lambda **_: dict.fromkeys(jax.devices(), _AMPLE_BUDGET * 3 // 5),
     )
     model = _three_regime_model(_budgeted(value_storage="host"))
     solution = model.solve(params=_PARAMS, log_level="off")
@@ -3204,3 +3242,118 @@ def test_a_fifth_period_drops_the_copies_of_the_period_read_least_recently() -> 
     host_values.prefetch_from_view(view=view, period=5, regime="a")
     assert not _has_copy(copies=copies, period=2, regime="a")
     assert _has_copy(copies=copies, period=5, regime="a")
+
+
+def _shared_targets_model(execution_config: ExecutionConfig) -> Model:
+    """Two regimes that land in five regimes, each solved in a stage of its own."""
+    wealth = LinSpacedGrid(start=1.0, stop=3.0, n_points=17, off_grid="extrapolate")
+
+    def working() -> UserRegime:
+        return UserRegime(
+            states={"wealth": wealth},
+            actions={"amount": LinSpacedGrid(start=1.0, stop=2.0, n_points=2)},
+            functions={"utility": _wealth_and_amount},
+            state_transitions={"wealth": _unchanged_wealth},
+        )
+
+    return Model(
+        ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
+        stages=(
+            *((f"{target}_stage", (target,)) for target in _SHARED_TARGETS),
+            ("source_stage", ("first", "second")),
+        ),
+        regimes={
+            "first": working(),
+            "second": working(),
+            **{
+                target: UserRegime(
+                    states={"wealth": wealth},
+                    functions={"utility": _terminal_wealth},
+                )
+                for target in _SHARED_TARGETS
+            },
+        },
+        regime_id_class=_SharedTargetsRegimeId,
+        initial_nodes={20: ("first", "second")},
+        edges={
+            source: Transition(
+                targets=dict.fromkeys(_SHARED_TARGETS, 20),
+                law=StochasticTransition(func=_even_landing),
+            )
+            for source in ("first", "second")
+        },
+        execution_config=execution_config,
+    )
+
+
+_SHARED_TARGETS = ("c", "d", "e", "f", "g")
+
+
+@categorical(ordered=False)
+class _SharedTargetsRegimeId:
+    first: ScalarInt
+    second: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+    e: ScalarInt
+    f: ScalarInt
+    g: ScalarInt
+
+
+def _wealth_and_amount(*, wealth: ContinuousState, amount: ContinuousAction) -> FloatND:
+    return wealth + amount
+
+
+def _terminal_wealth(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _unchanged_wealth(wealth: ContinuousState) -> ContinuousState:
+    return wealth
+
+
+def _even_landing(wealth: ContinuousState) -> FloatND:
+    return jnp.array([0.0, 0.0, 0.2, 0.2, 0.2, 0.2, 0.2]) + 0.0 * wealth
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+@pytest.mark.parametrize("storage", ["host", "disk"])
+def test_two_regimes_share_more_landing_stages_than_the_view_keeps(
+    *, tmp_path: Path, storage: Literal["host", "disk"], loaded: bool
+) -> None:
+    """Both regimes read the same five stages of the next age, one after the other."""
+    panels = []
+    for value_storage in ("device", tmp_path if storage == "disk" else "host"):
+        model = _shared_targets_model(ExecutionConfig(value_storage=value_storage))
+        solution = model.solve(params=_PARAMS, log_level="off")
+        if loaded:
+            solution = load_solution(
+                path=solution.save(path=tmp_path / f"{len(panels)}.h5")
+            )
+        panels.append(
+            model.simulate(
+                params=_PARAMS,
+                initial_conditions={
+                    "wealth": jnp.array([1.5, 2.5]),
+                    "age": jnp.array([20.0, 20.0]),
+                    "regime_id": jnp.array([0, 1], dtype=jnp.int32),
+                },
+                solution=solution,
+                seed=3,
+                log_level="off",
+            ).to_dataframe()
+        )
+
+    pd.testing.assert_frame_equal(panels[0], panels[1], check_exact=True)
+
+
+def test_a_dropped_copy_a_reader_still_holds_is_handed_out_again() -> None:
+    """One value is one array for as long as anyone holds it."""
+    view = host_values.device_read_view(
+        values=frozendict(
+            {period: frozendict({"a": jnp.full(3, float(period))}) for period in (0, 1)}
+        )
+    )
+    held = view[0]["a"]
+    host_values.drop_copies_before(view=view, period=1)
+    assert view[0]["a"] is held
