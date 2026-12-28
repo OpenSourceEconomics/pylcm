@@ -4331,7 +4331,7 @@ def _read_egm_policy_first(
     is the reported value, so value, actions and transitions all belong to the
     same (branch, action) pair. A process state between its nodes reads each
     branch from the blend of its two bracketing node rows, or rejects the agent
-    if utility reads the process (`_row_selections`).
+    if utility or a constraint reads the process (`_row_selections`).
     An NB-EGM regime reads its state-grid policy and solved value instead
     (`_read_nbegm_grid_policy`).
 
@@ -5476,7 +5476,7 @@ def _row_selections(
     is shared by all agents and is read once for all of them, rather than
     gathered per agent.
 
-    The blend is wrong for a process that utility reads. Such a process
+    The blend is wrong for a process that utility or a constraint reads. Such a process
     (`node_only_process_values`) has a row at its nodes alone: any other value gets
     the coefficient NaN, so no policy is read and the agent is rejected.
     """

@@ -31,8 +31,9 @@ from lcm import (
     post_decision_lower_bound,
 )
 from lcm.exceptions import ModelInitializationError
-from lcm.solvers import DCEGM, NBEGM
+from lcm.solvers import DCEGM, NBEGM, OneMarginSolver
 from lcm.typing import (
+    BoolND,
     ContinuousAction,
     ContinuousState,
     DiscreteAction,
@@ -258,6 +259,34 @@ def _plain_work_utility(
     return jnp.log(consumption) - 0.25 * work
 
 
+def _rewarded_work_utility(
+    *, consumption: ContinuousAction, work: DiscreteAction
+) -> FloatND:
+    return jnp.log(consumption) + 0.75 * work
+
+
+def _job_offer(*, shock: ContinuousState) -> BoolND:
+    return shock > 0
+
+
+def _work_needs_a_positive_shock(
+    *, work: DiscreteAction, shock: ContinuousState
+) -> BoolND:
+    return (work == _Work.no) | (shock > 0)
+
+
+def _work_needs_an_offer(*, work: DiscreteAction, job_offer: BoolND) -> BoolND:
+    return (work == _Work.no) | job_offer
+
+
+def _work_needs_resources(*, work: DiscreteAction, resources: FloatND) -> BoolND:
+    return (work == _Work.no) | (resources > 0.0)
+
+
+def _shocked_borrowing_limit(*, shock: ContinuousState) -> FloatND:
+    return 0.5 * jnp.exp(shock)
+
+
 def _unit_income_resources(*, wealth: ContinuousState) -> FloatND:
     return wealth + 1.0
 
@@ -270,6 +299,12 @@ def _shocked_income_resources(
 
 def _log1p_wealth(*, wealth: ContinuousState) -> FloatND:
     return jnp.log1p(wealth)
+
+
+_SOLVERS: dict[str, OneMarginSolver] = {
+    "dcegm": DCEGM(savings_grid=_WORK_WEALTH),
+    "nbegm": NBEGM(savings_grid=_WORK_WEALTH),
+}
 
 
 def _normal(
@@ -288,9 +323,29 @@ def _normal(
 
 
 def _work_model(
-    *, solver: str, shock: _Process, enters: str = "utility", n_alive: int = 1
+    *,
+    solver: OneMarginSolver,
+    shock: _Process,
+    enters: str = "utility",
+    n_alive: int = 1,
 ) -> Model:
-    in_utility = enters == "utility"
+    """Model of consumption and work whose shock enters where `enters` says.
+
+    In `"constraint"` and `"constraint_through_helper"` the shock decides whether work
+    is allowed, in `"borrowing_limit"` it sets the lower bound on savings, and in
+    `"resources_in_constraint"` a constraint reads the resources that it shifts.
+    """
+    utilities = {
+        "utility": _work_utility,
+        "resources": _plain_work_utility,
+        "resources_in_constraint": _plain_work_utility,
+    }
+    constraints = {
+        "constraint": {"work_allowed": _work_needs_a_positive_shock},
+        "constraint_through_helper": {"work_allowed": _work_needs_an_offer},
+        "resources_in_constraint": {"work_allowed": _work_needs_resources},
+    }
+    limit = _shocked_borrowing_limit if enters == "borrowing_limit" else 0.0
     alive = ConsumptionSavingsRegime(
         states={"wealth": _WORK_WEALTH, "shock": shock},
         actions={
@@ -298,17 +353,27 @@ def _work_model(
             "work": DiscreteGrid(category_class=_Work),
         },
         functions={
-            "utility": _work_utility if in_utility else _plain_work_utility,
+            "utility": utilities.get(enters, _rewarded_work_utility),
             "inverse_marginal_utility": _inverse_marginal_utility,
             "resources": (
-                _unit_income_resources if in_utility else _shocked_income_resources
+                _shocked_income_resources
+                if enters in ("resources", "resources_in_constraint")
+                else _unit_income_resources
             ),
             "savings": _savings,
+            **(
+                {"job_offer": _job_offer}
+                if enters == "constraint_through_helper"
+                else {}
+            ),
         },
         state_transitions={"wealth": _next_wealth},
-        constraints={"borrowing": post_decision_lower_bound(margin=_MARGIN, lower=0.0)},
+        constraints={
+            "borrowing": post_decision_lower_bound(margin=_MARGIN, lower=limit),
+            **constraints.get(enters, {}),
+        },
         liquid=_MARGIN,
-        solver=(DCEGM if solver == "dcegm" else NBEGM)(savings_grid=_WORK_WEALTH),
+        solver=solver,
     )
     last = n_alive - 1
     return Model(
@@ -360,18 +425,26 @@ def _simulate_work(
     return panel.loc[panel["regime_name"] == "alive"]
 
 
-def _best_grid_choice(*, wealth: float, shock: float) -> tuple[int, float, float]:
+def _best_grid_choice(
+    *, wealth: float, shock: float, enters: str = "utility"
+) -> tuple[int, float, float]:
     """Maximise last-period utility plus the discounted bequest over the action grid."""
+    lower = 0.5 * np.exp(shock) if enters == "borrowing_limit" else 0.0
+    pay_of_work = {
+        "utility": 0.75 if shock > 0 else -0.25,
+        "constraint": 0.75 if shock > 0 else -np.inf,
+        "borrowing_limit": 0.75,
+    }[enters]
     consumption = np.linspace(0.25, 12.0, 48)
     wealth_nodes = np.linspace(0.0, 12.0, 49)
     savings = wealth + 1.0 - consumption
     bequest = np.interp(savings, wealth_nodes, np.log1p(wealth_nodes))
     of_consumption = np.where(
-        savings >= 0.0,
+        savings >= lower,
         np.log(consumption) + _WORK_DISCOUNT_FACTOR * bequest,
         -np.inf,
     )
-    of_work = np.array([0.0, 0.75 if shock > 0 else -0.25])
+    of_work = np.array([0.0, pay_of_work])
     work, best = int(np.argmax(of_work)), int(np.argmax(of_consumption))
     return work, float(consumption[best]), float(of_consumption[best] + of_work[work])
 
@@ -381,17 +454,22 @@ def _optimal_consumption(wealth: np.ndarray) -> np.ndarray:
     return (wealth + 2.0) / (1.0 + _WORK_DISCOUNT_FACTOR)
 
 
+@pytest.mark.parametrize("enters", ["utility", "constraint"])
 @pytest.mark.parametrize(("n_points", "sigma"), [(3, 0.5), (3, 2.0), (1, 0.5)])
 @pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
 def test_start_between_nodes_takes_the_best_action_at_its_own_shock(
-    *, solver: str, n_points: int, sigma: float
+    *, enters: str, solver: str, n_points: int, sigma: float
 ) -> None:
     """An agent who starts between two nodes chooses and values at its actual shock."""
-    model = _work_model(solver=solver, shock=_normal(n_points=n_points, sigma=sigma))
+    model = _work_model(
+        solver=_SOLVERS[solver],
+        enters=enters,
+        shock=_normal(n_points=n_points, sigma=sigma),
+    )
     row = _simulate_work(
         model=model, wealth=np.array([4.0]), shock=np.array([0.3])
     ).iloc[0]
-    work, consumption, value = _best_grid_choice(wealth=4.0, shock=0.3)
+    work, consumption, value = _best_grid_choice(enters=enters, wealth=4.0, shock=0.3)
     assert work == 1
     assert row["work"] == work
     np.testing.assert_almost_equal(
@@ -400,8 +478,11 @@ def test_start_between_nodes_takes_the_best_action_at_its_own_shock(
     np.testing.assert_almost_equal(row["value"], value, decimal=DECIMAL_PRECISION)
 
 
+@pytest.mark.parametrize("enters", ["utility", "constraint"])
 @pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
-def test_agents_on_and_off_the_nodes_decide_side_by_side(solver: str) -> None:
+def test_agents_on_and_off_the_nodes_decide_side_by_side(
+    *, enters: str, solver: str
+) -> None:
     """On a node the solved policy decides, off a node the search over the action grid.
 
     The solved consumption at wealth 4.1 lies between two points of the action grid.
@@ -411,7 +492,7 @@ def test_agents_on_and_off_the_nodes_decide_side_by_side(solver: str) -> None:
     shocks = np.array([nodes[0], 0.3, nodes[1], -0.4, nodes[2], 2.0])
     wealth = np.full(6, 4.1)
     on_node = np.array([True, False, True, False, True, False])
-    model = _work_model(solver=solver, shock=shock)
+    model = _work_model(solver=_SOLVERS[solver], enters=enters, shock=shock)
     got = _simulate_work(model=model, wealth=wealth, shock=shocks)
     alone = _simulate_work(model=model, wealth=wealth[on_node], shock=shocks[on_node])
 
@@ -425,7 +506,9 @@ def test_agents_on_and_off_the_nodes_decide_side_by_side(solver: str) -> None:
         np.testing.assert_array_equal(
             got[column].to_numpy()[on_node], alone[column].to_numpy()
         )
-    expected = [_best_grid_choice(wealth=4.1, shock=s) for s in shocks[~on_node]]
+    expected = [
+        _best_grid_choice(enters=enters, wealth=4.1, shock=s) for s in shocks[~on_node]
+    ]
     np.testing.assert_array_almost_equal(
         got[["consumption", "value"]].to_numpy()[~on_node],
         [choice[1:] for choice in expected],
@@ -433,10 +516,18 @@ def test_agents_on_and_off_the_nodes_decide_side_by_side(solver: str) -> None:
     )
 
 
+@pytest.mark.parametrize("enters", ["utility", "constraint"])
 @pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
-def test_shock_path_between_nodes_in_a_later_period(solver: str) -> None:
+def test_shock_path_between_nodes_in_a_later_period(
+    *, enters: str, solver: str
+) -> None:
     """A supplied shock between the nodes is treated alike in every period."""
-    model = _work_model(solver=solver, shock=_normal(n_points=3, sigma=2.0), n_alive=2)
+    model = _work_model(
+        solver=_SOLVERS[solver],
+        enters=enters,
+        shock=_normal(n_points=3, sigma=2.0),
+        n_alive=2,
+    )
     rows = _simulate_work(
         model=model,
         wealth=np.array([10.0]),
@@ -444,7 +535,9 @@ def test_shock_path_between_nodes_in_a_later_period(solver: str) -> None:
         shock_path=np.array([0.0, 0.3, 0.3]),
     )
     later = rows.loc[rows["period"] == 1].iloc[0]
-    work, consumption, value = _best_grid_choice(wealth=later["wealth"], shock=0.3)
+    work, consumption, value = _best_grid_choice(
+        enters=enters, wealth=later["wealth"], shock=0.3
+    )
     assert later["work"] == work
     np.testing.assert_array_almost_equal(
         later[["consumption", "value"]].to_numpy(dtype=float),
@@ -453,12 +546,15 @@ def test_shock_path_between_nodes_in_a_later_period(solver: str) -> None:
     )
 
 
+@pytest.mark.parametrize("enters", ["utility", "constraint"])
 @pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
 def test_policy_lookup_between_nodes_takes_the_best_action_at_that_shock(
-    solver: str,
+    *, enters: str, solver: str
 ) -> None:
     """`lookup_policy` treats a shock between the nodes as `simulate` does."""
-    model = _work_model(solver=solver, shock=_normal(n_points=3, sigma=2.0))
+    model = _work_model(
+        solver=_SOLVERS[solver], enters=enters, shock=_normal(n_points=3, sigma=2.0)
+    )
     lookup = model.lookup_policy(
         params={},
         regime_name="alive",
@@ -468,7 +564,7 @@ def test_policy_lookup_between_nodes_takes_the_best_action_at_that_shock(
         use_categorical_codes=True,
     )
     assert lookup.actions is not None
-    work, _, value = _best_grid_choice(wealth=4.0, shock=0.3)
+    work, _, value = _best_grid_choice(enters=enters, wealth=4.0, shock=0.3)
     assert int(lookup.actions["work"][0]) == work
     np.testing.assert_almost_equal(
         float(lookup.value[0, 0]), value, decimal=DECIMAL_PRECISION
@@ -486,7 +582,9 @@ def test_nodes_computed_in_double_precision_are_nodes(solver: str) -> None:
     shocks = 0.5 * np.sqrt(2) * raw_nodes
     wealth = np.full(3, 4.1)
     got = _simulate_work(
-        model=_work_model(solver=solver, shock=_normal(n_points=3, sigma=0.5)),
+        model=_work_model(
+            solver=_SOLVERS[solver], shock=_normal(n_points=3, sigma=0.5)
+        ),
         wealth=wealth,
         shock=shocks,
     )
@@ -521,7 +619,7 @@ def test_simulated_draws_are_read_from_the_solved_policy(
     *, solver: str, shock: _Process, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every draw counts as a node, so no agent needs the search over the grid."""
-    model = _work_model(solver=solver, shock=shock, n_alive=3)
+    model = _work_model(solver=_SOLVERS[solver], shock=shock, n_alive=3)
     searched = _decision_program_owners(monkeypatch=monkeypatch)
     nodes = np.asarray(shock.to_jax())
     rows = _simulate_work(
@@ -535,9 +633,16 @@ def test_simulated_draws_are_read_from_the_solved_policy(
 
 
 @pytest.mark.parametrize("n_points", [1, 3])
-@pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
+@pytest.mark.parametrize(
+    ("solver", "enters"),
+    [
+        ("dcegm", "resources"),
+        ("nbegm", "resources"),
+        ("dcegm", "resources_in_constraint"),
+    ],
+)
 def test_process_in_resources_only_keeps_the_blended_read(
-    *, solver: str, n_points: int, monkeypatch: pytest.MonkeyPatch
+    *, solver: str, enters: str, n_points: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A process that enters only resources is read from the policy between its nodes.
 
@@ -547,9 +652,9 @@ def test_process_in_resources_only_keeps_the_blended_read(
     on_nodes, continuous = (
         _simulate_work(
             model=_work_model(
-                solver=solver,
+                solver=_SOLVERS[solver],
                 shock=_normal(n_points=n_points, sigma=0.5, simulated_draws=draws),
-                enters="resources",
+                enters=enters,
             ),
             wealth=np.linspace(3.0, 5.0, 9),
             shock=np.linspace(-1.2, 1.2, 9),
@@ -561,3 +666,73 @@ def test_process_in_resources_only_keeps_the_blended_read(
         np.testing.assert_array_equal(
             on_nodes[column].to_numpy(), continuous[column].to_numpy()
         )
+
+
+_CONSTRAINT_REFUSAL = (
+    r"(?s)constraint 'work_allowed' of {solver} regime 'alive' reads the "
+    r"process state\(s\) \['shock'\] other than through resources "
+    r"\('resources'\).*`simulated_draws=\"nodes\"`.*GridSearch"
+)
+
+
+@pytest.mark.parametrize(
+    "shock",
+    [
+        _normal(n_points=3, sigma=0.5, simulated_draws="continuous"),
+        _ar1(simulated_draws="continuous"),
+    ],
+    ids=["iid", "ar1"],
+)
+@pytest.mark.parametrize("enters", ["constraint", "constraint_through_helper"])
+@pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
+def test_process_entering_a_constraint_with_continuous_draws_is_refused(
+    *, solver: str, enters: str, shock: _Process
+) -> None:
+    """A constraint may not read a process whose draws lie between its nodes."""
+    with pytest.raises(
+        ModelInitializationError,
+        match=_CONSTRAINT_REFUSAL.format(solver=solver.upper()),
+    ):
+        _work_model(solver=_SOLVERS[solver], shock=shock, enters=enters)
+
+
+def test_constraint_may_read_continuous_draws_with_grid_replay() -> None:
+    """`DCEGM(replay="grid")` searches the action grid at each agent's own shock."""
+    model = _work_model(
+        solver=DCEGM(savings_grid=_WORK_WEALTH, replay="grid"),
+        shock=_normal(n_points=3, sigma=0.5, simulated_draws="continuous"),
+        enters="constraint",
+    )
+    shocks = np.array([-0.6, -0.1, 0.1, 0.3, 0.6])
+    got = _simulate_work(model=model, wealth=np.full(5, 4.0), shock=shocks)
+    expected = [
+        _best_grid_choice(wealth=4.0, shock=s, enters="constraint") for s in shocks
+    ]
+    np.testing.assert_array_almost_equal(
+        got[["work", "consumption", "value"]].to_numpy(dtype=float),
+        expected,
+        decimal=DECIMAL_PRECISION,
+    )
+
+
+@pytest.mark.parametrize("draws", ["continuous", "nodes"])
+@pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
+def test_borrowing_limit_may_read_a_process(
+    *, solver: str, draws: Literal["continuous", "nodes"]
+) -> None:
+    """A limit that depends on the shock holds at each agent's own shock."""
+    model = _work_model(
+        solver=_SOLVERS[solver],
+        shock=_normal(n_points=3, sigma=0.5, simulated_draws=draws),
+        enters="borrowing_limit",
+    )
+    shocks = np.array([-0.6, -0.1, 0.1, 0.3, 0.6])
+    got = _simulate_work(model=model, wealth=np.full(5, 0.5), shock=shocks)
+    expected = [
+        _best_grid_choice(wealth=0.5, shock=s, enters="borrowing_limit") for s in shocks
+    ]
+    np.testing.assert_array_almost_equal(
+        got[["work", "consumption", "value"]].to_numpy(dtype=float),
+        expected,
+        decimal=DECIMAL_PRECISION,
+    )

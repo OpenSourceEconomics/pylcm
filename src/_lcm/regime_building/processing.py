@@ -97,7 +97,8 @@ from _lcm.egm.terminal import (
     get_terminal_wealth_carry_producer,
 )
 from _lcm.egm.validation import (
-    processes_read_by_utility,
+    constraints_besides_the_borrowing_limit,
+    processes_read_outside_resources,
     savings_stage_reads_euler_state,
 )
 from _lcm.engine import (
@@ -5992,6 +5993,7 @@ def _share_finite_nbegm_policy_floor(
 
 def _node_only_process_values(
     *,
+    regime_name: RegimeName,
     user_regime: UserRegime,
     resources: FunctionName,
     state_action_space: StateActionSpace,
@@ -6003,8 +6005,16 @@ def _node_only_process_values(
     """
     dtype = canonical_float_dtype()
     values: frozendict[StateName, tuple[tuple[float, ...], ...]] = frozendict({})
-    for name in processes_read_by_utility(
-        user_regime=user_regime, resources=resources, simulated_draws="nodes"
+    for name in processes_read_outside_resources(
+        user_regime=user_regime,
+        resources=resources,
+        simulated_draws="nodes",
+        targets=(
+            one_member_utility_name(members=user_regime.members),
+            *constraints_besides_the_borrowing_limit(
+                regime_name=regime_name, user_regime=user_regime
+            ),
+        ),
     ):
         with jax.enable_x64(new_val=True):
             in_64_bit = np.asarray(grids[name].to_jax())
@@ -6930,6 +6940,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             periods=tuple(simulation_active_periods),
         ),
         node_only_process_values=_node_only_process_values(
+            regime_name=regime_name,
             user_regime=user_regime,
             resources=egm_policy_read.resources_target,
             state_action_space=state_action_space,

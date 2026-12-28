@@ -1324,12 +1324,12 @@ class SimulationPhase:
     )
     """Node values of each process whose solved policy holds at its nodes alone.
 
-    These are the processes with `simulated_draws="nodes"` that utility reads other
-    than through resources, in a regime that simulates its published policy. Each has
-    two rows with one value per node, both in the simulation's precision: the nodes the
-    solution and the simulated draws use, and the nodes computed in 64 bit and then
-    rounded. The rows can differ in the last digits in 32 bit. They are evaluated when
-    the model is built, because a compiled program may round the nodes differently.
+    These are the processes with `simulated_draws="nodes"` that utility or a constraint
+    reads other than through resources, in a regime that simulates its published policy.
+    Each has two rows with one value per node, both in the simulation's precision: the
+    nodes the solution and the simulated draws use, and the nodes computed in 64 bit and
+    then rounded. The rows can differ in the last digits in 32 bit. They are evaluated
+    when the model is built, because a compiled program may round the nodes differently.
     """
 
     carried_only_state_names: frozenset[StateName]

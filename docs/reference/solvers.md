@@ -199,7 +199,8 @@ shape the node-state route supports is therefore supported with `shocks=` too: s
 states, deterministic discrete states carried into the terminal, discrete actions,
 chains of endogenous-grid regimes over several periods, shocks in resources, and a
 literal savings-grid floor. A shock that enters utility other than through resources is
-refused; see [process states in utility](#egm-process-utility). Groups read only by
+refused, and in `DCEGM` and `NBEGM` regimes also one that enters a constraint; see
+[process states in utility and constraints](#egm-process-utility). Groups read only by
 `GridSearch` regimes keep the integrated current-IID route. A plain `EGM` regime
 publishes a one-dimensional continuation and refuses named shocks; solve it with `DCEGM`
 instead.
@@ -497,7 +498,7 @@ An agent keeps that read when it passes cheap acceptance checks:
 - the winning value and action are finite and the action is positive
 - the action is within the intrinsic budget, `resources - savings lower bound`
 - the action is feasible under the regime's constraints
-- every process that utility reads other than through resources is
+- every process that utility or a constraint reads other than through resources is
   [at one of its nodes](#egm-process-utility)
 
 Only rejected agents take the argmax on the regime's declared action grid. The
@@ -524,6 +525,15 @@ enters resources and whatever the law's parameters. Every process simulates cont
 draws by default. A process declared with `simulated_draws="nodes"` may enter utility
 freely, because every draw is a node and each read then takes that node's row.
 
+In `DCEGM` and `NBEGM` regimes the same rule holds for the constraints: a constraint
+that reads the process allows an action at one node and may forbid it at the next, so
+the two solutions cannot be blended. The borrowing limit is an exception. A function
+given as `lower` in `post_decision_lower_bound` may read a process with both kinds of
+draws, because such a regime reads no solved policy and simulates by the action-grid
+argmax at the actual value. The simulated action is then as exact as the action grid.
+Constraints of `NEGM` and `DCEGM(replay="grid")` regimes may read a process for the
+same reason. `NNBEGM` accepts no constraint that reads a process.
+
 An agent can still hold another value of such a process: an initial condition, a value
 in `shock_paths` or a state passed to `lookup_policy` may lie between the nodes. In
 `DCEGM` and `NBEGM` regimes that read the solved policy, this agent takes the best
@@ -533,13 +543,30 @@ the node computed in 64 bit and rounded to it. One agent between the nodes makes
 search over the action grid run for all agents simulated together in that regime and
 period, which takes longer; agents on a node keep their solved policy.
 
-If utility reads a process with continuous draws, the remedies are:
+If utility or a constraint reads a process with continuous draws, the remedies are:
 
 - for a process state: move it into resources, declare it with
   `simulated_draws="nodes"`, or solve the regime with `GridSearch`;
 - for a shock of a `shocks=` group, which has no draw mode of its own: move it into
   resources, declare it as an IID process state with `simulated_draws="nodes"`, or solve
-  the regime with `GridSearch`.
+  the regime with `GridSearch`;
+- for a constraint in a `DCEGM` regime also: solve it with `DCEGM(replay="grid")`.
+
+(egm-process-law)=
+
+The discount factor and the law of next wealth may read a process freely, but in
+`DCEGM` and `NBEGM` regimes that read the solved policy, the blend between two nodes is
+then an approximation. If the function is smooth in the process, the error is small and
+falls with the number of nodes. If the function has a jump, consumption, value and the
+discrete choice can be far off for every agent between the two nodes around the jump.
+There are three remedies:
+
+- More nodes make the error of a smooth function smaller. With a jump, they only make
+  the range of affected values smaller.
+- `simulated_draws="nodes"` puts every simulated draw on a node, where the read is not
+  blended. It does not help an initial condition, a value in `shock_paths` or a state
+  passed to `lookup_policy` that lies between the nodes: these are still blended.
+- `GridSearch`, or `DCEGM(replay="grid")`, searches the action grid at the actual value.
 
 Policy-first needs a regime whose actions are the EGM action plus discrete actions, with
 a scalar savings floor and process states with fixed, unconditioned nodes. It does not

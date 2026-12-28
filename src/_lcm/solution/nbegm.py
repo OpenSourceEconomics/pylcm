@@ -342,9 +342,10 @@ lazy from _lcm.egm.preferences import (
 )
 lazy from _lcm.egm.regime_introspection import _IdentityResources
 lazy from _lcm.egm.validation import (
+    constraints_besides_the_borrowing_limit,
     fail_if_declared_lower_bound_disagrees_with_the_grid,
     fail_if_kernel_grids_withhold_their_points,
-    fail_if_off_node_process_enters_utility,
+    fail_if_off_node_process_enters_the_choice,
 )
 lazy from _lcm.regime_building.age_normalization import periodized_tree_signature
 lazy from _lcm.regime_building.max_Q_over_a import continuation_in_axes
@@ -836,12 +837,15 @@ class NBEGM(OneMarginSolver):
         """Validate grids the kernel reads and the declared borrowing limit."""
         user_regime = context.user_regimes[context.regime_name]
         bound = cast("_BoundNBEGM", self)
-        fail_if_off_node_process_enters_utility(
+        fail_if_off_node_process_enters_the_choice(
             regime_name=context.regime_name,
             user_regime=user_regime,
             resources=bound.budget_target,
             solver_name="NBEGM",
             shock_node_states=context.shock_node_states,
+            constraints=constraints_besides_the_borrowing_limit(
+                regime_name=context.regime_name, user_regime=user_regime
+            ),
         )
         liquid = bound.continuous_state
         fail_if_kernel_grids_withhold_their_points(

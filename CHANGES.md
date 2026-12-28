@@ -28,6 +28,19 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `simulate` mixed the solutions of these nodes. The value was wrong, and the discrete
   choice could be wrong. The agent now takes the best action on the action grid at the
   actual shock. The same holds for values in `shock_paths` and for `lookup_policy`.
+- **Some constraints that read a shock are refused (breaking).** `Model(...)` stops with
+  an error if a constraint in a `DCEGM` or `NBEGM` regime reads a process with
+  continuous draws, or a draw of a `ShockGroup`, other than through resources. Before,
+  `simulate` mixed the solutions of two nodes, although an action can be allowed at one
+  node and forbidden at the next. The discrete choice could be wrong. Declare the process
+  with `simulated_draws="nodes"`, or solve the regime with `GridSearch`. The `lower`
+  function of `post_decision_lower_bound` may still read a process, and so may every
+  constraint with `DCEGM(replay="grid")`, which simulates on the action grid.
+- With `simulated_draws="nodes"`, a shock between two nodes that enters a constraint is
+  treated like one that enters utility: the agent takes the best action on the action
+  grid.
+- The solver reference now says that a process in the discount factor or in the law of
+  next wealth is read with an approximation between the nodes, and when it is poor.
 - Shocks on a node, and processes that enter only resources, give the same results as
   before.
 
