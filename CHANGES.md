@@ -43,6 +43,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   check stays silent if the jump is not larger than the change of the budget from one
   floating-point number to the next.
 
+### `NBEGM` next to grid points without a feasible choice
+
+- `NBEGM` stopped with "all values are NaN" or returned NaN if some grid points of the
+  next period have no feasible choice, for example because a committed expense exceeds
+  resources at the bottom of the grid, or because the last period is worth `-inf` there.
+  It now solves such models, with and without declared kinks and jumps, also if the
+  points without a feasible choice lie between or above feasible ones. The value is
+  `-inf` where no affordable point of `savings_grid` leads to a finite value, and between
+  a grid point without a feasible choice and the next one, as with `GridSearch`. Values
+  of other models can change by a few units in the last digit.
+
 ### The checks of transition probabilities use less memory
 
 - `solve`, `simulate` and `validate_transitions` check the transition probabilities of

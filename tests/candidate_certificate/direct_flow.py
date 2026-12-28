@@ -699,7 +699,7 @@ _SOURCE_SEALS = {
     "src/_lcm/optimization/golden_section.py": "d4cc856e09d9d406bf6673c42f0a44d1f6d0d740df86918f4d0ab348bd38ae74",
     "src/_lcm/egm/upper_envelope/query.py": "88cc06e2d70c8b5508974ed582e2e6da49a8bfb077bebae2f4fe61eb0b009354",
     "src/_lcm/utils/counts.py": "9b93dbc56c02245277a7a95dab311f4a9aa7f75a01dde4ca626377ada61541aa",
-    "src/_lcm/egm/nbegm_step.py": "eb859b2416eb800396ae3fd0aaf1d54478d3a0e81193b9fb31c97e01f98cc0d9",
+    "src/_lcm/egm/nbegm_step.py": "b6076a79696265eb071642485342ad5efa9a9eccdd70724412af6366be644788",
     "src/_lcm/egm/nbegm_segments.py": "a4b6e0f38a1afdfcb42881914edee006dd636c3424290119d246b47a87310603",
     "src/_lcm/egm/framed_arithmetic.py": "ba9d209813a796468489430b772346a939d303cdfeb1cebc9503378d076671f0",
     "src/_lcm/egm/ez_kernel.py": "0a9e78144155e9a89488a6f1f02771a59854001818a9309a6611027cfa8e8748",

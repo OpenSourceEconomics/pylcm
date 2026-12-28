@@ -891,6 +891,9 @@ def _nbegm_multi_interval_step_selected(
             policy=policy,
             coh=coh_query,
             lowest_savings=savings_grid[0],
+            lowest_feasible_savings=_lowest_feasible_savings(
+                savings_grid=savings_grid, continuation=value_next
+            ),
         )
         data = _make_nbegm_query_data(
             value=value,
@@ -936,6 +939,9 @@ def _nbegm_multi_interval_step_selected(
         policy=policy,
         coh=coh_query,
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=_lowest_feasible_savings(
+            savings_grid=savings_grid, continuation=value_next
+        ),
     ), reads
 
 
@@ -1899,6 +1905,9 @@ def nbegm_multi_interval_step_savings(  # noqa: C901, PLR0912, PLR0915 - preserv
             policy=policy,
             coh=coh_query,
             lowest_savings=savings_grid[0],
+            lowest_feasible_savings=_lowest_feasible_savings(
+                savings_grid=savings_grid, continuation=cont_value
+            ),
         )
         data = _make_nbegm_query_data(
             value=value,
@@ -1948,6 +1957,9 @@ def nbegm_multi_interval_step_savings(  # noqa: C901, PLR0912, PLR0915 - preserv
         policy=policy,
         coh=coh_query,
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=_lowest_feasible_savings(
+            savings_grid=savings_grid, continuation=cont_value
+        ),
     )
 
 
@@ -2584,7 +2596,7 @@ def nbegm_per_interval_continuation_step_savings(
     )
 
     if interval_block_reader is not None:
-        streamed = _streamed_interval_continuation_envelope(
+        streamed, lowest_feasible_savings = _streamed_interval_continuation_envelope(
             solve_interval=solve_interval,
             interval_block_reader=interval_block_reader,
             interval_width=interval_width,
@@ -2627,6 +2639,7 @@ def nbegm_per_interval_continuation_step_savings(
                     coh_intercepts=coh_intercepts,
                     breakpoints=breakpoints,
                     coh_grid=coh_grid,
+                    lowest_feasible_savings=lowest_feasible_savings,
                     return_owner=return_owner,
                     retained_savings=saving,
                     corner_continuation=corner_value,
@@ -2643,6 +2656,7 @@ def nbegm_per_interval_continuation_step_savings(
                 coh_intercepts=coh_intercepts,
                 breakpoints=breakpoints,
                 coh_grid=coh_grid,
+                lowest_feasible_savings=lowest_feasible_savings,
                 return_owner=return_owner,
             ),
         )
@@ -2651,6 +2665,9 @@ def nbegm_per_interval_continuation_step_savings(
         raise ValueError(
             "cont_value and cont_marginal are required for a one-shot interval solve."
         )
+    lowest_feasible_savings = _lowest_feasible_savings(
+        savings_grid=savings_grid, continuation=cont_value
+    )
 
     # Solve the intervals with `lax.map` at a batch width of `_CHUNK_SIZE`: it
     # vectorizes that many intervals into one `vmap` and runs the batches
@@ -2795,6 +2812,7 @@ def nbegm_per_interval_continuation_step_savings(
             coh_intercepts=coh_intercepts,
             breakpoints=breakpoints,
             coh_grid=coh_grid,
+            lowest_feasible_savings=lowest_feasible_savings,
             return_owner=return_owner,
             retained_savings=saving,
             corner_continuation=cont_value[:, 0],
@@ -2829,6 +2847,7 @@ def nbegm_per_interval_continuation_step_savings(
         coh_intercepts=coh_intercepts,
         breakpoints=breakpoints,
         coh_grid=coh_grid,
+        lowest_feasible_savings=lowest_feasible_savings,
         return_owner=return_owner,
     )
 
@@ -2842,6 +2861,7 @@ def _publish_interval_step(
     coh_intercepts: Float1D,
     breakpoints: Float1D,
     coh_grid: Float1D | None,
+    lowest_feasible_savings: Float1D,
     return_owner: bool,
     retained_savings: Float1D | None = None,
     corner_continuation: Float1D | None = None,
@@ -2855,11 +2875,12 @@ def _publish_interval_step(
     """Apply the no-action carry to a per-interval step and name its owners.
 
     The budget is the true cash-on-hand where supplied and otherwise each node's
-    own interval's affine budget. A node publishing the carry has no finite value,
+    own interval's affine budget. `lowest_feasible_savings` has one entry per
+    interval. A node publishing the carry has no finite value,
     so its owner is `NO_OWNER`.
     """
+    interval_of_grid = jnp.searchsorted(breakpoints, liquid_grid, side="right")
     if coh_grid is None:
-        interval_of_grid = jnp.searchsorted(breakpoints, liquid_grid, side="right")
         coh_grid = (
             coh_slopes[interval_of_grid] * liquid_grid
             + coh_intercepts[interval_of_grid]
@@ -2871,6 +2892,7 @@ def _publish_interval_step(
         policy=policy,
         coh=coh_grid,
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=lowest_feasible_savings[interval_of_grid],
     )
     if retained_savings is not None:
         if corner_continuation is None:
@@ -3221,7 +3243,7 @@ def _streamed_interval_continuation_envelope(
     retain_query: bool = False,
     query_status_slots: int = 0,
     collect_continuation_read_counts: bool = False,
-) -> _NBEGMStreamResult:
+) -> tuple[_NBEGMStreamResult, Float1D]:
     """Read and fold the interval axis in blocks of `interval_width`.
 
     Each block solves its own intervals, stacks their candidate families, and
@@ -3240,8 +3262,9 @@ def _streamed_interval_continuation_envelope(
     are ordered by the records each width produced.
 
     Returns:
-        Tuple of the envelope value, the marginal value of liquid, the
-        consumption policy, and the owner on `liquid_grid`.
+        Pair of the stream channels (the envelope value, the marginal value of
+        liquid, the consumption policy, and the owner on `liquid_grid`) and each
+        interval's lowest savings node with a feasible continuation.
 
     """
     if interval_width <= 0:
@@ -3265,7 +3288,7 @@ def _streamed_interval_continuation_envelope(
         n_liquid=liquid_grid.shape[0],
         n_savings=savings_grid.shape[0],
     )
-    interval_winner_step = _IntervalWinnerStep(
+    winner_step = _IntervalWinnerStep(
         layout=layout,
         solve_interval=solve_interval,
         interval_block_reader=interval_block_reader,
@@ -3285,6 +3308,17 @@ def _streamed_interval_continuation_envelope(
         retain_query=retain_query,
         n_intervals=n_intervals if retain_query else 0,
     )
+    interval_winner_step = _FeasibleSavingsStep(winner_step=winner_step)
+    # Padding repeats a safe source index but owns no compact destination.
+    destinations = jnp.where(layout.live, layout.safe_indices, n_intervals)
+
+    def per_interval(block_savings: FloatND) -> Float1D:
+        return (
+            jnp.full((n_intervals,), jnp.inf, dtype=liquid_grid.dtype)
+            .at[destinations]
+            .set(block_savings, mode="drop")
+        )
+
     if query_status_slots or collect_continuation_read_counts:
         if query_status_slots < 0:
             raise ValueError("NB query-integrity slot count must be nonnegative.")
@@ -3307,7 +3341,7 @@ def _streamed_interval_continuation_envelope(
             if collect_continuation_read_counts
             else None,
         )
-        held, _ = jax.lax.scan(
+        held, block_savings = jax.lax.scan(
             interval_winner_step, initial, (layout.safe_indices, layout.live)
         )
         return _finish_nbegm_integrity_stream(
@@ -3317,9 +3351,9 @@ def _streamed_interval_continuation_envelope(
             arithmetic=arithmetic,
             feasibility_partition=feasibility_partition,
             feasible_interval_mask=feasible_interval_mask,
-        )
+        ), per_interval(block_savings)
     if retain_query:
-        retained, _ = jax.lax.scan(
+        retained, block_savings = jax.lax.scan(
             interval_winner_step,
             _IntervalQueryWinner(
                 empty_envelope_winner(query=liquid_grid, retain_savings=True),
@@ -3343,8 +3377,8 @@ def _streamed_interval_continuation_envelope(
             published_owner(value=value, stable_index=owner),
             retained.corner_continuation,
             retained.corner_kind,
-        )
-    winner, _ = jax.lax.scan(
+        ), per_interval(block_savings)
+    winner, block_savings = jax.lax.scan(
         interval_winner_step,
         empty_envelope_winner(query=liquid_grid),
         (layout.safe_indices, layout.live),
@@ -3361,7 +3395,7 @@ def _streamed_interval_continuation_envelope(
         marginal,
         policy,
         published_owner(value=value, stable_index=winner.stable_index),
-    )
+    ), per_interval(block_savings)
 
 
 class _NBEGMPreparedIntervalBlock(NamedTuple):
@@ -3720,6 +3754,38 @@ class _IntervalWinnerStep:
                 continuation_read_counts=read_counts,
             ),
             None,
+        )
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class _FeasibleSavingsStep:
+    """The scan step that also publishes where each interval's savings are feasible.
+
+    The continuation rows live only inside the block that reads them, so this is
+    where the lowest savings node with a feasible continuation can be found.
+    """
+
+    winner_step: _IntervalWinnerStep
+    """The scan step that reads the rows and folds their candidates."""
+
+    # keyword-only-exempt: library-callback=jax.lax.scan
+    def __call__[Winner: _NBEGMIntervalWinner](
+        self, held: Winner, block_inputs: tuple[IntND, BoolND]
+    ) -> tuple[Winner, FloatND]:
+        indices, _interval_live = block_inputs
+        rows = self.winner_step.interval_block_reader(indices)
+
+        def held_rows(_indices: IntND) -> _NBEGMIntervalRows:
+            return rows
+
+        folded, _ = replace(self.winner_step, interval_block_reader=held_rows)(
+            held, block_inputs
+        )
+        values = rows.output[0] if isinstance(rows, BoundedResult) else rows[0]
+        savings_grid = self.winner_step.savings_grid
+        return cast("Winner", folded), _lowest_feasible_savings(
+            savings_grid=savings_grid,
+            continuation=values[..., : savings_grid.shape[0]],
         )
 
 
@@ -4619,6 +4685,9 @@ def nbegm_unified_step_savings(
             policy=policy,
             coh=coh_slopes[grid_interval] * liquid_grid + coh_intercepts[grid_interval],
             lowest_savings=savings_grid[0],
+            lowest_feasible_savings=_lowest_feasible_savings(
+                savings_grid=savings_grid, continuation=cont_value
+            ),
         )
         return _single_row_nbegm_query_step(
             value=value,
@@ -4651,6 +4720,9 @@ def nbegm_unified_step_savings(
         policy=policy,
         coh=coh_slopes[grid_interval] * liquid_grid + coh_intercepts[grid_interval],
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=_lowest_feasible_savings(
+            savings_grid=savings_grid, continuation=cont_value
+        ),
     )
 
 
@@ -5347,6 +5419,9 @@ def nbegm_unified_step(
             policy=policy,
             coh=coh_slopes[grid_interval] * liquid_grid + coh_intercepts[grid_interval],
             lowest_savings=savings_grid[0],
+            lowest_feasible_savings=_lowest_feasible_savings(
+                savings_grid=savings_grid, continuation=value_next
+            ),
         )
         return _single_row_nbegm_query_step(
             value=value,
@@ -5370,6 +5445,9 @@ def nbegm_unified_step(
         policy=policy,
         coh=coh_slopes[grid_interval] * liquid_grid + coh_intercepts[grid_interval],
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=_lowest_feasible_savings(
+            savings_grid=savings_grid, continuation=value_next
+        ),
     ), reads
 
 
@@ -5742,6 +5820,20 @@ def nbegm_recurring_jump_step(
         _owning_case_channel(channel=channel, case_of_node=case_of_node)
         for channel in (parts.value, parts.policy, parts.marginal)
     )
+    value_next = (
+        _jump_aware_interp(
+            query=next_liquid,
+            grid=next_liquid_grid,
+            values=next_value,
+            breakpoints=jump_breakpoints,
+            equality_owner=equality_owner,
+        )
+        if continuation_read is None
+        else next_value
+    )
+    lowest_feasible_savings = _lowest_feasible_savings(
+        savings_grid=savings_grid, continuation=value_next
+    )
     if retain_query:
         saving = _owning_case_channel(channel=parts.saving, case_of_node=case_of_node)
         value, marginal, policy = _publish_no_action_carry(
@@ -5750,17 +5842,7 @@ def nbegm_recurring_jump_step(
             policy=policy,
             coh=liquid_grid + subsidy_levels[case_of_node],
             lowest_savings=savings_grid[0],
-        )
-        continuation = (
-            _jump_aware_interp(
-                query=next_liquid[:1],
-                grid=next_liquid_grid,
-                values=next_value,
-                breakpoints=jump_breakpoints,
-                equality_owner=equality_owner,
-            )[0]
-            if continuation_read is None
-            else next_value[0]
+            lowest_feasible_savings=lowest_feasible_savings,
         )
         return _single_row_nbegm_query_step(
             value=value,
@@ -5774,7 +5856,7 @@ def nbegm_recurring_jump_step(
                 floor_used=savings_grid[0],
                 liquid_grid=liquid_grid,
                 breakpoints=jump_breakpoints,
-                corner_continuation=jnp.full((n_cases,), continuation),
+                corner_continuation=jnp.full((n_cases,), value_next[0]),
             ),
         ), reads
 
@@ -5784,6 +5866,7 @@ def nbegm_recurring_jump_step(
         policy=policy,
         coh=liquid_grid + subsidy_levels[case_of_node],
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=lowest_feasible_savings,
     ), reads
 
 
@@ -6006,7 +6089,9 @@ def _jump_aware_interp(
     return jnp.where(
         query < grid[0],
         below,
-        jnp.interp(query, aug_grid[order], aug_values[order]),
+        _interp_feasible_links(
+            query=query, grid=aug_grid[order], values=aug_values[order]
+        ),
     )
 
 
@@ -6210,6 +6295,20 @@ def nbegm_one_asset_step(
             jnp.ones(n_grid, dtype=liquid_grid.dtype),
         ]
     )
+    value_next = (
+        _kink_aware_interp(
+            query=next_liquid,
+            grid=next_liquid_grid,
+            values=next_value,
+            limit=asset_limit,
+            equality_owner=equality_owner,
+        )
+        if continuation_read is None
+        else next_value
+    )
+    lowest_feasible_savings = _lowest_feasible_savings(
+        savings_grid=savings_grid, continuation=value_next
+    )
     if retain_query:
         candidate_savings = jnp.concatenate(
             [
@@ -6239,17 +6338,7 @@ def nbegm_one_asset_step(
             policy=env_policy,
             coh=liquid_grid + jnp.where(when_valid, subsidy_when, subsidy_otherwise),
             lowest_savings=savings_grid[0],
-        )
-        continuation = (
-            _kink_aware_interp(
-                query=next_liquid[:1],
-                grid=next_liquid_grid,
-                values=next_value,
-                limit=asset_limit,
-                equality_owner=equality_owner,
-            )[0]
-            if continuation_read is None
-            else next_value[0]
+            lowest_feasible_savings=lowest_feasible_savings,
         )
         selection = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
         if equality_owner == "when":
@@ -6266,7 +6355,7 @@ def nbegm_one_asset_step(
                 floor_used=savings_grid[0],
                 liquid_grid=liquid_grid,
                 breakpoints=selection[jnp.newaxis],
-                corner_continuation=jnp.full((2,), continuation),
+                corner_continuation=jnp.full((2,), value_next[0]),
             ),
         ), reads
 
@@ -6285,6 +6374,7 @@ def nbegm_one_asset_step(
         policy=env_policy,
         coh=liquid_grid + jnp.where(when_valid, subsidy_when, subsidy_otherwise),
         lowest_savings=savings_grid[0],
+        lowest_feasible_savings=lowest_feasible_savings,
     ), reads
 
 
@@ -6797,7 +6887,28 @@ def _kink_aware_interp(
     return jnp.where(
         query < grid[0],
         below,
-        jnp.interp(query, aug_grid[order], aug_values[order]),
+        _interp_feasible_links(
+            query=query, grid=aug_grid[order], values=aug_values[order]
+        ),
+    )
+
+
+def _interp_feasible_links(
+    *, query: FloatND, grid: Float1D, values: Float1D
+) -> FloatND:
+    """Interpolate `values`, reading `-inf` between nodes of which one is infeasible.
+
+    `jnp.interp` combines both ends of a link even at a node, so an infeasible
+    (`-inf`) end turns the read into NaN. A query exactly on a node reads that node.
+    """
+    upper = jnp.searchsorted(grid, query, side="right")
+    lower = jnp.clip(upper - 1, 0, grid.shape[0] - 1)
+    upper = jnp.clip(upper, 0, grid.shape[0] - 1)
+    is_infeasible = jnp.isneginf(values[lower]) | jnp.isneginf(values[upper])
+    return jnp.where(
+        is_infeasible,
+        jnp.where(query == grid[lower], values[lower], -jnp.inf),
+        jnp.interp(query, grid, values),
     )
 
 
@@ -6831,7 +6942,8 @@ def _bounded_limit_below(
     `prev_limit=None` leaves the stencil unbounded below.
 
     Falls back to the nearest in-interval node's value when fewer than two such
-    nodes exist, rather than extrapolating across the neighbouring discontinuity.
+    nodes exist, rather than extrapolating across the neighbouring discontinuity, and
+    when one of the two is infeasible (`-inf`), because their line has no slope.
     Two cliffs inside one grid cell leave that interval with no node at all; the
     read then stays at the last node strictly below `limit`, so the result is
     always a value from below the cliff even though the grid samples the
@@ -6850,7 +6962,7 @@ def _bounded_limit_below(
     lo = jnp.clip(jnp.maximum(last_below - 1, floor), 0, n - 1).astype(jnp.int32)
     lo = jnp.minimum(lo, hi)
     return jnp.where(
-        lo == hi,
+        (lo == hi) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
         values[hi],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
@@ -6871,7 +6983,8 @@ def _bounded_limit_above(
     `next_limit=None` leaves the stencil unbounded above.
 
     Falls back to the nearest in-interval node's value when fewer than two such
-    nodes exist, rather than extrapolating across the neighbouring discontinuity.
+    nodes exist, rather than extrapolating across the neighbouring discontinuity, and
+    when one of the two is infeasible (`-inf`), because their line has no slope.
     Two cliffs inside one grid cell leave that interval with no node at all; the
     read then stays at the first node strictly above `limit`, so the result is
     always a value from above the cliff even though the grid samples the
@@ -6891,7 +7004,7 @@ def _bounded_limit_above(
     hi = jnp.clip(jnp.minimum(first_above + 1, ceil), 0, n - 1).astype(jnp.int32)
     hi = jnp.maximum(hi, lo)
     return jnp.where(
-        lo == hi,
+        (lo == hi) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
         values[lo],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
@@ -7004,6 +7117,25 @@ def _next_segment_id(*, segment: Float1D, offset: float = 1.0) -> ScalarFloat:
     return jnp.where(jnp.isnan(segment_max), 0.0, segment_max) + offset
 
 
+def _lowest_feasible_node(continuation: FloatND) -> IntND:
+    """Index of the lowest savings node whose continuation is not `-inf`.
+
+    The savings axis is the last one. Without such a node the index is 0.
+    """
+    return jnp.argmax(~jnp.isneginf(continuation), axis=-1).astype(jnp.int32)
+
+
+def _lowest_feasible_savings(
+    *, savings_grid: Float1D, continuation: FloatND
+) -> FloatND:
+    """The lowest savings node whose continuation is not `-inf`, `inf` without one."""
+    return jnp.where(
+        jnp.all(jnp.isneginf(continuation), axis=-1),
+        jnp.inf,
+        savings_grid[_lowest_feasible_node(continuation)],
+    )
+
+
 def _savings_endpoint_corners(
     *,
     endog_grid: Float1D,
@@ -7017,12 +7149,28 @@ def _savings_endpoint_corners(
     first_segment: ScalarFloat,
     retain_saving: bool = False,
 ) -> _CandidateParts:
-    """Offer the lower and upper savings-grid endpoint candidates.
+    """Offer the best end of a feasible stretch of savings and the highest savings node.
 
-    The record reserves one segment identifier per endpoint, `len(segment)`.
+    The savings choice binds where a stretch of savings nodes with a feasible
+    continuation begins or ends (`_best_feasible_end`). Without infeasible nodes the
+    first corner is the lowest savings node at every point.
+
+    The record reserves one segment identifier per corner, `len(segment)`. The first
+    corner adds a fraction to its identifier, so that points with different savings
+    are not linked.
     """
     parts = _CandidateParts()
-    for offset, index in enumerate((0, -1)):
+    lowest_feasible = _lowest_feasible_node(continuation_at_savings)
+    best_end = _best_feasible_end(
+        coh=coh,
+        savings_grid=savings_grid,
+        continuation=continuation_at_savings,
+        preferences=preferences,
+        discount_factor=discount_factor,
+    )
+    segment_of_end = (best_end - lowest_feasible) / savings_grid.shape[0]
+    corners = ((best_end, segment_of_end), (-1, 1.0))
+    for index, offset in corners:
         corner = _fixed_savings_corner(
             endog_grid=endog_grid,
             coh=coh,
@@ -7047,18 +7195,70 @@ def _savings_endpoint_corners(
                 jnp.where(
                     jnp.isnan(corner[0]),
                     jnp.nan,
-                    jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
+                    jnp.asarray(first_segment + offset, dtype=corner[0].dtype),
                 ),
             ),
         )
     return parts
 
 
+def _best_feasible_end(
+    *,
+    coh: Float1D,
+    savings_grid: Float1D,
+    continuation: Float1D,
+    preferences: Preferences,
+    discount_factor: ScalarFloat,
+) -> Int1D:
+    """Index of the best end of a feasible stretch of savings nodes, per point.
+
+    Infeasible (`-inf`) nodes split the savings grid into stretches with a feasible
+    continuation. The Euler path does not cross from one stretch to the next, so the
+    choice can bind at the lowest and at the highest node of each. The highest node of
+    the grid is left out, because it is a corner of its own. The loop visits only the
+    ends above the lowest feasible node, so it does nothing without infeasible nodes.
+    """
+    n_nodes = savings_grid.shape[0]
+    feasible = ~jnp.isneginf(continuation)
+    edge = jnp.ones((1,), dtype=bool)
+    begins = feasible & ~jnp.concatenate([~edge, feasible[:-1]])
+    ends = feasible & ~jnp.concatenate([feasible[1:], edge])
+    end_nodes = jnp.nonzero(begins | ends, size=n_nodes, fill_value=n_nodes)[0]
+    end_nodes = end_nodes.astype(jnp.int32)
+    n_ends = jnp.sum(begins | ends)
+
+    def value_at(node: IntND) -> Float1D:
+        consumption = coh - savings_grid[node]
+        affords = affords_an_action(consumption)
+        utility = preferences.utility(jnp.where(affords, consumption, 1.0))
+        return jnp.where(
+            affords, utility + discount_factor * continuation[node], -jnp.inf
+        )
+
+    def visit(state: tuple[IntND, Float1D, Int1D]) -> tuple[IntND, Float1D, Int1D]:
+        k, best_value, best_node = state
+        value = value_at(end_nodes[k])
+        is_better = value > best_value
+        return (
+            k + 1,
+            jnp.where(is_better, value, best_value),
+            jnp.where(is_better, end_nodes[k], best_node),
+        )
+
+    lowest = _lowest_feasible_node(continuation)
+    _, _, best_node = jax.lax.while_loop(
+        lambda state: state[0] < n_ends,
+        visit,
+        (jnp.int32(1), value_at(lowest), jnp.full(coh.shape, lowest)),
+    )
+    return best_node
+
+
 def _fixed_savings_corner(
     *,
     endog_grid: Float1D,
     coh: Float1D,
-    savings: ScalarFloat,
+    savings: FloatND,
     preferences: Preferences,
     discount_factor: ScalarFloat,
     continuation: FloatND,
@@ -7084,6 +7284,7 @@ def _fixed_savings_corner(
     Args:
         endog_grid: Liquid points the corner is defined on.
         coh: Cash-on-hand at each of those points.
+        savings: Savings at the corner, one for all points or one per point.
         preferences: The regime's felicity, its marginal, and its inverse
             marginal, each a callable of one array.
         discount_factor: Discount factor.
@@ -7120,6 +7321,7 @@ def _publish_no_action_carry(
     policy: Float1D,
     coh: Float1D,
     lowest_savings: ScalarFloat,
+    lowest_feasible_savings: FloatND,
 ) -> tuple[Float1D, Float1D, Float1D]:
     """Publish the infeasible carry wherever a node's budget affords no action.
 
@@ -7133,8 +7335,13 @@ def _publish_no_action_carry(
     - policy NaN;
     - marginal zero.
 
-    NaN in the value stays reserved for a node that affords an action which no
-    live candidate brackets. A NaN budget decides nothing, so its channels pass
+    A node that affords the lowest savings node, but none with a feasible
+    continuation, has a consumption to choose but only savings nodes worth `-inf`. It
+    publishes the same carry, unless a candidate between the savings nodes gives it
+    a value.
+
+    NaN in the value stays reserved for a node that affords a feasible action which
+    no live candidate brackets. A NaN budget decides nothing, so its channels pass
     through unchanged rather than being turned into the carry.
 
     Args:
@@ -7143,6 +7350,8 @@ def _publish_no_action_carry(
         policy: Published consumption policy on the liquid grid.
         coh: True cash-on-hand at each liquid node.
         lowest_savings: The lowest savings node, `savings_grid[0]`.
+        lowest_feasible_savings: The lowest savings node with a feasible
+            continuation (`_lowest_feasible_savings`), one or one per liquid node.
 
     Returns:
         Tuple of the value, marginal, and policy, each carrying the contract at
@@ -7151,6 +7360,8 @@ def _publish_no_action_carry(
     """
     budget = coh - lowest_savings
     no_action = ~affords_an_action(budget) & ~jnp.isnan(budget)
+    affords_feasible = affords_an_action(coh - lowest_feasible_savings)
+    no_action = no_action | (jnp.isnan(value) & ~affords_feasible & ~jnp.isnan(budget))
     return (
         jnp.where(no_action, -jnp.inf, value),
         jnp.where(no_action, 0.0, marginal),
