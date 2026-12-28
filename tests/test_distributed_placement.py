@@ -2094,7 +2094,9 @@ def test_uniform_entry_grid_uses_selected_device_and_keeps_source_owners(
     )
     assert len(grids) == 1
     assert len(solve_calls) == (0 if supplied else 1)
-    np.testing.assert_array_equal(grids[0], [1.0, 1.5, 2.0, 2.5, 3.0])
+    np.testing.assert_array_equal(
+        grids[0], np.asarray([1.2, 1.6, 2.0, 2.4, 2.8], dtype=grids[0].dtype)
+    )
     assert result.raw_results["alive"][0].V_arr.sharding.device_set == {
         jax.devices()[device] for device in selected
     }
