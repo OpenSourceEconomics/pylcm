@@ -6953,10 +6953,12 @@ def _bounded_limit_below(
     else:
         floor = jnp.sum(grid <= prev_limit if owns_limit_node else grid < prev_limit)
     hi = jnp.clip(last_below, 0, n - 1).astype(jnp.int32)
-    lo = jnp.clip(jnp.maximum(last_below - 1, floor), 0, n - 1).astype(jnp.int32)
+    # The row of a regime with jumps can repeat a node; two equal nodes have no slope.
+    previous = jnp.sum(grid < grid[hi]) - 1
+    lo = jnp.clip(jnp.maximum(previous, floor), 0, n - 1).astype(jnp.int32)
     lo = jnp.minimum(lo, hi)
     return jnp.where(
-        (lo == hi) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
+        (grid[lo] == grid[hi]) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
         values[hi],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )
@@ -6995,10 +6997,12 @@ def _bounded_limit_above(
         in_interval = grid < next_limit if owns_limit_node else grid <= next_limit
         ceil = jnp.sum(in_interval) - 1
     lo = jnp.clip(first_above, 0, n - 1).astype(jnp.int32)
-    hi = jnp.clip(jnp.minimum(first_above + 1, ceil), 0, n - 1).astype(jnp.int32)
+    # The row of a regime with jumps can repeat a node; two equal nodes have no slope.
+    following = jnp.sum(grid <= grid[lo])
+    hi = jnp.clip(jnp.minimum(following, ceil), 0, n - 1).astype(jnp.int32)
     hi = jnp.maximum(hi, lo)
     return jnp.where(
-        (lo == hi) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
+        (grid[lo] == grid[hi]) | jnp.isneginf(values[lo]) | jnp.isneginf(values[hi]),
         values[lo],
         _extrapolate(grid=grid, values=values, lower=lo, upper=hi, target=limit),
     )

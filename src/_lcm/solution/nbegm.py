@@ -1157,8 +1157,18 @@ class NBEGM(OneMarginSolver):
         }
         query_slots_by_period = {}
         reader_capabilities = {}
-        query_template = (
-            None
+        n_boundaries = sum(
+            len(constraint.program.surfaces) for constraint in feasibility_constraints
+        )
+        carry_template = (
+            _build_nbegm_feasibility_carry_template(
+                liquid_grid=liquid_grid,
+                n_boundaries=n_boundaries,
+                n_jumps=_n_single_liquid_jumps(
+                    schedule_spec=schedule_discrete_spec or schedule_spec,
+                    has_case_pieces=case_spec is not None,
+                ),
+            )
             if current_model is None
             else _build_nbegm_query_carry_template(
                 context=context, model=current_model, retain_policy=False
@@ -1242,9 +1252,6 @@ class NBEGM(OneMarginSolver):
             else "case"
         )
         grouped_param_checks: list[ParamCheck] = []
-        n_boundaries = sum(
-            len(constraint.program.surfaces) for constraint in feasibility_constraints
-        )
         for period, target in sorted(period_to_target.items()):
             # Resolved first: it refuses a target that does not carry the liquid state.
             next_liquid_grid = target_period_grid(
@@ -1329,9 +1336,7 @@ class NBEGM(OneMarginSolver):
                 ),
                 next_liquid_grid=next_liquid_grid,
                 publishes_breakpoints=n_boundaries > 0,
-                query_template=None
-                if query_template is None
-                else query_template.query_data,
+                query_template=carry_template.query_data,
                 own_bound_specs=_nbegm_own_bound_specs(
                     floor=current_floor, bound=bound.post_decision_bound
                 ),
@@ -1347,11 +1352,7 @@ class NBEGM(OneMarginSolver):
                 kernel = _with_nbegm_scalar_output_roles(
                     kernel=kernel,
                     liquid_grid=liquid_grid,
-                    carry_template=query_template
-                    if query_template is not None
-                    else _build_nbegm_feasibility_carry_template(
-                        liquid_grid=liquid_grid, n_boundaries=n_boundaries
-                    ),
+                    carry_template=carry_template,
                     own_bound_count=int(current_floor is not None),
                     query_status_count=len(child_slots),
                 )
@@ -1360,15 +1361,11 @@ class NBEGM(OneMarginSolver):
             period_kernels=frozendict(period_kernels),
             period_group_keys=frozendict(period_group_keys),
             continuation_spec=EGMContinuationSpec(
-                template=_build_nbegm_feasibility_carry_template(
-                    liquid_grid=liquid_grid,
-                    n_boundaries=n_boundaries,
-                )
-                if query_template is None
-                else query_template,
+                template=carry_template,
                 layout=replace(
                     self.egm_continuation_layout,
-                    rows_share_state_grid=n_boundaries == 0 and current_model is None,
+                    rows_share_state_grid=current_model is None
+                    and carry_template.endog_grid.shape == liquid_grid.shape,
                     query_spec=None
                     if current_model is None
                     else current_model.authority,
@@ -2038,7 +2035,7 @@ class _ResolvedNBEGMFeasibility:
     """Whether every interval satisfies every compiled predicate."""
 
     boundary_values: Float1D
-    """Topology-relevant feasibility thresholds, sorted and NaN-padded."""
+    """Thresholds with a value on each side, sorted and NaN-padded."""
     carry_boundary_values: Float1D
     """Distinct topology-relevant thresholds published to the parent."""
 
@@ -2066,8 +2063,13 @@ def _resolve_nbegm_feasibility(
     schedule_breakpoints: Float1D,
     schedule_kinds: tuple[str, ...],
     params: EconFunctionKwargs,
+    publishes_jumps: bool = False,
 ) -> _ResolvedNBEGMFeasibility:
-    """Resolve one owner-aware partition and evaluate every interval predicate."""
+    """Resolve one owner-aware partition and evaluate every interval predicate.
+
+    With `publishes_jumps` the jumps of the schedule are boundaries as well, so that
+    the row holds the value on both sides of each.
+    """
     schedule_sources = tuple(
         AxisBoundary(
             value=value,
@@ -2108,15 +2110,23 @@ def _resolve_nbegm_feasibility(
         }
         feasible = feasible & constraint.predicate(**arguments)
 
-    if feasibility_sources:
+    two_sided_sources = (
+        *(
+            source
+            for source, kind in zip(schedule_sources, schedule_kinds, strict=True)
+            if publishes_jumps and kind == "jump"
+        ),
+        *feasibility_sources,
+    )
+    if two_sided_sources:
         unsorted_values = jnp.stack(
             [
                 jnp.asarray(source.value, dtype=liquid.dtype)
-                for source in feasibility_sources
+                for source in two_sided_sources
             ]
         )
         unsorted_owner_is_right = jnp.asarray(
-            [source.owner == "right" for source in feasibility_sources],
+            [source.owner == "right" for source in two_sided_sources],
             dtype=jnp.bool_,
         )
         order = canonical_boundary_order(
@@ -2170,7 +2180,7 @@ def _augment_liquid_for_feasibility(
     """Add the exact owner and the adjacent open-side point at each boundary.
 
     The solve sees a weakly ascending query grid containing both representable
-    sides of every topology-relevant feasibility threshold. A threshold is
+    sides of every topology-relevant threshold. A threshold is
     relevant when both its exact value and its ownership-selected open-side
     neighbour lie on the closed state domain. Other declarations occupy
     fixed-shape padding slots at the upper grid endpoint; their published
@@ -2199,8 +2209,8 @@ def _augment_liquid_for_feasibility(
     open_base = jnp.where(finite, boundary, liquid[-1])
     open_side = jnp.where(
         feasibility.boundary_owner_is_right,
-        jnp.nextafter(open_base, -jnp.inf),
-        jnp.nextafter(open_base, jnp.inf),
+        -next_liquid_above(-open_base),
+        next_liquid_above(open_base),
     )
     open_side = jnp.where(finite, open_side, liquid[-1])
     concatenated = jnp.concatenate((liquid, exact_slot, open_side))
@@ -2208,14 +2218,46 @@ def _augment_liquid_for_feasibility(
     return concatenated[order], jnp.argsort(order).astype(jnp.int32)
 
 
+def _n_single_liquid_jumps(
+    *,
+    schedule_spec: _NBEGMScheduleSpec | _NBEGMScheduleDiscreteSpec | None,
+    has_case_pieces: bool,
+) -> int:
+    """Count the declared jumps of a budget; two case pieces meet at one."""
+    if schedule_spec is None:
+        return int(has_case_pieces)
+    return schedule_spec.breakpoint_kinds.count("jump")
+
+
+def _augment_liquid_for_jumps(
+    *, liquid: Float1D, cuts: Float1D, kinds: tuple[str, ...], publishes_jumps: bool
+) -> tuple[Float1D, IntND]:
+    """Add the points on both sides of each jump; see `_augment_liquid_for_feasibility`.
+
+    The parent reads the value of the interval between two jumps from these points, also
+    if no liquid grid point lies inside.
+    """
+    return _augment_liquid_for_feasibility(
+        liquid=liquid,
+        feasibility=_resolve_nbegm_feasibility(
+            constraints=(),
+            liquid=liquid,
+            schedule_breakpoints=cuts,
+            schedule_kinds=kinds,
+            params=frozendict({}),
+            publishes_jumps=publishes_jumps,
+        ),
+    )
+
+
 def _build_nbegm_feasibility_carry_template(
-    *, liquid_grid: Float1D, n_boundaries: int
+    *, liquid_grid: Float1D, n_boundaries: int, n_jumps: int
 ) -> EGMCarry:
-    """Build the fixed-shape carry used by one-sided feasibility boundaries."""
+    """Build the fixed-shape carry with a value on both sides of each boundary."""
     row = jnp.concatenate(
         (
             liquid_grid,
-            jnp.repeat(liquid_grid[-1:], repeats=2 * n_boundaries),
+            jnp.repeat(liquid_grid[-1:], repeats=2 * (n_boundaries + n_jumps)),
         )
     )
     return EGMCarry(
@@ -3525,10 +3567,20 @@ class _NBEGMCaseCore:
             }
         )
         asset_limit = case_spec.threshold_resolver(param_pool)
+        query_liquid, unsort = _augment_liquid_for_jumps(
+            liquid=liquid,
+            cuts=jnp.atleast_1d(
+                asset_limit
+                if case_spec.equality_owner == "otherwise"
+                else next_liquid_above(asset_limit)
+            ),
+            kinds=("jump",),
+            publishes_jumps=not self.retain_query,
+        )
         step, step_reads = nbegm_one_asset_step(
             next_value=next_value,
             next_marginal=next_marginal,
-            liquid_grid=liquid,
+            liquid_grid=query_liquid,
             next_liquid_grid=next_liquid_grid,
             savings_grid=self.savings_grid
             if effective_savings_grid is None
@@ -3547,8 +3599,9 @@ class _NBEGMCaseCore:
         )
         reads = (*reads, *step_reads)
         value, marginal, _policy = step[:3]
+        value_at_liquid = value[unsort][: liquid.shape[0]]
         carry = EGMCarry(
-            endog_grid=liquid,
+            endog_grid=query_liquid,
             value=value,
             marginal_utility=marginal,
             taste_shock_scale=jnp.asarray(0.0, dtype=value.dtype),
@@ -3558,9 +3611,9 @@ class _NBEGMCaseCore:
         )
         if source_bound_status is not None:
             return BoundedResult(
-                output=(value, carry), bound_status=(source_bound_status,)
+                output=(value_at_liquid, carry), bound_status=(source_bound_status,)
             ), reads
-        return (value, carry), reads
+        return (value_at_liquid, carry), reads
 
 
 def _fail_if_discrete_action_feeds_continuation(
@@ -6884,6 +6937,7 @@ class _NBEGMContinuousCore:
             schedule_breakpoints=breakpoints,
             schedule_kinds=kinds,
             params=param_pool,
+            publishes_jumps=not self.retain_query,
         )
         query_liquid, unsort = _augment_liquid_for_feasibility(
             liquid=liquid,
@@ -11222,6 +11276,12 @@ class _NBEGMScheduleDiscreteCore:
             else self.interval_recipe.evaluate_preimages(frozendict(params))[0],
         )
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
+        query_liquid, unsort = _augment_liquid_for_jumps(
+            liquid=liquid,
+            cuts=breakpoints,
+            kinds=spec.breakpoint_kinds,
+            publishes_jumps=not self.retain_query,
+        )
 
         values: list[Float1D] = []
         marginals: list[Float1D] = []
@@ -11248,7 +11308,7 @@ class _NBEGMScheduleDiscreteCore:
             step, step_reads = _solve_cliffed_budget(
                 next_value=next_value,
                 next_marginal=next_marginal,
-                liquid=liquid,
+                liquid=query_liquid,
                 next_liquid_grid=next_liquid_grid,
                 savings_grid=self.savings_grid
                 if effective_savings_grid is None
@@ -11281,8 +11341,9 @@ class _NBEGMScheduleDiscreteCore:
             marginal_stack=jnp.stack(marginals),
             taste_shock_scale=self.taste_shock_scale,
         )
+        value_at_liquid = value[unsort][: liquid.shape[0]]
         carry = EGMCarry(
-            endog_grid=liquid,
+            endog_grid=query_liquid,
             value=value,
             marginal_utility=marginal,
             taste_shock_scale=jnp.asarray(self.taste_shock_scale, dtype=value.dtype),
@@ -11302,9 +11363,9 @@ class _NBEGMScheduleDiscreteCore:
             )
         if source_bound_status is not None:
             return BoundedResult(
-                output=(value, carry), bound_status=(source_bound_status,)
+                output=(value_at_liquid, carry), bound_status=(source_bound_status,)
             ), reads
-        return (value, carry), reads
+        return (value_at_liquid, carry), reads
 
 
 def _build_nbegm_discrete_core(

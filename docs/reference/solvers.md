@@ -668,7 +668,8 @@ A choice may lead to liquid wealth outside the next period's liquid grid. Below 
 grid point NBEGM continues the value along the first segment of the grid, also when a
 declared jump lies below that point. There are two exceptions. If one of the first two
 points is infeasible, the first value is held. The first value is also held if liquid
-wealth is the only state and a declared jump lies between the first two points or on the second; values
+wealth is the only state, a declared jump lies between the first two points or on the
+second, and the next regime is terminal or solved by `GridSearch`; values
 are then too high for agents who choose to land below the grid, so put a grid point
 between the first point and the jump. With a further state, NBEGM follows the first
 segment across the jump. Above the last grid point the last value is held. Start the
@@ -684,6 +685,32 @@ with `GridSearch` on the same savings points. Second, if an infeasible region li
 two neighbouring savings points, NBEGM can choose savings inside it, and the value is too
 high. Choose `savings_grid` so that neighbouring points lead to liquid wealth at most one
 step of the next period's liquid grid apart.
+
+NBEGM keeps the value on both sides of each jump that a regime declares. An earlier NBEGM
+regime can therefore save into an interval between two jumps, also if no liquid grid
+point lies inside. If the earlier regime has a further state and a jump-free budget, a
+point of its `savings_grid` must lead into the interval. A regime solved by `GridSearch`
+reads the next value at the liquid grid points only, so an interval without a grid point
+stays invisible to it. NBEGM does not keep both sides if liquid wealth is the only state
+and the borrowing limit is given as a function; values can then be too low near jumps.
+
+If liquid wealth is the only state, NBEGM must also know where the value of the *next*
+regime jumps upward. Otherwise it does not consider saving just enough to get above the
+jump. The value is then much too low, also with finer grids, and there is no error or
+warning. This holds for every kind of next regime, for example a terminal regime with a
+bonus above a wealth limit. There are three remedies:
+
+- Declare the jump in the budget of the regime that decides, not only in the next one.
+  Use a breakpoint with `kind="jump"` and the threshold in terms of next period's liquid
+  wealth. The budget itself need not change there: a term such as `0.0 * limit` makes the
+  function read the threshold. This works for a next regime that is terminal or is solved
+  by `NBEGM` or `GridSearch`, whether or not that regime declares the jump.
+- Give the regime a further state, if its own budget has no declared jump. NBEGM then
+  compares all points of `savings_grid`. With a declared jump in its budget it does not.
+- Solve the regime with `GridSearch`.
+
+The last two remedies read the next value linearly between grid points. Put a liquid grid
+point on the threshold and one close below it. `DCEGM` misses such a jump as well.
 
 Named current-IID shocks in an NB-EGM regime are solved on the node-state axis; see
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
