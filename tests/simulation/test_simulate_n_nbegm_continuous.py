@@ -5,15 +5,36 @@ finite action grid, recover consumption from the conditional inner policies,
 and remain deterministic without taste shocks.
 """
 
+from pathlib import Path
+from typing import Unpack
+
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 import pytest
 from jax import config as jax_config
+from pandas.testing import assert_frame_equal
 
-from lcm import LinSpacedGrid
+from _lcm.simulation.chunk_admission import PreparedSimulationChunks
+from _lcm.simulation.chunk_planning import SimulationChunkPlan
+from _lcm.simulation.host_operations import ProfiledSimulationOperations
+from _lcm.simulation.memory import SimulationMemory
+from _lcm.simulation.residency import DeviceBufferFootprint
+from _lcm.simulation.simulate import _nested_replay_body
+from lcm import ExecutionConfig, LinSpacedGrid, Model
+from lcm.exceptions import ExecutionPlanningError
+from lcm.persistence import load_solution, save_solution
+from lcm.solver_api import SolutionResult
 from lcm.solvers import AdaptiveOuterMesh
-from lcm.typing import ContinuousState, FloatND, UserInitialConditions
+from lcm.typing import (
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    UserFunction,
+    UserInitialConditions,
+)
+from tests.simulation._callback_types import ProducerAdmission
 from tests.simulation.test_nnbegm_candidate_ranking import _record_canonical_q_batching
 from tests.test_models import n_nbegm_toy as toy
 
@@ -242,6 +263,227 @@ def test_nested_replay_scores_canonical_q_once_on_the_read_winner(
     )
     assert calls
     assert all(actions == states for actions, states, _ in calls), calls
-    # Concrete here: the nested replay passes each period as a host-built int32.
-    periods = [int(period) for _, _, period in calls]
-    assert len(periods) == len(set(periods)), calls
+    # One regime-period replays, as one compiled program that is traced once.
+    assert len(calls) == 1, calls
+
+
+# A coarse mesh: these tests compare a budgeted with an unbudgeted run, so the
+# outer search need not converge.
+_COARSE_MESH = AdaptiveOuterMesh(
+    initial_grid=LinSpacedGrid(start=0.0, stop=20.0, n_points=5),
+    max_nodes=17,
+    max_refinement_rounds=2,
+    value_atol=1e-4,
+    value_rtol=1e-4,
+    golden_iterations=12,
+    fail_closed=False,
+)
+_AMPLE_BUDGET = 2**32
+
+
+def _depreciated_stock(
+    *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
+) -> ContinuousAction:
+    """The stock chosen this period when a tenth of the old stock is lost."""
+    return 0.9 * illiquid + illiquid_investment
+
+
+def _coarse_model(
+    *,
+    budget: int | None,
+    agent_width: int,
+    outer_post_decision_function: UserFunction | None = None,
+) -> Model:
+    return toy.build_model(
+        variant="n_nbegm",
+        n_periods=3,
+        outer_search=_COARSE_MESH,
+        outer_post_decision_function=outer_post_decision_function,
+        execution_config=ExecutionConfig(
+            device_memory_bytes=budget, axis_widths={"agent": agent_width}
+        ),
+    )
+
+
+def _coarse_panel(
+    *,
+    model: Model,
+    solution: SolutionResult | None,
+    initial_conditions: UserInitialConditions,
+) -> pd.DataFrame:
+    return model.simulate(
+        params=_PARAMS,
+        initial_conditions=dict(initial_conditions),
+        solution=solution,
+        log_level="off",
+        seed=42,
+    ).to_dataframe()
+
+
+def _record_replays_and_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[list[jax.stages.Compiled], list[SimulationChunkPlan]]:
+    """Observe each dispatched nested replay and the chunk plan it runs under."""
+    replays: list[jax.stages.Compiled] = []
+    plans: list[SimulationChunkPlan] = []
+    admit_producer = ProfiledSimulationOperations.admit_producer
+    require_chunk = PreparedSimulationChunks.require_chunk
+
+    def observe_producer(
+        self: ProfiledSimulationOperations, **call: Unpack[ProducerAdmission]
+    ) -> jax.stages.Compiled:
+        executable = admit_producer(self, **call)
+        if getattr(call["function"], "func", None) is _nested_replay_body:
+            replays.append(executable)
+        return executable
+
+    # keyword-only-exempt: library-callback=Python.descriptor_binding
+    def observe_chunk(
+        self: PreparedSimulationChunks,
+        *,
+        memory: SimulationMemory,
+        completed_setup: DeviceBufferFootprint | None = None,
+    ) -> None:
+        plans.append(self.plan)
+        require_chunk(self, memory=memory, completed_setup=completed_setup)
+
+    monkeypatch.setattr(
+        ProfiledSimulationOperations, "admit_producer", observe_producer
+    )
+    monkeypatch.setattr(PreparedSimulationChunks, "require_chunk", observe_chunk)
+    return replays, plans
+
+
+def test_a_budget_leaves_the_nested_replay_panel_unchanged(tmp_path: Path) -> None:
+    """One solution gives the same panel bit for bit with and without a budget.
+
+    Both panels start from the budgeted solution, because a budgeted solve may use
+    other block widths and then differs from an unbudgeted one by rounding. Some
+    agents take the continuous-outer read, so the panel compares it. A fresh budgeted
+    model whose first call is `simulate` gives the same panel.
+    """
+    budgeted = _coarse_model(budget=_AMPLE_BUDGET, agent_width=2)
+    solution = budgeted.solve(params=_PARAMS, log_level="off")
+    path = save_solution(solution=solution, path=tmp_path / "solution.lcm")
+    expected = _coarse_panel(
+        model=_coarse_model(budget=None, agent_width=2),
+        solution=load_solution(path=path),
+        initial_conditions=_INITIAL,
+    )
+
+    alive = expected.query("regime_name == 'alive'")
+    assert not alive["nested_policy_fallback"].astype(bool).all()
+    split = _coarse_panel(
+        model=budgeted, solution=solution, initial_conditions=_INITIAL
+    )
+    automatic = _coarse_panel(
+        model=_coarse_model(budget=_AMPLE_BUDGET, agent_width=2),
+        solution=None,
+        initial_conditions=_INITIAL,
+    )
+    assert_frame_equal(split, expected, check_exact=True)
+    assert_frame_equal(automatic, expected, check_exact=True)
+
+
+def test_chunk_admission_profiles_every_nested_replay_it_dispatches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each replay runs an executable the admitted chunk plan has already sized.
+
+    The stage's bytes cover at least the published policy the replay reads.
+    """
+    model = _coarse_model(budget=_AMPLE_BUDGET, agent_width=2)
+    solution = model.solve(params=_PARAMS, log_level="off")
+    largest_policy = max(
+        sum(leaf.nbytes for leaf in jax.tree.leaves(policy))
+        for policy in solution.replay_artifacts.values()
+    )
+    replays, plans = _record_replays_and_plans(monkeypatch)
+
+    _coarse_panel(model=model, solution=solution, initial_conditions=_INITIAL)
+
+    stages = [
+        stage for stage in plans[0].profile.stages if stage.name == "core:nested_replay"
+    ]
+    # Two living periods; five agents in chunks of two.
+    assert len(stages) == 2
+    assert len(replays) == 2 * 3
+    assert {id(replay) for replay in replays} == {
+        id(stage.executable) for stage in stages
+    }
+    assert max(stage.reservation_bytes for stage in stages) >= largest_policy
+
+
+def test_nested_replay_is_admitted_at_its_bound_and_refused_one_byte_below(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bytes a plan requires are the smallest budget that admits it.
+
+    One byte less is refused with an error that names the budget, before any
+    replay runs. The agent width is fixed, so no narrower chunk can fit instead.
+    """
+    n_agents = 4096
+    initial_conditions = {
+        "wealth": jnp.linspace(1.0, 29.0, n_agents),
+        "illiquid": jnp.linspace(19.0, 1.0, n_agents),
+        "age": jnp.full(n_agents, 20.0),
+        "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
+    }
+    replays, plans = _record_replays_and_plans(monkeypatch)
+    ample = _coarse_model(budget=_AMPLE_BUDGET, agent_width=n_agents)
+    expected = _coarse_panel(
+        model=ample,
+        solution=ample.solve(params=_PARAMS, log_level="off"),
+        initial_conditions=initial_conditions,
+    )
+    (required,) = plans[0].required_bytes.values()
+
+    exact = _coarse_model(budget=required, agent_width=n_agents)
+    actual = _coarse_panel(
+        model=exact,
+        solution=exact.solve(params=_PARAMS, log_level="off"),
+        initial_conditions=initial_conditions,
+    )
+    assert_frame_equal(actual, expected, check_exact=True)
+
+    below = _coarse_model(budget=required - 1, agent_width=n_agents)
+    solution = below.solve(params=_PARAMS, log_level="off")
+    replays.clear()
+    with pytest.raises(ExecutionPlanningError, match=f"{required - 1} bytes"):
+        _coarse_panel(
+            model=below, solution=solution, initial_conditions=initial_conditions
+        )
+    assert not replays
+
+
+def test_selling_a_depreciated_stock_completely_is_not_a_fallback() -> None:
+    """An agent who wants no durable stock gets the off-grid choice, not the grid's.
+
+    In the last living period the stock has no later use beyond its bequest, so
+    poor agents sell all of it. Zero is an endpoint of the outer mesh, where the
+    replay requires the declared law to reach the target exactly. The law
+    `0.9 * stock + investment` reaches it if the product is rounded before the sum,
+    and misses it by a rounding error if both are fused into one operation.
+    """
+    n_agents = 200
+    model = _coarse_model(
+        budget=None,
+        agent_width=n_agents,
+        outer_post_decision_function=_depreciated_stock,
+    )
+    panel = _coarse_panel(
+        model=model,
+        solution=model.solve(params=_PARAMS, log_level="off"),
+        initial_conditions={
+            "wealth": jnp.linspace(0.5, 3.0, n_agents),
+            "illiquid": jnp.linspace(0.1, 19.0, n_agents),
+            "age": jnp.full(n_agents, 20.0),
+            "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
+        },
+    )
+
+    alive = panel.query("regime_name == 'alive'")
+    next_stock = 0.9 * alive["illiquid"] + alive["illiquid_investment"]
+    sold_out = next_stock.abs() < 1e-5
+    assert sold_out.any()
+    assert not alive["nested_policy_fallback"].astype(bool).any()

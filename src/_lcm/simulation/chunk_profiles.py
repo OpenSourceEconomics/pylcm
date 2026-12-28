@@ -13,6 +13,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import EGMSimPolicy, NBEGMGridPolicy, NNBEGMSimPolicy
 from _lcm.engine import Regime, StateActionSpace
 from _lcm.execution.core_program import ValueRead
@@ -151,7 +152,7 @@ lazy from _lcm.simulation.simulate import (
     _first_row_without_candidate,
 )
 
-type _FiniteRankOutput = tuple[
+type _ReplayedDecision = tuple[
     frozendict[str, jax.ShapeDtypeStruct], jax.ShapeDtypeStruct, jax.ShapeDtypeStruct
 ]
 
@@ -518,7 +519,7 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     family="policy_rank",
                 )
                 rank_outputs = tree_tuple(ranked)
-                actions, value, fallback = cast("_FiniteRankOutput", rank_outputs[:3])
+                actions, value, fallback = cast("_ReplayedDecision", rank_outputs[:3])
                 _, inventory = inventory.operation(
                     function=_first_row_without_candidate,
                     arguments=frozendict({"value": value, "in_regime": mask}),
@@ -589,12 +590,22 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                         agent_outputs=True,
                     )
                     value = cast("jax.ShapeDtypeStruct", broadcast_value)
-                fallback, inventory = inventory.operation(
-                    function=_empty_fallback,
-                    arguments=frozendict({"mask": mask}),
-                    agent_arg_names=("mask",),
-                    agent_outputs=True,
-                )
+                if "nested_replay" in cores:
+                    replayed, inventory = _record_core(
+                        inventory=inventory,
+                        profile=cores["nested_replay"],
+                        family="nested_replay",
+                    )
+                    actions, value, fallback = cast(
+                        "_ReplayedDecision", tree_tuple(replayed)[:3]
+                    )
+                else:
+                    fallback, inventory = inventory.operation(
+                        function=_empty_fallback,
+                        arguments=frozendict({"mask": mask}),
+                        agent_arg_names=("mask",),
+                        agent_outputs=True,
+                    )
             record = (
                 value,
                 actions,
@@ -1563,17 +1574,19 @@ def _host_outside_device_ceiling(
 def _policy_read_sources(
     *, policies: StoredPolicies | None, period: int
 ) -> frozendict[ValueArtifactAddress, jax.Array | jax.ShapeDtypeStruct]:
-    """Index canonical retained finite leaves by the actual period-owner addresses.
+    """Index canonical retained policy leaves by the actual period-owner addresses.
 
     A policy kept off the device arrives as its planning stand-in, with a shape
     for each leaf on the placement a read copies it to.
     """
     sources = {}
     for name, policy in (policies or frozendict()).get(period, frozendict()).items():
-        if not isinstance(policy, NNBEGMSimPolicy | EGMSimPolicy | NBEGMGridPolicy):
+        if not isinstance(
+            policy,
+            NNBEGMSimPolicy | NestedEGMSimPolicy | EGMSimPolicy | NBEGMGridPolicy,
+        ):
             raise ExecutionPlanningError(
-                "Chunk policy copies require a finite, flat EGM or NB-EGM payload "
-                "schema."
+                "Chunk policy copies require a built-in simulation policy."
             )
         leaves = jax.tree.leaves(policy)
         if not all(

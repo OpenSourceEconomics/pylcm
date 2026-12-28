@@ -116,3 +116,26 @@ def test_admission_preserves_every_public_finite_replay_column(
         )
         frames.append(result.to_dataframe(use_categorical_codes=True))
     assert_frame_equal(frames[0], frames[1], check_exact=True)
+
+
+@pytest.mark.parametrize("discrete", [False, True])
+def test_budgeted_simulate_solves_a_finite_policy_itself(*, discrete: bool) -> None:
+    """One budgeted call returns the panel of a solve followed by a simulation.
+
+    Each route has its own model, so the single call prepares its replay checks
+    itself instead of finding those of an earlier solve.
+    """
+    panels = []
+    for solve_first in (True, False):
+        model, params, initial = _inputs(discrete=discrete, budget=2**32)
+        solution = model.solve(params=params, log_level="off") if solve_first else None
+        panels.append(
+            model.simulate(
+                params=params,
+                solution=solution,
+                initial_conditions=initial,
+                log_level="off",
+                seed=17,
+            ).to_dataframe()
+        )
+    assert_frame_equal(panels[1], panels[0], check_exact=True)

@@ -5,6 +5,20 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NNBEGM` with `AdaptiveOuterMesh` simulates under a device-memory budget
+
+- `simulate` now accepts a device-memory budget for regimes solved by `NNBEGM` with
+  `AdaptiveOuterMesh`. It used to stop with an error that told the user to switch the
+  budget off. The budget covers the read of the solved policy. From the same solution,
+  the simulated panel equals the one without a budget. A budget that is too small still
+  stops with an error before the first agents are simulated.
+- `simulate` without a `solution` now also works under a budget for `NNBEGM` with a
+  finite outer grid. It used to stop unless the same model had been solved before.
+- The simulation of `AdaptiveOuterMesh` policies is now compiled. Simulated choices can
+  change by rounding, within the accuracy of the search over the outer choice.
+- Two cases stay refused under a budget: an `NNBEGM` solution that comes from another
+  model instance or from disk, and a regime with an external replay reader.
+
 ### `NBEGM` values at and next to a jump
 
 - `NBEGM` gave too low a value at a grid point on a declared jump, or close to it, if

@@ -136,7 +136,7 @@ class OuterPolicyBank:
 
 def _flatten_outer_policy_bank(
     bank: OuterPolicyBank,
-) -> tuple[tuple[Float1D, EGMSimPolicy], None]:
+) -> tuple[tuple[PytreeChild, EGMSimPolicy], None]:
     return (bank.outer_nodes, bank.policies), None
 
 
