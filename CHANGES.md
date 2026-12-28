@@ -5,6 +5,41 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Grid points are the round numbers you write
+
+- **Results change slightly.** The points of `LinSpacedGrid`, `LogSpacedGrid`,
+  `PiecewiseLinSpacedGrid` and `PiecewiseLogSpacedGrid` are now computed from the
+  decimal numbers you write and rounded once. Many points move by one rounding step, so
+  the last digits of existing results change.
+- **Some results change by more.** A point that should be a round number used to lie one
+  rounding step off in about a third of the cases. A constraint such as
+  `savings >= 0.9` could then exclude the grid point 0.9, and a constraint such as
+  `assets >= 0` could make the grid point at zero infeasible. Such models now find the
+  better choice. Solve them again.
+- A solution saved with an earlier version no longer matches its model. Solve the model
+  again.
+- A value on a grid point now always reads the value function at that point alone. It
+  could read `-inf` because of rounding if no choice was feasible at the grid point next
+  to it. A value that differs from a grid point only by rounding counts as on it.
+- `UniformIIDProcess` and equally spaced `NormalIIDProcess` nodes with fixed parameters
+  are computed in the same way. Parameters supplied at run time are not known as decimal
+  numbers; nodes from them can still lie one rounding step off.
+
+### `UniformIIDProcess` uses midpoints
+
+- **Results change** in every model with `UniformIIDProcess`, or with a shock group that
+  uses `EqualSpacedUniform`. The nodes are now the midpoints of `n_points` equal cells.
+  They used to include both ends of the interval, which overstated the variance of the
+  shock in the solution, by 50 percent with 5 points. The variance is now 4 percent too
+  small with 5 points. The simulation still draws from the whole interval.
+- With one node, `UniformIIDProcess` now uses the middle of the interval. It used
+  `start`.
+- With `simulated_draws="nodes"`, the simulated values are the new nodes.
+- A transition that enters the process at a chosen value has to name a value between the
+  first and the last node. `start` and `stop` are no longer nodes, so entering there is
+  now an error.
+- If you passed a shorter interval for the solution to correct the variance, remove it.
+
 ### `simulate` uses the consumption function that `EGM` solved
 
 - In regimes solved by `EGM`, simulated consumption used to be a point of the action

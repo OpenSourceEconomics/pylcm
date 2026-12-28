@@ -74,7 +74,7 @@ def _code_predicate(z_code: DiscreteState) -> BoolND:
 
 
 def _uniform() -> UniformIIDProcess:
-    return UniformIIDProcess(n_points=3, start=-1.0, stop=1.0, simulated_draws="nodes")
+    return UniformIIDProcess(n_points=3, start=-1.5, stop=1.5, simulated_draws="nodes")
 
 
 def _tauchen() -> TauchenAR1Process:

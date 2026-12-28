@@ -44,8 +44,8 @@ from _lcm.grids.piecewise import (
     PiecewisePointCounts,
     piecewise_coordinate,
     piecewise_grid_fields,
-    piecewise_nodes,
 )
+from _lcm.typing import ReadOnlyHostArray
 from lcm.characteristics import category_with, characteristics
 from lcm.exceptions import GridInitializationError
 from lcm.typing import (
@@ -101,17 +101,11 @@ class LinSpacedGrid(UniformContinuousGrid):
             start=float(start),
             stop=float(stop),
             n_points=n_points,
-            requires_positive_start=False,
+            logarithmic=False,
             off_grid=off_grid,
         )
         for field in dataclasses.fields(fields):
             object.__setattr__(self, field.name, getattr(fields, field.name))
-
-    def to_jax(self) -> Float1D:
-        """Convert the grid to a Jax array."""
-        return grid_coordinates.linspace(
-            start=self._start, stop=self._stop, n_points=self.n_points
-        )
 
     def get_coordinate(self, value: FloatND) -> FloatND:
         """Return the generalized coordinate of a value in the grid."""
@@ -147,17 +141,11 @@ class LogSpacedGrid(UniformContinuousGrid):
             start=float(start),
             stop=float(stop),
             n_points=n_points,
-            requires_positive_start=True,
+            logarithmic=True,
             off_grid=off_grid,
         )
         for field in dataclasses.fields(fields):
             object.__setattr__(self, field.name, getattr(fields, field.name))
-
-    def to_jax(self) -> Float1D:
-        """Convert the grid to a Jax array."""
-        return grid_coordinates.logspace(
-            start=self._start, stop=self._stop, n_points=self.n_points
-        )
 
     def get_coordinate(self, value: FloatND) -> FloatND:
         """Return the generalized coordinate of a value in the grid."""
@@ -324,6 +312,7 @@ class _PiecewiseGrid(ContinuousGrid):
     _cumulative_offsets: Int1D = dataclasses.field(
         init=False, repr=False, compare=False
     )
+    _nodes: ReadOnlyHostArray = dataclasses.field(init=False, repr=False, compare=False)
 
     @beartype(conf=GRID_CONF)
     def __init__(
@@ -341,7 +330,7 @@ class _PiecewiseGrid(ContinuousGrid):
             breakpoint_values=tuple(float(point.value) for point in breakpoints),
             owners=tuple(point.owner for point in breakpoints),
             points_per_segment=points_per_segment,
-            requires_positive_bounds=isinstance(self, PiecewiseLogSpacedGrid),
+            logarithmic=isinstance(self, PiecewiseLogSpacedGrid),
         )
         for field in dataclasses.fields(fields):
             object.__setattr__(self, field.name, getattr(fields, field.name))
@@ -354,14 +343,9 @@ class _PiecewiseGrid(ContinuousGrid):
         """Return the number of output nodes contributed by all segments."""
         return sum(self.points_per_segment)
 
-    def _to_jax(self, *, logarithmic: bool) -> Float1D:
-        """Construct and concatenate every segment's output nodes."""
-        return piecewise_nodes(
-            segment_starts=self._segment_starts,
-            segment_stops=self._segment_stops,
-            points_per_segment=self.points_per_segment,
-            logarithmic=logarithmic,
-        )
+    def to_jax(self) -> Float1D:
+        """Return all segment nodes in ascending order."""
+        return jnp.array(self._nodes)
 
     def _get_coordinate(self, *, value: FloatND, logarithmic: bool) -> FloatND:
         """Return the ownership-aware generalized coordinate of `value`."""
@@ -384,10 +368,6 @@ class PiecewiseLinSpacedGrid(_PiecewiseGrid):
     selected by its `GridBreakpoint.owner`.
     """
 
-    def to_jax(self) -> Float1D:
-        """Return all segment nodes in ascending order."""
-        return self._to_jax(logarithmic=False)
-
     def get_coordinate(self, value: FloatND) -> FloatND:
         """Return the ownership-aware generalized coordinate of a value."""
         return self._get_coordinate(value=value, logarithmic=False)
@@ -399,10 +379,6 @@ class PiecewiseLogSpacedGrid(_PiecewiseGrid):
     The complete domain and every breakpoint must be strictly positive. Ownership
     and contributed-node semantics are identical to `PiecewiseLinSpacedGrid`.
     """
-
-    def to_jax(self) -> Float1D:
-        """Return all segment nodes in ascending order."""
-        return self._to_jax(logarithmic=True)
 
     def get_coordinate(self, value: FloatND) -> FloatND:
         """Return the ownership-aware generalized coordinate of a value."""

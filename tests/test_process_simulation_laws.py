@@ -538,7 +538,8 @@ def test_local_draw_uses_simulation_only_runtime_support(
     got = _local_draw_terminal_wealth(
         model=model, params={"alive": {"z": {"start": start, "stop": stop}}}
     )
-    assert np.isin(got, np.array([start, stop])).all()
+    # The midpoints of the two cells of length one.
+    assert np.isin(got, np.array([start + 0.5, stop - 0.5])).all()
 
 
 def test_retained_model_local_draw_follows_new_runtime_parameters() -> None:

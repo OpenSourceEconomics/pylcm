@@ -105,8 +105,8 @@ rule.
   exactness is through degree `2*n-1`, subject to floating-point representation.
 - `EqualSpaced(n, n_std)` has normal-base support `[-n_std, n_std]`, midpoint CDF bins
   and edge bins containing both tails. It requires adjacent endpoints.
-- `EqualSpacedUniform(n)` uses inclusive unit endpoints with equal weights. A singleton
-  uses the midpoint.
+- `EqualSpacedUniform(n)` uses the midpoints of `n` equal cells of the unit interval,
+  `(i + 0.5) / n`, with equal weights.
 - `MonteCarlo(n, seed)` uses equal-weight PCG64 uniforms.
 - `QuasiMonteCarlo(n, seed, sequence="sobol")` uses scrambled Sobol LMS+shift points
   with a fixed bit budget and a power-of-two sample count. It retains every point in

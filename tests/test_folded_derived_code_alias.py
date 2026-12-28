@@ -6,7 +6,7 @@ adapted to their code arguments has to follow that chain, including the walk
 that decides which IID processes are read only as their draw and so integrated
 out. A process read within the period keeps its state and its axis.
 
-Literal reference: the two-node `UniformIIDProcess(start=-1, stop=1)` has nodes
+Literal reference: the two-node `UniformIIDProcess(start=-2, stop=2)` has nodes
 `(-1, 1)`, so `kind` has codes `(0, 1)` and the utility `1 + 2 * kind_code` is
 `(1, 3)` over the nodes. The terminal regime contributes zero. An unrelated
 model-level state nobody reads is pruned.
@@ -126,7 +126,7 @@ def _make_model(
             else _constant_utility,
         )
     )
-    process = UniformIIDProcess(start=-1.0, stop=1.0, n_points=2)
+    process = UniformIIDProcess(start=-2.0, stop=2.0, n_points=2)
     return Model(
         regimes={
             "live": Regime(

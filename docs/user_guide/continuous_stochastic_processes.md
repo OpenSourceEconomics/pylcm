@@ -167,14 +167,21 @@ grid.
 
 ### UniformIIDProcess
 
-Discretized uniform distribution $U(\text{start}, \text{stop})$. Both endpoints are
-included in the grid.
+Discretized uniform distribution $U(\text{start}, \text{stop})$.
 
 ```python
 UniformIIDProcess(n_points=5, start=0.0, stop=1.0)
 ```
 
-Equally spaced points with uniform probabilities (all `1/n_points`).
+The interval is split into `n_points` equal cells. The points are the midpoints of the
+cells, here 0.1, 0.3, 0.5, 0.7 and 0.9, each with probability `1/n_points`. The mean is
+exact. The variance is too small by the factor `1 - 1/n_points**2`, that is by 4 percent
+with 5 points and by 1 percent with 10.
+
+`start` and `stop` themselves are not grid points. A simulation still draws from the
+whole interval, so half a cell at each end lies outside the grid points. A transition
+that enters the process at a chosen value has to name a value between the first and the
+last grid point.
 
 ### NormalMixtureIIDProcess
 

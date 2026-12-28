@@ -9,10 +9,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import jax.numpy as jnp
+import numpy as np
 
 from _lcm.axis_boundaries import BoundaryOwner, effective_segment_bounds
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import coordinates as grid_coordinates
+from _lcm.typing import ReadOnlyHostArray, read_only_host_array
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError
 from lcm.typing import Float1D, FloatND, Int1D, ScalarFloat
@@ -26,31 +28,34 @@ else:
     type PiecewisePointCounts = tuple[Any, ...]  # noqa: PAN002 - runtime fallback, explained in the comment above
 
 
-def piecewise_nodes(
+def _piecewise_nodes(
     *,
+    bounds: tuple[float, ...],
     segment_starts: Float1D,
     segment_stops: Float1D,
     points_per_segment: tuple[int, ...],
     logarithmic: bool,
-) -> Float1D:
-    """Construct and concatenate every segment's output nodes."""
+) -> ReadOnlyHostArray:
+    """Construct and concatenate every segment's output nodes on the host.
+
+    The nodes of a segment come from its declared bounds. Clipping then moves an
+    endpoint that the neighbouring segment owns to the next float inside.
+    """
+    space = grid_coordinates.logspace if logarithmic else grid_coordinates.linspace
+    starts, stops = np.asarray(segment_starts), np.asarray(segment_stops)
     segments = [
-        (
-            grid_coordinates.logspace(
-                start=segment_starts[i],
-                stop=segment_stops[i],
+        np.clip(
+            space(
+                start=grid_coordinates.as_written(bounds[i]),
+                stop=grid_coordinates.as_written(bounds[i + 1]),
                 n_points=n_points,
-            )
-            if logarithmic
-            else grid_coordinates.linspace(
-                start=segment_starts[i],
-                stop=segment_stops[i],
-                n_points=n_points,
-            )
+            ).astype(starts.dtype),
+            starts[i],
+            stops[i],
         )
         for i, n_points in enumerate(points_per_segment)
     ]
-    return jnp.concatenate(segments)
+    return read_only_host_array(value=np.concatenate(segments), dtype=starts.dtype)
 
 
 def piecewise_coordinate(
@@ -92,6 +97,7 @@ class PiecewiseGridFields:
     _segment_stops: Float1D
     _segment_n_points: Int1D
     _cumulative_offsets: Int1D
+    _nodes: ReadOnlyHostArray
 
 
 def piecewise_grid_fields(
@@ -101,7 +107,7 @@ def piecewise_grid_fields(
     breakpoint_values: tuple[float, ...],
     owners: tuple[BoundaryOwner, ...],
     points_per_segment: PiecewisePointCounts,
-    requires_positive_bounds: bool,
+    logarithmic: bool,
 ) -> PiecewiseGridFields:
     """Cast and validate one breakpoint-first grid declaration; return its fields.
 
@@ -129,7 +135,7 @@ def piecewise_grid_fields(
         n_declared_point_counts=len(points_per_segment),
         segment_starts=segment_starts,
         segment_stops=segment_stops,
-        requires_positive_bounds=requires_positive_bounds,
+        requires_positive_bounds=logarithmic,
     )
     cumulative_offsets = jnp.concatenate(
         (
@@ -148,6 +154,13 @@ def piecewise_grid_fields(
         _segment_stops=segment_stops,
         _segment_n_points=segment_n_points,
         _cumulative_offsets=cumulative_offsets,
+        _nodes=_piecewise_nodes(
+            bounds=(start, *breakpoint_values, stop),
+            segment_starts=segment_starts,
+            segment_stops=segment_stops,
+            points_per_segment=integer_counts,
+            logarithmic=logarithmic,
+        ),
     )
 
 

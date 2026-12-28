@@ -80,7 +80,7 @@ def _build(
         regimes={
             "target": Regime(
                 states={
-                    "income": UniformIIDProcess(start=0.0, stop=2.0, n_points=3),
+                    "income": UniformIIDProcess(start=-0.5, stop=2.5, n_points=3),
                     "health": DiscreteGrid(category_class=Health),
                 },
                 functions={"utility": _income_utility},

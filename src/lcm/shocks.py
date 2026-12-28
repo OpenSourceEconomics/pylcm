@@ -333,7 +333,7 @@ class EqualSpaced:
 @beartype(conf=SHOCK_CONF)
 @dataclass(frozen=True)
 class EqualSpacedUniform:
-    """Equal weights on inclusive unit endpoints; a singleton uses the midpoint."""
+    """Equal weights on the midpoints of `n` equal cells of the unit interval."""
 
     n: int
     """Positive node count."""

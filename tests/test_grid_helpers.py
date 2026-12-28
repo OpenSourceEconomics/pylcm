@@ -1,3 +1,5 @@
+from fractions import Fraction
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -5,6 +7,7 @@ import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.grids.coordinates import (
+    as_written,
     get_irreg_coordinate,
     get_linspace_coordinate,
     get_logspace_coordinate,
@@ -16,7 +19,7 @@ from tests.conftest import DECIMAL_PRECISION
 
 
 def test_linspace() -> None:
-    calculated = linspace(start=jnp.asarray(1.0), stop=jnp.asarray(2.0), n_points=6)
+    calculated = linspace(start=Fraction(1), stop=Fraction(2), n_points=6)
     expected = np.array([1, 1.2, 1.4, 1.6, 1.8, 2])
     aaae(calculated, expected, decimal=DECIMAL_PRECISION)
 
@@ -56,16 +59,16 @@ def test_linspace_mapped_value() -> None:
 
 
 def test_logspace() -> None:
-    calculated = logspace(start=jnp.asarray(1.0), stop=jnp.asarray(100.0), n_points=7)
+    calculated = logspace(start=Fraction(1), stop=Fraction(100), n_points=7)
     expected = np.array(
         [
             1.0,
             2.154434690031884,
             4.641588833612779,
-            10.000000000000002,
+            10.0,
             21.54434690031884,
             46.41588833612779,
-            100.00000000000001,
+            100.0,
         ],
     )
     aaae(calculated, expected, decimal=DECIMAL_PRECISION)
@@ -92,12 +95,12 @@ def test_map_coordinates_linear() -> None:
     }
 
     grid = linspace(
-        start=grid_info["start"],
-        stop=grid_info["stop"],
+        start=as_written(float(grid_info["start"])),
+        stop=as_written(float(grid_info["stop"])),
         n_points=int(grid_info["n_points"]),
     )  # [0, 0.5, 1]
 
-    values = 2 * grid  # [0, 1.0, 2.0]
+    values = jnp.asarray(2 * grid)  # [0, 1.0, 2.0]
 
     # We choose a coordinate that is exactly in the middle between the first and second
     # entry of the grid.
@@ -121,12 +124,12 @@ def test_map_coordinates_logarithmic() -> None:
     }
 
     grid = logspace(
-        start=grid_info["start"],
-        stop=grid_info["stop"],
+        start=as_written(float(grid_info["start"])),
+        stop=as_written(float(grid_info["stop"])),
         n_points=int(grid_info["n_points"]),
     )  # [1.0, 1.414213562373095, 2.0]
 
-    values = 2 * grid  # [2.0, 2.82842712474619, 4.0]
+    values = jnp.asarray(2 * grid)  # [2.0, 2.82842712474619, 4.0]
 
     # We choose a coordinate that is exactly in the middle between the first and second
     # entry of the grid.
@@ -150,12 +153,12 @@ def test_map_coordinates_linear_outside_grid() -> None:
     }
 
     grid = linspace(
-        start=grid_info["start"],
-        stop=grid_info["stop"],
+        start=as_written(float(grid_info["start"])),
+        stop=as_written(float(grid_info["stop"])),
         n_points=int(grid_info["n_points"]),
     )  # [1, 2]
 
-    values = 2 * grid  # [2, 4]
+    values = jnp.asarray(2 * grid)  # [2, 4]
 
     # Get coordinates corresponding to values outside the grid [1, 2]
     coordinates = jnp.array(
@@ -183,7 +186,7 @@ def test_get_linspace_coordinate_with_array() -> None:
 
 
 def test_get_logspace_coordinate_with_array() -> None:
-    grid = logspace(start=jnp.asarray(1.0), stop=jnp.asarray(100.0), n_points=7)
+    grid = logspace(start=Fraction(1), stop=Fraction(100), n_points=7)
     mid = (float(grid[1]) + float(grid[2])) / 2
     values = jnp.array([mid])
     coords = get_logspace_coordinate(
