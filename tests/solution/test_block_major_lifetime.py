@@ -2182,12 +2182,12 @@ def test_a_type_free_terminal_regime_prices_the_projected_type(
     assert last["value"].tolist() == [1.5, 1.5]
 
 
-def _member_flow(*, consumption: ContinuousAction, member: DiscreteState) -> FloatND:
-    return (1.0 + member) * jnp.log(1.0 + consumption)
+def _kind_flow(*, consumption: ContinuousAction, kind: DiscreteState) -> FloatND:
+    return (1.0 + kind) * jnp.log(1.0 + consumption)
 
 
-def _member_model(*, schedule: InvariantBlockSchedule | None) -> Model:
-    """The enumerated consumption problem with the blocked state named `member`."""
+def _kind_model(*, schedule: InvariantBlockSchedule | None) -> Model:
+    """The enumerated consumption problem with the blocked state `kind`."""
     wealth = LinSpacedGrid(start=0, stop=4, n_points=5)
     return Model(
         ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
@@ -2195,14 +2195,14 @@ def _member_model(*, schedule: InvariantBlockSchedule | None) -> Model:
             "work": Regime(
                 states={
                     "wealth": wealth,
-                    "member": DiscreteGrid(category_class=_TwoTypes),
+                    "kind": DiscreteGrid(category_class=_TwoTypes),
                 },
                 state_transitions={
                     "wealth": _long_next_wealth,
-                    "member": fixed_transition("member"),
+                    "kind": fixed_transition("kind"),
                 },
                 actions={"consumption": wealth},
-                functions={"utility": _member_flow},
+                functions={"utility": _kind_flow},
                 constraints={"affordable": _long_affordable},
             ),
             "dead": Regime(
@@ -2214,24 +2214,24 @@ def _member_model(*, schedule: InvariantBlockSchedule | None) -> Model:
         initial_nodes={0: "work"},
         edges={"work": {"work": 0, "dead": 1}},
         execution_config=ExecutionConfig(
-            invariant_block_widths={} if schedule is None else {"member": 1},
+            invariant_block_widths={} if schedule is None else {"kind": 1},
             invariant_block_schedule=_PERIOD_MAJOR if schedule is None else schedule,
         ),
     )
 
 
 @pytest.mark.parametrize("schedule", [_BLOCK_MAJOR, _PERIOD_MAJOR, None])
-def test_a_blocked_state_may_be_named_member(
+def test_a_blocked_state_gives_the_values_of_direct_maximization(
     schedule: InvariantBlockSchedule | None,
 ) -> None:
-    """A state named like the last axis of a value is solved and simulated as any."""
+    """Blocking a state changes neither the solution nor the simulation."""
     got = _simulate(
-        model=_member_model(schedule=schedule),
+        model=_kind_model(schedule=schedule),
         params={"discount_factor": 0.9},
         initial={
             "age": np.zeros(4),
             "wealth": np.asarray([1.0, 2.0, 3.0, 4.0]),
-            "member": np.asarray([0, 1, 0, 1], dtype=np.int32),
+            "kind": np.asarray([0, 1, 0, 1], dtype=np.int32),
             "regime_id": np.zeros(4, dtype=np.int32),
         },
         solution=None,

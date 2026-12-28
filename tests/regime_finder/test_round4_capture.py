@@ -2,12 +2,14 @@
 
 import pytest
 from dataclasses import dataclass
+from pathlib import Path
 from collections.abc import Callable
 import functools
 import json
 from types import ModuleType
 from typing import TypedDict, Unpack
 from _lcm_regime_finder.callable_identity import (
+    CaptureIncomplete,
     capture_callable,
     capture_session,
     primitive_operation,
@@ -242,3 +244,34 @@ def test_exact_partial_keeps_its_constant_source_proof() -> None:
     ).callback("utility")
     assert record["capture_status"] == "COMPLETE"
     assert proof.proved and not proof.reads and proof.value == 0.0
+
+
+@pytest.mark.parametrize("again", ["file_digest", "finish"])
+def test_a_relinked_source_file_is_not_a_changed_one(
+    *, tmp_path: Path, again: str
+) -> None:
+    """A new link to a file moves its status time and keeps its content."""
+    source = tmp_path / "module.py"
+    source.write_text("x = 1\n")
+    with capture_session() as session:
+        digest = session.file_digest(str(source))
+        (tmp_path / "link.py").hardlink_to(source)
+        if again == "file_digest":
+            assert session.file_digest(str(source)) == digest
+    assert session.obligations == []
+
+
+@pytest.mark.parametrize("again", ["file_digest", "finish"])
+def test_a_rewritten_source_file_is_a_changed_one(
+    *, tmp_path: Path, again: str
+) -> None:
+    """Different content of the same size is refused."""
+    source = tmp_path / "module.py"
+    source.write_text("x = 1\n")
+    with capture_session() as session:
+        session.file_digest(str(source))
+        source.write_text("x = 2\n")
+        if again == "file_digest":
+            with pytest.raises(CaptureIncomplete, match="changed during capture"):
+                session.file_digest(str(source))
+    assert any("changed during capture" in entry for entry in session.obligations)

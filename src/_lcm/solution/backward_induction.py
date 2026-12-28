@@ -88,6 +88,7 @@ from _lcm.execution.execution_plan import (
     ResolvedExecution,
     build_core_plan_record,
     execution_over_visible_devices,
+    host_cpu_device,
 )
 from _lcm.execution.footprint import (
     ArtifactFootprint,
@@ -659,7 +660,24 @@ def solve(  # noqa: C901, PLR0912, PLR0915
 
     # Resolve every solve program, then compile unique lowerings when enabled.
     diagnostics_enabled = validation_enabled(logger)
+    # A published simulation policy is a solve output; no backward step reads
+    # it. Its buffers can alias the period's continuation buffer, so retaining
+    # one per period pins a continuation-sized device buffer per period for the
+    # whole induction. Value-only solves therefore discard it at the period
+    # boundary; a requesting consumer receives host copies, which simulation
+    # re-materializes on device. Resolved before compilation, so a process
+    # without a CPU backend is refused at once.
+    host_device = (
+        host_cpu_device()
+        if retain_replay
+        or retain_all_artifacts
+        or persistable_artifact_refs
+        or (collect_solver_diagnostics and diagnostics_enabled)
+        else None
+    )
+
     narrowings = 0
+    planning_start = time.monotonic()
     # Each refused core's reservations by width and the chunk they were
     # compiled with, so its next refusal shows whether narrowing pays off.
     narrowed: dict[_CoreTriple, tuple[frozendict[_WidthKey, int], int]] = {}
@@ -706,7 +724,11 @@ def solve(  # noqa: C901, PLR0912, PLR0915
             # until a pass is free of refusals.
             # A cell that fits under host storage is refused at once: its
             # message says to switch storage, which no narrowing replaces.
+            spent = format_duration(seconds=time.monotonic() - planning_start)
             for error in refusals.errors:
+                error.add_note(
+                    f"Planning and compilation had taken {spent} at this refusal."
+                )
                 if error.host_fits:
                     raise error from refusals
             # Every refused core keeps its own readings: two readings of
@@ -730,12 +752,17 @@ def solve(  # noqa: C901, PLR0912, PLR0915
                 narrowings += 1
                 regime_name, step, core_key = error.triple
                 logger.info(
-                    "Workspace narrowing %d: %r at %r period %d refused; %s",
+                    "Workspace narrowing %d: %r at %r period %d refused; smallest "
+                    "compiled workspace: %s bytes, resident: %d, budget: %d",
                     narrowings,
                     core_key,
                     regime_name,
                     step,
-                    error,
+                    "unknown"
+                    if error.reservation_bytes is None
+                    else error.reservation_bytes,
+                    error.resident_bytes,
+                    error.budget_bytes,
                 )
                 regimes = _narrow_native_closure(regimes=regimes, error=error)
     regime_order = _by_regime_id(regimes=regimes)
@@ -843,21 +870,6 @@ def solve(  # noqa: C901, PLR0912, PLR0915
 
     logger.info("Starting solution")
     total_start = time.monotonic()
-
-    # A published simulation policy is a solve output; no backward step reads
-    # it. Its buffers can alias the period's continuation buffer, so retaining
-    # one per period pins a continuation-sized device buffer per period for the
-    # whole induction. Value-only solves therefore discard it at the period
-    # boundary; a requesting consumer receives host copies, which simulation
-    # re-materializes on device.
-    host_device = (
-        jax.devices("cpu")[0]
-        if retain_replay
-        or retain_all_artifacts
-        or persistable_artifact_refs
-        or (collect_solver_diagnostics and diagnostics_enabled)
-        else None
-    )
 
     # Every regime's node set runs on the devices the planner assigned it,
     # which is a fact of the model rather than of a period, so the device sets
@@ -4707,6 +4719,7 @@ class _CellBudgetError(WorkspaceBudgetError):
         self.triple = triple
         self.reservation_bytes = reservation_bytes
         self.reservations_by_width = frozendict(reservations_by_width or {})
+        self.resident_bytes = resident_bytes
         self.budget_bytes = budget_bytes
         self.floor_bytes = floor_bytes
         self.host_fits = host_fits
@@ -4800,7 +4813,10 @@ def _fail_if_narrowing_cannot_fit(
         "To try a narrower chunk anyway, set it directly with "
         "`ExecutionConfig(axis_widths={'query_cell': ...})`."
     )
-    raise WorkspaceBudgetError(msg) from error
+    refusal = WorkspaceBudgetError(msg)
+    for note in getattr(error, "__notes__", ()):
+        refusal.add_note(note)
+    raise refusal from error
 
 
 def _narrow_native_closure(

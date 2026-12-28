@@ -573,7 +573,7 @@ converting it to a table.
 `value_frame` is the same array in long form: a pandas DataFrame with one column per
 dimension followed by `V`. It materializes every grid point, so the frame can be large.
 For values between nodes, use `Model.lookup_policy`, which uses the same interpolation
-as simulation. The coordinate-bearing value schema uses solution schema version 4;
+as simulation. The coordinate-bearing value schema uses solution schema version 5;
 archives from a different schema version are refused by the existing compatibility gate.
 
 The result and its supporting types live in the lightweight `lcm.solver_api` submodule;

@@ -550,7 +550,7 @@ _ARTIFACT_CONTRACT_DATACLASS_FIELDS: tuple[
         ("plugin_id", "plugin_version", "solver_api_version"),
     ),
     (ReplayRouteIdentity, ("route_id", "route_version")),
-    (CategoryDomain, ("labels", "codes", "ordered")),
+    (CategoryDomain, ("labels", "codes", "ordered", "values")),
     (AxisDescriptor, ("name", "length", "role", "coordinates")),
     (AxisAuthority, ("name", "length", "role", "coordinates")),
     (LeafDescriptor, ("path", "shape", "dtype", "axis_names")),

@@ -2353,6 +2353,9 @@ def _metadata_to_manifest(
                         "labels": list(domain.labels),
                         "codes": list(domain.codes),
                         "ordered": domain.ordered,
+                        "values": None
+                        if domain.values is None
+                        else list(domain.values),
                     }
                     for name, domain in schema.categorical_domains.items()
                 },
@@ -2394,6 +2397,9 @@ def _metadata_to_manifest(
                         "labels": list(domain.labels),
                         "codes": list(domain.codes),
                         "ordered": domain.ordered,
+                        "values": None
+                        if domain.values is None
+                        else list(domain.values),
                     }
                     for name, domain in sorted(descriptor.categorical_domains.items())
                 },
@@ -2543,7 +2549,7 @@ def _categorical_domain_from_manifest(
     domain = _require_exact_dict(
         value=raw_domain, label=f"artifact categorical domain {name!r}"
     )
-    if set(domain) != {"labels", "codes", "ordered"}:
+    if set(domain) != {"labels", "codes", "ordered", "values"}:
         raise SolutionIntegrityError(
             f"Artifact categorical domain {name!r} has invalid fields."
         )
@@ -2572,7 +2578,30 @@ def _categorical_domain_from_manifest(
             value=domain.get("ordered"),
             label=f"artifact categorical domain {name!r} ordering",
         ),
+        values=_category_values(
+            value=domain.get("values"),
+            n_codes=len(codes),
+            label=f"artifact categorical domain {name!r} values",
+        ),
     )
+
+
+def _category_values(
+    *, value: JSONValue, n_codes: int, label: str
+) -> tuple[int, ...] | tuple[float, ...] | None:
+    """Return a value grid's numbers, one per code; `None` for named categories."""
+    if value is None:
+        return None
+    numbers = _require_exact_list(value=value, label=label)
+    ints = tuple(number for number in numbers if type(number) is int)
+    floats = tuple(
+        number for number in numbers if type(number) is float and math.isfinite(number)
+    )
+    if len(numbers) != n_codes or n_codes not in (len(ints), len(floats)):
+        raise SolutionIntegrityError(
+            f"Persisted {label} are not one finite exact number per code."
+        )
+    return ints or floats
 
 
 def _required_routes_from_manifest(value: JSONValue) -> frozenset[ReplayRouteIdentity]:

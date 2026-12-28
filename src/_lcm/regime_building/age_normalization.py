@@ -754,8 +754,8 @@ def _resolve_grid_marker(
     """Build one grid marker's concrete grids over its active periods, validated.
 
     Every active period's `build(age)` must return a `ContinuousGrid` of the same
-    class, points mode, resolved node shape, dtype, and weak_type; only
-    node values may vary. Runtime-points grids are rejected outright.
+    class, points mode, resolved node shape, dtype, weak_type and `off_grid`
+    rule; only node values may vary. Runtime-points grids are rejected outright.
     """
     concrete_by_period: dict[int, ResolvedAgeGrid] = {}
     first_traits: _GridTraits | None = None
@@ -797,7 +797,7 @@ def _resolve_grid_marker(
                 f"{describe_step(ages=ages, step=cast('int', first_period))}, the "
                 f"offending one at {describe_step(ages=ages, step=period)}. "
                 "Age-varying grids must keep the same class, "
-                f"points mode and resolved node shape/dtype at every "
+                f"points mode, resolved node shape/dtype and off_grid rule at every "
                 f"active age; only their bounds or node values may vary."
             )
             raise RegimeInitializationError(msg)

@@ -1,6 +1,5 @@
 """Solution metadata, artifact-contract comparison, and the labelled solution result."""
 
-import ast
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
@@ -284,7 +283,7 @@ class SolutionResult:
             domain = schema.categorical_domains.get(axis.name)
             if not use_categorical_codes and domain is not None:
                 positions = pd.Index(domain.codes).get_indexer(nodes)
-                values = _domain_values(domain.labels)
+                values = domain.values  # noqa: PD011 - a field of CategoryDomain
                 nodes = (
                     pd.CategoricalIndex(
                         pd.Categorical.from_codes(
@@ -325,21 +324,3 @@ class SolutionResult:
         if not array.dims:
             return pd.DataFrame({"V": np.asarray(array).reshape(-1)})
         return array.to_dataframe().reset_index()
-
-
-def _domain_values(labels: tuple[str, ...]) -> tuple[int | float, ...] | None:
-    """Return the values of a value grid's categories, or `None` for labels.
-
-    A value grid's categories are the `repr` of its numbers. A category class's
-    are field names, which are identifiers and so never read as a number.
-    """
-    values = []
-    for label in labels:
-        try:
-            value = ast.literal_eval(label)
-        except ValueError, SyntaxError:
-            return None
-        if type(value) not in (int, float):
-            return None
-        values.append(value)
-    return tuple(values)

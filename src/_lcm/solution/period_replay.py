@@ -719,9 +719,11 @@ def _require_period_layouts(
         raise ValueError(msg)
     if layouts.route not in _SUPPORTED_LAYOUT_ROUTES:
         msg = (
-            f"replay_period_on_recorded_layout supports route(s) "
-            f"{sorted(_SUPPORTED_LAYOUT_ROUTES)!r}; the capture in {directory} was "
-            f"taken on route {layouts.route!r}."
+            f"replay_period_on_recorded_layout supports only the period kernels "
+            f"{sorted(_SUPPORTED_LAYOUT_ROUTES)!r}; the capture in {directory} is of "
+            f"the kernel {layouts.route!r}. Replay it with "
+            "`lcm.persistence.replay_period`, which compiles and runs the same "
+            "period on the default device layout."
         )
         raise ValueError(msg)
     return layouts

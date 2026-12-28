@@ -209,6 +209,12 @@ class ExecutionConfig:
     rounded up to a multiple of the agent devices. Under a memory budget it is
     the only width simulation tries: one that does not fit raises
     `ExecutionPlanningError` with the required bytes and the budget.
+
+    The width of `"query_cell"` is the number of cells one step of a loop on the
+    device evaluates, in a regime with a composition action. It is not a batch size
+    of a loop on the host. A smaller width needs less memory but more steps, which
+    run one after another: the number of cells divided by the width. A very small
+    width on a large grid can take hours to compile, and pylcm warns about it.
     """
 
     axis_width_ceilings: Mapping[NonEmptyName, _PositiveCount] = field(

@@ -102,7 +102,12 @@ NormalIIDProcess(n_points=7, gauss_hermite=False, mu=0.0, sigma=1.0, n_std=2.0)
   `gauss_hermite=True`.
 
 With `gauss_hermite=True`, positive even and odd `n_points` are supported. The examples
-use odd counts, which include a node at the mean; even counts have no mean node.
+use odd counts, which include a node at the mean; even counts have no mean node. One
+node is the mean.
+
+With `gauss_hermite=False`, at least two nodes are necessary. The nodes start at the
+lower end of the range, so a single one would lie `n_std` standard deviations below the
+mean. The same holds for the other processes with `n_std`.
 
 ### JointNormalIIDProcess
 
