@@ -283,6 +283,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   a grid point without a feasible choice and the next one, as with `GridSearch`. Values
   of other models can change by a few units in the last digit.
 
+### The breakdown of NaN values uses less memory
+
+- When a solve finds NaN values, the error says in which part of the calculation they
+  arise (utility, constraints or continuation value) and at which grid points. This
+  breakdown used to compute all combinations of states and actions at once. In a large
+  model it could run out of memory. It now works in blocks of 16,384 combinations, so
+  its memory no longer grows with their number.
+- If the breakdown cannot be computed, a note on the error now says so and gives the
+  reason. Before, only the log had a warning.
+
 ### The checks of transition probabilities use less memory
 
 - `solve`, `simulate` and `validate_transitions` check the transition probabilities of
