@@ -96,7 +96,10 @@ from _lcm.egm.terminal import (
     get_stateless_terminal_carry_producer,
     get_terminal_wealth_carry_producer,
 )
-from _lcm.egm.validation import savings_stage_reads_euler_state
+from _lcm.egm.validation import (
+    processes_read_by_utility,
+    savings_stage_reads_euler_state,
+)
 from _lcm.engine import (
     EGMPolicyRead,
     FeasibilityPoolsByPeriod,
@@ -5987,6 +5990,33 @@ def _share_finite_nbegm_policy_floor(
     )
 
 
+def _node_only_process_values(
+    *,
+    user_regime: UserRegime,
+    resources: FunctionName,
+    state_action_space: StateActionSpace,
+    grids: frozendict[StateOrActionName, Grid],
+) -> frozendict[StateName, tuple[tuple[float, ...], ...]]:
+    """List the values that count as a node, for processes read at their nodes alone.
+
+    See `SimulationPhase.node_only_process_values`.
+    """
+    dtype = canonical_float_dtype()
+    values: frozendict[StateName, tuple[tuple[float, ...], ...]] = frozendict({})
+    for name in processes_read_by_utility(
+        user_regime=user_regime, resources=resources, simulated_draws="nodes"
+    ):
+        with jax.enable_x64(new_val=True):
+            in_64_bit = np.asarray(grids[name].to_jax())
+        values |= {
+            name: tuple(
+                tuple(np.asarray(nodes, dtype=dtype).tolist())
+                for nodes in (state_action_space.states[name], in_64_bit)
+            )
+        }
+    return values
+
+
 def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     *,
     carried_order: frozendict[RegimeName, tuple[StateName, ...]],
@@ -6899,6 +6929,14 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             grid_schedule=grid_schedule,
             periods=tuple(simulation_active_periods),
         ),
+        node_only_process_values=_node_only_process_values(
+            user_regime=user_regime,
+            resources=egm_policy_read.resources_target,
+            state_action_space=state_action_space,
+            grids=simulate_grids,
+        )
+        if isinstance(egm_policy_read, EGMPolicyRead | NBEGMPolicyRead)
+        else frozendict({}),
         carried_only_state_names=frozenset(carried_grids),
         functions=published_simulate_functions,
         constraints=published_simulate_constraints,

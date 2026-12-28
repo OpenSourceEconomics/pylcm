@@ -21,6 +21,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   states with the grid of another period.
 - Models without `stages` do not change.
 
+### Correct choices for shocks between the nodes
+
+- Utility in a `DCEGM` or `NBEGM` regime may read a process with
+  `simulated_draws="nodes"`. If an agent started with a shock between two nodes,
+  `simulate` mixed the solutions of these nodes. The value was wrong, and the discrete
+  choice could be wrong. The agent now takes the best action on the action grid at the
+  actual shock. The same holds for values in `shock_paths` and for `lookup_policy`.
+- Shocks on a node, and processes that enter only resources, give the same results as
+  before.
+
 ### Clearer error messages
 
 - Several errors about shocks, composition actions, gates and the edges between regimes

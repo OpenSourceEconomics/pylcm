@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "799e2aa0e28137a47d2a5065bffac5e67271d7ee68c639d9f78720d6132f0f2e",
+  "source_inventory_sha256": "af53575f723a6aaa379768e2c4b151206e7bd749dba553a89585f2505c084d17",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -178,7 +178,7 @@
     },
     {
       "path": "src/_lcm/engine.py",
-      "sha256": "1042148a78d795768d5d106e77fa8fabfcac8e61fd2deb00f634a4b6e0e7bee9"
+      "sha256": "66efbb2530ba67a6008d61062660b4c07c25a4ba305b5450149cceb13563677c"
     },
     {
       "path": "src/_lcm/execution/abstract_program_inputs.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "e7bb2f1be2aea8e34c67db4a699e1b938e2f3430868a9ac46cb19bb7aa209efc"
+      "sha256": "7deeb18333f1229d2d4d9abf900d5ff72e0ecd17da11b0e20e42838b936a1514"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "8f7a5ae350819f430def2000c88356156a3be0cbffefdb658fabeb7e36af929f"
+      "sha256": "05e20ac3bdef3d37b7098702b0f705884e8f782081e82c74664eb722ad880a7e"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",

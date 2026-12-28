@@ -56,7 +56,7 @@ offending piece. The rules, in the order they are checked:
 import functools
 import inspect
 from collections.abc import Mapping
-from typing import cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -633,6 +633,41 @@ def _fail_if_utility_depends_on_continuous_state(
         raise ModelInitializationError(msg)
 
 
+def processes_read_by_utility(
+    *,
+    user_regime: UserRegime,
+    resources: FunctionName,
+    simulated_draws: Literal["continuous", "nodes"],
+) -> tuple[StateName, ...]:
+    """Name the processes with this draw mode that `utility` reads but via resources.
+
+    The resources function is removed from the DAG, so a read of a process inside it
+    does not count, while every other path into `utility`, through any helper, does.
+    """
+    processes = {
+        name
+        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
+        if isinstance(grid, _ContinuousStochasticProcess)
+        and grid.simulated_draws == simulated_draws
+    }
+    if not processes:
+        return ()
+    functions = _without(
+        functions=_resolve_solve_functions(user_regime=user_regime),
+        names=frozenset({resources}),
+    )
+    return tuple(
+        sorted(
+            processes
+            & get_ancestors(
+                functions,
+                targets=[one_member_utility_name(members=user_regime.members)],
+                include_targets=False,
+            )
+        )
+    )
+
+
 def fail_if_off_node_process_enters_utility(
     *,
     regime_name: RegimeName,
@@ -647,11 +682,10 @@ def fail_if_off_node_process_enters_utility(
     policy rows of the two bracketing nodes. That is exact for a process that
     only shifts resources, since every node row is then one policy of
     resources, but only an approximation for a process that changes
-    preferences. A process declared with `simulated_draws="nodes"` is only ever
-    drawn at its nodes, so its read takes a single node row and is admitted.
-    The check removes the resources function from the DAG, so a read of the
-    process inside it is admitted while every other path into `utility`,
-    through any helper, is refused. It covers IID and AR(1) processes, with
+    preferences. A process declared with `simulated_draws="nodes"` is admitted:
+    its draws lie at its nodes, where the read takes a single node row, and the
+    simulation searches the action grid for an agent who holds another value
+    (`_row_selections`). The check covers IID and AR(1) processes, with
     fixed or runtime laws, and the node states of `shocks=` alike.
 
     Args:
@@ -669,25 +703,8 @@ def fail_if_off_node_process_enters_utility(
             its nodes other than through `resources`.
 
     """
-    off_node_states = {
-        name
-        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
-        if isinstance(grid, _ContinuousStochasticProcess)
-        and grid.simulated_draws != "nodes"
-    }
-    if not off_node_states:
-        return
-    functions = _without(
-        functions=_resolve_solve_functions(user_regime=user_regime),
-        names=frozenset({resources}),
-    )
-    readers = sorted(
-        off_node_states
-        & get_ancestors(
-            functions,
-            targets=[one_member_utility_name(members=user_regime.members)],
-            include_targets=False,
-        )
+    readers = processes_read_by_utility(
+        user_regime=user_regime, resources=resources, simulated_draws="continuous"
     )
     if not readers:
         return

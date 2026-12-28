@@ -1317,6 +1317,21 @@ class SimulationPhase:
     regime's first active age. Periods with equal grids share one mapping.
     """
 
+    node_only_process_values: frozendict[StateName, tuple[tuple[float, ...], ...]] = (
+        dataclasses.field(
+            default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
+        )
+    )
+    """Node values of each process whose solved policy holds at its nodes alone.
+
+    These are the processes with `simulated_draws="nodes"` that utility reads other
+    than through resources, in a regime that simulates its published policy. Each has
+    two rows with one value per node, both in the simulation's precision: the nodes the
+    solution and the simulated draws use, and the nodes computed in 64 bit and then
+    rounded. The rows can differ in the last digits in 32 bit. They are evaluated when
+    the model is built, because a compiled program may round the nodes differently.
+    """
+
     carried_only_state_names: frozenset[StateName]
     """States carried only in simulation: derived functions (no grid axis)
     during backward induction, genuine seeded-and-evolved states here."""

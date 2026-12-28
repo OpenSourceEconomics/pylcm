@@ -4330,7 +4330,8 @@ def _read_egm_policy_first(
     row (piecewise linear) supplies the continuous action, and its read value
     is the reported value, so value, actions and transitions all belong to the
     same (branch, action) pair. A process state between its nodes reads each
-    branch from the blend of its two bracketing node rows (`_row_selections`).
+    branch from the blend of its two bracketing node rows, or rejects the agent
+    if utility reads the process (`_row_selections`).
     An NB-EGM regime reads its state-grid policy and solved value instead
     (`_read_nbegm_grid_policy`).
 
@@ -5474,6 +5475,10 @@ def _row_selections(
     coefficient exactly one. Where every row axis is a process, every node's row
     is shared by all agents and is read once for all of them, rather than
     gathered per agent.
+
+    The blend is wrong for a process that utility reads. Such a process
+    (`node_only_process_values`) has a row at its nodes alone: any other value gets
+    the coefficient NaN, so no policy is read and the agent is rejected.
     """
     process_names = {
         name
@@ -5489,6 +5494,22 @@ def _row_selections(
             per_axis = (
                 *per_axis,
                 ((_grid_position(regime=regime, name=name, values=values), None),),
+            )
+        elif name in regime.simulation.node_only_process_values:
+            node_values = jnp.asarray(
+                regime.simulation.node_only_process_values[name], dtype=values.dtype
+            )
+            is_node = jnp.any(values[:, None, None] == node_values, axis=1)
+            position = jnp.argmax(is_node, axis=1).astype(jnp.int32)
+            coefficient = jnp.where(jnp.any(is_node, axis=1), 1.0, jnp.nan)
+            per_axis = (
+                *per_axis,
+                tuple(
+                    (node, jnp.where(position == node, coefficient, 0.0))
+                    for node in range(int(nodes.shape[0]))
+                )
+                if shared
+                else ((position, coefficient),),
             )
         elif nodes.shape[0] == 1:
             per_axis = (*per_axis, ((0, None),))

@@ -497,6 +497,8 @@ An agent keeps that read when it passes cheap acceptance checks:
 - the winning value and action are finite and the action is positive
 - the action is within the intrinsic budget, `resources - savings lower bound`
 - the action is feasible under the regime's constraints
+- every process that utility reads other than through resources is
+  [at one of its nodes](#egm-process-utility)
 
 Only rejected agents take the argmax on the regime's declared action grid. The
 reported value is the read value: the canonical evaluation at the emitted action
@@ -519,9 +521,19 @@ A process state drawn off its nodes may enter an endogenous-grid regime (`DCEGM`
 `TauchenAR1Process`, `RouwenhorstAR1Process` or `TauchenAR1Process.on_nodes`) or a
 `shocks=` draw any other way, directly or through a helper function, even if it also
 enters resources and whatever the law's parameters. Every process simulates continuous
-draws by default. A process declared with `simulated_draws="nodes"` is drawn only at its
-nodes, so each read takes one node row and is exact; it may enter utility freely. The
-remedies are:
+draws by default. A process declared with `simulated_draws="nodes"` may enter utility
+freely, because every draw is a node and each read then takes that node's row.
+
+An agent can still hold another value of such a process: an initial condition, a value
+in `shock_paths` or a state passed to `lookup_policy` may lie between the nodes. In
+`DCEGM` and `NBEGM` regimes that read the solved policy, this agent takes the best
+action on the action grid at the actual value, also if the process has only one node. A
+value counts as a node if it equals the node in the precision of the simulation or is
+the node computed in 64 bit and rounded to it. One agent between the nodes makes the
+search over the action grid run for all agents simulated together in that regime and
+period, which takes longer; agents on a node keep their solved policy.
+
+If utility reads a process with continuous draws, the remedies are:
 
 - for a process state: move it into resources, declare it with
   `simulated_draws="nodes"`, or solve the regime with `GridSearch`;
