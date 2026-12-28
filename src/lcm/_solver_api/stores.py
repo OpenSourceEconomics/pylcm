@@ -25,7 +25,6 @@ from lcm._solver_api.entries import (
     _LazyEntry,
     _materialize_entry,
     _SolutionValue,
-    _ValueMaterializer,
 )
 from lcm._solver_api.identity import (
     ArtifactKey,
@@ -323,7 +322,6 @@ class ValueStore(Mapping[int, _ValueStepView]):
         step: int,
         regime: RegimeName,
         array_copier: C,
-        value_materializer: _ValueMaterializer | None = None,
     ) -> tuple[_StoredValue, C]:
         step = _require_exact_value_step(step)
         regime = _require_exact_regime_name(regime)
@@ -337,16 +335,6 @@ class ValueStore(Mapping[int, _ValueStepView]):
         if array_copier is not None and isinstance(entry, _LazyEntry):
             if type(entry) is _CanonicalValueEntry:
                 value, array_copier = entry._fresh(array_copier=array_copier)  # noqa: SLF001
-            elif value_materializer is not None:
-                value, array_copier = value_materializer(
-                    entry=entry, array_copier=array_copier
-                )
-                if not isinstance(value, jax.Array):
-                    raise TypeError(
-                        "The native value materializer must return a JAX array."
-                    )
-                # The trusted loader already returned a guarded detached copy.
-                return value, array_copier
             else:
                 raise ExecutionPlanningError(
                     "Budgeted foreign value materialization requires an eager "
@@ -401,7 +389,6 @@ class ValueStore(Mapping[int, _ValueStepView]):
         self,
         *,
         array_copier: C,
-        value_materializer: _ValueMaterializer | None = None,
     ) -> tuple[frozendict[int, frozendict[RegimeName, _StoredValue]], C]:
         """Materialize through a call-local owner of the copies, not retained.
 
@@ -433,7 +420,6 @@ class ValueStore(Mapping[int, _ValueStepView]):
                     step=step,
                     regime=regime,
                     array_copier=array_copier,
-                    value_materializer=value_materializer,
                 )
                 loaded |= {(step, regime): value}
         return (

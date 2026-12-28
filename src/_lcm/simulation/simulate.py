@@ -139,6 +139,7 @@ from _lcm.simulation.period_inputs import (
     acquire_decision_inputs,
     acquire_gate_inputs,
     decision_reads,
+    first_period_read,
     gate_reads,
     period_read_targets,
     unit_value_reads,
@@ -205,6 +206,7 @@ from _lcm.solution.host_values import (
     StoredPolicies,
     StoredValues,
     _ViewPeriods,
+    drop_copies_before,
     is_device_read_view,
     prefetch_from_view,
 )
@@ -520,6 +522,14 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                     live=inputs,
                 ),
                 inputs=inputs,
+                view_copies=tuple(
+                    view.copies
+                    for view in (
+                        period_to_regime_to_V_arr,
+                        period_to_regime_to_sim_policy,
+                    )
+                    if isinstance(view, _ViewPeriods)
+                ),
             )
             memory.check_resident()
 
@@ -1006,8 +1016,8 @@ def _log_simulation_plan(
 class _Prefetch(Protocol):
     """Starts copying what one period reads; see `_prefetch_period_reads`."""
 
-    def __call__(self, *, period: int) -> tuple[jax.Array, ...]:
-        """Start copying the stored reads of `period`; return the copies held."""
+    def __call__(self, *, period: int) -> None:
+        """Start copying the stored reads of `period`."""
         ...
 
 
@@ -1029,11 +1039,10 @@ def _simulate_windows_period_by_period(
     """Run every chunk through a period before any chunk starts the next.
 
     Before a period's chunks run, `prefetch` starts copying what the next period
-    reads, so the copies overlap this period's work; under a budget they are
-    charged as parked beside the waiting chunks' carries. The read-through view keeps
-    each copy for every chunk, so a period's values cross over once, as with a
-    single chunk. Each chunk's results of a period go to the host as soon as the
-    period is done.
+    reads, so the copies overlap this period's work; under a budget the memory
+    charges every copy the read-through view keeps. The view keeps each copy for
+    every chunk, so a period's values cross over once, as with a single chunk. Each
+    chunk's results of a period go to the host as soon as the period is done.
 
     Under a budget the waiting chunks' carries are charged while a chunk runs,
     and each chunk is admitted against its prepared profile before its first
@@ -1053,11 +1062,9 @@ def _simulate_windows_period_by_period(
     so_far = [_no_results(regimes=regimes) for _ in chunks]
     # Each chunk's period loop, started at the chunk's first turn.
     loops: list[_ChunkPeriods] = []
-    # The device copies the read-through views hold, early ones included.
-    early: tuple[jax.Array, ...] = ()
     for step in range(n_steps):
         if prefetch is not None and step + 1 < n_steps:
-            early = prefetch(period=step + 1)
+            prefetch(period=step + 1)
         for index, inputs in enumerate(chunks):
             if memory is not None:
                 if step == 0 and prepared_chunks is not None:
@@ -1065,13 +1072,8 @@ def _simulate_windows_period_by_period(
                         memory=memory, completed_setup=completed_setup
                     )
                 memory = memory.with_parked(
-                    tree=(
-                        tuple(
-                            carry
-                            for other, carry in enumerate(carries)
-                            if other != index
-                        ),
-                        early,
+                    tree=tuple(
+                        carry for other, carry in enumerate(carries) if other != index
                     )
                 )
             if step == 0:
@@ -1158,19 +1160,23 @@ def _prefetch_period_reads(
     active_by_period: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
     values: StoredValues,
     policies: StoredPolicies,
-) -> tuple[jax.Array, ...]:
+) -> None:
     """Start copying the stored values and policies `period` reads.
+
+    Every chunk has finished the period before the previous one, so the copies
+    only that period read are dropped first.
 
     Reading through a read-through view dispatches the copy without waiting and
     keeps it for the period's chunks; a value no program declares is not read.
     Every regime an agent can occupy at the period counts, so a copy may serve
     no agent. A value on disk is read by a background thread.
-
-    Returns:
-        The device copies both views hold now, early ones included, which a
-        budgeted caller charges as live memory.
-
     """
+    _drop_finished_copies(
+        active=active_by_period[period - 1],
+        period=period - 1,
+        values=values,
+        policies=policies,
+    )
     active = active_by_period[period]
     for target_period, regime in period_read_targets(
         active=active, period=period, values=values
@@ -1178,12 +1184,22 @@ def _prefetch_period_reads(
         prefetch_from_view(view=values, period=target_period, regime=regime)
     for name, _ in active:
         prefetch_from_view(view=policies, period=period, regime=name)
-    return tuple(
-        copy
-        for view in (values, policies)
-        if isinstance(view, _ViewPeriods)
-        for copy in view.copies.device_arrays()
-    )
+
+
+def _drop_finished_copies(
+    *,
+    active: tuple[tuple[RegimeName, Regime], ...],
+    period: int,
+    values: StoredValues,
+    policies: StoredPolicies,
+) -> None:
+    """Drop the device copies that neither `period` nor a later one reads."""
+    if is_device_read_view(values):
+        drop_copies_before(
+            view=values,
+            period=first_period_read(active=active, period=period, values=values),
+        )
+    drop_copies_before(view=policies, period=period)
 
 
 def _finish_chunk(
@@ -1512,10 +1528,17 @@ def _agent_chunk_periods(  # noqa: PLR0915
     source_roles: Int1D | None = None
     entered_through: Int1D | None = None
 
+    stored_policies = period_to_regime_to_sim_policy or frozendict({})
     for step, active_regimes in enumerate(
         forward_regimes_by_period(regimes=regimes, n_steps=step_count(ages))
     ):
         period_start = time.monotonic()
+        _drop_finished_copies(
+            active=active_regimes,
+            period=step,
+            values=period_to_regime_to_V_arr,
+            policies=stored_policies,
+        )
         step_results: dict[RegimeName, PeriodRegimeSimulationData] = {}
         if memory is not None:
             # The previous period's roles and open-branch entries are read by
@@ -1886,6 +1909,8 @@ def _agent_chunk_periods(  # noqa: PLR0915
         else:
             yield handed_out.pop()
 
+    drop_copies_before(view=period_to_regime_to_V_arr, period=step_count(ages))
+    drop_copies_before(view=stored_policies, period=step_count(ages))
     return dissolution_records, memory
 
 

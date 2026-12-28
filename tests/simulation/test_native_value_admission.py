@@ -2,38 +2,51 @@
 
 import gc
 import hashlib
+import sys
 import threading
 import weakref
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from functools import partialmethod
+from functools import partial, partialmethod
 from pathlib import Path
-from typing import Concatenate, Never, NotRequired, Self, TypedDict, Unpack, cast
+from typing import (
+    Concatenate,
+    Literal,
+    Never,
+    NotRequired,
+    Self,
+    TypedDict,
+    Unpack,
+    cast,
+)
 
 import h5py
 import jax
+import jax.numpy as jnp
 import jax.stages
 import numpy as np
+import pandas as pd
 import pytest
 from pandas.testing import assert_frame_equal
 
 import lcm.model as model_module
 from _lcm.persistence import solution as archive
+from _lcm.simulation import residency
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.simulation.entry_inputs import SimulationEntryInputs
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.residency import (
+    DeviceBufferFootprint,
     measure_buffer_footprint,
     resident_bytes_by_device,
     union_buffer_footprints,
 )
-from _lcm.solution import native_values as native_module
-from _lcm.solution.native_values import materialize_native_value
 from _lcm.solution.result_snapshot import snapshot_artifact_template_declaration
 from _lcm.solution.retained_buffers import retained_artifact_authority_buffers
 from _lcm.typing import ArtifactPayload, PytreeValue, SolutionResultBoundary
-from lcm import ExecutionConfig
+from lcm import ExecutionConfig, LinSpacedGrid, Model
+from lcm._solver_api.authority import _ArrayCopier
 from lcm._solver_api.entries import _LazyEntry
 from lcm.exceptions import (
     ExecutionPlanningError,
@@ -49,6 +62,7 @@ from tests.solution.test_solution_persistence import (
     _StatefulPersistenceTree,
 )
 from tests.solution.test_solution_result import _small_grid_search_inputs
+from tests.test_models.deterministic import regression
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -72,6 +86,15 @@ class _WriteObservingOwner:
         return result, replace(self, owner=owner)
 
 
+class _HeadroomInputs(TypedDict):
+    live: DeviceBufferFootprint
+    destination_bytes: frozendict[jax.Device, int]
+    scratch_bytes: frozendict[jax.Device, int]
+    budget_bytes: int
+    devices: tuple[jax.Device, ...]
+    budget_note: NotRequired[str]
+
+
 class _NativeReadInputs(TypedDict):
     path: archive.Path
     label: str
@@ -82,7 +105,7 @@ class _NativeReadInputs(TypedDict):
 
 @pytest.mark.parametrize("preloaded", [False, True])
 def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
-    *, tmp_path: Path, preloaded: bool, monkeypatch: pytest.MonkeyPatch
+    *, tmp_path: Path, preloaded: bool
 ) -> None:
     """The archive and the original owned result replay the same small model."""
     model, params, initial = _small_grid_search_inputs(
@@ -110,18 +133,6 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
     )
     if preloaded:
         loaded.values.materialize()
-    pairs: list[tuple[jax.Array, jax.Array]] = []
-    original_copy = SimulationEntryAllocations.with_copied_leaf
-
-    # keyword-only-exempt: library-callback=pytest.MonkeyPatch.setattr
-    def observe_copy(
-        self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
-    ) -> tuple[jax.Array, SimulationEntryAllocations]:
-        detached, owner = original_copy(self, leaf=leaf, label=label)
-        pairs.append((leaf, detached))
-        return detached, owner
-
-    monkeypatch.setattr(SimulationEntryAllocations, "with_copied_leaf", observe_copy)
     actual = model.simulate(
         params=params,
         initial_conditions=initial,
@@ -130,16 +141,10 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
         seed=17,
     ).to_dataframe()
     assert_frame_equal(actual, expected, check_exact=True)
-    assert len(pairs) == len(coordinates)
-    cached = [
-        _native_cache(entry).leaves[0] for entry in _native_entries(loaded).values()
-    ]
-    assert {id(leaf) for leaf, _ in pairs} == {id(leaf) for leaf in cached}
-    for leaf, detached in pairs:
-        assert leaf.unsafe_buffer_pointer() != detached.unsafe_buffer_pointer()
-        np.testing.assert_array_equal(np.asarray(leaf), np.asarray(detached))
+    # The simulation reads the archive without filling the caller's entries.
+    state = LoadState.LOADED if preloaded else LoadState.UNLOADED
     assert all(
-        loaded.values.load_state(step=period, regime=regime) is LoadState.LOADED
+        loaded.values.load_state(step=period, regime=regime) is state
         for period, regime in coordinates
     )
     # The accepted consumed view must survive independent deletion of a fresh
@@ -155,10 +160,6 @@ def test_budgeted_native_value_archive_replays_and_reuses_its_resolution(
         seed=17,
     ).to_dataframe()
     assert_frame_equal(repeated, expected, check_exact=True)
-    for leaf, detached in pairs:
-        before = np.asarray(leaf).copy()
-        detached.delete()
-        np.testing.assert_array_equal(np.asarray(leaf), before)
     assert hashlib.sha256(path.read_bytes()).digest() == digest
 
 
@@ -173,95 +174,6 @@ class _EntryOwnerInputs(TypedDict):
 
 class _UnadmittedAllocationError(AssertionError):
     """A real allocation reached the sentinel after headroom was exhausted."""
-
-
-# keyword-only-exempt: library-callback=functools.partialmethod
-def _fill_budget_before_verified_upload(
-    self: SimulationEntryAllocations,
-    *,
-    original: Callable[..., tuple[jax.Array, SimulationEntryAllocations]],
-    verified: list[np.ndarray],
-    value: np.ndarray | jax.Array,
-    dtype: np.dtype,
-    name: str,
-) -> tuple[jax.Array, SimulationEntryAllocations]:
-    owner = self
-    if any(value is array for array in verified):
-        live = self.snapshot()
-        owner = replace(
-            self,
-            budget_bytes=max(
-                sum(stop - start for start, stop in spans)
-                for spans in live.spans.values()
-            ),
-        )
-        assert owner.budget_bytes > 1
-    return original(owner, value=value, dtype=dtype, name=name)
-
-
-@pytest.mark.parametrize("failed_upload", [False, True])
-def test_native_upload_is_admitted_after_verification_before_device_put(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_upload: bool
-) -> None:
-    """A valid host read cannot upload when existing live payload fills the budget."""
-    model, params, initial = _small_grid_search_inputs(
-        execution_config=ExecutionConfig(device_memory_bytes=2**28)
-    )
-    original = model.solve(params=params, log_level="off")
-    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
-    verified: list[np.ndarray] = []
-    detections: list[bool] = []
-    original_read = archive._read_and_verify_leaves
-    original_put = jax.device_put
-
-    def wrap_put[Value, **P, Result](
-        original: Callable[Concatenate[Value, P], Result],
-    ) -> Callable[Concatenate[Value, P], Result]:
-        def guard(value: Value, /, *args: P.args, **kwargs: P.kwargs) -> Result:
-            if any(value is array for array in verified):
-                detections.append(True)
-                raise _UnadmittedAllocationError(
-                    "Verified archive leaf uploaded without headroom"
-                )
-            return original(value, *args, **kwargs)
-
-        return guard
-
-    def read(**kwargs: Unpack[_NativeReadInputs]) -> tuple[np.ndarray, ...]:
-        arrays = original_read(**kwargs)
-        verified.extend(arrays)
-        with pytest.raises(_UnadmittedAllocationError):
-            jax.device_put(arrays[0])
-        return arrays
-
-    monkeypatch.setattr(archive, "_read_and_verify_leaves", read)
-    monkeypatch.setattr(jax, "device_put", wrap_put(original_put))
-    if not failed_upload:
-        monkeypatch.setattr(
-            SimulationEntryAllocations,
-            "with_written",
-            partialmethod(
-                _fill_budget_before_verified_upload,
-                original=SimulationEntryAllocations.with_written,
-                verified=verified,
-            ),
-        )
-    with pytest.raises(
-        _UnadmittedAllocationError if failed_upload else ExecutionPlanningError
-    ):
-        model.simulate(
-            params=params,
-            initial_conditions=initial,
-            solution=loaded,
-            seed=17,
-            log_level="off",
-        )
-    assert len(verified) == 1, "The native guard must not replace upload admission"
-    assert detections == ([True, True] if failed_upload else [True])
-    assert all(
-        entry.load_state is LoadState.UNLOADED
-        for entry in _native_entries(loaded).values()
-    )
 
 
 # keyword-only-exempt: library-callback=functools.partialmethod
@@ -299,70 +211,6 @@ def _limit_after_first_copy(
     )
     owners.append(weakref.ref(limited))
     return result, limited
-
-
-def test_native_detached_copy_bank_is_charged_before_the_next_dispatch(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """After one copy fills the budget, the next copy must refuse before execution."""
-    model, params, initial = _small_grid_search_inputs(
-        execution_config=ExecutionConfig(device_memory_bytes=2**28)
-    )
-    original = model.solve(params=params, log_level="off")
-    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
-    entries = _native_entries(loaded)
-    assert len(entries) >= 2
-    # Preload the bank so the next admission is a copy of another entry.
-    assert isinstance(loaded.values, ValueStore)
-    loaded.values.materialize()
-    owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
-    completed: list[weakref.ReferenceType[jax.Array]] = []
-    requested: list[bool] = []
-    snapshots: list[bool] = []
-    original_dispatch = jax.stages.Compiled.__call__
-
-    def dispatch(
-        self: jax.stages.Compiled, *args: PytreeValue, **kwargs: PytreeValue
-    ) -> PytreeValue:
-        if completed:
-            raise _UnadmittedAllocationError(
-                "Second detached copy dispatched without headroom"
-            )
-        return original_dispatch(self, *args, **kwargs)
-
-    monkeypatch.setattr(
-        SimulationEntryAllocations,
-        "with_copied_leaf",
-        partialmethod(
-            _limit_after_first_copy,
-            original=SimulationEntryAllocations.with_copied_leaf,
-            completed=completed,
-            requested=requested,
-            snapshots=snapshots,
-            owners=owners,
-        ),
-    )
-    monkeypatch.setattr(jax.stages.Compiled, "__call__", dispatch)
-    with pytest.raises(ExecutionPlanningError):
-        model.simulate(
-            params=params,
-            initial_conditions=initial,
-            solution=loaded,
-            seed=17,
-            log_level="off",
-        )
-    assert requested == [True, True], "Refusal must follow a successful first copy"
-    assert snapshots == [True]
-    assert len(completed) == 1
-    assert owners
-    assert all(owner() is None for owner in owners)
-    cached = [
-        entry
-        for entry in _native_entries(loaded).values()
-        if entry.load_state is LoadState.LOADED
-    ]
-    assert len(cached) == len(entries)
-    assert np.asarray(_native_cache(cached[0]).leaves[0]).size > 0
 
 
 @pytest.mark.parametrize("malformed", ["model", "coverage", "schema"])
@@ -405,12 +253,16 @@ def test_invalid_native_envelope_is_rejected_before_archive_read(
     )
 
 
-def test_native_checksum_failure_leaves_no_uploaded_cache(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("storage", ["device", "disk"])
+def test_a_changed_archive_value_is_refused_under_every_storage(
+    *, tmp_path: Path, storage: Literal["device", "disk"]
 ) -> None:
-    """A real HDF5 payload corruption must fail before the writer is invoked."""
+    """No simulation reads a value whose checksum differs, wherever values are kept."""
     model, params, initial = _small_grid_search_inputs(
-        execution_config=ExecutionConfig(device_memory_bytes=2**28)
+        execution_config=ExecutionConfig(
+            device_memory_bytes=2**28,
+            value_storage=tmp_path if storage == "disk" else storage,
+        )
     )
     original = model.solve(params=params, log_level="off")
     path = original.save(path=tmp_path / "values.h5")
@@ -419,22 +271,6 @@ def test_native_checksum_failure_leaves_no_uploaded_cache(
     with h5py.File(path, "r+") as handle:
         dataset = handle[first.leaves[0].dataset]
         dataset[...] = np.asarray(dataset[()]) + 1
-    original_write = SimulationEntryAllocations.with_written
-
-    # keyword-only-exempt: library-callback=SimulationEntryAllocations.with_written
-    def guard(
-        self: SimulationEntryAllocations,
-        *,
-        name: str,
-        value: np.ndarray | jax.Array,
-        dtype: np.dtype,
-    ) -> tuple[jax.Array, SimulationEntryAllocations]:
-        assert not name.startswith("native_value:"), (
-            "Corrupt native value reached upload"
-        )
-        return original_write(self, name=name, value=value, dtype=dtype)
-
-    monkeypatch.setattr(SimulationEntryAllocations, "with_written", guard)
     with pytest.raises(SolutionIntegrityError, match="checksum"):
         model.simulate(
             params=params, initial_conditions=initial, solution=loaded, log_level="off"
@@ -442,6 +278,57 @@ def test_native_checksum_failure_leaves_no_uploaded_cache(
     assert all(
         entry.load_state is LoadState.UNLOADED
         for entry in _native_entries(loaded).values()
+    )
+
+
+def test_a_second_simulation_reads_the_archive_again_under_a_directory(
+    tmp_path: Path,
+) -> None:
+    """A value damaged between two simulations is refused by the second one."""
+    model, params, initial = _small_grid_search_inputs(
+        execution_config=ExecutionConfig(value_storage=tmp_path)
+    )
+    original = model.solve(params=params, log_level="off")
+    path = original.save(path=tmp_path / "values.h5")
+    loaded = load_solution(path=path)
+    simulate = partial(
+        model.simulate,
+        params=params,
+        initial_conditions=initial,
+        solution=loaded,
+        log_level="off",
+    )
+    simulate()
+    last = _native_entries(loaded)[max(_native_entries(loaded))]
+    with h5py.File(path, "r+") as handle:
+        dataset = handle[last.leaves[0].dataset]
+        dataset[...] = np.asarray(dataset[()]) + 1
+    with pytest.raises(SolutionIntegrityError, match="checksum"):
+        simulate()
+
+
+def test_models_share_the_host_copies_of_a_loaded_solution(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each value is read from the archive once, however many models simulate it."""
+    models = [_small_grid_search_inputs()[0] for _ in range(2)]
+    _, params, initial = _small_grid_search_inputs()
+    original = models[0].solve(params=params, log_level="off")
+    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
+    read = archive._read_and_verify_leaves
+    addresses: list[str] = []
+
+    def record(**kwargs: Unpack[_NativeReadInputs]) -> tuple[np.ndarray, ...]:
+        addresses.append(kwargs["address"])
+        return read(**kwargs)
+
+    monkeypatch.setattr(archive, "_read_and_verify_leaves", record)
+    for model in (*models, *models):
+        model.simulate(
+            params=params, initial_conditions=initial, solution=loaded, log_level="off"
+        )
+    assert sorted(addresses) == sorted(
+        entry.address for entry in _native_entries(loaded).values()
     )
 
 
@@ -486,8 +373,10 @@ def test_concurrent_native_materialization_observes_unlocked_cache_bank(
             owner.snapshot()
 
         starts.wait(timeout=10)
-        return materialize_native_value(
-            entry=selected[index],
+        return selected[index]._materialize(
+            template=None,
+            template_snapshot=None,
+            host_uploads=True,
             array_copier=_WriteObservingOwner(
                 owner=owners[index], before_write=before_write
             ),
@@ -503,65 +392,187 @@ def test_concurrent_native_materialization_observes_unlocked_cache_bank(
         np.testing.assert_array_equal(result, _native_cache(entry).leaves[0])
 
 
-@pytest.mark.parametrize("fail_copy", [False, True])
-def test_native_dependencies_and_temporary_copies_do_not_escape_the_call(
-    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_copy: bool
+def test_no_entry_owner_escapes_a_simulation_from_an_archive(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Published banks survive while transient dependencies leave no memo roots."""
+    """The call's memory owner is gone when the simulation has returned."""
     model, params, initial = _small_grid_search_inputs(
         execution_config=ExecutionConfig(device_memory_bytes=2**28)
     )
     original = model.solve(params=params, log_level="off")
     loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
     owners: list[weakref.ReferenceType[SimulationEntryAllocations]] = []
-    temporaries: list[weakref.ReferenceType[jax.Array]] = []
 
     def create_owner(**kwargs: Unpack[_EntryOwnerInputs]) -> SimulationEntryAllocations:
         owner = SimulationEntryAllocations(**kwargs)
         owners.append(weakref.ref(owner))
         return owner
 
-    original_copy = SimulationEntryAllocations.with_copied_leaf
-
-    # keyword-only-exempt: library-callback=with_copied_leaf
-    def copy(
-        self: SimulationEntryAllocations, *, leaf: jax.Array, label: str
-    ) -> tuple[jax.Array, SimulationEntryAllocations]:
-        result, owner = original_copy(self, leaf=leaf, label=label)
-        temporaries.append(weakref.ref(result))
-        owners.append(weakref.ref(owner))
-        if fail_copy:
-            raise RuntimeError("injected later-copy failure")
-        return result, owner
-
     monkeypatch.setattr(model_module, "SimulationEntryAllocations", create_owner)
-    monkeypatch.setattr(SimulationEntryAllocations, "with_copied_leaf", copy)
-    if fail_copy:
-        # The copy validation boundary normalizes unexpected copier errors.
-        with pytest.raises(InvalidSimulationInputError, match="copied safely"):
-            model.simulate(
-                params=params,
-                initial_conditions=initial,
-                solution=loaded,
-                log_level="off",
-            )
-    else:
-        model.simulate(
-            params=params, initial_conditions=initial, solution=loaded, log_level="off"
-        )
+    model.simulate(
+        params=params, initial_conditions=initial, solution=loaded, log_level="off"
+    )
     gc.collect()
     assert owners
-    assert temporaries
     assert all(ref() is None for ref in owners)
-    if fail_copy:
-        assert all(ref() is None for ref in temporaries)
-    cache_arrays = tuple(
-        _native_cache(entry).leaves[0]
-        for entry in _native_entries(loaded).values()
-        if entry.load_state is LoadState.LOADED
+
+
+_LEDGER_PERIODS = 8
+_LEDGER_WEALTH_POINTS = 20_000
+
+
+def _ledger_model(*, value_storage: Literal["device", "host"] | Path) -> Model:
+    """A model whose values, not its other arrays, fill the device."""
+    return regression.get_model(
+        n_periods=_LEDGER_PERIODS,
+        wealth_grid=LinSpacedGrid(
+            start=1, stop=400, n_points=_LEDGER_WEALTH_POINTS, off_grid="extrapolate"
+        ),
+        consumption_grid=LinSpacedGrid(start=0.01, stop=400, n_points=50),
+        execution_config=ExecutionConfig(
+            device_memory_bytes=2**30, value_storage=value_storage
+        ),
     )
-    assert cache_arrays
-    assert all(not value.is_deleted() for value in cache_arrays)
+
+
+def _simulate_ledger_model(*, model: Model, solution: SolutionResult) -> pd.DataFrame:
+    n_agents = 50
+    return model.simulate(
+        params=regression.get_params(n_periods=_LEDGER_PERIODS),
+        initial_conditions={
+            "wealth": jnp.linspace(20.0, 380.0, n_agents),
+            "age": jnp.full(n_agents, float(regression.START_AGE)),
+            "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
+        },
+        solution=solution,
+        log_level="off",
+        seed=17,
+    ).to_dataframe()
+
+
+def _largest_requirement(
+    *, monkeypatch: pytest.MonkeyPatch, simulate: Callable[[], pd.DataFrame]
+) -> int:
+    """The most device memory any transfer or program of `simulate` was charged."""
+    original = residency.require_transfer_headroom
+    required: list[int] = []
+
+    def record(**kwargs: Unpack[_HeadroomInputs]) -> None:
+        live = resident_bytes_by_device(
+            live=kwargs["live"],
+            arguments=DeviceBufferFootprint(spans=frozendict({})),
+            devices=kwargs["devices"],
+        )
+        required.extend(
+            live[device]
+            + kwargs["destination_bytes"].get(device, 0)
+            + kwargs["scratch_bytes"].get(device, 0)
+            for device in kwargs["devices"]
+        )
+        original(**kwargs)
+
+    with monkeypatch.context() as patch:
+        for module in tuple(sys.modules.values()):
+            if vars(module).get("require_transfer_headroom") is original:
+                patch.setattr(module, "require_transfer_headroom", record)
+        simulate()
+    assert required
+    return max(required)
+
+
+@pytest.mark.parametrize("storage", ["device", "host", "disk"])
+def test_a_loaded_solution_needs_the_memory_of_values_kept_off_the_device(
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    storage: Literal["device", "host", "disk"],
+) -> None:
+    """The planner charges a few periods of a loaded solution, never all of them."""
+    model = _ledger_model(value_storage=tmp_path if storage == "disk" else storage)
+    off_device = _ledger_model(value_storage="host")
+    params = regression.get_params(n_periods=_LEDGER_PERIODS)
+    path = model.solve(params=params, log_level="off").save(path=tmp_path / "values.h5")
+    loaded = load_solution(path=path)
+    same_process = off_device.solve(params=params, log_level="off")
+
+    stored = _largest_requirement(
+        monkeypatch=monkeypatch,
+        simulate=partial(_simulate_ledger_model, model=model, solution=loaded),
+    )
+    reference = _largest_requirement(
+        monkeypatch=monkeypatch,
+        simulate=partial(
+            _simulate_ledger_model, model=off_device, solution=same_process
+        ),
+    )
+
+    assert stored == reference
+
+
+@pytest.mark.parametrize("budget", [None, 2**30])
+@pytest.mark.parametrize("storage", ["device", "host", "disk"])
+def test_a_loaded_solution_simulates_the_same_process_panel(
+    *,
+    tmp_path: Path,
+    storage: Literal["device", "host", "disk"],
+    budget: int | None,
+) -> None:
+    """The panel is that of the solution in memory, bit for bit, on every call."""
+    model, params, initial = _small_grid_search_inputs(
+        execution_config=ExecutionConfig(
+            device_memory_bytes=budget,
+            value_storage=tmp_path if storage == "disk" else storage,
+        )
+    )
+    original = model.solve(params=params, log_level="off")
+    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
+    expected, first, second = (
+        model.simulate(
+            params=params,
+            initial_conditions=initial,
+            solution=solution,
+            log_level="off",
+            seed=17,
+        ).to_dataframe()
+        for solution in (original, loaded, loaded)
+    )
+    assert_frame_equal(first, expected, check_exact=True)
+    assert_frame_equal(second, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("budget", [None, 2**30])
+def test_a_value_in_memory_beside_archive_values_simulates_the_same_panel(
+    *, tmp_path: Path, budget: int | None
+) -> None:
+    """A result may mix archive entries with values handed over in memory."""
+    model, params, initial = _small_grid_search_inputs(
+        execution_config=ExecutionConfig(device_memory_bytes=budget)
+    )
+    original = model.solve(params=params, log_level="off")
+    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
+    period, regime = min(_native_entries(loaded))
+    mixed = replace(
+        loaded,
+        values=ValueStore(
+            frozendict(
+                {
+                    **_native_entries(loaded),
+                    (period, regime): original.values[period][regime],
+                }
+            )
+        ),
+    )
+    expected, actual = (
+        model.simulate(
+            params=params,
+            initial_conditions=initial,
+            solution=solution,
+            log_level="off",
+            seed=17,
+        ).to_dataframe()
+        for solution in (original, mixed)
+    )
+    assert_frame_equal(actual, expected, check_exact=True)
 
 
 def test_admitted_native_upload_refuses_dtype_narrowing_before_writer(
@@ -590,8 +601,10 @@ def test_admitted_native_upload_refuses_dtype_narrowing_before_writer(
         jax.enable_x64(new_val=False),
         pytest.raises(IncompatibleSolutionError, match="would materialize it as"),
     ):
-        materialize_native_value(
-            entry=entry,
+        entry._materialize(
+            template=None,
+            template_snapshot=None,
+            host_uploads=True,
             array_copier=_WriteObservingOwner(owner=owner, before_write=forbidden),
         )
     assert entry.load_state is LoadState.UNLOADED
@@ -867,7 +880,7 @@ def test_owned_artifact_store_refuses_unknown_entry_before_override(
             self,
             *,
             template_snapshot: archive._CanonicalArtifactTemplate,
-            array_copier: native_module._ArrayCopier | None,
+            array_copier: _ArrayCopier | None,
             host_uploads: bool = False,
         ) -> Never:
             del template_snapshot, array_copier, host_uploads
