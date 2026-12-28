@@ -143,6 +143,11 @@ def _request_failures(
             not isinstance(regime.solver, GridSearch),
             f"is solved by {type(regime.solver).__name__}, not GridSearch",
         ),
+        (
+            isinstance(regime.solver, GridSearch)
+            and regime.solver.action_refinement_steps > 0,
+            "improves its actions with `action_refinement_steps`",
+        ),
         (regime.taste_shocks is not None, "declares taste shocks"),
         (bool(law.gated_edges), "declares gated edges"),
         (

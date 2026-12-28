@@ -206,7 +206,9 @@ from _lcm.simulation.program_types import (
     DECISION_VALUE,
     FLOW_UTILITY,
     OBJECTIVE_PROFILE,
+    REFINED_ACTION_PREFIX,
     SimulationProgramExecutor,
+    split_refined_actions,
 )
 from _lcm.simulation.programs import (
     KeptPartsPrograms,
@@ -5803,7 +5805,10 @@ class Model:
         A regime that `simulate` decides from its solved DC-EGM policy is looked
         up the same way, with the grid argmax only where that read is rejected;
         with `action_grids` or `keep_intermediates`, it takes the grid argmax over
-        the requested grid instead.
+        the requested grid instead. A regime solved by
+        `GridSearch(action_refinement_steps=n)` improves the continuous actions
+        between the points of the requested grid; `Q`, `F`, `U` and `CE` are those at
+        its points.
 
         Args:
             params: The parameters `solution` was solved with; checked against its
@@ -6261,12 +6266,19 @@ class Model:
             # once, for the one row an empty query stands for; every output gets
             # that row here.
             outputs = tuple(output[None] for output in outputs)
+        outputs, refined_actions = split_refined_actions(
+            outputs=outputs, program=program
+        )
         # Both lookup programs publish a flat tuple, one role per output.
         flat_roles = program.output_roles
         if not isinstance(flat_roles, tuple):
             msg = "A policy lookup program must publish a flat tuple of output roles."
             raise TypeError(msg)
-        roles = tuple(role for role in flat_roles if isinstance(role, str))
+        roles = tuple(
+            role
+            for role in flat_roles
+            if isinstance(role, str) and not role.startswith(REFINED_ACTION_PREFIX)
+        )
         by_role = dict(zip(roles, outputs, strict=True))
         # A taste-shock regime draws its discrete action, so the lookup decodes
         # the continuous action attaining each combination's `Qc` instead.
@@ -6316,7 +6328,13 @@ class Model:
                     live_footprint=functools.partial(
                         _lookup_live_footprint,
                         allocations=allocations,
-                        call_roots=(states, space.states, grids, outputs),
+                        call_roots=(
+                            states,
+                            space.states,
+                            grids,
+                            outputs,
+                            refined_actions,
+                        ),
                     ),
                     budget_devices=lookup_devices.budget,
                     budget_bytes=allocations.budget_bytes,
@@ -6324,7 +6342,9 @@ class Model:
             )
             jax.block_until_ready(decoded_values)
         value = by_role[DECISION_VALUE]
-        actions = key_by_names(names=decoded_names, values=decoded_values)
+        actions = (
+            key_by_names(names=decoded_names, values=decoded_values) | refined_actions
+        )
         if policy_first is not None:
             policy_actions, policy_value, accepted = policy_first
             actions = frozendict(
@@ -6351,7 +6371,7 @@ class Model:
             n_rows=n_query_rows,
             allocations=allocations,
             devices=lookup_devices,
-            call_roots=(states, space.states, grids, outputs),
+            call_roots=(states, space.states, grids, outputs, refined_actions),
         )
 
     def initial_state_grids(

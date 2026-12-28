@@ -108,7 +108,11 @@ from _lcm.utils.containers import by_position, unique_in_order
 from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap, vary_carry_like_body
 from lcm._solver_api.shared_cache import SharedCache
-from lcm.exceptions import ExecutionPlanningError, UnsupportedOperationError
+from lcm.exceptions import (
+    ExecutionPlanningError,
+    ModelInitializationError,
+    UnsupportedOperationError,
+)
 from lcm.grids import DiscreteGrid, IrregSpacedGrid
 from lcm.shocks import MonteCarlo, QuasiMonteCarlo, ShockGroupName, ShockName
 from lcm.solver_api import KernelOutput
@@ -1526,6 +1530,13 @@ def _admit_query_solver(*, context: SolverBuildContext, period: int) -> None:
         raise UnsupportedOperationError(
             f"Native policy query for {context.regime_name!r} requires its declared "
             "GridSearch solver; endogenous-grid query reconstruction is separate."
+        )
+    if declaration.solver.action_refinement_steps:
+        raise ModelInitializationError(
+            f"Regime {context.regime_name!r} cannot use "
+            "`GridSearch(action_refinement_steps=...)`: a composition action compares "
+            "values that it computes on the regime's action grid. Leave "
+            "`action_refinement_steps` at 0 in this regime."
         )
 
 

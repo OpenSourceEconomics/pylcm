@@ -38,6 +38,7 @@ from _lcm.simulation.program_arguments import (
     process_node_arguments,
     transition_arguments,
 )
+from _lcm.simulation.program_types import split_refined_actions
 from _lcm.simulation.programs import (
     PROFILED_POLICY_ROUTES,
     forward_regimes_by_period,
@@ -588,6 +589,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             feeds_forward=regime.simulation.current_iid_draw_plan is not None,
         )
         profiles.update(added)
+        prepared_outputs, refined_actions = split_refined_actions(
+            outputs=tree_tuple(prepared_outputs),
+            program=regime.simulation.programs.forward_decision[period],
+        )
         # Current IID replay also publishes its physical draws.
         (indices,) = tuple_of(
             value=tree_tuple(prepared_outputs)[:1], leaf=jax.ShapeDtypeStruct, length=1
@@ -691,6 +696,13 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         actions = key_by_names(
             names=base.action_names,
             values=tree_tuple(decoded_info),
+        ) | frozendict(
+            {
+                action: jax.ShapeDtypeStruct((n_agents,), leaf.dtype, sharding=agent)
+                for action, leaf in mapping_of(
+                    value=refined_actions, leaf=jax.ShapeDtypeStruct
+                ).items()
+            }
         )
         if wave is None and isinstance(policy, NestedEGMSimPolicy):
             # Containers mirror `_replay_nested_policy`'s operands, so dispatch

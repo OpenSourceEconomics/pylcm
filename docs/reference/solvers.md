@@ -75,6 +75,59 @@ call, before its loops, and so trades compile time and host memory for solve tim
 model with composition actions and collective regimes, whose queries each prepare their
 own tables, compile time and host memory rise while each period can solve faster.
 
+(grid-search-action-refinement)=
+## Grid-search action refinement
+
+`GridSearch(action_refinement_steps=n)` improves the continuous actions between the
+points of their grids. The default, 0, chooses every action from its grid.
+
+At each state, the solver first searches the whole action grid. It then searches each
+continuous action between the chosen point and its two neighbours on the grid. Discrete
+actions stay as the grid search chose them. Each step evaluates the action value halfway
+between the points around the best one found so far, and keeps the best point. After `n`
+steps the points are `2 ** n` times closer than on the grid.
+
+**What you can rely on:**
+
+- The value function, the simulation and `Model.lookup_policy` run the same search, so
+  an agent's simulated action is the one its value belongs to. `lookup_policy` with
+  `action_grids` searches between the points you give it.
+- The refined action satisfies the constraints. If a constraint binds between two grid
+  points, the search moves to the boundary from the feasible side.
+- The value is never below the value on the grid. If the search finds nothing better,
+  the grid point stays.
+- Several continuous actions are searched jointly. This matters if they share a
+  constraint such as `consumption + investment <= wealth`: where it binds, neither
+  action can rise alone, and a search over one action at a time would stop.
+
+**When to use it:** The search finds the best action between the neighbours if the
+action value has a single peak there. Consumption and saving with a smooth utility
+function is the typical case. If the action value has jumps or several peaks between two
+grid points, for example because of a means test, use a finer grid instead. The search
+also cannot leave the interval around the grid's best action, so the grid has to be fine
+enough to find the right peak and the right discrete action. A state at which no grid
+point is feasible stays infeasible, even if a point between two grid points is feasible.
+
+**What it costs:** With `d` continuous actions, each state needs `(2 * n + 3) ** d` more
+evaluations of the action value. With `n = 6` that is 15 evaluations for one continuous
+action, 225 for two and 3375 for three. The grid search itself needs as many as there
+are combinations of actions on the grid. The refinement does not store values for the
+action grid, and it is part of the program whose memory the solver plans.
+
+The option is refused when the model is built if a regime
+
+- has no continuous action, or only one combination of actions,
+- has taste shocks, which need the best continuous action for every discrete action,
+- has a `Decoupled` aggregator,
+- has a composition action or is evaluated by one, because these compare values on the
+  action grid,
+- divides its actions over several devices with `ExecutionConfig.action_partitions`,
+- can move to a state whose grid has `off_grid="raise"`, because the solve checks this
+  at the points of the action grid only, or
+- combines a gated edge with a sharded state that never changes.
+
+`FactoredGridSearch` does not take the option.
+
 ## Capability table
 
 <!-- capability tables: rendered, do not edit by hand -->

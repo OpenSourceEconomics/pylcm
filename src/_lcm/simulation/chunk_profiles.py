@@ -92,6 +92,7 @@ from _lcm.simulation.output_types import (
     tuple_of,
 )
 from _lcm.simulation.program_arguments import gate_route_arguments
+from _lcm.simulation.program_types import split_refined_actions
 from _lcm.simulation.programs import forward_regimes_by_period
 from _lcm.simulation.random import (
     _create_simulation_key,
@@ -138,6 +139,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import (
     by_position,
+    key_by_names,
     unique_in_order,
     values_by_position,
     values_in_order,
@@ -538,7 +540,11 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                 decided, inventory = _record_core(
                     inventory=inventory, profile=decision, family="decision"
                 )
-                decision_outputs = tree_tuple(decided)
+                decision_outputs, refined = split_refined_actions(
+                    outputs=tree_tuple(decided),
+                    program=regime.simulation.programs.forward_decision[step],
+                )
+                refined = mapping_of(value=refined, leaf=jax.ShapeDtypeStruct)
                 indices, value = tuple_of(
                     value=decision_outputs[:2], leaf=jax.ShapeDtypeStruct, length=2
                 )
@@ -561,6 +567,16 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     indices, value = tuple_of(
                         value=broadcast, leaf=jax.ShapeDtypeStruct, length=2
                     )
+                    for action_name, action in refined.items():
+                        row_actions, inventory = inventory.operation(
+                            function=_broadcast_value,
+                            arguments=frozendict({"value": action}),
+                            static_arguments=frozendict({"n_agents": n_agents}),
+                            agent_outputs=True,
+                        )
+                        refined |= {
+                            action_name: cast("jax.ShapeDtypeStruct", row_actions)
+                        }
                 _, inventory = inventory.operation(
                     function=_first_empty_action_row,
                     arguments=frozendict({"indices": indices, "in_regime": mask}),
@@ -577,6 +593,14 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     memory=decoder.memory,
                     arguments=decoder.arguments,
                 )
+                if refined:
+                    actions = (
+                        key_by_names(
+                            names=base_spaces[name].action_names,
+                            values=tree_tuple(actions),
+                        )
+                        | refined
+                    )
                 if not value.shape:
                     broadcast_value, inventory = inventory.operation(
                         function=_broadcast_value,

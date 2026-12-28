@@ -5,6 +5,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Continuous actions between the points of their grid
+
+- `GridSearch(action_refinement_steps=n)` improves the continuous actions between the
+  chosen grid point and its neighbours, after the search over the grid. The search is
+  the same in `solve`, `simulate` and `lookup_policy`. Constraints hold at the refined
+  action, and the value is never below the value on the grid. The default is 0, which
+  changes nothing.
+- The search finds the best action if the action value has one peak between two
+  neighbouring grid points. It is refused in regimes with taste shocks, a `Decoupled`
+  aggregator or composition actions.
+
 ### A certainty equivalent no longer treats the next regime's shock as riskless
 
 - `Model(...)` refuses a regime with a nonlinear certainty equivalent that leads into a
