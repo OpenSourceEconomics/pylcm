@@ -16,6 +16,7 @@ from _lcm.regime_law import RegimeLaws
 from _lcm.solution.grid_search import ACTION_PRODUCT_AXIS, GridSearch
 from _lcm.typing import RegimeName, StateName
 from lcm.exceptions import ExecutionPlanningError
+from lcm.phased import Phased
 
 _REMEDY = (
     "Remove the regime from ExecutionConfig.action_partitions, or lower its count, "
@@ -183,7 +184,7 @@ def _request_failures(
 def _n_actions(*, regime: FinalizedUserRegime) -> int:
     """Return the size of the regime's canonical action product."""
     return math.prod(
-        _declared_extent(grid=grid)
+        _declared_extent(grid=grid.solve if isinstance(grid, Phased) else grid)
         for grid in regime.actions.values()
         # A broadcast action a regime masks is declared `None` and has no axis.
         if grid is not None

@@ -6,6 +6,7 @@ specifies each phase explicitly. `normalize_regime_phases` expands every slot
 into per-phase specs and rejects combinations without defined semantics.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Never, Unpack, cast
 
@@ -15,16 +16,23 @@ import pytest
 from dags import rename_arguments
 
 import lcm.model as model_module
+import lcm_examples.collective_household as household
+from _lcm.grids import Grid
 from _lcm.regime_building.finalize import finalize_regimes
 from _lcm.regime_building.phases import normalize_regime_phases
 from _lcm.regime_law import RegimeLaw, RegimeLawDeclaration, bind_regime_law
 from _lcm.user_regime_validation import validate_regime_law
 from lcm import (
     AgeGrid,
+    ConsumptionSavingsRegime,
     DeterministicTransition,
+    DiscreteGrid,
+    ExecutionConfig,
+    IrregSpacedGrid,
     LinearAggregator,
     LinearExpectation,
     LinSpacedGrid,
+    LiquidMargin,
     Model,
     NormalIIDProcess,
     Phased,
@@ -32,16 +40,21 @@ from lcm import (
     Transition,
     categorical,
 )
-from lcm.exceptions import InvalidSimulationInputError, RegimeInitializationError
+from lcm.exceptions import (
+    InvalidSimulationInputError,
+    RegimeInitializationError,
+)
 from lcm.persistence import load_solution
 from lcm.regime import Regime as UserRegime
 from lcm.regime import RegimeReplacement, StateEntry, StateTransitionEntry
+from lcm.solvers import EGM, FactoredGridSearch, GridSearch, Solver
 from lcm.transition import TransitionLaw
 from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
     FloatND,
+    RegimeName,
     ScalarFloat,
     ScalarInt,
     UserFunction,
@@ -1030,3 +1043,256 @@ def test_model_builds_when_a_transition_reads_a_phased_function() -> None:
         "solve_rate": "ScalarFloat",
         "simulate_rate": "ScalarFloat",
     }
+
+
+# --- One action grid per phase ------------------------------------------------
+
+
+@categorical(ordered=False)
+class _SaverRegimeId:
+    now: ScalarInt
+    later: ScalarInt
+
+
+_SAVER_WEALTH = LinSpacedGrid(start=1.0, stop=9.0, n_points=9)
+_COARSE = LinSpacedGrid(start=0.5, stop=9.0, n_points=18)
+# Neither grid contains the other's points between the ends.
+_FINE = LinSpacedGrid(start=0.5, stop=9.0, n_points=1000)
+
+
+def _affordable(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+    return consumption <= wealth
+
+
+def _later_utility(wealth: ContinuousState) -> FloatND:
+    return 0.4 * wealth
+
+
+def _saver_model(
+    *,
+    consumption: Grid | Phased,
+    solver: Solver,
+    budget: int | None = None,
+    model_level: bool = False,
+) -> Model:
+    """Build a saver whose action the regime or, for all regimes, the model declares."""
+    return Model(
+        regimes={
+            "now": UserRegime(
+                states={"wealth": _SAVER_WEALTH},
+                state_transitions={"wealth": _next_wealth},
+                actions={} if model_level else {"consumption": consumption},
+                constraints={"affordable": _affordable},
+                functions={"utility": _utility},
+                solver=solver,
+            ),
+            "later": UserRegime(
+                states={"wealth": _SAVER_WEALTH},
+                actions={"consumption": None} if model_level else {},
+                functions={"utility": _later_utility},
+            ),
+        },
+        actions={"consumption": consumption} if model_level else {},
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_SaverRegimeId,
+        initial_nodes={0: "now"},
+        edges={"now": {"later": 0}},
+        execution_config=ExecutionConfig(device_memory_bytes=budget),
+    )
+
+
+def _best_spending(*, wealth: np.ndarray, menu: np.ndarray) -> np.ndarray:
+    """Return the best affordable point of the menu, computed without the engine.
+
+    The last period's value is linear, so reading it between grid points is exact.
+    """
+    value = np.log(menu) + 0.9 * 0.4 * (wealth[:, None] - menu)
+    return menu[np.argmax(np.where(menu <= wealth[:, None], value, -np.inf), axis=1)]
+
+
+@pytest.mark.parametrize(
+    ("budget", "model_level"), [(None, False), (2**30, False), (None, True)]
+)
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+def test_simulation_and_lookup_choose_from_the_simulate_grid(
+    *, solver: Solver, budget: int | None, model_level: bool
+) -> None:
+    """The value function comes from the solve grid, the choices from the other."""
+    params = {"discount_factor": 0.9}
+    model = _saver_model(
+        consumption=Phased(solve=_COARSE, simulate=_FINE),
+        solver=solver,
+        budget=budget,
+        model_level=model_level,
+    )
+    solution = model.solve(params=params, log_level="off")
+    coarse = _saver_model(consumption=_COARSE, solver=solver, budget=budget).solve(
+        params=params, log_level="off"
+    )
+    np.testing.assert_array_equal(solution.values[0]["now"], coarse.values[0]["now"])
+
+    wealth = np.array([1.3, 2.05, 2.6, 4.4, 8.7])
+    expected = _best_spending(wealth=wealth, menu=np.asarray(_FINE.to_jax()))
+    assert not np.isin(expected, np.asarray(_COARSE.to_jax())).any()
+    lookup = model.lookup_policy(
+        params=params,
+        solution=solution,
+        period=0,
+        regime_name="now",
+        states={"wealth": jnp.asarray(wealth)},
+    )
+    assert lookup.actions is not None
+    np.testing.assert_allclose(lookup.actions["consumption"], expected, rtol=1e-6)
+    frame = (
+        model.simulate(
+            params=params,
+            solution=solution,
+            initial_conditions={
+                "wealth": jnp.asarray(wealth),
+                "age": jnp.zeros(wealth.shape),
+                "regime_id": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            },
+            log_level="debug",
+            seed=0,
+        )
+        .to_dataframe()
+        .query("period == 0")
+    )
+    np.testing.assert_allclose(
+        frame["consumption"].to_numpy(dtype=float), expected, rtol=1e-6
+    )
+
+
+def test_refinement_searches_around_the_simulate_grid() -> None:
+    """With a search between grid points, the simulation reaches the closed form."""
+    params = {"discount_factor": 0.9}
+    model = _saver_model(
+        consumption=Phased(solve=_COARSE, simulate=_FINE),
+        solver=GridSearch(action_refinement_steps=20),
+    )
+    lookup = model.lookup_policy(
+        params=params,
+        solution=model.solve(params=params, log_level="off"),
+        period=0,
+        regime_name="now",
+        states={"wealth": jnp.array([1.3, 8.7])},
+    )
+    assert lookup.actions is not None
+    np.testing.assert_allclose(
+        lookup.actions["consumption"], [1.3, 1 / (0.9 * 0.4)], rtol=5e-3
+    )
+    value = np.log([1.3, 1 / 0.36]) + 0.36 * (np.array([1.3, 8.7]) - [1.3, 1 / 0.36])
+    np.testing.assert_allclose(lookup.value[..., 0], value, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("entry", "reason"),
+    [
+        (
+            Phased(
+                solve=_COARSE, simulate=LinSpacedGrid(start=0.5, stop=8, n_points=9)
+            ),
+            "same range",
+        ),
+        (
+            Phased(solve=_COARSE, simulate=LinSpacedGrid(start=1, stop=9, n_points=9)),
+            "same range",
+        ),
+        (
+            Phased(
+                solve=DiscreteGrid(category_class=_SaverRegimeId),
+                simulate=DiscreteGrid(category_class=_SaverRegimeId),
+            ),
+            "continuous action",
+        ),
+        (Phased(solve=_solve_variant, simulate=_FINE), "continuous action"),
+        (
+            Phased(solve=_COARSE, simulate=IrregSpacedGrid(n_points=9)),
+            "must be given with the grid",
+        ),
+    ],
+    ids=["shorter-top", "shorter-bottom", "discrete", "function", "runtime-points"],
+)
+def test_action_grids_that_do_not_match_are_refused(
+    *, entry: Phased, reason: str
+) -> None:
+    with pytest.raises(RegimeInitializationError, match=reason):
+        _saver_model(consumption=entry, solver=GridSearch())
+
+
+def _consumption_saver(solver: EGM | GridSearch) -> ConsumptionSavingsRegime:
+    return ConsumptionSavingsRegime(
+        states={"wealth": _SAVER_WEALTH},
+        state_transitions={"wealth": _wealth_from_savings},
+        actions={"consumption": Phased(solve=_COARSE, simulate=_FINE)},
+        functions={
+            "utility": _utility,
+            "inverse_marginal_utility": _inverse_marginal_utility,
+            "savings": _next_wealth,
+        },
+        liquid=LiquidMargin(
+            state="wealth",
+            action="consumption",
+            resources="wealth",
+            post_decision_state="savings",
+        ),
+        solver=solver,
+    )
+
+
+def test_one_action_grid_per_phase_needs_a_grid_search() -> None:
+    """Endogenous grid methods do not choose from the action grid."""
+    with pytest.raises(RegimeInitializationError, match="solved by GridSearch"):
+        _consumption_saver(EGM(savings_grid=_COARSE))
+    assert isinstance(_consumption_saver(GridSearch()).actions["consumption"], Phased)
+
+
+def _wealth_from_savings(savings: ContinuousState) -> ContinuousState:
+    return savings
+
+
+def _inverse_marginal_utility(marginal_continuation: FloatND) -> FloatND:
+    return 1.0 / marginal_continuation
+
+
+@pytest.mark.parametrize("solver", [GridSearch(), FactoredGridSearch()])
+@pytest.mark.parametrize("without_composition", [None, "single_f"])
+def test_a_regime_a_composition_action_evaluates_refuses_one_grid_per_phase(
+    *,
+    solver: Solver,
+    without_composition: RegimeName | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A composition action computes the values it compares on one action grid.
+
+    `single_f` decides on marriage itself, or is only the outside option of the couple.
+    """
+
+    def adapt(
+        *,
+        regimes: Mapping[RegimeName, UserRegime],
+        solver: Solver,
+    ) -> dict[RegimeName, UserRegime]:
+        adapted = {
+            name: regime.replace(solver=solver) for name, regime in regimes.items()
+        }
+        share = adapted["single_f"].actions["consumption_share"]
+        assert isinstance(share, LinSpacedGrid)
+        adapted["single_f"] = adapted["single_f"].replace(
+            actions={
+                "consumption_share": Phased(
+                    solve=share, simulate=share.replace(n_points=50)
+                )
+            }
+        )
+        if without_composition is not None:
+            adapted[without_composition] = adapted[without_composition].replace(
+                composition_action=None
+            )
+        return adapted
+
+    monkeypatch.setattr(household, "with_solver", adapt)
+    with pytest.raises(RegimeInitializationError, match=r"'single_f'.*one grid per"):
+        household.get_model(
+            n_periods=3, wealth_n_points=4, consumption_n_points=4, solver=solver
+        )

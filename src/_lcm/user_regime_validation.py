@@ -19,13 +19,14 @@ from collections.abc import Iterator, Mapping
 from types import UnionType
 from typing import cast
 
+import numpy as np
 from beartype import beartype
 
 from _lcm.beartype_conf import REGIME_CONF
 from _lcm.certainty_equivalent import PowerMean, aggregates_nonlinearly
-from _lcm.composition_actions import resolved_projection
+from _lcm.composition_actions import reached_regimes, resolved_projection
 from _lcm.constraints.processed import ConstraintLike
-from _lcm.grids import Grid
+from _lcm.grids import ContinuousGrid, Grid
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.collective import member_name
@@ -48,6 +49,7 @@ from _lcm.utils.error_messages import (
     path_segment_name_errors,
 )
 from _lcm.utils.functools import is_user_function
+from _lcm.variables import simulate_action_grids
 from lcm.certainty_equivalent import CertaintyEquivalent, LinearExpectation
 from lcm.composition_actions import (
     CompositionAction,
@@ -58,7 +60,7 @@ from lcm.composition_actions import (
 from lcm.condition import Condition
 from lcm.decoupled import Decoupled
 from lcm.exceptions import RegimeInitializationError
-from lcm.grids import DiscreteGrid
+from lcm.grids import DiscreteGrid, IrregSpacedGrid
 from lcm.koopmans_aggregation import (
     CESAggregator,
     KoopmansAggregator,
@@ -99,12 +101,11 @@ def _grid_mapping_errors(
     *,
     attr_name: str,
     mapping: frozendict[StateOrActionName, StateEntry],
-    allow_phase_variants: bool,
     allow_age_specialized_grid: bool = False,
 ) -> tuple[str, ...]:
     """Collect key/value type errors for a grid-valued mapping (states/actions)."""
-    allowed: type[Grid] | UnionType = Grid | Phased if allow_phase_variants else Grid
-    suffix = " or Phased" if allow_phase_variants else ""
+    allowed: UnionType = Grid | Phased
+    suffix = " or Phased"
     if allow_age_specialized_grid:
         # An age-varying continuous-state grid is a valid state (states only).
         allowed = allowed | AgeSpecializedGrid
@@ -117,15 +118,53 @@ def _grid_mapping_errors(
         if v is None:
             # A mask of a model-level entry; bound at model build.
             continue
-        if not allow_phase_variants and isinstance(v, Phased):
-            error_messages.append(
-                f"{attr_name}['{k}'] cannot be phase-variant: the simulated "
-                f"argmax must range over the same menu the value function was "
-                f"computed for."
-            )
-        elif not isinstance(v, allowed):
+        if not isinstance(v, allowed):
             error_messages.append(
                 f"{attr_name} value {v!r} must be an LCM grid{suffix}."
+            )
+    return tuple(error_messages)
+
+
+def _phased_action_errors(regime: Regime) -> tuple[str, ...]:
+    """Collect the errors of actions with one grid per phase.
+
+    Both grids cover the same range, so the simulation finds a better point of the
+    menu the value function was computed for, not a different menu.
+    """
+    error_messages: list[str] = []
+    for name in in_message_order(frozendict(regime.actions)):
+        entry = regime.actions[name]
+        if not isinstance(entry, Phased):
+            continue
+        grids = (entry.solve, entry.simulate)
+        if not all(isinstance(grid, ContinuousGrid) for grid in grids):
+            error_messages.append(
+                f"actions['{name}'] can have one grid per phase only if both are "
+                "grids of a continuous action."
+            )
+        elif any(
+            isinstance(grid, IrregSpacedGrid) and grid.pass_points_at_runtime
+            for grid in grids
+        ):
+            error_messages.append(
+                f"actions['{name}'] has one grid per phase, so the points of both "
+                "must be given with the grid, not with the parameters."
+            )
+        else:
+            solve, simulate = (
+                np.asarray(cast("ContinuousGrid", grid).to_jax())[[0, -1]]
+                for grid in grids
+            )
+            if not np.allclose(solve, simulate, rtol=1e-6, atol=0.0):
+                error_messages.append(
+                    f"The grids of actions['{name}'] must cover the same range in "
+                    f"both phases: the solve grid covers [{solve[0]}, {solve[1]}], "
+                    f"the simulate grid [{simulate[0]}, {simulate[1]}]."
+                )
+        if not isinstance(regime.solver, GridSearch):
+            error_messages.append(
+                f"actions['{name}'] can have one grid per phase only in a regime "
+                "solved by GridSearch or FactoredGridSearch."
             )
     return tuple(error_messages)
 
@@ -243,6 +282,15 @@ def _validate_composition_action_of(
             laws=laws,
             phase=phase,
         )
+    if regime.composition_action is None:
+        return
+    for name in (source, *reached_regimes(regime=source, user_regimes=regimes)):
+        if simulate_action_grids(regimes[name]):
+            raise RegimeInitializationError(
+                f"Regime {name!r} cannot give an action one grid per phase: the "
+                f"composition action of {source!r} compares values computed on one "
+                "action grid. Use one grid for both phases."
+            )
 
 
 def _validate_composition_action_is_common_to_both_phases(
@@ -974,14 +1022,13 @@ def _validate_mapping_contents(regime: Regime) -> None:
         *_grid_mapping_errors(
             attr_name="states",
             mapping=frozendict(regime.states),
-            allow_phase_variants=True,
             allow_age_specialized_grid=True,
         ),
         *_grid_mapping_errors(
             attr_name="actions",
             mapping=frozendict(regime.actions),
-            allow_phase_variants=False,
         ),
+        *_phased_action_errors(regime),
         *_callable_mapping_errors(
             attr_name="functions",
             mapping=regime.decomposed_functions,

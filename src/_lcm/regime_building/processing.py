@@ -260,7 +260,10 @@ from _lcm.solution.shipped_solvers import (
     fail_if_replay_is_undeclared,
     fail_if_solver_is_not_shipped,
 )
-from _lcm.state_action_space import create_state_action_space
+from _lcm.state_action_space import (
+    create_state_action_space,
+    with_simulated_actions,
+)
 from _lcm.time import (
     TimeAxis,
     coordinate_at,
@@ -331,6 +334,7 @@ from _lcm.utils.namespace import flatten_regime_namespace, unflatten_regime_name
 from _lcm.variables import (
     from_regime,
     get_grids,
+    simulate_action_grids,
     simulate_variables_from_regime,
 )
 from _lcm.zero_safe import Arithmetic
@@ -6265,7 +6269,18 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         for name, grid in spec.simulation.grid_states.items()
         if name in carried_only and isinstance(grid, Grid)
     }
-    simulate_grids = frozendict({**all_grids[regime_name], **carried_grids})
+    simulate_grids = frozendict(
+        {
+            **all_grids[regime_name],
+            **carried_grids,
+            **simulate_action_grids(user_regime),
+        }
+    )
+    state_action_space = with_simulated_actions(
+        space=state_action_space,
+        solve_grids=all_grids[regime_name],
+        simulate_grids=simulate_grids,
+    )
 
     # Forward simulation reuses the SAME Q_and_F builders the solve phase uses
     # (`get_Q_and_F_terminal_collective` / `get_Q_and_F_collective`,
