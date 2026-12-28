@@ -1517,7 +1517,7 @@ def _formation_with_a_couple_as_counterparty() -> None:
         (
             _formation_with_a_couple_as_counterparty,
             RegimeInitializationError,
-            "singleton source and counterparty",
+            "regime 'couple' has the members",
         ),
     ],
     ids=[
