@@ -5,6 +5,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A function can be declared as a piece or a schedule only once
+
+- `piece` and `piecewise_affine` raise an `NBEGMCaseError` if the same function was
+  declared before in a different way. The second declaration used to replace the first
+  one without a warning, so that models built afterwards with the first declaration were
+  solved with the second. Repeating the same declaration is still allowed. If another
+  model needs the formula in another role, write a second function.
+
 ### `NNBEGM` with `AdaptiveOuterMesh` simulates under a device-memory budget
 
 - `simulate` now accepts a device-memory budget for regimes solved by `NNBEGM` with
