@@ -60,6 +60,7 @@ from _lcm.egm.interp import (
     interp_on_located_grid,
     prepare_padded_grid,
 )
+from _lcm.egm.nbegm_breakpoints import next_liquid_above
 from _lcm.egm.nbegm_segments import (
     affords_an_action,
     mask_dead_candidates,
@@ -143,7 +144,6 @@ _CHUNK_SIZE = 4
 
 _RETAINED_FLOOR_ARITY = 3
 _RETAINED_BOUNDARY_ARITY = 5
-_RETAINED_CASE_ARITY = 6
 
 
 class _AssociatedNBEGMChannels(NamedTuple):
@@ -281,17 +281,6 @@ def _required_nbegm_boundary_savings(
             "Retained NB boundary candidates must publish original savings."
         )
     return result[4]
-
-
-def _required_nbegm_case_candidate_savings(
-    *,
-    result: tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D],
-) -> Float1D:
-    """Read the associated saving channel from retained recurring-case candidates."""
-    if len(result) != _RETAINED_CASE_ARITY:
-        raise TypeError("Retained NB case candidates must publish original savings.")
-    return result[5]
 
 
 def _required_nbegm_case_savings(
@@ -1294,7 +1283,11 @@ def _boundary_savings_corners(
 
 
 def _invert_coh_with_linear_extension(
-    *, coh_endog: Float1D, coh_case_grid: Float1D, liquid_grid: Float1D
+    *,
+    coh_endog: Float1D,
+    coh_case_grid: Float1D,
+    liquid_grid: Float1D,
+    edge_slopes: tuple[ScalarFloat, ScalarFloat] | None = None,
 ) -> Float1D:
     """Invert the case's monotone coh map, extending linearly past its range.
 
@@ -1304,8 +1297,28 @@ def _invert_coh_with_linear_extension(
     then falls back to a corner there. Continuing the boundary segments'
     slopes keeps the branch extending past the first/last grid point; the
     per-case interval mask still bounds where its candidates may live.
+
+    A grid that carries both sides of a jump can have edge nodes a few floats apart,
+    whose cash-on-hand is equal or too coarsely rounded to give a slope. The caller
+    then passes the slopes of the budget at the first and the last node.
     """
     inner = jnp.interp(coh_endog, coh_case_grid, liquid_grid)
+    if edge_slopes is not None:
+        below, above = (
+            jnp.where(
+                slope > 0.0,
+                liquid_grid[edge]
+                + (coh_endog - coh_case_grid[edge])
+                / jnp.where(slope > 0.0, slope, 1.0),
+                inner,
+            )
+            for edge, slope in zip((0, -1), edge_slopes, strict=True)
+        )
+        return jnp.where(
+            coh_endog < coh_case_grid[0],
+            below,
+            jnp.where(coh_endog > coh_case_grid[-1], above, inner),
+        )
     # Every difference here is framed rather than formed in the working dtype,
     # for the reason given in `framed_difference`: a raw `a - b` overflows on
     # opposite-signed top-binade operands even though both are finite normals,
@@ -2979,6 +2992,7 @@ class _IntervalCaseSolver:
                 coh_endog=coh_endog,
                 coh_case_grid=coh_case_grid,
                 liquid_grid=liquid_grid,
+                edge_slopes=(coh_slope, coh_slope),
             ),
         )
         marginal_endog = coh_slope * preferences.marginal_utility(consumption)
@@ -4423,16 +4437,17 @@ def nbegm_unified_step_savings(
     savings node (the transition-aware reader has integrated the regime
     transition, stochastic shocks, and ride-along co-state transition), so the
     Euler inversion reads the marginal directly with no explicit gross-return
-    term, and the no-save corner reads `cont_value[0]`.
+    term.
 
     The jumps partition the liquid axis into cases on each of which cash-on-hand
     is continuous (kinks only); within a case the EGM inverts the case's
     continuous `coh(liquid)` — recovered by clamping the interval index to the
     case's range — and the case is masked to its liquid interval. Each case adds
-    its hard-borrowing corner. The cases plus corners merge by the branch-aware
-    upper envelope. The pure-kink budget (no jump) reduces to the same answer as
-    `nbegm_multi_interval_step_savings`. Coincident breakpoints form one group (see
-    `_case_interval_ranges`): which of them carries the jump does not matter.
+    the corners at the lowest and the highest savings node. The cases plus corners
+    merge by the branch-aware upper envelope. The pure-kink budget (no jump) reduces
+    to the same answer as `nbegm_multi_interval_step_savings`. Coincident breakpoints
+    form one group (see `_case_interval_ranges`): which of them carries the jump does
+    not matter.
 
     Args:
         cont_value: Expected continuation value at each savings node.
@@ -4471,7 +4486,6 @@ def nbegm_unified_step_savings(
         jump_positions=jump_positions,
         last_interval=coh_slopes.shape[0] - 1,
     )
-    case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     # The expected marginal already carries `dR/ds`, so the Euler inversion reads
     # it directly. The continuation does not depend on the current-period jump, so
@@ -4483,7 +4497,6 @@ def nbegm_unified_step_savings(
     )
     coh_endog = consumption + savings_grid
     interp_value = preferences.utility(consumption) + discount_factor * cont_value
-    value_at_no_save = cont_value[0]
     degenerate = _degenerate_inversion(marginal=cont_marginal, consumption=consumption)
     grid_interval = jnp.searchsorted(breakpoints, liquid_grid, side="right")
 
@@ -4498,6 +4511,10 @@ def nbegm_unified_step_savings(
             coh_endog=coh_endog,
             coh_case_grid=coh_case_grid,
             liquid_grid=liquid_grid,
+            edge_slopes=(
+                coh_slopes[case_grid_interval[0]],
+                coh_slopes[case_grid_interval[-1]],
+            ),
         )
         endog_interval = jnp.clip(
             jnp.searchsorted(breakpoints, liquid_endog, side="right"), start, end
@@ -4510,52 +4527,48 @@ def nbegm_unified_step_savings(
         # (possibly per-cell traced) breakpoints `start - 1` and `end`.
         lower = -jnp.inf if case == 0 else breakpoints[start - 1]
         upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
-        in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
+        in_case_range = (liquid_grid >= lower) & (liquid_grid < upper)
         interior = mask_dead_candidates(
             endog_grid=liquid_endog,
             value=interp_value,
             policy=consumption,
             marginal=marginal_endog,
-            valid=in_case,
+            valid=~degenerate,
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        parts = parts + _CandidateParts(
+        case_parts = _CandidateParts(
             endog=(interior[0],),
             value=(interior[1],),
             policy=(interior[2],),
             marginal=(interior[3],),
-            segment=(segment + float(case) * case_stride,),
+            segment=(segment,),
             saving=(
-                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
+                (jnp.where(degenerate, jnp.nan, savings_grid),) if retain_query else ()
             ),
         )
 
-        # Hard borrowing corner (save nothing) over this case's liquid range, dead
-        # wherever cash-on-hand affords no action.
-        s0 = _fixed_savings_corner(
+        # Both finite savings endpoints compete over this case's liquid range.
+        case_parts = case_parts + _savings_endpoint_corners(
             endog_grid=liquid_grid,
             coh=coh_case_grid,
-            savings=savings_grid[0],
+            savings_grid=savings_grid,
+            continuation_at_savings=cont_value,
             preferences=preferences,
             discount_factor=discount_factor,
-            continuation=value_at_no_save,
             coh_slope=coh_slopes[case_grid_interval],
-            valid=(liquid_grid >= lower) & (liquid_grid < upper),
+            valid=in_case_range,
+            first_segment=next_segment,
+            retain_saving=retain_query,
+        )
+        parts = parts + _case_envelope_on_nodes(
+            candidates=case_parts,
+            liquid_grid=liquid_grid,
+            in_case_range=in_case_range,
+            arithmetic=arithmetic,
         )
         parts = parts + _CandidateParts(
-            endog=(s0[0],),
-            value=(s0[1],),
-            policy=(s0[2],),
-            marginal=(s0[3],),
-            segment=(
-                jnp.full_like(liquid_grid, float(case) * case_stride + next_segment),
-            ),
-            saving=(
-                (jnp.where(jnp.isfinite(s0[0]), savings_grid[0], jnp.nan),)
-                if retain_query
-                else ()
-            ),
+            segment=(jnp.full_like(liquid_grid, float(case)),)
         )
 
     # Save-to-cliff point candidates: the continuation's one-sided values at
@@ -4577,7 +4590,7 @@ def nbegm_unified_step_savings(
             coh_intercepts=coh_intercepts,
             breakpoints=breakpoints,
             coh_grid=None,
-            segment_base=float(n_cases * case_stride),
+            segment_base=float(n_cases),
             retain_query=retain_query,
         )
         parts = parts + _CandidateParts(
@@ -5101,10 +5114,10 @@ def nbegm_unified_step(
     only); within a case the EGM runs in `coh` space and inverts the case's
     continuous `coh(liquid)` — recovered by clamping the interval index to the
     case's interval range, which is exactly the affine extension of the case's
-    segments. Each case is masked to its liquid range, reads the continuation
-    jump-aware at every jump, and competes a boundary-targeting candidate on each
-    side of every jump plus the hard borrowing corner; all merge by the
-    branch-aware upper envelope.
+    segments. Each case reads the continuation jump-aware at every jump and
+    competes a boundary-targeting candidate on each side of every jump plus the hard
+    borrowing corner by the branch-aware upper envelope. Each liquid node takes the
+    envelope of the case that owns it.
     The pure-kink (no jump) and pure-jump (slope-1) budgets are special cases.
     Coincident breakpoints form one group (see `_case_interval_ranges` and
     `_neighbouring_breakpoints`): which of them carries the jump does not matter.
@@ -5161,7 +5174,6 @@ def nbegm_unified_step(
         jump_positions=jump_positions,
         last_interval=coh_slopes.shape[0] - 1,
     )
-    case_stride = 4 * (savings_grid.shape[0] + liquid_grid.shape[0])
 
     if continuation_read is None:
         value_next = _jump_aware_interp(
@@ -5208,6 +5220,10 @@ def nbegm_unified_step(
             coh_endog=coh_endog,
             coh_case_grid=coh_case_grid,
             liquid_grid=liquid_grid,
+            edge_slopes=(
+                coh_slopes[case_grid_interval[0]],
+                coh_slopes[case_grid_interval[-1]],
+            ),
         )
         endog_interval = jnp.clip(
             jnp.searchsorted(breakpoints, liquid_endog, side="right"), start, end
@@ -5217,29 +5233,28 @@ def nbegm_unified_step(
         )
         lower = -jnp.inf if case == 0 else breakpoints[start - 1]
         upper = jnp.inf if case == n_cases - 1 else breakpoints[end]
-        in_case = (liquid_endog >= lower) & (liquid_endog < upper) & (~degenerate)
+        in_case_range = (liquid_grid >= lower) & (liquid_grid < upper)
         interior = mask_dead_candidates(
             endog_grid=liquid_endog,
             value=interp_value,
             policy=consumption,
             marginal=marginal_endog,
-            valid=in_case,
+            valid=~degenerate,
         )
         segment = segment_ids_from_folds(endog_grid=interior[0])
         next_segment = _next_segment_id(segment=segment)
-        parts = parts + _CandidateParts(
+        case_parts = _CandidateParts(
             endog=(interior[0],),
             value=(interior[1],),
             policy=(interior[2],),
             marginal=(interior[3],),
-            segment=(segment + float(case) * case_stride,),
+            segment=(segment,),
             saving=(
-                (jnp.where(in_case, savings_grid, jnp.nan),) if retain_query else ()
+                (jnp.where(degenerate, jnp.nan, savings_grid),) if retain_query else ()
             ),
         )
 
-        # Both finite savings endpoints compete over this case.s liquid range.
-        in_case_range = (liquid_grid >= lower) & (liquid_grid < upper)
+        # Both finite savings endpoints compete over this case's liquid range.
         endpoint_corners = _savings_endpoint_corners(
             endog_grid=liquid_grid,
             coh=coh_case_grid,
@@ -5249,10 +5264,10 @@ def nbegm_unified_step(
             discount_factor=discount_factor,
             coh_slope=coh_slopes[case_grid_interval],
             valid=in_case_range,
-            first_segment=float(case) * case_stride + next_segment,
+            first_segment=next_segment,
             retain_saving=retain_query,
         )
-        parts = parts + endpoint_corners
+        case_parts = case_parts + endpoint_corners
         n_endpoint_segments = len(endpoint_corners.segment)
 
         # Boundary-targeting at each jump: save to land on either side of it for
@@ -5289,7 +5304,7 @@ def nbegm_unified_step(
                     valid=in_case_range,
                 )
                 reads = (*reads, *kink_reads)
-                parts = parts + _CandidateParts(
+                case_parts = case_parts + _CandidateParts(
                     endog=(kink[0],),
                     value=(kink[1],),
                     policy=(kink[2],),
@@ -5303,8 +5318,7 @@ def nbegm_unified_step(
                         jnp.where(
                             jnp.isnan(kink[0]),
                             jnp.nan,
-                            float(case) * case_stride
-                            + next_segment
+                            next_segment
                             + float(n_endpoint_segments)
                             + float(n_boundary_branches),
                         ),
@@ -5312,17 +5326,21 @@ def nbegm_unified_step(
                 )
                 n_boundary_branches += 1
 
-    if retain_query:
-        value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(parts.endog),
-            policy=jnp.concatenate(parts.policy),
-            value=jnp.concatenate(parts.value),
-            marginal=jnp.concatenate(parts.marginal),
-            segment_id=jnp.concatenate(parts.segment),
-            x_query=liquid_grid,
+        parts = parts + _case_envelope_on_nodes(
+            candidates=case_parts,
+            liquid_grid=liquid_grid,
+            in_case_range=in_case_range,
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(parts.saving),
         )
+
+    # The jumps split the nodes between the cases, each owning its lower jump.
+    case_of_node = jnp.searchsorted(jump_breakpoints, liquid_grid, side="right")
+    value, policy, marginal = (
+        _owning_case_channel(channel=channel, case_of_node=case_of_node)
+        for channel in (parts.value, parts.policy, parts.marginal)
+    )
+    if retain_query:
+        saving = _owning_case_channel(channel=parts.saving, case_of_node=case_of_node)
         value, marginal, policy = _publish_no_action_carry(
             value=value,
             marginal=marginal,
@@ -5346,15 +5364,6 @@ def nbegm_unified_step(
             ),
         ), reads
 
-    value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(parts.endog),
-        policy=jnp.concatenate(parts.policy),
-        value=jnp.concatenate(parts.value),
-        marginal=jnp.concatenate(parts.marginal),
-        segment_id=jnp.concatenate(parts.segment),
-        x_query=liquid_grid,
-        arithmetic=arithmetic,
-    )
     return _publish_no_action_carry(
         value=value,
         marginal=marginal,
@@ -5650,10 +5659,10 @@ def nbegm_recurring_jump_step(
     N+1 subsidy levels is a case whose budget is smooth; its 1-D EGM reads the
     continuation jump-aware at every cliff (no bridging across a value jump) and
     competes, on each side of every cliff, a boundary-targeting candidate that
-    saves to land next-period liquid there for that side's continuation. Each case
-    is masked to its liquid range and all cases merge by the
-    branch-aware upper envelope, so the solve is exact through every recurring jump,
-    not only at a terminal-adjacent period.
+    saves to land next-period liquid there for that side's continuation. A case's
+    candidates merge by the branch-aware upper envelope, and each liquid node takes
+    the envelope of the case that owns it, so the solve is exact through every
+    recurring jump, not only at a terminal-adjacent period.
 
     Args:
         next_value: Next period's value on `next_liquid_grid`.
@@ -5699,16 +5708,10 @@ def nbegm_recurring_jump_step(
         [jump_breakpoints, jnp.asarray([jnp.inf], dtype=liquid_grid.dtype)]
     )
     n_cases = subsidy_levels.shape[0]
-    case_stride = 4 * savings_grid.shape[0]
 
-    endog_parts: list[Float1D] = []
-    value_parts: list[Float1D] = []
-    policy_parts: list[Float1D] = []
-    marginal_parts: list[Float1D] = []
-    segment_parts: list[Float1D] = []
-    saving_parts: list[Float1D] = []
+    parts = _CandidateParts()
     for k in range(n_cases):
-        case_rows, case_rows_reads = _recurring_jump_case(
+        case_parts, case_reads = _recurring_jump_case(
             next_value=next_value,
             next_marginal=next_marginal,
             liquid_grid=liquid_grid,
@@ -5724,42 +5727,23 @@ def nbegm_recurring_jump_step(
             retain_query=retain_query,
             continuation_read=continuation_read,
         )
-        reads = (*reads, *case_rows_reads)
-        case_value, case_policy, case_marginal, case_endog, case_segment = case_rows[:5]
-        in_case = (case_endog >= lower_edges[k]) & (case_endog < upper_edges[k])
-        masked = mask_dead_candidates(
-            endog_grid=case_endog,
-            value=case_value,
-            policy=case_policy,
-            marginal=case_marginal,
-            valid=in_case,
-        )
-        endog_parts.append(masked[0])
-        value_parts.append(masked[1])
-        policy_parts.append(masked[2])
-        marginal_parts.append(masked[3])
-        segment_parts.append(case_segment + float(k) * case_stride)
-        if retain_query:
-            saving_parts.append(
-                jnp.where(
-                    in_case,
-                    _required_nbegm_case_candidate_savings(result=case_rows),
-                    jnp.nan,
-                )
-            )
-
-    if retain_query:
-        value, policy, marginal, saving = envelope_at_query(
-            endog_grid=jnp.concatenate(endog_parts),
-            policy=jnp.concatenate(policy_parts),
-            value=jnp.concatenate(value_parts),
-            marginal=jnp.concatenate(marginal_parts),
-            segment_id=jnp.concatenate(segment_parts),
-            x_query=liquid_grid,
+        reads = (*reads, *case_reads)
+        parts = parts + _case_envelope_on_nodes(
+            candidates=case_parts,
+            liquid_grid=liquid_grid,
+            in_case_range=(liquid_grid >= lower_edges[k])
+            & (liquid_grid < upper_edges[k]),
             arithmetic=arithmetic,
-            candidate_savings=jnp.concatenate(saving_parts),
         )
-        case_of_node = jnp.searchsorted(jump_breakpoints, liquid_grid, side="right")
+
+    # The jumps split the nodes between the cases, each owning its lower jump.
+    case_of_node = jnp.searchsorted(jump_breakpoints, liquid_grid, side="right")
+    value, policy, marginal = (
+        _owning_case_channel(channel=channel, case_of_node=case_of_node)
+        for channel in (parts.value, parts.policy, parts.marginal)
+    )
+    if retain_query:
+        saving = _owning_case_channel(channel=parts.saving, case_of_node=case_of_node)
         value, marginal, policy = _publish_no_action_carry(
             value=value,
             marginal=marginal,
@@ -5794,18 +5778,6 @@ def nbegm_recurring_jump_step(
             ),
         ), reads
 
-    value, policy, marginal = envelope_at_query(
-        endog_grid=jnp.concatenate(endog_parts),
-        policy=jnp.concatenate(policy_parts),
-        value=jnp.concatenate(value_parts),
-        marginal=jnp.concatenate(marginal_parts),
-        segment_id=jnp.concatenate(segment_parts),
-        x_query=liquid_grid,
-        arithmetic=arithmetic,
-    )
-    # Case `k` owns the liquid nodes in `[lower_edges[k], upper_edges[k])`, the
-    # same left-closed split its candidates are masked to.
-    case_of_node = jnp.searchsorted(jump_breakpoints, liquid_grid, side="right")
     return _publish_no_action_carry(
         value=value,
         marginal=marginal,
@@ -5815,49 +5787,6 @@ def nbegm_recurring_jump_step(
     ), reads
 
 
-@overload
-def _recurring_jump_case(
-    *,
-    next_value: Float1D,
-    next_marginal: Float1D,
-    liquid_grid: Float1D,
-    next_liquid_grid: Float1D,
-    savings_grid: Float1D,
-    discount_factor: ScalarFloat,
-    preferences: Preferences,
-    next_liquid: Float1D,
-    marginal_return: Float1D,
-    subsidy: ScalarFloat | float,
-    jump_breakpoints: Float1D,
-    equality_owner: EqualityOwner,
-    retain_query: Literal[False] = False,
-    continuation_read: NBEGMContinuationRead | None = None,
-) -> tuple[tuple[Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads]: ...
-
-
-@overload
-def _recurring_jump_case(
-    *,
-    next_value: Float1D,
-    next_marginal: Float1D,
-    liquid_grid: Float1D,
-    next_liquid_grid: Float1D,
-    savings_grid: Float1D,
-    discount_factor: ScalarFloat,
-    preferences: Preferences,
-    next_liquid: Float1D,
-    marginal_return: Float1D,
-    subsidy: ScalarFloat | float,
-    jump_breakpoints: Float1D,
-    equality_owner: EqualityOwner,
-    retain_query: Literal[True],
-    continuation_read: NBEGMContinuationRead | None = None,
-) -> tuple[
-    tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D], NBEGMChildReads
-]: ...
-
-
-@overload
 def _recurring_jump_case(
     *,
     next_value: Float1D,
@@ -5874,34 +5803,7 @@ def _recurring_jump_case(
     equality_owner: EqualityOwner,
     retain_query: bool = False,
     continuation_read: NBEGMContinuationRead | None = None,
-) -> tuple[
-    tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D],
-    NBEGMChildReads,
-]: ...
-
-
-def _recurring_jump_case(
-    *,
-    next_value: Float1D,
-    next_marginal: Float1D,
-    liquid_grid: Float1D,
-    next_liquid_grid: Float1D,
-    savings_grid: Float1D,
-    discount_factor: ScalarFloat,
-    preferences: Preferences,
-    next_liquid: Float1D,
-    marginal_return: Float1D,
-    subsidy: ScalarFloat | float,
-    jump_breakpoints: Float1D,
-    equality_owner: EqualityOwner,
-    retain_query: bool = False,
-    continuation_read: NBEGMContinuationRead | None = None,
-) -> tuple[
-    tuple[Float1D, Float1D, Float1D, Float1D, Float1D]
-    | tuple[Float1D, Float1D, Float1D, Float1D, Float1D, Float1D],
-    NBEGMChildReads,
-]:
+) -> tuple[_CandidateParts, NBEGMChildReads]:
     """Build one subsidy case's candidate path: Euler, per-cliff target, s=0 corner.
 
     `coh = liquid + subsidy`, so the endogenous liquid recovered from the Euler
@@ -6024,26 +5926,7 @@ def _recurring_jump_case(
         retain_saving=retain_query,
     )
 
-    if retain_query:
-        return (
-            (
-                jnp.concatenate(parts.value),
-                jnp.concatenate(parts.policy),
-                jnp.concatenate(parts.marginal),
-                jnp.concatenate(parts.endog),
-                jnp.concatenate(parts.segment),
-                jnp.concatenate(parts.saving),
-            )
-        ), reads
-    return (
-        (
-            jnp.concatenate(parts.value),
-            jnp.concatenate(parts.policy),
-            jnp.concatenate(parts.marginal),
-            jnp.concatenate(parts.endog),
-            jnp.concatenate(parts.segment),
-        )
-    ), reads
+    return parts, reads
 
 
 def _jump_aware_interp(
@@ -6059,12 +5942,14 @@ def _jump_aware_interp(
     The continuation carries a value jump at every cliff. Two split abscissae per
     cliff carry the below-side and above-side values, each linearly extrapolated
     from the two nearest same-side nodes; the owning side's node sits exactly on the
-    cliff. A query then interpolates within one side of every cliff and never bridges
-    a discontinuity — the N-cliff generalization of `_kink_aware_interp`.
+    cliff, and a grid node on the cliff counts as one of that side's nodes. A query
+    then interpolates within one side of every cliff and never bridges a
+    discontinuity — the N-cliff generalization of `_kink_aware_interp`.
     Below the first node the read continues the edge segment (`_read_below_grid`).
     """
     n = grid.shape[0]
     n_bp = breakpoints.shape[0]
+    above_owns = equality_owner == "otherwise"
     below_nodes: list[Float1D] = []
     below_values: list[Float1D] = []
     above_nodes: list[Float1D] = []
@@ -6081,14 +5966,24 @@ def _jump_aware_interp(
             above=grid[-1] + 1.0,
         )
         left_at = _bounded_limit_below(
-            grid=grid, values=values, limit=limit_at, prev_limit=prev_limit, n=n
+            grid=grid,
+            values=values,
+            limit=limit_at,
+            prev_limit=prev_limit,
+            n=n,
+            owns_limit_node=not above_owns,
         )
         right_at = _bounded_limit_above(
-            grid=grid, values=values, limit=limit_at, next_limit=next_limit, n=n
+            grid=grid,
+            values=values,
+            limit=limit_at,
+            next_limit=next_limit,
+            n=n,
+            owns_limit_node=above_owns,
         )
         below = jnp.nextafter(limit_at, jnp.asarray(-jnp.inf, dtype=grid.dtype))
         above = jnp.nextafter(limit_at, jnp.asarray(jnp.inf, dtype=grid.dtype))
-        if equality_owner == "otherwise":
+        if above_owns:
             left_node, right_node = below, limit_at
         else:
             left_node, right_node = limit_at, above
@@ -6358,7 +6253,7 @@ def nbegm_one_asset_step(
         )
         selection = jnp.asarray(asset_limit, dtype=liquid_grid.dtype)
         if equality_owner == "when":
-            selection = jnp.nextafter(selection, jnp.inf)
+            selection = next_liquid_above(selection)
         return _single_row_nbegm_query_step(
             value=env_value,
             marginal=env_marginal,
@@ -6930,8 +6825,8 @@ def _bounded_limit_below(
     n: int,
     owns_limit_node: bool = False,
 ) -> ScalarFloat:
-    """One-sided limit approaching `limit` from below, using only nodes strictly
-    inside `(prev_limit, limit)` so the stencil never crosses the previous cliff.
+    """One-sided limit approaching `limit` from below, using only nodes of the
+    interval from `prev_limit` to `limit` so the stencil never crosses a cliff.
 
     `prev_limit=None` leaves the stencil unbounded below.
 
@@ -6943,10 +6838,14 @@ def _bounded_limit_below(
     branch's own interval nowhere. Refine the liquid grid to resolve it.
 
     `owns_limit_node` says whether a node landing exactly on `limit` carries
-    this side's value; it does when this side owns equality at the boundary.
+    this side's value; it does when this side owns equality at the boundary. A node
+    on `prev_limit` then belongs to the interval below, and to this one otherwise.
     """
     last_below = jnp.sum(grid <= limit if owns_limit_node else grid < limit) - 1
-    floor = 0 if prev_limit is None else jnp.sum(grid <= prev_limit)
+    if prev_limit is None:
+        floor = 0
+    else:
+        floor = jnp.sum(grid <= prev_limit if owns_limit_node else grid < prev_limit)
     hi = jnp.clip(last_below, 0, n - 1).astype(jnp.int32)
     lo = jnp.clip(jnp.maximum(last_below - 1, floor), 0, n - 1).astype(jnp.int32)
     lo = jnp.minimum(lo, hi)
@@ -6966,8 +6865,8 @@ def _bounded_limit_above(
     n: int,
     owns_limit_node: bool = False,
 ) -> ScalarFloat:
-    """One-sided limit approaching `limit` from above, using only nodes strictly
-    inside `(limit, next_limit)` so the stencil never crosses the next cliff.
+    """One-sided limit approaching `limit` from above, using only nodes of the
+    interval from `limit` to `next_limit` so the stencil never crosses a cliff.
 
     `next_limit=None` leaves the stencil unbounded above.
 
@@ -6979,10 +6878,15 @@ def _bounded_limit_above(
     branch's own interval nowhere. Refine the liquid grid to resolve it.
 
     `owns_limit_node` says whether a node landing exactly on `limit` carries
-    this side's value; it does when this side owns equality at the boundary.
+    this side's value; it does when this side owns equality at the boundary. A node
+    on `next_limit` then belongs to the interval above, and to this one otherwise.
     """
     first_above = jnp.sum(grid < limit if owns_limit_node else grid <= limit)
-    ceil = n - 1 if next_limit is None else jnp.sum(grid < next_limit) - 1
+    if next_limit is None:
+        ceil = n - 1
+    else:
+        in_interval = grid < next_limit if owns_limit_node else grid <= next_limit
+        ceil = jnp.sum(in_interval) - 1
     lo = jnp.clip(first_above, 0, n - 1).astype(jnp.int32)
     hi = jnp.clip(jnp.minimum(first_above + 1, ceil), 0, n - 1).astype(jnp.int32)
     hi = jnp.maximum(hi, lo)
@@ -7014,6 +6918,69 @@ def _degenerate_inversion(*, marginal: Float1D, consumption: Float1D) -> BoolND:
 
     """
     return (marginal <= 0.0) | ~jnp.isfinite(consumption)
+
+
+def _case_envelope_on_nodes(
+    *,
+    candidates: _CandidateParts,
+    liquid_grid: Float1D,
+    in_case_range: BoolND,
+    arithmetic: ComparisonArithmetic,
+) -> _CandidateParts:
+    """Reduce one jump case's candidates to its best choice at each liquid node.
+
+    The case's budget is defined on both sides of its jumps, so its Euler path
+    extends past them and brackets a node on or next to a jump. The envelope is
+    therefore read over the whole path, and only then the nodes the case does not
+    own are dropped. Dropping candidates by their own liquid would end the path at
+    the last candidate inside the case and leave the nodes beyond it with the
+    corner choices alone.
+
+    Args:
+        candidates: The case's candidates, not restricted to its liquid range.
+        liquid_grid: Regular liquid-state grid (ascending).
+        in_case_range: Per node, whether the case owns it.
+        arithmetic: Which arithmetic decides envelope ownership.
+
+    Returns:
+        One candidate per liquid node and no segment ids, dead where the case does
+        not own the node or offers no choice there.
+
+    """
+    saving = (jnp.concatenate(candidates.saving),) if candidates.saving else ()
+    value, policy, marginal, *node_saving = envelope_at_query(
+        endog_grid=jnp.concatenate(candidates.endog),
+        policy=jnp.concatenate(candidates.policy),
+        value=jnp.concatenate(candidates.value),
+        marginal=jnp.concatenate(candidates.marginal),
+        segment_id=jnp.concatenate(candidates.segment),
+        x_query=liquid_grid,
+        arithmetic=arithmetic,
+        candidate_savings=saving[0] if saving else None,
+    )
+    node_endog, value, policy, marginal = mask_dead_candidates(
+        endog_grid=liquid_grid,
+        value=value,
+        policy=policy,
+        marginal=marginal,
+        valid=in_case_range,
+    )
+    return _CandidateParts(
+        endog=(node_endog,),
+        value=(value,),
+        policy=(policy,),
+        marginal=(marginal,),
+        saving=tuple(
+            jnp.where(in_case_range, channel, jnp.nan) for channel in node_saving
+        ),
+    )
+
+
+def _owning_case_channel(
+    *, channel: tuple[Float1D, ...], case_of_node: Int1D
+) -> Float1D:
+    """Read each liquid node's channel from the one case that owns the node."""
+    return jnp.take_along_axis(jnp.stack(channel), case_of_node[None], axis=0)[0]
 
 
 def _next_segment_id(*, segment: Float1D, offset: float = 1.0) -> ScalarFloat:

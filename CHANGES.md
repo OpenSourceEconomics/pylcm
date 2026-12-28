@@ -5,6 +5,44 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### `NBEGM` values at and next to a jump
+
+- `NBEGM` gave too low a value at a grid point on a declared jump, or close to it, if
+  the budget declares more than one breakpoint and at least one of them is a jump. With
+  a state besides liquid wealth, a single jump was enough. Refining the grids did not
+  help, and the error spread to other grid points in earlier periods. A value could also
+  be too high with a jump on a grid point, or with two breakpoints close to the first
+  grid point. Solve such models again. Models without a declared jump keep their values,
+  except where a kink lies one floating-point step above the lowest grid point, or two
+  kinks lie one step apart. There the solver could read the slope on the wrong side of
+  the kink, which moves cash on hand at that grid point by about one step. This is
+  visible only if cash on hand is itself close to zero.
+- With a state besides liquid wealth and a jump, `NBEGM` never offered the highest point
+  of the savings grid. Values were too low wherever the best saving is at or above that
+  point.
+- If the jump is declared in a variable that is computed from liquid wealth, a grid point
+  next to the threshold could be solved on the wrong side because of rounding. The side
+  now follows from the variable at the grid point, as in a simulation.
+- With a state besides liquid wealth, a simulated agent who saves just enough to reach a
+  jump, or to stay below it, could end on the wrong side of it because consumption is
+  rounded. The solver now keeps a distance from the jump that covers this rounding.
+- One case is still not solved: a range between two jumps that is only a few
+  floating-point steps wide can be missed.
+- With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
+  all values were NaN. It now solves such models. Two jumps at the same threshold no
+  longer give wrong values in earlier periods, and two such jumps with different sides
+  can be declared in either order.
+- In regimes whose only state is liquid wealth, `NBEGM` ignored
+  `affine_breakpoint(equality="below")` and solved the threshold itself with the budget
+  above the jump. It now uses the declared side. This changes the value at a grid point
+  that lies exactly on such a jump.
+- `NBEGM` can now find a budget that contradicts the declared side of a jump, for example
+  `liquid <= limit` without `equality="below"`, and stops with an error that names the
+  side to declare. The check belongs to the checks that `probe_schedule` selects, so it
+  is off by default. Set `probe_schedule="first_solve"` to run it once per model. The
+  check stays silent if the jump is not larger than the change of the budget from one
+  floating-point number to the next.
+
 ### The checks of transition probabilities use less memory
 
 - `solve`, `simulate` and `validate_transitions` check the transition probabilities of

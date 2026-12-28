@@ -310,12 +310,12 @@ def _bequest_steep(liquid: ContinuousState) -> FloatND:
     return 2.0 * jnp.log(liquid)
 
 
+@pytest.mark.parametrize("cut", [0.9, 0.999, 1.0])
 @pytest.mark.parametrize("route", ["two_jumps", "jump_and_kink"])
 def test_a_jump_just_below_the_liquid_grid_does_not_lower_the_value(
-    route: _Route,
+    *, route: _Route, cut: float
 ) -> None:
-    """Saving up to the jump stands in for the Euler points cut off just below it."""
-    cut = 0.999
+    """The value at the first point is the best choice on the budget above the jump."""
     got = _solved_value(
         model=_build_model(route=route, bequest=_bequest_steep),
         params=_params(route=route, cut=cut, second_cut=7.0),
@@ -326,7 +326,7 @@ def test_a_jump_just_below_the_liquid_grid_does_not_lower_the_value(
         cut=cut,
         second_cut=7.0,
     )
-    np.testing.assert_allclose(got, expected, atol=1e-2)
+    np.testing.assert_allclose(got, expected, atol=1e-3)
 
 
 def _bequest_with_loss(liquid: ContinuousState) -> FloatND:

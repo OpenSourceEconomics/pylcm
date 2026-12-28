@@ -12,6 +12,12 @@ import pytest
 from jax.typing import DTypeLike
 
 from _lcm.solution.nbegm import cliff_target_margin
+from lcm.typing import FloatND
+
+
+def _highest(dtype: DTypeLike) -> FloatND:
+    """The highest savings node."""
+    return jnp.asarray(20.0, dtype=dtype)
 
 
 @pytest.mark.usefixtures("x64_enabled")
@@ -25,25 +31,74 @@ def test_the_margin_clears_the_cliff_on_both_sides(
     intercept = jnp.asarray(4.0, dtype=dtype)
     jumps = jnp.asarray([jump], dtype=dtype)
     s_star = (jumps - intercept) / slope
-    margin = cliff_target_margin(
-        s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=_highest(dtype),
+        dtype=dtype,
     )
-    below = slope * (s_star - margin) + intercept
-    above = slope * (s_star + margin) + intercept
+    below = slope * (s_star - step_down) + intercept
+    above = slope * (s_star + step_up) + intercept
     assert float(below[0]) < jump < float(above[0])
 
 
 @pytest.mark.usefixtures("x64_enabled")
 @pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
 def test_the_margin_never_reaches_a_neighbouring_cliff(dtype: DTypeLike) -> None:
-    """Two preimages a hair apart nudge by at most a quarter of their separation."""
+    """The steps between two preimages stay within a quarter of their separation."""
     slope = jnp.asarray(1.0, dtype=dtype)
     intercept = jnp.asarray(0.0, dtype=dtype)
     s_star = jnp.asarray([1.0, 1.0 + 1e-3], dtype=dtype)
-    margin = cliff_target_margin(
-        s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=_highest(dtype),
+        dtype=dtype,
     )
-    np.testing.assert_array_less(np.asarray(margin), 0.25 * 1e-3 + 1e-12)
+    assert float(step_up[0]) < 0.25 * 1e-3 + 1e-12
+    assert float(step_down[1]) < 0.25 * 1e-3 + 1e-12
+
+
+@pytest.mark.usefixtures("x64_enabled")
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_the_margin_passes_cliffs_at_one_threshold_together(dtype: DTypeLike) -> None:
+    """Jumps at one threshold are one cliff; a jump one float above is passed too."""
+    first = jnp.asarray(10.0, dtype=dtype)
+    s_star = jnp.stack([first, first, jnp.nextafter(first, jnp.asarray(11, dtype))])
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=jnp.asarray(1.0, dtype=dtype),
+        intercept=jnp.asarray(0.0, dtype=dtype),
+        highest_savings=_highest(dtype),
+        dtype=dtype,
+    )
+    assert float(jnp.max(s_star[:2] - step_down[:2])) < float(s_star[0])
+    assert float(s_star[2] + step_up[2]) > float(s_star[2])
+
+
+@pytest.mark.usefixtures("x64_enabled")
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+@pytest.mark.parametrize("half_width", [1, 2, 3, 8])
+def test_the_margin_offers_both_sides_of_a_narrow_interval(
+    *, dtype: DTypeLike, half_width: int
+) -> None:
+    """An interval a few floats wide keeps a target inside, and one on either side."""
+    spacing = np.spacing(np.asarray(3.0, dtype=dtype))
+    s_star = jnp.asarray(
+        [3.0 - half_width * spacing, 3.0 + half_width * spacing], dtype=dtype
+    )
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=jnp.asarray(1.0, dtype=dtype),
+        intercept=jnp.asarray(0.0, dtype=dtype),
+        highest_savings=_highest(dtype),
+        dtype=dtype,
+    )
+    below, above = s_star - step_down, s_star + step_up
+    lower, upper = float(s_star[0]), float(s_star[1])
+    assert float(below[0]) < lower <= float(above[0]) < upper < float(above[1])
 
 
 def _relative_margin_in_eps(dtype: DTypeLike) -> float:
@@ -51,10 +106,14 @@ def _relative_margin_in_eps(dtype: DTypeLike) -> float:
     slope = jnp.asarray(1.0, dtype=dtype)
     intercept = jnp.asarray(4.0, dtype=dtype)
     s_star = (jnp.asarray([100.0], dtype=dtype) - intercept) / slope
-    margin = cliff_target_margin(
-        s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
+    _step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=_highest(dtype),
+        dtype=dtype,
     )
-    return float(margin[0] / s_star[0]) / float(jnp.finfo(dtype).eps)
+    return float(step_up[0] / s_star[0]) / float(jnp.finfo(dtype).eps)
 
 
 @pytest.mark.usefixtures("x64_enabled")

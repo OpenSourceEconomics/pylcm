@@ -78,6 +78,7 @@ from _lcm.egm.nbegm import NBEGMRegistry
 from _lcm.egm.nbegm_breakpoints import (
     interval_midpoints,
     interval_segment_coefficients,
+    next_liquid_above,
 )
 from _lcm.egm.nbegm_constraint_boundaries import (
     BoundFeasibilitySurface,
@@ -101,6 +102,7 @@ from _lcm.egm.nbegm_probe_stages import (
     probe_scalar,
     probe_selected_threshold,
     probe_sorted,
+    probe_threshold_and_neighbours,
     probe_unstack,
 )
 from _lcm.egm.nbegm_query import NBEGMQuery
@@ -311,6 +313,7 @@ lazy from _lcm.egm.interp import locate_on_grid
 lazy from _lcm.egm.nbegm import collect_nbegm_metadata
 lazy from _lcm.egm.nbegm_breakpoints import (
     affine_coefficients,
+    align_cut_with_grid_sides,
     clamp_breakpoints_to_grid,
     linear_asset_selection_preimage,
 )
@@ -381,6 +384,7 @@ type _ProbeBinding = (
     | ContinuationPlan
     | Float1D
     | tuple[_NBEGMSource, ...]
+    | tuple[_JumpSchedule, ...]
     | frozendict[int, _BudgetProbeProgram]
     | frozendict[_ContinuationLaw, _LawProbeProgram]
     | str
@@ -538,6 +542,8 @@ class _NBEGMScheduleSpec:
     """Qualified parameter names of the schedule's thresholds."""
     breakpoint_kinds: tuple[str, ...]
     """Discontinuity kind per threshold, in the schedule's declared order."""
+    equality_owners: tuple[Literal["below", "above"], ...]
+    """Side containing the exact threshold, in the schedule's declared order."""
     sources: tuple[_NBEGMSource, ...] = ()
     """Every breakpoint across all declared schedules, merged on the liquid axis.
     The ride-along core maps each source to its own per-cell asset preimage."""
@@ -589,6 +595,8 @@ class _NBEGMScheduleDiscreteSpec:
     """Qualified parameter names of the schedule's thresholds (liquid breakpoints)."""
     breakpoint_kinds: tuple[str, ...]
     """Discontinuity kind per threshold, in the schedule's declared order."""
+    equality_owners: tuple[Literal["below", "above"], ...]
+    """Side containing the exact threshold, in the schedule's declared order."""
     param_checks: tuple[ParamCheck, ...] = ()
     """Parameter-dependent preconditions for every schedule-action branch."""
 
@@ -705,35 +713,38 @@ class NBEGM(OneMarginSolver):
     """What to do when a derivative probe cannot evaluate the model.
 
     The affine-budget, interval-constancy, and single-power-flow probes
-    differentiate the model's DAG functions on each draw selected by
-    `probe_schedule`, reading that draw's parameter values and synthesizing the
-    states and actions they sweep. A DAG that cannot be differentiated that way
-    leaves the precondition unverified:
+    differentiate the model's DAG functions, and the jump-side probe evaluates
+    them, on each draw selected by `probe_schedule`, reading that draw's parameter
+    values and synthesizing the states and actions they sweep. A DAG that cannot be
+    evaluated or differentiated that way leaves the precondition unverified:
 
     - `"reject"` — refuse to solve; the per-interval EGM preconditions must be
       machine-verified.
     - `"assume_declared"` — warn and solve; the model author asserts the budget's
       within-interval affinity, every liquid-reading law's interval-constancy,
-      and the consumption flow's single-power form, to be validated empirically.
+      the consumption flow's single-power form, and the declared side of every
+      jump, to be validated empirically.
     """
     probe_schedule: Literal["first_solve", "every_solve", "never"] = "never"
     """How often the parameter-dependent preconditions run.
 
     The affine-budget, interval-constancy, and single-power-flow probes
-    differentiate the model's DAG against real parameter values, so they run at
+    differentiate the model's DAG against real parameter values, and the jump-side
+    probe evaluates each schedule with a jump at its thresholds, so they run at
     solve rather than at build. What they cost is therefore charged per solve,
     which an estimation loop pays on every criterion evaluation:
 
-    - `"never"` (default) — skip all three, so a solve pays no probe cost; the
+    - `"never"` (default) — skip all four, so a solve pays no probe cost; the
       model author asserts each precondition. A model that violates one is solved
       under a false structural assumption rather than refused.
-    - `"first_solve"` — check all three once per model and reuse their verdicts.
+    - `"first_solve"` — check all four once per model and reuse their verdicts.
       Use when parameter movement cannot change any precondition over the
       supported parameter domain.
     - `"every_solve"` — re-check every draw. Use while developing a model, or when
       a parameter can move a budget from affine to curved within an interval,
-      switch a law from piecewise-constant to smoothly varying, or turn a
-      single-power flow into another functional form.
+      switch a law from piecewise-constant to smoothly varying, turn a
+      single-power flow into another functional form, or put a threshold on the
+      side of a jump that its `equality` does not name.
     """
 
     def _with_liquid_margin(self, margin: _BoundLiquidMargin) -> _BoundNBEGM:
@@ -4422,40 +4433,11 @@ class _LiquidAffinityProbe:
 
         The value comes with the owner that holds what its stages placed.
         """
-        cell_names = frozenset(
-            name
-            for name in (
-                *source.derived_state_names,
-                source.threshold_index_state,
-            )
-            if name is not None
-        )
-        cell_values: dict[str, ParamsLeaf] = {}
-        for name in cell_names:
-            cell_values[name], materializer = rung.argument(
-                name=name,
-                probe_arguments=self.probe_arguments,
-                materializer=materializer,
-            )
-        cell = frozendict(cell_values)
-        table, materializer = rung.argument(
-            name=source.threshold_param_name,
+        threshold, materializer = _resolved_probe_threshold(
+            source=source,
+            rung=rung,
             probe_arguments=self.probe_arguments,
-            materializer=materializer,
-        )
-        threshold_value, materializer = evaluate_probe_stage(
-            function=functools.partial(
-                _indexed_threshold_value,
-                subkey=source.threshold_subkey,
-                index_state=source.threshold_index_state,
-                static_index=source.threshold_static_index,
-            ),
-            arguments=frozendict({"table": table, "cell": cell}),
-            materializer=materializer,
-        )
-        threshold, materializer = evaluate_probe_stage(
-            function=functools.partial(probe_scalar, dtype=self.dtype),
-            arguments=frozendict({"value": threshold_value}),
+            dtype=self.dtype,
             materializer=materializer,
         )
         if source.derived_of_liquid_dag is None:
@@ -4676,6 +4658,309 @@ class _LiquidAffinityProbe:
         for _ in range(order):
             derivative = jax.grad(derivative)
         return jax.jit(jax.vmap(derivative))(points), materializer
+
+
+def _resolved_probe_threshold[M: DatedGenerationMaterializer | None](
+    *,
+    source: _NBEGMSource,
+    rung: _ProbeFillRung,
+    probe_arguments: _ProbeArguments,
+    dtype: DTypeLike,
+    materializer: M,
+) -> tuple[ScalarFloat, M]:
+    """Read one declared threshold in its own schedule variable at one rung.
+
+    The value comes with the owner that holds what its stages placed.
+    """
+    cell_names = frozenset(
+        name
+        for name in (
+            *source.derived_state_names,
+            source.threshold_index_state,
+        )
+        if name is not None
+    )
+    cell_values: dict[str, ParamsLeaf] = {}
+    for name in cell_names:
+        cell_values[name], materializer = rung.argument(
+            name=name,
+            probe_arguments=probe_arguments,
+            materializer=materializer,
+        )
+    cell = frozendict(cell_values)
+    table, materializer = rung.argument(
+        name=source.threshold_param_name,
+        probe_arguments=probe_arguments,
+        materializer=materializer,
+    )
+    threshold_value, materializer = evaluate_probe_stage(
+        function=functools.partial(
+            _indexed_threshold_value,
+            subkey=source.threshold_subkey,
+            index_state=source.threshold_index_state,
+            static_index=source.threshold_static_index,
+        ),
+        arguments=frozendict({"table": table, "cell": cell}),
+        materializer=materializer,
+    )
+    threshold, materializer = evaluate_probe_stage(
+        function=functools.partial(probe_scalar, dtype=dtype),
+        arguments=frozendict({"value": threshold_value}),
+        materializer=materializer,
+    )
+    return threshold, materializer
+
+
+@dataclass(frozen=True, kw_only=True)
+class _JumpSchedule:
+    """One schedule with a jump, as a function of its own variable."""
+
+    output: FunctionName
+    """Name of the DAG output the schedule produces."""
+    variable: ReferenceName
+    """Name of the variable the thresholds are compared with."""
+    arg_names: tuple[ReferenceName, ...]
+    """Parameter names of the composed schedule."""
+    program: _BudgetProbeProgram
+    """The composed schedule, evaluated at several values of its variable."""
+    jumps: tuple[_NBEGMSource, ...]
+    """The schedule's jumps."""
+
+
+def _jump_side_check(
+    *,
+    context: SolverBuildContext,
+    schedules: tuple[PiecewiseAffineMeta, ...],
+    sources: tuple[_NBEGMSource, ...],
+    probe_failure: Literal["reject", "assume_declared"],
+    probe_schedule: Literal["first_solve", "every_solve", "never"],
+) -> tuple[ParamCheck, ...]:
+    """Configure the check of each jump's declared side, if there is a jump."""
+    jump_schedules: list[_JumpSchedule] = []
+    for schedule in schedules:
+        threshold_names = frozenset(
+            f"{schedule.output}__{bp.threshold}" for bp in schedule.breakpoints
+        )
+        jumps = tuple(
+            source
+            for source in sources
+            if source.kind == "jump" and source.threshold_param_name in threshold_names
+        )
+        func = concatenate_functions(
+            {
+                name: function
+                for name, function in context.functions.items()
+                if name != schedule.variable
+            },
+            targets=schedule.output,
+        )
+        arg_names = tuple(inspect.signature(func).parameters)
+        if not jumps or schedule.variable not in arg_names:
+            continue
+        jump_schedules.append(
+            _JumpSchedule(
+                output=schedule.output,
+                variable=schedule.variable,
+                arg_names=arg_names,
+                program=_make_liquid_probe_program(
+                    func=func, liquid_name=schedule.variable, order=0, scalar=True
+                ),
+                jumps=jumps,
+            )
+        )
+    if not jump_schedules:
+        return ()
+    return (
+        _deferred_probe(
+            probe=_fail_if_jump_belongs_to_other_side,
+            regime_name=context.regime_name,
+            probe_arguments=_probe_arguments(context=context),
+            probe_schedule=probe_schedule,
+            schedules=tuple(jump_schedules),
+            probe_failure=probe_failure,
+        ),
+    )
+
+
+def _fail_if_jump_belongs_to_other_side[M: DatedGenerationMaterializer | None](
+    *,
+    schedules: tuple[_JumpSchedule, ...],
+    regime_name: RegimeName,
+    probe_arguments: _ProbeArguments,
+    probe_failure: Literal["reject", "assume_declared"],
+    materializer: M | None = None,
+) -> M | None:
+    """Reject a schedule whose value at a jump contradicts the declared side.
+
+    The solve reads the budget strictly between the breakpoints and assigns the
+    threshold itself by the declaration alone. A schedule written with `<=` but
+    declared `equality="above"` would therefore be solved with the wrong budget at
+    the threshold, while a simulation evaluates the schedule as written.
+
+    Returns the owner, which holds what the successful rung placed.
+    """
+    for schedule in schedules:
+        try:
+            contradiction, materializer = _evaluate_probe_fill_rungs(
+                evaluate=functools.partial(
+                    _find_jump_on_other_side,
+                    schedule=schedule,
+                    probe_arguments=probe_arguments,
+                    materializer=materializer,
+                ),
+                materializer=materializer,
+            )
+        except BeartypeException, MemoryError, ExecutionPlanningError:
+            raise
+        except Exception as probe_error:
+            if is_device_out_of_memory(error=probe_error):
+                raise
+            msg = (
+                f"NBEGM could not verify on which side of its jumps "
+                f"{schedule.output!r} of regime {regime_name!r} puts the thresholds: "
+                "its evaluation at a threshold failed on scalar inputs "
+                f"({type(probe_error).__name__}: {probe_error})."
+            )
+            if probe_failure == "reject":
+                raise RegimeInitializationError(
+                    msg + " Set `probe_failure='assume_declared'` to rely on the "
+                    "declared sides."
+                ) from probe_error
+            warnings.warn(
+                msg + " Solving with the declared sides "
+                "(`probe_failure='assume_declared'`).",
+                stacklevel=2,
+            )
+            continue
+        if contradiction is None:
+            continue
+        source, threshold, value, declared_value = contradiction
+        actual = "above" if source.equality_owner == "below" else "below"
+        declared_meaning, actual_meaning = (
+            ("lower", "upper") if actual == "above" else ("upper", "lower")
+        )
+        msg = (
+            f"The jump {source.threshold_param_name!r} of regime {regime_name!r} is "
+            f'declared with `equality="{source.equality_owner}"`, so the threshold '
+            f"belongs to its {declared_meaning} side. But at {schedule.variable!r} = "
+            f"{threshold:.12g} the function {schedule.output!r} returns {value:.12g}, "
+            f"its value on the {actual_meaning} side, instead of "
+            f'{declared_value:.12g}. Declare `equality="{actual}"`, or change the '
+            "comparison in the function (`<` and `>=` put the threshold on the "
+            "upper side, `<=` and `>` on the lower side)."
+        )
+        raise RegimeInitializationError(msg)
+    return materializer
+
+
+def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
+    *,
+    array_floats: bool,
+    array_rank: int,
+    leaf_rank: int,
+    schedule: _JumpSchedule,
+    probe_arguments: _ProbeArguments,
+    materializer: M,
+) -> tuple[tuple[_NBEGMSource, float, float, float] | None, M]:
+    """Find a jump whose threshold the schedule puts on the undeclared side.
+
+    The schedule is evaluated at the threshold and at the next two values on each side.
+    The two values on the declared side tell how much the schedule moves from one
+    floating-point number to the next. Only a value at the threshold that is further
+    from the declared side than that, and closer to the other side, contradicts the
+    declaration.
+
+    Returns:
+        The jump, its threshold, the schedule's value there and its value on the
+        declared side, or `None`; and the owner of what the rung placed.
+    """
+    dtype = canonical_float_dtype()
+    tolerance = max(1e-6, 64.0 * float(jnp.finfo(dtype).eps))
+    index_states = tuple(
+        source.threshold_index_state
+        for source in schedule.jumps
+        if source.threshold_index_state is not None
+        and source.threshold_index_state not in schedule.arg_names
+    )
+    sweeps = _int_code_sweeps(
+        arg_names=(*schedule.arg_names, *index_states),
+        int_arg_values=probe_arguments.int_arg_values,
+    )
+    for fill, overrides in itertools.product((1.0, 3.0), sweeps):
+        rung = _ProbeFillRung(
+            fill=fill,
+            array_floats=array_floats,
+            array_rank=array_rank,
+            leaf_rank=leaf_rank,
+            int_overrides=overrides,
+        )
+        filled: dict[str, ParamsLeaf] = {}
+        for name in schedule.arg_names:
+            if name != schedule.variable:
+                filled[name], materializer = rung.argument(
+                    name=name,
+                    probe_arguments=probe_arguments,
+                    materializer=materializer,
+                )
+        thresholds: list[float] = []
+        neighbours: list[tuple[float, float]] = []
+        values: list[list[float]] = []
+        for source in schedule.jumps:
+            threshold, materializer = _resolved_probe_threshold(
+                source=source,
+                rung=rung,
+                probe_arguments=probe_arguments,
+                dtype=dtype,
+                materializer=materializer,
+            )
+            points, materializer = evaluate_probe_stage(
+                function=probe_threshold_and_neighbours,
+                arguments=frozendict({"threshold": threshold}),
+                materializer=materializer,
+            )
+            at_points, materializer = evaluate_probe_stage(
+                function=functools.partial(
+                    _evaluate_liquid_probe_program, program=schedule.program
+                ),
+                arguments=frozendict(
+                    {"points": points, "arguments": frozendict(filled)}
+                ),
+                materializer=materializer,
+            )
+            thresholds.append(float(threshold))
+            first, _, _, _, last = jax.device_get(points).tolist()
+            neighbours.append((first, last))
+            values.append(jax.device_get(at_points).tolist())
+        for position, source in enumerate(schedule.jumps):
+            # Another jump between the threshold and a neighbour also moves the value
+            # there, so the neighbours do not tell to which side the threshold belongs.
+            # The same holds for two jumps at one threshold with opposite sides.
+            first, last = neighbours[position]
+            if any(
+                first <= threshold <= last
+                and (threshold, other.equality_owner)
+                != (thresholds[position], source.equality_owner)
+                for other, threshold in zip(schedule.jumps, thresholds, strict=True)
+            ):
+                continue
+            beyond_below, below, at_threshold, above, beyond_above = values[position]
+            if not all(math.isfinite(value) for value in values[position]):
+                raise ValueError("non-finite value next to a threshold")
+            declared, beyond_declared, undeclared = (
+                (below, beyond_below, above)
+                if source.equality_owner == "below"
+                else (above, beyond_above, below)
+            )
+            distance = abs(at_threshold - declared)
+            within_side = 2.0 * abs(declared - beyond_declared) + tolerance * max(
+                1.0, abs(above), abs(below)
+            )
+            if distance > within_side and distance > abs(at_threshold - undeclared):
+                return (
+                    (source, thresholds[position], at_threshold, declared),
+                    materializer,
+                )
+    return None, materializer
 
 
 def _fail_unprobeable(
@@ -5087,6 +5372,7 @@ class _DeferredProbe:
         if (
             materializer is not None
             and self.probe is not _fail_if_budget_nonaffine_in_liquid
+            and self.probe is not _fail_if_jump_belongs_to_other_side
             and self.probe
             is not _fail_if_liquid_reading_next_state_varies_within_interval
         ):
@@ -6062,7 +6348,16 @@ def _collect_nbegm_schedule_spec[M: DatedGenerationMaterializer | None](
         materializer=materializer,
     )
     spec = _NBEGMScheduleSpec(
-        param_checks=(affinity_check,),
+        param_checks=(
+            affinity_check,
+            *_jump_side_check(
+                context=context,
+                schedules=schedules,
+                sources=tuple(sources),
+                probe_failure=probe_failure,
+                probe_schedule=probe_schedule,
+            ),
+        ),
         coh_of_liquid_dag=coh_dag,
         coh_param_names=coh_param_names,
         utility_dag=utility_dag,
@@ -6072,6 +6367,7 @@ def _collect_nbegm_schedule_spec[M: DatedGenerationMaterializer | None](
         liquid_axis_pos=state_names.index(liquid_state_name),
         threshold_param_names=threshold_param_names,
         breakpoint_kinds=breakpoint_kinds,
+        equality_owners=tuple(bp.equality_owner for bp in first_breakpoints),
         sources=tuple(sources),
         discount_factor_dag=discount_factor_dag,
         discrete_actions=discrete_actions,
@@ -6102,6 +6398,64 @@ def _derived_variable_dag(
     )
     states_read = tuple(name for name in dag_params if name in ride_along_state_names)
     return dag, params, states_read
+
+
+def _schedule_breakpoints(
+    *,
+    thresholds: Float1D,
+    kinds: tuple[str, ...],
+    equality_owners: tuple[Literal["below", "above"], ...],
+    recipe_cuts: Float1D | None,
+) -> Float1D:
+    """Turn one schedule's thresholds into the sorted cuts of the liquid axis.
+
+    The steps give the liquid value on a cut to the interval above it. In a schedule
+    with a jump, a threshold that belongs to the lower side is therefore cut at the
+    next liquid value above it. Without a jump the budget is continuous, both sides
+    agree at a threshold, and it is its own cut.
+
+    Args:
+        thresholds: The declared thresholds in declaration order.
+        kinds: The breakpoint kinds in declaration order.
+        equality_owners: Side of each threshold that contains it.
+        recipe_cuts: The cuts in declaration order where the query of this regime
+            has its own, or `None`.
+
+    Returns:
+        The sorted cuts, or NaN where `_sorted_thresholds` refuses the schedule.
+
+    """
+    if "jump" not in kinds:
+        return _sorted_thresholds(
+            raw=thresholds if recipe_cuts is None else recipe_cuts, kinds=kinds
+        )
+    cuts = (
+        jnp.stack(
+            [
+                next_liquid_above(thresholds[position])
+                if owner == "below"
+                else thresholds[position]
+                for position, owner in enumerate(equality_owners)
+            ]
+        )
+        if recipe_cuts is None
+        else recipe_cuts
+    )
+    if "continuous_kink" not in kinds:
+        return _sorted_thresholds(raw=cuts, kinds=kinds)
+    # Two jumps at one threshold may declare different sides in either order; sorting
+    # their cuts leaves the threshold between them.
+    is_jump = jnp.asarray([kind == "jump" for kind in kinds])
+    jump_slots = jnp.asarray(
+        [slot for slot, kind in enumerate(kinds) if kind == "jump"], dtype=jnp.int32
+    )
+    cuts = cuts.at[jump_slots].set(jnp.sort(a=cuts[jump_slots]))
+    # The budget is continuous at a kink, so a kink that shares its threshold with a
+    # jump takes the cut of that jump whichever side it declares.
+    next_jump = jax.lax.cummin(jnp.where(is_jump, cuts, jnp.inf), reverse=True)
+    ascending = jax.lax.cummax(jnp.minimum(cuts, next_jump))
+    declared = _sorted_thresholds(raw=thresholds, kinds=kinds)
+    return jnp.where(jnp.isnan(declared), jnp.nan, ascending)
 
 
 def _sorted_thresholds(*, raw: Float1D, kinds: tuple[str, ...]) -> Float1D:
@@ -6476,18 +6830,19 @@ class _NBEGMContinuousCore:
         # Zero declared breakpoints ⇒ an empty partition: one interval covering
         # the whole liquid axis, solved as plain EGM.
         breakpoints = (
-            _sorted_thresholds(
-                raw=jnp.stack(
+            _schedule_breakpoints(
+                thresholds=jnp.stack(
                     [params[name] for name in self.schedule_spec.threshold_param_names]
                 ),
                 kinds=kinds,
+                equality_owners=self.schedule_spec.equality_owners,
+                recipe_cuts=None
+                if self._evaluate_preimages is None
+                else self._evaluate_preimages(param_pool)[0],
             )
             if self.schedule_spec.threshold_param_names
             else jnp.zeros((0,), dtype=liquid.dtype)
         )
-        if self._evaluate_preimages is not None:
-            cuts, _orientation = self._evaluate_preimages(param_pool)
-            breakpoints = _sorted_thresholds(raw=cuts, kinds=kinds)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
         feasibility = _resolve_nbegm_feasibility(
@@ -7309,6 +7664,7 @@ def _nbegm_cell_breakpoints(
                         cell=cell,
                         dtype=dtype,
                         action_binding=action_binding,
+                        liquid_grid=liquid_grid,
                     )
                     for source in statics.sources
                 ]
@@ -7335,12 +7691,15 @@ def _cell_breakpoint(
     cell: EconFunctionKwargs,
     dtype: DTypeLike,
     action_binding: EconFunctionKwargs,
+    liquid_grid: Float1D | None = None,
 ) -> FloatND:
     """One source's threshold as the liquid value where the cell crosses it.
 
     A liquid-state schedule's threshold is its own asset value, with the exact
     boundary point given to the side that owns equality; a derived-variable
-    schedule's threshold is mapped through the per-cell affine preimage.
+    schedule's threshold is mapped through the per-cell affine preimage. The preimage
+    of a jump is a rounded number, so with a `liquid_grid` it is moved to where every
+    grid node lies on the side that the schedule itself gives it.
     """
     threshold_value = _indexed_threshold_value(
         table=kwargs[source.threshold_param_name],
@@ -7354,32 +7713,42 @@ def _cell_breakpoint(
         return jnp.where(
             source.equality_owner == "above",
             threshold,
-            jnp.nextafter(threshold, jnp.inf),
+            next_liquid_above(threshold),
         )
     dag = source.derived_of_liquid_dag
     dag_arg_names = frozenset(inspect.signature(dag).parameters)
-    return linear_asset_selection_preimage(
-        z_of_liquid=_BoundScalarFunction(
-            func=dag,
-            argument_name=liquid_name,
-            bound=frozendict(
-                {
-                    **{name: cell[name] for name in source.derived_state_names},
-                    **{name: kwargs[name] for name in source.derived_param_names},
-                    **{
-                        name: value
-                        for name, value in action_binding.items()
-                        if name in dag_arg_names
-                    },
-                }
-            ),
+    z_of_liquid = _BoundScalarFunction(
+        func=dag,
+        argument_name=liquid_name,
+        bound=frozendict(
+            {
+                **{name: cell[name] for name in source.derived_state_names},
+                **{name: kwargs[name] for name in source.derived_param_names},
+                **{
+                    name: value
+                    for name, value in action_binding.items()
+                    if name in dag_arg_names
+                },
+            }
         ),
+    )
+    preimage = linear_asset_selection_preimage(
+        z_of_liquid=z_of_liquid,
         threshold=threshold,
         equality_owner=source.equality_owner,
     )
+    if liquid_grid is None or source.kind != "jump":
+        return preimage
+    return align_cut_with_grid_sides(
+        cut=preimage,
+        z_of_liquid=z_of_liquid,
+        threshold=threshold,
+        equality_owner=source.equality_owner,
+        liquid_grid=liquid_grid,
+    )
 
 
-# How many units of the liquid law's rounding error to step past a cliff, and the
+# How many units of rounding error to step past a cliff, and the
 # largest share of the distance to a neighbouring cliff's preimage that step may
 # consume.
 _CLIFF_MARGIN_ROUNDINGS = 4.0
@@ -7391,9 +7760,10 @@ def cliff_target_margin(
     s_star: FloatND,
     slope: FloatND,
     intercept: FloatND,
+    highest_savings: FloatND,
     dtype: DTypeLike,
-) -> FloatND:
-    """Return the savings displacement that lands just past each cliff preimage.
+) -> tuple[FloatND, FloatND]:
+    """Return the savings steps that land just below and just above each cliff.
 
     The target reaches the child's liquid axis through the affine savings law
     `next_liquid = slope * s + intercept`, whose evaluation rounds by about
@@ -7403,25 +7773,36 @@ def cliff_target_margin(
     a margin scaled by `|s_star|` alone is both wrong in scale (it ignores the
     intercept) and precision-dependent in relative size.
 
-    The step is also capped at a share of the distance to the nearest other
-    preimage, so a nudge can never overshoot a neighbouring cliff.
+    A simulation recovers savings as resources minus consumption, which rounds by about
+    `eps` times resources. The highest savings node stands for their size, so that the
+    step clears this rounding as well.
+
+    Each step is also capped at a share of the distance to the next preimage on its
+    own side, so it stays inside the interval between two cliffs however narrow that
+    is, while the steps out of the interval keep their full size. Preimages that
+    coincide are one cliff and do not cap each other.
 
     Args:
         s_star: Savings preimage of each jump, shape `(n_jumps,)`.
         slope: Slope of the savings-form liquid law.
         intercept: Intercept of the savings-form liquid law.
+        highest_savings: Highest node of the savings grid.
         dtype: Floating dtype the solve runs in.
 
     Returns:
-        Per-jump displacement, same shape as `s_star`.
+        Per-jump steps down and up, each of the shape of `s_star`.
 
     """
-    rounding = jnp.finfo(dtype).eps * (jnp.abs(slope * s_star) + jnp.abs(intercept))
-    margin = _CLIFF_MARGIN_ROUNDINGS * rounding / jnp.abs(slope)
-    n_jumps = s_star.shape[0]
-    separation = jnp.abs(s_star[:, None] - s_star[None, :])
-    separation = jnp.where(jnp.eye(n_jumps, dtype=bool), jnp.inf, separation)
-    return jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * jnp.min(separation, axis=-1))
+    in_law = (jnp.abs(slope * s_star) + jnp.abs(intercept)) / jnp.abs(slope)
+    rounding = jnp.finfo(dtype).eps * (in_law + jnp.abs(highest_savings))
+    margin = _CLIFF_MARGIN_ROUNDINGS * rounding
+    distance = s_star[None, :] - s_star[:, None]
+    gap_below = jnp.min(jnp.where(distance < 0.0, -distance, jnp.inf), axis=-1)
+    gap_above = jnp.min(jnp.where(distance > 0.0, distance, jnp.inf), axis=-1)
+    return (
+        jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * gap_below),
+        jnp.minimum(margin, _CLIFF_MARGIN_GAP_SHARE * gap_above),
+    )
 
 
 def _cliff_savings_targets(
@@ -7639,10 +8020,14 @@ def _cliff_targets_at_node(
         - intercept
     )
     s_star = (jumps - intercept) / slope
-    margin = cliff_target_margin(
-        s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
+    step_down, step_up = cliff_target_margin(
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=savings_grid[-1],
+        dtype=dtype,
     )
-    candidates = jnp.stack([s_star - margin, s_star + margin], axis=-1).reshape(-1)
+    candidates = jnp.stack([s_star - step_down, s_star + step_up], axis=-1).reshape(-1)
     valid = (
         (candidates >= savings_grid[0])
         & (candidates <= savings_grid[-1])
@@ -10490,7 +10875,17 @@ def _collect_nbegm_schedule_discrete_spec(
         discrete_actions=discrete_actions,
         threshold_param_names=threshold_param_names,
         breakpoint_kinds=breakpoint_kinds,
-        param_checks=(affinity_check,),
+        equality_owners=tuple(bp.equality_owner for bp in first.breakpoints),
+        param_checks=(
+            affinity_check,
+            *_jump_side_check(
+                context=context,
+                schedules=schedules,
+                sources=breakpoint_sources,
+                probe_failure=probe_failure,
+                probe_schedule=probe_schedule,
+            ),
+        ),
     )
 
 
@@ -10642,15 +11037,14 @@ class _NBEGMScheduleDiscreteCore:
             _schedule_kind_flags(spec.breakpoint_kinds)
         )
         coh_params = {name: params[name] for name in spec.coh_param_names}
-        breakpoints = _sorted_thresholds(
-            raw=jnp.stack([params[name] for name in spec.threshold_param_names]),
+        breakpoints = _schedule_breakpoints(
+            thresholds=jnp.stack([params[name] for name in spec.threshold_param_names]),
             kinds=spec.breakpoint_kinds,
+            equality_owners=spec.equality_owners,
+            recipe_cuts=None
+            if self.interval_recipe is None
+            else self.interval_recipe.evaluate_preimages(frozendict(params))[0],
         )
-        if self.interval_recipe is not None:
-            cuts, _orientation = self.interval_recipe.evaluate_preimages(
-                frozendict(params)
-            )
-            breakpoints = _sorted_thresholds(raw=cuts, kinds=spec.breakpoint_kinds)
         midpoints = interval_midpoints(liquid_grid=liquid, breakpoints=breakpoints)
 
         values: list[Float1D] = []
@@ -11224,7 +11618,7 @@ def _assemble_branch_bank(
 def _augment_liquid_with_jump_sides(
     *, liquid_grid: Float1D, jumps: Float1D
 ) -> tuple[Float1D, Float1D, IntND]:
-    """Insert a query point one float step inside each side of every jump.
+    """Insert the query point closest to every jump on each of its sides.
 
     Returns the sorted augmented query grid, the matching published
     abscissae — the same order with each side point relabeled to its exact
@@ -11236,12 +11630,13 @@ def _augment_liquid_with_jump_sides(
     evaluation_points = jnp.concatenate(
         [
             liquid_grid,
-            jnp.nextafter(jumps, -jnp.inf),
-            jnp.nextafter(jumps, jnp.inf),
+            -next_liquid_above(-jumps),
+            next_liquid_above(jumps),
         ]
     )
     published_abscissae = jnp.concatenate([liquid_grid, jumps, jumps])
-    sort_order = jnp.argsort(evaluation_points)
+    # The points of two close jumps can coincide; the published abscissae order them.
+    sort_order = jnp.lexsort((published_abscissae, evaluation_points))
     return (
         evaluation_points[sort_order],
         published_abscissae[sort_order],
@@ -11561,7 +11956,7 @@ class _NBEGMCaseIntervalEvaluators:
     def preimages(self, pool: EconFunctionKwargs) -> tuple[Float1D, BoolND]:
         """Use the case route's exact direct-variable equality convention."""
         threshold = jnp.asarray(self.threshold(pool), dtype=canonical_float_dtype())
-        selection = threshold if self.equal_above else jnp.nextafter(threshold, jnp.inf)
+        selection = threshold if self.equal_above else next_liquid_above(threshold)
         return selection[jnp.newaxis], jnp.ones((1,), dtype=jnp.bool_)
 
     def sides(self, pool: EconFunctionKwargs) -> BoolND:

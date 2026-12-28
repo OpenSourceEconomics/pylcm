@@ -78,6 +78,8 @@ type _ModelParams = dict[
     RegimeName, dict[FunctionName, dict[ParameterName, float | FloatND]]
 ]
 
+_HIGHEST_SAVINGS = 28.0
+
 
 class _Seam(TypedDict):
     kernel: _RideAlongNBEGMPeriodKernel
@@ -151,7 +153,7 @@ def _build_model(*, liquid_law: UserFunction, subsidy: UserFunction) -> Model:
         liquid_law=liquid_law,
         alive_solver=resolve_solver(
             variant="nbegm",
-            savings_grid=LinSpacedGrid(start=0.0, stop=28.0, n_points=16),
+            savings_grid=LinSpacedGrid(start=0.0, stop=_HIGHEST_SAVINGS, n_points=16),
         ),
         constraints={},
         extra_states={"kind": DiscreteGrid(category_class=ConsumerKind)},
@@ -297,7 +299,9 @@ def _brackets_each_child_preimage(
     The preimage is computed exactly from the stored (rounded) inputs, so the
     check is a structural predicate at either precision: the lower target lies
     strictly below it, the upper one strictly above, and the pair is within a
-    few dozen units of roundoff of each other.
+    few dozen units of roundoff of each other. Each target also keeps four units of
+    roundoff of the highest savings node, because a simulation recovers savings as
+    resources minus consumption.
     """
     preimages = child_cliff_preimages(
         cutoffs=tuple(_exact(c) for c in cutoffs),
@@ -307,7 +311,8 @@ def _brackets_each_child_preimage(
     eps = Fraction(float(np.finfo(rows.dtype).eps))
     for row, preimage in zip(rows, preimages, strict=True):
         below, above = _exact(row[0]), _exact(row[1])
-        tight = above - below <= 64 * eps * max(Fraction(1), abs(preimage))
+        allowed = 64 * max(Fraction(1), abs(preimage)) + 8 * _exact(_HIGHEST_SAVINGS)
+        tight = above - below <= eps * allowed
         if not (below < preimage < above and tight):
             return False
     return True
@@ -520,7 +525,7 @@ def _build_deterministic_model(
         liquid_law=next_liquid_draw_free,
         alive_solver=resolve_solver(
             variant="nbegm",
-            savings_grid=LinSpacedGrid(start=0.0, stop=28.0, n_points=16),
+            savings_grid=LinSpacedGrid(start=0.0, stop=_HIGHEST_SAVINGS, n_points=16),
         ),
         constraints={},
         extra_states={"kind": DiscreteGrid(category_class=ConsumerKind)},
@@ -706,7 +711,7 @@ def _build_sibling_draw_model() -> Model:
         liquid_law=next_liquid_reading_shock,
         alive_solver=resolve_solver(
             variant="nbegm",
-            savings_grid=LinSpacedGrid(start=0.0, stop=28.0, n_points=16),
+            savings_grid=LinSpacedGrid(start=0.0, stop=_HIGHEST_SAVINGS, n_points=16),
         ),
         constraints={},
         extra_states={

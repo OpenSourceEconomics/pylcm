@@ -14,7 +14,7 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 
-from lcm.typing import Float1D, ScalarFloat
+from lcm.typing import BoolND, Float1D, FloatND, ScalarFloat
 
 
 def affine_coefficients(
@@ -52,13 +52,66 @@ def linear_asset_selection_preimage(
     The schedule declares ownership in its own coordinate. A decreasing affine
     map reverses that ownership on the liquid axis. Returning the right interval
     selection threshold states the open side exactly on the representable domain:
-    a left-owned boundary advances to its next representable liquid value.
+    a left-owned boundary advances to the next liquid value above it.
     """
     slope, intercept = affine_coefficients(z_of_liquid=z_of_liquid)
     preimage = (threshold - intercept) / slope
     coordinate_above_is_liquid_right = slope > 0.0
     liquid_right_owns = coordinate_above_is_liquid_right == (equality_owner == "above")
-    return jnp.where(liquid_right_owns, preimage, jnp.nextafter(preimage, jnp.inf))
+    return jnp.where(liquid_right_owns, preimage, next_liquid_above(preimage))
+
+
+def align_cut_with_grid_sides(
+    *,
+    cut: ScalarFloat,
+    z_of_liquid: Callable[[ScalarFloat], ScalarFloat],
+    threshold: ScalarFloat,
+    equality_owner: Literal["below", "above"],
+    liquid_grid: Float1D,
+) -> ScalarFloat:
+    """Move a cut so that each grid node lies on the side its coordinate gives it.
+
+    The cut is the rounded inverse of the coordinate map, and the coordinate of a grid
+    node next to the threshold is rounded as well. A cut between the last node on the
+    left side and the first one on the right side stays where it is, unless it is so
+    close to one of the two that the coordinate halfway between them already rounds to
+    the other side. The budget of an interval is read halfway, so the cut then moves
+    next to that node. A coordinate that does not vary in the liquid state has no sides
+    on the grid, and its cut stays too, as does an infinite one.
+    """
+    slope, _intercept = affine_coefficients(z_of_liquid=z_of_liquid)
+
+    def is_right(liquid: FloatND) -> BoolND:
+        coordinate = z_of_liquid(liquid)
+        is_above = (
+            coordinate >= threshold
+            if equality_owner == "above"
+            else coordinate > threshold
+        )
+        return is_above == (slope > 0.0)
+
+    node_is_right = jax.vmap(is_right)(liquid_grid)
+    last_left = jnp.max(jnp.where(node_is_right, -jnp.inf, liquid_grid))
+    first_right = jnp.min(jnp.where(node_is_right, liquid_grid, jnp.inf))
+    after_last_left = next_liquid_above(last_left)
+    aligned = jnp.minimum(jnp.maximum(cut, after_last_left), first_right)
+    aligned = jnp.where(is_right(0.5 * (last_left + aligned)), after_last_left, aligned)
+    aligned = jnp.where(is_right(0.5 * (aligned + first_right)), aligned, first_right)
+    return jnp.where((slope == 0.0) | ~jnp.isfinite(cut), cut, aligned)
+
+
+def next_liquid_above(liquid: FloatND) -> FloatND:
+    """Return the first liquid value a comparison can tell from `liquid` from above.
+
+    This is the next float, except next to zero. Compiled comparisons treat
+    subnormal numbers as zero, so the first value above zero is the smallest normal
+    number.
+    """
+    tiny = jnp.finfo(liquid.dtype).tiny
+    above = jnp.nextafter(liquid, jnp.inf)
+    return jnp.where(
+        jnp.abs(above) < tiny, jnp.where(liquid < 0.0, 0.0, tiny), above
+    ).astype(liquid.dtype)
 
 
 def clamp_breakpoints_to_grid(*, breakpoints: Float1D, liquid_grid: Float1D) -> Float1D:
@@ -99,7 +152,8 @@ def interval_midpoints(*, liquid_grid: Float1D, breakpoints: Float1D) -> Float1D
     interval 0 spans `[grid_min, b_0)`, interval N spans `[b_{N-1}, grid_max]`, and
     each interior interval the gap between consecutive sorted breakpoints. The
     representative is the midpoint of each closed interval — a point strictly
-    inside it (away from the kinks) where the active affine segment is read.
+    inside it (away from the kinks) where the active affine segment is read. An
+    interval that holds only its lower edge is read there.
 
     Args:
         liquid_grid: Liquid-state grid; its endpoints bound the outer intervals.
@@ -115,7 +169,14 @@ def interval_midpoints(*, liquid_grid: Float1D, breakpoints: Float1D) -> Float1D
     grid_max = liquid_grid[-1]
     lower_edges = jnp.concatenate([grid_min[None], sorted_breakpoints])
     upper_edges = jnp.concatenate([sorted_breakpoints, grid_max[None]])
-    return 0.5 * (lower_edges + upper_edges)
+    midpoints = 0.5 * (lower_edges + upper_edges)
+    # An interval that holds a single float has no interior, and its midpoint can
+    # round to the upper edge, which belongs to the next interval. The last interval
+    # has no next one: it includes the highest grid point.
+    holds_one_float = (
+        ((midpoints == upper_edges) & (lower_edges < upper_edges)).at[-1].set(False)
+    )
+    return jnp.where(holds_one_float, lower_edges, midpoints)
 
 
 def interval_segment_coefficients(

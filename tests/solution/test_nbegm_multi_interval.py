@@ -1190,21 +1190,18 @@ def _tie_value_at_two(
 
 
 @pytest.mark.parametrize("jump_read", ["bridged", "one_sided"])
-@pytest.mark.parametrize(
-    ("variant", "expected"), [("interior", 2.0), ("corner", float(np.log(3.0)))]
-)
+@pytest.mark.parametrize("variant", ["interior", "sparse"])
 def test_coincident_jump_and_kink_value_does_not_depend_on_declaration_order(
-    *, variant: str, expected: float, jump_read: Literal["bridged", "one_sided"]
+    *, variant: str, jump_read: Literal["bridged", "one_sided"]
 ) -> None:
     """The published V at liquid 2 is the same in every order, never above 2.
 
     A jump and a kink at liquid 3, declared in both function orders and both
-    budget-signature orders. With the bridged continuation read, the interior
-    grid brackets the optimum c = 1, so V is the feasible maximum 2; the sparse
-    corner grid holds only the no-save corner below the cut, log 3. Earlier
-    versions extended the left cash case from the empty interval between the two
-    cuts in two of the four orders and published 2.0645 and 2.3, above the
-    feasible maximum.
+    budget-signature orders. With the bridged continuation read, V is the feasible
+    maximum 2 at c = 1. On the sparse grid the next Euler point above liquid 2 lies
+    beyond the cut; it continues the budget below the cut and brackets the optimum.
+    Extending the left cash case from the empty interval between the two cuts would
+    publish values above 2.
     """
     rows = {
         (pool, signature): _tie_value_at_two(
@@ -1219,4 +1216,4 @@ def test_coincident_jump_and_kink_value_does_not_depend_on_declaration_order(
         assert row.tobytes() == reference.tobytes(), order
         assert np.all(row <= 2.0 + tolerance), order
         if jump_read == "bridged":
-            np.testing.assert_allclose(row, expected, rtol=0.0, atol=tolerance)
+            np.testing.assert_allclose(row, 2.0, rtol=0.0, atol=tolerance)

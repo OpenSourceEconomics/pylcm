@@ -140,6 +140,7 @@ def _cell(*, continuation: _BoundContinuation) -> _NBEGMCellContinuation:
         liquid_axis_pos=0,
         threshold_param_names=(),
         breakpoint_kinds=(),
+        equality_owners=(),
     )
     return _NBEGMCellContinuation(
         kwargs=frozendict({"liquid": jnp.asarray([1.0, 2.0, 3.0])}),
