@@ -53,6 +53,7 @@ from numpy.typing import ArrayLike
 from _lcm.continuation import ContinuationPayload
 from _lcm.egm.carry import EGMCarry
 from _lcm.egm.continuation import ContinuationPlan, _ChildRead
+from _lcm.egm.regime_introspection import _IdentityResources
 from _lcm.engine import StateActionSpace
 from _lcm.execution.core_program import (
     MaterializedCoreProgram,
@@ -350,7 +351,7 @@ def direct_oracle_period(  # noqa: PLR0915
     }
     dtype = np.asarray(kwargs[statics.liquid_name]).dtype
     liquid_grid = np.asarray(kwargs[statics.liquid_name], dtype=np.float64)
-    if kernel.cliff_candidates and child is None:
+    if _reads_own_cliffs(kernel) and child is None:
         msg = "save-to-cliff targets read the self child, which needs its context"
         raise ValueError(msg)
     ride_grids = [jnp.asarray(kwargs[name]) for name in statics.ride_names]
@@ -444,7 +445,7 @@ def direct_oracle_period(  # noqa: PLR0915
                     statics=statics,
                     liquid_grid=liquid_grid,
                     query_grid=geometry.query_grid,
-                    savings_grid=savings_grid,
+                    savings_grid=continuation.savings_grid,
                     breakpoints=branch_geometry.breakpoints,
                     jump_positions=branch_geometry.jump_positions,
                     continuation=continuation,
@@ -539,6 +540,15 @@ def _branch_bindings(
             for name, code in zip(names, combination, strict=True)
         }
         for combination in itertools.product(*code_sets)
+    )
+
+
+def _reads_own_cliffs(kernel: _RideAlongNBEGMPeriodKernel) -> bool:
+    """Whether the period offers the savings that lead to the self child's jumps."""
+    return (
+        kernel.cliff_candidates
+        and kernel.statics.n_published_jumps > 0
+        and kernel.regime_name in kernel.continuation_plan.child_reads
     )
 
 
@@ -770,9 +780,12 @@ class _CellContinuation:
 
     Rows are indexed `(interval, savings node)` when the continuation reads the
     liquid state and `(savings node,)` otherwise; the cliff channels carry one
-    save-to-cliff target per jump side, NaN where the target is dead.
+    save-to-cliff target per jump side and one target per child's last liquid
+    node, NaN where the target is dead. With a continuous budget and a
+    continuation independent of liquid, the finite targets are savings nodes.
     """
 
+    savings_grid: np.ndarray
     value: np.ndarray
     marginal: np.ndarray
     cliff_savings: np.ndarray
@@ -812,7 +825,8 @@ def _cell_continuation(
         pools = [combo_pool]
     values, marginals, cliff_savings, cliff_values = [], [], [], []
     for pool in pools:
-        if kernel.cliff_candidates:
+        targets = np.zeros(0)
+        if _reads_own_cliffs(kernel):
             assert child is not None
             targets = _cliff_savings_targets(
                 plan=plan,
@@ -823,8 +837,15 @@ def _cell_continuation(
                 savings_grid=savings_grid,
                 dtype=dtype,
             )
-        else:
-            targets = np.zeros(0)
+        if kernel.cliff_candidates:
+            last_nodes = _last_node_savings_targets(
+                plan=plan,
+                combo_pool=pool,
+                carries=carries,
+                savings_grid=savings_grid,
+                dtype=dtype,
+            )
+            targets = np.concatenate([targets, last_nodes])
         value, marginal = _expected_continuation(
             plan=plan,
             combo_pool=pool,
@@ -832,6 +853,21 @@ def _cell_continuation(
             savings_grid=np.concatenate([savings_grid, targets]),
             risk_aversion=risk_aversion,
         )
+        if not (statics.has_jump or statics.continuation_reads_liquid):
+            nodes, order = np.unique(
+                np.concatenate([savings_grid, targets[np.isfinite(targets)]]),
+                return_index=True,
+            )
+            live = np.flatnonzero(np.isfinite(np.concatenate([savings_grid, targets])))[
+                order
+            ]
+            return _CellContinuation(
+                savings_grid=nodes,
+                value=value[live],
+                marginal=marginal[live],
+                cliff_savings=np.zeros(0),
+                cliff_value=np.zeros(0),
+            )
         n_nodes = len(savings_grid)
         values.append(value[:n_nodes])
         marginals.append(marginal[:n_nodes])
@@ -839,12 +875,14 @@ def _cell_continuation(
         cliff_values.append(value[n_nodes:])
     if statics.continuation_reads_liquid:
         return _CellContinuation(
+            savings_grid=savings_grid,
             value=np.stack(values),
             marginal=np.stack(marginals),
             cliff_savings=np.stack(cliff_savings),
             cliff_value=np.stack(cliff_values),
         )
     return _CellContinuation(
+        savings_grid=savings_grid,
         value=values[0],
         marginal=marginals[0],
         cliff_savings=cliff_savings[0],
@@ -948,6 +986,44 @@ def _cliff_savings_targets(
                 seen.add(targets.tobytes())
                 rows.append(targets)
     return np.concatenate(rows)
+
+
+def _last_node_savings_targets(
+    *,
+    plan: ContinuationPlan,
+    combo_pool: Mapping[str, EconFunctionArg],
+    carries: Mapping[str, HostCarry],
+    savings_grid: np.ndarray,
+    dtype: WorkingDType,
+) -> np.ndarray:
+    """Savings that lead to the last node of each child on its liquid grid.
+
+    One target per node of the draws the child's liquid law reads.
+    """
+    targets = []
+    for name in plan.stateful_targets:
+        read = plan.child_reads[name]
+        if not isinstance(read.resources_func, _IdentityResources):
+            continue
+        law_nodes = _euler_draw_nodes(read=read, combo_pool=combo_pool)
+        draw_names = tuple(draw for draw in _draw_names(read) if draw in law_nodes)
+        for draws in itertools.product(*(law_nodes[draw] for draw in draw_names)):
+            pool = {**combo_pool, **dict(zip(draw_names, draws, strict=True))}
+            next_liquid = [
+                _scalar(
+                    read.euler_state_func(
+                        **pool,
+                        **{plan.post_decision_name: jnp.asarray(savings, dtype=dtype)},
+                    )[read.next_state_key]
+                )
+                for savings in (0.0, 1.0)
+            ]
+            slope = next_liquid[1] - next_liquid[0]
+            last_node = np.nanmax(carries[name].endog_grid)
+            target = (last_node - next_liquid[0]) / slope if slope > 0.0 else np.nan
+            inside = savings_grid[0] <= target <= savings_grid[-1]
+            targets.append(target if inside else np.nan)
+    return np.asarray(targets, dtype=np.float64)
 
 
 def _draw_names(read: _ChildRead) -> tuple[str, ...]:

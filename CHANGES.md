@@ -25,6 +25,88 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   default, and through `aggregate_scaled` with `arithmetic="exact"` and in
   `FactoredGridSearch`.
 
+### Models with `shocks=` keep solved values off the device
+
+- `ExecutionConfig(value_storage="host")` or a directory had no effect on the solution of
+  a model in which a regime with an endogenous-grid solver reads a shock group from
+  `shocks=`. `solve` returned all values on the device, and `simulate` with a solution
+  from `load_solution` placed all of them there, repeated for every shock node. The
+  values now stay in host memory or on disk and are copied to the device when they are
+  read, as in models without `shocks=`. Values and simulated panels do not change.
+- For such models `SimulationResult.step_to_regime_to_V_arr` also reads a value onto the
+  device only when you ask for it.
+
+### The memory plan of a simulation on several devices covers every program
+
+- With `simulation_sharding="agents"` and `device_memory_bytes`, a simulation could
+  compile a program for the next states or the next regime that its memory plan did not
+  contain. This happened if the program did not read all states and actions of the
+  regime. It compiled the program twice, and a program that did not fit stopped the
+  simulation in the middle. Every program is now planned before the simulation starts.
+- States and actions that such a program does not read are no longer copied to all
+  devices.
+
+### Terminal regimes with the blocked state may have a composition action
+
+- With `InvariantBlockSchedule.BLOCK_MAJOR`, `solve` stopped with "value output shape
+  mismatch" if a regime without outgoing edges carried the blocked state and had a
+  composition action with a destination in the same stage. It now gives the values of the
+  default schedule.
+
+### Clear errors in place of late or wrong results
+
+- **A process with one equally spaced node is refused.** The node was at the lower end
+  of the range, `n_std` standard deviations below the mean, so the model was solved with
+  a wrong shock. This applies to `NormalIIDProcess`, `LogNormalIIDProcess` and
+  `TauchenAR1Process` with `gauss_hermite=False`, and to the two processes with a normal
+  mixture. Use `gauss_hermite=True`, which puts one node at the center, or replace the
+  shock by a constant.
+- **Some names of states and actions are refused (breaking).** A state or an action
+  cannot have the name `age`, `agent_id`, `own_member`, `period`, `regime_name` or
+  `value`. A state cannot have the name `V`, `member` or `regime_id` either. In a model
+  with stages, `stage` is refused for both. pylcm uses these names in its own results,
+  and such a model failed only after it was solved. The error names the regime and the
+  variable.
+- **An `AgeSpecializedGrid` or `PeriodSpecializedGrid` whose `off_grid` rule changes
+  with age or period is refused.** The rule of the first age was applied at every age.
+- pylcm needs the CPU backend of JAX also on a GPU. If `JAX_PLATFORMS` leaves it out,
+  `solve` says so before it compiles. Set for example `JAX_PLATFORMS=cuda,cpu`.
+- `ExecutionConfig(axis_widths={"query_cell": ...})` with a very small width on a large
+  grid makes a loop that can take hours to compile. pylcm now warns and gives the number
+  of iterations.
+- If a solve does not fit the memory budget, the log has one line for each narrower
+  attempt, and the final error says how long planning and compilation had taken.
+- `replay_period_on_recorded_layout` names the kernel that it cannot replay and points
+  to `replay_period`.
+- `replay_period` works for a model whose functions read a `DiscreteGrid(values=...)`.
+  It stopped with a JAX error.
+
+### A solution stores the numbers of a value grid
+
+- `CategoryDomain.values` holds the numbers of a `DiscreteGrid(values=...)`, and `None`
+  for named categories. Before, the numbers were read back from the labels.
+- The version of the solution schema is now 5. A solution saved with an earlier version
+  is refused with an error. Solve and save the model again.
+
+### The regime finder accepts a new link to a source file
+
+- The finder stopped with `Source file changed` if an installation linked the files of
+  the environment again while it ran. It now compares the content of the file.
+
+### Simulated choices with an `AgeSpecializedGrid`
+
+- **Results change** for a regime with an `AgeSpecializedGrid` in two cases: the solver
+  is `NBEGM` with the varying grid on the liquid state and a further state, or the
+  solver is `NNBEGM` with a `FiniteOuterGrid`. The simulation read the solved policy as
+  if the grid of the first age held at every age. Choices and reported values were wrong
+  from the second grid on. Simulate such models again. The solution was right, and
+  solved values do not change.
+- `lookup_policy` read the `NBEGM` policy with the same wrong grid. It now uses the grid
+  of the period you ask for.
+- With an `AgeSpecializedFunction` in the resources, `simulate` and `lookup_policy`
+  stopped with `InvalidAdditionalTargetsError` for `DCEGM` and `NBEGM`. They now use
+  the function of the simulated age.
+
 ### Grid points are the round numbers you write
 
 - **Results change slightly.** The points of `LinSpacedGrid`, `LogSpacedGrid`,
@@ -175,6 +257,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   check stays silent if the jump is not larger than the change of the budget from one
   floating-point number to the next.
 
+### `NBEGM` offers the savings that lead to the last liquid grid point
+
+- Above the last point of the liquid grid, `NBEGM` keeps next period's value constant.
+  The best choice of a rich agent can then be to save exactly the amount that leads to
+  that point. `NBEGM` did not offer this choice, so values were too low if
+  `savings_grid` leads beyond the liquid grid. The error was largest for a declared jump
+  and for models whose only state is liquid wealth. With other states and no jump it was
+  below the distance between two points of `savings_grid`. Solve such models again.
+
+### `NBEGM` with a jump solves faster
+
+- `NBEGM` models with a declared jump and the default `envelope_arithmetic="ordinary"`
+  solve faster and use less memory. Values change by a few units in the last digit at
+  most.
+
 ### `NBEGM` next to grid points without a feasible choice
 
 - `NBEGM` stopped with "all values are NaN" or returned NaN if some grid points of the
@@ -291,7 +388,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   simulation reads each value from the archive when it needs it. The archive must then
   stay in place, and a damaged value stops the simulation when it is read.
 - Simulating no longer marks the values of the loaded solution as loaded.
-- Models with `shocks=` still place all values on the device.
 
 ### Simulating from values kept off the device
 

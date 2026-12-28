@@ -2503,6 +2503,7 @@ def _bind_model_owned_artifact_facts[C: _ArrayCopier | None](  # noqa: C901
                 labels=grid.categories,
                 codes=grid.codes,
                 ordered=grid.ordered,
+                values=grid.values,
             )
             for name in (*authority.state_roles, *authority.action_roles)
             if isinstance((grid := regime.solution.grids.get(name)), DiscreteGrid)

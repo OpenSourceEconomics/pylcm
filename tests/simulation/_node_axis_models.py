@@ -162,6 +162,23 @@ def _replay(
     )
 
 
+def _saving_life_cycle_model(execution_config: ExecutionConfig) -> Model:
+    """Four ages of saving with an income shock before a terminal age."""
+    regimes = _child_regimes()
+    regimes["child"] = regimes["child"].replace(
+        state_transitions={"wealth": {"child": _next_wealth, "done": _next_wealth}}
+    )
+    return Model(
+        regimes=regimes,
+        ages=AgeGrid(exact_values=(0, 1, 2, 3, 4)),
+        initial_nodes=InitialNodes(by_age={0: "child"}),
+        edges={"child": {"child": (0, 1, 2), "done": (3,)}},
+        regime_id_class=_ChildIds,
+        shocks={"income": _income(nodes=(0.0, 1.0), weights=(0.5, 0.5))},
+        execution_config=execution_config,
+    )
+
+
 def _two_shock_resources(
     *, wealth: ContinuousState, eps: FloatND, eta: FloatND
 ) -> FloatND:

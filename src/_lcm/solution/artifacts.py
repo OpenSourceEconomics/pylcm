@@ -399,6 +399,7 @@ def build_solution_result[C: _ArrayCopier | None](  # noqa: C901, PLR0912, PLR09
                                     labels=grid.categories,
                                     codes=grid.codes,
                                     ordered=grid.ordered,
+                                    values=grid.values,
                                 )
                                 for name, grid in regimes[
                                     regime_name

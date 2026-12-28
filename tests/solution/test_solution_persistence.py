@@ -318,7 +318,9 @@ def _replace_manifest_bytes(*, archive: h5py.File, manifest_bytes: bytes) -> Non
     dataset.attrs["sha256"] = hashlib.sha256(manifest_bytes).hexdigest()
 
 
-def _make_solution() -> SolutionResult:
+def _make_solution(
+    *, employment_domain: CategoryDomain = _EMPLOYMENT_DOMAIN
+) -> SolutionResult:
     """Build a small result with independently persistable array entries."""
     values = {
         period: frozendict(
@@ -340,7 +342,7 @@ def _make_solution() -> SolutionResult:
         name="employment",
         length=2,
         role=AxisRole.STATE,
-        coordinates=_EMPLOYMENT_DOMAIN.labels,
+        coordinates=employment_domain.labels,
     )
     choice_axis = AxisAuthority(
         name="choice",
@@ -381,7 +383,7 @@ def _make_solution() -> SolutionResult:
         ),
         state_roles=("employment",),
         action_roles=("choice",),
-        categorical_domains=frozendict({"employment": _EMPLOYMENT_DOMAIN}),
+        categorical_domains=frozendict({"employment": employment_domain}),
         required_for=frozenset({_REPLAY_ROUTE}),
         required=True,
     )
@@ -423,7 +425,7 @@ def _make_solution() -> SolutionResult:
                     axes=(replay_axis, employment_axis, choice_axis),
                     state_roles=("employment",),
                     action_roles=("choice",),
-                    categorical_domains=frozendict({"employment": _EMPLOYMENT_DOMAIN}),
+                    categorical_domains=frozendict({"employment": employment_domain}),
                     consumer_route=_REPLAY_ROUTE,
                     required=True,
                 )
@@ -1136,6 +1138,20 @@ def test_incompatible_archive_version_is_rejected(
 
     with pytest.raises(IncompatibleSolutionError, match=version_field):
         load_solution(path=path)
+
+
+@pytest.mark.parametrize("values", [None, (4, 0), (0.1, 0.5)])
+def test_archive_restores_the_numbers_of_a_categorical_domain(
+    *, tmp_path: Path, values: tuple[int, ...] | tuple[float, ...] | None
+) -> None:
+    """The numbers of a value grid come back with their exact type."""
+    domain = dataclasses.replace(_EMPLOYMENT_DOMAIN, values=values)
+    solution = _make_solution(employment_domain=domain)
+    restored = load_solution(
+        path=save_solution(solution=solution, path=tmp_path / "solution.lcm")
+    )
+    descriptor = restored.metadata.artifact_descriptors[_REPLAY_REFS[0]]
+    assert repr(descriptor.categorical_domains["employment"]) == repr(domain)
 
 
 def test_archive_written_under_solver_api_version_one_is_rejected(
@@ -2020,7 +2036,14 @@ def test_unsupported_numpy_dtype_is_normalized_and_stays_unloaded(
 def test_persisted_categorical_domains_decode_to_a_read_only_mapping() -> None:
     """Decoded categorical domains of an artifact are a read-only mapping."""
     domains = solution_persistence._categorical_domains_from_manifest(
-        {"health": {"labels": ["bad", "good"], "codes": [0, 1], "ordered": True}}
+        {
+            "health": {
+                "labels": ["bad", "good"],
+                "codes": [0, 1],
+                "ordered": True,
+                "values": None,
+            }
+        }
     )
     assert type(domains) is frozendict
 

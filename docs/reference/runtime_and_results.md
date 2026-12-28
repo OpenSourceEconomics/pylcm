@@ -357,8 +357,8 @@ Its fields:
   nothing is written to the directory. The simulation policies of the EGM family are
   still loaded onto the device.
 
-  A model that declares `shocks=` still holds all its values on the device, after a
-  solve and after `load_solution`, under every setting.
+  All of this also holds for a model that declares `shocks=`. The expectation over the
+  shock is taken on the device each time such a value is read.
 
   Off the device, reading a value or a policy returns a device copy. A NaN is diagnosed
   at the end of its period, while that period's values are still on the device, so the
@@ -573,7 +573,7 @@ converting it to a table.
 `value_frame` is the same array in long form: a pandas DataFrame with one column per
 dimension followed by `V`. It materializes every grid point, so the frame can be large.
 For values between nodes, use `Model.lookup_policy`, which uses the same interpolation
-as simulation. The coordinate-bearing value schema uses solution schema version 4;
+as simulation. The coordinate-bearing value schema uses solution schema version 5;
 archives from a different schema version are refused by the existing compatibility gate.
 
 The result and its supporting types live in the lightweight `lcm.solver_api` submodule;

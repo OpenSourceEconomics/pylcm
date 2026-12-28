@@ -9,6 +9,7 @@ CPU execution has no such exclusion and assembles on a selected CPU device.
 
 import jax
 
+from _lcm.execution.execution_plan import host_cpu_device
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import require_transfer_headroom
 from _lcm.typing import PytreeByPeriod
@@ -19,7 +20,7 @@ def chunk_host_device(*, agent_devices: tuple[jax.Device, ...]) -> jax.Device:
     """Keep CPU assembly on a selected CPU; GPU offload uses host CPU RAM."""
     if all(device.platform == "cpu" for device in agent_devices):
         return agent_devices[0]
-    return jax.devices("cpu")[0]
+    return host_cpu_device()
 
 
 def offload_chunk[T: PytreeByPeriod](

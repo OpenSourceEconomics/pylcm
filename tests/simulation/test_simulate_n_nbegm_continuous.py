@@ -732,6 +732,9 @@ def _is_late(age: float) -> bool:
     return age >= 25
 
 
+@pytest.mark.parametrize(
+    "outer_search", [_COARSE_MESH, None], ids=["continuous", "finite"]
+)
 @pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
 @pytest.mark.parametrize(
     ("dated_grid", "late_grid", "dated_functions", "late_functions"),
@@ -767,6 +770,7 @@ def test_the_replay_reads_the_grid_and_the_functions_of_its_period(
     dated_functions: Mapping[str, AgeSpecializedFunction],
     late_functions: Mapping[str, UserFunction],
     budget: int | None,
+    outer_search: AdaptiveOuterMesh | None,
 ) -> None:
     """At age 25 the replay uses what holds at age 25, not what holds at age 20.
 
@@ -778,7 +782,7 @@ def test_the_replay_reads_the_grid_and_the_functions_of_its_period(
     model = toy.build_model(
         variant="n_nbegm",
         n_periods=3,
-        outer_search=_COARSE_MESH,
+        outer_search=outer_search,
         illiquid_grid=dated_grid,
         extra_functions=dated_functions,
         execution_config=config,
@@ -790,7 +794,7 @@ def test_the_replay_reads_the_grid_and_the_functions_of_its_period(
     late_model = toy.build_model(
         variant="n_nbegm",
         n_periods=2,
-        outer_search=_COARSE_MESH,
+        outer_search=outer_search,
         illiquid_grid=late_grid,
         extra_functions=late_functions,
         execution_config=config,
@@ -806,8 +810,10 @@ def test_the_replay_reads_the_grid_and_the_functions_of_its_period(
     )
     expected = late_panel.query("regime_name == 'alive'")
 
-    assert not expected["nested_policy_fallback"].astype(bool).any()
-    columns = ["consumption", "illiquid_investment", "value", "nested_policy_fallback"]
+    columns = ["consumption", "illiquid_investment", "value"]
+    if outer_search is not None:
+        columns = [*columns, "nested_policy_fallback"]
+        assert not expected["nested_policy_fallback"].astype(bool).any()
     assert_frame_equal(
         actual[columns].reset_index(drop=True),
         expected[columns].reset_index(drop=True),

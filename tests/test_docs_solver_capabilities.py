@@ -107,7 +107,7 @@ def test_solver_api_version_is_six() -> None:
         solver_api.SOLVER_API_VERSION,
         solver_api.SOLUTION_SCHEMA_VERSION,
         solver_api.SOLUTION_FORMAT_VERSION,
-    ) == (6, 4, 4)
+    ) == (6, 5, 4)
 
 
 def test_solver_requires_explicit_capability_metadata() -> None:

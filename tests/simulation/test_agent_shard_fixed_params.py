@@ -128,27 +128,172 @@ _SCRIPT = textwrap.dedent(
 )
 
 
+_PLAN_SCRIPT = textwrap.dedent(
+    """
+    import jax
+    import jax.numpy as jnp
+
+    from _lcm.simulation import chunk_admission
+    from _lcm.simulation.runtime import SimulationRuntime
+    from lcm import (
+        AgeGrid,
+        ExecutionConfig,
+        LinSpacedGrid,
+        Model,
+        NormalIIDProcess,
+        Regime,
+        Transition,
+        categorical,
+    )
+    from lcm.typing import (
+        ContinuousAction,
+        ContinuousState,
+        FloatND,
+        ScalarFloat,
+        ScalarInt,
+    )
+
+    assert jax.device_count() == 2, jax.devices()
+
+
+    @categorical(ordered=False)
+    class RegimeId:
+        alive: ScalarInt
+        dead: ScalarInt
+
+
+    def utility(*, shock: ContinuousState, choice: ContinuousAction) -> FloatND:
+        return -((choice - shock) ** 2)
+
+
+    def zero() -> FloatND:
+        return jnp.asarray(0.0)
+
+
+    def stay_if_positive(*, choice: ContinuousAction, age: ScalarFloat) -> ScalarInt:
+        return jnp.where((choice > 0) & (age < 1), RegimeId.alive, RegimeId.dead)
+
+
+    planned = []
+    dispatched = []
+    unplanned = []
+    plan = chunk_admission._plan_independent_chunks
+    prepare = SimulationRuntime._prepare_materialized
+
+
+    def record_plan(**inputs):
+        result = plan(**inputs)
+        planned[:] = [stage.executable for stage in result.profile.stages]
+        return result
+
+
+    def record_dispatch(self, *, program, **inputs):
+        compiled = prepare(self, program=program, **inputs)
+        if planned:
+            dispatched.append(program.name)
+            if all(compiled.executable is not other for other in planned):
+                unplanned.append(program.name)
+        return compiled
+
+
+    chunk_admission._plan_independent_chunks = record_plan
+    SimulationRuntime._prepare_materialized = record_dispatch
+
+
+    def simulate(*, targets, devices, sharding):
+        planned.clear()
+        dispatched.clear()
+        unplanned.clear()
+        return Model(
+            ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+            regime_id_class=RegimeId,
+            initial_nodes={0: "alive"},
+            regimes={
+                "alive": Regime(
+                    states={
+                        "shock": NormalIIDProcess(
+                            n_points=3, gauss_hermite=True, mu=0.0, sigma=1.0
+                        )
+                    },
+                    actions={"choice": LinSpacedGrid(start=-2, stop=2, n_points=5)},
+                    functions={"utility": utility},
+                ),
+                "dead": Regime(functions={"utility": zero}),
+            },
+            edges={"alive": targets},
+            execution_config=ExecutionConfig(
+                devices=devices,
+                simulation_sharding=sharding,
+                device_memory_bytes=2**30,
+            ),
+        ).simulate(
+            params={"discount_factor": 0.9},
+            initial_conditions={
+                "age": jnp.zeros(4),
+                "shock": jnp.asarray([-1.0, 0.0, 1.0, 2.0]),
+                "regime_id": jnp.zeros(4, dtype=jnp.int32),
+            },
+            seed=1,
+            log_level="off",
+        ).to_dataframe()
+
+
+    for name, targets in {
+        "by_age": {"alive": 0, "dead": 1},
+        "by_choice": Transition(
+            targets={"alive": (0,), "dead": (0, 1)}, law=stay_if_positive
+        ),
+    }.items():
+        frames = [
+            simulate(targets=targets, devices=devices, sharding=sharding)
+            for devices, sharding in (((0,), "legacy"), ((0, 1), "agents"))
+        ]
+        assert {"simulate_transition", "simulate_route"} <= set(dispatched), dispatched
+        assert unplanned == [], (name, unplanned)
+        assert frames[0].equals(frames[1]), name
+    print("EVERY-PROGRAM-PLANNED-OK")
+    """
+)
+
+
+def _run_with_forced_devices(
+    *, script: str, n_devices: int
+) -> subprocess.CompletedProcess[str]:
+    """Run a script in its own process with that many host devices."""
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script, str(n_devices)],
+        capture_output=True,
+        text=True,
+        cwd=_REPO_ROOT,
+        env={
+            **os.environ,
+            "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
+            "JAX_PLATFORMS": "cpu",
+        },
+        check=False,
+        timeout=900,
+    )
+
+
 @pytest.mark.parametrize("n_devices", [1, 2, 4])
 def test_agent_sharding_accepts_a_regime_with_fixed_params(*, n_devices: int) -> None:
     """A fixed-param regime simulates under agent sharding, matching the
     unsharded rows, instead of being refused as not declaring independent
     leading-axis agent outputs."""
-    env = {
-        **os.environ,
-        "XLA_FLAGS": f"--xla_force_host_platform_device_count={n_devices}",
-        "JAX_PLATFORMS": "cpu",
-    }
-    result = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", _SCRIPT, str(n_devices)],
-        capture_output=True,
-        text=True,
-        cwd=_REPO_ROOT,
-        env=env,
-        check=False,
-        timeout=900,
-    )
+    result = _run_with_forced_devices(script=_SCRIPT, n_devices=n_devices)
     assert result.returncode == 0, result.stderr[-4000:]
     assert "AGENT-SHARD-FIXED-PARAMS-OK" in result.stdout
+
+
+def test_every_program_that_runs_on_two_devices_is_in_the_memory_plan() -> None:
+    """A law or a regime transition that ignores a shock runs as it was planned.
+
+    The law of motion reads neither the shock nor the action; the regime transition
+    does not read the shock. The panel equals the one of a single device.
+    """
+    result = _run_with_forced_devices(script=_PLAN_SCRIPT, n_devices=2)
+    assert result.returncode == 0, result.stderr[-4000:]
+    assert "EVERY-PROGRAM-PLANNED-OK" in result.stdout
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

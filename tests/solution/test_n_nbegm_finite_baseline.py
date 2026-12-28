@@ -9,6 +9,9 @@ plus the public `Model.solve` output.
 The `b0` capture was regenerated when the NB-EGM savings-node refinement replaced
 snapped node savings by the interior Euler saving; a dense-savings brute force of
 the last alive period's inner kernels lies closer to the regenerated values.
+It was regenerated again when the savings that lead to the last liquid node became a
+candidate: 26 of the 120 period-0 values rise, by up to 0.003, and each moves towards
+a solve with 64 times as many savings nodes.
 
 The outer collapse is a host loop over the candidate nodes, so its dispatch
 width reschedules the loop without changing the fold order; every width is

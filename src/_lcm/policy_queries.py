@@ -4,6 +4,7 @@ import functools
 import inspect
 import logging
 import math
+import warnings
 import weakref
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
@@ -160,6 +161,8 @@ OUTSIDE_PROGRAM = "_outside:"
 # cost more compile time than they save.
 _ROW_BATCH = 64
 _STEP_LANES = 1048576
+# Steps of one query loop above which compiling it can take hours.
+_LONG_QUERY_LOOP = 10_000_000
 _FLAT_OPERAND_PATH_LENGTH = 2
 
 
@@ -1104,6 +1107,11 @@ def build_policy_query_kernel(
     chunk_size = min(chunk_size, size)
     row_batch = _row_batch(chunk_size=chunk_size, halvings=halvings)
     bank_size = _get_padded_query_bank_size(size=size, chunk_size=chunk_size)
+    _warn_about_a_long_query_loop(
+        regime_name=root_context.regime_name,
+        chunk_size=chunk_size,
+        iterations=bank_size // chunk_size,
+    )
     member_shape = (len(root_context.members),)
     value_shape = (
         *state_shape,
@@ -1479,6 +1487,22 @@ def _fail_if_projection_incomplete(*, node: QueryNode, reader: str) -> None:
             f"per state of its value function ({expected}); got "
             f"{sorted(node.read.projection)}."
         )
+
+
+def _warn_about_a_long_query_loop(
+    *, regime_name: RegimeName, chunk_size: int, iterations: int
+) -> None:
+    """Warn if a narrow `query_cell` width makes the device loop very long."""
+    if iterations <= _LONG_QUERY_LOOP:
+        return
+    warnings.warn(
+        f"The composition-action kernel '_chunks' of regime {regime_name!r} is one "
+        f"sequential device loop of {iterations:,} iterations, because its "
+        f"`query_cell` width is {chunk_size}. Compiling and running such a loop can "
+        "take hours. A larger width needs more memory but fewer iterations: set it "
+        "with `ExecutionConfig(axis_widths={'query_cell': ...})`.",
+        stacklevel=2,
+    )
 
 
 def _get_padded_query_bank_size(*, size: int, chunk_size: int) -> int:
@@ -3110,10 +3134,10 @@ class _PolicyQueryKernel:
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
     shared_functions: (
-        SharedCache[tuple[str, int, int], Callable[..., PytreeValue]] | None
+        SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]] | None
     ) = None
-    """Program functions by name, chunk width and support rows per step, one cache
-    per group of periods.
+    """Program functions by name, source cells, chunk width and support rows per
+    step, one cache per group of periods.
 
     Periods that trace the same programs hold the same cache and run its
     functions, so one lowering serves the group. A narrowed period adds its
@@ -3131,9 +3155,12 @@ class _PolicyQueryKernel:
     def sharing(
         self,
         *,
-        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
+        functions: SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]],
     ) -> Self:
         """Run the functions of the first period that entered `functions`."""
+        cells = math.prod(
+            grid.size for grid in self.root_context.state_action_space.states.values()
+        )
         row_batch = _row_batch(chunk_size=self.chunk_size, halvings=self.halvings)
         return replace(
             self,
@@ -3143,7 +3170,7 @@ class _PolicyQueryKernel:
                     name: replace(
                         program,
                         function=functions.get_or_build(
-                            key=(name, self.chunk_size, row_batch),
+                            key=(name, cells, self.chunk_size, row_batch),
                             build=functools.partial(_identity, program.function),
                         ),
                     )
@@ -3163,14 +3190,44 @@ class _PolicyQueryKernel:
             and _row_batch(chunk_size=1, halvings=self.halvings) == _ROW_BATCH
         ):
             return None
-        candidate = build_policy_query_kernel(
+        return self._rebuilt(
             root_context=self.root_context,
+            chunk_size=max(1, self.chunk_size >> halvings),
+            halvings=self.halvings + halvings,
+        )
+
+    def for_component(self, *, state_name: StateName) -> PeriodKernel:
+        """Return the kernel that solves one code of `state_name` at a time.
+
+        The code is an operand, so one kernel serves every code. The queries keep
+        every code of the problems they read: a projection may set any of them.
+        """
+        space = self.root_context.state_action_space
+        return self._rebuilt(
+            root_context=replace(
+                self.root_context,
+                state_action_space=space.replace(
+                    states=frozendict(
+                        {**space.states, state_name: space.states[state_name][:1]}
+                    )
+                ),
+            ),
+            chunk_size=self.chunk_size,
+            halvings=self.halvings,
+        )
+
+    def _rebuilt(
+        self, *, root_context: SolverBuildContext, chunk_size: int, halvings: int
+    ) -> _PolicyQueryKernel:
+        """Build the kernel for other source cells or widths, bound as this one."""
+        candidate = build_policy_query_kernel(
+            root_context=root_context,
             period=self.period,
             definitions=self.definitions,
             root=self.root,
-            chunk_size=max(1, self.chunk_size >> halvings),
+            chunk_size=chunk_size,
             outside_tables=self.outside_tables,
-            halvings=self.halvings + halvings,
+            halvings=halvings,
         )
         candidate = candidate.with_fixed_params(
             fixed_flat_params=self.fixed_flat_params

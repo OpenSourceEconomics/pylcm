@@ -270,15 +270,18 @@ class _DiscreteGrid(Grid):
         dtype = np.dtype(
             jnp.int32 if self.__holds_integers else canonical_float_dtype()
         )
-        return self.__nodes_by_dtype.get_or_build(
-            key=dtype,
-            build=functools.partial(
-                _build_nodes,
-                declared=self.__values,
-                tolerance=self.__tolerance,
-                dtype=dtype,
-            ),
-        )
+        # An unpickled grid has no nodes yet, and its first reader can be a function
+        # that JAX is tracing.
+        with jax.ensure_compile_time_eval():
+            return self.__nodes_by_dtype.get_or_build(
+                key=dtype,
+                build=functools.partial(
+                    _build_nodes,
+                    declared=self.__values,
+                    tolerance=self.__tolerance,
+                    dtype=dtype,
+                ),
+            )
 
 
 class _Nodes(NamedTuple):

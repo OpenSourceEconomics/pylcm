@@ -22,6 +22,7 @@ import copy
 import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
+from functools import partial
 from typing import ClassVar, cast
 
 import jax
@@ -44,6 +45,13 @@ from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
 from _lcm.simulation.random import create_simulation_key, draw_random_seed
 from _lcm.simulation.random_address import AddressWords, RandomAddress, draw_row_keys
 from _lcm.simulation.time_inputs import lower_initial_time
+from _lcm.solution.host_values import (
+    DerivedValueEntry,
+    HostValueEntry,
+    derived_read_view,
+    is_device_read_view,
+)
+from _lcm.solution.native_values import is_native_value_entry
 from _lcm.time import TimeAxis, step_count
 from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import (
@@ -56,9 +64,11 @@ from _lcm.typing import (
 from _lcm.utils.containers import by_position, in_message_order
 from _lcm.utils.error_messages import format_messages
 from lcm._solver_api.contract import ValueArraySchema
+from lcm._solver_api.entries import _LazyEntry
 from lcm._solver_api.identity import AxisDescriptor, AxisRole
 from lcm._solver_api.result import _NODE_AXIS_SOLUTION, SolutionResult
 from lcm._solver_api.shared_cache import SharedCache
+from lcm._solver_api.stores import ValueStore
 from lcm.exceptions import InvalidSimulationInputError, ShockDeclarationError
 from lcm.processes import LogNormalIIDProcess, NormalIIDProcess, UniformIIDProcess
 from lcm.regime import Regime
@@ -100,6 +110,7 @@ from lcm.typing import (
     UserInitialConditions,
     UserSeed,
 )
+lazy from _lcm.persistence.solution import DiskValueEntry, LoadedValueEntry
 
 type _RowWords = UInt32[jax.Array | np.ndarray, " rows"]
 type _Word = UInt32[jax.Array, ""]
@@ -399,21 +410,24 @@ class NodeAxisAdapter:
     def present_solution(self, *, result: SolutionResult) -> SolutionResult:
         """Return the published result: values integrated over every node axis.
 
+        A value kept off the device stays there and is integrated when it is read.
         The node-axis result stays attached, so simulation replays it by reference.
         """
         schemas = result.metadata.value_schemas
+        store = cast("ValueStore", result.values)
         values = frozendict(
             {
                 period: frozendict(
                     {
-                        regime_name: self._integrate(
-                            value=value,
+                        regime_name: self._published_value(
+                            entry=store._raw(step=period, regime=regime_name),  # noqa: SLF001
+                            read=partial(result.value, step=period, regime=regime_name),
                             axis_names=schemas[period, regime_name].axis_names,
                         )
-                        for regime_name, value in regimes.items()
+                        for regime_name in regimes
                     }
                 )
-                for period, regimes in result.values.items()  # noqa: PD011 - result store
+                for period, regimes in store.items()
             }
         )
         return _copy_result(
@@ -434,9 +448,9 @@ class NodeAxisAdapter:
         """Return the node-axis result a published result replays.
 
         A result without its attached node-axis result (restored from an archive or
-        copied) is expanded: each value is broadcast along the node axes. Replay
-        reads only the node-weighted next-period value, which the broadcast
-        reproduces up to the rounding of the weights' sum.
+        copied) is expanded: each value is broadcast along the node axes, one in an
+        archive only when it is read. Replay reads only the node-weighted next-period
+        value, which the broadcast reproduces up to the rounding of the weights' sum.
         """
         attached = getattr(solution, _NODE_AXIS_SOLUTION, None)
         if attached is not None:
@@ -456,19 +470,23 @@ class NodeAxisAdapter:
                 for key, schema in schemas.items()
             }
         )
+        store = cast("ValueStore", solution.values)
         values = frozendict(
             {
                 period: frozendict(
                     {
-                        regime_name: _broadcast(
-                            value=jnp.asarray(value),
+                        regime_name: _expanded_value(
+                            entry=store._raw(step=period, regime=regime_name),  # noqa: SLF001
+                            read=partial(
+                                solution.value, step=period, regime=regime_name
+                            ),
                             published=schemas[period, regime_name],
                             expanded=expanded[period, regime_name],
                         )
-                        for regime_name, value in regimes.items()
+                        for regime_name in regimes
                     }
                 )
-                for period, regimes in solution.values.items()  # noqa: PD011 - result store
+                for period, regimes in store.items()
             }
         )
         return _copy_result(result=solution, values=values, schemas=expanded)
@@ -512,19 +530,29 @@ class NodeAxisAdapter:
         if replayed is None:
             return result
         schemas = replayed.metadata.value_schemas
-        result._step_to_regime_to_V_arr = frozendict(  # noqa: SLF001
-            {
-                period: frozendict(
-                    {
-                        regime_name: self._integrate(
-                            value=value,
-                            axis_names=schemas[period, regime_name].axis_names,
-                        )
-                        for regime_name, value in regimes.items()
-                    }
-                )
-                for period, regimes in result.step_to_regime_to_V_arr.items()
-            }
+        values = result.step_to_regime_to_V_arr
+        result._step_to_regime_to_V_arr = (  # noqa: SLF001
+            derived_read_view(
+                view=values,
+                derive=lambda coordinate, entry: self._integrated_entry(
+                    entry=entry, axis_names=schemas[coordinate].axis_names
+                ),
+            )
+            if is_device_read_view(values)
+            else frozendict(
+                {
+                    period: frozendict(
+                        {
+                            regime_name: self._integrate(
+                                value=value,
+                                axis_names=schemas[period, regime_name].axis_names,
+                            )
+                            for regime_name, value in regimes.items()
+                        }
+                    )
+                    for period, regimes in values.items()
+                }
+            )
         )
         result._solution = (  # noqa: SLF001
             self.present_solution(result=replayed) if solution is None else solution
@@ -666,6 +694,48 @@ class NodeAxisAdapter:
                 }
             ),
             shocks=frozendict({**data.shocks, **moved}),
+        )
+
+    def _published_value(
+        self,
+        *,
+        entry: _LazyEntry,
+        read: Callable[[], FloatND],
+        axis_names: tuple[str, ...],
+    ) -> FloatND | _LazyEntry:
+        """Integrate a value on the device, or when it is read if it is kept off it."""
+        if isinstance(entry, HostValueEntry | DiskValueEntry):
+            return self._integrated_entry(
+                entry=entry, axis_names=axis_names, budget_bytes=entry.budget_bytes
+            )
+        return self._integrate(value=read(), axis_names=axis_names)
+
+    def _integrated_entry(
+        self,
+        *,
+        entry: _LazyEntry,
+        axis_names: tuple[str, ...],
+        budget_bytes: int | None = None,
+    ) -> _LazyEntry:
+        """Return an entry that integrates a stored value's node axes when read."""
+        keep = tuple(
+            index for index, name in enumerate(axis_names) if name not in self.processes
+        )
+        if len(keep) == len(axis_names):
+            return entry
+        layout = cast(
+            "HostValueEntry | DiskValueEntry | LoadedValueEntry | DerivedValueEntry",
+            entry,
+        ).device_stand_in()
+        return DerivedValueEntry(
+            source=entry,
+            derive=partial(self._integrate, axis_names=axis_names),
+            layout=jax.ShapeDtypeStruct(
+                tuple(layout.shape[index] for index in keep),
+                layout.dtype,
+                sharding=_sharding_of_axes(sharding=layout.sharding, keep=keep),
+            ),
+            budget_bytes=budget_bytes,
         )
 
     def _integrate(self, *, value: FloatND, axis_names: tuple[str, ...]) -> FloatND:
@@ -1165,10 +1235,43 @@ def _broadcast(
     return jnp.broadcast_to(jnp.expand_dims(value, positions), expanded.shape)
 
 
+def _expanded_value(
+    *,
+    entry: _LazyEntry,
+    read: Callable[[], FloatND],
+    published: ValueArraySchema,
+    expanded: ValueArraySchema,
+) -> FloatND | _LazyEntry:
+    """Broadcast a value along the node axes, an archive's only when it is read."""
+    if not is_native_value_entry(entry=entry):
+        return _broadcast(
+            value=jnp.asarray(read()), published=published, expanded=expanded
+        )
+    if published.axis_names == expanded.axis_names:
+        return entry
+    return DerivedValueEntry(
+        source=entry,
+        derive=partial(_broadcast, published=published, expanded=expanded),
+        layout=jax.ShapeDtypeStruct(expanded.shape, np.dtype(expanded.dtype)),
+    )
+
+
+def _sharding_of_axes(
+    *, sharding: jax.sharding.Sharding | None, keep: tuple[int, ...]
+) -> jax.sharding.Sharding | None:
+    """Return an array's sharding once only the axes `keep` are left."""
+    if not isinstance(sharding, jax.NamedSharding):
+        return sharding
+    names = dict(enumerate(sharding.spec))
+    return jax.NamedSharding(
+        sharding.mesh, jax.P(*(names.get(index) for index in keep))
+    )
+
+
 def _copy_result(
     *,
     result: SolutionResult,
-    values: frozendict[int, frozendict[RegimeName, FloatND]],
+    values: frozendict[int, frozendict[RegimeName, FloatND | _LazyEntry]],
     schemas: frozendict[tuple[int, RegimeName], ValueArraySchema],
     node_axis_solution: SolutionResult | None = None,
 ) -> SolutionResult:
@@ -1177,7 +1280,7 @@ def _copy_result(
     With `node_axis_solution`, the copy carries the node-axis result it replays.
     """
     return SolutionResult._built_by_engine(  # noqa: SLF001 - the engine's constructor
-        values=values,
+        values=ValueStore(values),
         metadata=dataclasses.replace(result.metadata, value_schemas=schemas),
         retained_continuations=result.retained_continuations,
         replay_artifacts=result.replay_artifacts,

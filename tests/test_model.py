@@ -2,16 +2,19 @@ import copy
 from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import partial
-from typing import Literal
+from typing import Literal, Never
 
 import cloudpickle
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from dags import rename_arguments
 from numpy.testing import assert_array_almost_equal as aaae
 
 from _lcm.regime_building.finalize import finalize_regimes
-from _lcm.typing import DataclassInstance
+from _lcm.solution import backward_induction
+from _lcm.typing import DataclassInstance, PytreeValue
 from lcm import (
     AgeGrid,
     CollectiveUtility,
@@ -28,6 +31,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.exceptions import (
+    ExecutionPlanningError,
     InvalidNameError,
     InvalidParamsError,
     ModelInitializationError,
@@ -1112,3 +1116,154 @@ def test_model_copies_and_pickles_start_with_empty_caches() -> None:
         assert _same_values(
             got=other.solve(params=params, log_level="off"), expected=expected
         )
+
+
+def _done() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _flow_of_state(kind: DiscreteState) -> FloatND:
+    return 1.0 * kind
+
+
+def _flow_of_action(kind: DiscreteAction) -> FloatND:
+    return 1.0 * kind
+
+
+def _model_with_named_variable(
+    *,
+    name: str,
+    role: Literal["state", "action"],
+    has_stages: bool,
+    kind: type[DataclassInstance],
+) -> Model:
+    """A two-regime model whose only variable in regime `work` is `name`."""
+
+    @categorical(ordered=False)
+    class RegimeId:
+        work: ScalarInt
+        done: ScalarInt
+
+    grid = DiscreteGrid(category_class=kind)
+    utility = rename_arguments(
+        _flow_of_state if role == "state" else _flow_of_action, mapper={"kind": name}
+    )
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        stages=(("first", ("work",)), ("second", ("done",))) if has_stages else None,
+        regimes={
+            "work": UserRegime(
+                states={name: grid} if role == "state" else {},
+                state_transitions={name: fixed_transition(name)}
+                if role == "state"
+                else {},
+                actions={name: grid} if role == "action" else {},
+                functions={"utility": utility},
+            ),
+            "done": UserRegime(functions={"utility": _done}),
+        },
+        regime_id_class=RegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"done": 0}},
+    )
+
+
+@pytest.mark.parametrize(
+    ("role", "name", "has_stages"),
+    [
+        *(
+            (role, name, False)
+            for role in ("state", "action")
+            for name in (
+                "age",
+                "agent_id",
+                "own_member",
+                "period",
+                "regime_name",
+                "value",
+            )
+        ),
+        *(("state", name, False) for name in ("V", "member", "regime_id")),
+        ("state", "stage", True),
+        ("action", "stage", True),
+    ],
+)
+def test_a_variable_named_like_a_result_column_is_refused(
+    *,
+    role: Literal["state", "action"],
+    name: str,
+    has_stages: bool,
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """The refusal names the regime and the variable."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=rf"(?s)regime 'work'.*{role.capitalize()} '{name}': "
+        "the name is reserved",
+    ):
+        _model_with_named_variable(
+            name=name, role=role, has_stages=has_stages, kind=binary_category_class
+        )
+
+
+@pytest.mark.parametrize(
+    ("role", "name"),
+    [
+        ("state", "stage"),
+        ("action", "stage"),
+        ("action", "V"),
+        ("action", "member"),
+        ("action", "regime_id"),
+    ],
+)
+def test_a_name_that_no_result_column_has_is_kept(
+    *,
+    role: Literal["state", "action"],
+    name: str,
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """The variable has its own column in the simulated panel."""
+    model = _model_with_named_variable(
+        name=name, role=role, has_stages=False, kind=binary_category_class
+    )
+    initial = {"age": np.zeros(1), "regime_id": np.zeros(1, dtype=np.int32)}
+    if role == "state":
+        initial[name] = np.ones(1, dtype=np.int32)
+    frame = model.simulate(
+        params={"discount_factor": 0.9},
+        initial_conditions=initial,
+        solution=None,
+        seed=0,
+        log_level="off",
+    ).to_dataframe(use_categorical_codes=True)
+    # An action takes the better category, which has code 1; the state starts there.
+    assert frame.query("period == 0")[["value", name]].to_numpy().tolist() == [[1, 1]]
+
+
+def _devices_without_cpu(backend: str | None = None) -> list[jax.Device]:
+    """Stand in for `jax.devices` of a process started with `JAX_PLATFORMS=cuda`."""
+    if backend == "cpu":
+        raise RuntimeError("Unknown backend cpu")
+    return _VISIBLE_DEVICES
+
+
+_VISIBLE_DEVICES = jax.devices()
+
+
+def _fail_to_compile(**_: PytreeValue) -> Never:
+    pytest.fail("The solve compiled before it checked the CPU backend.")
+
+
+def test_solve_without_a_cpu_backend_is_refused_before_compilation(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """The refusal names the setting to change."""
+    model = _model_with_named_variable(
+        name="kind", role="state", has_stages=False, kind=binary_category_class
+    )
+    monkeypatch.setattr(jax, "devices", _devices_without_cpu)
+    monkeypatch.setattr(backward_induction, "_compile_all_functions", _fail_to_compile)
+    with pytest.raises(ExecutionPlanningError, match="JAX_PLATFORMS=cuda,cpu"):
+        model.solve(params={"discount_factor": 0.9}, log_level="off")

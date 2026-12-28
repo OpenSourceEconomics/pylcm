@@ -650,6 +650,7 @@ def bind_shock_path_programs(
                 argument_builder=_ArgumentsBoundAtDispatch(
                     program_name=program.name,
                     agent_arg_names=built_by_period[period].agent_arg_names,
+                    read_arg_names=built_by_period[period].arg_names,
                 ),
             )
             for period, program in regime.simulation.programs.transition.items()

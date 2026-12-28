@@ -22,7 +22,7 @@ import numpy as np
 from _lcm.grids.continuous import ContinuousGrid
 from _lcm.typing import AgeValue
 from lcm.transition import AgeSpecializedFunction
-from lcm.typing import Float1D, UserFunction
+from lcm.typing import Float1D, OffGrid, UserFunction
 
 # A string-keyed mapping nesting `L` leaves to any depth, such as a regime's
 # transitions keyed by target regime and then by name.
@@ -94,6 +94,7 @@ class _GridTraits:
     shape: tuple[int, ...] | None
     dtype: np.dtype[np.generic] | None
     weak_type: bool | None
+    off_grid: OffGrid
 
 
 def _grid_traits(*, grid: ContinuousGrid, nodes: Float1D | None = None) -> _GridTraits:
@@ -119,6 +120,7 @@ def _grid_traits(*, grid: ContinuousGrid, nodes: Float1D | None = None) -> _Grid
             shape=None,
             dtype=None,
             weak_type=None,
+            off_grid=grid.off_grid,
         )
     # Concrete grid: the resolved array is the source of truth. `n_points` is not part
     # of the `Grid` base contract, but `to_jax()` is.
@@ -144,6 +146,7 @@ def _grid_traits(*, grid: ContinuousGrid, nodes: Float1D | None = None) -> _Grid
         shape=arr.shape,
         dtype=arr.dtype,
         weak_type=bool(getattr(nodes, "weak_type", False)),
+        off_grid=grid.off_grid,
     )
 
 
@@ -161,6 +164,7 @@ _TRAIT_DESCRIPTIONS: Final = (
     ("shape", "resolved node shape", lambda t: t.shape),
     ("dtype", "resolved node dtype", lambda t: t.dtype),
     ("weak_type", "resolved node weak_type", lambda t: t.weak_type),
+    ("off_grid", "off_grid rule", lambda t: t.off_grid),
 )
 
 
