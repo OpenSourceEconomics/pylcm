@@ -152,6 +152,7 @@ def finalize_regimes(
     adapters: AdapterMemo | None = None,
     linked: frozendict[RegimeName, frozenset[int]] = frozendict({}),
     without_utility: frozenset[RegimeName] = frozenset(),
+    has_stages: bool = False,
 ) -> frozendict[RegimeName, FinalizedUserRegime]:
     """Finalize every user regime for the model build.
 
@@ -181,6 +182,7 @@ def finalize_regimes(
             that discounts only in those periods.
         without_utility: The regimes declared without utility that may omit
             it. Each gets `no_utility` as its utility.
+        has_stages: Whether the model declares stages.
 
     Returns:
         Immutable mapping of regime names to finalized regimes.
@@ -370,6 +372,7 @@ def finalize_regimes(
             regime=finalized,
             law=laws[regime_name],
             reserved_value_columns=reserved_value_columns,
+            has_stages=has_stages,
         )
         if error_messages:
             incomplete[regime_name] = error_messages

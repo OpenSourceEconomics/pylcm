@@ -163,6 +163,11 @@ def _file_stamp(path):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
+def _content_digest(path):
+    """Digest a file whose stamp moved: a new link to a file changes only the stamp."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def _beartype_renames(*functions):
     """Name beartype's generated ``__beartype_object_<id(default)>`` parameters by position."""
     generated = {name for function in functions
@@ -379,13 +384,15 @@ class CaptureSession:
             if key in self.files:
                 before, digest = self.files[key]
                 if before != stamp:
-                    raise CaptureIncomplete('Source file changed during capture: ' + key)
+                    if _content_digest(key) != digest:
+                        raise CaptureIncomplete('Source file changed during capture: ' + key)
+                    self.files[key] = (stamp, digest)
                 return digest
             self.check()
             if stamp[2] > self.limits.max_record_bytes:
                 raise CaptureIncomplete('Source file exceeds capture byte bound: ' + key)
             payload = Path(key).read_bytes()
-            if _file_stamp(key) != stamp:
+            if _file_stamp(key) != stamp and Path(key).read_bytes() != payload:
                 raise CaptureIncomplete('Source file changed while reading: ' + key)
             digest = hashlib.sha256(payload).hexdigest()
             self.files[key] = (stamp, digest)
@@ -509,8 +516,8 @@ class CaptureSession:
                     record['capture_status'] = 'UNRESOLVED_MUTATION'
                     record.setdefault('obligations', []).append(description + ' during capture; retry on an immutable source')
                     self.obligations.append(description)
-            for path, (stamp, _) in self.files.items():
-                if _file_stamp(path) != stamp:
+            for path, (stamp, digest) in self.files.items():
+                if _file_stamp(path) != stamp and _content_digest(path) != digest:
                     raise CaptureIncomplete('Source file changed during capture: ' + path)
         except (CaptureIncomplete, OSError, ValueError, RuntimeError, RecursionError, LookupError, AttributeError, TypeError) as exc:
             self.obligations.append(str(exc))

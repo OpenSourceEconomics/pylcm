@@ -472,6 +472,46 @@ def test_period_grid_specialization_receives_integer_period() -> None:
     np.testing.assert_allclose(solution.values[1]["work"][..., 0], [1, 2, 3])
 
 
+def _grid_that_clips_from_period_1(period: int) -> lcm.LinSpacedGrid:
+    return lcm.LinSpacedGrid(
+        start=0,
+        stop=2,
+        n_points=3,
+        off_grid="extrapolate" if period < 1 else "clip_state",
+    )
+
+
+def test_off_grid_rule_that_changes_with_the_period_is_rejected() -> None:
+    """A period grid has one off-grid rule, as an age grid has."""
+    with pytest.raises(
+        lcm.exceptions.RegimeInitializationError,
+        match="off_grid rule extrapolate -> clip_state",
+    ):
+        lcm.Model(
+            n_periods=3,
+            regimes={
+                "work": lcm.Regime(
+                    functions={"utility": _wealth_utility},
+                    states={
+                        "wealth": lcm.PeriodSpecializedGrid(
+                            build=_grid_that_clips_from_period_1
+                        )
+                    },
+                    state_transitions={"wealth": lcm.fixed_transition("wealth")},
+                ),
+                "done": lcm.Regime(functions={"utility": _terminal}),
+            },
+            regime_id_class=RegimeId,
+            initial_nodes=lcm.InitialNodes(by_period={0: "work"}),
+            edges={
+                "work": {
+                    "work": lcm.Periods(values=(0,)),
+                    "done": lcm.Periods(values=(1,)),
+                }
+            },
+        )
+
+
 def _typed_flow(*, pref_type: DiscreteState, period: Period) -> FloatND:
     return jnp.asarray(1 + period + pref_type, dtype=float)
 

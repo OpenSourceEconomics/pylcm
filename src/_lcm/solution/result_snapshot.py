@@ -719,6 +719,7 @@ def _snapshot_category_domain(domain: CategoryDomain) -> CategoryDomain:
         labels=tuple(domain.labels),
         codes=tuple(domain.codes),
         ordered=domain.ordered,
+        values=domain.values,
     )
 
 

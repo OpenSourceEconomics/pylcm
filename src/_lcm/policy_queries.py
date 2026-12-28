@@ -4,6 +4,7 @@ import functools
 import inspect
 import logging
 import math
+import warnings
 import weakref
 from collections.abc import Callable, Hashable
 from dataclasses import dataclass, field, replace
@@ -160,6 +161,8 @@ OUTSIDE_PROGRAM = "_outside:"
 # cost more compile time than they save.
 _ROW_BATCH = 64
 _STEP_LANES = 1048576
+# Steps of one query loop above which compiling it can take hours.
+_LONG_QUERY_LOOP = 10_000_000
 _FLAT_OPERAND_PATH_LENGTH = 2
 
 
@@ -1104,6 +1107,11 @@ def build_policy_query_kernel(
     chunk_size = min(chunk_size, size)
     row_batch = _row_batch(chunk_size=chunk_size, halvings=halvings)
     bank_size = _get_padded_query_bank_size(size=size, chunk_size=chunk_size)
+    _warn_about_a_long_query_loop(
+        regime_name=root_context.regime_name,
+        chunk_size=chunk_size,
+        iterations=bank_size // chunk_size,
+    )
     member_shape = (len(root_context.members),)
     value_shape = (
         *state_shape,
@@ -1479,6 +1487,22 @@ def _fail_if_projection_incomplete(*, node: QueryNode, reader: str) -> None:
             f"per state of its value function ({expected}); got "
             f"{sorted(node.read.projection)}."
         )
+
+
+def _warn_about_a_long_query_loop(
+    *, regime_name: RegimeName, chunk_size: int, iterations: int
+) -> None:
+    """Warn if a narrow `query_cell` width makes the device loop very long."""
+    if iterations <= _LONG_QUERY_LOOP:
+        return
+    warnings.warn(
+        f"The composition-action kernel '_chunks' of regime {regime_name!r} is one "
+        f"sequential device loop of {iterations:,} iterations, because its "
+        f"`query_cell` width is {chunk_size}. Compiling and running such a loop can "
+        "take hours. A larger width needs more memory but fewer iterations: set it "
+        "with `ExecutionConfig(axis_widths={'query_cell': ...})`.",
+        stacklevel=2,
+    )
 
 
 def _get_padded_query_bank_size(*, size: int, chunk_size: int) -> int:

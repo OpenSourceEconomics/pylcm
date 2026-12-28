@@ -1306,6 +1306,17 @@ class SimulationPhase:
     grids: frozendict[StateOrActionName, Grid]
     """Solve grids plus each carried-only state's simulate-phase grid."""
 
+    grids_by_period: frozendict[int, frozendict[StateOrActionName, Grid]] = (
+        dataclasses.field(
+            default=frozendict({}), metadata={"fingerprint_omit_if_default": True}
+        )
+    )
+    """Per simulated period, `grids` with each `AgeSpecializedGrid` built at its age.
+
+    Empty for a regime without one. `grids` holds such a state's grid at the
+    regime's first active age. Periods with equal grids share one mapping.
+    """
+
     carried_only_state_names: frozenset[StateName]
     """States carried only in simulation: derived functions (no grid axis)
     during backward induction, genuine seeded-and-evolved states here."""

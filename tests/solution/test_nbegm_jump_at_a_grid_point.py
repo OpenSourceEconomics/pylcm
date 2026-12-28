@@ -225,6 +225,7 @@ def _params(
     second_cut: float = 9.03,
     second_size: float = -0.5,
     third_cut: float = 16.0,
+    return_cut: float | None = None,
 ) -> UserParams:
     return {
         "discount_factor": _DISCOUNT,
@@ -236,7 +237,8 @@ def _params(
                 "second_size": second_size,
                 "third_cut": third_cut,
             }
-        },
+        }
+        | ({} if return_cut is None else {"next_liquid": {"return_cut": return_cut}}),
     }
 
 

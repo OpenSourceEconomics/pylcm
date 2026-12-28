@@ -631,6 +631,24 @@ def visible_device_ids() -> tuple[int, ...]:
     return tuple(device.id for device in visible_devices())
 
 
+def host_cpu_device() -> jax.Device:
+    """Return the CPU device that keeps results outside GPU memory.
+
+    Raises:
+        ExecutionPlanningError: JAX was started without its CPU backend.
+
+    """
+    try:
+        return jax.devices("cpu")[0]
+    except RuntimeError as error:
+        msg = (
+            "pylcm keeps results on the CPU, but JAX has no CPU backend. The setting "
+            f"JAX_PLATFORMS is {jax.config.jax_platforms!r}. Add `cpu` to it, for "
+            "example `JAX_PLATFORMS=cuda,cpu`, or leave it unset."
+        )
+        raise ExecutionPlanningError(msg) from error
+
+
 @runtime_checkable
 class SupportsMemoryStats(Protocol):
     """A device that carries an id and may report allocator counters."""

@@ -158,9 +158,30 @@ class _ContinuousStochasticProcess(ContinuousGrid):
             msg = "simulated_draws must be 'continuous' or 'nodes'."
             raise GridInitializationError(msg)
         _validate_off_grid(self.off_grid)
+        self._fail_if_one_equally_spaced_node()
         self._init_law_values_as_floats()
         self.fail_if_invalid_law(label=self.constructor_name)
         self._init_conditioned_params()
+
+    def _fail_if_one_equally_spaced_node(self) -> None:
+        """Refuse one node where the nodes span `n_std` standard deviations.
+
+        The span starts at its lower end, so its only node would lie there.
+        """
+        if self.n_points != 1 or "n_std" not in self._param_field_names:
+            return
+        remedy = (
+            "Use `gauss_hermite=True`, which puts one node at the center of the "
+            "distribution, or replace"
+            if hasattr(self, "gauss_hermite")
+            else "Use at least two nodes, or replace"
+        )
+        msg = (
+            f"{self.constructor_name}: one equally spaced node would lie `n_std` "
+            "standard deviations below the mean, not at the mean. "
+            f"{remedy} the shock by a constant."
+        )
+        raise GridInitializationError(msg)
 
     def has_same_law_as(self, other: _ContinuousStochasticProcess) -> bool:
         """Return whether `other` declares this law, whatever its draw mode.
