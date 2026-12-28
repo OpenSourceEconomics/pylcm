@@ -4,7 +4,8 @@ A period-`t` EGM kernel interpolates each continuation target's `V_{t+1}` on the
 target's own period-`t+1` grid. With an `AgeSpecializedGrid` those nodes move from
 age to age, which puts two obligations on any solver that builds per-period kernels:
 
-- read the interpolation info at `period + 1`, not the representative age's;
+- read the interpolation info at `period + 1`, not the representative age's (at a step
+  a target sits out, the schedules hold its entry at its next occurrence);
 - keep periods whose continuation grids differ in different kernel-sharing groups,
   since one compiled program can only carry one set of nodes.
 

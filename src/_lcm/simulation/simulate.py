@@ -2853,7 +2853,8 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             sim_policy=sim_policy,
             states=states[regime_name],
             agents=bank_agents,
-            period=reported_period,
+            period=period,
+            reported_period=reported_period,
             memory=memory,
         )
         # The payload names the complete finite candidate set, so the unrelated
@@ -3862,6 +3863,7 @@ def _fail_if_a_finite_bank_state_is_off_grid(
     states: frozendict[StateOrActionName, FloatND | IntND],
     agents: BoolND,
     period: int,
+    reported_period: int,
     memory: SimulationMemory | None,
 ) -> SimulationMemory | None:
     """Refuse an agent whose continuous state lies outside the finite bank's grid.
@@ -3873,6 +3875,9 @@ def _fail_if_a_finite_bank_state_is_off_grid(
     states are exempt; their draws are read along the node coordinate. One host
     sync per regime-period decides whether any agent is off its grid. Returns
     the memory holding the counts.
+
+    `period` is the step whose grids are read; `reported_period` is the period of
+    that step, which the message names.
     """
     grids = _regime_at_period(regime=regime, period=period).simulation.grids
     checked = tuple(
@@ -3913,7 +3918,7 @@ def _fail_if_a_finite_bank_state_is_off_grid(
             )
     names = ", ".join(off_names)
     raise OffGridStateError(
-        f"Regime '{regime_name}', period {period}: " + "; ".join(found) + ". "
+        f"Regime '{regime_name}', period {reported_period}: " + "; ".join(found) + ". "
         f"The regime is solved by NNBEGM over a FiniteOuterGrid, whose simulation "
         "reads the solve's candidates on the regime's own state grid and does not "
         f"extrapolate beyond it. Widen the grid of {names} in regime "

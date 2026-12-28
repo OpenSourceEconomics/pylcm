@@ -10,11 +10,13 @@ continuation interpolation and simulation scoring remain shared, so this is a
 refinement check rather than independent coverage of those components.
 """
 
+import dataclasses
 import functools
 from collections.abc import Callable, Mapping
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 from dags import rename_arguments
 
@@ -22,6 +24,7 @@ import lcm
 from lcm import (
     AgeGrid,
     AgeRange,
+    AgeSpecializedGrid,
     DiscreteGrid,
     IrregSpacedGrid,
     LinSpacedGrid,
@@ -44,11 +47,17 @@ from lcm.typing import (
     ContinuousState,
     DiscreteState,
     FloatND,
+    FunctionName,
+    RegimeName,
     ScalarInt,
     UserFunction,
     UserParams,
 )
-from tests.conftest import EXACT_KERNEL_SKIP_REASON
+from tests.conftest import (
+    DECIMAL_PRECISION,
+    EXACT_KERNEL_SKIP_REASON,
+    assert_agrees_to_ulp,
+)
 
 _TAXED_MARGIN = LiquidMargin(
     state="liquid",
@@ -540,3 +549,265 @@ def test_lower_reading_the_liquid_state_is_refused_at_model_build(
         ModelInitializationError, match=rf"(?s)borrowing_limit.*{state_name}"
     ):
         _model(solver=solver, limit="constant", lower=lower, taxed=False)
+
+
+type _Stages = tuple[tuple[str, tuple[RegimeName, ...]], ...]
+
+# The deciding regimes sit out one stage of each period. After the last stage of a
+# period the skipped step already has the age of the next decision; after the first
+# stage it still has the age of the current one.
+_STAGES: Mapping[str, _Stages | None] = {
+    "none": None,
+    "deciding_last": (
+        ("wait", ("idle",)),
+        ("decide", ("parent", "saving", "done")),
+    ),
+    "deciding_first": (
+        ("decide", ("parent", "saving", "done")),
+        ("wait", ("idle",)),
+    ),
+}
+_N_AGES = 4
+_STAGED_PARAMS = {"discount_factor": 0.95}
+
+
+@categorical(ordered=False)
+class StagedRegimeId:
+    parent: ScalarInt
+    saving: ScalarInt
+    done: ScalarInt
+    idle: ScalarInt
+
+
+def waiting() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def lower_reading_age(age: float) -> FloatND:
+    return jnp.asarray(-0.25 * (1.0 + age))
+
+
+def _lower_specialized_to(age: float) -> UserFunction:
+    level = -0.25 * (1.0 + age)
+
+    def lower() -> FloatND:
+        return jnp.asarray(level)
+
+    return lower
+
+
+def _utility_specialized_to(age: float) -> UserFunction:
+    weight = 1.0 + age
+
+    def weighted_utility(consumption: ContinuousAction) -> FloatND:
+        return weight * jnp.log(consumption)
+
+    return weighted_utility
+
+
+def _inverse_specialized_to(age: float) -> UserFunction:
+    weight = 1.0 + age
+
+    def weighted_inverse(marginal_continuation: FloatND) -> FloatND:
+        return weight / marginal_continuation
+
+    return weighted_inverse
+
+
+def _resources_specialized_to(age: float) -> UserFunction:
+    bonus = 0.5 * age
+
+    def resources(liquid: ContinuousState) -> FloatND:
+        return liquid + bonus
+
+    return resources
+
+
+def _liquid_grid_specialized_to(age: float) -> LinSpacedGrid:
+    return LinSpacedGrid(start=0.25, stop=20.0 + 5.0 * age, n_points=40)
+
+
+def resources_reading_age(*, liquid: ContinuousState, age: float) -> FloatND:
+    return liquid + 0.5 * age
+
+
+def _of_age(build: Callable[[float], UserFunction]) -> AgeSpecializedFunction:
+    return AgeSpecializedFunction(build=build, signature=_age_signature)
+
+
+_STAGED_LOWERS: Mapping[str, _Lower] = {
+    "literal": 0.0,
+    "reads_age": lower_reading_age,
+    "age_specialized": _of_age(_lower_specialized_to),
+}
+_STAGED_RESOURCES: Mapping[str, UserFunction | AgeSpecializedFunction] = {
+    "resources_age": resources_reading_age,
+    "resources_specialized": _of_age(_resources_specialized_to),
+}
+
+
+def _staged_deciding_regime(
+    *,
+    solver: str,
+    lower: str,
+    varying: str,
+    liquid_grid: AgeSpecializedGrid | LinSpacedGrid,
+) -> ConsumptionSavingsRegime:
+    """A savings decision; `EGM` admits no resources that depend on age."""
+    functions: dict[FunctionName, UserFunction | AgeSpecializedFunction] = {
+        "utility": utility,
+        "inverse_marginal_utility": inverse_marginal_utility,
+        "savings": rename_arguments(savings, mapper={"wealth": "liquid"}),
+    }
+    margin = dataclasses.replace(_TAXED_MARGIN, resources="liquid")
+    if varying == "utility":
+        functions["utility"] = _of_age(_utility_specialized_to)
+        functions["inverse_marginal_utility"] = _of_age(_inverse_specialized_to)
+    if varying in _STAGED_RESOURCES and solver != "egm":
+        margin = _TAXED_MARGIN
+        functions["savings"] = taxed_savings
+        functions["resources"] = _STAGED_RESOURCES[varying]
+    return ConsumptionSavingsRegime(
+        liquid=margin,
+        solver=_SOLVERS[solver](IrregSpacedGrid(points=np.linspace(0.0, 30.0, 60))),
+        states={"liquid": liquid_grid},
+        actions={"consumption": LinSpacedGrid(start=0.01, stop=30.0, n_points=200)},
+        state_transitions={"liquid": next_wealth_constant},
+        functions=functions,
+        constraints={
+            "borrowing_limit": post_decision_lower_bound(
+                margin=margin, lower=_STAGED_LOWERS[lower]
+            )
+        },
+    )
+
+
+def _staged_model(
+    *, parent: str, solver: str, lower: str, varying: str, stages: str
+) -> Model:
+    """Three savings decisions, whose regimes decide in one stage of the period.
+
+    `parent` is the solver of the first decision and `solver` that of the other
+    two. `varying` names what depends on age beside the borrowing limit.
+    """
+    liquid_grid = (
+        AgeSpecializedGrid(build=_liquid_grid_specialized_to)
+        if varying == "grid"
+        else _liquid_grid_specialized_to(0.0)
+    )
+    parent_regime, saving_regime = (
+        _staged_deciding_regime(
+            solver=name, lower=lower, varying=varying, liquid_grid=liquid_grid
+        )
+        for name in (parent, solver)
+    )
+    return Model(
+        regimes={
+            "parent": parent_regime,
+            "saving": saving_regime,
+            "done": Regime(
+                states={"liquid": liquid_grid},
+                functions={
+                    "utility": rename_arguments(
+                        terminal_utility, mapper={"wealth": "liquid"}
+                    )
+                },
+            ),
+            "idle": Regime(functions={"utility": waiting}),
+        },
+        stages=_STAGES[stages],
+        ages=AgeGrid(start=0, inclusive_stop=_N_AGES - 1, step="Y"),
+        edges={"parent": {"saving": 0}, "saving": {"saving": 1, "done": 2}},
+        regime_id_class=StagedRegimeId,
+        initial_nodes={0: ("parent", "idle")},
+    )
+
+
+def _staged_choices(*, model: Model) -> pd.DataFrame:
+    """Simulated liquid wealth and consumption by period and agent."""
+    frame = model.simulate(
+        params=_STAGED_PARAMS,
+        solution=model.solve(params=_STAGED_PARAMS, log_level="off"),
+        initial_conditions={
+            "age": jnp.zeros(20),
+            "regime_id": jnp.full(20, model.regime_names_to_ids["parent"]),
+            "liquid": jnp.linspace(0.3, 12.0, 20),
+        },
+        seed=785,
+        log_level="off",
+    ).to_dataframe()
+    return frame.sort_values(["period", "agent_id"]).reset_index(drop=True)[
+        ["period", "agent_id", "regime_name", "liquid", "consumption"]
+    ]
+
+
+_STAGED_CASES = [
+    ("age_specialized", "nothing"),
+    ("reads_age", "utility"),
+    ("reads_age", "grid"),
+    ("literal", "grid"),
+    ("literal", "resources_age"),
+    ("reads_age", "resources_specialized"),
+]
+# `EGM` admits no resources that depend on age.
+_STAGED_MODELS = [
+    pytest.param(
+        parent,
+        solver,
+        lower,
+        varying,
+        id=f"{parent}-{solver}-{lower}-{varying}",
+        marks=() if (parent, solver) == ("egm", "egm") else _EXACT,
+    )
+    for parent, solver, cases in (
+        ("egm", "egm", _STAGED_CASES[:4]),
+        ("dcegm", "dcegm", _STAGED_CASES),
+        ("nbegm", "nbegm", _STAGED_CASES),
+        ("egm", "dcegm", (("reads_age", "utility"), ("literal", "resources_age"))),
+        ("egm", "nbegm", (("reads_age", "utility"),)),
+        ("nbegm", "dcegm", (("reads_age", "utility"), ("literal", "resources_age"))),
+    )
+    for lower, varying in cases
+]
+
+
+@pytest.mark.parametrize("stages", ["deciding_last", "deciding_first"])
+@pytest.mark.parametrize(("parent", "solver", "lower", "varying"), _STAGED_MODELS)
+def test_a_skipped_stage_does_not_change_a_savings_decision(
+    *, parent: str, solver: str, lower: str, varying: str, stages: str
+) -> None:
+    """A regime that sits out a stage decides as it does in a model without stages.
+
+    The limit, utility, grid or resources of the next decision differ at every age.
+    Oracle: the values and simulated choices of the same model without stages.
+    """
+    plain, staged = (
+        _staged_model(
+            parent=parent, solver=solver, lower=lower, varying=varying, stages=declared
+        )
+        for declared in ("none", stages)
+    )
+    want = plain.solve(params=_STAGED_PARAMS, log_level="off").values
+    got = staged.solve(params=_STAGED_PARAMS, log_level="off").values
+    for period, name in enumerate(("parent", "saving", "saving", "done")):
+        expected = np.asarray(want[period][name])
+        assert_agrees_to_ulp(
+            got=got[staged.step_of(period=period, regime_name=name)][name],
+            expected=expected,
+            n_ulp=16,
+            operand_magnitude=float(np.abs(expected).max()),
+            err_msg=f"period={period}",
+        )
+    choices = _staged_choices(model=plain)
+    assert set(choices["period"]) == set(range(_N_AGES))
+    pd.testing.assert_frame_equal(
+        _staged_choices(model=staged),
+        choices,
+        check_exact=False,
+        rtol=10.0 ** (1 - DECIMAL_PRECISION),
+    )
+    groups = [
+        model._regimes["saving"].solution.solver_period_group_keys
+        for model in (plain, staged)
+    ]
+    assert len(set(groups[0].values())) == len(set(groups[1].values()))

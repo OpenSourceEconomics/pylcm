@@ -116,7 +116,7 @@ from _lcm.solution.periodization import (
     resolve_solver_build_context,
     solver_period_group_key,
 )
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, landing_step
 from _lcm.typing import (
     EconFunction,
     EconFunctionArg,
@@ -694,6 +694,7 @@ class EGM(OneMarginSolver):
         }
         for period, target in period_to_target.items():
             target_state = target_state_names[target]
+            target_period = landing_step(ages=context.ages, step=period, target=target)
             next_model = query_models.get(target)
             next_dc_model = (context.dcegm_query_models or {}).get(target) or (
                 context.nbegm_query_models or {}
@@ -703,7 +704,7 @@ class EGM(OneMarginSolver):
                     context=context,
                     target=target,
                     target_state=target_state,
-                    target_period=period + 1,
+                    target_period=target_period,
                 )
                 if next_model is None and next_dc_model is None
                 else None
@@ -715,7 +716,7 @@ class EGM(OneMarginSolver):
                     continuation_targets=(target,),
                     solver_path=("egm",),
                 ),
-                ("literal_dc_target_period", target, period + 1)
+                ("literal_dc_target_period", target, target_period)
                 if literal_dc_resources is not None
                 else False,
             )
@@ -723,18 +724,18 @@ class EGM(OneMarginSolver):
                 group_key = (
                     group_key,
                     periodized_tree_signature(
-                        tree=next_model.functions, period=period + 1
+                        tree=next_model.functions, period=target_period
                     ),
                 )
             if next_dc_model is not None:
-                if period + 1 not in next_dc_model.authority.target_periods:
+                if target_period not in next_dc_model.authority.target_periods:
                     raise TypeError(
                         "Plain DC child reader lacks its canonical target period."
                     )
                 group_key = (
                     group_key,
                     periodized_tree_signature(
-                        tree=next_dc_model.functions, period=period + 1
+                        tree=next_dc_model.functions, period=target_period
                     ),
                 )
             if group_key not in cores:
@@ -776,13 +777,14 @@ class EGM(OneMarginSolver):
                         functions=cast(
                             "EconFunctionsMapping",
                             resolve_periodized_nodes(
-                                mapping=next_model.functions, period=period + 1
+                                mapping=next_model.functions, period=target_period
                             ),
                         ),
                         koopmans_aggregator=cast(
                             "EconFunction",
                             resolve_periodized_node(
-                                node=next_model.koopmans_aggregator, period=period + 1
+                                node=next_model.koopmans_aggregator,
+                                period=target_period,
                             ),
                         ),
                     ),
@@ -790,18 +792,18 @@ class EGM(OneMarginSolver):
                     if next_dc_model is None
                     else _build_one_row_feature_query(
                         model=next_dc_model,
-                        target_period=period + 1,
+                        target_period=target_period,
                         functions=cast(
                             "EconFunctionsMapping",
                             resolve_periodized_nodes(
-                                mapping=next_dc_model.functions, period=period + 1
+                                mapping=next_dc_model.functions, period=target_period
                             ),
                         ),
                         koopmans_aggregator=cast(
                             "EconFunction",
                             resolve_periodized_node(
                                 node=next_dc_model.koopmans_aggregator,
-                                period=period + 1,
+                                period=target_period,
                             ),
                         ),
                     ),
@@ -831,7 +833,7 @@ class EGM(OneMarginSolver):
             query_slots = (
                 None
                 if next_dc_model is None
-                else ((target, period + 1, next_dc_model.authority.bound),)
+                else ((target, target_period, next_dc_model.authority.bound),)
             )
             if query_slots is not None:
                 query_slots_by_period[period] = query_slots
@@ -1428,6 +1430,11 @@ class _EGMArgumentBuilder:
         child_args: dict[ReferenceName, PytreeValue] = {}
         if self.has_child_query:
             prefix = f"{self.continuation_target}__"
+            target_period = landing_step(
+                ages=context.ages,
+                step=context.period,
+                target=self.continuation_target,
+            )
             child_args = {
                 "next_query_pool": frozendict(
                     {
@@ -1436,8 +1443,8 @@ class _EGMArgumentBuilder:
                             for name, value in pool.items()
                             if name.startswith(prefix)
                         },
-                        "period": jnp.int32(context.period + 1),
-                        "age": context.ages.values[context.period + 1],
+                        "period": jnp.int32(target_period),
+                        "age": context.ages.values[target_period],
                     }
                 )
             }
@@ -1812,6 +1819,9 @@ class _EGMPeriodKernel:
                     "A scalar query consumer is missing mandatory integrity records."
                 )
             own_count = len(self.own_bound_specs)
+            target_period = landing_step(
+                ages=ages, step=period, target=self.continuation_target
+            )
             if len(evaluated.bound_status) != own_count + len(
                 self.inherited_bound_specs
             ):
@@ -1822,7 +1832,7 @@ class _EGMPeriodKernel:
                 statuses=evaluated.bound_status[own_count:],
                 bound_specs=self.inherited_bound_specs,
                 regime_name=self.continuation_target,
-                period=period + 1,
+                period=target_period,
             )
             V_arr, carry, counts, coverage, *policy = evaluated.output
             if counts is None or coverage is None:
@@ -1844,7 +1854,7 @@ class _EGMPeriodKernel:
                 )
                 raise InvalidValueFunctionError(
                     f"query_coverage_missing in regime '{self.continuation_target}', "
-                    f"period {period + 1}."
+                    f"period {target_period}."
                 )
             return FeasibilityKernelOutput(
                 value=V_arr,

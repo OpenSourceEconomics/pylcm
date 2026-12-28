@@ -29,7 +29,7 @@ from _lcm.typing import (
     RegimeTransitionFunction,
 )
 from _lcm.utils.dispatchers import map_over_leading_axis
-from lcm import IrregSpacedGrid
+from lcm import AgeGrid, IrregSpacedGrid
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.solver_api import KernelOutput
 from lcm.solvers import DCEGM
@@ -135,7 +135,8 @@ def _build_producer(*, monkeypatch: pytest.MonkeyPatch) -> _SolveOneCombo:
         own_discrete_action_values=(),
         euler_axis_in_V=0,
         regime_to_v_interpolation_info=frozendict({}),
-        age_values=jnp.asarray([0.0, 1.0]),
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        source_period=0,
     )
     return _SolveOneCombo(
         pieces=pieces,

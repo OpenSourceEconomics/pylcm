@@ -203,6 +203,7 @@ from _lcm.solution.feasibility import (
     FeasibilityCounts,
     count_current_feasibility,
 )
+from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import TargetTransitionPlans
 from _lcm.typing import (
     ActionName,
@@ -274,7 +275,7 @@ def build_egm_step_functions(
     period_to_user_regimes: (
         frozendict[int, frozendict[RegimeName, UserRegime]] | None
     ) = None,
-    age_values: FloatND | IntND,
+    ages: TimeAxis,
     query_model: DCEGMQueryModel | None = None,
     dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
@@ -453,13 +454,18 @@ def build_egm_step_functions(
                         (
                             target,
                             periodized_tree_signature(
-                                tree=model.functions, period=step + 1
+                                tree=model.functions,
+                                period=landing_step(
+                                    ages=ages, step=step, target=target
+                                ),
                             ),
                             periodized_tree_signature(
                                 tree=frozendict(
                                     {"koopmans_aggregator": model.koopmans_aggregator}
                                 ),
-                                period=step + 1,
+                                period=landing_step(
+                                    ages=ages, step=step, target=target
+                                ),
                             ),
                         )
                         for target in carry
@@ -572,7 +578,7 @@ def build_egm_step_functions(
             has_taste_shocks=has_taste_shocks,
             regime_to_v_interpolation_info=group_v_interp,
             asset_row_mode=asset_row_mode,
-            age_values=age_values,
+            ages=ages,
             query_model=query_model,
             dcegm_query_models=dcegm_query_models,
             nbegm_query_models=nbegm_query_models,
@@ -662,11 +668,11 @@ def _get_egm_step(
     has_taste_shocks: bool,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     asset_row_mode: bool,
-    age_values: FloatND | IntND,
+    ages: TimeAxis,
+    source_period: int,
     query_model: DCEGMQueryModel | None = None,
     dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
-    source_period: int | None = None,
 ) -> EGMStepFunction[_DCEGMStepOutput]:
     """Build the EGM kernel for one continuation-target configuration.
 
@@ -701,7 +707,7 @@ def _get_egm_step(
         own_discrete_action_values=own_discrete_action_values,
         euler_axis_in_V=euler_axis_in_V,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-        age_values=age_values,
+        ages=ages,
         query_model=query_model,
         dcegm_query_models=dcegm_query_models,
         nbegm_query_models=nbegm_query_models,
@@ -1281,11 +1287,11 @@ def _build_kernel_pieces(
     own_discrete_action_values: tuple[tuple[ActionName, DiscreteAction], ...],
     euler_axis_in_V: int,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
-    age_values: FloatND | IntND,
+    ages: TimeAxis,
+    source_period: int,
     query_model: DCEGMQueryModel | None = None,
     dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
-    source_period: int | None = None,
     asset_row_mode: bool = False,
 ) -> _EgmKernelPieces:
     """Assemble the build-time statics of the EGM kernel."""
@@ -1306,7 +1312,7 @@ def _build_kernel_pieces(
         post_decision_name=solver.post_decision_function,
         source_euler_state_name=solver.continuous_state,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-        age_values=age_values,
+        ages=ages,
         certainty_equivalent=certainty_equivalent,
         dcegm_query_models=dcegm_query_models,
         nbegm_query_models=nbegm_query_models,

@@ -247,6 +247,7 @@ def test_nbegm_co_map_slices_each_child_by_remaining_state_name(
         resources_arg_names=frozenset({"liquid"}),
         resources_param_names=frozenset(),
         age_values=jnp.arange(2, dtype=jnp.int32),
+        steps_ahead=1,
         resources_is_simple=True,
         discrete_state_names=("b", "a", "c"),
         stochastic_flags=(False, False, False),

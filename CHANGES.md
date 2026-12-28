@@ -5,6 +5,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Endogenous-grid solvers work in regimes that skip a stage
+
+- **Some values were wrong.** This concerns models with `stages` in which a regime
+  decides in an early stage of each period and its next decision is in a `DCEGM` or
+  `NEGM` regime whose function for resources reads `age` or `period`. If the regime
+  itself uses `EGM`, `DCEGM`, `NBEGM` or `NEGM`, these resources were computed at the
+  current age, not at the age of the next decision. `solve` gave wrong values without an
+  error. Solve such models again.
+- With a `lower` function in `post_decision_lower_bound`, `solve` or `Model(...)`
+  stopped with an error if a regime skipped a stage. It now gives the values and choices
+  of the model without the skipped stage.
+- A simulation of an `NNBEGM` regime with a `FiniteOuterGrid` and an age-specialized
+  function or grid stopped with a `KeyError` in a model with `stages`, or compared the
+  states with the grid of another period.
+- Models without `stages` do not change.
+
 ### Clearer error messages
 
 - Several errors about shocks, composition actions, gates and the edges between regimes

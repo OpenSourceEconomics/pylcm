@@ -2,6 +2,7 @@
 
 import logging
 import math
+from collections.abc import Callable
 from functools import partial
 from typing import Literal, TypedDict, Unpack, cast
 
@@ -27,6 +28,7 @@ from _lcm.solution.nnbegm import _NNBEGMPeriodKernel
 from _lcm.typing import EconFunction
 from lcm import (
     AgeGrid,
+    AgeSpecializedGrid,
     CESAggregator,
     IrregSpacedGrid,
     LiquidMargin,
@@ -58,7 +60,11 @@ from lcm.typing import (
     ScalarInt,
     UserFunction,
 )
-from tests.conftest import DECIMAL_PRECISION, EXACT_KERNEL_SKIP_REASON
+from tests.conftest import (
+    DECIMAL_PRECISION,
+    EXACT_KERNEL_SKIP_REASON,
+    assert_agrees_to_ulp,
+)
 from tests.solution._nbegm_direct_oracle import OracleContext, ride_along_kernel
 
 pytestmark = pytest.mark.requires_exact_affine_kernel(reason=EXACT_KERNEL_SKIP_REASON)
@@ -81,6 +87,16 @@ _LOGGER = logging.getLogger(__name__)
 class RegimeId:
     alive: ScalarInt
     done: ScalarInt
+
+
+@categorical(ordered=False)
+class StagedRegimeId:
+    alive: ScalarInt
+    done: ScalarInt
+    idle: ScalarInt
+
+
+type _Stages = tuple[tuple[str, tuple[RegimeName, ...]], ...]
 
 
 def new_illiquid(
@@ -163,13 +179,64 @@ def floor_reading_age(*, illiquid: ContinuousState, age: float) -> FloatND:
     return jnp.where(age < 20, 0.25, 0.5) * illiquid
 
 
+def idle() -> FloatND:
+    return jnp.asarray(0.0)
+
+
+def _of_age(build: Callable[[float], UserFunction]) -> AgeSpecializedFunction:
+    return AgeSpecializedFunction(build=build, signature=_age_signature)
+
+
+def _utility_of_age(age: float) -> UserFunction:
+    weight = age / 10.0
+
+    def weighted_utility(*, consumption: ContinuousAction, service: FloatND) -> FloatND:
+        return weight * jnp.log(consumption) + service
+
+    return weighted_utility
+
+
+def _inverse_of_age(age: float) -> UserFunction:
+    weight = age / 10.0
+
+    def weighted_inverse(*, marginal_continuation: FloatND) -> FloatND:
+        return weight / marginal_continuation
+
+    return weighted_inverse
+
+
+def _liquid_of_age(age: float) -> IrregSpacedGrid:
+    points = np.array([0.0, 0.25, 0.5, 0.75, 1.0, 2.0, 4.0, 8.0])
+    return IrregSpacedGrid(points=points * age / 10.0)
+
+
+def resources_before_cost_of_age(*, liquid: ContinuousState, age: float) -> FloatND:
+    return liquid + 0.125 * age
+
+
+def resources_of_age(
+    *,
+    liquid: ContinuousState,
+    illiquid: ContinuousState,
+    new_illiquid: ContinuousState,
+    age: float,
+) -> FloatND:
+    return liquid + 0.125 * age - (new_illiquid - illiquid) ** 2 / 2.0
+
+
 def _model(
     *,
     family: Family,
     lower: float | UserFunction,
     two_decisions: bool = False,
+    varying: str = "nothing",
+    stages: _Stages | None = None,
 ) -> Model:
-    """Use the finite nested toy's public margin and resource declarations."""
+    """Use the finite nested toy's public margin and resource declarations.
+
+    `varying` names what depends on age beside the floor. With `stages`, the regime
+    `idle` fills the stage that the others sit out.
+    """
     resource = (
         NetOfAdjustmentCost(
             output="resources",
@@ -197,6 +264,12 @@ def _model(
             else {}
         ),
     }
+    if varying == "utility":
+        functions["utility"] = _of_age(_utility_of_age)
+        functions["inverse_marginal_utility"] = _of_age(_inverse_of_age)
+    liquid_grid = (
+        AgeSpecializedGrid(build=_liquid_of_age) if varying == "grid" else _LIQUID
+    )
     solver: NEGM | NNBEGM
     if family == "negm":
         functions |= {
@@ -210,8 +283,13 @@ def _model(
             inner=NBEGM(savings_grid=_SAVINGS),
             outer_search=FiniteOuterGrid(grid=_OUTER),
         )
+    if varying == "resources":
+        if family == "negm":
+            functions["resources_before_outer_cost"] = resources_before_cost_of_age
+        else:
+            functions["resources"] = resources_of_age
     alive = NestedConsumptionSavingsRegime(
-        states={"liquid": _LIQUID, "illiquid": _STOCK},
+        states={"liquid": liquid_grid, "illiquid": _STOCK},
         actions={"investment": _INVESTMENT, "consumption": _CONSUMPTION},
         state_transitions={"liquid": next_liquid, "illiquid": next_illiquid},
         functions=functions,
@@ -230,19 +308,21 @@ def _model(
     return Model(
         regimes={
             "done": Regime(
-                states={"liquid": _LIQUID, "illiquid": _STOCK},
+                states={"liquid": liquid_grid, "illiquid": _STOCK},
                 functions={"utility": terminal},
             ),
             "alive": alive,
+            **({} if stages is None else {"idle": Regime(functions={"utility": idle})}),
         },
+        stages=stages,
         ages=AgeGrid(exact_values=(10, 20, 30) if two_decisions else (10, 20)),
         edges={
             "alive": {"alive": (10,), "done": (20,)}
             if two_decisions
             else {"done": (10,)}
         },
-        initial_nodes={10: "alive"},
-        regime_id_class=RegimeId,
+        initial_nodes={10: "alive" if stages is None else ("alive", "idle")},
+        regime_id_class=RegimeId if stages is None else StagedRegimeId,
     )
 
 
@@ -540,6 +620,92 @@ def test_age_specialized_floor_matches_a_floor_that_reads_age(
             np.asarray(solved[1][period]["alive"]),
         )
     pd.testing.assert_frame_equal(simulated[0], simulated[1])
+
+
+_DECIDING = ("decide", ("alive", "done"))
+_WAITING = ("wait", ("idle",))
+
+
+@pytest.mark.parametrize(
+    ("floor", "varying", "stages"),
+    [
+        pytest.param(
+            "literal", "resources", (_DECIDING, _WAITING), id="resources_first"
+        ),
+        pytest.param("reads_age", "grid", (_DECIDING, _WAITING), id="grid_first"),
+        pytest.param(
+            "age_specialized", "utility", (_WAITING, _DECIDING), id="utility_last"
+        ),
+    ],
+)
+@pytest.mark.parametrize("family", ["negm", "nnbegm"])
+def test_a_skipped_stage_does_not_change_a_nested_decision(
+    *, family: Family, floor: str, varying: str, stages: _Stages
+) -> None:
+    """A nested regime that sits out a stage decides as in a model without stages.
+
+    The floor, utility, grid or resources of the next decision differ by age.
+    Oracle: the values and simulated choices of the same model without stages.
+    """
+    params = {"discount_factor": 0.9}
+    lower = {
+        "literal": 0.0,
+        "reads_age": floor_reading_age,
+        "age_specialized": _of_age(_floor_of_age),
+    }[floor]
+    values, choices = [], []
+    for declared in (None, stages):
+        model = _model(
+            family=family,
+            lower=lower,
+            two_decisions=True,
+            varying=varying,
+            stages=declared,
+        )
+        solution = model.solve(params=params, log_level="off")
+        values.append(
+            [
+                np.asarray(
+                    solution.values[model.step_of(period=period, regime_name=name)][
+                        name
+                    ]
+                )
+                for period, name in enumerate(("alive", "alive", "done"))
+            ]
+        )
+        choices.append(
+            model.simulate(
+                params=params,
+                initial_conditions={
+                    "age": jnp.full(4, 10.0),
+                    "regime_id": jnp.full(4, model.regime_names_to_ids["alive"]),
+                    "liquid": jnp.array([0.5, 1.0, 2.0, 3.0]),
+                    "illiquid": jnp.array([0.0, 1.0, 1.0, 2.0]),
+                },
+                solution=solution,
+                seed=0,
+                log_level="off",
+            )
+            .to_dataframe()
+            .sort_values(["period", "agent_id"])
+            .reset_index(drop=True)[
+                ["period", "regime_name", "liquid", "consumption", "investment"]
+            ]
+            .astype({"regime_name": str})
+        )
+    for got, expected in zip(values[1], values[0], strict=True):
+        assert_agrees_to_ulp(
+            got=got,
+            expected=expected,
+            n_ulp=16,
+            operand_magnitude=float(np.abs(expected[np.isfinite(expected)]).max()),
+        )
+    pd.testing.assert_frame_equal(
+        choices[1],
+        choices[0],
+        check_exact=False,
+        rtol=10.0 ** (1 - DECIMAL_PRECISION),
+    )
 
 
 @pytest.mark.parametrize("family", ["negm", "nnbegm"])
