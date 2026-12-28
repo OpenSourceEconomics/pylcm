@@ -17,6 +17,7 @@ from numpy.typing import ArrayLike
 
 from _lcm import dtypes
 from _lcm.egm.nbegm_step import _NBEGMQueryStep, _OwnedNBEGMQueryStep
+from _lcm.grids import Grid
 from _lcm.params import processing as parameter_processing
 from _lcm.simulation.entry_allocations import SimulationEntryAllocations
 from _lcm.solution import nbegm
@@ -230,7 +231,7 @@ def _save_solve(
     save(filename=f"{solver}-value-coordinates.npz", arrays=coordinates)
     # The actual finalized public action declaration consumed by this model.
     action_grid = self.user_regimes["saving"].actions["consumption"]
-    assert action_grid is not None
+    assert isinstance(action_grid, Grid)
     save(filename=f"{solver}-actions.npz", arrays={"consumption": action_grid.to_jax()})
     # These are supplied Python declarations, not the processed model-owned tree.
     save(filename=f"{solver}-params.npz", arrays=dict(params))

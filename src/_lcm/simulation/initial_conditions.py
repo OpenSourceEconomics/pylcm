@@ -61,6 +61,7 @@ from _lcm.solution.feasibility import (
     reduce_bound_input_status,
     validate_runtime_bound_status,
 )
+from _lcm.state_action_space import with_simulated_actions
 from _lcm.time import (
     TimeAxis,
     coordinate_kind,
@@ -2322,6 +2323,11 @@ def _regime_flat_actions(
         state_action_space, memory = summary.state_action_space(
             regime=regime, params=flat_regime_params, memory=memory
         )
+    state_action_space = with_simulated_actions(
+        space=state_action_space,
+        solve_grids=regime.solution.grids,
+        simulate_grids=regime.simulation.grids,
+    )
     action_grids: dict[ActionName, FloatND | IntND] = {
         **state_action_space.discrete_actions,
         **state_action_space.continuous_actions,

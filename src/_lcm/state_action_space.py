@@ -14,6 +14,24 @@ from lcm.grids import IrregSpacedGrid
 from lcm.typing import FloatND, IntND
 
 
+def with_simulated_actions(
+    *,
+    space: StateActionSpace,
+    solve_grids: frozendict[StateOrActionName, Grid],
+    simulate_grids: frozendict[StateOrActionName, Grid],
+) -> StateActionSpace:
+    """Return the space with the actions the simulation chooses from.
+
+    Only an action with one grid per phase differs from the solve's space.
+    """
+    own = {
+        name: simulate_grids[name].to_jax()
+        for name in space.continuous_action_names
+        if simulate_grids[name] is not solve_grids[name]
+    }
+    return space.replace(continuous_actions=space.continuous_actions | own)
+
+
 def create_state_action_space(
     *,
     variables: Variables,

@@ -37,7 +37,7 @@ from _lcm.utils.containers import find_duplicates
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
-from lcm.regime import ENTRY_CHECKED_FIELDS, Regime
+from lcm.regime import ENTRY_CHECKED_FIELDS, ActionEntry, Regime, StateEntry
 from lcm.transition import AgeSpecializedGrid
 from lcm.typing import UserFunction
 
@@ -296,8 +296,7 @@ class _EGMFamilyRegime(Regime):
     def _fail_if_local_liquid_state_is_not_continuous(self) -> None:
         if self.liquid.state not in self.states:
             return
-        state = self.states[self.liquid.state]
-        state = state.solve if isinstance(state, Phased) else state
+        state = _solve_side(self.states[self.liquid.state])
         if not isinstance(state, ContinuousGrid | AgeSpecializedGrid):
             raise RegimeInitializationError(
                 f"LiquidMargin.state {self.liquid.state!r} is declared locally but "
@@ -307,7 +306,9 @@ class _EGMFamilyRegime(Regime):
     def _fail_if_local_liquid_action_is_not_continuous(self) -> None:
         if self.liquid.action not in self.actions:
             return
-        if not isinstance(self.actions[self.liquid.action], ContinuousGrid):
+        if not isinstance(
+            _solve_side(self.actions[self.liquid.action]), ContinuousGrid
+        ):
             raise RegimeInitializationError(
                 f"LiquidMargin.action {self.liquid.action!r} is declared locally "
                 "but is not a continuous action grid."
@@ -335,14 +336,15 @@ class _EGMFamilyRegime(Regime):
 
     def _liquid_finalization_errors(self) -> tuple[str, ...]:
         messages: list[str] = []
-        state = self.states.get(self.liquid.state)
-        state = state.solve if isinstance(state, Phased) else state
+        state = _solve_side(self.states.get(self.liquid.state))
         if not isinstance(state, ContinuousGrid | AgeSpecializedGrid):
             messages.append(
                 f"liquid.state {self.liquid.state!r} must name a continuous "
                 "solve-state grid"
             )
-        if not isinstance(self.actions.get(self.liquid.action), ContinuousGrid):
+        if not isinstance(
+            _solve_side(self.actions.get(self.liquid.action)), ContinuousGrid
+        ):
             messages.append(
                 f"liquid.action {self.liquid.action!r} must name a continuous "
                 "action grid"
@@ -464,8 +466,7 @@ class NestedConsumptionSavingsRegime(_EGMFamilyRegime):
         name = self.outer_continuous.state
         if name not in self.states:
             return
-        state = self.states[name]
-        state = state.solve if isinstance(state, Phased) else state
+        state = _solve_side(self.states[name])
         if not isinstance(state, ContinuousGrid | AgeSpecializedGrid):
             raise RegimeInitializationError(
                 f"OuterContinuousMargin.state {name!r} is declared locally but "
@@ -476,7 +477,7 @@ class NestedConsumptionSavingsRegime(_EGMFamilyRegime):
         name = self.outer_continuous.action
         if name not in self.actions:
             return
-        if not isinstance(self.actions[name], ContinuousGrid):
+        if not isinstance(_solve_side(self.actions[name]), ContinuousGrid):
             raise RegimeInitializationError(
                 f"OuterContinuousMargin.action {name!r} is declared locally but "
                 "is not a continuous action grid."
@@ -500,14 +501,13 @@ class NestedConsumptionSavingsRegime(_EGMFamilyRegime):
     def _validate_finalized_structure(self, *, regime_name: RegimeName) -> None:
         messages = list(self._liquid_finalization_errors())
         outer = self.outer_continuous
-        state = self.states.get(outer.state)
-        state = state.solve if isinstance(state, Phased) else state
+        state = _solve_side(self.states.get(outer.state))
         if not isinstance(state, ContinuousGrid | AgeSpecializedGrid):
             messages.append(
                 f"outer_continuous.state {outer.state!r} must name a continuous "
                 "solve-state grid"
             )
-        if not isinstance(self.actions.get(outer.action), ContinuousGrid):
+        if not isinstance(_solve_side(self.actions.get(outer.action)), ContinuousGrid):
             messages.append(
                 f"outer_continuous.action {outer.action!r} must name a continuous "
                 "action grid"
@@ -616,6 +616,11 @@ def _bound_liquid_margin(liquid: LiquidMargin) -> _BoundLiquidMargin:
         ),
         post_decision_state=liquid.post_decision_state,
     )
+
+
+def _solve_side(entry: StateEntry | ActionEntry) -> StateEntry | ActionEntry:
+    """Return what the solve uses of a state or action entry."""
+    return entry.solve if isinstance(entry, Phased) else entry
 
 
 def _repeated_names(names: tuple[str, ...]) -> tuple[str, ...]:

@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 from jax.typing import DTypeLike
 
+from _lcm.grids import Grid
 from lcm import ExecutionConfig, IrregSpacedGrid, LinSpacedGrid
 from tests.test_models import n_nbegm_toy as toy
 from tests.test_models.n_nbegm_toy import RegimeId
@@ -43,7 +44,7 @@ def test_the_direct_variant_reaches_exactly_the_outer_grid() -> None:
     """Its durable candidates are the outer grid — no extras, none missing."""
     model = toy.build_model(variant="brute", n_periods=2, illiquid_grid=toy.OUTER_GRID)
     durable_action = model.user_regimes["alive"].actions["new_illiquid"]
-    assert durable_action is not None
+    assert isinstance(durable_action, Grid)
     np.testing.assert_allclose(
         np.asarray(durable_action.to_jax()), np.asarray(toy.OUTER_GRID.to_jax())
     )

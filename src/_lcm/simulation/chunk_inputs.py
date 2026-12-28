@@ -14,6 +14,7 @@ from _lcm.simulation.operand_placement import (
     placed_array,
     placed_flat_params,
 )
+from _lcm.state_action_space import with_simulated_actions
 from _lcm.typing import FlatParams, RegimeName, StateName, StateOrActionName
 from lcm.typing import (
     ActionName,
@@ -93,6 +94,11 @@ def prepare_simulation_call_inputs(
                 flat_params=flat_params, regime_name=name
             ),
             process_grid_resolver=process_grid_resolver,
+        )
+        space = with_simulated_actions(
+            space=space,
+            solve_grids=regime.solution.grids,
+            simulate_grids=regime.simulation.grids,
         )
         spaces[name] = space
         if memory is not None:

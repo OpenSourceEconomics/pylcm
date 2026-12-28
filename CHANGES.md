@@ -15,6 +15,10 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - The search finds the best action if the action value has one peak between two
   neighbouring grid points. It is refused in regimes with taste shocks, a `Decoupled`
   aggregator or composition actions.
+- `Phased(solve=grid, simulate=other_grid)` is now accepted for a continuous action. The
+  simulation and `lookup_policy` then choose from their own grid, usually a finer one.
+  Both grids must cover the same range. This works with `GridSearch` and
+  `FactoredGridSearch`, but not in regimes with composition actions.
 
 ### A certainty equivalent no longer treats the next regime's shock as riskless
 

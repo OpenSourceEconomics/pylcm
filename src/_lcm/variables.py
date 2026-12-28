@@ -71,7 +71,7 @@ def get_grids(
     variables = from_regime(
         user_regime=user_regime, sharded_state_names=sharded_state_names
     )
-    raw_variables = _grid_states(user_regime) | dict(user_regime.actions)
+    raw_variables = _grid_states(user_regime) | _solve_actions(user_regime)
     return frozendict(
         {name: grid for name in variables if (grid := raw_variables[name]) is not None}
     )
@@ -123,6 +123,27 @@ def carried_state_grids(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     )
 
 
+def simulate_action_grids(user_regime: UserRegime) -> frozendict[ActionName, Grid]:
+    """Return the simulation's grid of each action that declares one per phase."""
+    return frozendict(
+        {
+            name: cast("Grid", entry.simulate)
+            for name, entry in user_regime.actions.items()
+            if isinstance(entry, Phased)
+        }
+    )
+
+
+def _solve_actions(user_regime: UserRegime) -> frozendict[ActionName, Grid | None]:
+    """Return the solve's grid of each action."""
+    return frozendict(
+        {
+            name: cast("Grid", entry.solve) if isinstance(entry, Phased) else entry
+            for name, entry in user_regime.actions.items()
+        }
+    )
+
+
 def _grid_states(user_regime: UserRegime) -> frozendict[StateName, Grid]:
     """Return the regime's states that are plain grids, excluding carried states.
 
@@ -147,7 +168,7 @@ def _raw_variable_info(
     user_regime: UserRegime,
 ) -> frozendict[StateOrActionName, VariableInfo]:
     """Derive `VariableInfo` for every state and action variable."""
-    variables = _grid_states(user_regime) | dict(user_regime.actions)
+    variables = _grid_states(user_regime) | _solve_actions(user_regime)
     info: dict[StateOrActionName, VariableInfo] = {}
     for name, spec in variables.items():
         is_state = name in user_regime.states

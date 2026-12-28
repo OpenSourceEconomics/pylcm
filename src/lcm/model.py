@@ -326,6 +326,7 @@ from _lcm.solution.structural_blueprints import (
     StructuralBlueprintCache,
     empty_structural_blueprints,
 )
+from _lcm.state_action_space import with_simulated_actions
 from _lcm.time import (
     ModelTime,
     Stages,
@@ -6053,11 +6054,15 @@ class Model:
             # A block-major result keeps its values on the host; its value
             # store assembles each value the lookup reads, when it reads it.
             V_arrs = cast("ValueStore", solution.values)
-        base = _build_base_state_action_spaces(
-            regimes=self._regimes,
-            flat_params=flat_params,
-            process_grid_resolver=resolver,
-        )[regime_name]
+        base = with_simulated_actions(
+            space=_build_base_state_action_spaces(
+                regimes=self._regimes,
+                flat_params=flat_params,
+                process_grid_resolver=resolver,
+            )[regime_name],
+            solve_grids=regime.solution.grids,
+            simulate_grids=regime.simulation.grids,
+        )
         sim_policy = sim_policies.get(period, {}).get(regime_name)
         reads_policy_first = sim_policy is not None and _reads_egm_policy_first(
             regime=regime, sim_policy=sim_policy, action_names=base.action_names

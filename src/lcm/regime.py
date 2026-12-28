@@ -78,8 +78,9 @@ type StateTransitionEntry = (
     | None
 )
 
-# One `Regime.actions` value; `None` masks a model-level action.
-type ActionEntry = Grid | None
+# One `Regime.actions` value: a grid, or one continuous grid per phase; `None` masks
+# a model-level action.
+type ActionEntry = Grid | Phased | None
 
 # One `Regime.functions` value; `None` masks a model-level function.
 type FunctionEntry = UserFunction | Phased | CollectiveUtility | None
@@ -253,7 +254,12 @@ class Regime:
     actions: Mapping[ActionName, ActionEntry] = field(
         default_factory=lambda: frozendict({})
     )
-    """Mapping of action variable names to grid objects."""
+    """Mapping of action variable names to grid objects.
+
+    `Phased(solve=grid, simulate=other_grid)` lets the simulation and
+    `Model.lookup_policy` choose a continuous action from a grid of its own, usually
+    a finer one. Both grids must cover the same range.
+    """
 
     functions: Mapping[FunctionName, FunctionEntry] = field(
         default_factory=lambda: frozendict({})

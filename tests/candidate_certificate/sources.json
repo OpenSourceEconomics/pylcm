@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "72ab6499cf30bbe5da2db5d6de5b32305adea92982b2dae8154457ef47e1e3ed",
+  "source_inventory_sha256": "d14b580e3306f8e2daf1345f2dc23ea605dcda453052660cda47c4686791a9e6",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "350d9b0bb3d6b163f48b3edc2a6a7e95bcc8b1f9d871c43f135846b5a08edd54"
+      "sha256": "f9e1e4a1f9f5578b673aa0daa070c594a7e38351abc2e04181c8f46b44ae603f"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -374,7 +374,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_inputs.py",
-      "sha256": "696d45707baf64025f9d81e5c0bbca637bfc3171375c00009bdc628ef3e19258"
+      "sha256": "1ba1b648d997987d00bb3775600eb32f3333d12e1582e8b4dad8d12567fdc6f0"
     },
     {
       "path": "src/_lcm/simulation/chunk_offload.py",
@@ -438,7 +438,7 @@
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
-      "sha256": "2d9d51edc83434799109b1a92771a3cd6d97e1cfa0f7c405364e4c58d8da6d55"
+      "sha256": "61f24ae0604ce853864d9a52000a2516e9ae8384623d168c8f227cab91faad70"
     },
     {
       "path": "src/_lcm/simulation/membership.py",
@@ -642,7 +642,7 @@
     },
     {
       "path": "src/_lcm/state_action_space.py",
-      "sha256": "6593033370877cc944006a271140c1cc47fb38c37e89a5e4e05f0ddec8430e6e"
+      "sha256": "5248d8815260af9982f4f42a8a9f02bea01a8318ae19f9f9458cee0f0c35c7e6"
     },
     {
       "path": "src/_lcm/transition_checks.py",
@@ -674,7 +674,7 @@
     },
     {
       "path": "src/_lcm/variables.py",
-      "sha256": "45a938dc11207e6a24192010e51e4d2c53d3de50901cef38fdb4e0cdecbea1f2"
+      "sha256": "a97243680aae72375f6165d528e5a27353448ca726ce7225c50d4ce6dc74f6aa"
     },
     {
       "path": "src/_lcm/zero_safe.py",
@@ -702,7 +702,7 @@
     },
     {
       "path": "src/lcm/consumption_savings_regime.py",
-      "sha256": "fd19fb69d7f2251d2ba5bb2373a14b80de370164c635b64e59f4b38ee6152fd7"
+      "sha256": "0bf10c71c0f2385999715b586a2e0aa078bc64342a2ae14e258b1758848689e8"
     },
     {
       "path": "src/lcm/grids.py",
@@ -710,7 +710,7 @@
     },
     {
       "path": "src/lcm/model.py",
-      "sha256": "2c4cbc8cc63af8735099a3ac77a266be432afe58269645183f9dd124f9160494"
+      "sha256": "d87b3f73680b41b1c1f37aa4d97db604d3262e22faae923fadabac310bf273dc"
     },
     {
       "path": "src/lcm/processes.py",
@@ -718,7 +718,7 @@
     },
     {
       "path": "src/lcm/regime.py",
-      "sha256": "5d8b460311821d9111a15ab0965df6dfaddfd0ff222ccc275f3d7759d9dea127"
+      "sha256": "a59453220da221efea23e85b1fc65da96759697c829e5bcfc9093baf37c4f09d"
     },
     {
       "path": "src/lcm/result.py",
