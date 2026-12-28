@@ -16,6 +16,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A stationary AR(1) process refuses a standard deviation of zero, because all its nodes
   would lie at the long-run mean. `TauchenAR1Process.on_nodes` accepts it, except with
   `transition_rule="density"`.
+- Mixture processes compute each probability from the stored nodes, as `TauchenAR1Process`
+  does. If the intercept is so large that neighbouring nodes are adjacent floating-point
+  numbers, no bin loses its probability any more.
+- `TauchenAR1Process` with `n_points=1` has the transition probability one. The table
+  used to be empty.
 
 ### `DCEGM` accepts income shocks with parameters given at run time
 

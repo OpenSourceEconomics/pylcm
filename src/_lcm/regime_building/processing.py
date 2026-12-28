@@ -125,7 +125,7 @@ from _lcm.execution.placement import (
 )
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import ContinuousGrid, Grid
-from _lcm.grids.coordinates import get_irreg_coordinate
+from _lcm.grids.coordinates import get_irreg_coordinate, get_process_coordinate
 from _lcm.identity_transition import _IdentityTransition
 from _lcm.output_roles import OutputRole, in_role, target_role
 from _lcm.params.edges import (
@@ -9550,7 +9550,7 @@ def _get_explicit_entry_weights_for_process(
             if fixed_points is None
             else fixed_points
         )
-        coordinate = get_irreg_coordinate(value=value, points=gridpoints)
+        coordinate = get_process_coordinate(value=value, nodes=gridpoints)
         distance = jnp.abs(jnp.arange(n_points, dtype=gridpoints.dtype) - coordinate)
         weights = jnp.clip(1.0 - distance, 0.0, 1.0)
         # Outside the support every hat is zero, which would read as a silent
