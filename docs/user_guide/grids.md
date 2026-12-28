@@ -230,6 +230,55 @@ remedies:
 - Use a finer grid near the constraint. This makes the affected region smaller but does
   not remove it.
 
+### Where the best discrete choice changes between grid points
+
+pylcm stores the value function after the maximum over all actions and interpolates it
+between grid points. If the best discrete choice differs between two neighbouring grid
+points, for example working at the lower one and retirement at the higher one, the
+interpolated value in between is too high. Actions that lead there look better than they
+are, and pylcm does not warn about it. For two choices whose values are linear between
+grid points at distance `h`, with slopes `s1` and `s2`, the error is at most
+`h * |s1 - s2| / 4`. A next state exactly on a grid point has no such error.
+
+Where the value function is concave, for example in wealth, interpolation makes the
+value too low instead. The two errors partly offset each other, and with saving the
+second one is often larger. When you double the number of grid points, the average of
+either error falls to roughly a quarter, but the largest error at a change of the choice
+only to roughly half. The exact effect depends on where the choice changes within the
+cell.
+
+The error matters most for a state with few grid points that decides between discrete
+choices, such as years of experience on three or four points. To see whether it matters
+in your model:
+
+- Double the number of grid points of that state and compare the simulated choices. If
+  they hardly change, the grid is fine enough.
+
+- Compare the interpolated value with `model.lookup_policy`, which searches over all
+  actions at the states you give it. In a regime with the single state `wealth`:
+
+  ```python
+  nodes = np.asarray(
+      model.state_grid(
+          params=params, regime_name="working", state_name="wealth", period=0
+      )
+  )
+  middle = (nodes[:-1] + nodes[1:]) / 2
+  value = np.asarray(solution.value_array(step=0, regime="working").isel(member=0))
+  searched = model.lookup_policy(
+      params=params,
+      solution=solution,
+      period=0,
+      regime_name="working",
+      states={"wealth": jnp.asarray(middle)},
+  ).value
+  error = np.interp(middle, nodes, value) - np.asarray(searched)[:, 0]
+  ```
+
+  A positive error means that the interpolated value is too high. It is the sum of both
+  errors described above, for one period only: both values contain the errors of all
+  later periods.
+
 ### LinSpacedGrid
 
 Evenly spaced points from `start` to `stop` (inclusive). The most common grid type for
