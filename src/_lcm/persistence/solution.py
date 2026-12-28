@@ -3523,7 +3523,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
     """One block-major solve's archive, filled one code's blocks at a time.
 
     Each value has one dataset of its full shape; a code's block goes into the
-    code's slice along the blocked state's axis. A value's checksum covers the
+    code's slice along the blocked state's axis, or fills the dataset of a value
+    without that axis, which is the same for every code. A value's checksum covers the
     complete value, so it is computed at completion, reading each value back once.
     """
 
@@ -3545,7 +3546,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         )
         self._codes: tuple[int, ...] = ()
         self._coordinates: tuple[tuple[int, RegimeName], ...] = ()
-        self._datasets: dict[tuple[int, RegimeName], tuple[str, int]] = {}  # noqa: IMM001 - writer-owned dataset per value, filled per block; never handed out
+        self._datasets: dict[tuple[int, RegimeName], tuple[str, int | None]] = {}  # noqa: IMM001 - writer-owned dataset per value, filled per block; never handed out
         self._written_codes: tuple[int, ...] = ()
 
     def prepare(
@@ -3561,7 +3562,7 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
         code: int,
         coordinate: tuple[int, RegimeName],
         block: np.ndarray,
-        axis: int,
+        axis: int | None,
         full_shape: tuple[int, ...],
     ) -> None:
         """Write one code's block of one value into the value's dataset."""
@@ -3664,8 +3665,8 @@ class BlockedSolutionArchive(_SolutionArchiveFile):
             written=frozendict(written),
         )
 
-    def _slice(self, *, code: int, axis: int, ndim: int) -> tuple[slice, ...]:
-        """Select one code's position along the blocked axis."""
+    def _slice(self, *, code: int, axis: int | None, ndim: int) -> tuple[slice, ...]:
+        """Select one code's position along the blocked axis; everything without one."""
         position = self._codes.index(code)
         return tuple(
             slice(position, position + 1) if dim == axis else slice(None)

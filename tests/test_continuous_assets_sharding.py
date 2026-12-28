@@ -348,6 +348,7 @@ def _model(
     invariant_block_widths: dict[str, int] | None = None,
     schedule: InvariantBlockSchedule = InvariantBlockSchedule.PERIOD_MAJOR,
     household: bool = False,
+    typed_terminal: bool = True,
 ) -> Model:
     def terminal(
         *,
@@ -356,6 +357,13 @@ def _model(
         spousal_income: DiscreteState,
     ) -> FloatND:
         return -40 + pref_type + spousal_income / 4 - (assets - 5) ** 2 / 8
+
+    def type_free_terminal(
+        *, assets: ContinuousState, spousal_income: DiscreteState
+    ) -> FloatND:
+        return -40 + spousal_income / 4 - (assets - 5) ** 2 / 8
+
+    terminal_utility = terminal if typed_terminal else type_free_terminal
 
     return Model(
         regimes={
@@ -372,10 +380,11 @@ def _model(
             "terminal": Regime(
                 functions={
                     "utility": CollectiveUtility(
-                        utilities={"b": terminal, "a": terminal}, tie_order=("a", "b")
+                        utilities={"b": terminal_utility, "a": terminal_utility},
+                        tie_order=("a", "b"),
                     )
                     if household
-                    else terminal
+                    else terminal_utility
                 },
             ),
         },
@@ -1791,13 +1800,14 @@ def test_type_grouped_simulation_over_assets_shards_equals_the_unblocked_panel(
 
 @pytest.mark.parametrize("devices", [(0, 1), tuple(range(8))])
 @pytest.mark.parametrize("budget", [None, 2**30])
+@pytest.mark.parametrize("typed_terminal", [True, False])
 def test_block_major_components_over_assets_shards_equal_period_major_values(
-    *, devices: tuple[int, ...], budget: int | None
+    *, devices: tuple[int, ...], budget: int | None, typed_terminal: bool
 ) -> None:
     """Each type solved through its lifetime over sharded assets moves no value bit.
 
     Every value is published on the period-major solve's sharding and equals
-    its bytes.
+    its bytes, also for a terminal regime whose value does not carry the type.
     """
     _require_eight()
     params = {"discount_factor": 0.5}
@@ -1808,6 +1818,7 @@ def test_block_major_components_over_assets_shards_equal_period_major_values(
             budget=budget,
             invariant_block_widths={"pref_type": 1},
             schedule=schedule,
+            typed_terminal=typed_terminal,
         )
         for schedule in InvariantBlockSchedule
     }
@@ -1830,8 +1841,9 @@ def test_block_major_components_over_assets_shards_equal_period_major_values(
 
 
 @pytest.mark.parametrize("devices", [(0, 1), tuple(range(8))])
+@pytest.mark.parametrize("typed_terminal", [True, False])
 def test_block_major_combined_simulation_over_assets_shards_equals_period_major(
-    devices: tuple[int, ...],
+    *, devices: tuple[int, ...], typed_terminal: bool
 ) -> None:
     """Solving and simulating one type at a time over sharded assets keeps the panel."""
     _require_eight()
@@ -1852,6 +1864,7 @@ def test_block_major_combined_simulation_over_assets_shards_equals_period_major(
             budget=None,
             invariant_block_widths={"pref_type": 1},
             schedule=schedule,
+            typed_terminal=typed_terminal,
         ).simulate(params=params, initial_conditions=initial, seed=11, log_level="off")
         for schedule in InvariantBlockSchedule
     }

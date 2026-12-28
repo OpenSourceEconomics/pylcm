@@ -199,7 +199,6 @@ from _lcm.regime_building.Q_and_F import (
     SAME_PERIOD_PARAMS_ARG,
     SAME_PERIOD_V_ARG,
 )
-from _lcm.solution.artifacts import _canonical_value_axis_names
 from _lcm.solution.continuation_reads import published_continuation_template
 from _lcm.solution.contract import (
     BackwardInductionResult,
@@ -8733,10 +8732,14 @@ def _execution_policy_key(
 def _value_axis_names(
     *, regimes: frozendict[RegimeName, Regime]
 ) -> frozendict[RegimeName, tuple[StateName, ...]]:
-    """Name the axes of every regime's stored value, in stored order."""
+    """Name the axes of every regime's stored value, in stored order.
+
+    The last axis holds the members. Its name starts with an underscore, which no
+    state name may, so a state named `member` stays distinct from it.
+    """
     return frozendict(
         {
-            name: _canonical_value_axis_names(regime=regime)
+            name: (*regime.solution.state_names, "_member")
             for name, regime in regimes.items()
         }
     )

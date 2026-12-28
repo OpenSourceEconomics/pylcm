@@ -25,6 +25,7 @@ from typing import Literal, Unpack
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 
 import tests.conftest as test_config
@@ -41,17 +42,26 @@ from _lcm.typing import FootprintTree, HostArray, PytreeValue
 from lcm import (
     AgeGrid,
     AgeRange,
+    CollectiveUtility,
+    CompositionAction,
+    Destination,
     DiscreteGrid,
     ExecutionConfig,
     InvariantBlockSchedule,
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
+    PCOnActions,
     Phased,
     Regime,
     categorical,
     fixed_transition,
     load_solution,
+)
+from lcm.component_jobs import (
+    collect_component_jobs,
+    plan_component_jobs,
+    run_component_job,
 )
 from lcm.exceptions import ExecutionPlanningError, InvalidSimulationInputError
 from lcm.result import SimulationResult
@@ -102,23 +112,74 @@ def _config(
 _FIXED_WIDTHS = frozendict({"cell": 2, "action_product": 2})
 
 
+def _ignored_type_bequest(
+    *, wealth: ContinuousState, pref_type: DiscreteState
+) -> FloatND:
+    """The type-free bequest of a regime that carries the type all the same."""
+    del pref_type
+    return life_cycle._type_free_bequest(wealth=wealth)
+
+
+def _constant_death() -> FloatND:
+    return jnp.asarray(-1.5)
+
+
+def _bequest_infinite_at_the_bottom(*, wealth: ContinuousState) -> FloatND:
+    return jnp.where(wealth == 1, -jnp.inf, jnp.log(wealth))
+
+
+# What the `dead` regime carries: wealth and a payoff that reads the type, wealth and
+# a type its payoff ignores, wealth alone, no state, or wealth alone with an infinite
+# payoff at the lowest wealth.
+type _Dead = Literal["typed", "ignoring", "wealth", "stateless", "infinite"]
+_TYPE_FREE: tuple[_Dead, ...] = ("wealth", "stateless")
+
+
+def _dead_regime(*, typed: Regime, dead: _Dead) -> Regime:
+    """Return the `dead` regime of one kind, on the grids of the typed one."""
+    wealth = {"wealth": typed.states["wealth"]}
+    if dead == "typed":
+        return typed
+    if dead == "ignoring":
+        return Regime(states=typed.states, functions={"utility": _ignored_type_bequest})
+    if dead == "stateless":
+        return Regime(functions={"utility": _constant_death})
+    return Regime(
+        states=wealth,
+        functions={
+            "utility": life_cycle._type_free_bequest
+            if dead == "wealth"
+            else _bequest_infinite_at_the_bottom
+        },
+    )
+
+
 def _life_cycle_model(
     *,
     schedule: InvariantBlockSchedule | None,
     budget: int | None = None,
     pref_law: Phased | None = None,
     axis_widths: Mapping[str, int] = frozendict({}),
+    dead: _Dead = "typed",
+    starts: tuple[RegimeName, ...] = ("work",),
+    value_storage: Literal["device", "host"] | Path = "device",
 ) -> Model:
-    """The grouped-simulation life cycle with a typed dead regime."""
+    """The grouped-simulation life cycle with a `dead` regime of one kind."""
     model = life_cycle._model(typed_dead=True, pref_law=pref_law)
     return Model(
         edges=model.edges,
-        regimes=model.user_regimes,
+        regimes={
+            "work": model.user_regimes["work"],
+            "dead": _dead_regime(typed=model.user_regimes["dead"], dead=dead),
+        },
         ages=model.ages,
         regime_id_class=life_cycle._RegimeId,
-        initial_nodes={0: "work"},
-        execution_config=_config(
-            schedule=schedule, budget=budget, agent_width=3, axis_widths=axis_widths
+        initial_nodes={0: starts},
+        execution_config=dataclasses.replace(
+            _config(
+                schedule=schedule, budget=budget, agent_width=3, axis_widths=axis_widths
+            ),
+            value_storage=value_storage,
         ),
     )
 
@@ -229,12 +290,19 @@ def test_block_major_without_a_blocked_state_is_refused_at_construction() -> Non
         )
 
 
-def test_block_major_with_a_type_free_regime_is_refused_at_construction() -> None:
-    """Every regime must carry the blocked state; a shared regime is named."""
-    with pytest.raises(ExecutionPlanningError, match="'terminal'"):
-        stage3._sector_model(
-            typed_terminal=False, execution_config=_config(schedule=_BLOCK_MAJOR)
+def test_block_major_refuses_a_type_free_non_terminal_regime_at_construction() -> None:
+    """Every non-terminal regime must carry the blocked state; the others are named."""
+    model = life_cycle._model(typed_dead=False, outside=True)
+    with pytest.raises(ExecutionPlanningError, match="'outside'") as refusal:
+        Model(
+            edges=model.edges,
+            regimes=model.user_regimes,
+            ages=model.ages,
+            regime_id_class=life_cycle._OutsideRegimeId,
+            initial_nodes={0: ("work", "outside")},
+            execution_config=_config(schedule=_BLOCK_MAJOR),
         )
+    assert "'dead'" not in str(refusal.value)
 
 
 @pytest.mark.parametrize("workload", _WORKLOADS)
@@ -1604,3 +1672,600 @@ def test_a_block_major_solve_logs_its_retention_record(
     assert len(records) == 1
     assert isinstance(records[0], block_major.ComponentRetentionRecord)
     assert records[0].codes == (0, 1, 2)
+
+
+def _type_free_result(
+    *,
+    schedule: InvariantBlockSchedule,
+    dead: _Dead,
+    combined: bool,
+    budget: int | None = None,
+    axis_widths: Mapping[str, int] = frozendict({}),
+    value_storage: Literal["device", "host"] | Path = "device",
+) -> SimulationResult:
+    """Solve and simulate the unbalanced population of a type-free `dead` model."""
+    return _simulated(
+        model=_life_cycle_model(
+            schedule=schedule,
+            budget=budget,
+            axis_widths=axis_widths,
+            dead=dead,
+            value_storage=value_storage,
+        ),
+        params=life_cycle._params(typed_dead=False),
+        initial=life_cycle._initial(),
+        combined=combined,
+    )
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+@pytest.mark.parametrize("dead", _TYPE_FREE)
+def test_a_type_free_terminal_regime_gives_the_period_major_result(
+    *, dead: _Dead, combined: bool
+) -> None:
+    """Values without a type axis and the panel equal the default schedule's bytes."""
+    got = _type_free_result(schedule=_BLOCK_MAJOR, dead=dead, combined=combined)
+
+    _assert_same_result(
+        got=got,
+        want=_type_free_result(schedule=_PERIOD_MAJOR, dead=dead, combined=combined),
+    )
+    assert got.solution is not None
+    value = got.solution.values[life_cycle._LAST_AGE]["dead"]
+    # The trailing axis is the single member's.
+    assert value.shape == ((6, 1) if dead == "wealth" else (1,))
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+def test_a_type_free_terminal_regime_equals_one_that_carries_the_type(
+    *, combined: bool
+) -> None:
+    """Dropping a type the payoff ignores changes neither a value nor an agent.
+
+    The regime that carries the type holds the type-free value once per type, and
+    its rows of the panel show the type.
+    """
+    got, carried = (
+        _type_free_result(schedule=_BLOCK_MAJOR, dead=dead, combined=combined)
+        for dead in ("wealth", "ignoring")
+    )
+
+    pd.testing.assert_frame_equal(
+        got.to_dataframe().drop(columns="pref_type"),
+        carried.to_dataframe().drop(columns="pref_type"),
+        check_exact=True,
+    )
+    assert got.solution is not None
+    assert carried.solution is not None
+    for period, regimes in carried.solution.values.items():
+        for regime, value in regimes.items():
+            free = np.asarray(got.solution.values[period][regime])
+            typed = np.asarray(value)
+            if regime == "dead":
+                assert typed.shape == (life_cycle._N_TYPES, *free.shape)
+                free = np.broadcast_to(free, typed.shape)
+            assert _leaf_bytes(free) == _leaf_bytes(typed), (period, regime)
+
+
+def test_values_before_a_type_free_terminal_regime_match_an_enumeration() -> None:
+    """Values equal a NumPy enumeration of consumption on the integer wealth grid."""
+    n_wealth, last = 11, 3
+    model = stage3._sector_model(
+        typed_terminal=False, execution_config=_config(schedule=_BLOCK_MAJOR)
+    )
+    values = _solution(
+        model=model, params=stage3._sector_params(typed_terminal=False)
+    ).values
+
+    terminal = 0.7 * np.sqrt(1.0 + np.arange(n_wealth))
+    np.testing.assert_array_almost_equal(
+        values[last]["terminal"][..., 0],
+        terminal,
+        decimal=test_config.DECIMAL_PRECISION,
+    )
+    weights = np.asarray(independent_types.TYPE_PARAMS["weight"])
+    exponents = np.asarray(independent_types.TYPE_PARAMS["exponent"])
+    following = np.broadcast_to(terminal, (2, len(weights), n_wealth))
+    for period in reversed(range(last)):
+        current = np.empty((2, len(weights), n_wealth))
+        for sector, code, wealth in np.ndindex(current.shape):
+            consumption = np.arange(wealth + 1)
+            utility = (weights[code] + 0.25 * sector) * (
+                1.0 + consumption
+            ) ** exponents[code]
+            current[sector, code, wealth] = np.max(
+                utility + 0.9 * following[1 - sector, code, wealth - consumption]
+            )
+        np.testing.assert_array_almost_equal(
+            values[period]["working"][..., 0],
+            current,
+            decimal=test_config.DECIMAL_PRECISION,
+        )
+        following = current
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+@pytest.mark.parametrize("dead", _TYPE_FREE)
+def test_a_budget_does_not_change_a_result_with_a_type_free_terminal_regime(
+    *, dead: _Dead, combined: bool
+) -> None:
+    """A budget admits the type-free values beside one code's and changes nothing."""
+    budgeted, unbudgeted = (
+        _type_free_result(
+            schedule=_BLOCK_MAJOR,
+            dead=dead,
+            combined=combined,
+            budget=budget,
+            axis_widths=_FIXED_WIDTHS,
+        )
+        for budget in (2**30, None)
+    )
+
+    _assert_same_result(got=budgeted, want=unbudgeted)
+
+
+@pytest.mark.parametrize("storage", ["host", "disk"])
+@pytest.mark.parametrize("dead", _TYPE_FREE)
+def test_storage_does_not_change_a_result_with_a_type_free_terminal_regime(
+    *, dead: _Dead, storage: Literal["host", "disk"], tmp_path: Path
+) -> None:
+    """Host copies and the archive hold the type-free value once, unchanged."""
+    archives = tmp_path / "values"
+    archives.mkdir()
+    want = _type_free_result(schedule=_BLOCK_MAJOR, dead=dead, combined=True)
+    got = _type_free_result(
+        schedule=_BLOCK_MAJOR,
+        dead=dead,
+        combined=True,
+        value_storage=archives if storage == "disk" else storage,
+    )
+
+    _assert_same_result(got=got, want=want)
+    assert isinstance(got.solution, SolutionResult)
+    assert want.solution is not None
+    loaded = load_solution(path=got.solution.save(path=tmp_path / "saved"))
+    _assert_value_bytes_equal(
+        got=loaded.values, want=want.solution.values, ordered=False
+    )
+
+
+@pytest.mark.parametrize("dead", _TYPE_FREE)
+def test_component_jobs_with_a_type_free_terminal_regime_give_the_whole_result(
+    *, dead: _Dead, tmp_path: Path
+) -> None:
+    """Jobs that each solve some types collect to the single-process result."""
+    model = _life_cycle_model(schedule=_BLOCK_MAJOR, dead=dead)
+    params = life_cycle._params(typed_dead=False)
+    initial = life_cycle._initial()
+    directory = tmp_path / "jobs"
+    plan = plan_component_jobs(
+        model=model,
+        params=params,
+        directory=directory,
+        n_jobs=2,
+        initial_conditions=initial,
+        seed=7,
+    )
+    for job in range(len(plan.jobs)):
+        run_component_job(
+            model=model,
+            params=params,
+            directory=directory,
+            job=job,
+            initial_conditions=initial,
+            log_level="off",
+        )
+
+    collected = collect_component_jobs(
+        model=model, params=params, directory=directory, log_level="off"
+    )
+
+    want = _type_free_result(schedule=_BLOCK_MAJOR, dead=dead, combined=True)
+    assert collected.simulation is not None
+    life_cycle._assert_panels_identical(got=collected.simulation, want=want)
+    assert want.solution is not None
+    _assert_value_bytes_equal(got=collected.solution.values, want=want.solution.values)
+
+
+@pytest.mark.parametrize("combined", [True, False], ids=["combined", "split"])
+def test_agents_that_start_in_a_type_free_terminal_regime_keep_their_rows(
+    *, combined: bool
+) -> None:
+    """Agents who start dead hold no type and appear as under the default schedule."""
+    initial = life_cycle._initial()
+    dead_rows = [1, 4, 9]
+    initial["regime_id"][dead_rows] = int(life_cycle._RegimeId.dead)
+    initial["pref_type"][dead_rows] = 7
+    got, want = (
+        _simulated(
+            model=_life_cycle_model(
+                schedule=schedule, dead="wealth", starts=("work", "dead")
+            ),
+            params=life_cycle._params(typed_dead=False),
+            initial=initial,
+            combined=combined,
+        )
+        for schedule in (_BLOCK_MAJOR, _PERIOD_MAJOR)
+    )
+
+    _assert_same_result(got=got, want=want)
+
+
+def test_a_type_free_terminal_regime_is_counted_once_in_the_warnings(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The infinite values of the shared regime are not multiplied by the types."""
+    messages = {}
+    for schedule in (_BLOCK_MAJOR, _PERIOD_MAJOR):
+        caplog.clear()
+        _life_cycle_model(schedule=schedule, dead="infinite").solve(
+            params=life_cycle._params(typed_dead=False), log_level="warning"
+        )
+        messages[schedule] = sorted(
+            message
+            for record in caplog.records
+            if "Inf in V_arr" in (message := record.getMessage())
+        )
+
+    dead = [message for message in messages[_BLOCK_MAJOR] if "'dead'" in message]
+    assert dead
+    assert all(message.startswith("Inf in V_arr for 1 other") for message in dead)
+    assert messages[_BLOCK_MAJOR] == messages[_PERIOD_MAJOR]
+
+
+def _type_free_bequest_f(*, wealth: ContinuousState) -> FloatND:
+    return 0.7 * jnp.log(1.0 + wealth)
+
+
+def _type_free_bequest_m(*, wealth: ContinuousState) -> FloatND:
+    return 0.4 * jnp.sqrt(1.0 + wealth)
+
+
+def test_a_household_with_type_free_terminal_values_gives_the_same_result() -> None:
+    """Each member's value and the panel equal the default schedule's bytes."""
+    n_types = life_cycle._N_TYPES
+    results = {}
+    for schedule in (_BLOCK_MAJOR, _PERIOD_MAJOR):
+        carried = stage3._household_model(execution_config=ExecutionConfig())
+        model = Model(
+            edges=carried.edges,
+            regimes={
+                "working": carried.user_regimes["working"],
+                "terminal": Regime(
+                    states={"wealth": LinSpacedGrid(start=0, stop=10, n_points=11)},
+                    functions={
+                        "utility": CollectiveUtility(
+                            utilities={
+                                "m": _type_free_bequest_m,
+                                "f": _type_free_bequest_f,
+                            },
+                            tie_order=("f", "m"),
+                        )
+                    },
+                ),
+            },
+            ages=carried.ages,
+            regime_id_class=stage3._RegimeId,
+            initial_nodes={0: "working"},
+            execution_config=_config(schedule=schedule),
+        )
+        results[schedule] = _simulate(
+            model=model,
+            params={"discount_factor": 0.9},
+            initial={
+                "regime_id": np.zeros(2 * n_types, dtype=np.int32),
+                "age": np.zeros(2 * n_types),
+                "wealth": np.linspace(1.0, 9.0, 2 * n_types),
+                "pref_type": np.arange(2 * n_types, dtype=np.int32) % n_types,
+            },
+            solution=None,
+        )
+
+    _assert_same_result(got=results[_BLOCK_MAJOR], want=results[_PERIOD_MAJOR])
+    solution = results[_BLOCK_MAJOR].solution
+    assert solution is not None
+    wealth = np.arange(11)
+    np.testing.assert_array_almost_equal(
+        solution.values[3]["terminal"],
+        np.stack([0.7 * np.log(1.0 + wealth), 0.4 * np.sqrt(1.0 + wealth)], axis=-1),
+        decimal=test_config.DECIMAL_PRECISION,
+    )
+
+
+@categorical(ordered=False)
+class _LandingRegimeId:
+    work: ScalarInt
+    choice: ScalarInt
+    outside: ScalarInt
+
+
+@categorical(ordered=False)
+class _TwoTypes:
+    low: ScalarInt
+    high: ScalarInt
+
+
+def _type_flow(*, pref_type: DiscreteState) -> FloatND:
+    return 1.0 * pref_type
+
+
+def _stay_payoff() -> FloatND:
+    return jnp.asarray(1.5)
+
+
+def _outside_payoff(*, pref_type: DiscreteState) -> FloatND:
+    return 1.0 + pref_type
+
+
+def _project_low() -> ScalarInt:
+    return jnp.asarray(_TwoTypes.low, dtype=jnp.int32)
+
+
+def _landing_model(
+    *, schedule: InvariantBlockSchedule | None, outside_stage: Literal["early", "late"]
+) -> Model:
+    """Two periods of work, then a type-free choice to stay or leave as a low type.
+
+    `choice` and `outside` have no edges, so both are terminal. `choice` compares
+    1.5 with the value of `outside` for the low type, whatever type the agent had.
+    """
+    pref_type = {"pref_type": DiscreteGrid(category_class=_TwoTypes)}
+    early = ("choice", "outside") if outside_stage == "early" else ("choice",)
+    late = ("work",) if outside_stage == "early" else ("work", "outside")
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        stages=(("early", early), ("late", late)),
+        regimes={
+            "work": Regime(
+                states=pref_type,
+                state_transitions={"pref_type": fixed_transition("pref_type")},
+                functions={"utility": _type_flow},
+            ),
+            "choice": Regime(
+                functions={"utility": _stay_payoff},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="outside", projection={"pref_type": _project_low}
+                        )
+                    },
+                    rule=PCOnActions(),
+                ),
+            ),
+            "outside": Regime(states=pref_type, functions={"utility": _outside_payoff}),
+        },
+        regime_id_class=_LandingRegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"work": 0, "choice": 1}},
+        execution_config=_config(schedule=schedule),
+    )
+
+
+_LANDING_INITIAL = frozendict(
+    {
+        "age": np.zeros(2),
+        "pref_type": np.asarray([0, 1], dtype=np.int32),
+        "regime_id": np.zeros(2, dtype=np.int32),
+    }
+)
+
+
+def test_a_type_free_terminal_regime_that_reads_a_typed_value_is_refused() -> None:
+    """A stored value read across types is not available while one type is solved."""
+    with pytest.raises(
+        ExecutionPlanningError,
+        match=r"'pref_type'.*'choice' reads the value of 'outside'",
+    ):
+        _landing_model(schedule=_BLOCK_MAJOR, outside_stage="late")
+
+
+@categorical(ordered=False)
+class _OnwardRegimeId:
+    work: ScalarInt
+    choice: ScalarInt
+    outside: ScalarInt
+    end: ScalarInt
+
+
+def _onward_model(schedule: InvariantBlockSchedule) -> Model:
+    """`choice` leads to `outside` in its own stage, which reads the value of `end`."""
+    pref_type = {"pref_type": DiscreteGrid(category_class=_TwoTypes)}
+    keep = {"pref_type": fixed_transition("pref_type")}
+    solver = FactoredGridSearch()
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        stages=(("early", ("choice", "outside")), ("late", ("work", "end"))),
+        regimes={
+            "work": Regime(
+                states=pref_type,
+                state_transitions=keep,
+                functions={"utility": _type_flow},
+                solver=solver,
+            ),
+            "choice": Regime(
+                functions={"utility": _stay_payoff},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="outside", projection={"pref_type": _project_low}
+                        )
+                    },
+                    rule=PCOnActions(),
+                ),
+                solver=solver,
+            ),
+            "outside": Regime(
+                states=pref_type,
+                state_transitions=keep,
+                functions={"utility": _outside_payoff},
+                solver=solver,
+            ),
+            "end": Regime(
+                states=pref_type, functions={"utility": _outside_payoff}, solver=solver
+            ),
+        },
+        regime_id_class=_OnwardRegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"choice": 0}, "outside": {"end": 1}},
+        execution_config=_config(schedule=schedule),
+    )
+
+
+def test_a_destination_that_reads_a_typed_value_is_refused() -> None:
+    """The next regime of a destination in the same stage is read across types too."""
+    with pytest.raises(
+        ExecutionPlanningError, match=r"'choice' reads the value of 'end'"
+    ):
+        _onward_model(_BLOCK_MAJOR)
+
+
+def test_a_destination_reads_the_projected_type_under_the_default_schedule() -> None:
+    """Every type leaves as the low type, for 1 in each of the two stages.
+
+    `choice` is therefore worth 2. With discount factor 0.5 between periods, `work`
+    is worth `k + 1`.
+    """
+    got = _simulate(
+        model=_onward_model(_PERIOD_MAJOR),
+        params={"discount_factor": 0.5},
+        initial=_LANDING_INITIAL,
+        solution=None,
+    )
+
+    assert isinstance(got.solution, SolutionResult)
+    values = got.solution.values
+    assert float(values[2]["choice"][0]) == 2.0
+    assert np.asarray(values[1]["work"])[:, 0].tolist() == [1.0, 2.0]
+
+
+@pytest.mark.parametrize(
+    ("schedule", "outside_stage"),
+    [
+        (_BLOCK_MAJOR, "early"),
+        (_PERIOD_MAJOR, "early"),
+        (_PERIOD_MAJOR, "late"),
+        (None, "late"),
+    ],
+)
+def test_a_type_free_terminal_regime_prices_the_projected_type(
+    *,
+    schedule: InvariantBlockSchedule | None,
+    outside_stage: Literal["early", "late"],
+) -> None:
+    """Every type stays for 1.5, since leaving as the low type pays 1.
+
+    With discount factor 0.5, type `k` has value `k + 0.75` in the second period
+    of work and `k + 0.5 * (k + 0.75)` in the first.
+    """
+    model = _landing_model(schedule=schedule, outside_stage=outside_stage)
+    got = _simulate(
+        model=model,
+        params={"discount_factor": 0.5},
+        initial=_LANDING_INITIAL,
+        solution=None,
+    )
+
+    assert isinstance(got.solution, SolutionResult)
+    values = {
+        (step, regime): np.asarray(value)[..., 0].tolist()
+        for step, regimes in got.solution.values.items()
+        for regime, value in regimes.items()
+        if regime != "outside"
+    }
+    assert sorted(values.items()) == [
+        ((1, "work"), [0.375, 1.875]),
+        ((3, "work"), [0.75, 1.75]),
+        ((4, "choice"), 1.5),
+    ]
+    frame = got.to_dataframe()
+    last = frame[frame["regime_name"] == "choice"]
+    assert last["value"].tolist() == [1.5, 1.5]
+
+
+def _member_flow(*, consumption: ContinuousAction, member: DiscreteState) -> FloatND:
+    return (1.0 + member) * jnp.log(1.0 + consumption)
+
+
+def _member_model(*, schedule: InvariantBlockSchedule | None) -> Model:
+    """The enumerated consumption problem with the blocked state named `member`."""
+    wealth = LinSpacedGrid(start=0, stop=4, n_points=5)
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regimes={
+            "work": Regime(
+                states={
+                    "wealth": wealth,
+                    "member": DiscreteGrid(category_class=_TwoTypes),
+                },
+                state_transitions={
+                    "wealth": _long_next_wealth,
+                    "member": fixed_transition("member"),
+                },
+                actions={"consumption": wealth},
+                functions={"utility": _member_flow},
+                constraints={"affordable": _long_affordable},
+            ),
+            "dead": Regime(
+                states={"wealth": wealth},
+                functions={"utility": _type_free_bequest_m},
+            ),
+        },
+        regime_id_class=life_cycle._RegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"work": 0, "dead": 1}},
+        execution_config=ExecutionConfig(
+            invariant_block_widths={} if schedule is None else {"member": 1},
+            invariant_block_schedule=_PERIOD_MAJOR if schedule is None else schedule,
+        ),
+    )
+
+
+@pytest.mark.parametrize("schedule", [_BLOCK_MAJOR, _PERIOD_MAJOR, None])
+def test_a_blocked_state_may_be_named_member(
+    schedule: InvariantBlockSchedule | None,
+) -> None:
+    """A state named like the last axis of a value is solved and simulated as any."""
+    got = _simulate(
+        model=_member_model(schedule=schedule),
+        params={"discount_factor": 0.9},
+        initial={
+            "age": np.zeros(4),
+            "wealth": np.asarray([1.0, 2.0, 3.0, 4.0]),
+            "member": np.asarray([0, 1, 0, 1], dtype=np.int32),
+            "regime_id": np.zeros(4, dtype=np.int32),
+        },
+        solution=None,
+    )
+
+    following = np.broadcast_to(0.4 * np.sqrt(1.0 + np.arange(5)), (2, 5))
+    expected = {(2, "dead"): following[0]}
+    for period in (1, 0):
+        current = np.empty((2, 5))
+        for code, wealth in np.ndindex(current.shape):
+            consumption = np.arange(wealth + 1)
+            current[code, wealth] = np.max(
+                (1.0 + code) * np.log(1.0 + consumption)
+                + 0.9 * following[code, wealth - consumption]
+            )
+        expected[period, "work"] = following = current
+    assert isinstance(got.solution, SolutionResult)
+    assert {
+        (step, regime)
+        for step, regimes in got.solution.values.items()
+        for regime in regimes
+    } == set(expected)
+    for (step, regime), want in expected.items():
+        np.testing.assert_array_almost_equal(
+            got.solution.values[step][regime][..., 0],
+            want,
+            decimal=test_config.DECIMAL_PRECISION,
+        )
+    first = got.to_dataframe().query("period == 0")
+    np.testing.assert_array_almost_equal(
+        first["value"],
+        [
+            expected[0, "work"][code, wealth]
+            for code, wealth in ((0, 1), (1, 2), (0, 3), (1, 4))
+        ],
+        decimal=test_config.DECIMAL_PRECISION,
+    )

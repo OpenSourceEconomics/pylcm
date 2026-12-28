@@ -5,6 +5,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### The block-major schedule accepts a terminal regime without the blocked state
+
+- Under `InvariantBlockSchedule.BLOCK_MAJOR`, a terminal regime no longer has to carry
+  the state named in `invariant_block_widths`. Death with a value that does not depend
+  on the preference type, for example, needs no payoff that reads the type and ignores
+  it. The result holds one value of such a regime for all types. Values and simulated
+  panels equal those of the default schedule. Every non-terminal regime must still carry
+  the state.
+- The schedule is refused at construction when a composition action reads a stored value
+  that carries the state: that of a destination in a later stage, or that of the next
+  regimes of a destination in the same stage. Example: a regime in which the agent may
+  leave for a later stage, where the projection sets the preference type to `low`. The
+  value of type `low` is then needed while another type is solved. The default schedule
+  solves such a model, and its simulation no longer stops with "Too many indices".
+- A state that is named `member` can be blocked.
+
 ### A standard deviation of zero or below in a process
 
 - Every process refuses a negative or non-finite standard deviation, in the model and in
