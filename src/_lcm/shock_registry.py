@@ -671,7 +671,7 @@ def _fail_if_shock_reads_are_unlowered(
                 )
 
 
-def iter_declared_callables(
+def iter_declared_callables(  # noqa: C901 - one branch per declaration container
     *,
     value: object,  # noqa: PAN001 - walk heterogeneous user declaration fields without evaluating them
     place: str = "",
@@ -679,10 +679,13 @@ def iter_declared_callables(
     """Yield each callable inside a declaration with the place that holds it.
 
     A place is `place` followed by the mapping keys and field names that lead to the
-    callable, such as `koopmans_aggregator.simulate`.
+    callable, such as `koopmans_aggregator.simulate`. A callable of a class that pylcm
+    does not define is one function: what it stores is its own data.
     """
     if callable(value) and not isinstance(value, type):
         yield place, cast("UserFunction", value)
+        if type(value).__module__.partition(".")[0] not in {"lcm", "_lcm"}:
+            return
     if isinstance(value, Mapping):
         for key in in_message_order(frozenset(value)):
             yield from iter_declared_callables(

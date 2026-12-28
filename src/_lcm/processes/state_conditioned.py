@@ -23,7 +23,7 @@ from typing import Literal
 import jax.numpy as jnp
 from jax.scipy.stats.norm import cdf
 
-from _lcm.processes.base import _mixture_cdf, _standardized, sealed
+from _lcm.processes.base import _standardized, sealed
 from lcm.grids import DiscreteGrid
 from lcm.typing import Float1D, FloatND, ScalarFloat, ScalarInt
 
@@ -176,16 +176,24 @@ def tauchen_mixture_row(
 ) -> Float1D:
     r"""Conditional AR(1) row with two-component normal-mixture innovations.
 
-    Each node's bin reaches half a step of the evenly spaced `nodes` to either
-    side, the first and last bins open, as in
-    `TauchenNormalMixtureAR1Process.compute_transition_probs`.
+    Each node's bin reaches to the midpoints with its neighbours, the first and
+    last bins open, as in `tauchen_row`. The bins of the two components are the
+    same, so the row is the average of their rows.
     """
-    half_step = 0.5 * (nodes[-1] - nodes[0]) / (nodes.shape[0] - 1)
-    # The innovation that reaches the upper edge of each bin but the last.
-    edges = nodes[:-1] + half_step - mu - rho * from_value
-    return _row_from_edge_cdf(
-        _mixture_cdf(x=edges, p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
+    shift = sealed(jnp.asarray(rho) * from_value)
+    below1, below2 = (
+        cdf(
+            _standardized_midpoints(
+                nodes=nodes,
+                location=mu,
+                shift=shift,
+                innovation_mean=innovation_mean,
+                sigma=sigma,
+            )
+        )
+        for innovation_mean, sigma in ((mu1, sigma1), (mu2, sigma2))
     )
+    return _row_from_edge_cdf(p1 * below1 + (1 - p1) * below2)
 
 
 def equal_step_normal_row(*, n_points: int, n_std: _Scalar) -> Float1D:
@@ -200,20 +208,25 @@ def equal_step_normal_row(*, n_points: int, n_std: _Scalar) -> Float1D:
 
 
 def _standardized_midpoints(
-    *, nodes: Float1D, location: _Scalar, shift: _Scalar, sigma: _Scalar
+    *,
+    nodes: Float1D,
+    location: _Scalar,
+    shift: _Scalar,
+    sigma: _Scalar,
+    innovation_mean: _Scalar = 0.0,
 ) -> Float1D:
     r"""Standardize each adjacent-node midpoint against the conditional mean.
 
-    Return $((a + b)/2 - \mu - s) / \sigma$ for each adjacent node pair $(a, b)$,
-    with location $\mu$ and shift $s$ (the already-rounded $\rho y_t$ for an
-    AR(1)). The physical midpoint is never rounded on its own: next to a nonzero
-    offset, the exact midpoint of two adjacent representable nodes is not
-    representable, and rounding it first moves a bin edge by half a cell — which,
-    for an innovation scale comparable to the spacing, is an O(1) change in
-    probability. Each sum therefore carries its exact rounding error, and the
-    errors re-enter only after the large terms have cancelled. Halving before
-    adding keeps the midpoint finite whenever both nodes are, and is exact for
-    nodes in the normal range.
+    Return $((a + b)/2 - \mu - s - m) / \sigma$ for each adjacent node pair $(a, b)$,
+    with location $\mu$, shift $s$ (the already-rounded $\rho y_t$ for an AR(1)) and
+    innovation mean $m$ (nonzero for a mixture component). The physical midpoint is
+    never rounded on its own: next to a nonzero offset, the exact midpoint of two
+    adjacent representable nodes is not representable, and rounding it first moves a
+    bin edge by half a cell — which, for an innovation scale comparable to the
+    spacing, is an O(1) change in probability. Each sum therefore carries its exact
+    rounding error, and the errors re-enter only after the large terms have cancelled.
+    Halving before adding keeps the midpoint finite whenever both nodes are, and is
+    exact for nodes in the normal range.
 
     When the centred distance itself overflows, the error terms are dropped and
     the boundary saturates the CDF.
@@ -224,8 +237,11 @@ def _standardized_midpoints(
         left=jnp.asarray(location, dtype=halves.dtype),
         right=jnp.asarray(shift, dtype=halves.dtype),
     )
+    mean, innovation_error = _sum_with_error(
+        left=mean, right=jnp.asarray(innovation_mean, dtype=halves.dtype)
+    )
     centred, centred_error = _sum_with_error(left=midpoint, right=-mean)
-    correction = (centred_error + midpoint_error) - mean_error
+    correction = (centred_error + midpoint_error) - (mean_error + innovation_error)
     return _standardized(
         distance=centred + jnp.where(jnp.isfinite(centred), correction, 0.0),
         sigma=sigma,

@@ -61,6 +61,33 @@ def linear_asset_selection_preimage(
     return jnp.where(liquid_right_owns, preimage, next_liquid_above(preimage))
 
 
+def align_cut_with_grid_sides(
+    *,
+    cut: ScalarFloat,
+    z_of_liquid: Callable[[ScalarFloat], ScalarFloat],
+    threshold: ScalarFloat,
+    equality_owner: Literal["below", "above"],
+    liquid_grid: Float1D,
+) -> ScalarFloat:
+    """Move a cut so that each grid node lies on the side its coordinate gives it.
+
+    The cut is the rounded inverse of the coordinate map, and the coordinate of a grid
+    node next to the threshold is rounded as well. A cut between the last node on the
+    left side and the first one on the right side stays where it is. A coordinate that
+    does not vary in the liquid state has no sides on the grid, and its cut stays too.
+    """
+    coordinate = jax.vmap(z_of_liquid)(liquid_grid)
+    is_above = (
+        coordinate >= threshold if equality_owner == "above" else coordinate > threshold
+    )
+    slope, _intercept = affine_coefficients(z_of_liquid=z_of_liquid)
+    is_right = is_above == (slope > 0.0)
+    last_left = jnp.max(jnp.where(is_right, -jnp.inf, liquid_grid))
+    first_right = jnp.min(jnp.where(is_right, liquid_grid, jnp.inf))
+    aligned = jnp.minimum(jnp.maximum(cut, next_liquid_above(last_left)), first_right)
+    return jnp.where(slope == 0.0, cut, aligned)
+
+
 def next_liquid_above(liquid: FloatND) -> FloatND:
     """Return the first liquid value a comparison can tell from `liquid` from above.
 

@@ -11,9 +11,11 @@ Two contracts, promoted from the Pro-review counterexample RT1:
 
 import re
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TypedDict
 
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 from _lcm.regime_building.age_specialization import (
@@ -54,8 +56,10 @@ from lcm.composition_actions import (
     PCOnActions,
     Transfer,
 )
-from lcm.exceptions import RegimeInitializationError
+from lcm.condition import Condition
+from lcm.exceptions import RegimeInitializationError, ShockDeclarationError
 from lcm.grids import DiscreteGrid
+from lcm.shocks import Normal
 from lcm.transition import (
     AgeSpecializedFunction,
     ByAge,
@@ -532,6 +536,8 @@ def _build_life_model(
     separation: CompositionAction | None = None,
     marriage: CompositionAction | None = None,
     draw: JointTransition | Phased | None = None,
+    limit: Condition | None = None,
+    single_utility: UserFunction = _log_utility,
 ) -> Model:
     """A single person who may form a couple, which may separate."""
     wealth = LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
@@ -562,7 +568,8 @@ def _build_life_model(
             "single": Regime(
                 states={"wealth": wealth},
                 actions=actions,
-                functions={"utility": _log_utility},
+                functions={"utility": single_utility},
+                constraints={} if limit is None else {"limit": limit},
                 joint_transitions={"single_end": {"draw": draw or _single_end_draw()}},
             ),
             "couple_end": Regime(
@@ -609,6 +616,8 @@ class _LifeDeclarations(TypedDict, total=False):
     separation: CompositionAction
     marriage: CompositionAction
     draw: JointTransition | Phased
+    limit: Condition
+    single_utility: UserFunction
 
 
 _COUPLE = "regimes['couple']"
@@ -698,6 +707,14 @@ _DRAW = "regimes['single'].joint_transitions['single_end']['draw']"
             },
             f"{_DRAW}.simulate.outputs['wealth']",
         ),
+        (
+            {"limit": ~Condition.from_callable(_MARKER)},
+            "regimes['single'].constraints['limit'].expression.operand.func",
+        ),
+        (
+            {"single_utility": Condition.from_callable(_MARKER)},
+            "regimes['single'].functions['utility'].expression.func",
+        ),
     ],
 )
 def test_age_specialized_function_is_refused_with_its_place(
@@ -712,6 +729,56 @@ def test_age_specialized_function_is_refused_with_its_place(
     )
     with pytest.raises(RegimeInitializationError, match=re.escape(message)):
         _build_life_model(**declarations)
+
+
+@pytest.mark.parametrize("parameter", ["mu", "sigma"])
+def test_age_specialized_shock_parameter_is_refused_with_its_place(
+    parameter: str,
+) -> None:
+    """A shock law names the parameter and what to write instead."""
+    message = (
+        f"Normal.{parameter}: an `AgeSpecializedFunction` is not supported here. Write "
+        "a plain function that reads `age` instead."
+    )
+    values = {"mu": 0.0, "sigma": 1.0, parameter: _MARKER}
+    with pytest.raises(ShockDeclarationError, match=re.escape(message)):
+        Normal(mu=values["mu"], sigma=values["sigma"])
+
+
+def _log_utility_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _log_utility
+
+
+def _add_discounted_value(*, utility: FloatND, CE: FloatND) -> FloatND:
+    return utility + 0.9 * CE
+
+
+@dataclass(frozen=True)
+class _Preferences:
+    """A Koopmans aggregator that also keeps the period utility it goes with."""
+
+    period_utility: AgeSpecializedFunction
+
+    def __call__(self, *, utility: FloatND, CE: FloatND) -> FloatND:
+        return _add_discounted_value(utility=utility, CE=CE)
+
+
+def test_age_specialized_function_kept_by_a_user_s_callable_is_accepted() -> None:
+    """What a user's callable object stores is not a function of the model."""
+    preferences = _Preferences(
+        period_utility=AgeSpecializedFunction(
+            build=_log_utility_at_age, signature=_age_signature
+        )
+    )
+    model = _build_life_model(
+        model_aggregator=preferences, single_utility=preferences.period_utility
+    )
+    reference = _build_life_model(model_aggregator=_add_discounted_value)
+    value, reference_value = (
+        m.solve(params={}, log_level="off").values[1]["single"]
+        for m in (model, reference)
+    )
+    np.testing.assert_array_equal(value, reference_value)
 
 
 def test_period_specialized_state_transition_is_told_to_read_period() -> None:

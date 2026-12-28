@@ -142,6 +142,20 @@ def get_logspace_coordinate(
     return jnp.where(has_steps, rank_lower_gridpoint + decimal_part, 0.0)
 
 
+def get_process_coordinate(*, value: FloatND, nodes: Float1D) -> FloatND:
+    """Return the generalized coordinate of a value among the nodes of a process.
+
+    As `get_irreg_coordinate`, except that the nodes may all coincide, as they do for
+    a process without risk. Their common value then has coordinate zero. Any other
+    value has no finite coordinate.
+    """
+    return jnp.where(
+        (nodes[0] == nodes[-1]) & (value == nodes[0]),
+        0.0,
+        get_irreg_coordinate(value=value, points=nodes),
+    )
+
+
 def get_irreg_coordinate(
     *,
     value: FloatND,

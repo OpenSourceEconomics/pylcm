@@ -529,8 +529,8 @@ def test_regime_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_regime_transition_single",
-            "            ages=ages,\n            memory=memory,\n        )",
-            "            ages=ages,\n            memory=None,\n        )",
+            "        ages=ages,\n        memory=memory,\n    )",
+            "        ages=ages,\n        memory=None,\n    )",
             "feasible-row regime check must receive current memory",
         ),
         (

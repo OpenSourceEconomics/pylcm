@@ -12,10 +12,21 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   a state besides liquid wealth, a single jump was enough. Refining the grids did not
   help, and the error spread to other grid points in earlier periods. A value could also
   be too high with a jump on a grid point, or with two breakpoints close to the first
-  grid point. Solve such models again. Models without a declared jump do not change.
+  grid point. Solve such models again. Models without a declared jump keep their values,
+  except where a kink lies one floating-point step above the lowest grid point, or two
+  kinks lie one step apart. There the solver could read the slope on the wrong side of
+  the kink, which moves cash on hand at that grid point by about one step. This is
+  visible only if cash on hand is itself close to zero.
+- With a state besides liquid wealth and a jump, `NBEGM` never offered the highest point
+  of the savings grid. Values were too low wherever the best saving is at or above that
+  point.
+- If the jump is declared in a variable that is computed from liquid wealth, a grid point
+  next to the threshold could be solved on the wrong side because of rounding. The side
+  now follows from the variable at the grid point, as in a simulation.
 - With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
   all values were NaN. It now solves such models. Two jumps at the same threshold no
-  longer give wrong values in earlier periods.
+  longer give wrong values in earlier periods, and two such jumps with different sides
+  can be declared in either order.
 - In regimes whose only state is liquid wealth, `NBEGM` ignored
   `affine_breakpoint(equality="below")` and solved the threshold itself with the budget
   above the jump. It now uses the declared side. This changes the value at a grid point
@@ -31,11 +42,17 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   regimes, states and joint draws in every cell of the grids a law reads. They used to
   compute the probabilities of all these cells at once, which could take more memory
   than the solve itself. A law with more than 16,384 cells is now checked in blocks of
-  cells, so the memory no longer grows with the number of cells. The same models are
-  accepted and refused. For such a law, the message lists the failing cells of the first
-  block that has any.
+  cells, so the memory no longer grows with the number of cells. For such a law,
+  the message lists the failing cells of the first block that has any.
 - With a device-memory budget, the checks use the widest blocks the budget admits. They
-  used to refuse a model if the probabilities of all cells did not fit.
+  used to refuse a model if the probabilities of all cells did not fit. The budget now
+  also holds for the first check of the regime probabilities in `solve` and
+  `validate_transitions`, which ran without it.
+- A law of a state that returns one number per cell, not one probability per outcome, is
+  always refused with a message that says so. With as many cells as outcomes, the check
+  took the numbers of the different cells for one distribution. An example is a law
+  `next_health(health)` with two health states that returns only the probability of good
+  health, 0.4 in one state and 0.6 in the other.
 
 ### The block-major schedule accepts a terminal regime without the blocked state
 
@@ -45,6 +62,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   it. The result holds one value of such a regime for all types. Values and simulated
   panels equal those of the default schedule. Every non-terminal regime must still carry
   the state.
+- The schedule is refused at construction when a composition action reads a stored value
+  that carries the state: that of a destination in a later stage, or that of the next
+  regimes of a destination in the same stage. Example: a regime in which the agent may
+  leave for a later stage, where the projection sets the preference type to `low`. The
+  value of type `low` is then needed while another type is solved. The default schedule
+  solves such a model, and its simulation no longer stops with "Too many indices".
+- A state that is named `member` can be blocked.
 
 ### A standard deviation of zero or below in a process
 
@@ -57,6 +81,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - A stationary AR(1) process refuses a standard deviation of zero, because all its nodes
   would lie at the long-run mean. `TauchenAR1Process.on_nodes` accepts it, except with
   `transition_rule="density"`.
+- Mixture processes compute each probability from the stored nodes, as `TauchenAR1Process`
+  does. If the intercept is so large that neighbouring nodes are adjacent floating-point
+  numbers, no bin loses its probability any more.
+- `TauchenAR1Process` with `n_points=1` has the transition probability one. The table
+  used to be empty.
 
 ### Clearer errors for model functions
 
@@ -96,13 +125,27 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Simulating from a loaded solution needs less device memory
 
 - `simulate` with a solution from `load_solution` used to place all values on the device,
-  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
-  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now copies them there
+  period by period, as after a solve with `value_storage="host"`. A solution whose
   values are larger than the device can be simulated. Simulated panels do not change.
-- The values are read from the archive once, into pinned host memory. If `value_storage`
-  is a directory, each simulation reads them from the archive instead. The archive must
-  then stay in place, and a damaged value stops the simulation when it is read.
+- The values are read from the archive once, into pinned host memory, also if several
+  models simulate the same loaded solution. If `value_storage` is a directory, a
+  simulation reads each value from the archive when it needs it. The archive must then
+  stay in place, and a damaged value stops the simulation when it is read.
 - Simulating no longer marks the values of the loaded solution as loaded.
+- Models with `shocks=` still place all values on the device.
+
+### Simulating from values kept off the device
+
+This concerns `value_storage="host"`, a directory, and solutions from `load_solution`.
+
+- `simulate` stopped with "The source array changed for value artifact" if two regimes
+  had transitions into the same five or more later stages. It now works.
+- A simulation used to keep the values of four periods on the device, and the memory
+  budget did not count all of them. It could therefore use more than
+  `ExecutionConfig.device_memory_bytes`. It now keeps the values that the current period
+  reads and, with several chunks of agents, those of the next period. All of them count,
+  so the smallest budget that suffices can be larger or smaller than before.
 
 ### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
 
@@ -119,6 +162,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Without either, the same widths are chosen as before, but a candidate that does not fit
   is given up at its first program over the budget. The refusal is logged at
   `log_level="progress"` with the widths, the program, its bytes and the budget.
+- The memory plan of a chunk now includes the program that evaluates the gates of a gated
+  transition, and describes the gate programs exactly as they run. They used to be
+  compiled a second time during the simulation.
+- A model that is simulated first with drawn and then with supplied `shock_paths`, or the
+  other way round, gets a memory plan for each. The second call used to reuse the first
+  plan, although another transition program runs.
 
 ### Age-specialized member utilities and borrowing limits
 
@@ -133,10 +182,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - With the `EGM` solver, `lower` may now be an `AgeSpecializedFunction` or read a function
   that is one. `solve` used to stop with a `TypeError` about "canonical model authority".
 - `Model(...)` now refuses an `AgeSpecializedFunction` as a Koopmans aggregator, a Pareto
-  weight, or a function in a `JointTransition`, a `Gate` or a `CompositionAction`. The
-  error names the place and says to write a function that reads `age` instead. Such a model
+  weight, a function in a `JointTransition`, a `Gate` or a `CompositionAction`, or the
+  predicate inside a `Condition`. A shock law refuses one as a parameter. The error names
+  the place and says to write a function that reads `age` instead. Such a model
   used to stop with an error that did not say so, for example one in `solve` about the
   parameters `args` and `kwargs`.
+
+- `simulate` now uses the `simulate` side of a `Phased` function at every age. If one
+  side was an `AgeSpecializedFunction` that returned the function of the other side at
+  the regime's first age, a regime solved with `DCEGM` or `NBEGM` could simulate the
+  solved policy at the later ages as well, without a message.
+- Regimes taken from `model.user_regimes` of a model with `stages` and passed to a model
+  without `stages` now read the period of the new model. Their age-specialized functions,
+  state laws, constraints and borrowing limits kept the period of the old model and gave
+  wrong values without a message.
+- A function can read the code `<member>_code` of a member of a `CompositeState`, as it
+  can without the composite state. The code used to become a parameter of the function.
 
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 

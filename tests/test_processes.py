@@ -50,7 +50,7 @@ from lcm import (
     UniformIIDProcess,
     categorical,
 )
-from lcm.exceptions import GridInitializationError
+from lcm.exceptions import GridInitializationError, InvalidValueFunctionError
 from lcm.execution import ExecutionConfig
 from lcm.solver_api import SolutionResult
 from lcm.typing import (
@@ -796,6 +796,138 @@ def test_symmetric_mixture_with_a_certain_component_on_a_bin_edge_sums_to_one() 
         aaae(rows.sum(axis=1), np.ones(4), decimal=DECIMAL_PRECISION)
 
 
+def _exact_mixture_row(
+    *,
+    nodes: NDArray[np.floating],
+    location: Fraction,
+    components: tuple[tuple[float, float, float], ...],
+) -> NDArray[np.float64]:
+    """Bin a mixture on the exact midpoints of the nodes as stored.
+
+    `components` holds the probability, mean and standard deviation of each.
+    """
+    exact = [Fraction(float(node)) for node in nodes]
+    edges = [(low + high) / 2 for low, high in pairwise(exact)]
+    row = np.zeros(len(nodes))
+    for weight, mean, scale in components:
+        distances = [float(edge - location - Fraction(mean)) for edge in edges]
+        below = [norm.cdf(d / scale) if scale else float(d >= 0) for d in distances]
+        row += weight * np.diff([0.0, *below, 1.0])
+    return row
+
+
+@pytest.mark.parametrize("intercept", ["zero", "income", "large", "neighbours"])
+def test_mixture_ar1_bins_are_those_of_the_stored_nodes(intercept: str) -> None:
+    """The intercept moves nodes and conditional mean together, at any size.
+
+    With `neighbours`, the nodes are adjacent floating-point numbers, so that no bin
+    edge can be represented.
+    """
+    neighbour = float(2 ** np.finfo(np.asarray(jnp.asarray(0.0)).dtype).nmant + 2)
+    mu = {"zero": 0.0, "income": 0.5, "large": 1024.0, "neighbours": neighbour}[
+        intercept
+    ]
+    process = TauchenNormalMixtureAR1Process(
+        n_points=3,
+        n_std=1.0,
+        mu=mu,
+        rho=0.0,
+        p1=0.5,
+        mu1=0.0,
+        sigma1=1.0,
+        mu2=0.0,
+        sigma2=1.0,
+    )
+    nodes = np.asarray(process.get_gridpoints())
+    expected = _exact_mixture_row(
+        nodes=nodes, location=Fraction(mu), components=((1.0, 0.0, 1.0),)
+    )
+    rows = process.get_transition_probs()
+    aaae(rows, np.tile(expected, (3, 1)), decimal=DECIMAL_PRECISION)
+    value = jnp.asarray(nodes[0])
+    aaae(
+        process.transition_row_at(from_value=value, **process.params),
+        expected,
+        decimal=DECIMAL_PRECISION,
+    )
+
+
+def test_certain_mixture_component_belongs_to_the_bin_of_the_nearest_stored_node() -> (
+    None
+):
+    """Also if the two nodes are adjacent floating-point numbers."""
+    gap = float(np.finfo(np.asarray(jnp.asarray(0.0)).dtype).eps) / 2
+    process = NormalMixtureIIDProcess(
+        n_points=2,
+        n_std=1.0,
+        p1=0.5,
+        mu1=1.0,
+        sigma1=0.0,
+        mu2=1.0 - gap,
+        sigma2=gap,
+    )
+    expected = _exact_mixture_row(
+        nodes=np.asarray(process.get_gridpoints()),
+        location=Fraction(0),
+        components=((0.5, 1.0, 0.0), (0.5, 1.0 - gap, gap)),
+    )
+    aaae(process.get_transition_probs()[0], expected, decimal=DECIMAL_PRECISION)
+
+
+@pytest.mark.parametrize("n_points", [2, 3, 5, 7])
+@pytest.mark.parametrize("case", _IID_SCALE_CASES, ids=_case_id)
+def test_outer_nodes_without_risk_equal_the_simulated_draw(
+    *, case: _ScaleCase, n_points: int
+) -> None:
+    """The draw is a node, so the solved values and policies are read exactly."""
+    means = ("mu1", "mu2") if "Mixture" in case.name else ("mu",)
+    for level in (0.1, 0.7, 1.3, 7.72):
+        process = cast(
+            "NormalIIDProcess",
+            case.build(
+                n_points=n_points,
+                **(dict.fromkeys(case.scales, 0.0) | dict.fromkeys(means, level)),
+            ),
+        )
+        draw = process.draw_shock(params=process.params, key=jax.random.key(0))
+        nodes = np.asarray(process.get_gridpoints())
+        np.testing.assert_array_equal(nodes[[0, -1]], np.asarray(draw))
+
+
+@pytest.mark.parametrize("gauss_hermite", [False, True])
+def test_tauchen_with_one_node_stays_on_it(*, gauss_hermite: bool) -> None:
+    """The only node takes all probability."""
+    process = TauchenAR1Process(
+        n_points=1,
+        gauss_hermite=gauss_hermite,
+        n_std=None if gauss_hermite else 2.0,
+        rho=0.5,
+        mu=0.0,
+        sigma=0.2,
+    )
+    np.testing.assert_array_equal(process.get_transition_probs(), [[1.0]])
+
+
+def test_mixture_with_equal_means_at_solve_time_is_certain() -> None:
+    """A mean given in `params` equals the same mean given in the model."""
+    model = _one_shock_model(
+        TauchenNormalMixtureAR1Process(
+            n_points=3,
+            n_std=2.0,
+            rho=0.5,
+            mu=0.0,
+            p1=0.3,
+            mu1=0.1,
+            sigma1=0.0,
+            sigma2=0.0,
+        )
+    )
+    with pytest.raises(GridInitializationError, match="standard deviation of zero"):
+        _run_one_shock_model(
+            model=model, params=_shock_params({"mu2": 0.1}), entry="solve", shock=0.0
+        )
+
+
 def test_tauchen_on_nodes_without_risk_moves_to_the_conditional_mean() -> None:
     """The nodes stay in place, so the next value is `rho * y`, split between nodes."""
     nodes = np.array([-1.0, 0.0, 1.0])
@@ -884,6 +1016,56 @@ def _one_shock_model(process: _Process) -> Model:
         initial_nodes={0: "alive"},
         edges={"alive": {"dead": 0}},
     )
+
+
+def _constant_payoff() -> FloatND:
+    return jnp.asarray(1.0)
+
+
+def _payoff_of_shock(shock: ContinuousState) -> FloatND:
+    return 4.0 + shock
+
+
+def _shock_on_entry(entry_shock: float) -> ContinuousState:
+    return jnp.asarray(entry_shock)
+
+
+@pytest.mark.parametrize("gauss_hermite", [False, True])
+def test_entry_law_reaches_a_shock_without_risk(*, gauss_hermite: bool) -> None:
+    """Entry at the only possible value works, and any other value is refused."""
+    process = NormalIIDProcess(
+        n_points=3,
+        gauss_hermite=gauss_hermite,
+        n_std=None if gauss_hermite else 2.0,
+        mu=0.7,
+        sigma=0.0,
+    )
+    model = Model(
+        regimes={
+            "alive": Regime(
+                functions={"utility": _constant_payoff},
+                state_transitions={"shock": {"dead": _shock_on_entry}},
+            ),
+            "dead": Regime(
+                states={"shock": process}, functions={"utility": _payoff_of_shock}
+            ),
+        },
+        regime_id_class=_AliveDeadId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+
+    def solve(entry_shock: float) -> SolutionResult:
+        return model.solve(
+            params={"discount_factor": 0.5, "entry_shock": entry_shock},
+            log_level="warning",
+        )
+
+    value = solve(0.7).value_array(step=0, regime="alive")
+    aaae(np.asarray(value).squeeze(), 1.0 + 0.5 * 4.7, decimal=DECIMAL_PRECISION)
+    with pytest.raises(InvalidValueFunctionError):
+        solve(0.8)
 
 
 def _shock_params(values: dict[ParameterName, float]) -> UserParams:

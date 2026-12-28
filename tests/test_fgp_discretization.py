@@ -12,10 +12,8 @@ Reference parameters (FGP Section 4, p. 191):
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from jax.scipy.stats.norm import cdf as jax_cdf
 from numpy.testing import assert_array_almost_equal as aaae
 
-from _lcm.processes.base import _mixture_cdf
 from lcm import (
     RouwenhorstAR1Process,
     TauchenAR1Process,
@@ -283,24 +281,6 @@ def test_mixture_transition_probs_nonnegative() -> None:
     grid = _make_fgp_mixture_grid(n_points=5)
     P = grid.get_transition_probs()
     assert jnp.all(P >= 0)
-
-
-def test_mixture_cdf_spot_check() -> None:
-    """Spot-check mixture CDF against manual scipy-style computation."""
-    x = jnp.array([0.0, 0.1, -0.1])
-    got = _mixture_cdf(
-        x=x,
-        p1=jnp.asarray(FGP_P1),
-        mu1=jnp.asarray(FGP_MU1),
-        sigma1=jnp.asarray(FGP_SIGMA1),
-        mu2=jnp.asarray(FGP_MU2),
-        sigma2=jnp.asarray(FGP_SIGMA2),
-    )
-
-    expected = FGP_P1 * jax_cdf((x - FGP_MU1) / FGP_SIGMA1) + (1 - FGP_P1) * jax_cdf(
-        (x - FGP_MU2) / FGP_SIGMA2
-    )
-    aaae(got, expected, decimal=DECIMAL_PRECISION)
 
 
 def test_mixture_stationary_moments() -> None:

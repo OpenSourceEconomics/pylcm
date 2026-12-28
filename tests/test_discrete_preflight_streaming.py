@@ -332,12 +332,17 @@ def test_public_enabled_and_serial_paths_keep_the_actual_memory_owner(
         model.validate_transitions(params={"discount_factor": 1.0})
     assert owners
     assert admitted
-    # The memory is a value threaded through the checks: every admission runs on
-    # a successor of the caller's memory, never on a fresh one.
+    # The memory is a value threaded through each check: every admission runs on a
+    # successor of the memory its caller opened, never on a fresh one. The check of
+    # the regime probabilities and the one of all transitions open one each.
+    assert len(owners) == 2
     assert all(
-        memory.operations is owners[0].operations
-        and memory.inputs is owners[0].inputs
-        and memory.budget_bytes == owners[0].budget_bytes
+        any(
+            memory.operations is owner.operations
+            and memory.inputs is owner.inputs
+            and memory.budget_bytes == owner.budget_bytes
+            for owner in owners
+        )
         for memory in admitted
     )
 
