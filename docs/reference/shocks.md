@@ -239,6 +239,13 @@ composed with ...") when a regime reading such a group also uses:
 - a gated value channel: gated edges out of or into the regime;
 - a sharded discrete state whose law is the identity (a co-mapped state).
 
+`Model(...)` also raises `UnsupportedOperationError` if a regime with a nonlinear
+certainty equivalent leads into a regime that reads such a group. The value of the
+regime that reads the group is already averaged over the shock, so the certainty
+equivalent could not act on this risk. Declare the shock as an IID process state
+instead, for example `NormalIIDProcess`; the certainty equivalent then reads the value
+at each node. A group that the regime reads only as `next_<shock>` is not affected.
+
 `Model.lookup_policy` raises `UnsupportedOperationError` for such a regime: a current
 shock needs an explicit observation or conditional query, which the lookup does not
 take. A group that an endogenous-grid regime reads is solved on the node-state axis
