@@ -34,6 +34,7 @@ from _lcm.simulation.residency import (
     resident_bytes_by_device,
 )
 from _lcm.solution.nbegm import _evaluate_probe_fill_rungs
+from _lcm.solution.retained_buffers import retained_solution_buffers
 from _lcm.typing import FlatParams, FootprintTree, PlacedTree, PytreeValue
 from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError, InvalidParamsError
@@ -325,6 +326,100 @@ def test_completed_leaf_is_owned_and_charged_before_the_next_upload() -> None:
     del owner
     gc.collect()
     assert reference() is None
+
+
+def _buffer_bytes(*, tree: FootprintTree) -> dict[jax.Device, int]:
+    """Add up the buffers of a tree by address, independently of the spans."""
+    sizes = {
+        (shard.device, shard.data.unsafe_buffer_pointer()): shard.data.nbytes
+        for leaf in jax.tree.leaves(tree)
+        if isinstance(leaf, jax.Array)
+        for shard in leaf.addressable_shards
+    }
+    return {
+        device: sum(size for (owner, _), size in sizes.items() if owner is device)
+        for device in {owner for owner, _ in sizes}
+    }
+
+
+def test_an_upload_reads_the_unchanged_model_arrays_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Later uploads read the arrays that came in since the previous owner."""
+    read: list[int] = []
+
+    def counted(
+        *, tree: FootprintTree, measured_ids: frozenset[int] = frozenset()
+    ) -> DeviceBufferFootprint:
+        read.extend(
+            id(leaf)
+            for leaf in jax.tree.leaves(tree)
+            if isinstance(leaf, jax.Array) and id(leaf) not in measured_ids
+        )
+        return measure_buffer_footprint(tree=tree, measured_ids=measured_ids)
+
+    def retained_generations() -> tuple[PytreeValue, ...]:
+        return (roots, (evicted,))
+
+    monkeypatch.setattr(entry_allocations_module, "measure_buffer_footprint", counted)
+    roots = tuple(jnp.full(i + 1, i, dtype=jnp.int32) for i in range(50))
+    evicted = jnp.arange(7, dtype=jnp.int32)
+    owner = replace(
+        _owner(budget=2**20).with_model_roots(roots=roots),
+        retained_generation_roots=retained_generations,
+    )
+    for index in range(3):
+        _, owner = owner.with_written(
+            value=np.arange(4, dtype=np.int32),
+            dtype=np.dtype(np.int32),
+            name=f"{index}",
+        )
+    live = owner.snapshot()
+    assert sorted(read.count(id(root)) for root in roots) == [1] * len(roots)
+    assert _buffer_bytes(tree=(roots, evicted, owner.pending)) == {
+        device: sum(stop - start for start, stop in spans)
+        for device, spans in live.spans.items()
+    }
+
+
+@pytest.mark.parametrize("supplied", [False, True])
+def test_every_entry_snapshot_of_a_call_counts_all_owned_arrays(
+    *, supplied: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In each phase of `simulate` the snapshot equals a full walk of the owner."""
+    model, params, initial = _small_grid_search_inputs(
+        execution_config=ExecutionConfig(devices=(0,), device_memory_bytes=2**30)
+    )
+    solution = model.solve(params=params, log_level="off") if supplied else None
+    original = SimulationEntryAllocations.snapshot
+    phases: list[bool] = []
+
+    def checked(self: SimulationEntryAllocations) -> DeviceBufferFootprint:
+        live = original(self)
+        owned = (
+            self.original_inputs.arrays,
+            ()
+            if self.solution is None
+            else retained_solution_buffers(solution=self.solution),
+            self.solve_input_roots(),
+        )
+        counted = {
+            device: sum(stop - start for start, stop in spans)
+            for device, spans in live.spans.items()
+        }
+        phases.append(counted == _buffer_bytes(tree=owned))
+        return live
+
+    monkeypatch.setattr(SimulationEntryAllocations, "snapshot", checked)
+    model.simulate(
+        params=params,
+        initial_conditions=initial,
+        solution=solution,
+        log_level="off",
+        seed=0,
+    )
+    assert len(phases) > 5
+    assert all(phases)
 
 
 def test_profiled_padding_refuses_before_dispatch_and_rechecks_retained_outputs(

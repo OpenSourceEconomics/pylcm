@@ -48,6 +48,7 @@ from _lcm.simulation.residency import (
 from _lcm.simulation.solution_copies import copy_solution_leaf
 from _lcm.solution.continuation_target import TransitionTargetParamsReader
 from _lcm.solution.host_values import StoredPolicies, StoredValues
+from _lcm.solution.retained_buffers import retained_solution_buffers
 from _lcm.typing import (
     FlatEdgeParams,
     FlatParams,
@@ -101,6 +102,18 @@ type _ResolvedInputs = (
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
+class _MeasuredRoots:
+    """One immutable tree of owned arrays with the memory they occupy."""
+
+    roots: FootprintTree
+    """The tree; holding it keeps the measured addresses in use."""
+    footprint: DeviceBufferFootprint
+    """The addresses of the tree's arrays."""
+    array_ids: frozenset[int]
+    """The `id` of each array of the tree; `roots` keeps them from being reused."""
+
+
+@dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
 class SimulationEntryAllocations:
     """Call-local owners of the live entry state; none is retained in a cache.
 
@@ -149,6 +162,49 @@ class SimulationEntryAllocations:
 
     solve_parameter_views: frozendict[RegimeName, FlatParams] = frozendict()
     """Call-owned root-consumer params shared by query lowering and dispatch."""
+
+    measured: frozendict[str, _MeasuredRoots] = dataclasses.field(
+        default=frozendict(), repr=False
+    )
+    """The measured trees that only another owner can change.
+
+    The next owner takes over the measurement of every tree it holds unchanged."""
+
+    def __post_init__(self) -> None:
+        """Measure every owned tree the previous owner has not measured."""
+        owned: frozendict[str, FootprintTree] = frozendict(
+            {
+                "original_inputs": self.original_inputs.arrays,
+                "model_roots": self.model_roots,
+                "stages": self.stages,
+                "pending": self.pending,
+                "foreign_copies": self.foreign_copies,
+                "grid_roots": self.grid_roots,
+                "validation_capture_roots": self.validation_capture_roots,
+                "validation_stage_roots": self.validation_stage_roots,
+            }
+        )
+        object.__setattr__(
+            self,
+            "measured",
+            frozendict(
+                {
+                    name: previous
+                    if (previous := self.measured.get(name)) is not None
+                    and previous.roots is roots
+                    else _MeasuredRoots(
+                        roots=roots,
+                        footprint=measure_buffer_footprint(tree=roots),
+                        array_ids=frozenset(
+                            id(leaf)
+                            for leaf in jax.tree.leaves(roots)
+                            if isinstance(leaf, jax.Array)
+                        ),
+                    )
+                    for name, roots in owned.items()
+                }
+            ),
+        )
 
     @property
     def process_grid_resolver(self) -> SimulationProcessGrids:
@@ -202,24 +258,30 @@ class SimulationEntryAllocations:
         return self.replaced(original_inputs=original_inputs)
 
     def snapshot(self) -> DeviceBufferFootprint:
-        """Observe original, completed and intermediate owners without allocating."""
+        """Observe original, completed and intermediate owners without allocating.
+
+        Trees that can change while this owner lives are read on each call: the
+        solution's caches, the generations a cache retains and stored values
+        whose device copies come and go. Most of their arrays are model roots, so
+        only the arrays outside the measured trees are measured.
+        """
+        measured = tuple(self.measured.values())  # noqa: MOR002 - a union of footprints
         return union_buffer_footprints(
             footprints=(
-                self.original_inputs.footprint(solution=self.solution),
+                *(roots.footprint for roots in measured),
                 measure_buffer_footprint(
                     tree=(
-                        self.model_roots,
+                        ()
+                        if self.solution is None
+                        else retained_solution_buffers(solution=self.solution),
                         self._retained_generation_roots(),
-                        tuple(self.stages.values()),  # noqa: MOR002 - buffer roots for memory accounting
-                        self.pending,
                         self.resolved_inputs,
-                        self.foreign_copies,
-                        self.grid_roots,
                         tuple(value for _, value in self.grid_bindings.values()),  # noqa: MOR002 - residency counts buffers by identity
-                        self.validation_capture_roots,
-                        self.validation_stage_roots,
                         self.process_grid_resolver.array_roots,
-                    )
+                    ),
+                    measured_ids=frozenset().union(
+                        *(roots.array_ids for roots in measured)
+                    ),
                 ),
             )
         )
