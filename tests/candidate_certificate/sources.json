@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "455e0fc989fd2ecd2d1838c13110a04d63ed645d47fc4a0696b13b362b975ce1",
+  "source_inventory_sha256": "b9dfb914393000696fb065cbff9fb482098486a938938d40622391d56e3af5db",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -118,7 +118,7 @@
     },
     {
       "path": "src/_lcm/egm/one_asset_egm_step.py",
-      "sha256": "41afc48487afb5a2ccd9b5650f583c002970f14156592939cb2d4eaca2234a34"
+      "sha256": "1614a0d314df523668cdfed12c7f459694f1096e50aec5e5a3e26d60f09dbb8e"
     },
     {
       "path": "src/_lcm/egm/outer_candidates.py",
@@ -142,7 +142,7 @@
     },
     {
       "path": "src/_lcm/egm/published_policy.py",
-      "sha256": "f4d6a48d84246b02cd48359627d73d96da31dc626f75e2bb40ade6d5ae44fe1f"
+      "sha256": "6de1cf0aced00cf3d8824a38bc103ffff8d253f4a04915799d4e484d078c853f"
     },
     {
       "path": "src/_lcm/egm/query_data.py",
@@ -178,7 +178,7 @@
     },
     {
       "path": "src/_lcm/engine.py",
-      "sha256": "0b291c6044d4fe348098a1dcb43da52042cb71a296cb43c1dbd57387cc8c8533"
+      "sha256": "17ba20c01fe0935c37dcfaaa28f77633a7b82ff92cb132a0e4707a8088da8cc7"
     },
     {
       "path": "src/_lcm/execution/abstract_program_inputs.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "f01013b2a64180c403dc9771003d3655cd78dc223569cede24f9d074ddd6e963"
+      "sha256": "64383b95e33bba55a40c10df4415b03077bfae3f289e18304a016e1c22ceefa9"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "8daaee4f836ae7e1ea0f03045469f65cc049e647291b2e38e72a77b4ecf14e51"
+      "sha256": "983f00f48308c5ba24fdaeef4fe7c158cffbfd6cbcc83d06c96959d07fe99966"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -570,7 +570,7 @@
     },
     {
       "path": "src/_lcm/solution/egm.py",
-      "sha256": "882481052dafd11f1191d75cb2d60b28c9f0ebaf857c3cef6465d52f0dcd025e"
+      "sha256": "de8939e66d78d9ea339dc8b03cac4c195641c1199930dfc0c14ead99f7a32603"
     },
     {
       "path": "src/_lcm/solution/feasibility.py",
@@ -594,7 +594,7 @@
     },
     {
       "path": "src/_lcm/solution/model_authority.py",
-      "sha256": "b80b583bad72594c52ae07c584afb2942b88a649b8bd11011e523ca3a3da1a61"
+      "sha256": "d8a3c880ce26192329b7fa155f40864ddfe69a21dc4bfb145a6dc1aabf230b3c"
     },
     {
       "path": "src/_lcm/solution/native_values.py",
@@ -602,7 +602,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "646b99050f0bbea5e288711aff72b1449904a50d5bdea2a744b36f6bf4e64bdb"
+      "sha256": "1b14f8698a2f7dbff7ba9e4848d1bbb1b66c067589c72adc530348fda98e0eda"
     },
     {
       "path": "src/_lcm/solution/negm.py",

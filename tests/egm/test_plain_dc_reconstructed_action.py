@@ -43,7 +43,7 @@ from lcm import (
     post_decision_lower_bound,
 )
 from lcm.exceptions import InvalidValueFunctionError
-from lcm.solver_api import EGM_CONTINUATION, KernelOutput
+from lcm.solver_api import EGM_CONTINUATION, KernelOutput, ResultRetention
 from lcm.solvers import DCEGM, EGM
 from lcm.typing import (
     BoolND,
@@ -412,9 +412,19 @@ def test_dc_valuation_coverage_stays_in_its_owned_masked_target_slot(
                 InvalidValueFunctionError,
                 match=r"query_coverage_missing.*child.*period 1",
             ):
-                model.solve(params=params, runtime_checks=False, log_level="off")
+                model.solve(
+                    params=params,
+                    runtime_checks=False,
+                    log_level="off",
+                    retention=ResultRetention.VALUES,
+                )
         else:
-            solution = model.solve(params=params, runtime_checks=False, log_level="off")
+            solution = model.solve(
+                params=params,
+                runtime_checks=False,
+                log_level="off",
+                retention=ResultRetention.VALUES,
+            )
             _assert_close(
                 actual=np.asarray(solution.values[0]["parent"])[..., 0],
                 expected=reference[0],

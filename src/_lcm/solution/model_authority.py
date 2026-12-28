@@ -391,6 +391,8 @@ def _snapshot_egm_policy_read(route: EGMPolicyRead) -> EGMPolicyRead:
         label="EGM row_axis_lengths_by_period",
     )
     _require_nonempty_exact_str(value=route.float_dtype, label="EGM float_dtype")
+    if route.n_nodes is not None:
+        _require_nonnegative_exact_int(value=route.n_nodes, label="EGM n_nodes")
     return replace(
         route,
         row_discrete_state_names=tuple(route.row_discrete_state_names),
@@ -418,6 +420,7 @@ def _snapshot_nbegm_policy_read(route: NBEGMPolicyRead) -> NBEGMPolicyRead:
     _require_exact_float(
         value=route.savings_lower_bound, label="NB-EGM savings_lower_bound"
     )
+    _require_nonnegative_exact_int(value=route.n_jumps, label="NB-EGM n_jumps")
     _require_exact_names(value=route.state_names, label="NB-EGM state_names")
     _require_exact_names(
         value=route.discrete_action_names, label="NB-EGM discrete_action_names"
@@ -919,6 +922,7 @@ def build_solution_authority[M: DatedGenerationMaterializer | None](  # noqa: C9
                 ) = _policy_persistence_and_template(
                     policy_read=policy_read,
                     policy_shape=policy_shape,
+                    period=period,
                     expected_replay_capability=expected_capability,
                     materializer=materializer,
                 )
@@ -1468,7 +1472,8 @@ def _nbegm_policy_artifact_layout(
 
     Leaves follow `NBEGMGridPolicy`'s flatten order: the collapsed action, then,
     with discrete actions, the branch action and value banks (branch axis
-    leading) and the branch-code matrix.
+    leading) and the branch-code matrix, else the value with its member axis, and
+    last the jump positions if the regime has any.
     """
     state_names = policy_read.state_names
     axes = _model_role_axes(
@@ -1479,7 +1484,9 @@ def _nbegm_policy_artifact_layout(
     )
     branch_axis = "pylcm:nbegm:branch"
     field_axis = "pylcm:nbegm:discrete_action_field"
-    leaf_axis_names = (
+    member_axis = "pylcm:nbegm:member"
+    jump_axis = "pylcm:nbegm:jump"
+    leaf_axis_names: tuple[tuple[str, ...], ...] = (
         (
             state_names,
             (branch_axis, *state_names),
@@ -1487,8 +1494,22 @@ def _nbegm_policy_artifact_layout(
             (branch_axis, field_axis),
         )
         if policy_read.discrete_action_names
-        else (state_names,)
+        else (state_names, (*state_names, member_axis))
     )
+    if policy_read.n_jumps:
+        other_states = tuple(
+            name for name in state_names if name != policy_read.liquid_state_name
+        )
+        leaf_axis_names = (*leaf_axis_names, (*other_states, jump_axis))
+        axes = (
+            *axes,
+            AxisAuthority(
+                name=jump_axis,
+                length=policy_read.n_jumps,
+                role=AxisRole.OTHER,
+                coordinates=tuple(range(policy_read.n_jumps)),
+            ),
+        )
     paths = () if template_snapshot is None else template_snapshot.leaf_paths
     if paths and len(paths) != len(leaf_axis_names):
         raise TypeError("An NB-EGM policy template has inconsistent leaves.")
@@ -1510,6 +1531,13 @@ def _nbegm_policy_artifact_layout(
                 length=len(policy_read.discrete_action_names),
                 role=AxisRole.OTHER,
                 coordinates=tuple(policy_read.discrete_action_names),
+            ),
+        )
+    else:
+        axes = (
+            *axes,
+            AxisAuthority(
+                name=member_axis, length=1, role=AxisRole.OTHER, coordinates=(0,)
             ),
         )
     return _ArtifactLayout(
@@ -2946,11 +2974,13 @@ def _policy_shape_and_node_count(
 ) -> tuple[tuple[int, ...] | None, int | None]:
     """Return model-owned primary-array shape and EGM trailing-node length."""
     if isinstance(policy_read, EGMPolicyRead):
-        template = regime.solution.continuation_template
-        if not isinstance(template, EGMCarry):
-            msg = "An EGM replay route has no model-owned EGM carry template."
-            raise TypeError(msg)
-        node_count = int(template.value.shape[-1])
+        node_count = policy_read.n_nodes
+        if node_count is None:
+            template = regime.solution.continuation_template
+            if not isinstance(template, EGMCarry):
+                msg = "An EGM replay route has no model-owned EGM carry template."
+                raise TypeError(msg)
+            node_count = int(template.value.shape[-1])
         return (*policy_read.row_axis_lengths_by_period[period], node_count), node_count
     if isinstance(policy_read, NBEGMPolicyRead):
         return policy_read.state_axis_lengths_by_period[period], None
@@ -3012,6 +3042,7 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
     *,
     policy_read: EGMPolicyRead | NBEGMPolicyRead | NNBEGMPolicyRead | None,
     policy_shape: tuple[int, ...] | None,
+    period: int,
     expected_replay_capability: OuterReplayCapability | None,
     materializer: M,
 ) -> tuple[
@@ -3049,6 +3080,7 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
         nbegm_template, materializer = _nbegm_policy_template(
             policy_read=policy_read,
             policy_shape=policy_shape,
+            period=period,
             materializer=materializer,
         )
         return PersistencePolicy.MODEL_VERIFIABLE, nbegm_template, materializer
@@ -3112,6 +3144,7 @@ def _nbegm_policy_template[M: DatedGenerationMaterializer | None](
     *,
     policy_read: NBEGMPolicyRead,
     policy_shape: tuple[int, ...] | None,
+    period: int,
     materializer: M,
 ) -> tuple[NBEGMGridPolicy, M]:
     """Build the NB-EGM state-grid policy template from the route's facts.
@@ -3127,9 +3160,26 @@ def _nbegm_policy_template[M: DatedGenerationMaterializer | None](
             schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
             materializer=materializer,
         )
+    jumps = None
+    if policy_read.n_jumps:
+        jump_schema = jax.ShapeDtypeStruct(
+            policy_read.jump_shape(period=period), policy_read.float_dtype
+        )
+        jumps, materializer = _materialize_authority_zeros(
+            schema=jump_schema, materializer=materializer
+        )
     if not policy_read.discrete_action_names:
+        value, materializer = _materialize_authority_zeros(
+            schema=jax.ShapeDtypeStruct((*policy_shape, 1), policy_read.float_dtype),
+            materializer=materializer,
+        )
         return (
-            NBEGMGridPolicy(action=action, state_names=policy_read.state_names),
+            NBEGMGridPolicy(
+                action=action,
+                state_names=policy_read.state_names,
+                value=value,
+                jumps=jumps,
+            ),
             materializer,
         )
     bank = jnp.broadcast_to(
@@ -3146,6 +3196,7 @@ def _nbegm_policy_template[M: DatedGenerationMaterializer | None](
                 dtype=policy_read.integer_dtype,
             ),
             discrete_action_names=policy_read.discrete_action_names,
+            jumps=jumps,
         ),
         materializer,
     )

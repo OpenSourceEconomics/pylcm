@@ -4243,9 +4243,8 @@ def _read_egm_policy_first(
     is the reported value, so value, actions and transitions all belong to the
     same (branch, action) pair. A process state between its nodes reads each
     branch from the blend of its two bracketing node rows (`_row_selections`).
-    An NB-EGM regime reads its state-grid policy instead
-    (`_read_nbegm_grid_policy`) and reports the canonical value of the emitted
-    actions.
+    An NB-EGM regime reads its state-grid policy and solved value instead
+    (`_read_nbegm_grid_policy`).
 
     Returns the actions, the reported value, and the per-agent acceptance, with
     the memory holding the read. An agent is accepted when every live branch
@@ -4391,9 +4390,10 @@ def _policy_first_body(
     """Body of `_read_egm_policy_first`, before canonical feasibility.
 
     Returns the actions, the winner's value, the read-side acceptance and the
-    unvalidated canonical evaluation of the emitted actions. An NB-EGM policy
-    publishes no value at the realized state, so its winner's value is the
-    canonical value of the emitted actions.
+    unvalidated canonical evaluation of the emitted actions. The value is the
+    solved value read with the actions. The canonical value stands in for it only
+    where an NB-EGM value has no finite read, next to a wealth node whose value
+    is minus infinity.
     """
     dtypes = dict(action_dtypes)
     if isinstance(sim_policy, NBEGMGridPolicy):
@@ -4455,9 +4455,12 @@ def _policy_first_body(
         active_agents=in_regime,
         Q_and_F=Q_and_F,
     )
-    if winner_value is None:
-        winner_value, _ = (
+    if isinstance(sim_policy, NBEGMGridPolicy):
+        canonical_value, _ = (
             evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
+        )
+        winner_value = jnp.where(
+            jnp.isfinite(winner_value), winner_value, canonical_value
         )
         read_ok &= jnp.isfinite(winner_value)
     return actions, winner_value, read_ok, evaluated
@@ -4704,17 +4707,19 @@ def _read_nbegm_grid_policy(
     flat_params: FlatRegimeParams,
     period: IntND,
     age: ScalarFloat | ScalarInt,
-) -> tuple[frozendict[ActionName, FloatND | IntND], None, BoolND]:
+) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND]:
     """Read the published NB-EGM state-grid policy at each agent's state.
 
-    The liquid state reads linearly between its two bracketing grid nodes. Every
+    The liquid state reads linearly between its two bracketing grid nodes, or, if
+    a declared jump lies between them, from the nodes on the agent's side of it
+    (`_state_grid_read`). Action and value are read with the same weights. Every
     other state axis selects its rows as `_row_selections` does, so a process
     state between its nodes blends its two bracketing node rows. With discrete
     actions, the branch whose conditional value reads largest wins and its
     conditional policy supplies the continuous action; a smooth solve publishes
-    the collapsed policy alone.
+    the collapsed policy and value alone.
 
-    Returns the actions, no read value, and the read-side acceptance: the liquid
+    Returns the actions, the solved value, and the read-side acceptance: the liquid
     state lies inside its grid, a branch is live, and the action is finite,
     positive and within the intrinsic budget
     (`action <= resources - savings_lower_bound`, up to rounding, to which the
@@ -4724,7 +4729,6 @@ def _read_nbegm_grid_policy(
     n_agents = states[read.liquid_state_name].shape[0]
     liquid = jnp.asarray(states[read.liquid_state_name])
     nodes = jnp.asarray(regime.simulation.grids[read.liquid_state_name].to_jax())
-    lo, weight = _node_bracket(nodes=nodes, values=liquid)
     surface_read = functools.partial(
         _state_grid_read,
         liquid_axis=sim_policy.state_names.index(read.liquid_state_name),
@@ -4737,20 +4741,27 @@ def _read_nbegm_grid_policy(
             ),
             states=states,
         ),
-        lo=lo,
-        weight=weight,
+        nodes=nodes,
+        liquid=liquid,
+        jumps=sim_policy.jumps,
     )
     actions: frozendict[ActionName, FloatND | IntND] = frozendict()
     live = jnp.ones((n_agents,), dtype=bool)
     if sim_policy.branch_value is None or sim_policy.branch_inner_action is None:
         action = surface_read(surface=sim_policy.action)
+        value = surface_read(
+            surface=_egm_member_value(
+                value=cast("FloatND", sim_policy.value), regime=regime
+            )
+        )
     else:
         values = jax.vmap(lambda surface: surface_read(surface=surface))(
             sim_policy.branch_value
         )
         ranked = jnp.where(jnp.isfinite(values), values, -jnp.inf)
         winner = jnp.argmax(ranked, axis=0).astype(jnp.int32)
-        live = jnp.isfinite(_take_at_winner(stacked=ranked, winner=winner))
+        value = _take_at_winner(stacked=ranked, winner=winner)
+        live = jnp.isfinite(value)
         action = _take_at_winner(
             stacked=jax.vmap(lambda surface: surface_read(surface=surface))(
                 sim_policy.branch_inner_action
@@ -4795,7 +4806,7 @@ def _read_nbegm_grid_policy(
         & (action > 0.0)
         & within_budget
     )
-    return actions, None, read_ok
+    return actions, value, read_ok
 
 
 def _state_grid_read(
@@ -4803,18 +4814,25 @@ def _state_grid_read(
     surface: FloatND,
     liquid_axis: int,
     selections: tuple[_RowSelection, ...],
-    lo: IntND,
-    weight: FloatND,
+    nodes: Float1D,
+    liquid: FloatND,
+    jumps: FloatND | None,
 ) -> FloatND:
-    """Read one state-grid surface at the agents' liquid brackets and rows.
+    """Read one state-grid surface at the agents' liquid states and rows.
 
-    Each selected row is read linearly between the liquid nodes `lo` and
-    `lo + 1` and blended by its coefficient. A term whose coefficient is zero
-    contributes nothing, not even a non-finite surface value.
+    Each selected row is read linearly on the liquid nodes `lo` and `lo + 1` and
+    blended by its coefficient. A term whose coefficient is zero contributes
+    nothing, not even a non-finite surface value. With `jumps`, every row picks
+    the nodes on the agent's side of that row's own jumps.
     """
     rows = jnp.moveaxis(surface, liquid_axis, -1)
+    lo, weight = _node_bracket(nodes=nodes, values=liquid)
     reads: tuple[FloatND, ...] = ()
     for index, coefficient in selections:
+        if jumps is not None:
+            lo, weight = _one_sided_bracket(
+                nodes=nodes, values=liquid, jumps=jumps[index]
+            )
         row_read = _weighted(coefficient=1.0 - weight, value=rows[(*index, lo)]) + (
             _weighted(coefficient=weight, value=rows[(*index, lo + 1)])
         )
@@ -4825,6 +4843,39 @@ def _state_grid_read(
             else _weighted(coefficient=coefficient, value=row_read),
         )
     return functools.reduce(jnp.add, reads)
+
+
+def _one_sided_bracket(
+    *, nodes: Float1D, values: FloatND, jumps: FloatND
+) -> tuple[IntND, FloatND]:
+    """Bracket each value by nodes on its own side of every jump.
+
+    A node or value at a jump lies above it. `jumps` holds one row of positions,
+    shared or one per value. If a jump separates a value from one of its two
+    neighbouring nodes, the weight extrapolates from the two nearest nodes on the
+    value's side, or takes the nearest one alone if a further jump or the end of
+    the grid follows it. A value with jumps on both sides has no node of its own:
+    its weight is NaN, so nothing is read for it.
+    """
+    last = nodes.shape[0] - 1
+    jumps = jnp.broadcast_to(jumps, (*values.shape, jumps.shape[-1]))
+    lo, weight = _node_bracket(nodes=nodes, values=values)
+
+    def same_side(position: IntND) -> BoolND:
+        """Whether the node exists and no jump separates it from the value."""
+        node = nodes[jnp.clip(position, 0, last)]
+        separated = (jumps <= node[..., None]) != (jumps <= values[..., None])
+        return (position >= 0) & (position <= last) & ~jnp.any(separated, axis=-1)
+
+    below, above = same_side(lo), same_side(lo + 1)
+    paired = jnp.where(below, same_side(lo - 1), same_side(lo + 2))
+    start = jnp.where(paired, jnp.where(below, lo - 1, lo + 1), lo)
+    start = jnp.where(below & above, lo, start)
+    first = nodes[start]
+    extrapolated = (values - first) / (nodes[jnp.clip(start + 1, 0, last)] - first)
+    one_sided = jnp.where(paired, extrapolated, jnp.where(below, 0.0, 1.0))
+    one_sided = jnp.where(below | above, one_sided, jnp.nan)
+    return start, jnp.where(below & above, weight, one_sided)
 
 
 def _weighted(*, coefficient: FloatND, value: FloatND) -> FloatND:

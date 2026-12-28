@@ -78,21 +78,24 @@ def _build_context(context: OracleContext) -> CoreBuildContext:
     )
 
 
-def test_the_graph_publishes_one_planned_main_program() -> None:
+def test_the_graph_publishes_a_values_program_and_its_replay_alternative() -> None:
+    """Only the program that also returns the consumption function serves replay."""
     kernel, _ = _kernel()
     graph = core_program_graph(kernel=kernel)
 
-    assert tuple(graph) == ("main",)
-    program = graph["main"]
-    assert program.disposition is CoreExecutionDisposition.PLANNED
-    assert program.disposition_reason is None
-    assert program.scope is ProgramScope.ANY
-    assert program.requirements.axes == ()
-    assert {read.source.argument for read in program.requirements.value_reads} == {
-        "next_liquid_grid",
-        "next_value",
-        "next_marginal",
+    assert {name: program.scope for name, program in graph.items()} == {
+        "main": ProgramScope.VALUES_ONLY,
+        "replay": ProgramScope.REPLAY,
     }
+    for program in graph.values():
+        assert program.disposition is CoreExecutionDisposition.PLANNED
+        assert program.disposition_reason is None
+        assert program.requirements.axes == ()
+        assert {read.source.argument for read in program.requirements.value_reads} == {
+            "next_liquid_grid",
+            "next_value",
+            "next_marginal",
+        }
 
 
 def test_main_publishes_the_value_and_a_one_row_carry() -> None:
@@ -242,7 +245,7 @@ def test_a_replay_lowers_the_program_the_solve_ran(
     monkeypatch.setattr(period_replay, "core_program_graph", record_graph)
     replay = replay_period(directory=tmp_path / f"{_REGIME}@{_PERIOD}")
 
-    assert dispositions == [CoreExecutionDisposition.PLANNED]
+    assert set(dispositions) == {CoreExecutionDisposition.PLANNED}
     assert_agrees_to_ulp(
         got=np.asarray(replay.output.value),
         expected=np.asarray(solution.values[_PERIOD][_REGIME]),

@@ -28,8 +28,10 @@ from lcm import (
     Model,
     Periods,
     Regime,
+    affine_breakpoint,
     categorical,
     fixed_transition,
+    piecewise_affine,
 )
 from lcm.persistence import load_solution, save_solution
 from lcm.solver_api import (
@@ -461,3 +463,248 @@ def test_saved_nbegm_policy_simulates_in_a_fresh_model(
 
     assert "alive" not in executed, executed
     assert_frame_equal(actual, expected)
+
+
+# A budget with a jump: resources are `wealth + 3`, plus a transfer of 1 below the
+# asset limit. Many agents save up to just below the limit to receive the transfer
+# next period, so a linear read of next period's value across the limit misses it.
+_JUMP_GRID = LinSpacedGrid(start=0.0, stop=20.0, n_points=81)
+_JUMP_DISCOUNT = 0.5
+_JUMP_BEQUEST_SLOPE = 0.125
+
+
+@piecewise_affine(
+    output="transfer",
+    variable="wealth",
+    breakpoints=(affine_breakpoint(threshold="limit", kind="jump", equality="above"),),
+)
+def _transfer(*, wealth: ContinuousState, limit: float) -> FloatND:
+    return jnp.where(wealth < limit, 1.0, 0.0)
+
+
+def _jump_resources(*, wealth: ContinuousState, transfer: FloatND) -> FloatND:
+    return wealth + 3.0 + transfer
+
+
+def _jump_work_resources(
+    *, wealth: ContinuousState, transfer: FloatND, work: DiscreteAction
+) -> FloatND:
+    return wealth + 3.0 + transfer + _WORK_INCOME * work
+
+
+def _jump_utility(*, consumption: ContinuousAction, health: DiscreteState) -> FloatND:
+    return jnp.log(consumption) - 0.1 * health
+
+
+def _jump_work_utility(
+    *, consumption: ContinuousAction, health: DiscreteState, work: DiscreteAction
+) -> FloatND:
+    return jnp.log(consumption) - 0.1 * health - _WORK_DISUTILITY * work
+
+
+def _jump_bequest(*, wealth: ContinuousState) -> FloatND:
+    return _JUMP_BEQUEST_SLOPE * wealth
+
+
+def _jump_model(
+    *, has_work: bool, execution_config: ExecutionConfig | None = None
+) -> Model:
+    """Two decision periods with the asset-limit transfer and a health state."""
+    actions: dict[str, LinSpacedGrid | DiscreteGrid] = {
+        "consumption": LinSpacedGrid(start=0.01, stop=25.0, n_points=50)
+    }
+    if has_work:
+        actions["work"] = DiscreteGrid(category_class=_Work)
+    alive = ConsumptionSavingsRegime(
+        states={
+            "wealth": _JUMP_GRID,
+            "health": DiscreteGrid(category_class=_NodeHealth),
+        },
+        actions=actions,
+        functions={
+            "transfer": _transfer,
+            "utility": _jump_work_utility if has_work else _jump_utility,
+            "resources": _jump_work_resources if has_work else _jump_resources,
+            "inverse_marginal_utility": _inverse_log_marginal,
+            "savings": _node_savings,
+        },
+        state_transitions={
+            "wealth": _node_next_wealth,
+            "health": {"alive": fixed_transition("health")},
+        },
+        liquid=LiquidMargin(
+            state="wealth",
+            action="consumption",
+            resources="resources",
+            post_decision_state="savings",
+        ),
+        solver=NBEGM(savings_grid=LinSpacedGrid(start=0.0, stop=20.0, n_points=401)),
+    )
+    return Model(
+        regimes={
+            "done": Regime(
+                states={"wealth": _JUMP_GRID}, functions={"utility": _jump_bequest}
+            ),
+            "alive": alive,
+        },
+        n_periods=3,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={"alive": {"alive": Periods(values=(0,)), "done": Periods(values=(1,))}},
+        regime_id_class=_NodeRegimeId,
+        fixed_params={"discount_factor": _JUMP_DISCOUNT},
+        execution_config=ExecutionConfig()
+        if execution_config is None
+        else execution_config,
+    )
+
+
+def _jump_simulate(
+    *,
+    model: Model,
+    wealth: np.ndarray,
+    limit: float,
+    solution: SolutionResult | None = None,
+) -> pd.DataFrame:
+    """First-period rows of healthy (`health = 0`) agents, one per wealth."""
+    frame = model.simulate(
+        params={"alive": {"transfer": {"limit": limit}}},
+        initial_conditions={
+            "wealth": jnp.asarray(wealth),
+            "health": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            "period": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            "regime_id": jnp.zeros(wealth.shape, dtype=jnp.int32),
+        },
+        solution=solution,
+        seed=0,
+        log_level="off",
+    ).to_dataframe(use_categorical_codes=True)
+    first = frame[frame["period"] == 0]
+    return first.sort_values("agent_id").reset_index(drop=True)
+
+
+def _jump_reference_value(
+    *, wealth: np.ndarray, limit: float, has_work: bool
+) -> np.ndarray:
+    """First-period value from closed-form last-decision values and a dense search.
+
+    With one decision left, consumption is `min(resources, 1 / slope)` for the
+    discounted bequest slope. The first decision maximizes over 200,001 savings
+    levels and the level just below the asset limit.
+    """
+    slope = _JUMP_DISCOUNT * _JUMP_BEQUEST_SLOPE
+    savings = np.append(np.linspace(0.0, 20.0, 200_001), limit - 1e-9)
+
+    def resources(*, at: np.ndarray, work: int) -> np.ndarray:
+        return at + 3.0 + (at < limit) + _WORK_INCOME * work
+
+    choices = (0, 1) if has_work else (0,)
+    last = np.max(
+        [
+            np.log(np.minimum(cash, 1.0 / slope))
+            + slope * np.maximum(cash - 1.0 / slope, 0.0)
+            - _WORK_DISUTILITY * work
+            for work in choices
+            for cash in (resources(at=savings, work=work),)
+        ],
+        axis=0,
+    )
+    best = np.full(wealth.shape, -np.inf)
+    for work in choices:
+        for agent, cash in enumerate(resources(at=wealth, work=work)):
+            affordable = savings < cash
+            value = (
+                np.log(cash - savings[affordable])
+                + _JUMP_DISCOUNT * last[affordable]
+                - _WORK_DISUTILITY * work
+            )
+            best[agent] = max(best[agent], value.max())
+    return best
+
+
+@pytest.mark.parametrize("has_work", [False, True])
+def test_reported_value_at_a_wealth_node_is_the_solved_value(*, has_work: bool) -> None:
+    """An agent on a node reports the solved value, also when it saves to the jump."""
+    model = _jump_model(has_work=has_work)
+    limit = 0.75
+    solution = model.solve(
+        params={"alive": {"transfer": {"limit": limit}}}, log_level="off"
+    )
+    nodes = np.asarray(_JUMP_GRID.to_jax())
+
+    first = _jump_simulate(model=model, wealth=nodes, limit=limit, solution=solution)
+
+    solved = np.asarray(solution.values[0]["alive"])[0, :, 0]
+    np.testing.assert_array_almost_equal(
+        first["value"].to_numpy(dtype=float), solved, decimal=DECIMAL_PRECISION
+    )
+    np.testing.assert_allclose(
+        solved,
+        _jump_reference_value(wealth=nodes, limit=limit, has_work=has_work),
+        atol=1e-3,
+    )
+
+
+@pytest.mark.parametrize("has_work", [False, True])
+@pytest.mark.parametrize("limit", [0.75, 0.6])
+def test_reported_value_between_nodes_stays_on_the_agents_side_of_the_jump(
+    *, has_work: bool, limit: float
+) -> None:
+    """Between two nodes no read crosses the jump, whichever side the agent is on.
+
+    The nodes are 0.25 apart. With a limit of 0.75 only the lower node lies on
+    the side of the agents at 0.55 to 0.74; with a limit of 0.6 the cell holds
+    agents on both sides.
+    """
+    wealth = np.array([0.1, 0.3, 0.55, 0.59, 0.61, 0.7, 0.74, 0.8, 1.1, 5.1, 12.4])
+
+    first = _jump_simulate(
+        model=_jump_model(has_work=has_work), wealth=wealth, limit=limit
+    )
+
+    np.testing.assert_allclose(
+        first["value"].to_numpy(dtype=float),
+        _jump_reference_value(wealth=wealth, limit=limit, has_work=has_work),
+        atol=4e-3,
+    )
+
+
+@pytest.mark.parametrize("has_work", [False, True])
+@pytest.mark.parametrize("variant", ["budget", "host", "disk", "reloaded"])
+def test_the_jump_policy_replays_alike_from_every_store(
+    *, variant: str, has_work: bool, tmp_path: Path
+) -> None:
+    """A budget, another value storage or a reloaded solution changes no result."""
+    wealth = np.array([0.1, 0.5, 0.55, 0.61, 0.7, 0.75, 0.8, 5.1])
+    limit = 0.6
+    params = {"alive": {"transfer": {"limit": limit}}}
+    source = _jump_model(
+        has_work=has_work, execution_config=ExecutionConfig(device_memory_bytes=None)
+    )
+    solution = source.solve(params=params, log_level="off")
+    expected = _jump_simulate(
+        model=source, wealth=wealth, limit=limit, solution=solution
+    )
+    restored = None
+    config = ExecutionConfig(device_memory_bytes=None)
+    if variant == "reloaded":
+        restored = load_solution(
+            path=save_solution(solution=solution, path=tmp_path / "jump.lcm")
+        )
+    elif variant == "budget":
+        config = ExecutionConfig(device_memory_bytes=2**30)
+    else:
+        config = ExecutionConfig(
+            value_storage="host" if variant == "host" else tmp_path
+        )
+
+    actual = _jump_simulate(
+        model=_jump_model(has_work=has_work, execution_config=config),
+        wealth=wealth,
+        limit=limit,
+        solution=restored,
+    )
+
+    for column in ("consumption", "value"):
+        reference = expected[column].to_numpy(dtype=float)
+        rtol, atol = invariance_tolerances(reference)
+        np.testing.assert_allclose(actual[column], reference, rtol=rtol, atol=atol)
