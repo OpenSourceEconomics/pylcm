@@ -5,6 +5,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A certainty equivalent no longer treats the next regime's shock as riskless
+
+- `Model(...)` refuses a regime with a nonlinear certainty equivalent that leads into a
+  regime reading a shock group from `shocks=` in its own period, for example in utility.
+  Before, the value of that regime was averaged over the shock first, so `solve` returned
+  a wrong value without an error. Declare the shock as an IID process state instead, for
+  example `NormalIIDProcess`. Shock groups that a regime with an endogenous-grid solver
+  reads, and shocks read only as `next_<shock>`, are not affected.
+
 ### Expectations are computed faster; the exact method is an option
 
 - **Results change slightly.** The expectation over next period's states and regimes is
