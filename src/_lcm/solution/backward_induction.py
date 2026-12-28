@@ -6196,9 +6196,9 @@ def _compile_all_functions(  # noqa: C901, PLR0912, PLR0915
 
         if budget_refusals:
             raise _CellBudgetRefusalsError(tuple(budget_refusals))
-        # A width passed over because its compile ran out of device memory may
-        # compile the next time, so such a selection does not follow from the key.
-        if selection_key is not None and not out_of_memory:
+        # Widths whose compile ran out of device memory are not tried again either:
+        # the kept ones fit, and a wide program rarely fits on a later attempt.
+        if selection_key is not None:
             cache.keep_widths(key=selection_key, widths=frozendict(admitted_widths))
 
     capture_admission: dict[

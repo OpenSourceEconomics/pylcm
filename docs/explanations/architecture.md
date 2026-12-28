@@ -502,6 +502,7 @@ concerns that the solve and simulate loops only consume:
   `workspace_planning.py` selects the widest workspace widths that fit inside it. A
   model keeps the widths its recent plans admitted, so a call with the same programs,
   budget, width policy and resident bytes evaluates each core once, at the kept width.
+  Wider candidates whose compile ran out of device memory are not tried again.
 
 ### The transfer catalogue has six kinds
 

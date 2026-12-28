@@ -386,6 +386,33 @@ def test_a_width_out_of_memory_beside_other_compiles_is_compiled_once_alone(
 
 
 @pytest.mark.usefixtures("synthetic_peaks")
+def test_a_repeated_solve_does_not_retry_a_width_that_ran_out_of_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The second solve starts at the width the first one settled on."""
+    attempts = _fail_compiles(
+        monkeypatch=monkeypatch,
+        action_widths={_ACTION_EXTENT},
+        error=jax.errors.JaxRuntimeError(_OUT_OF_MEMORY),
+    )
+    model = _model(
+        execution_config=ExecutionConfig(
+            device_memory_bytes=_fixed_owner_bytes()
+            + _ACTION_EXTENT * _BYTES_PER_ACTION
+        )
+    )
+    params = get_graph_only_params(n_periods=_N_PERIODS)
+    first = model.solve(params=params, log_level="off")
+    n_attempts = len(attempts)
+
+    second = model.solve(params=params, log_level="off")
+
+    assert n_attempts > 0
+    assert len(attempts) == n_attempts
+    jax.tree.map(np.testing.assert_array_equal, second.values, first.values)
+
+
+@pytest.mark.usefixtures("synthetic_peaks")
 def test_a_compile_error_other_than_out_of_memory_stops_the_search(
     *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
