@@ -605,8 +605,8 @@ def validate_model_inputs(
     regime_names = sorted(user_regimes.keys())
     if regime_id_fields != regime_names:
         error_messages.append(
-            f"regime_id_cls fields must match regime names.\nGot:\n"
-            "regime_id_cls fields:\n"
+            f"regime_id_class fields must match regime names.\nGot:\n"
+            "regime_id_class fields:\n"
             f"    {regime_id_fields}\n"
             "regime names:\n"
             f"    {regime_names}."

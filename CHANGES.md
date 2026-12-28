@@ -5,6 +5,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Clearer error messages
+
+- Several errors about shocks, composition actions, gates and the edges between regimes
+  now say in plain words what is wrong, in which regime, and what to change. Their
+  types and the conditions under which they are raised are the same.
+
 ### Functions and shocks cannot replace pylcm's own columns
 
 - **Some names of functions and constraints are refused (breaking).** A function or a

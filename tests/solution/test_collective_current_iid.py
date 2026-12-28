@@ -59,6 +59,9 @@ pytestmark = pytest.mark.coverage(
 )
 
 
+_UNCOMPUTED = r"need the value of regime '\w+', which cannot be computed at some state"
+
+
 @categorical(ordered=False)
 class _Regimes:
     couple: ScalarInt
@@ -598,7 +601,7 @@ def test_collective_prices_hidden_target_policy_with_original_joint_law(
         execution_config=ExecutionConfig(device_memory_bytes=None),
     )
     if observed and correlated:
-        with pytest.raises(ExecutionPlanningError, match="unresolved numerical status"):
+        with pytest.raises(ExecutionPlanningError, match=_UNCOMPUTED):
             model.solve(params={}, log_level="off", runtime_checks=False)
         return
     expected = (

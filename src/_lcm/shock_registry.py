@@ -449,6 +449,7 @@ def create_shock_registry(
                     callable_parameters=callable_parameters,
                 )
             _fail_if_shock_reads_are_unlowered(
+                regime_name=regime_name,
                 declaration=(regime, laws.get(regime_name)),
                 shock_names=frozenset(innovations)
                 - frozenset(
@@ -668,6 +669,7 @@ def _group_observed_in_part_errors(
 
 def _fail_if_shock_reads_are_unlowered(
     *,
+    regime_name: RegimeName,
     declaration: tuple[Regime, RegimeLaw | None],
     shock_names: frozenset[ShockName],
 ) -> None:
@@ -686,8 +688,10 @@ def _fail_if_shock_reads_are_unlowered(
             )
             if reads:
                 raise UnsupportedOperationError(
-                    f"Current-IID inputs {sorted(reads)!r} require "
-                    "integrated shock lowering."
+                    f"A function of regime {regime_name!r} reads {sorted(reads)!r}, "
+                    "which belongs to a shock that the regime does not draw. Add the "
+                    f"group of this shock to `shocks` of regime {regime_name!r}, or "
+                    "do not read it there."
                 )
 
 

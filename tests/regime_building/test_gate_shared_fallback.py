@@ -250,8 +250,8 @@ def test_legs_sharing_a_regime_with_different_projections_are_refused() -> None:
     """Two functions with the same body are two declarations; either may write last."""
     with pytest.raises(
         ModelInitializationError,
-        match=r"two or more legs share the same fallback regime \['single_f_ret'\]"
-        r".*Legs may share one only where",
+        match=r"two or more routes share the same fallback regime \['single_f_ret'\]"
+        r".*Routes may share one only where",
     ):
         build_model(route_form="different_functions")
 
@@ -261,7 +261,7 @@ def test_legs_sharing_a_projection_that_reads_a_parameter_are_refused() -> None:
     with pytest.raises(
         ModelInitializationError,
         match=r"share the same fallback regime \['single_f_ret'\].*'wealth'.*"
-        r"reads the parameter 'shift'",
+        r"reads the parameter 'shift', which can differ between the routes",
     ):
         build_model(route_form="free_parameter")
 

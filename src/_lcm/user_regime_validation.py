@@ -602,8 +602,8 @@ def _validate_composition_action_projection(
     )
     if not isinstance(projection, Mapping) or set(projection) != expected:
         raise RegimeInitializationError(
-            f"{context} {phase} projection must name destination states "
-            f"{sorted(expected)!r}."
+            f"{context}: `projection` must name every state that its `regime` has "
+            f"in the {phase} phase, and no others: {sorted(expected)!r}."
         )
 
 
@@ -963,17 +963,17 @@ def _validate_gated_edges(*, regime: Regime, law: RegimeLaw) -> None:
             )
         )
         if not edge.legs:
-            error_messages.append(f"{prefix}must declare at least one leg.")
+            error_messages.append(f"{prefix}must declare at least one route.")
         elif "self" in source_members:
             # The member `"self"` declares its one leg under any key.
             if len(edge.legs) != 1:
                 error_messages.append(
-                    f"{prefix}a singleton source regime must declare exactly one "
-                    f"leg (got {sorted(edge.legs)})."
+                    f"{prefix}a source regime with one member must declare "
+                    f"exactly one route (got {sorted(edge.legs)})."
                 )
         elif set(edge.legs) != set(source_members):
             error_messages.append(
-                f"{prefix}the legs must be keyed by exactly the source "
+                f"{prefix}the routes must be keyed by exactly the source "
                 f"members {sorted(source_members)}; got "
                 f"{sorted(edge.legs)}."
             )

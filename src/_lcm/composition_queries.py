@@ -1786,17 +1786,17 @@ def acting_kinds(
             context=contexts[owner], owner=owner, period=period
         ):
             readings = "; ".join(
-                f"{kind.value} after {', '.join(map(repr, sorted(sources)))}"
+                f"{'by consent' if kind is QueryKind.PARTICIPATING else 'otherwise'} "
+                f"from {', '.join(map(repr, sorted(sources)))}"
                 for kind, sources in sorted(kinds.items())
             )
             economic = period_of_step(ages=contexts[owner].ages, step=period)
             raise RegimeInitializationError(
-                f"Regime {owner!r} is entered in period {economic} by decisions "
-                f"on the composition priced at different problems ({readings}). A "
-                "regime with an available composition action that needs no consent "
-                "cannot be entered in one period both by consent, which reads it with "
-                "its composition action, and by another decision on the composition, "
-                "which reads it without."
+                f"Regime {owner!r}, which has a composition action of its own, can "
+                f"be entered in period {economic} in two ways: by consent, where its "
+                "own composition action limits what its members can choose, and by "
+                f"another composition action, where it does not ({readings}). Allow "
+                "only one of the two in a period."
             )
     return frozendict(
         {
@@ -2723,18 +2723,22 @@ def _validate_consent_context(
 ) -> None:
     """Do not omit a member or invent an ambiguous counterparty Raw channel."""
     counterparty = cast("Consent", declaration.rule).counterparty
-    if contexts[source].members != ("self",) or contexts[
-        counterparty.regime
-    ].members != ("self",):
-        raise RegimeInitializationError(
-            "Consent requires unambiguous singleton source "
-            "and counterparty Raw channels."
-        )
+    for regime in (source, counterparty.regime):
+        if contexts[regime].members != ("self",):
+            raise RegimeInitializationError(
+                f"The composition action of regime {source!r} uses `Consent`, which "
+                "joins two agents from regimes with one member each, but regime "
+                f"{regime!r} has the members {contexts[regime].members!r}."
+            )
     target = declaration.destinations["self"]
     if set(contexts[target.regime].members) != {
         target.role,
         counterparty.role,
     }:
         raise RegimeInitializationError(
-            "Consent comparisons must cover every formation-destination member."
+            f"The composition action of regime {source!r} uses `Consent`, which "
+            f"joins two agents, but its destination {target.regime!r} has the "
+            f"members {contexts[target.regime].members!r}. The roles of the two "
+            f"agents, {target.role!r} and {counterparty.role!r}, must be all its "
+            "members."
         )

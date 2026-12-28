@@ -3352,9 +3352,9 @@ def _fail_if_collective_regime_targets_unsupported(
                     f"'{target_regime_name}' (members="
                     f"{target_regime.members}), but every transition "
                     "target of a collective regime must be a collective regime "
-                    "with the identical `members` tuple (and a singleton "
-                    "regime cannot target a collective one). A singleton source "
-                    "names the role it enters this target in with "
+                    "with the identical `members` tuple (and a regime with one "
+                    "member cannot target a collective one). A source with one "
+                    "member names the role it enters this target in with "
                     "`Transition(roles=...)`; other per-member routing "
                     "across these layouts requires a `Gate` with explicit "
                     "member routes for this target."
@@ -3444,7 +3444,7 @@ def _fail_if_gated_edge_invalid(
         raise ModelInitializationError(msg)
     for leg_key in in_message_order(edge.legs):
         leg = edge.legs[leg_key]
-        leg_prefix = f"{prefix}leg '{leg_key}': "
+        leg_prefix = f"{prefix}route '{leg_key}': "
         _fail_if_target_member_invalid(
             leg_prefix=leg_prefix,
             target=target,
@@ -3583,13 +3583,11 @@ def _fail_if_gated_edge_references_inactive(
         )
         if missing_periods:
             msg = (
-                f"{prefix}reference regime '{ref_regime_name}' must be solved "
-                "in every period the edge target "
-                f"'{target_name}' is solved AND the source '{source_name}' is "
-                "solved one period earlier (so the edge's Wbar is actually "
-                f"consumed); but it is not solved in such period(s) "
-                f"{missing_periods}. A gated-edge reference V that was never "
-                "solved cannot be read."
+                f"{prefix}the fallback regime '{ref_regime_name}' must be solved "
+                f"in every period in which '{source_name}' can enter "
+                f"'{target_name}', but it is not solved in period(s) "
+                f"{missing_periods}. Change `Model(edges=...)` so that it is, or "
+                "name another fallback regime."
             )
             raise ModelInitializationError(msg)
 
@@ -3662,13 +3660,11 @@ def _fail_if_duplicate_fallback_regimes(
             params_read.update(reads)
     if duplicates:
         msg = (
-            f"{prefix}two or more legs share the same fallback regime "
-            f"{sorted(duplicates)}. Forward simulation writes each leg's "
-            "own projected fallback state into its fallback regime's "
-            "per-agent slot; legs sharing a fallback regime would have "
-            "one leg's write silently overwrite the other's for every "
-            "agent, regardless of which leg is actually selected. Give "
-            "each leg its own fallback regime. Legs may share one only where "
+            f"{prefix}two or more routes share the same fallback regime "
+            f"{sorted(duplicates)}. The simulation stores the states that each "
+            "route's projection gives in that regime, so one route would overwrite "
+            "the states of the other. Give "
+            "each route its own fallback regime. Routes may share one only where "
             "their fallbacks name the same member and the same "
             "projection function for every state, and none of those "
             "functions reads a parameter (any argument other than the "
@@ -3680,7 +3676,7 @@ def _fail_if_duplicate_fallback_regimes(
                 f"{', '.join(map(repr, params))}"
                 for state_name, params in params_read.items()
             )
-            msg += f"; here {reads_text}, which each leg binds under its own route"
+            msg += f"; here {reads_text}, which can differ between the routes"
         raise ModelInitializationError(f"{msg}.")
 
 
@@ -3700,14 +3696,14 @@ def _fail_if_target_member_invalid(
             msg = (
                 f"{leg_prefix}names target_member "
                 f"'{target_member}', but the target regime "
-                f"'{target_name}' is a singleton — drop it."
+                f"'{target_name}' has only one member. Drop `target_member`."
             )
             raise ModelInitializationError(msg)
     elif target_member is None:
         msg = (
             f"{leg_prefix}the target regime '{target_name}' is collective "
-            f"(members={target.members}); the leg must name which "
-            "component the gate-open branch takes via `target_member=...`."
+            f"(members={target.members}). Name the member that the agent becomes "
+            "when the gate is open with `target_member=...`."
         )
         raise ModelInitializationError(msg)
     elif target_member not in target.members:
@@ -3757,7 +3753,8 @@ def _fail_if_ref_invalid(
         if ref.member is not None:
             msg = (
                 f"{prefix}names member '{ref.member}', but the "
-                f"reference regime '{ref.regime}' is a singleton. Drop it."
+                f"reference regime '{ref.regime}' has only one member. Drop "
+                "`member`."
             )
             raise ModelInitializationError(msg)
     elif ref.member is None:
@@ -3947,7 +3944,6 @@ def _state_handoff_errors(
                                 state_name
                             ),
                             phase_name=phase_name,
-                            phase_reachability=phase_reachability,
                             ages=ages,
                             period=step,
                             source=source,
@@ -3992,11 +3988,6 @@ def _state_handoff_errors(
                         and target_grid.state_conditioned is None
                     ):
                         continue
-                    status = phase_reachability.edge_status(
-                        step=step,
-                        source=source,
-                        target=target,
-                    )
                     state_kind = (
                         "stochastic process"
                         if isinstance(target_grid, _ContinuousStochasticProcess)
@@ -4011,15 +4002,17 @@ def _state_handoff_errors(
                         )
                         fixes = (
                             "Define a target-specific entry law for "
-                            f"'{state_name}' on '{source}', or narrow the "
-                            "transition's static target support."
+                            f"'{state_name}' on '{source}', or remove the edge "
+                            f"'{source}' -> '{target}' at this age from "
+                            "`Model(edges=...)`."
                         )
                     else:
                         declaration = "its own `Regime(states=...)` declaration"
                         fixes = (
                             f"Declare '{state_name}' on '{source}', define a "
-                            "target-specific entry law, or narrow the "
-                            "transition's static target support."
+                            "target-specific entry law, or remove the edge "
+                            f"'{source}' -> '{target}' at this age from "
+                            "`Model(edges=...)`."
                         )
                     error_messages.append(
                         f"{phase_name} phase, "
@@ -4028,7 +4021,7 @@ def _state_handoff_errors(
                         f"source '{source}' -> "
                         f"period {period_of_step(ages=ages, step=step + 1)} "
                         f"(age {_display_age(ages=ages, period=step + 1)}), "
-                        f"target '{target}' retains a {status.name} edge. "
+                        f"target '{target}': "
                         f"'{target}' carries {state_kind} '{state_name}' from "
                         f"{declaration}, but the "
                         f"source does not carry '{state_name}' and defines no "
@@ -4133,7 +4126,6 @@ def _runtime_param_entry_error(
     source_grid: Grid | AgeSpecializedGrid | None,
     target_solve_grid: Grid | AgeSpecializedGrid | None,
     phase_name: PhaseName,
-    phase_reachability: PhaseReachability,
     ages: TimeAxis,
     period: int,
     source: RegimeName,
@@ -4153,7 +4145,6 @@ def _runtime_param_entry_error(
         source_grid: Source solve declaration on this axis, if present.
         target_solve_grid: Target solve declaration on this axis, if present.
         phase_name: Phase whose slices are being checked.
-        phase_reachability: Static graph for this phase.
         ages: The AgeGrid for the model.
         period: Period of the source regime.
         source: Regime being left.
@@ -4176,20 +4167,19 @@ def _runtime_param_entry_error(
     runtime_params = target_grid.params_to_pass_at_runtime
     if not runtime_params:
         return None
-    status = phase_reachability.edge_status(step=period, source=source, target=target)
     named = ", ".join(f"'{param}'" for param in sorted(runtime_params))
     return (
         f"{phase_name} phase, period {period} "
         f"(age {_display_age(ages=ages, period=period)}), source '{source}' -> "
         f"period {period + 1} (age {_display_age(ages=ages, period=period + 1)}), "
-        f"target '{target}' retains a {status.name} edge. The target declares "
+        f"target '{target}': the target declares "
         f"stochastic process '{state_name}', which the source does not carry, "
         f"so entering it means placing the next value on that process's own "
         f"support. That support has to be known when the model is built, but "
         f"'{state_name}' passes {named} at runtime. Fix "
         f"'{state_name}' at construction — in the process itself or through "
-        f"`Model(fixed_params=...)` — declare it on '{source}', or narrow the "
-        f"transition's static target support."
+        f"`Model(fixed_params=...)` — declare it on '{source}', or remove the "
+        f"edge '{source}' -> '{target}' at this age from `Model(edges=...)`."
     )
 
 

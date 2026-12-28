@@ -687,7 +687,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
     valued: set[tuple[int, RegimeName]] = set()
     support = schedules.support_by_phase
     value_reads = schedules.value_reads_by_phase
-    query_work: deque[tuple[str, int, RegimeName, str]] = deque()
+    query_work: deque[tuple[str, int, RegimeName, str, RegimeName]] = deque()
     queried: dict[str, set[tuple[int, RegimeName, str]]] = {
         "solution": set(),
         "simulation": set(),
@@ -705,9 +705,13 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
         return step
 
     def read_policies(
-        *, phase: str, period: int, reads: tuple[tuple[RegimeName, str], ...]
+        *,
+        phase: str,
+        period: int,
+        source: RegimeName,
+        reads: tuple[tuple[RegimeName, str], ...],
     ) -> None:
-        """Queue the composition action's reads of `period`.
+        """Queue the reads of `period` by the composition action of `source`.
 
         A composition action reads a regime of its own stage as a policy query
         at its step. It reads a regime of a later stage of its period as a
@@ -716,14 +720,14 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
         for target, kind in reads:
             occurrence = landing_step(ages=ages, step=period - 1, target=target)
             if occurrence == period:
-                query_work.append((phase, period, target, kind))
+                query_work.append((phase, period, target, kind, source))
             else:
-                requester = f"a composition action's read of '{target}'"
+                requester = f"the composition action of '{source}'"
                 work.append((False, occurrence, target, requester))
 
     while work or query_work:
         if not work:
-            phase, period, name, kind = query_work.popleft()
+            phase, period, name, kind, reader = query_work.popleft()
             if (period, name, kind) in queried[phase]:
                 continue
             if name not in terminal_regimes and (
@@ -732,7 +736,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
             ):
                 raise ModelInitializationError(
                     _unavailable_message(
-                        requester=f"a {kind} {phase} policy query",
+                        requester=f"the composition action of '{reader}'",
                         name=name,
                         period=period,
                         side="solve " if phase == "solution" else "simulate ",
@@ -743,6 +747,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
             read_policies(
                 phase=phase,
                 period=period,
+                source=name,
                 reads=policy_reads_by_phase.get(phase, {}).get(
                     (period, name, kind), ()
                 ),
@@ -789,6 +794,7 @@ def resolve_demand(  # noqa: C901, PLR0915 - shared fixed point for occupancy, v
         read_policies(
             phase=required_phase,
             period=period,
+            source=name,
             reads=policy_reads_by_phase.get(required_phase, {}).get(
                 (period, name, "Full"), ()
             ),
@@ -975,11 +981,12 @@ def _unavailable_message(
     """
     age = ages.exact_values[period]
     reason = (
-        "which is nonterminal at the last age: no next age exists"
+        "which is nonterminal at the last age: no next age exists."
         if period == step_count(ages) - 1
-        else f"where `edges` declares no {side}edge out of '{name}' at that age"
+        else f"where `edges` declares no {side}edge out of '{name}' at that age. "
+        "Declare one in `Model(edges=...)`."
     )
-    return f"{requester} requires '{name}' at age {age}, {reason}."
+    return f"{requester} requires '{name}' at age {age}, {reason}"
 
 
 def _fallbacks(

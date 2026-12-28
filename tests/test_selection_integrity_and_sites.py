@@ -198,12 +198,18 @@ def _excess() -> FloatND:
     return jnp.asarray(1.5)
 
 
+_CHECK_LAW = r"Check the law of 'working' in `Model\(edges=\.\.\.\)`\."
+
+
 @pytest.mark.parametrize(
     ("retire", "match"),
     [
-        (_nan, r"Non-finite values in regime transition probabilities from 'working'"),
-        (_negative, r"from 'working' between ages 55 and 65 contain values outside"),
-        (_excess, r"from 'working' between ages 55 and 65 contain values outside"),
+        (_nan, r"Non-finite values in .* from 'working' .*" + _CHECK_LAW),
+        (
+            _negative,
+            r"from 'working' .* contain values outside \[0, 1\]\. " + _CHECK_LAW,
+        ),
+        (_excess, r"from 'working' .* contain values outside \[0, 1\]\. " + _CHECK_LAW),
     ],
     ids=["nan", "negative", "excess"],
 )

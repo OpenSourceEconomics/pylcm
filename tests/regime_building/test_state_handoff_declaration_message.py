@@ -191,7 +191,9 @@ def test_handoff_error_names_the_declaration_the_target_carries_the_state_from(
         ModelInitializationError,
         match=(
             rf"source 'unemployed' -> .*target 'retired'.*{phrase}.*"
-            rf"no next-period value exists\. {first_fix}"
+            rf"no next-period value exists\. {first_fix}.*"
+            r"remove the edge 'unemployed' -> 'retired' at this age from "
+            r"`Model\(edges=\.\.\.\)`"
         ),
     ):
         _build_model(retired_states=retired_states, model_states=model_states)
@@ -286,7 +288,10 @@ def _provenance_handoff_message(*, carried: bool, action_name: ActionName) -> st
         _build_provenance_model(carried=carried, action_name=action_name)
     message = str(captured.value)
     assert "source 'source' ->" in message
-    assert "target 'target' retains" in message
+    assert "target 'target': 'target' carries" in message
+    assert (
+        "remove the edge 'source' -> 'target' at this age from `Model(edges=...)`"
+    ) in message
     assert "source does not carry 'x' and defines no entry law" in message
     assert "simulation phase" in message
     assert ("solution phase" in message) is not carried

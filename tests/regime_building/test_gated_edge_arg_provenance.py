@@ -1299,7 +1299,10 @@ def _make_target_state_aliases_engine_v_regimes() -> _Spec:
     src = (
         Regime(
             states={"y": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
-            state_transitions={"y": _next_y_identity, "x": {"target": _entry_x}},
+            state_transitions={
+                "y": _next_y_identity,
+                SAME_PERIOD_V_ARG: {"target": _entry_x},
+            },
             actions={"work": DiscreteGrid(category_class=Work)},
             functions={"utility": _u_src_no_param},
         ),
@@ -1382,7 +1385,8 @@ def test_target_state_aliasing_the_engine_v_arg_is_rejected() -> None:
     )
     with pytest.raises(
         ModelInitializationError,
-        match=r"(?i)engine|same_period_regime_to_V_arr|reserved",
+        match=r"argument \['same_period_regime_to_V_arr'\], a name that pylcm "
+        r"reserves for itself.*Rename the parameter of 'src' or the state of 'target'",
     ):
         _solve_fixture(
             spec=_make_target_state_aliases_engine_v_regimes(),

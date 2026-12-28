@@ -56,6 +56,11 @@ from lcm.typing import (
 )
 from tests.conftest import DECIMAL_PRECISION
 
+_UNDRAWN = (
+    r"A function of regime 'alive' reads \['eps'\], which belongs to a shock that the "
+    r"regime does not draw\. Add the group of this shock to `shocks` of regime 'alive'"
+)
+
 
 @categorical(ordered=False)
 class Status:
@@ -185,7 +190,7 @@ def _shock_utility(eps: ContinuousState) -> FloatND:
 
 def test_unlowered_physical_draw_is_not_an_ordinary_parameter() -> None:
 
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         _consumer(
             regime=Regime(functions={"utility": _shock_utility}),
             group=_group(),
@@ -328,7 +333,7 @@ def test_empty_shocks_preserves_legacy_declaration_projection() -> None:
 
 
 def test_state_law_draw_is_not_an_ordinary_parameter() -> None:
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         Model(
             n_periods=2,
             regimes={
@@ -393,7 +398,7 @@ class _CallableUtility:
 
 
 def test_callable_dataclass_draw_is_not_a_free_parameter() -> None:
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         _consumer(
             regime=Regime(functions={"utility": _CallableUtility()}), group=_group()
         )
@@ -547,7 +552,7 @@ def _shock_regime_transition(eps: ContinuousState) -> ScalarInt:
 
 def test_regime_law_draw_is_not_an_ordinary_parameter() -> None:
     """A source's ordinary transition cannot read an unbound physical draw."""
-    with pytest.raises(UnsupportedOperationError, match="integrated shock lowering"):
+    with pytest.raises(UnsupportedOperationError, match=_UNDRAWN):
         Model(
             n_periods=2,
             regimes={"alive": Regime(functions={"utility": _utility})},

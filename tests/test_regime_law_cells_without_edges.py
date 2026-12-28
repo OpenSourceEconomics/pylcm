@@ -96,5 +96,5 @@ def test_a_mass_error_without_dropped_cells_points_at_the_law() -> None:
     with pytest.raises(InvalidRegimeTransitionProbabilitiesError) as error:
         model.solve(params={}, log_level="off")
 
-    assert "Check the 'next_regime' function of the 'A' regime" in str(error.value)
-    assert "edge" not in str(error.value)
+    assert "Check the law of 'A' in `Model(edges=...)`." in str(error.value)
+    assert "no edge" not in str(error.value)

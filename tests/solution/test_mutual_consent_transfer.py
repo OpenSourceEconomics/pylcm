@@ -53,6 +53,8 @@ from lcm.typing import (
 )
 from tests.conftest import DECIMAL_PRECISION, assert_agrees_to_ulp
 
+_UNCOMPUTED = r"need the value of regime '\w+', which cannot be computed at some state"
+
 
 @categorical(ordered=False)
 class _Household:
@@ -704,7 +706,7 @@ def test_transfer_lands_members_past_a_nan_no_comparison_reads() -> None:
 def test_transfer_refuses_a_nan_the_selection_reads(*, poison: _Poisoned) -> None:
     """A NaN at the selected transfer, or one the stayer compared, is unresolved."""
     model = _model_with(regime_change=_with_poison(poison))
-    with pytest.raises(ExecutionPlanningError, match="unresolved numerical status"):
+    with pytest.raises(ExecutionPlanningError, match=_UNCOMPUTED):
         model.solve(params={}, log_level="off")
 
 

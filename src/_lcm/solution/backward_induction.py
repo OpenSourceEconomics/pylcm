@@ -2601,15 +2601,10 @@ def _reject_edge_fold_state_param_collisions(
             if engine_collisions:
                 errors.append(
                     f"The gated edge '{source_name}' -> '{target_name}' has a gate "
-                    f"or projection argument {engine_collisions} that shadows a "
-                    "reserved internal engine argument name "
-                    f"({sorted(engine_args)}). Such a name is bound as the source "
-                    "parameter / target state on one side of the solve/simulate seam "
-                    "but as the engine's value/params mapping on the other, so the "
-                    "solved `Wbar` and the simulate router would evaluate different "
-                    "gates (or crash when a source value overwrites the value "
-                    "mapping). Rename the source parameter (or the target state) so "
-                    "it does not collide with a reserved engine argument."
+                    f"or projection argument {engine_collisions}, a name that pylcm "
+                    f"reserves for itself. The reserved names are "
+                    f"{sorted(engine_args)}. Rename the parameter of '{source_name}' "
+                    f"or the state of '{target_name}'."
                 )
     if errors:
         raise ModelInitializationError(format_messages(tuple(errors)))

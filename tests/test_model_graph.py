@@ -672,8 +672,8 @@ def test_a_removed_target_the_regime_ids_do_not_name_is_refused_with_both_lists(
     with pytest.raises(
         ModelInitializationError,
         match=(
-            r"regime_id_cls fields must match regime names\.\nGot:\n"
-            r"regime_id_cls fields:\n"
+            r"regime_id_class fields must match regime names\.\nGot:\n"
+            r"regime_id_class fields:\n"
             r"    \['alpha', 'charlie', 'delta', 'realized', 'work'\]\n"
             r"regime names:\n"
             r"    \['alpha', 'bravo', 'charlie', 'delta', 'realized', 'work'\]\."
