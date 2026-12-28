@@ -191,7 +191,7 @@ def _build_model(*, with_a_safe_alternative: bool, enable_jit: bool) -> Model:
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
         regime_id_class=RegimeId if with_a_safe_alternative else LotteryOnlyRegimeId,
         enable_jit=enable_jit,
-        execution_config=ExecutionConfig(device_memory_bytes=None),
+        execution_config=ExecutionConfig(device_memory_bytes=None, arithmetic="exact"),
         initial_nodes={20: "source"},
         edges={
             "source": Transition(

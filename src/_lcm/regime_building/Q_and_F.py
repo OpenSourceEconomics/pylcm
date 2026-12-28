@@ -106,7 +106,9 @@ from _lcm.utils.counts import sum_counts
 from _lcm.utils.dispatchers import productmap
 from _lcm.utils.functools import get_union_of_args
 from _lcm.zero_safe import (
-    scaled_joint_weight,
+    Arithmetic,
+    exactly_rounded_sum,
+    joint_weight,
     sum_terms_in_value_order,
     zero_safe_weighted_term,
 )
@@ -378,7 +380,10 @@ def _terminal_parts(*, utilities_and_F: UtilitiesAndF) -> QAndFParts:
 
 
 def _sum_regime_mixture(
-    *, mixture_terms: tuple[tuple[RegimeName, FloatND, FloatND], ...], like: FloatND
+    *,
+    mixture_terms: tuple[tuple[RegimeName, FloatND, FloatND], ...],
+    like: FloatND,
+    arithmetic: Arithmetic = "fast",
 ) -> FloatND:
     """Reduce ``E[V'] = Σ p_r V_r`` without a materialized target axis.
 
@@ -409,6 +414,9 @@ def _sum_regime_mixture(
     One target needs no ordering. The network uses O(K log² K) comparisons rather
     than the prototype's quadratic bubble pass, keeping trace growth bounded.
     An empty terminal mixture is exactly ``zeros_like(like)``.
+
+    Under the exact arithmetic the contributions are summed with a single rounding
+    instead (`exactly_rounded_sum`), which is independent of their order.
     """
     contributions: list[FloatND] = []
     for _, probability, value in mixture_terms:
@@ -431,6 +439,8 @@ def _sum_regime_mixture(
 
     if not contributions:
         return jnp.zeros_like(like)
+    if arithmetic == "exact":
+        return exactly_rounded_sum(terms=tuple(contributions))
     return sum_terms_in_value_order(terms=tuple(contributions))
 
 
@@ -1246,6 +1256,7 @@ def get_Q_and_F_collective(
     certainty_equivalent: CertaintyEquivalent
     | MemberCertaintyEquivalents
     | None = None,
+    arithmetic: Arithmetic,
     co_map_state_names: tuple[StateName, ...] = (),
     continuation_functions: EconFunctionsMapping | None = None,
     gated_continuations: frozendict[RegimeName, GatedContinuationSpec] = frozendict({}),
@@ -1319,6 +1330,7 @@ def get_Q_and_F_collective(
         members: Ordered member names; fixes the trailing-axis order.
         certainty_equivalent: The regime's certainty equivalent, shared by every
             member or keyed by member, or `None` for the linear expectation.
+        arithmetic: How expectations over next period's values are computed.
         co_map_state_names: Tuple of state names co-mapped with the continuation
             V (see `get_Q_and_F`).
         continuation_functions: Function pool the continuation sub-DAG (per-target
@@ -1400,6 +1412,7 @@ def get_Q_and_F_collective(
         compute_regime_transition_probs=compute_regime_transition_probs,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
         certainty_equivalent=None,
+        arithmetic=arithmetic,
         co_map_state_names=co_map_state_names,
         n_members=n_members,
         member_certainty_equivalents=tuple(
@@ -2293,6 +2306,7 @@ def _get_compute_CE(
     compute_regime_transition_probs: RegimeTransitionFunction,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
     certainty_equivalent: CertaintyEquivalent | None,
+    arithmetic: Arithmetic,
     co_map_state_names: tuple[StateName, ...],
     n_members: int,
     member_certainty_equivalents: tuple[
@@ -2399,6 +2413,7 @@ def _get_compute_CE(
                 compute_regime_transition_probs=compute_regime_transition_probs,
                 regime_to_v_interpolation_info=regime_to_v_interpolation_info,
                 certainty_equivalent=certainty_equivalent,
+                arithmetic=arithmetic,
                 co_map_state_names=co_map_state_names,
                 n_members=n_members,
                 member_certainty_equivalents=member_certainty_equivalents,
@@ -2435,6 +2450,7 @@ def _get_compute_CE(
             n_members=n_members,
             gated_continuation=gated_continuations.get(target_regime_name),
             restore_original_layout=reduces_per_target,
+            arithmetic=arithmetic,
             allow_shock_average=reduces_per_target,
             allowed_shock_inputs=flat_param_names,
             count_raise_landings=count_raise_landings,
@@ -2512,6 +2528,7 @@ def _get_compute_CE(
         gated_scalar_arg_names=frozendict(gated_scalar_arg_names),
         reduces_per_target=reduces_per_target,
         certainty_equivalent=certainty_equivalent,
+        arithmetic=arithmetic,
         ce_flat_param_names=ce_flat_param_names,
         co_map_next_names=co_map_next_names,
         n_members=n_members,
@@ -2780,6 +2797,7 @@ class _LinearProcessEdgeExtension(_ProcessEdgeExtension):
             mixture = _sum_regime_mixture(
                 mixture_terms=tuple(terms),
                 like=_value_shaped_zero(zero=zero, n_members=edge.n_members),
+                arithmetic=edge.arithmetic,
             )
             return _normalized_regime_mixture(
                 mixture=mixture,
@@ -2984,6 +3002,8 @@ class _ComputeCE:
     """Whether each target is reduced on its own (the plain expectation)."""
     certainty_equivalent: CertaintyEquivalent | None
     """The certainty equivalent, or `None` for the plain expectation."""
+    arithmetic: Arithmetic
+    """How the probabilities of the nodes and the mixture over targets are computed."""
     ce_flat_param_names: frozendict[str, str]
     """The certainty equivalent's flat parameter names."""
     co_map_next_names: frozenset[str]
@@ -3151,6 +3171,7 @@ class _ComputeCE:
             ),
             active_regime_probs=active_regime_probs,
             as_lottery=not self.reduces_per_target,
+            arithmetic=self.arithmetic,
             zero=zero,
             n_members=self.n_members,
         )
@@ -3228,6 +3249,7 @@ class _ComputeCE:
                     shifts=target_node_shifts[target_regime_name],
                     has_stochastic_states=continuation.has_lottery_axes,
                     n_members=self.n_members,
+                    arithmetic=self.arithmetic,
                 )
                 # An impossible node is neutralized once, downstream in
                 # `_aggregate_joint_lottery`, where the concatenated weights are
@@ -3243,11 +3265,18 @@ class _ComputeCE:
                 # one scale covers this arm. Whatever spread the target's
                 # lottery had is in the node scales, and it passes through
                 # untouched.
-                weighted_nodes, product_shift = scaled_joint_weight(
-                    jnp.stack(jnp.broadcast_arrays(target_probability, node_weights))
+                weighted_nodes, product_shift = joint_weight(
+                    factors=jnp.stack(
+                        jnp.broadcast_arrays(target_probability, node_weights)
+                    ),
+                    arithmetic=self.arithmetic,
                 )
                 lottery_weights.append(weighted_nodes)
-                lottery_shifts.append(product_shift + node_shifts)
+                lottery_shifts.append(
+                    None
+                    if product_shift is None or node_shifts is None
+                    else product_shift + node_shifts
+                )
 
         # A stateless target contributes to the represented mass on either
         # route, so the linear fast path divides by the mass of *every* target
@@ -3274,6 +3303,7 @@ class _ComputeCE:
         CE = _sum_regime_mixture(
             mixture_terms=tuple(mixture_terms),
             like=_value_shaped_zero(zero=zero, n_members=self.n_members),
+            arithmetic=self.arithmetic,
         )
 
         if self.reduces_per_target and (self.period_targets or self.scalar_targets):
@@ -3431,7 +3461,7 @@ class _TargetContinuation:
     lottery_weights: Callable[..., frozendict[str, FloatND | IntND]]
     """Marginal probabilities of the target's stochastic laws."""
 
-    joint_lottery_weights: Callable[..., tuple[FloatND, IntND]]
+    joint_lottery_weights: Callable[..., tuple[FloatND, IntND | None]]
     """Outer product of the lottery marginals, over the node axes."""
 
     next_V: Callable[..., FloatND | tuple[FloatND, IntND]] | None
@@ -3561,7 +3591,7 @@ class _TargetContinuation:
         states_actions_params: QAndFKwargs,
         marginals: frozendict[str, FloatND | IntND],
         weights: FloatND,
-        shifts: IntND,
+        shifts: IntND | None,
         probability: FloatND,
         co_map_next_names: frozenset[str],
         n_members: int,
@@ -4025,6 +4055,7 @@ def _build_target_continuation(
     v_interpolation_info: VInterpolationInfo,
     co_map_state_names: tuple[StateName, ...],
     n_members: int,
+    arithmetic: Arithmetic,
     allow_shock_average: bool,
     gated_continuation: GatedContinuationSpec | None = None,
     restore_original_layout: bool = False,
@@ -4057,6 +4088,7 @@ def _build_target_continuation(
         gated_continuation: How to turn this target's stacked operand channels
             into one value per leg at the landing point, or `None` when the
             target's leaf is an ordinary value function.
+        arithmetic: How expectations over next period's values are computed.
         allow_shock_average: Whether the source uses the exact linear expectation,
             so a transition-local draw may be averaged before the certainty
             equivalent is applied. Other specifications retain draw enumeration.
@@ -4090,6 +4122,7 @@ def _build_target_continuation(
             v_interpolation_info=v_interpolation_info,
             co_map_state_names=co_map_state_names,
             source=lottery_contraction_source,
+            arithmetic=arithmetic,
             ordinary_reader=gated_continuation is None
             and _contracts_despite_counting_or_members(
                 v_interpolation_info=v_interpolation_info,
@@ -4273,6 +4306,7 @@ def _build_target_continuation(
             raise ModelInitializationError(msg)
         next_V_interpolator = get_shock_average_reader(
             plan=shock_average,
+            arithmetic=arithmetic,
             functions=functions,
             target_regime_name=target_regime_name,
             transition_plans=transition_plans,
@@ -4401,7 +4435,9 @@ def _build_target_continuation(
         ),
         lottery_weights=lottery_weights,
         joint_lottery_weights=_get_joint_weights_function(
-            regime_name=target_regime_name, variables=node_variables
+            regime_name=target_regime_name,
+            variables=node_variables,
+            arithmetic=arithmetic,
         ),
         lottery_axis_names=node_variables,
         fixed_value_axes=fixed_value_axes,
@@ -4470,6 +4506,7 @@ def _contract_target_lotteries(
     v_interpolation_info: VInterpolationInfo,
     co_map_state_names: tuple[StateName, ...],
     source: LotteryContractionSource | None,
+    arithmetic: Arithmetic,
     ordinary_reader: bool,
 ) -> tuple[
     LotteryContraction | None,
@@ -4507,6 +4544,7 @@ def _contract_target_lotteries(
         ),
         read_draws=read_draws,
         source=source,
+        arithmetic=arithmetic,
     )
     if contraction is None:
         return unchanged
@@ -4914,13 +4952,14 @@ def _scalar_target_contribution(
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     active_regime_probs: frozendict[RegimeName, FloatND],
     as_lottery: bool,
+    arithmetic: Arithmetic,
     zero: FloatND,
     n_members: int,
 ) -> tuple[
     tuple[tuple[RegimeName, FloatND, FloatND], ...],
     tuple[FloatND, ...],
     tuple[FloatND, ...],
-    tuple[IntND, ...],
+    tuple[IntND | None, ...],
     tuple[FloatND, ...],
     BoolND,
 ]:
@@ -4942,6 +4981,7 @@ def _scalar_target_contribution(
             transition probabilities.
         as_lottery: Whether a nonlinear certainty equivalent aggregates the
             continuation, so the nodes must be handed over unaggregated.
+        arithmetic: The form the nodes' weights take, see `joint_weight`.
         zero: Zero at the shape and dtype the mass accumulates in — the caller's
             cell shape, which the sign flags are shaped after as well.
         n_members: Length of the trailing member axis, which a lottery node
@@ -4949,7 +4989,8 @@ def _scalar_target_contribution(
 
     Returns:
         Tuple of the linear mixture terms, the lottery values, their weights,
-        the base-two scale each weight arm carries, these targets'
+        the base-two scale each weight arm carries (`None` for plain weights),
+        these targets'
         probabilities, which the caller sums into the mass with every other
         target's, and whether any of them is negative.
 
@@ -4957,7 +4998,7 @@ def _scalar_target_contribution(
     mixture_terms: list[tuple[RegimeName, FloatND, FloatND]] = []
     values: list[FloatND] = []
     weights: list[FloatND] = []
-    shifts: list[IntND] = []
+    shifts: list[IntND | None] = []
     has_negative_probability = jnp.zeros(jnp.shape(zero), dtype=bool)
     for target_regime_name in scalar_targets:
         scalar_V = next_regime_to_V_arr[target_regime_name]
@@ -4981,8 +5022,9 @@ def _scalar_target_contribution(
             # every other arm does too, and the joint aggregator reads the pair.
             node = jnp.reshape(scalar_V, (-1, n_members))
             values.append(node)
-            weighted_nodes, shift = scaled_joint_weight(
-                jnp.stack([jnp.broadcast_to(prob, jnp.shape(node)[:1])])
+            weighted_nodes, shift = joint_weight(
+                factors=jnp.stack([jnp.broadcast_to(prob, jnp.shape(node)[:1])]),
+                arithmetic=arithmetic,
             )
             weights.append(weighted_nodes)
             shifts.append(shift)
@@ -5027,7 +5069,7 @@ def _expected_continuation_over_nodes(
     *,
     values: FloatND,
     weights: FloatND,
-    shifts: IntND,
+    shifts: IntND | None,
     n_members: int,
 ) -> FloatND:
     """Reduce one target's continuation over its lottery nodes.
@@ -5051,8 +5093,8 @@ def _expected_continuation_over_nodes(
     Args:
         values: Next period's value at this target's lottery nodes, the node
             axes leading and the member axis trailing.
-        weights: The nodes' scaled joint weights, one per node.
-        shifts: Each node's own base-two scale.
+        weights: The nodes' joint weights, one per node.
+        shifts: Each node's own base-two scale, or `None` for plain weights.
         n_members: Length of the trailing member axis.
 
     Returns:
@@ -5065,7 +5107,7 @@ def _expected_continuation_over_nodes(
             zero_safe_average(
                 a=values[..., member].reshape(-1),
                 weights=jnp.asarray(weights).reshape(-1),
-                shifts=jnp.asarray(shifts).reshape(-1),
+                shifts=None if shifts is None else jnp.asarray(shifts).reshape(-1),
             )
             for member in range(n_members)
         ],
@@ -5077,10 +5119,11 @@ def _as_lottery(
     *,
     values: FloatND,
     weights: FloatND,
-    shifts: IntND,
+    shifts: IntND | None,
     has_stochastic_states: bool,
     n_members: int,
-) -> tuple[FloatND, Float1D, IntND]:
+    arithmetic: Arithmetic,
+) -> tuple[FloatND, Float1D, IntND | None]:
     """Flatten one target regime's continuation into a unit-mass lottery.
 
     The nodes stay scaled pairs. Dividing them by their mass as plain numbers
@@ -5099,18 +5142,33 @@ def _as_lottery(
         values: Next period's value at this target's stochastic nodes.
         weights: Joint weights over those nodes; ignored when the target has
             no stochastic states.
-        shifts: Each node's own base-two scale; ignored likewise.
+        shifts: Each node's own base-two scale, or `None` for plain weights;
+            ignored likewise.
         has_stochastic_states: Whether the target's transition draws stochastic
             states.
         n_members: Length of the trailing member axis, which every node keeps.
+        arithmetic: The form the weights take, see `joint_weight`.
 
     Returns:
         Tuple of the flattened values, their probabilities' coefficients, and
-        the scale each coefficient carries. The probabilities sum to one — or
+        the scale each coefficient carries, or `None` for plain weights. The
+        probabilities sum to one — or
         to zero for a target whose weights carry no mass at all.
 
     """
     flat_values = jnp.reshape(values, (-1, n_members))
+    if has_stochastic_states and shifts is None:
+        flat_weights = jnp.ravel(weights)
+        mass = jnp.sum(flat_weights)
+        normalized, _ = joint_weight(
+            factors=jnp.stack(
+                jnp.broadcast_arrays(
+                    flat_weights, 1.0 / jnp.where(mass > 0.0, mass, 1.0)
+                )
+            ),
+            arithmetic=arithmetic,
+        )
+        return flat_values, normalized, None
     if has_stochastic_states:
         coefficients, node_shifts = normalized_scaled_weights(
             coefficients=jnp.ravel(weights), shifts=jnp.ravel(jnp.asarray(shifts))
@@ -5118,7 +5176,11 @@ def _as_lottery(
         return flat_values, coefficients, node_shifts
     n_nodes = flat_values.shape[0]
     uniform = jnp.full((n_nodes,), 1.0 / n_nodes, dtype=flat_values.dtype)
-    return flat_values, uniform, jnp.zeros((n_nodes,), dtype=jnp.int32)
+    return (
+        flat_values,
+        uniform,
+        None if arithmetic == "fast" else jnp.zeros((n_nodes,), dtype=jnp.int32),
+    )
 
 
 def _get_arg_names_of_Q_and_F(
@@ -5149,7 +5211,8 @@ def _get_joint_weights_function(
     *,
     regime_name: RegimeName,
     variables: tuple[TransitionFunctionName, ...],
-) -> Callable[..., tuple[FloatND, IntND]]:
+    arithmetic: Arithmetic,
+) -> Callable[..., tuple[FloatND, IntND | None]]:
     """Get function that calculates the joint weights over one group of laws.
 
     This function takes the weights of the individual variables and multiplies
@@ -5164,15 +5227,17 @@ def _get_joint_weights_function(
         regime_name: Name of the target regime.
         variables: Ordered unqualified `next_<state>` names whose weights to
             multiply, in the order their axes appear on the value surface.
+        arithmetic: The form the joint weights take, see `joint_weight`.
 
     Returns:
         A function that computes the outer product of the variables' weights,
-        each node with the base-two scale its own product needed.
+        each node with the base-two scale its own product needed, or with `None`
+        for plain weights.
 
     """
     arg_names = [f"weight_{regime_name}__{key}" for key in variables]
 
-    _outer = _OuterJointWeights(arg_names=tuple(arg_names))
+    _outer = _OuterJointWeights(arg_names=tuple(arg_names), arithmetic=arithmetic)
     variables = tuple(arg_names)
     return productmap(
         func=_outer, variables=variables, batch_sizes=frozendict.fromkeys(variables, 0)
@@ -5186,6 +5251,9 @@ class _OuterJointWeights:
     arg_names: tuple[ReferenceName, ...]
     """The `weight_<target>__next_<state>` names, one per lottery axis."""
 
+    arithmetic: Arithmetic
+    """The form the weights take, see `joint_weight`."""
+
     def __post_init__(self) -> None:
         _publish_signature(
             target=self,
@@ -5195,18 +5263,24 @@ class _OuterJointWeights:
         )
 
     @no_type_check
-    def __call__(self, **kwargs: Float1D) -> tuple[FloatND, IntND]:
+    def __call__(self, **kwargs: Float1D) -> tuple[FloatND, IntND | None]:
         # One factor per stochastic axis. Their product is the node's
-        # probability, and it comes back with its own scale rather than as a
-        # plain float, because a product below the normal range is not
-        # something a float can carry through a fused region here.
+        # probability. A product below the normal range is not something a float
+        # can carry through a fused region here; `joint_weight` keeps such a
+        # node possible in either arithmetic.
         if not kwargs:
             # The empty product is the certain event. Building it from an
             # empty factor array would close a zero-size array into the
             # program, and the CPU compiler crashes on a zero-size operand of
             # the `shard_map` that splits agents over devices.
-            return jnp.ones(()), jnp.zeros((), dtype=jnp.int32)
-        return scaled_joint_weight(jnp.array(list(kwargs.values())))  # noqa: MOR002 - factors of one product
+            return (
+                jnp.ones(()),
+                None if self.arithmetic == "fast" else jnp.zeros((), dtype=jnp.int32),
+            )
+        return joint_weight(
+            factors=jnp.array(list(kwargs.values())),  # noqa: MOR002 - factors of one product
+            arithmetic=self.arithmetic,
+        )
 
 
 def _get_U_and_F(
@@ -5408,7 +5482,7 @@ def _aggregate_joint_lottery(
     certainty_equivalent: CertaintyEquivalent,
     lottery_values: tuple[FloatND, ...],
     lottery_weights: tuple[FloatND, ...],
-    lottery_shifts: tuple[IntND, ...],
+    lottery_shifts: tuple[IntND | None, ...],
     ce_flat_param_names: frozendict[str, str],
     states_actions_params: QAndFKwargs,
 ) -> FloatND:
@@ -5420,7 +5494,8 @@ def _aggregate_joint_lottery(
         lottery_weights: Tuple of per-target node weights, already scaled by
             the target's regime-transition probability.
         lottery_shifts: Each target's own base-two scale, so the arms can be
-            read against one another.
+            read against one another, or `None` for each when the weights are
+            plain; `aggregate` then reduces the lottery.
         ce_flat_param_names: Mapping of certainty-equivalent argument names to
             their flat parameter names.
         states_actions_params: Mapping of states, actions, age, period, and flat
@@ -5438,24 +5513,28 @@ def _aggregate_joint_lottery(
     # spread fits into, and no scale fits a lottery whose rarest node is
     # further below its likeliest than the format is wide.
     coefficients = jnp.concatenate(lottery_weights)
+    values = _values_without_impossible_nodes(values=values, weights=coefficients)
+    # The params template types every certainty-equivalent parameter as a
+    # float, so its runtime values are already float arrays.
+    params = frozendict(
+        {
+            arg: jnp.asarray(states_actions_params[flat_name])
+            for arg, flat_name in ce_flat_param_names.items()
+        }
+    )
+    scales = tuple(shift for shift in lottery_shifts if shift is not None)
+    if not scales:
+        return certainty_equivalent.aggregate(
+            values=values, weights=coefficients, params=params
+        )
     shifts = jnp.concatenate(
         [
             jnp.broadcast_to(jnp.asarray(s), jnp.asarray(w).shape).astype(jnp.int32)
-            for w, s in zip(lottery_weights, lottery_shifts, strict=True)
+            for w, s in zip(lottery_weights, scales, strict=True)
         ]
     )
     return certainty_equivalent.aggregate_scaled(
-        values=_values_without_impossible_nodes(values=values, weights=coefficients),
-        coefficients=coefficients,
-        shifts=shifts,
-        # The params template types every certainty-equivalent parameter as a
-        # float, so its runtime values are already float arrays.
-        params=frozendict(
-            {
-                arg: jnp.asarray(states_actions_params[flat_name])
-                for arg, flat_name in ce_flat_param_names.items()
-            }
-        ),
+        values=values, coefficients=coefficients, shifts=shifts, params=params
     )
 
 

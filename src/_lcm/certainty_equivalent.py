@@ -27,7 +27,7 @@ from _lcm.probability import (
     without_derivative,
 )
 from _lcm.utils.functools import get_union_of_args
-from _lcm.zero_safe import scaled_lottery_mean, zero_safe_weighted_term
+from _lcm.zero_safe import plain_lottery_mean, scaled_lottery_mean
 from lcm.exceptions import (
     RegimeInitializationError,
 )
@@ -46,6 +46,9 @@ class CertaintyEquivalent(ABC):
 
     `aggregate` reduces the whole joint continuation lottery in one piece,
     because a transform has to be applied before any expectation is taken.
+    `aggregate_scaled` does the same for weights that carry their own scales. A
+    model with `ExecutionConfig(arithmetic="fast")`, the default, calls
+    `aggregate`; `"exact"` and `FactoredGridSearch` call `aggregate_scaled`.
     `LinearExpectation` needs no transform, so the engine reduces each target
     regime on its own instead and never materializes the joint lottery; its
     `aggregate` states the same quantity and serves as the reference that
@@ -75,7 +78,8 @@ class CertaintyEquivalent(ABC):
 
         Args:
             values: Continuation values of the lottery along the last axis.
-            weights: Nonnegative weights over `values`.
+            weights: Nonnegative weights over `values`. The engine passes a
+                probability too small for the dtype as the smallest normal number.
             params: Mapping of the runtime parameter names in `param_names`
                 to their values.
 
@@ -191,15 +195,11 @@ class LinearExpectation(CertaintyEquivalent):
         # where a backend that flushes it would turn a rare node's `-inf` into
         # `0 * -inf` and take the whole lottery down as NaN. No power of two
         # reaches a weight of exactly zero, so the node that cannot occur is
-        # still annihilated by the term itself — the scale is accounted for by
-        # that point, so this is its cheap branch.
-        weights = rescaled_lottery_weights(weights=weights)
-        return jnp.sum(
-            zero_safe_weighted_term(
-                weight=weights, value=values, subnormal_is_accounted_for=True
-            ),
-            axis=-1,
-        ) / jnp.sum(weights, axis=-1)
+        # still annihilated by the mean itself.
+        mean, _ = plain_lottery_mean(
+            values=values, weights=rescaled_lottery_weights(weights=weights)
+        )
+        return mean
 
     @beartype(conf=PARAMS_CONF)
     def aggregate_scaled(
@@ -345,12 +345,12 @@ class QuasiArithmeticMean(CertaintyEquivalent):
         transformed = self.transform(
             value=safe_values, **_args_for(func=self.transform, params=params)
         )
-        weight_sum = jnp.sum(weights, axis=-1)
-        return self.inverse(
-            value=jnp.sum(jnp.where(live, weights * transformed, 0.0), axis=-1)
-            / weight_sum,
-            **_args_for(func=self.inverse, params=params),
+        # A sum of finite transformed values that overflows is NaN here, which
+        # `inverse` could otherwise map to an ordinary number.
+        mean, _ = plain_lottery_mean(
+            values=jnp.where(live, transformed, 0.0), weights=weights
         )
+        return self.inverse(value=mean, **_args_for(func=self.inverse, params=params))
 
     @beartype(conf=PARAMS_CONF)
     def aggregate_scaled(

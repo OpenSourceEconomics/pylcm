@@ -27,9 +27,10 @@ import numpy as np
 import pytest
 
 from _lcm.utils.logging import LogLevel
-from _lcm.zero_safe import zero_safe_weighted_term
+from _lcm.zero_safe import Arithmetic, zero_safe_weighted_term
 from lcm import (
     AgeGrid,
+    ExecutionConfig,
     Model,
     NormalIIDProcess,
     PowerMean,
@@ -104,6 +105,7 @@ def _model(
     rare_payoff: Callable[..., FloatND] = _finite_rare_payoff,
     certainty_equivalent: CertaintyEquivalent | None = None,
     rare_carries_a_process: bool = True,
+    arithmetic: Arithmetic = "fast",
 ) -> Model:
     """A source choosing between a common target and a rare one.
 
@@ -139,6 +141,7 @@ def _model(
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
         regime_id_class=_RegimeId,
         initial_nodes={20: "source"},
+        execution_config=ExecutionConfig(arithmetic=arithmetic),
     )
 
 
@@ -315,6 +318,7 @@ def test_a_user_written_certainty_equivalent_prices_a_weight_the_dtype_cannot_us
             transform=_reciprocal,
             inverse=_reciprocal,
         ),
+        arithmetic="exact",
     )
 
     value = np.longdouble(np.asarray(_source_value(model=model)))

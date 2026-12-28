@@ -442,7 +442,9 @@ from lcm.exceptions import ExecutionPlanningError, PyLCMError
 - **`InvalidValueFunctionError`**: The value function array contains NaN at a given age
   and regime. The message lists common causes and a diagnostic summary showing NaN
   fractions per intermediate (U, E[V], Q) and per state dimension. A debug snapshot is
-  saved automatically when `log_path` is set.
+  saved automatically when `log_path` is set. If your values are close to the largest
+  number of the dtype, the expectation may have overflowed; see
+  [Choose between fast and exact expectations](tuning.md#choose-between-fast-and-exact-expectations).
 
 - **`InvalidRegimeTransitionProbabilitiesError`**: Regime transition probabilities are
   non-finite, outside [0, 1], don't sum to 1, or assign positive probability to an

@@ -29,7 +29,7 @@ The contracted table $\\tilde V$ replaces the draw's axis of $V'$ by one row per
 node of the SOURCE's grid of `<state>`, which may differ from the target's. The
 continuation then reads it at the current node instead of mapping over the draw,
 so the sum over $z'$ leaves the action loop. Each row is reduced with
-`zero_safe_average` over weights scaled by `scaled_joint_weight`, the arithmetic
+`zero_safe_average` over weights formed by `joint_weight`, the arithmetic
 the per-node expectation uses, so a node of zero probability still drops out
 rather than multiplying a non-finite value. The mean is held between its
 smallest and largest live value, so a draw summed on its own at near-maximal
@@ -81,7 +81,7 @@ from _lcm.typing import (
     TransitionFunction,
     TransitionFunctionName,
 )
-from _lcm.zero_safe import scaled_joint_weight
+from _lcm.zero_safe import Arithmetic, joint_weight
 from lcm.exceptions import GridInitializationError
 from lcm.grids import DiscreteGrid
 from lcm.typing import (
@@ -158,6 +158,9 @@ class ContractedLottery:
     weights: StochasticWeightsFunction
     """The draw's marginal over the target's nodes, at one current value."""
 
+    arithmetic: Arithmetic
+    """How the mean over the draw's nodes is computed."""
+
     weight_arg_names: tuple[ReferenceName, ...]
     """The arguments `weights` reads: the state, the period, the age, parameters."""
 
@@ -211,7 +214,10 @@ class ContractedLottery:
             # rows being stored apart.
             row = self.weights(**invariant)[self.weight_name]
             single = _contract_rows(
-                values=values, rows=jnp.expand_dims(row, 0), axis=self.axis
+                values=values,
+                rows=jnp.expand_dims(row, 0),
+                axis=self.axis,
+                arithmetic=self.arithmetic,
             )
             shape = list(single.shape)
             shape[self.axis] = len(self.source_nodes)
@@ -223,7 +229,9 @@ class ContractedLottery:
             ]
 
         rows = jax.vmap(_row)(self.source_node_array)
-        return _contract_rows(values=values, rows=rows, axis=self.axis)
+        return _contract_rows(
+            values=values, rows=rows, axis=self.axis, arithmetic=self.arithmetic
+        )
 
 
 @dataclass(frozen=True, kw_only=True, eq=False)
@@ -388,6 +396,7 @@ def plan_lottery_contraction(
     received_state_names: tuple[StateName, ...],
     read_draws: frozenset[TransitionFunctionName],
     source: LotteryContractionSource,
+    arithmetic: Arithmetic,
 ) -> LotteryContraction | None:
     """Return the draws toward one target that can be summed into its value array.
 
@@ -402,6 +411,7 @@ def plan_lottery_contraction(
         read_draws: The target's draws that some law reads, directly or through
             helpers, so that they move a coordinate.
         source: The source regime's state grids and action names.
+        arithmetic: How the mean over a draw's nodes is computed.
 
     Returns:
         The contraction, or `None` when no draw qualifies.
@@ -427,6 +437,7 @@ def plan_lottery_contraction(
                 received_state_names=received_state_names,
                 read_draws=read_draws,
                 source=source,
+                arithmetic=arithmetic,
             )
         )
         is not None
@@ -455,6 +466,7 @@ def _plan_one_lottery(
     received_state_names: tuple[StateName, ...],
     read_draws: frozenset[TransitionFunctionName],
     source: LotteryContractionSource,
+    arithmetic: Arithmetic,
 ) -> ContractedLottery | None:
     """Return one draw's contraction, or `None` when a condition fails."""
     info = plan.lotteries[law_name]
@@ -499,6 +511,7 @@ def _plan_one_lottery(
         source_nodes=source_nodes,
         is_discrete=isinstance(source_grid, DiscreteGrid),
         weights=weights,
+        arithmetic=arithmetic,
         weight_arg_names=weight_arg_names,
     )
     if lottery.reads_process_value and not source.current_values_on_nodes:
@@ -527,13 +540,16 @@ def _is_pure_index(
     )
 
 
-def _contract_rows(*, values: FloatND, rows: FloatND, axis: int) -> FloatND:
+def _contract_rows(
+    *, values: FloatND, rows: FloatND, axis: int, arithmetic: Arithmetic
+) -> FloatND:
     """Replace `axis` of `values` by one weighted mean per row of `rows`.
 
     Args:
         values: The value array, the draw's target nodes along `axis`.
         rows: One weight vector over the target nodes per output row.
         axis: The draw's axis.
+        arithmetic: How each mean is computed.
 
     Returns:
         The array with `axis` holding one mean per row of `rows`.
@@ -542,11 +558,15 @@ def _contract_rows(*, values: FloatND, rows: FloatND, axis: int) -> FloatND:
     moved = jnp.moveaxis(values, axis, -1)
     last = moved.ndim - 1
 
+    def _node_weight(weight: FloatND) -> tuple[FloatND, IntND | None]:
+        return joint_weight(factors=jnp.expand_dims(weight, 0), arithmetic=arithmetic)
+
     def _average(row: FloatND) -> FloatND:
-        # Each node's weight carries its own base-two scale, exactly as a node of
-        # the joint lottery does, so a rare node against a large value and an
-        # ordinary node against a near-maximal one both stay inside the format.
-        coefficients, shifts = jax.vmap(_scaled_node_weight)(row)
+        # Under the exact arithmetic each node's weight carries its own base-two
+        # scale, exactly as a node of the joint lottery does, so a rare node
+        # against a large value and an ordinary node against a near-maximal one
+        # both stay inside the format.
+        coefficients, shifts = jax.vmap(_node_weight)(row)
         mean = zero_safe_average(
             a=moved, weights=coefficients, shifts=shifts, axis=last
         )
@@ -563,11 +583,6 @@ def _contract_rows(*, values: FloatND, rows: FloatND, axis: int) -> FloatND:
 
     contracted = jax.vmap(_average, out_axes=-1)(rows)
     return jnp.moveaxis(contracted, -1, axis)
-
-
-def _scaled_node_weight(weight: FloatND) -> tuple[FloatND, IntND]:
-    """Return one node's weight as a coefficient and its base-two scale."""
-    return scaled_joint_weight(jnp.expand_dims(weight, 0))
 
 
 def _static_source_nodes(

@@ -5,6 +5,26 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Expectations are computed faster; the exact method is an option
+
+- **Results change slightly.** The expectation over next period's states and regimes is
+  now a plain weighted sum in regimes solved by `GridSearch` and in every simulation
+  that chooses on the action grid. The last digits of values can change, and so can a
+  choice between two actions that are equally good up to rounding. This takes less time
+  and memory.
+- `ExecutionConfig(arithmetic="exact")` selects the previous method, which works for
+  values close to the largest number of the dtype. `solve` and `simulate` use the same
+  setting.
+- If the plain sum of finite values overflows, `solve` and `simulate` stop with
+  `InvalidValueFunctionError`, which names this option.
+- As before, a state with value `-inf` that can occur makes the expectation `-inf`,
+  however small its probability, and a state with probability zero is ignored.
+- The exact method is more accurate than before if large gains and losses cancel. This
+  also holds for a certainty equivalent in `FactoredGridSearch`.
+- A certainty equivalent that you wrote yourself is now called through `aggregate` by
+  default, and through `aggregate_scaled` with `arithmetic="exact"` and in
+  `FactoredGridSearch`.
+
 ### Grid points are the round numbers you write
 
 - **Results change slightly.** The points of `LinSpacedGrid`, `LogSpacedGrid`,

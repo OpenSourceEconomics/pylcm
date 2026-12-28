@@ -469,7 +469,7 @@ def _simulation_chunk_profile_key(
       that leaves every covered shape untouched (extremely unlikely given how
       regimes are constructed) would not be distinguished by this key.
     """
-    version = 8  # bump when any component below changes meaning
+    version = 9  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
         frozenset(regimes),
@@ -509,6 +509,7 @@ def _simulation_chunk_profile_key(
         tuple((device.platform, device.id) for device in runtime.agent_devices),
         runtime.enable_jit,
         runtime.execution.simulation_sharding,
+        runtime.execution.arithmetic,
         runtime.execution.device_ids,
         runtime.execution.device_memory_bytes,
     )

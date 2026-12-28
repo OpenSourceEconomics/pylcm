@@ -96,6 +96,7 @@ def test_landing_counts_follow_named_checks(*, live: bool) -> None:
         gated_scalar_arg_names=frozendict({"a": (), "z": ()}),
         reduces_per_target=True,
         certainty_equivalent=None,
+        arithmetic="fast",
         ce_flat_param_names=frozendict(),
         co_map_next_names=frozenset(),
         n_members=1,

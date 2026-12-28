@@ -20,6 +20,7 @@ import numpy as np
 from lcm import (
     AgeGrid,
     DiscreteGrid,
+    ExecutionConfig,
     Model,
     Regime,
     StochasticTransition,
@@ -141,6 +142,7 @@ def _model(*, node_is_reachable: bool = True) -> Model:
         ages=AgeGrid(start=20, inclusive_stop=21, step="Y"),
         regime_id_class=_RegimeId,
         initial_nodes={20: "alive"},
+        execution_config=ExecutionConfig(arithmetic="exact"),
     )
 
 

@@ -3379,7 +3379,8 @@ def _rare_node_values(
             )
         },
         certainty_equivalent=certainty_equivalent if on_model else LinearExpectation(),
-        execution_config=ExecutionConfig(device_memory_bytes=None),
+        # `GridSearch`'s fast sum cannot hold the rare probability `p**2`.
+        execution_config=ExecutionConfig(device_memory_bytes=None, arithmetic="exact"),
         enable_jit=enable_jit,
     )
     values = model.solve(

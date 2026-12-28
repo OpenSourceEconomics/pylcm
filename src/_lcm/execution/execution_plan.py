@@ -25,6 +25,7 @@ from _lcm.execution.value_transfer import TransferCost, TransferOperationClass
 from _lcm.typing import JSONValue, RegimeName, StateName
 from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages
+from _lcm.zero_safe import Arithmetic
 from lcm.exceptions import ExecutionPlanningError
 from lcm.execution import (
     AxisWidth,
@@ -107,6 +108,9 @@ class ResolvedExecution:
 
     continuous_sharded_state: StateName | None = None
     """Internal capability set only after Model validates continuous GridSearch."""
+
+    arithmetic: Arithmetic = "fast"
+    """How expectations over next period's values are computed."""
 
     donate_buffers: bool = True
     """Whether eligible solve inputs may be donated to a compiled executable."""
@@ -419,6 +423,7 @@ def resolve_execution_config(
         halve_on_materialised_gather=config.halve_on_materialised_gather,
         width_search=config.width_search,
         simulation_sharding=config.simulation_sharding,
+        arithmetic=config.arithmetic,
         invariant_block_widths=frozendict(config.invariant_block_widths),
         invariant_block_schedule=config.invariant_block_schedule,
         value_storage=config.value_storage,

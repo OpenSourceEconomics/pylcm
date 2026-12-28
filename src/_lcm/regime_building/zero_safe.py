@@ -150,19 +150,16 @@ float32 — and, at a genuine knife-edge, even a float64 — difference can stil
 flip an ill-conditioned NEAR-tie in the downstream argmax / IR comparison. That
 is a near-tie, NOT an equality: the exact value has a unique correctly-rounded
 representative, and the reduction error can land on the wrong side of it. Run
-the collective core in float64 to shrink this to a float64-knife-edge event;
-deterministic resolution AT a genuine knife-edge would require
-correctly-rounded/compensated summation, which is not implemented.
+the collective core in float64 to shrink this to a float64-knife-edge event, or
+select `ExecutionConfig(arithmetic="exact")`, under which the mixture is summed
+by `exactly_rounded_sum`, with one rounding.
 """
 
 import jax
 import jax.numpy as jnp
 
 from _lcm.probability import without_derivative
-from _lcm.zero_safe import (
-    scaled_lottery_mean,
-    zero_safe_weighted_term,
-)
+from _lcm.zero_safe import plain_lottery_mean, scaled_lottery_mean
 from lcm.typing import FloatND, IntND
 
 
@@ -180,18 +177,18 @@ def zero_safe_average(
     (`Q_and_F.py`).
 
     `shifts` carries the base-two scale each weight is held at — a node's
-    probability is `weights * 2**-shift` — as `scaled_joint_weight` now
-    returns one scale per node rather than one for the whole lottery. Weights
-    from different nodes are therefore not comparable as plain floats, and a
-    reduction that ignored the scales would weight the nodes by their
-    coefficients alone, valuing a near-impossible node as an even chance.
+    probability is `weights * 2**-shift` — as `joint_weight` returns it under the
+    exact arithmetic, one scale per node. Weights from different nodes are
+    therefore not comparable as plain floats, and a reduction that ignored the
+    scales would weight the nodes by their coefficients alone, valuing a
+    near-impossible node as an even chance.
 
     It has **no default**, following upstream's rule that a coefficient cannot
     be supplied without its scale: a caller states either the scales or `None`,
-    and no call can leave the question unasked. `None` means every weight is
-    already on one scale, which makes their ratios exact without any of this —
-    the Pareto-weight reductions, whose weights never passed through
-    `scaled_joint_weight` at all.
+    and no call can leave the question unasked. `None` means the weights are plain
+    numbers, which is what `joint_weight` forms under the fast arithmetic. They are
+    reduced in one pass by `plain_lottery_mean`, whose docstring states what it
+    guarantees.
 
     `None` is a distinct path rather than a shift array of zeros because the
     two are not numerically equivalent here: scaling by a zero shift still
@@ -268,7 +265,9 @@ def zero_safe_average(
             )
         return _scaled_mean_no_derivative(values, coefficients, scales)
 
-    total_weight = jnp.sum(weights_arr, axis=axis)
+    mean, total_weight = plain_lottery_mean(
+        values=a_arr, weights=jnp.broadcast_to(weights_arr, a_arr.shape), axis=axis
+    )
     _raise_if_concretely_zero(total_weight=total_weight, context="zero_safe_average")
     # The masked numerator is used unconditionally -- see the module docstring's
     # PORTABILITY section. A whole-expression branch that keeps a RAW `sum(w*a)`
@@ -284,11 +283,7 @@ def zero_safe_average(
     # extra reductions. NB the float64 bit-identity is a property of THIS single
     # vectorised reduction; the SEQUENTIAL regime-mixture fold in `Q_and_F` is a
     # different reduction order and is not made bit-portable by float64.
-    terms = zero_safe_weighted_term(
-        weight=weights_arr, value=a_arr, subnormal_is_accounted_for=False
-    )
-    numerator = jnp.sum(terms, axis=axis)
-    return numerator / total_weight
+    return mean
 
 
 # keyword-only-exempt: library-callback=jax.custom_jvp
