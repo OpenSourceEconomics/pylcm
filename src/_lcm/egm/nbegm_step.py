@@ -2992,6 +2992,7 @@ class _IntervalCaseSolver:
                 coh_endog=coh_endog,
                 coh_case_grid=coh_case_grid,
                 liquid_grid=liquid_grid,
+                edge_slopes=(coh_slope, coh_slope),
             ),
         )
         marginal_endog = coh_slope * preferences.marginal_utility(consumption)

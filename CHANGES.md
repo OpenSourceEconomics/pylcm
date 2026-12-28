@@ -23,6 +23,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - If the jump is declared in a variable that is computed from liquid wealth, a grid point
   next to the threshold could be solved on the wrong side because of rounding. The side
   now follows from the variable at the grid point, as in a simulation.
+- With a state besides liquid wealth, a simulated agent who saves just enough to reach a
+  jump, or to stay below it, could end on the wrong side of it because consumption is
+  rounded. The solver now keeps a distance from the jump that covers this rounding.
+- One case is still not solved: a range between two jumps that is only a few
+  floating-point steps wide can be missed.
 - With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
   all values were NaN. It now solves such models. Two jumps at the same threshold no
   longer give wrong values in earlier periods, and two such jumps with different sides
@@ -34,7 +39,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `NBEGM` can now find a budget that contradicts the declared side of a jump, for example
   `liquid <= limit` without `equality="below"`, and stops with an error that names the
   side to declare. The check belongs to the checks that `probe_schedule` selects, so it
-  is off by default. Set `probe_schedule="first_solve"` to run it once per model.
+  is off by default. Set `probe_schedule="first_solve"` to run it once per model. The
+  check stays silent if the jump is not larger than the change of the budget from one
+  floating-point number to the next.
 
 ### The checks of transition probabilities use less memory
 
