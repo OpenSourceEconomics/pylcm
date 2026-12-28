@@ -52,9 +52,7 @@ _WEALTH_GRID = LinSpacedGrid(start=1.0, stop=5.0, n_points=4)
 # construction because an entered process is priced inside the source's Bellman
 # equation, which reads only the source's own parameters.
 _UNIFORM_NODES = (0.0, 1.0, 2.0, 3.0)
-_UNIFORM_SHOCK = UniformIIDProcess(
-    n_points=4, start=_UNIFORM_NODES[0], stop=_UNIFORM_NODES[-1]
-)
+_UNIFORM_SHOCK = UniformIIDProcess(n_points=4, start=-0.5, stop=3.5)
 
 
 def _process_params(

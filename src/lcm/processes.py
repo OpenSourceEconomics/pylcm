@@ -23,6 +23,7 @@ in `_lcm.processes`.
 
 import math
 from dataclasses import dataclass, field, fields
+from fractions import Fraction
 from functools import partial
 from math import comb
 from typing import Literal
@@ -30,6 +31,7 @@ from typing import Literal
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from beartype import beartype
 from jax.scipy.stats.norm import cdf
 
@@ -37,6 +39,7 @@ from _lcm.beartype_conf import GRID_CONF
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.entry_validation import check_fields_first
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
+from _lcm.grids.coordinates import as_written, linspace, midpoints
 from _lcm.processes.ar1 import (
     TransitionRule,
     _AR1Process,
@@ -97,8 +100,10 @@ __all__ = [
 class UniformIIDProcess(_IIDProcess):
     r"""Discretized IID uniform process: $U(\text{start}, \text{stop})$.
 
-    The continuous distribution is discretized into `n_points` equally spaced
-    points between `start` and `stop`.
+    The interval from `start` to `stop` is split into `n_points` equal cells. The
+    points are the midpoints of the cells, each with probability `1 / n_points`. The
+    mean is exact, and the variance is too small by the factor `1 - 1 / n_points**2`.
+    A simulation draws from the continuous distribution on the whole interval.
 
     """
 
@@ -109,8 +114,21 @@ class UniformIIDProcess(_IIDProcess):
     """Upper bound of the uniform distribution."""
 
     def compute_gridpoints(self, **kwargs: ScalarFloat) -> Float1D:
-        return jnp.linspace(
-            start=kwargs["start"], stop=kwargs["stop"], num=self.n_points
+        start, stop = kwargs["start"], kwargs["stop"]
+        shares = midpoints(
+            start=Fraction(0), stop=Fraction(1), n_points=self.n_points
+        ).astype(canonical_float_dtype())
+        # The solution and every reader compute these nodes in programs of their own.
+        # Sealing the product makes them round the same way in all of them.
+        return start + sealed((stop - start) * shares)
+
+    def fixed_nodes(self) -> npt.NDArray[np.float64] | None:
+        if self.start is None or self.stop is None:
+            return None
+        return midpoints(
+            start=as_written(self.start),
+            stop=as_written(self.stop),
+            n_points=self.n_points,
         )
 
     def compute_transition_probs(self, **kwargs: ScalarFloat) -> FloatND:  # noqa: ARG002
@@ -180,6 +198,18 @@ class NormalIIDProcess(_IIDProcess):
         x_min = mu - n_std * sigma
         x_max = mu + n_std * sigma
         return jnp.linspace(start=x_min, stop=x_max, num=n_points)
+
+    def fixed_nodes(self) -> npt.NDArray[np.float64] | None:
+        if (
+            self.gauss_hermite
+            or self.n_std is None
+            or not isinstance(self.mu, float)
+            or not isinstance(self.sigma, float)
+        ):
+            return None
+        mean = as_written(self.mu)
+        spread = as_written(self.n_std) * as_written(self.sigma)
+        return linspace(start=mean - spread, stop=mean + spread, n_points=self.n_points)
 
     def compute_transition_probs(self, **kwargs: ScalarFloat) -> FloatND:
         n_points = self.n_points

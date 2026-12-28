@@ -311,8 +311,26 @@ class SimulationProcessGrids:
                 raise ExecutionPlanningError(
                     "Process support changed after entry admission."
                 )
+            fixed = spec.fixed_nodes()
             grids = grids | {
-                key: self._produce_normal(
+                key: self._produce(
+                    parameters=frozendict(
+                        {
+                            "operand_0": read_only_host_array(
+                                value=fixed, dtype=np.dtype(canonical_float_dtype())
+                            )
+                        }
+                    ),
+                    n_points=spec.n_points,
+                    required=required,
+                    stage="convert_element_type",
+                    dtype=str(np.dtype(canonical_float_dtype())),
+                    process_stage=True,
+                    live_footprint=live_footprint,
+                    temporary=_NO_TEMPORARY_ROOTS,
+                )
+                if fixed is not None
+                else self._produce_normal(
                     parameters=complete,
                     n_points=spec.n_points,
                     required=required,
@@ -573,6 +591,9 @@ def _support_key(
         spec.n_points,
         required,
         frozenset((name, _parameter_bytes(value)) for name, value in complete.items()),
+        # Nodes of a fixed law are rounded once, unlike those of the same law with
+        # parameters supplied at run time.
+        spec.is_fully_specified,
     )
     if type(spec) is NormalIIDProcess and not spec.gauss_hermite:
         key = (

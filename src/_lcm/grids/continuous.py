@@ -15,7 +15,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.grids import coordinates as grid_coordinates
 from _lcm.grids.base import Grid
+from _lcm.typing import ReadOnlyHostArray, read_only_host_array
 from _lcm.utils.error_messages import format_messages
 from lcm.exceptions import GridInitializationError, InvalidParamsError
 from lcm.typing import (
@@ -81,9 +83,12 @@ class UniformContinuousGrid(ContinuousGrid, ABC):
     )
     """`n_points` as an int32 scalar, the operand of coordinate arithmetic."""
 
-    @abstractmethod
+    _nodes: ReadOnlyHostArray = dataclasses.field(init=False, repr=False, compare=False)
+    """The nodes at `canonical_float_dtype()`, on the host."""
+
     def to_jax(self) -> Float1D:
         """Convert the grid to a Jax array."""
+        return jnp.array(self._nodes)
 
     @abstractmethod
     def get_coordinate(self, value: FloatND) -> FloatND:
@@ -119,6 +124,7 @@ class UniformGridFields:
     _stop: ScalarFloat
     n_points: int
     _n_points_operand: ScalarInt
+    _nodes: ReadOnlyHostArray
     off_grid: OffGrid
 
 
@@ -127,7 +133,7 @@ def uniform_grid_fields(
     start: float,
     stop: float,
     n_points: int,
-    requires_positive_start: bool,
+    logarithmic: bool,
     off_grid: OffGrid,
 ) -> UniformGridFields:
     """Validate the declared host values and return them with their operands.
@@ -136,7 +142,8 @@ def uniform_grid_fields(
     `jnp.asarray(..., dtype=canonical_float_dtype())` binds their operands, so
     the validator can assume strict `ScalarFloat` types and only check value
     invariants (finiteness, ordering, positivity). `n_points` stays the host
-    count; its int32 operand is bound once it is validated.
+    count; its int32 operand is bound once it is validated. The nodes come from the
+    declared numbers, not from the operands, which are already rounded.
     """
     dtype = canonical_float_dtype()
     _validate_off_grid(off_grid)
@@ -146,7 +153,13 @@ def uniform_grid_fields(
         start=start_jax,
         stop=stop_jax,
         n_points=n_points,
-        requires_positive_start=requires_positive_start,
+        requires_positive_start=logarithmic,
+    )
+    space = grid_coordinates.logspace if logarithmic else grid_coordinates.linspace
+    nodes = space(
+        start=grid_coordinates.as_written(start),
+        stop=grid_coordinates.as_written(stop),
+        n_points=n_points,
     )
     return UniformGridFields(
         start=start,
@@ -155,6 +168,7 @@ def uniform_grid_fields(
         _stop=stop_jax,
         n_points=n_points,
         _n_points_operand=jnp.int32(n_points),
+        _nodes=read_only_host_array(value=nodes, dtype=np.dtype(dtype)),
         off_grid=off_grid,
     )
 

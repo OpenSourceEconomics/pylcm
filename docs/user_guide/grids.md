@@ -239,6 +239,13 @@ wealth, consumption, and similar variables.
 LinSpacedGrid(start=0, stop=100, n_points=50)
 ```
 
+Each point is computed from the decimal numbers you write and rounded once. A point that
+is a round number is therefore the same float as the number typed in a constraint. For
+example, `LinSpacedGrid(start=0.0, stop=1.8, n_points=13)` has a point at exactly `0.9`,
+and the constraint `savings >= 0.9` keeps it. `LogSpacedGrid` and the piecewise grids
+work the same way. Points you compute yourself, for example with `jnp.linspace` for an
+`IrregSpacedGrid`, can still lie one rounding step off.
+
 ### LogSpacedGrid
 
 Points concentrated near `start` (logarithmic spacing). Good for variables with

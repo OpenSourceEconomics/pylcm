@@ -365,7 +365,7 @@ def test_two_declared_entries_into_one_target_interpolate_jointly() -> None:
             "target": Regime(
                 states={
                     "shock": _target_process(),
-                    "other": UniformIIDProcess(n_points=2, start=0.0, stop=1.0),
+                    "other": UniformIIDProcess(n_points=2, start=-0.5, stop=1.5),
                 },
                 functions={"utility": _product_utility},
             ),
@@ -430,7 +430,7 @@ def test_a_declared_entry_and_a_drawn_process_are_aggregated_differently() -> No
             "target": Regime(
                 states={
                     "shock": _target_process(),
-                    "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
+                    "extra": UniformIIDProcess(n_points=2, start=0.0, stop=4.0),
                 },
                 functions={"utility": _sum_utility},
             ),
@@ -582,7 +582,7 @@ def test_an_ordinary_law_between_nodes_is_interpolated_at_each_draw(
             "target": Regime(
                 states={
                     "wealth": LinSpacedGrid(start=1.0, stop=2.0, n_points=2),
-                    "extra": UniformIIDProcess(n_points=2, start=1.0, stop=3.0),
+                    "extra": UniformIIDProcess(n_points=2, start=0.0, stop=4.0),
                 },
                 functions={"utility": _wealth_squared_plus_extra},
             ),

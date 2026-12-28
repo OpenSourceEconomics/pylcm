@@ -389,14 +389,14 @@ def test_a_law_supplied_at_runtime_cannot_be_entered() -> None:
 
 
 def test_entry_draws_come_from_the_process_law_not_from_its_solver_nodes() -> None:
-    """Simulated entry values follow `U(0, 3)`, not a pick among the four nodes.
+    """Simulated entry values follow `U(0, 3)`, not a pick among the two nodes.
 
     The two candidates are separated by the second moment: the continuous law
     has `E[X**2] = 3`, while drawing uniformly among the solver nodes
-    `(0, 1, 2, 3)` gives `3.5`.
+    `(0.75, 2.25)` gives `2.8125`.
     """
     model = _build_model(
-        process=UniformIIDProcess(n_points=4, start=0.0, stop=3.0),
+        process=UniformIIDProcess(n_points=2, start=0.0, stop=3.0),
         target_utility=_shock_utility,
         enable_jit=False,
     )

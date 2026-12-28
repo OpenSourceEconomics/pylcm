@@ -3315,3 +3315,159 @@ def test_rouwenhorst_simulation_extrapolates_beyond_the_edge_nodes() -> None:
 
     assert np.isfinite(first["value"]).all()
     assert first["consumption"].iloc[1] == first["consumption"].iloc[0]
+
+
+@pytest.mark.parametrize("n_points", [1, 2, 3, 5, 10])
+def test_uniform_process_uses_the_midpoints_of_equal_cells(n_points: int) -> None:
+    """The mean is exact, the variance is short by the variance within one cell."""
+    process = UniformIIDProcess(n_points=n_points, start=-1.0, stop=3.0)
+    nodes = np.asarray(process.get_gridpoints(), dtype=np.float64)
+    weights = np.asarray(process.get_transition_probs(), dtype=np.float64)[0]
+
+    edges = np.linspace(-1.0, 3.0, n_points + 1)
+    aaae(nodes, (edges[1:] + edges[:-1]) / 2, decimal=DECIMAL_PRECISION)
+    aaae(weights, np.full(n_points, 1 / n_points), decimal=DECIMAL_PRECISION)
+    aaae(weights @ nodes, 1.0, decimal=DECIMAL_PRECISION)
+    aaae(
+        weights @ (nodes - 1.0) ** 2,
+        4.0**2 / 12 * (1 - 1 / n_points**2),
+        decimal=DECIMAL_PRECISION,
+    )
+
+
+@pytest.mark.parametrize(
+    ("process", "expected"),
+    [
+        (UniformIIDProcess(n_points=5, start=0.0, stop=1.0), [0.1, 0.3, 0.5, 0.7, 0.9]),
+        (
+            UniformIIDProcess(n_points=4, start=-0.3, stop=0.5),
+            [-0.2, 0.0, 0.2, 0.4],
+        ),
+        (
+            NormalIIDProcess(
+                n_points=7, gauss_hermite=False, mu=0.1, sigma=0.1, n_std=3.0
+            ),
+            [-0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.4],
+        ),
+    ],
+    ids=["unit", "through_zero", "normal"],
+)
+def test_nodes_of_a_fixed_process_are_the_numbers_a_user_writes(
+    *, process: UniformIIDProcess | NormalIIDProcess, expected: list[float]
+) -> None:
+    np.testing.assert_array_equal(
+        np.asarray(process.get_gridpoints()), np.asarray(jnp.asarray(expected))
+    )
+
+
+def test_uniform_nodes_from_runtime_bounds_do_not_depend_on_the_program() -> None:
+    """Eager, compiled and embedded in a larger program, the nodes are equal."""
+    process = UniformIIDProcess(n_points=17)
+
+    def nodes(*, start: ScalarFloat, stop: ScalarFloat) -> Float1D:
+        return process.compute_gridpoints(start=start, stop=stop)
+
+    def distance(*, start: ScalarFloat, stop: ScalarFloat, to: Float1D) -> Float1D:
+        return nodes(start=start, stop=stop) - to
+
+    for start, stop in ((-0.3, 0.5), (0.1, 1e4), (1 / 3, 2 / 3)):
+        bounds = {"start": jnp.asarray(start), "stop": jnp.asarray(stop)}
+        eager = nodes(**bounds)
+        aaae(
+            eager,
+            start + (np.arange(17) + 0.5) / 17 * (stop - start),
+            decimal=DECIMAL_PRECISION - 5,
+        )
+        np.testing.assert_array_equal(eager, jax.jit(nodes)(**bounds))
+        np.testing.assert_array_equal(jax.jit(distance)(**bounds, to=eager), 0.0)
+
+
+@categorical(ordered=False)
+class _UncertainIncomeRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+def _inverse_consumption_utility(consumption: ContinuousAction) -> FloatND:
+    return -1.0 / consumption
+
+
+def _utility_of_wealth_and_income(
+    *, wealth: ContinuousState, income: ContinuousState
+) -> FloatND:
+    return -1.0 / (wealth + income + 0.05)
+
+
+def _unspent_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> ContinuousState:
+    return wealth - consumption
+
+
+def _spend_at_most_wealth(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> BoolND:
+    return consumption <= wealth
+
+
+@pytest.mark.parametrize("n_points", [1, 5, 21])
+def test_saving_under_uniform_income_approaches_the_closed_form(n_points: int) -> None:
+    """The value is the midpoint rule's, and near the exact integral with 21 points.
+
+    With `y` uniform on [0, 1], `E[-1 / (s + y + 0.05)]` is
+    `-log((s + 1.05) / (s + 0.05))`.
+    """
+    wealth = LinSpacedGrid(start=0.0, stop=1.0, n_points=1001)
+    model = Model(
+        regimes={
+            "alive": Regime(
+                states={"wealth": wealth},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.001, stop=1.0, n_points=1000)
+                },
+                state_transitions={"wealth": _unspent_wealth},
+                functions={"utility": _inverse_consumption_utility},
+                constraints={"budget": _spend_at_most_wealth},
+            ),
+            "dead": Regime(
+                states={
+                    "wealth": wealth,
+                    "income": UniformIIDProcess(n_points=n_points, start=0.0, stop=1.0),
+                },
+                functions={"utility": _utility_of_wealth_and_income},
+            ),
+        },
+        regime_id_class=_UncertainIncomeRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+    simulated = model.simulate(
+        params={"discount_factor": 1.0},
+        initial_conditions={
+            "age": jnp.zeros(2000),
+            "wealth": jnp.ones(2000),
+            "regime_id": jnp.zeros(2000, dtype=jnp.int32),
+        },
+        log_level="off",
+        seed=0,
+    ).to_dataframe()
+
+    consumption = np.linspace(0.001, 1.0, 1000)
+    savings = 1.0 - consumption
+    midpoints = (np.arange(n_points) + 0.5) / n_points
+    by_midpoints = -1.0 / consumption + np.mean(
+        -1.0 / (savings[:, None] + midpoints + 0.05), axis=1
+    )
+    exact = -1.0 / consumption - np.log((savings + 1.05) / (savings + 0.05))
+    alive = simulated.query("regime_name == 'alive'")
+    value = alive["value"].iloc[0]
+    assert value == pytest.approx(by_midpoints.max(), rel=1e-5)
+    if n_points == 21:
+        assert value == pytest.approx(exact.max(), abs=2e-3)
+
+    # The simulation draws from the whole interval, also beyond the outer midpoints.
+    income = simulated.query("regime_name == 'dead'")["income"].to_numpy()
+    assert income.min() < 0.01
+    assert income.max() > 0.99
+    assert income.var() == pytest.approx(1 / 12, rel=0.1)

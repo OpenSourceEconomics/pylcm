@@ -17,6 +17,7 @@ from lcm import (
     DiscreteGrid,
     IrregSpacedGrid,
     JointTransition,
+    LinSpacedGrid,
     StochasticTransition,
     TauchenAR1Process,
     TimeVarying,
@@ -776,7 +777,11 @@ def _create_equity_choice_nodes(grids: Grids) -> Float1D:
 
 
 def _create_house_nodes(grids: Grids) -> Float1D:
-    return jnp.linspace(grids.min_house, grids.max_house, grids.housing_choice_points)
+    return LinSpacedGrid(
+        start=grids.min_house,
+        stop=grids.max_house,
+        n_points=grids.housing_choice_points,
+    ).to_jax()
 
 
 def _stationary_sd(*, persistence: float, innovation: float) -> float:

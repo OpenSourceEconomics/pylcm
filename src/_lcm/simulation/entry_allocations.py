@@ -78,13 +78,7 @@ lazy from _lcm.egm.validation_stages import (
     validation_identity,
 )
 lazy from _lcm.grids.materialization import (
-    _grid_concatenate,
-    _grid_index,
-    _grid_linspace,
-    _grid_log,
-    _grid_logspace,
     _grid_placeholder,
-    _grid_set_endpoint,
 )
 lazy from _lcm.simulation.eager_stages import run_eager_stage
 lazy from _lcm.simulation.memory import SimulationMemory, run_simulation_producer
@@ -639,12 +633,6 @@ class SimulationEntryAllocations:
             source is candidate
             for candidate in (
                 _zeros_for_template,
-                _grid_linspace,
-                _grid_log,
-                _grid_logspace,
-                _grid_set_endpoint,
-                _grid_index,
-                _grid_concatenate,
                 _grid_placeholder,
                 _literal_bound_isfinite,
                 _validation_grid_max,
