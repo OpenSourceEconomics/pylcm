@@ -94,6 +94,39 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `TauchenAR1Process` with `n_points=1` has the transition probability one. The table
   used to be empty.
 
+### Clearer errors for model functions
+
+- `to_dataframe` names the function, the regime and the shape if an additional target
+  returns an array instead of one number per agent and period. It used to stop with
+  "cannot reshape array". An array that depends on no state, action, age or period, if
+  requested alone, was even written into the table when it had as many entries as the
+  regime had rows: each row got one entry.
+- A function decorated with `time_varying_params` raises a `TypeError` that names the
+  function and the missing argument. It used to raise a `KeyError`. A direct call needs no
+  `period` if all its temporal parameters are constants. The fingerprint of a model that
+  uses such a function changes; like every saved solution, one of such a model loads only
+  in the version of pylcm that saved it.
+- An additional target that returns an array of length one is reported as its entry. If it
+  depended on no state, action, age or period, `to_dataframe` used to stop, depending on
+  the number of rows and on the other targets.
+- The regime finder counts a state correctly that is read by a function decorated with
+  `time_varying_params` and has the name of a variable of that decorator, such as `zip`
+  or `names`. It used to report too few grid points for it.
+- If `Model(...)` refuses a function because of an object that it uses, the message names
+  the regime, the function and the way out. An example is `len(fields(Work))` for a
+  categorical class `Work`: compute the number outside the function.
+
+### Each log message is printed once
+
+- In a script that does not set up logging, every message of `solve` and `simulate` was
+  printed twice. It is now printed once, with the prefix `WARNING:lcm:` or similar. The
+  logging settings of a script stay as they are.
+
+### Docs: `age` and `period` are integers
+
+- The guide on periods explains that `age**5` overflows from age 74 and that divisions
+  and logarithms of `age` use single precision, and how to avoid both.
+
 ### `DCEGM` accepts income shocks with parameters given at run time
 
 - A regime solved with `DCEGM` may have resources that depend on a process whose `mu`,

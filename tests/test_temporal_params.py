@@ -2,7 +2,7 @@
 
 import inspect
 from fractions import Fraction
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
 from typing import Literal, NotRequired, cast
 
@@ -1640,3 +1640,99 @@ def test_time_varying_profile_is_read_only() -> None:
     values = declared.values
     assert isinstance(values, np.ndarray)
     assert not values.flags.writeable
+
+
+@lcm.time_varying_params("wage")
+def _earnings(*, hours: FloatND, wage: FloatND) -> FloatND:
+    return hours * wage
+
+
+@lcm.time_varying_params("wage")
+def _earnings_by_period(*, hours: FloatND, wage: FloatND, period: Period) -> FloatND:
+    return hours * wage + period
+
+
+def test_direct_call_with_constant_values_needs_no_period() -> None:
+    """A constant is the same in every period, so none has to be named."""
+    hours, wage = jnp.asarray(2.0), jnp.asarray(3.0)
+    np.testing.assert_array_equal(_earnings(hours=hours, wage=wage), 6.0)
+    np.testing.assert_array_equal(
+        _earnings(hours=hours, wage=wage, period=jnp.int32(1)), 6.0
+    )
+
+
+def test_direct_call_without_period_says_why_it_is_needed() -> None:
+    """Values that vary over time cannot be selected without the period."""
+    hours, wage = jnp.asarray(2.0), jnp.array([3.0, 4.0])
+    with pytest.raises(
+        TypeError,
+        match=r"_earnings\(\) is missing the argument 'period'.*value of 'wage'",
+    ):
+        _earnings(hours=hours, wage=wage)
+    np.testing.assert_array_equal(
+        _earnings(hours=hours, wage=wage, period=jnp.int32(1)), 8.0
+    )
+
+
+def test_direct_call_names_every_missing_argument() -> None:
+    """A call without an argument raises `TypeError`, as for any function."""
+    with pytest.raises(TypeError, match=r"_earnings\(\) missing .*: 'wage'$"):
+        _earnings(hours=jnp.asarray(2.0), period=jnp.int32(0))
+    with pytest.raises(
+        TypeError,
+        match=r"_earnings_by_period\(\) missing .*: 'hours' and 'period'$",
+    ):
+        _earnings_by_period(wage=jnp.asarray(3.0))
+
+
+def test_model_function_may_call_a_decorated_function_with_constants() -> None:
+    """A utility that calls the decorated function gives the undecorated values."""
+
+    def calls(*, wage: FloatND) -> FloatND:
+        return _earnings(hours=jnp.asarray(2.0), wage=wage)
+
+    def multiplies(*, wage: FloatND) -> FloatND:
+        return 2.0 * wage
+
+    called, expected = (
+        _model(flow=flow).solve(params={"wage": 3.0}, log_level="off").values[0]["work"]
+        for flow in (calls, multiplies)
+    )
+    np.testing.assert_array_equal(called, expected)
+
+
+def _flow_with_premium(*, wage: FloatND, premium: FloatND) -> FloatND:
+    return wage + premium
+
+
+def _with_stored_signature(function: UserFunction) -> UserFunction:
+    """Give a function the `__signature__` attribute that many decorators set."""
+
+    @wraps(function)
+    def wrapper(*, wage: FloatND, premium: FloatND) -> FloatND:
+        return cast("FloatND", function(wage=wage, premium=premium))
+
+    object.__setattr__(wrapper, "__signature__", inspect.signature(function))
+    return wrapper
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [
+        pytest.param(
+            lcm.time_varying_params("premium")(_flow_with_premium), id="decorated-twice"
+        ),
+        pytest.param(_with_stored_signature(_flow_with_premium), id="stored-signature"),
+    ],
+)
+def test_decorator_accepts_a_function_that_another_decorator_wrapped(
+    *, inner: UserFunction
+) -> None:
+    """The model is built and reads both parameters at the current period."""
+    model = _model(flow=lcm.time_varying_params("wage")(inner))
+    wage = lcm.TimeVarying(values=jnp.array([3.0, 5.0]), periods=(0, 1))
+    solution = model.solve(params={"wage": wage, "premium": 2.0}, log_level="off")
+    last_working_period = 5.0 + 2.0 + 0.5 * 8.0
+    np.testing.assert_array_equal(
+        solution.values[0]["work"], 3.0 + 2.0 + 0.5 * last_working_period
+    )

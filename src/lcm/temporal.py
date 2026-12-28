@@ -189,6 +189,9 @@ class _TemporalDecorator:
             if p.default is not inspect.Parameter.empty
         )
         passes_period = "period" in original.parameters
+        # Read here: the durable identity refuses a wrapper that uses `func` other than
+        # by calling it.
+        label = getattr(func, "__name__", type(func).__name__)
 
         # Outer instrumentation binds away callable-object metadata; keep a function.
         @no_type_check
@@ -197,12 +200,23 @@ class _TemporalDecorator:
             arguments = dict(defaults)
             arguments.update(zip(parameter_names[: len(args)], args, strict=True))
             arguments.update(kwargs)
-            period = arguments["period"]
+            # A missing argument stays missing: the call of `func` reports it.
             for name in names:
-                value = arguments[name]
-                arguments[name] = value if np.ndim(value) == 0 else value[period]
+                if name not in arguments or np.ndim(arguments[name]) == 0:
+                    continue
+                if "period" not in arguments:
+                    msg = (
+                        f"{label}() is missing the argument 'period'. It is "
+                        "decorated with `time_varying_params` and needs `period` to "
+                        f"select the current value of {name!r}. Pass `period` when "
+                        "you call the function yourself. In a model, another "
+                        f"function can take `{label}` as an argument instead of "
+                        "calling it."
+                    )
+                    raise TypeError(msg)
+                arguments[name] = arguments[name][arguments["period"]]
             if not passes_period:
-                del arguments["period"]
+                arguments.pop("period", None)
             return func(**arguments)
 
         object.__setattr__(
@@ -225,6 +239,9 @@ def time_varying_params(*names: str) -> _TemporalDecorator:
 
     Supply ``TimeVarying`` or a Series with named time coordinates. The consumer
     receives the current time slice. A scalar is a constant at every time.
+    The decorated function takes `period` in addition to its own arguments. A
+    direct call may leave it out if all temporal parameters are scalars and the
+    function itself does not read `period`.
     States and other DAG nodes cannot be marked as temporal parameters.
     """
     return _TemporalDecorator(names=names)

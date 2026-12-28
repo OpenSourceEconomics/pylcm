@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "c8a0e1d922d5199c8ed285f8781cd2b14d9885f9131b2e602d8305633a1a3860",
+  "source_inventory_sha256": "72c490a75a3bb961efd4003821005506882db1485c027c9c8ed0fc5b42621d7a",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -358,7 +358,7 @@
     },
     {
       "path": "src/_lcm/simulation/additional_targets.py",
-      "sha256": "f2c98f1dd8b757dabd335f2b8bc4a3895dd99ecfe5a835fc53ade7ec1bdbb31c"
+      "sha256": "99dc639fdb6cb6debf3d9a2efe731ac44f671f225f2e6aca4b992cbc1076e69f"
     },
     {
       "path": "src/_lcm/simulation/agent_parallel.py",
@@ -578,7 +578,7 @@
     },
     {
       "path": "src/_lcm/solution/fingerprint.py",
-      "sha256": "0e22af002e19658d1162cabaf0d319b7f8b1c21edbbac27ed749f901e69110b2"
+      "sha256": "43fa5f625b500ddc709b4d5f14ddb381a4949f825703983a46e4098e2e071ae4"
     },
     {
       "path": "src/_lcm/solution/grid_search.py",
@@ -666,7 +666,7 @@
     },
     {
       "path": "src/_lcm/utils/logging.py",
-      "sha256": "bcfc23af690491b6e68bab73428136602594af5178c4dc183c8cffdfaf1d4f06"
+      "sha256": "60fd81632f9070448d8f2ea232375b63091772cc4961548f02fd846648847a79"
     },
     {
       "path": "src/_lcm/utils/namespace.py",

@@ -172,7 +172,8 @@ def get_logger(*, log_level: LogLevel, runtime_checks: bool = True) -> logging.L
         Logger carrying independent output and numerical-validation controls.
     """
     parent = logging.getLogger("lcm")
-    if not parent.handlers:
+    # A handler on the root logger prints the messages already.
+    if not parent.hasHandlers():
         parent.addHandler(logging.StreamHandler())
     # Planner emitters share this output logger; numerical policy stays call-local.
     parent.setLevel(_LOG_LEVEL_MAP[log_level])

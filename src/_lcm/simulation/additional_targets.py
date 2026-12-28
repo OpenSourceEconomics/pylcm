@@ -1,6 +1,7 @@
 """Optional `additional_targets` computation for `SimulationResult.to_dataframe`."""
 
 import inspect
+import math
 from collections.abc import Callable
 
 import jax.numpy as jnp
@@ -17,6 +18,7 @@ from _lcm.typing import (
     TransitionFunctionName,
     TransitionFunctionsMapping,
 )
+from _lcm.utils.containers import in_message_order
 from _lcm.utils.dispatchers import vmap_1d
 from lcm.exceptions import InvalidAdditionalTargetsError
 from lcm.typing import BoolND, FloatND, FunctionName, IntND, UserFunction
@@ -274,6 +276,9 @@ def _compute_targets(
     if not agent_batch_size or n_rows == 0:
         kwargs = {k: jnp.asarray(v) for k, v in inputs.items()}
         result = vectorized_func(**all_params, **kwargs)
+        _fail_if_a_target_is_not_scalar(
+            result=result, has_row_axis=bool(variables), regime=regime
+        )
         return frozendict(
             {k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()}
         )
@@ -298,6 +303,9 @@ def _compute_targets(
                 )
             chunk_kwargs[name] = jnp.asarray(chunk)
         chunk_result = vectorized_func(**all_params, **chunk_kwargs)
+        _fail_if_a_target_is_not_scalar(
+            result=chunk_result, has_row_axis=bool(variables), regime=regime
+        )
         chunk_outputs.append(
             frozendict(
                 {
@@ -314,6 +322,36 @@ def _compute_targets(
     )
 
 
+def _fail_if_a_target_is_not_scalar(
+    *,
+    result: frozendict[FunctionName, FloatND | IntND | BoolND],
+    has_row_axis: bool,
+    regime: Regime,
+) -> None:
+    """Refuse targets that return more or less than one number per row.
+
+    Without a row axis, an array with as many entries as there are rows would
+    otherwise pass as one number per row.
+    """
+    shapes = frozendict(
+        {
+            name: jnp.shape(values)[1:] if has_row_axis else jnp.shape(values)
+            for name, values in result.items()
+        }
+    )
+    offending = in_message_order(
+        frozenset({name for name, shape in shapes.items() if math.prod(shape) != 1})
+    )
+    if offending:
+        listed = ", ".join(f"{name!r} (shape {shapes[name]})" for name in offending)
+        raise InvalidAdditionalTargetsError(
+            f"Additional targets must return one number per agent and period. In "
+            f"regime {regime.name!r}, these functions return arrays: {listed}. "
+            f"Request the other targets by name instead of 'all'. To report an "
+            f"entry of an array, add a function to the regime that returns it."
+        )
+
+
 def _one_value_per_row(
     *, values: FloatND | IntND | BoolND | np.ndarray | float, n_rows: int
 ) -> FloatND | IntND | BoolND:
@@ -324,11 +362,11 @@ def _one_value_per_row(
     a row axis, and a single row's chunk comes back with one of length one that
     a squeeze would remove. Either shape put into a `DataFrame` gives a column
     of array objects rather than numbers, which then compares by identity and
-    carries no dtype.
+    carries no dtype. An array with a single entry counts as that entry.
     """
     arr = jnp.asarray(values)
-    if arr.ndim == 0:
-        return jnp.full((n_rows,), arr)
+    if arr.size == 1:
+        return jnp.full((n_rows,), arr.reshape(()))
     return arr.reshape(n_rows)
 
 

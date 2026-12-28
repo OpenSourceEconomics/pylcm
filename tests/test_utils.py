@@ -1,6 +1,8 @@
 import copy
 import operator
 import pickle
+import subprocess
+import sys
 import threading
 from collections.abc import Callable
 from functools import partial
@@ -387,3 +389,48 @@ def test_a_build_outside_the_lock_respects_the_weight_bound() -> None:
         "wwww"
     )
     assert "d" not in cache.entries
+
+
+@pytest.mark.parametrize(
+    ("setup", "expected"),
+    [
+        # The import of `lcm` may add a handler to the root logger.
+        ("", ("once", "WARNING:lcm:once")),
+        ("root.handlers.clear()", ("once",)),
+        (
+            "root.handlers.clear(); logging.basicConfig(format='mine %(message)s')",
+            ("mine once",),
+        ),
+        ("root.handlers.clear(); lcm_logger.propagate = False", ("once",)),
+        (
+            "root.handlers.clear(); lcm_logger.addHandler(logging.StreamHandler())",
+            ("once",),
+        ),
+    ],
+)
+def test_script_prints_each_log_message_once(
+    *, setup: str, expected: tuple[str, ...]
+) -> None:
+    """One line per message; the program's own handlers and settings stay."""
+    script = f"""
+import logging
+import lcm
+from _lcm.utils.logging import get_logger
+
+root, lcm_logger = logging.getLogger(), logging.getLogger("lcm")
+{setup}
+before = (tuple(root.handlers), root.level, lcm_logger.propagate)
+for _ in range(2):
+    logger = get_logger(log_level="warning")
+logger.warning("once")
+assert before == (tuple(root.handlers), root.level, lcm_logger.propagate)
+"""
+    result = subprocess.run(  # noqa: S603 - the script is the literal above
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = tuple(line for line in result.stderr.splitlines() if line.endswith("once"))
+    assert len(lines) == 1
+    assert lines[0] in expected

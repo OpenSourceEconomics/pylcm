@@ -625,7 +625,8 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
             return unknown('temporal consume source/code or finite interface is unauthenticated')
         bindings = record.get('bindings')
         if not isinstance(bindings, Mapping) or set(bindings) != {
-                'defaults', 'dict', 'func', 'len', 'names', 'np', 'parameter_names', 'passes_period', 'zip'}:
+                'TypeError', 'defaults', 'dict', 'func', 'label', 'len', 'names', 'np', 'parameter_names',
+                'passes_period', 'zip'}:
             return unknown('temporal consume closure/global inventory differs')
         defaults = binding(bindings.get('defaults'), {'builtins.tuple'})
         names = binding(bindings.get('names'), {'builtins.tuple'})
@@ -644,6 +645,8 @@ def _native_wrapper_inputs(original: Mapping[str, JSONValue], captures: _Callabl
                 or list(names) != authority.get('temporal_names')
                 or bindings.get('dict') != {'kind': 'type', 'type': 'builtins.dict'}
                 or bindings.get('zip') != {'kind': 'type', 'type': 'builtins.zip'}
+                or bindings.get('TypeError') != {'kind': 'type', 'type': 'builtins.TypeError'}
+                or type(bindings.get('label')) is not str
                 or length is None or length.get('module') != 'builtins' or length.get('qualname') != 'len'
                 or not isinstance(numpy, Mapping) or numpy.get('kind') != 'module' or numpy.get('name') != 'numpy'):
             return unknown('temporal closure/default/target/time metadata or fixed globals differ')
@@ -1048,7 +1051,9 @@ class SourceProof:
         try:
             for name in input_names:
                 if name in provided: env[name] = provided[name]
-                elif name not in env:
+                # An input of a native forwarder is never one of its own variables,
+                # even if a state has the name of one.
+                elif native_inputs is not None or name not in env:
                     if supplied is not None and name in meta.get("defaults", {}):
                         env[name] = self._binding(meta["defaults"][name])
                     else:

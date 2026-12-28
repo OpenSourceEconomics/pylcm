@@ -78,8 +78,8 @@ _AUTHORITIES = frozendict({
         (_TRANSITION_FILE,),
     ),
     'lcm.temporal._TemporalDecorator': (
-        'ae9c6cbeb2d0d37169d22fc388ce6f246c5cd67c5010fc07cfdc7bd27f403ba2',
-        ('1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967',),
+        '44ec717362528750642a42efdf83339ccdbd4684370367a84a61a5f58f8a4ffb',
+        ('01aa2bd430f6e1efd0bfd42c13a1fcce1d49d04abe49bd5d386056f428d3f80a',),
     ),
     '_lcm.regime_building.value_adapter.ValueAdapter': (
         ('23a580f312bb25e5eab9352cfb7b3d8a273d5abc0d03f228c7fcf9cfb316f057',
@@ -145,9 +145,9 @@ _CONVERTER_SOURCES = frozendict({
     'as_code': 'f156454cbfde4c224d7b7e6ad29d5fb05cfd44ad6578ad3246cffb34960f1b61',
 })
 _CONVERTER_FILE = '2e290a97a961c5cc31afcb23471f03d0966940230ad2ab6d9bac37d84ad9399a'
-_TEMPORAL_FILE = '1ce12dfcb8264c9c6a5e02b7662755e18572b4a1a84fcafdaa0536b266e95967'
-_TEMPORAL_FACTORY = 'd02518d4dc773dfd14f399d4dba039cc188240313946a1d8e3b47b0d9b426100'
-_TEMPORAL_BODY = 'efc53b7b0fca2a6cf3e12b69b349956c0bb46537e6d80c9793931c5f39d86345'
+_TEMPORAL_FILE = '01aa2bd430f6e1efd0bfd42c13a1fcce1d49d04abe49bd5d386056f428d3f80a'
+_TEMPORAL_FACTORY = 'b9c84a85808e8c5606fad54cebb587ece03c6acffe98b8ce430ab3f05459ceb7'
+_TEMPORAL_BODY = '3ea9c12e9851755679f675c1ac49f27f522abbe986cea873631961756faa269b'
 _TEMPORAL_CODE_CONTRACT = 'source-bound-native-temporal-template/v1'
 
 _SCHEDULE_CALLS = frozendict({
@@ -785,12 +785,13 @@ def inspect_temporal_input_authority(
         actual_code = _code_bytes(value.__code__.replace(co_filename='<native-temporal>'))
         template_code = _code_bytes(template.replace(co_filename='<native-temporal>'))
         if (actual_code != template_code or value.__globals__ is not vars(module)
-                or value.__code__.co_freevars != ('defaults', 'func', 'names', 'parameter_names', 'passes_period')):
+                or value.__code__.co_freevars != (
+                    'defaults', 'func', 'label', 'names', 'parameter_names', 'passes_period')):
             return None
         numpy = sys.modules.get('numpy')
         if numpy is None or value.__globals__.get('np') is not numpy:
             return None
-        for name in ('dict', 'len', 'zip'):
+        for name in ('TypeError', 'dict', 'len', 'zip'):
             if value.__globals__.get(name, value.__builtins__.get(name)) is not getattr(builtins, name):
                 return None
         if value.__closure__ is None:
@@ -803,7 +804,7 @@ def inspect_temporal_input_authority(
                 or len(set(names)) != len(names) or type(parameters) is not tuple
                 or any(type(name) is not str for name in parameters)
                 or type(closure['defaults']) is not tuple or closure['defaults']
-                or type(closure['passes_period']) is not bool
+                or type(closure['passes_period']) is not bool or type(closure['label']) is not str
                 or type(time_names) is not tuple or any(type(name) is not str for name in time_names)
                 or time_names != names):
             return None
