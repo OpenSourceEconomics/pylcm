@@ -56,6 +56,11 @@ class RegimeId:
     done: ScalarInt
 
 
+@lcm.categorical(ordered=False)
+class OnlyWork:
+    work: ScalarInt
+
+
 def _flow(period: Period) -> FloatND:
     return jnp.asarray(period + 1, dtype=float)
 
@@ -216,6 +221,33 @@ def test_period_model_rejects_reserved_age_dependency() -> None:
             initial_nodes=lcm.InitialNodes(by_period={0: "work"}),
             edges={},
         )
+
+
+def _age_of_period(period: Period) -> FloatND:
+    return jnp.asarray(20 + period, dtype=float)
+
+
+def test_period_model_may_define_a_function_named_age() -> None:
+    """A period model has no `age` column, so a function `age` replaces nothing."""
+    model = lcm.Model(
+        n_periods=1,
+        regimes={
+            "work": lcm.Regime(functions={"utility": _needs_age, "age": _age_of_period})
+        },
+        regime_id_class=OnlyWork,
+        initial_nodes=lcm.InitialNodes(by_period={0: "work"}),
+        edges={},
+    )
+    frame = model.simulate(
+        params={},
+        initial_conditions={
+            "period": jnp.array([0]),
+            "regime_id": jnp.array([OnlyWork.work]),
+        },
+        log_level="off",
+        seed=0,
+    ).to_dataframe(additional_targets=["age"])
+    assert frame[["value", "age"]].to_numpy().tolist() == [[20, 20]]
 
 
 def test_by_period_until_selects_the_periods_before_its_stop() -> None:

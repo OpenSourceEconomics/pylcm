@@ -153,6 +153,7 @@ def finalize_regimes(
     linked: frozendict[RegimeName, frozenset[int]] = frozendict({}),
     without_utility: frozenset[RegimeName] = frozenset(),
     has_stages: bool = False,
+    has_ages: bool = True,
 ) -> frozendict[RegimeName, FinalizedUserRegime]:
     """Finalize every user regime for the model build.
 
@@ -183,6 +184,7 @@ def finalize_regimes(
         without_utility: The regimes declared without utility that may omit
             it. Each gets `no_utility` as its utility.
         has_stages: Whether the model declares stages.
+        has_ages: Whether the model's clock is given by ages, not by periods.
 
     Returns:
         Immutable mapping of regime names to finalized regimes.
@@ -373,6 +375,7 @@ def finalize_regimes(
             law=laws[regime_name],
             reserved_value_columns=reserved_value_columns,
             has_stages=has_stages,
+            has_ages=has_ages,
         )
         if error_messages:
             incomplete[regime_name] = error_messages

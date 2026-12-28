@@ -1758,6 +1758,74 @@ def test_rouwenhorst_matches_quantecon(case: _RouwenhorstCase) -> None:
     aaae(grid.get_transition_probs(), qe.P, decimal=DECIMAL_PRECISION)
 
 
+def _rouwenhorst_recursion(
+    *, n_points: int, rho: complex
+) -> NDArray[np.floating | np.complexfloating]:
+    """Rouwenhorst's matrix from the one with a point less, in 64-bit NumPy."""
+    p = (1 + rho) / 2
+    matrix = np.ones((1, 1), dtype=np.result_type(rho, np.float64))
+    for size in range(2, n_points + 1):
+        larger = np.zeros((size, size), dtype=matrix.dtype)
+        larger[:-1, :-1] += p * matrix
+        larger[:-1, 1:] += (1 - p) * matrix
+        larger[1:, :-1] += (1 - p) * matrix
+        larger[1:, 1:] += p * matrix
+        larger[1:-1] /= 2
+        matrix = larger
+    return matrix
+
+
+# From 35 points in 32 bit and 68 in 64 bit, a binomial coefficient of the matrix is
+# above the largest integer. The persistences are exact in both precisions.
+@pytest.mark.parametrize("n_points", [1, 2, 5, 34, 35, 67, 68, 101])
+@pytest.mark.parametrize("rho", [0.96875, 0.0, -0.5])
+def test_rouwenhorst_matrix_matches_the_recursion_at_every_size(
+    *, n_points: int, rho: float
+) -> None:
+    """Each probability has a small relative error, and each row sums to one."""
+    got = RouwenhorstAR1Process(
+        n_points=n_points, rho=rho, sigma=0.1, mu=0.0
+    ).get_transition_probs()
+    info = jnp.finfo(got.dtype)
+    np.testing.assert_allclose(
+        got,
+        _rouwenhorst_recursion(n_points=n_points, rho=rho),
+        rtol=4 * n_points * float(info.eps),
+        # Probabilities below the smallest normal number may be flushed to zero.
+        atol=n_points * float(info.tiny),
+    )
+    np.testing.assert_allclose(
+        np.asarray(got, dtype=np.float64).sum(axis=1),
+        1.0,
+        rtol=4 * n_points * float(info.eps),
+    )
+
+
+@pytest.mark.parametrize("n_points", [5, 34, 35, 68, 101])
+def test_rouwenhorst_matrix_takes_rho_at_run_time_with_its_derivative(
+    n_points: int,
+) -> None:
+    """Under `jit`, the matrix and its reverse-mode derivative match the recursion."""
+    process = RouwenhorstAR1Process(n_points=n_points, sigma=0.1, mu=0.0)
+    row, column = np.indices((n_points, n_points))
+    weights = np.cos(row + 2 * column)
+
+    def weighted_sum(rho: FloatND) -> FloatND:
+        return jnp.sum(weights * process.compute_transition_probs(rho=rho))
+
+    rho, step = 0.875, 1e-20
+    value, derivative = jit(jax.value_and_grad(weighted_sum))(jnp.asarray(rho))
+    # The complex step gives the derivative of the recursion without cancellation.
+    reference = _rouwenhorst_recursion(n_points=n_points, rho=complex(rho, step))
+    atol = n_points**2 * float(jnp.finfo(value.dtype).eps)
+    np.testing.assert_allclose(
+        value, np.sum(weights * reference.real), rtol=0, atol=atol
+    )
+    np.testing.assert_allclose(
+        derivative, np.sum(weights * reference.imag) / step, rtol=0, atol=atol
+    )
+
+
 def _stationary_moments(*, gridpoints: Float1D, P: FloatND) -> tuple[float, float]:
     """Compute mean and variance from the stationary distribution of a Markov chain."""
     # Stationary distribution: solve pi @ P = pi via eigendecomposition

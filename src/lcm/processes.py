@@ -25,7 +25,6 @@ import math
 from dataclasses import dataclass, field, fields
 from fractions import Fraction
 from functools import partial
-from math import comb
 from typing import Literal
 
 import jax
@@ -75,6 +74,7 @@ from lcm.typing import (
     Float2D,
     FloatND,
     IntND,
+    LoopIndex,
     OffGrid,
     ParameterName,
     ScalarFloat,
@@ -577,27 +577,21 @@ class RouwenhorstAR1Process(_AR1Process):
         rho = kwargs["rho"]
         q = (rho + 1) / 2
 
-        # Binomial coefficient lookup table
-        C = jnp.array(
-            [[comb(nr, k) for k in range(n_points)] for nr in range(n_points)]
-        )
+        # The next node from node i is the number of successes in n_points - 1
+        # independent trials: i with success probability q, the others with 1 - q.
+        # Adding one trial at a time only sums products of probabilities.
+        node = jnp.arange(n_points)[:, None]
 
-        i = jnp.arange(n_points)[:, None, None]
-        j = jnp.arange(n_points)[None, :, None]
-        k = jnp.arange(n_points)[None, None, :]
+        # keyword-only-exempt: library-callback=jax.lax.fori_loop
+        def add_trial(trial: LoopIndex, probs: FloatND) -> FloatND:
+            success = jnp.where(trial < node, q, 1 - q)
+            failure = jnp.where(trial < node, 1 - q, q)
+            one_higher = jnp.pad(probs[:, :-1], ((0, 0), (1, 0)))
+            return failure * probs + success * one_higher
 
-        # P[i,j] = sum_k C(i,k) C(n-1-i,j-k) q^(n-1-i-j+2k) (1-q)^(i+j-2k)
-        valid = (k >= jnp.maximum(0, i + j - n_points + 1)) & (k <= jnp.minimum(i, j))
-        k_s = jnp.where(valid, k, 0)
-        jmk = jnp.where(valid, j - k, 0)
-
-        terms = (
-            C[i, k_s]
-            * C[n_points - 1 - i, jmk]
-            * q ** (n_points - 1 - i - j + 2 * k_s)
-            * (1 - q) ** (i + j - 2 * k_s)
-        )
-        return jnp.where(valid, terms, 0.0).sum(axis=-1)
+        no_success = jnp.zeros((n_points, n_points), dtype=canonical_float_dtype())
+        no_success = no_success.at[:, 0].set(1.0)
+        return jax.lax.fori_loop(0, n_points - 1, add_trial, no_success)
 
     def draw_shock(
         self,

@@ -1168,6 +1168,103 @@ def _model_with_named_variable(
     )
 
 
+def _allowed(kind: DiscreteAction) -> BoolND:
+    return kind >= 0
+
+
+def _model_with_named_function(
+    *,
+    name: FunctionName,
+    role: Literal["function", "constraint"],
+    has_stages: bool,
+    kind: type[DataclassInstance],
+) -> Model:
+    """A two-regime model whose regime `work` has a function or constraint `name`."""
+
+    @categorical(ordered=False)
+    class RegimeId:
+        work: ScalarInt
+        done: ScalarInt
+
+    is_function = role == "function"
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        stages=(("first", ("work",)), ("second", ("done",))) if has_stages else None,
+        regimes={
+            "work": UserRegime(
+                actions={"kind": DiscreteGrid(category_class=kind)},
+                functions={
+                    "utility": _flow_of_action,
+                    **({name: _ten_times} if is_function else {}),
+                },
+                output_only_functions=(name,) if is_function else (),
+                constraints={} if is_function else {name: _allowed},
+            ),
+            "done": UserRegime(functions={"utility": _done}),
+        },
+        regime_id_class=RegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"done": 0}},
+    )
+
+
+def _ten_times(kind: DiscreteAction) -> FloatND:
+    return 10.0 * kind
+
+
+@pytest.mark.parametrize("role", ["function", "constraint"])
+@pytest.mark.parametrize(
+    ("name", "has_stages"),
+    [
+        ("age", False),
+        ("agent_id", False),
+        ("nested_policy_fallback", False),
+        ("own_member", False),
+        ("period", False),
+        ("regime_name", False),
+        ("value", False),
+        ("stage", True),
+    ],
+)
+def test_a_function_named_like_a_result_column_is_refused(
+    *,
+    role: Literal["function", "constraint"],
+    name: FunctionName,
+    has_stages: bool,
+    binary_category_class: type[DataclassInstance],
+) -> None:
+    """Requested as a target, its numbers would replace the column of pylcm."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=rf"(?s)regime 'work'.*{role.capitalize()} '{name}': "
+        "the name is reserved",
+    ):
+        _model_with_named_function(
+            name=name, role=role, has_stages=has_stages, kind=binary_category_class
+        )
+
+
+@pytest.mark.parametrize("name", ["stage", "V", "member", "regime_id"])
+def test_a_function_name_that_no_result_column_has_is_kept(
+    *, name: FunctionName, binary_category_class: type[DataclassInstance]
+) -> None:
+    """The function has its own column beside the value function."""
+    model = _model_with_named_function(
+        name=name, role="function", has_stages=False, kind=binary_category_class
+    )
+    frame = model.simulate(
+        params={"discount_factor": 0.9},
+        initial_conditions={
+            "age": np.zeros(1),
+            "regime_id": np.zeros(1, dtype=np.int32),
+        },
+        solution=None,
+        seed=0,
+        log_level="off",
+    ).to_dataframe(additional_targets=[name])
+    assert frame.query("period == 0")[["value", name]].to_numpy().tolist() == [[1, 10]]
+
+
 @pytest.mark.parametrize(
     ("role", "name", "has_stages"),
     [
@@ -1177,6 +1274,7 @@ def _model_with_named_variable(
             for name in (
                 "age",
                 "agent_id",
+                "nested_policy_fallback",
                 "own_member",
                 "period",
                 "regime_name",

@@ -1416,6 +1416,7 @@ def _validate_completeness(
     law: RegimeLaw,
     reserved_value_columns: frozenset[str],
     has_stages: bool,
+    has_ages: bool,
 ) -> tuple[str, ...]:
     """Collect completeness errors for a finalized (post-merge) regime.
 
@@ -1427,6 +1428,7 @@ def _validate_completeness(
             regime's, because the published frame is one table over all of
             them.
         has_stages: Whether the model declares stages.
+        has_ages: Whether the model's clock is given by ages, not by periods.
 
     These properties hold only for the regime the model actually runs —
     a bare user `Regime` may legitimately lack them until model-level slots
@@ -1436,7 +1438,8 @@ def _validate_completeness(
       each member of a collective regime
     - no declaration under a name any of the model's collective regimes
       publishes as a `value_<member>` column
-    - no state or action under a name that pylcm uses for its own columns and axes
+    - no state, action, function or constraint under a name that pylcm uses for its
+      own columns and axes
     - state-transition coverage (every non-process state has a law; terminal
       regimes have none; identity laws refer to existing states)
     - no state/action name overlap
@@ -1478,7 +1481,9 @@ def _validate_completeness(
             regime=regime, reserved_value_columns=reserved_value_columns
         )
     )
-    error_messages.extend(_reserved_name_errors(regime=regime, has_stages=has_stages))
+    error_messages.extend(
+        _reserved_name_errors(regime=regime, has_stages=has_stages, has_ages=has_ages)
+    )
     error_messages.extend(_state_transition_coverage_errors(regime=regime, law=law))
     error_messages.extend(
         _validate_function_output_grid_indexing(regime=regime, law=law)
@@ -1505,27 +1510,39 @@ def _validate_completeness(
 
 
 # The names pylcm gives its own columns of the simulated panel, columns of the initial
-# conditions, and axes of the solution, by the kind of variable that cannot share them.
-_RESERVED_STATE_AND_ACTION_NAMES = frozenset(
-    {"age", "agent_id", "own_member", "period", "regime_name", "value"}
+# conditions, and axes of the solution. The second set is reserved for states only.
+_RESERVED_NAMES = frozenset(
+    {
+        "age",
+        "agent_id",
+        "nested_policy_fallback",
+        "own_member",
+        "period",
+        "regime_name",
+        "value",
+    }
 )
-_RESERVED_STATE_NAMES = _RESERVED_STATE_AND_ACTION_NAMES | {"V", "member", "regime_id"}
+_RESERVED_STATE_NAMES = _RESERVED_NAMES | {"V", "member", "regime_id"}
 
 
-def _reserved_name_errors(*, regime: Regime, has_stages: bool) -> tuple[str, ...]:
-    """Collect errors for states and actions named like a column or axis of pylcm.
+def _reserved_name_errors(
+    *, regime: Regime, has_stages: bool, has_ages: bool
+) -> tuple[str, ...]:
+    """Collect errors for declarations named like a column or axis of pylcm.
 
-    `stage` is a column only in a model with stages.
+    Functions and constraints are included because each can be a target of
+    `to_dataframe`, whose values would replace the column.
+
+    `stage` is a column only in a model with stages. A period model has no `age`
+    column, and a function `age` may supply the ages that its other functions read.
     """
-    stage_names = {"stage"} if has_stages else set()
+    reserved = _RESERVED_NAMES | ({"stage"} if has_stages else set())
+    reserved_targets = reserved if has_ages else reserved - {"age"}
     clashes = (
-        ("State", sorted((_RESERVED_STATE_NAMES | stage_names) & set(regime.states))),
-        (
-            "Action",
-            sorted(
-                (_RESERVED_STATE_AND_ACTION_NAMES | stage_names) & set(regime.actions)
-            ),
-        ),
+        ("State", sorted((reserved | _RESERVED_STATE_NAMES) & set(regime.states))),
+        ("Action", sorted(reserved & set(regime.actions))),
+        ("Function", sorted(reserved_targets & set(regime.functions))),
+        ("Constraint", sorted(reserved_targets & set(regime.constraints))),
     )
     return tuple(
         f"{kind} {name!r}: the name is reserved, because pylcm uses it for a column "

@@ -5,6 +5,22 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Functions cannot replace pylcm's own columns
+
+- **Some names of functions and constraints are refused (breaking).** A function or a
+  constraint cannot have the name `age`, `agent_id`, `nested_policy_fallback`,
+  `own_member`, `period`, `regime_name` or `value`, and in a model with stages not
+  `stage`. Before, `to_dataframe(additional_targets=["value"])` replaced the value
+  function by the numbers of the function `value`, without an error. A model declared
+  with `n_periods` has no `age` column and may still have a function `age`.
+- `nested_policy_fallback` is now refused for states and actions, too.
+
+### `RouwenhorstAR1Process` works with many points
+
+- The transition matrix is computed without binomial coefficients. Before, it failed
+  from 35 points in 32 bit and from 68 points in 64 bit. At smaller sizes only the last
+  digits of the probabilities can change.
+
 ### Repeated solves no longer retry blocks that did not fit
 
 - Under a memory budget, a model remembers the block widths of its last solves. It now

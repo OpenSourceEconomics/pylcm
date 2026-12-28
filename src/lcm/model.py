@@ -2022,6 +2022,7 @@ class Model:
             linked=linked,
             without_utility=without_utility,
             has_stages=bool(self._time.stages),
+            has_ages=coordinate_kind(self._time) == "age",
         )
         # The process states whose node position each regime's readers take,
         # so a supplied value off those nodes is refused before it is read.
