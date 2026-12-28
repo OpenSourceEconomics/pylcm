@@ -2059,21 +2059,21 @@ def _published_consumption_function(
     """
     if step.endogenous is None:
         raise TypeError("An EGM step published no solved points.")
-    row = step.endogenous
+    solved = step.endogenous
     if savings_support is not None:
         declared = jnp.nonzero(savings_support.candidate_id >= 0, size=n_nodes)[0]
-        row = jax.tree.map(operator.itemgetter(declared), row)
-    kept = jnp.nonzero(row.viable, size=n_nodes, fill_value=0)[0]
-    live = jnp.arange(n_nodes) < jnp.sum(row.viable, dtype=jnp.int32)
-    liquid = row.liquid[kept]
+        solved = jax.tree.map(operator.itemgetter(declared), solved)
+    kept = jnp.nonzero(solved.viable, size=n_nodes, fill_value=0)[0]
+    live = jnp.arange(n_nodes) < jnp.sum(solved.viable, dtype=jnp.int32)
+    liquid = solved.liquid[kept]
     connected = (kept[1:] == kept[:-1] + 1) & (liquid[1:] >= liquid[:-1])
     live &= jnp.all(connected | ~live[1:])
     # Every read slot is live, so the marginal is not evaluated at a filler.
-    consumption = jnp.where(live, row.consumption[kept], 1.0)
+    consumption = jnp.where(live, solved.consumption[kept], 1.0)
     return EGMSimPolicy(
         endog_grid=jnp.where(live, liquid, jnp.nan),
         policy=jnp.where(live, consumption, jnp.nan),
-        value=jnp.where(live, row.value[kept], jnp.nan),
+        value=jnp.where(live, solved.value[kept], jnp.nan),
         marginal_utility=jnp.where(
             live, preferences.marginal_utility(consumption), jnp.nan
         ),
