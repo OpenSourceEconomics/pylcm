@@ -1565,7 +1565,10 @@ def _make_partially_distributed_model(*, distributed: bool) -> Model:
             "type2": DiscreteGrid(category_class=Type),
         },
         execution_config=ExecutionConfig(
-            sharded_states=("type1", "type2") if distributed else ()
+            sharded_states=("type1", "type2") if distributed else (),
+            # The values are compared step by step, also where they are zero up to
+            # rounding.
+            arithmetic="exact",
         ),
         state_transitions={
             "type1": fixed_transition("type1"),
@@ -2209,7 +2212,10 @@ def _code_and_wealth_model(*, flipped: bool, budget: int) -> Model:
         initial_nodes={0: "alive"},
         edges={"alive": {"alive": 0, "done": 1}},
         execution_config=ExecutionConfig(
-            sharded_states=("z",), device_memory_bytes=budget
+            sharded_states=("z",),
+            device_memory_bytes=budget,
+            # `_GATHER_REFUSAL_BUDGET` was measured with this arithmetic.
+            arithmetic="exact",
         ),
     )
 

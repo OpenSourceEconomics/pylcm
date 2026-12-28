@@ -1,17 +1,30 @@
 """Tests for lazy NaN diagnostic enrichment in validate_V."""
 
 from collections.abc import Mapping
-from typing import NoReturn, cast
+from typing import NoReturn, Unpack, cast
 
+import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 from typing_extensions import TypedDict
 
+import _lcm.regime_building.diagnostics as diagnostics_module
+import _lcm.solution.validate_V as value_validation
 from _lcm.engine import StateActionSpace
+from _lcm.execution.compiler_memory import compiler_memory_bytes
 from _lcm.solution.validate_V import _Reductions, validate_V, value_function_nan_error
 from _lcm.typing import JSONValue
 from _lcm.utils.logging import LogLevel
-from lcm import CollectiveUtility, ExecutionConfig, Model, categorical
+from lcm import (
+    CollectiveUtility,
+    ExecutionConfig,
+    Model,
+    StochasticTransition,
+    Transition,
+    categorical,
+    fixed_transition,
+)
 from lcm.ages import AgeGrid
 from lcm.exceptions import InvalidValueFunctionError
 from lcm.grids import LinSpacedGrid
@@ -25,6 +38,7 @@ from lcm.typing import (
     ScalarInt,
     UserParams,
 )
+from tests.simulation._callback_types import DiagnosticEnrichment
 
 
 def _make_state_action_space(
@@ -337,3 +351,210 @@ def test_nan_error_names_the_age_as_integer_when_whole_else_two_decimals(
 ) -> None:
     error = value_function_nan_error(n_nan=1, total=2, age=age)
     assert str(error).startswith(f"Value function at age {printed}: ")
+
+
+@categorical(ordered=False)
+class _RouletteRegimeId:
+    alive: ScalarInt
+    lucky: ScalarInt
+    unlucky: ScalarInt
+
+
+def _roulette_utility(
+    *, wealth: ContinuousState, assets: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return jnp.where((assets > 0.6) & (consumption > 1.5), jnp.nan, wealth)
+
+
+def _roulette_affordable(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> BoolND:
+    return consumption <= wealth
+
+
+def _roulette(wealth: ContinuousState) -> FloatND:
+    share = jnp.where(wealth > 2.5, 0.5, 0.0)
+    return jnp.stack([jnp.zeros_like(share), share, 1.0 - share])
+
+
+def _lucky_utility() -> FloatND:
+    return jnp.asarray(jnp.inf)
+
+
+def _unlucky_utility() -> FloatND:
+    return jnp.asarray(-jnp.inf)
+
+
+def _build_roulette_model(*, n_points: tuple[int, int, int]) -> Model:
+    """Build a one-decision model over wealth, assets and consumption.
+
+    Utility is NaN where assets exceed 0.6 and consumption exceeds 1.5. The
+    continuation is NaN where wealth exceeds 2.5, since the agent then draws a
+    value of plus or minus infinity with probability one half each.
+    """
+    n_wealth, n_assets, n_consumption = n_points
+    return Model(
+        regimes={
+            "alive": UserRegime(
+                states={
+                    "wealth": LinSpacedGrid(start=1.0, stop=3.0, n_points=n_wealth),
+                    "assets": LinSpacedGrid(start=0.0, stop=1.0, n_points=n_assets),
+                },
+                actions={
+                    "consumption": LinSpacedGrid(
+                        start=1.0, stop=2.0, n_points=n_consumption
+                    )
+                },
+                state_transitions={
+                    "wealth": fixed_transition("wealth"),
+                    "assets": fixed_transition("assets"),
+                },
+                functions={"utility": _roulette_utility},
+                constraints={"affordable": _roulette_affordable},
+            ),
+            "lucky": UserRegime(functions={"utility": _lucky_utility}),
+            "unlucky": UserRegime(functions={"utility": _unlucky_utility}),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_RouletteRegimeId,
+        initial_nodes={0: "alive"},
+        edges={
+            "alive": Transition(
+                targets={"lucky": 0, "unlucky": 0},
+                law=StochasticTransition(func=_roulette),
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize("rows", [1, 12, None], ids=["cells", "two-axes", "default"])
+def test_nan_diagnostics_are_the_fractions_over_the_whole_product(
+    *, monkeypatch: pytest.MonkeyPatch, rows: int | None
+) -> None:
+    """The fractions equal those of a NumPy count, for any size of the blocks."""
+    if rows is not None:
+        monkeypatch.setattr(diagnostics_module, "_OFF_GRID_BLOCK_ROWS", rows)
+    with pytest.raises(InvalidValueFunctionError) as exc_info:
+        _build_roulette_model(n_points=(5, 4, 3)).solve(
+            params={"discount_factor": 0.95}, log_level="warning"
+        )
+
+    wealth, assets, consumption = np.meshgrid(
+        np.linspace(1.0, 3.0, 5),
+        np.linspace(0.0, 1.0, 4),
+        np.linspace(1.0, 2.0, 3),
+        indexing="ij",
+    )
+    feasible = consumption <= wealth
+    utility_nan = (assets > 0.6) & (consumption > 1.5)
+    continuation_nan = wealth > 2.5
+    share = np.where(wealth > 2.5, 0.5, 0.0)
+    expected = {
+        "lucky": float(share.mean()),
+        "unlucky": float(1.0 - share.mean()),
+    }
+    for key, marked, counted in (
+        ("U_nan_fraction", utility_nan & feasible, feasible),
+        ("CE_nan_fraction", continuation_nan & feasible, feasible),
+        ("Q_nan_fraction", (utility_nan | continuation_nan) & feasible, feasible),
+        ("F_feasible_fraction", feasible, np.ones_like(feasible)),
+    ):
+        expected[key] = float(marked.sum() / counted.sum())
+        for name, other in (
+            ("wealth", (1, 2)),
+            ("assets", (0, 2)),
+            ("consumption", (0, 1)),
+        ):
+            by_node = marked.sum(axis=other) / counted.sum(axis=other)
+            expected |= {
+                f"{key}/{name}/{node}": float(fraction)
+                for node, fraction in enumerate(by_node)
+            }
+
+    assert exc_info.value.diagnostics is not None
+    diagnostics: Mapping[str, JSONValue] = exc_info.value.diagnostics
+    actual = dict(cast("Mapping[str, float]", diagnostics["regime_probs"]))
+    for key in (
+        "U_nan_fraction",
+        "CE_nan_fraction",
+        "Q_nan_fraction",
+        "F_feasible_fraction",
+    ):
+        metric = cast("_MetricSummary", diagnostics[key])
+        actual[key] = metric["overall"]
+        actual |= {
+            f"{key}/{name}/{node}": fraction
+            for name, fractions in metric["by_dim"].items()
+            for node, fraction in enumerate(fractions)
+        }
+    assert actual == pytest.approx(expected, rel=1e-6)
+
+
+def test_nan_diagnostics_need_less_memory_than_one_array_of_all_cells(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The program for 128 x 128 x 128 cells never holds a number for each cell."""
+    temporary_bytes: list[int] = []
+    enrich = value_validation._enrich_with_diagnostics
+
+    def observe(**inputs: Unpack[DiagnosticEnrichment]) -> None:
+        program = cast("jax.stages.Wrapped", inputs["compute_intermediates"])
+
+        def compute(**kwargs: jax.Array) -> _Reductions:
+            memory = compiler_memory_bytes(compiled=program.lower(**kwargs).compile())
+            assert memory is not None
+            assert memory.temp_size_in_bytes is not None
+            temporary_bytes.append(memory.temp_size_in_bytes)
+            return cast("_Reductions", program(**kwargs))
+
+        enrich(**(inputs | {"compute_intermediates": compute}))
+
+    monkeypatch.setattr(value_validation, "_enrich_with_diagnostics", observe)
+    with pytest.raises(InvalidValueFunctionError) as exc_info:
+        _build_roulette_model(n_points=(128, 128, 128)).solve(
+            params={"discount_factor": 0.95}, log_level="warning"
+        )
+    assert exc_info.value.diagnostics is not None
+    assert len(temporary_bytes) == 1
+    assert temporary_bytes[0] < 128**3 * jnp.zeros(()).dtype.itemsize
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (
+            jax.errors.JaxRuntimeError("RESOURCE_EXHAUSTED: Out of memory\ndetails"),
+            (
+                "it did not fit into the device memory "
+                "(JaxRuntimeError: RESOURCE_EXHAUSTED: Out of memory)."
+            ),
+        ),
+        (
+            RuntimeError("intentional diagnostic failure"),
+            "its computation failed (RuntimeError: intentional diagnostic failure).",
+        ),
+    ],
+    ids=["memory", "other"],
+)
+def test_nan_error_says_why_its_breakdown_is_missing(
+    *, failure: RuntimeError, reason: str
+) -> None:
+    """The NaN error is raised with a note if the breakdown cannot be computed."""
+
+    def failing_compute_intermediates(**kwargs: jnp.ndarray) -> NoReturn:  # noqa: ARG001
+        raise failure
+
+    with pytest.raises(InvalidValueFunctionError, match="NaN") as exc_info:
+        validate_V(
+            V_arr=_make_nan_V(),
+            age=0.0,
+            regime_name="test",
+            compute_intermediates=failing_compute_intermediates,
+            state_action_space=_make_state_action_space(),
+            next_regime_to_V_arr=frozendict({"test": jnp.zeros(3)}),
+            flat_params=frozendict({}),
+        )
+    assert exc_info.value.__notes__ == [
+        "\nThe breakdown of the NaN values by U, F, CE and Q is missing because "
+        + reason
+    ]

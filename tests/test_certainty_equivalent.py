@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from typing import cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
@@ -46,8 +46,10 @@ from lcm.exceptions import (
     ModelInitializationError,
     RegimeInitializationError,
     UnsupportedDifferentiationError,
+    UnsupportedOperationError,
 )
 from lcm.regime import FunctionEntry, RegimeReplacement
+from lcm.shocks import Normal, ShockGroup, UserNodes
 from lcm.solvers import DCEGM, NBEGM, NNBEGM, FiniteOuterGrid, RFCEnvelope
 from lcm.taste_shocks import ExtremeValueTasteShocks
 from lcm.typing import (
@@ -2520,3 +2522,108 @@ def test_a_scaled_lottery_still_reduces_under_jit() -> None:
     )
 
     np.testing.assert_allclose(np.asarray(got), 0.0, rtol=0, atol=tolerance)
+
+
+@categorical(ordered=False)
+class _ShockReaderRegimeId:
+    today: ScalarInt
+    tomorrow: ScalarInt
+
+
+def _minus_exp(*, value: FloatND) -> FloatND:
+    return -jnp.exp(-value)
+
+
+def _minus_log(*, value: FloatND) -> FloatND:
+    return -jnp.log(-value)
+
+
+def _no_flow(*, wealth: ContinuousState) -> FloatND:
+    return 0.0 * wealth
+
+
+def _wealth_and_luck(*, wealth: ContinuousState, eps: FloatND) -> FloatND:
+    return wealth + eps
+
+
+_SHOCK_READER_NAMES = ("today", "tomorrow")
+_EXPONENTIAL_MEAN = QuasiArithmeticMean(transform=_minus_exp, inverse=_minus_log)
+
+
+def _shock_reader_model(
+    *,
+    on_regime: CertaintyEquivalent | None = None,
+    on_model: CertaintyEquivalent = LinearExpectation(),
+    reader: Literal["today", "tomorrow"] = "tomorrow",
+) -> Model:
+    """Two periods without a choice; `reader` receives a shock of 0 or 4."""
+    wealth = LinSpacedGrid(start=0.0, stop=1.0, n_points=2)
+    shocks = {name: ("luck",) if name == reader else () for name in _SHOCK_READER_NAMES}
+    utilities = {
+        name: _wealth_and_luck if name == reader else _no_flow
+        for name in _SHOCK_READER_NAMES
+    }
+    return Model(
+        regimes={
+            "today": Regime(
+                states={"wealth": wealth},
+                state_transitions={"wealth": fixed_transition("wealth")},
+                functions={"utility": utilities["today"]},
+                shocks=shocks["today"],
+                certainty_equivalent=on_regime,
+            ),
+            "tomorrow": Regime(
+                states={"wealth": wealth},
+                functions={"utility": utilities["tomorrow"]},
+                shocks=shocks["tomorrow"],
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_ShockReaderRegimeId,
+        initial_nodes={0: "today"},
+        edges={"today": {"tomorrow": 0}},
+        certainty_equivalent=on_model,
+        shocks={
+            "luck": ShockGroup(
+                shocks={"eps": Normal(mu=0.0, sigma=1.0)},
+                nodes=UserNodes(
+                    nodes=np.array([[0.0], [4.0]]), weights=np.array([0.5, 0.5])
+                ),
+            )
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("on_regime", "on_model"),
+    [(_EXPONENTIAL_MEAN, LinearExpectation()), (None, _EXPONENTIAL_MEAN)],
+    ids=["declared_on_regime", "declared_on_model"],
+)
+def test_a_curved_certainty_equivalent_into_a_shock_reader_is_refused(
+    *, on_regime: CertaintyEquivalent | None, on_model: CertaintyEquivalent
+) -> None:
+    """The value the certainty equivalent would read is already a plain average."""
+    with pytest.raises(UnsupportedOperationError) as error:
+        _shock_reader_model(on_regime=on_regime, on_model=on_model)
+    message = str(error.value)
+    assert "'today'" in message
+    assert "'tomorrow'" in message
+    assert "'luck'" in message
+    assert "IID process state" in message
+
+
+def test_the_linear_expectation_averages_the_shock_of_the_next_regime() -> None:
+    """A linear mean of means is the mean: wealth plus 2."""
+    values = (
+        _shock_reader_model()
+        .solve(params={"discount_factor": 1.0}, log_level="off")
+        .values
+    )
+    np.testing.assert_allclose(np.asarray(values[0]["today"]).ravel(), [2.0, 3.0])
+
+
+def test_a_curved_certainty_equivalent_may_follow_a_shock_of_its_own_regime() -> None:
+    """Only the regime read next matters: today's shock is known at today's choice."""
+    model = _shock_reader_model(on_regime=_EXPONENTIAL_MEAN, reader="today")
+    values = model.solve(params={"discount_factor": 1.0}, log_level="off").values
+    np.testing.assert_allclose(np.asarray(values[0]["today"]).ravel(), [2.0, 3.0])

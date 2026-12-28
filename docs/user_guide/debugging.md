@@ -360,7 +360,10 @@ This tells you:
   interpolation for those states.
 
 The diagnostic functions are compiled lazily --- only when NaN is detected. There is no
-compilation overhead in the normal (no-NaN) solve path.
+compilation overhead in the normal (no-NaN) solve path. They evaluate the state-action
+combinations in blocks, so the memory they need does not grow with the size of the
+grids. If they still do not fit, you get the same error without the summary, and a note
+at its end says so.
 
 ## Understanding error messages
 

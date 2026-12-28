@@ -396,7 +396,10 @@ The numerical checks fired at solve / simulate time live outside `regime_buildin
 - `_lcm/solution/validate_V.py` runs *during* backward induction (after each period in
   `backward_induction.py`, and once on the V handed to `simulate.py`). On NaN it invokes
   the diagnostic-intermediates closure built in `regime_building/diagnostics.py` to
-  pinpoint which intermediate (`U`, `F`, `E[V]`, `Q`) produced the NaN.
+  pinpoint which intermediate (`U`, `F`, `E[V]`, `Q`) produced the NaN. The closure
+  evaluates the state-action product in the blocks the transition checks use and reduces
+  each to counts before the next. If it fails, a note on the error says why the
+  breakdown is missing.
 
 ## Reachability: `_lcm/reachability.py`
 

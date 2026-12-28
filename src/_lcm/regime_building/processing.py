@@ -43,6 +43,7 @@ from _lcm.certainty_equivalent import (
     CertaintyEquivalent,
     LinearExpectation,
     MemberCertaintyEquivalents,
+    aggregates_nonlinearly,
 )
 from _lcm.coarse_transition import _CoarseTransitionCell
 from _lcm.composition_actions import CompositionActionFunctionDemand
@@ -717,6 +718,11 @@ def prepare_regime_builder(
     )
     if state_handoff_errors:
         raise ModelInitializationError(format_messages(state_handoff_errors))
+    _fail_if_certainty_equivalent_reads_averaged_shocks(
+        user_regimes=representative_user_regimes,
+        reachability=reachability,
+        current_iid_bindings=prepared_structure.current_iid_bindings,
+    )
 
     # DC-EGM regimes must satisfy the EGM model contract before any kernel is built.
     # `Model.__init__` validates earlier (so contract violations beat the generic
@@ -10430,6 +10436,62 @@ def _lottery_contraction_source(
         current_values_on_nodes=current_values_on_nodes,
         current_shock_names=current_shock_names,
     )
+
+
+def _fail_if_certainty_equivalent_reads_averaged_shocks(
+    *,
+    user_regimes: frozendict[RegimeName, FinalizedUserRegime],
+    reachability: ModelReachability,
+    current_iid_bindings: frozendict[
+        tuple[RegimeName, Phase, ShockGroupName], ShockBinding
+    ],
+) -> None:
+    """Refuse a nonlinear certainty equivalent into a regime with current shocks.
+
+    Such a regime publishes its value averaged over the group's nodes, so the
+    certainty equivalent of the regime before it would act on a plain average. A
+    group solved on the node-state axis has no binding here: its nodes are states.
+
+    Raises:
+        UnsupportedOperationError: Some regime with a nonlinear certainty equivalent
+            leads into a regime that reads a shock group.
+
+    """
+    groups_read = {
+        name: sorted(
+            {group for owner, _, group in current_iid_bindings if owner == name}
+        )
+        for name in user_regimes
+    }
+    pairs = sorted(
+        {
+            (source, target)
+            for phase in (reachability.solution, reachability.simulation)
+            for targets_by_source in phase.targets_by_period
+            for source, targets in targets_by_source.items()
+            if aggregates_nonlinearly(
+                user_regimes[source]._certainty_equivalent  # noqa: SLF001 - frozen engine view
+            )
+            for target in targets
+            if groups_read[target]
+        }
+    )
+    if pairs:
+        cases = "; ".join(
+            f"{source!r} leads into {target!r}, which reads "
+            f"{', '.join(map(repr, groups_read[target]))}"
+            for source, target in pairs
+        )
+        msg = (
+            "A nonlinear certainty equivalent cannot be combined with a shock group "
+            "that the next regime reads in its own period: the value of that regime "
+            "is already averaged over the shock, so this risk would be treated as if "
+            f"the agent were risk neutral. Affected: {cases}. Declare the shock as an "
+            "IID process state in `Regime(states=...)` instead, for example "
+            "`NormalIIDProcess`; the certainty equivalent then reads the value at "
+            "each of its nodes."
+        )
+        raise UnsupportedOperationError(msg)
 
 
 def _current_shock_names(

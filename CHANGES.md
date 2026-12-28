@@ -16,6 +16,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   neighbouring grid points. It is refused in regimes with taste shocks, a `Decoupled`
   aggregator or composition actions.
 
+### A certainty equivalent no longer treats the next regime's shock as riskless
+
+- `Model(...)` refuses a regime with a nonlinear certainty equivalent that leads into a
+  regime reading a shock group from `shocks=` in its own period, for example in utility.
+  Before, the value of that regime was averaged over the shock first, so `solve` returned
+  a wrong value without an error. Declare the shock as an IID process state instead, for
+  example `NormalIIDProcess`. Shock groups that a regime with an endogenous-grid solver
+  reads, and shocks read only as `next_<shock>`, are not affected.
+
 ### Expectations are computed faster; the exact method is an option
 
 - **Results change slightly.** The expectation over next period's states and regimes is
@@ -293,6 +302,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `-inf` where no affordable point of `savings_grid` leads to a finite value, and between
   a grid point without a feasible choice and the next one, as with `GridSearch`. Values
   of other models can change by a few units in the last digit.
+
+### The breakdown of NaN values uses less memory
+
+- When a solve finds NaN values, the error says in which part of the calculation they
+  arise (utility, constraints or continuation value) and at which grid points. This
+  breakdown used to compute all combinations of states and actions at once. In a large
+  model it could run out of memory. It now works in blocks of 16,384 combinations, so
+  its memory no longer grows with their number.
+- If the breakdown cannot be computed, a note on the error now says so and gives the
+  reason. Before, only the log had a warning.
 
 ### The checks of transition probabilities use less memory
 
