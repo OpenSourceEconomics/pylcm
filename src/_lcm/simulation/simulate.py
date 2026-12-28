@@ -16,6 +16,7 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass, fields, replace
 from typing import (
     Literal,
+    NoReturn,
     Protocol,
     cast,
     runtime_checkable,
@@ -26,6 +27,8 @@ import jax.numpy as jnp
 import numpy as np
 import pandas as pd
 from jax import vmap
+from jax.extend.core import Literal as JaxprLiteral
+from jax.extend.core import Var
 
 from _lcm.current_iid_node_adapter import NodeAxisInputs
 from _lcm.egm.interp import interp_on_indexed_rows, interp_on_padded_grid
@@ -54,6 +57,7 @@ from _lcm.grids import ContinuousGrid
 from _lcm.off_grid import count_off_grid
 from _lcm.params.edges import regime_kernel_params
 from _lcm.processes import _ContinuousStochasticProcess
+from _lcm.processes.base import sealed
 from _lcm.processes.grid_resolution import ProcessGridResolver
 from _lcm.regime_building.collective import landing_member_index
 from _lcm.regime_building.ndimage import map_coordinates
@@ -226,7 +230,9 @@ from _lcm.typing import (
     ActionName,
     AgeValue,
     ArrayTree,
+    ConstraintFunctionsMapping,
     EconFunctionArg,
+    EconFunctionsMapping,
     FlatParams,
     FlatRegimeParams,
     FootprintTree,
@@ -288,6 +294,7 @@ from lcm.typing import (
     ReferenceName,
     ScalarFloat,
     ScalarInt,
+    ValueND,
 )
 lazy from _lcm.regime_building.processing import _AgentPointwiseQAndF
 
@@ -3151,23 +3158,13 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         memory=memory,
                     )
             if empty_row >= 0 and grid_owns_empty:
-                state, memory = physical_state_at_row(
+                _raise_no_feasible_action(
                     regime=regime,
                     states=state_action_space.states,
                     row=empty_row,
-                    regime_params=frozendict(
-                        {
-                            **regime.resolved_fixed_params,
-                            **regime_kernel_params(
-                                flat_params=flat_params, regime_name=regime_name
-                            ),
-                        }
-                    ),
+                    flat_params=flat_params,
+                    reported_period=reported_period,
                     memory=memory,
-                )
-                raise NoFeasibleActionError(
-                    f"Regime '{regime_name}', period {reported_period}, state "
-                    f"{state} has no feasible action."
                 )
             action_values, memory = run_simulation_operation(
                 memory=memory,
@@ -3188,26 +3185,75 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             optimal_actions = key_by_names(
                 names=state_action_space.action_names, values=action_values
             )
-            V_arr = _egm_member_value(value=V_arr, regime=regime)
-            if policy_first is None:
-                optimal_actions, V_arr, nested_fallback = (
-                    _replace_continuous_action_with_policy_read(
-                        optimal_actions=optimal_actions,
-                        regime=regime,
+            if isinstance(sim_policy, NestedEGMSimPolicy):
+                (optimal_actions, V_arr, nested_fallback), memory = (
+                    _replay_nested_policy(
                         sim_policy=sim_policy,
+                        optimal_actions=optimal_actions,
+                        grid_values=V_arr,
+                        regime=regime,
                         states=states[regime_name],
+                        canonical_states=state_action_space.states,
+                        action_names=state_action_space.action_names,
+                        next_regime_to_V_arr=next_regime_to_V_arr,
                         flat_params=regime_kernel_params(
                             flat_params=flat_params, regime_name=regime_name
                         ),
                         period=period,
                         age=age,
-                        canonical_states=state_action_space.states,
-                        action_names=state_action_space.action_names,
-                        next_regime_to_V_arr=next_regime_to_V_arr,
                         referenced_value_kwargs=referenced_value_kwargs,
-                        grid_values=V_arr,
+                        passive_nodes=nested_passive_nodes(
+                            sim_policy=sim_policy,
+                            regime=regime,
+                            base=base_state_action_space,
+                            period=period,
+                        ),
+                        memory=memory,
                     )
                 )
+                # The read may supply an action where the grid has none. Only an
+                # agent without either is refused.
+                if empty_row >= 0:
+                    first_empty, memory = run_simulation_operation(
+                        memory=memory,
+                        function=_first_empty_fallback_row,
+                        arguments=frozendict(
+                            {
+                                "indices": indices_optimal_actions,
+                                "fallback": nested_fallback,
+                                "in_regime": agent_ids_in_regime,
+                            }
+                        ),
+                        agent_arg_names=("indices", "fallback", "in_regime"),
+                    )
+                    if int(first_empty) >= 0:
+                        _raise_no_feasible_action(
+                            regime=regime,
+                            states=state_action_space.states,
+                            row=int(first_empty),
+                            flat_params=flat_params,
+                            reported_period=reported_period,
+                            memory=memory,
+                        )
+            elif policy_first is None:
+                optimal_actions, V_arr = _replace_continuous_action_with_policy_read(
+                    optimal_actions=optimal_actions,
+                    regime=regime,
+                    sim_policy=sim_policy,
+                    states=states[regime_name],
+                    flat_params=regime_kernel_params(
+                        flat_params=flat_params, regime_name=regime_name
+                    ),
+                    period=period,
+                    age=age,
+                    canonical_states=state_action_space.states,
+                    action_names=state_action_space.action_names,
+                    next_regime_to_V_arr=next_regime_to_V_arr,
+                    referenced_value_kwargs=referenced_value_kwargs,
+                    grid_values=_egm_member_value(value=V_arr, regime=regime),
+                )
+                V_arr = _egm_value_with_member_axis(value=V_arr, regime=regime)
+                nested_fallback = None
             else:
                 policy_actions, policy_value, accepted = policy_first
                 optimal_actions = frozendict(
@@ -3220,9 +3266,15 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         for name in optimal_actions
                     }
                 )
-                V_arr = jnp.where(accepted, policy_value, V_arr)
+                V_arr = _egm_value_with_member_axis(
+                    value=jnp.where(
+                        accepted,
+                        policy_value,
+                        _egm_member_value(value=V_arr, regime=regime),
+                    ),
+                    regime=regime,
+                )
                 nested_fallback = None
-            V_arr = _egm_value_with_member_axis(value=V_arr, regime=regime)
 
     # Store results for this regime-period
     # For state-less regimes (e.g., terminal regimes with no states), V_arr may be a
@@ -3855,9 +3907,7 @@ def _replace_continuous_action_with_policy_read(
     *,
     optimal_actions: frozendict[ActionName, FloatND | IntND],
     regime: Regime,
-    sim_policy: (
-        EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | NestedEGMSimPolicy | None
-    ),
+    sim_policy: EGMSimPolicy | NBEGMGridPolicy | NNBEGMSimPolicy | None,
     states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
     period: int,
@@ -3867,91 +3917,300 @@ def _replace_continuous_action_with_policy_read(
     next_regime_to_V_arr: frozendict[RegimeName, FloatND],
     grid_values: FloatND,
     referenced_value_kwargs: QAndFKwargs = frozendict({}),
-) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND | None]:
-    """Apply a nested or finite NNBEGM policy read to the grid-argmax decision.
+) -> tuple[frozendict[ActionName, FloatND | IntND], FloatND]:
+    """Apply a finite NNBEGM policy read to the grid-argmax decision.
 
     A flat `EGMSimPolicy` is read policy-first before the grid argmax runs
     (`_read_egm_policy_first`); a flat payload that reaches this point (passive
     row axes, or actions its rows do not carry) keeps the grid pair, as does
-    an `NBEGMGridPolicy`.
+    an `NBEGMGridPolicy`. A nested payload has its own replay program
+    (`_replay_nested_policy`).
 
-    Returns three things, and the second two are independent of each other:
-
-    - the recovered actions;
-    - the value to report for the emitted pair. Every path that keeps the grid
-      pair returns `grid_values` unchanged; every accepted off-grid pair is
-      scored by the canonical Q and returns that attained value. A rejected
-      nested read keeps the grid pair and its grid value;
-    - a nested-fallback flag: the per-agent Boolean array from
-      `_read_nested_policy`, extended to include canonical infeasibility and
-      non-finite scores; or `None` on every other path. The caller resolves
-      `None` to all-False where the regime's agent count is known.
+    Returns the recovered actions and the value to report for the emitted
+    pair. Every path that keeps the grid pair returns `grid_values` unchanged;
+    a finite replay reports the canonical Q of the pair it emits.
     """
-    if sim_policy is None:
-        return optimal_actions, grid_values, None
-    if isinstance(sim_policy, NestedEGMSimPolicy):
-        # The nested payload names the actions, liquid state, and search settings,
-        # so this reader does not consult fields of `egm_policy_read`. The
-        # model/result boundary still requires that marker to declare the cell's
-        # consuming route before a labelled replay artifact reaches this point.
-        nested_actions, nested_fallback = _read_nested_policy(
-            payload=sim_policy,
-            optimal_actions=optimal_actions,
-            regime=regime,
-            states=states,
-            flat_params=flat_params,
-            period=period,
-            age=age,
-        )
-        # The read's winner is emitted; one canonical-Q evaluation reports its
-        # value and its user feasibility. A read that leaves support or budget,
-        # or is infeasible, keeps the grid pair and the grid value.
-        nested_value, nested_feasible = _canonical_Q_at_actions(
-            candidate_actions=nested_actions,
-            regime=regime,
-            canonical_states=canonical_states,
+    if (
+        sim_policy is None
+        or regime.simulation.replay_route.consumer_route != "nnbegm_finite"
+    ):
+        return optimal_actions, grid_values
+    return _replay_nnbegm_candidates(
+        optimal_actions=optimal_actions,
+        regime=regime,
+        sim_policy=cast("NNBEGMSimPolicy", sim_policy),
+        states=states,
+        flat_params=flat_params,
+        period=period,
+        age=age,
+        canonical_states=canonical_states,
+        action_names=action_names,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        referenced_value_kwargs=referenced_value_kwargs,
+    )
+
+
+# Emitted actions, reported value, fallback flag and the unvalidated canonical
+# evaluation of the read's actions.
+type _NestedReplayOutput = tuple[
+    frozendict[ActionName, FloatND | IntND],
+    FloatND,
+    BoolND,
+    tuple[FloatND, BoolND] | BoundedResult[tuple[FloatND, BoolND]],
+]
+
+
+def _replay_nested_policy(
+    *,
+    sim_policy: NestedEGMSimPolicy,
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
+    grid_values: FloatND,
+    regime: Regime,
+    states: frozendict[StateOrActionName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
+    action_names: tuple[ActionName, ...],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    flat_params: FlatRegimeParams,
+    period: int,
+    age: ScalarFloat | ScalarInt,
+    referenced_value_kwargs: QAndFKwargs,
+    passive_nodes: frozendict[StateName, FloatND],
+    memory: SimulationMemory | None,
+) -> tuple[
+    tuple[frozendict[ActionName, FloatND | IntND], FloatND, BoolND],
+    SimulationMemory | None,
+]:
+    """Replace the grid-argmax decision by the continuous-outer policy read.
+
+    The whole read runs as one compiled program, budgeted or not. Its arrays
+    have the sizes of the chunk and of the published outer mesh, both known
+    before the call, so chunk admission profiles the same program.
+
+    Returns the emitted actions, their value with the regime's member axis and
+    the per-agent fallback flag, with the memory holding them.
+    """
+    if memory is None:
+        functions, constraints = regime.simulation.feasibility_pools_by_period[period]
+        function = functools.partial(
+            _nested_replay_program,
+            held_regime=_HeldObject(regime),
+            held_functions=_HeldObject(functions),
+            held_constraints=_HeldObject(constraints),
+            held_Q_and_F=_HeldObject(regime.simulation.Q_and_F[period]),
             action_names=action_names,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            flat_params=flat_params,
-            referenced_value_kwargs=referenced_value_kwargs,
-            period=period,
-            age=age,
         )
-        accepted = ~nested_fallback & nested_feasible & jnp.isfinite(nested_value)
-        emitted_actions = frozendict(
+    else:
+        function = nested_replay_operation(
+            regime=regime, period=period, action_names=action_names
+        )
+    output, memory = run_simulation_producer(
+        memory=memory,
+        function=function,
+        arguments=frozendict(
             {
-                name: jnp.where(
-                    accepted,
-                    jnp.asarray(nested_actions[name]),
-                    jnp.asarray(optimal_actions[name]),
-                )
-                for name in optimal_actions
+                "payload": ReplayPayload.from_policy(sim_policy),
+                "optimal_actions": optimal_actions,
+                "grid_values": grid_values,
+                "states": frozendict(states),
+                "canonical_states": frozendict(canonical_states),
+                "next_regime_to_V_arr": next_regime_to_V_arr,
+                "flat_params": flat_params,
+                "period": jnp.asarray(period, dtype=jnp.int32),
+                "age": age,
+                "referenced_value_kwargs": frozendict(referenced_value_kwargs),
+                "passive_nodes": passive_nodes,
             }
-        )
-        return (
-            emitted_actions,
-            jnp.where(accepted, nested_value, grid_values),
-            ~accepted,
-        )
-    route = regime.simulation.replay_route
-    if route.payload_type is None:
-        return optimal_actions, grid_values, None
-    if route.consumer_route == "nnbegm_finite":
-        replayed_actions, replayed_value = _replay_nnbegm_candidates(
-            optimal_actions=optimal_actions,
-            regime=regime,
-            sim_policy=cast("NNBEGMSimPolicy", sim_policy),
-            states=states,
-            flat_params=flat_params,
-            period=period,
-            age=age,
-            canonical_states=canonical_states,
-            action_names=action_names,
-            next_regime_to_V_arr=next_regime_to_V_arr,
-            referenced_value_kwargs=referenced_value_kwargs,
-        )
-        return replayed_actions, replayed_value, None
-    return optimal_actions, grid_values, None
+        ),
+        owner=None if memory is None else memory.operations,
+    )
+    actions, value, fallback, evaluated = cast("_NestedReplayOutput", output)
+    _validated_canonical_Q(evaluated=evaluated, regime=regime, period=period)
+    return (actions, value, fallback), memory
+
+
+@functools.partial(
+    jax.jit,
+    static_argnames=(
+        "held_regime",
+        "held_functions",
+        "held_constraints",
+        "held_Q_and_F",
+        "action_names",
+    ),
+)
+def _nested_replay_program(
+    *,
+    held_regime: _HeldObject,
+    held_functions: _HeldObject,
+    held_constraints: _HeldObject,
+    held_Q_and_F: _HeldObject,
+    payload: ReplayPayload,
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
+    grid_values: FloatND,
+    states: frozendict[StateOrActionName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
+    action_names: tuple[ActionName, ...],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    flat_params: FlatRegimeParams,
+    period: IntND,
+    age: ScalarFloat | ScalarInt,
+    referenced_value_kwargs: QAndFKwargs,
+    passive_nodes: frozendict[StateName, FloatND],
+) -> _NestedReplayOutput:
+    """Unbudgeted `_nested_replay_body`, jitted per regime, functions and `Q_and_F`."""
+    return _nested_replay_body(
+        regime=_with_functions(
+            regime=cast("Regime", held_regime.value),
+            functions=cast("EconFunctionsMapping", held_functions.value),
+            constraints=cast("ConstraintFunctionsMapping", held_constraints.value),
+        ),
+        Q_and_F=cast("QAndFFunction", held_Q_and_F.value),
+        payload=payload,
+        optimal_actions=optimal_actions,
+        grid_values=grid_values,
+        states=states,
+        canonical_states=canonical_states,
+        action_names=action_names,
+        next_regime_to_V_arr=next_regime_to_V_arr,
+        flat_params=flat_params,
+        period=period,
+        age=age,
+        referenced_value_kwargs=referenced_value_kwargs,
+        passive_nodes=passive_nodes,
+    )
+
+
+def nested_replay_operation(
+    *, regime: Regime, period: int, action_names: tuple[ActionName, ...]
+) -> Callable[..., _NestedReplayOutput]:
+    """Bind the nested replay to its model-owned inputs, as one producer.
+
+    Equal bindings resolve to one producer identity, so dispatch reuses the
+    executable chunk admission profiled.
+    """
+    functions, constraints = regime.simulation.feasibility_pools_by_period[period]
+    return functools.partial(
+        _nested_replay_body,
+        regime=_with_functions(
+            regime=regime, functions=functions, constraints=constraints
+        ),
+        Q_and_F=cast("QAndFFunction", regime.simulation.Q_and_F[period]),
+        action_names=action_names,
+    )
+
+
+# One object, because a program is identified by the objects its regime holds.
+_NO_FUNCTION_NAMES: frozenset[FunctionName] = frozenset()
+
+
+def _with_functions(
+    *,
+    regime: Regime,
+    functions: EconFunctionsMapping,
+    constraints: ConstraintFunctionsMapping,
+) -> Regime:
+    """Return the regime with one period's functions and constraints published.
+
+    The regime publishes its age-specialized functions as they are at its first
+    active age. The replay evaluates them at the simulated period instead.
+    """
+    return replace(
+        regime,
+        simulation=replace(
+            regime.simulation,
+            functions=functions,
+            constraints=constraints,
+            age_specialized_function_names=_NO_FUNCTION_NAMES,
+        ),
+    )
+
+
+def nested_passive_nodes(
+    *,
+    sim_policy: NestedEGMSimPolicy,
+    regime: Regime,
+    base: StateActionSpace,
+    period: int,
+) -> frozendict[StateName, FloatND]:
+    """Return the period's grid nodes of the states the policy rows run over."""
+    nodes = _states_for_period(regime=regime, state_action_space=base, period=period)
+    return frozendict(
+        {
+            name: jnp.asarray(nodes[name])
+            for name in sim_policy.keeper.row_passive_state_names
+        }
+    )
+
+
+def _nested_replay_body(
+    *,
+    regime: Regime,
+    Q_and_F: QAndFFunction,
+    payload: ReplayPayload,
+    optimal_actions: frozendict[ActionName, FloatND | IntND],
+    grid_values: FloatND,
+    states: frozendict[StateOrActionName, FloatND | IntND],
+    canonical_states: frozendict[StateName, FloatND | IntND],
+    action_names: tuple[ActionName, ...],
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
+    flat_params: FlatRegimeParams,
+    period: IntND,
+    age: ScalarFloat | ScalarInt,
+    referenced_value_kwargs: QAndFKwargs,
+    passive_nodes: frozendict[StateName, FloatND],
+) -> _NestedReplayOutput:
+    """Body of `_replay_nested_policy`, before the integrity records are checked.
+
+    The read's winner is emitted; one canonical-Q evaluation reports its value
+    and its user feasibility. A read that leaves support or budget, or is
+    infeasible or not finite, keeps the grid pair and the grid value, and sets
+    the fallback flag. The payload names the actions, liquid state and search
+    settings, so this reader does not consult fields of `egm_policy_read`.
+    """
+    nested_actions, nested_fallback = _read_nested_policy(
+        payload=cast(
+            "NestedEGMSimPolicy",
+            jax.tree.unflatten(payload.structure, payload.arrays),
+        ),
+        optimal_actions=optimal_actions,
+        regime=regime,
+        states=states,
+        flat_params=flat_params,
+        period=period,
+        age=age,
+        passive_nodes=passive_nodes,
+    )
+    evaluated = _evaluate_canonical_Q_at_actions(
+        candidate_actions=nested_actions,
+        regime=regime,
+        canonical_states=canonical_states,
+        action_names=action_names,
+        next_regime_to_V_arr=frozendict(next_regime_to_V_arr),
+        flat_params=flat_params,
+        referenced_value_kwargs=referenced_value_kwargs,
+        period=period,
+        age=age,
+        Q_and_F=Q_and_F,
+    )
+    nested_value, nested_feasible = (
+        evaluated.output if isinstance(evaluated, BoundedResult) else evaluated
+    )
+    accepted = ~nested_fallback & nested_feasible & jnp.isfinite(nested_value)
+    actions = frozendict(
+        {
+            name: jnp.where(accepted, nested_actions[name], optimal_actions[name])
+            for name in optimal_actions
+        }
+    )
+    value = jnp.where(
+        accepted, nested_value, _egm_member_value(value=grid_values, regime=regime)
+    )
+    return (
+        actions,
+        _egm_value_with_member_axis(value=value, regime=regime),
+        ~accepted,
+        evaluated,
+    )
 
 
 def _reads_egm_policy_first(
@@ -4626,8 +4885,9 @@ def _read_nested_policy(
     regime: Regime,
     states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
-    period: int,
+    period: IntND,
     age: ScalarFloat | ScalarInt,
+    passive_nodes: frozendict[StateName, FloatND],
 ) -> tuple[frozendict[ActionName, FloatND | IntND], BoolND]:
     """Replay the continuous-outer keeper/adjuster decision off-grid.
 
@@ -4674,7 +4934,7 @@ def _read_nested_policy(
     passive_bracket: tuple[IntND, IntND, FloatND] | None = None
     if keeper_pol.row_passive_state_names:
         name = keeper_pol.row_passive_state_names[0]
-        grid_values = jnp.asarray(regime.simulation.grids[name].to_jax())
+        grid_values = passive_nodes[name]
         x = jnp.asarray(states[name])
         hi = jnp.clip(jnp.searchsorted(grid_values, x), 1, grid_values.shape[0] - 1)
         lo = hi - 1
@@ -4746,8 +5006,8 @@ def _read_nested_policy(
         n_agents=n_agents,
     )
 
-    chosen_post_decision = jnp.where(adjust, search.x, keep_value)
-    outer_action = chosen_post_decision - offset
+    chosen_post_decision = sealed(jnp.where(adjust, search.x, keep_value))
+    outer_action = sealed(chosen_post_decision - offset)
     inner_action = jnp.where(adjust, adjuster_action, keeper_action)
     winner_value = jnp.where(adjust, search.value, keeper_value)
 
@@ -4820,7 +5080,7 @@ def _nested_resources(
     outer_action: FloatND,
     outer_post_decision: FloatND,
     flat_params: FlatRegimeParams,
-    period: int,
+    period: IntND,
     age: ScalarFloat | ScalarInt,
     n_agents: int,
 ) -> FloatND:
@@ -4840,12 +5100,14 @@ def _nested_resources(
     )
     return jnp.reshape(
         jnp.asarray(
-            _compute_targets(
-                data=data,
-                targets=(payload.resources_target_name,),
-                regime=regime,
-                regime_params=flat_params,
-            )[payload.resources_target_name]
+            _evaluate_rounding_each_operation(
+                func=functools.partial(
+                    _compute_targets,
+                    targets=(payload.resources_target_name,),
+                    regime=regime,
+                ),
+                arguments=frozendict({"data": data, "regime_params": flat_params}),
+            )
         ),
         (n_agents,),
     )
@@ -4857,7 +5119,7 @@ def _resolve_function_kwargs(
     states: frozendict[StateOrActionName, FloatND | IntND],
     bindings: frozendict[str, FloatND],
     flat_params: FlatRegimeParams,
-    period: int,
+    period: IntND,
     age: ScalarFloat | ScalarInt,
     n_agents: int,
 ) -> frozendict[str, FloatND | IntND] | None:
@@ -4886,7 +5148,7 @@ def _outer_transition_offset_and_forward(
     regime: Regime,
     states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
-    period: int,
+    period: IntND,
     age: ScalarFloat | ScalarInt,
     n_agents: int,
 ) -> tuple[FloatND, Callable[[FloatND], FloatND]]:
@@ -4940,7 +5202,7 @@ class _OuterTransitionAt:
     """Per-agent state values the map reads."""
     flat_params: FlatRegimeParams
     """The regime's flat parameters."""
-    period: int
+    period: IntND
     """Period index of the evaluation."""
     age: ScalarFloat | ScalarInt
     """Age of the evaluation."""
@@ -4965,7 +5227,9 @@ class _OuterTransitionAt:
     def __call__(self, action: FloatND) -> FloatND:
         """Return the map's image at `action`, one value per agent."""
         return jnp.reshape(
-            jnp.asarray(self.transition_func(**self.resolve(action_value=action))),
+            _evaluate_rounding_each_operation(
+                func=self.transition_func, arguments=self.resolve(action_value=action)
+            ),
             (self.n_agents,),
         )
 
@@ -5054,7 +5318,7 @@ def _keeper_post_decision(
     regime: Regime,
     states: frozendict[StateOrActionName, FloatND | IntND],
     flat_params: FlatRegimeParams,
-    period: int,
+    period: IntND,
     age: ScalarFloat | ScalarInt,
     n_agents: int,
 ) -> FloatND:
@@ -5089,7 +5353,49 @@ def _keeper_post_decision(
     bound = _fail_if_the_published_capability_does_not_hold(
         bound=kwargs, name=payload.outer_no_adjustment_name
     )
-    return jnp.reshape(jnp.asarray(keep_func(**bound)), (n_agents,))
+    return jnp.reshape(
+        _evaluate_rounding_each_operation(func=keep_func, arguments=bound), (n_agents,)
+    )
+
+
+def _evaluate_rounding_each_operation(
+    *,
+    func: Callable[..., PytreeValue],
+    arguments: frozendict[str, PytreeValue],
+) -> FloatND:
+    """Evaluate a declared one-output function, rounding after every operation.
+
+    Compiled as a whole, `0.9 * stock + investment` may become one fused
+    multiply-add, which rounds once. The action recovered for a target on a domain
+    endpoint then misses that endpoint by a rounding error, and the exact endpoint
+    test rejects it. Sealing each result keeps the rounding the function has when
+    its operations run one by one.
+    """
+    closed = jax.make_jaxpr(func)(**arguments)
+    jaxpr = closed.jaxpr
+    values: frozendict[Var, ValueND] = frozendict(
+        zip(
+            (*jaxpr.constvars, *jaxpr.invars),
+            (*closed.consts, *jax.tree.leaves(((), dict(arguments)))),
+            strict=True,
+        )
+    )
+    for eqn in jaxpr.eqns:
+        operands = tuple(
+            atom.val if isinstance(atom, JaxprLiteral) else values[atom]
+            for atom in eqn.invars
+        )
+        with eqn.ctx.manager:
+            result = eqn.primitive.bind(
+                *operands, **eqn.primitive.get_bind_params(eqn.params)
+            )
+        results = result if eqn.primitive.multiple_results else (result,)
+        sealed_results = map(jax.lax.optimization_barrier, results)
+        values |= frozendict(zip(eqn.outvars, sealed_results, strict=True))
+    (output,) = jaxpr.outvars
+    return jnp.asarray(
+        output.val if isinstance(output, JaxprLiteral) else values[output]
+    )
 
 
 # A row index over the discrete-state row axes, with the per-agent coefficient
@@ -6234,6 +6540,43 @@ def _first_empty_action_row(*, indices: IntND, in_regime: BoolND) -> IntND:
     rows = jnp.arange(in_regime.shape[0], dtype=jnp.int32)
     first = jnp.min(jnp.where(in_regime & (indices < 0), rows, in_regime.shape[0]))
     return jnp.where(first < in_regime.shape[0], first, -1)
+
+
+def _first_empty_fallback_row(
+    *, indices: IntND, fallback: BoolND, in_regime: BoolND
+) -> IntND:
+    """Find an owned row that falls back to the grid without a feasible action there."""
+    return _first_empty_action_row(indices=indices, in_regime=in_regime & fallback)
+
+
+def _raise_no_feasible_action(
+    *,
+    regime: Regime,
+    states: frozendict[StateName, FloatND | IntND],
+    row: int,
+    flat_params: FlatParams,
+    reported_period: int,
+    memory: SimulationMemory | None,
+) -> NoReturn:
+    """Name the state of the agent in `row`, who has no feasible action."""
+    state, _ = physical_state_at_row(
+        regime=regime,
+        states=states,
+        row=row,
+        regime_params=frozendict(
+            {
+                **regime.resolved_fixed_params,
+                **regime_kernel_params(
+                    flat_params=flat_params, regime_name=regime.name
+                ),
+            }
+        ),
+        memory=memory,
+    )
+    raise NoFeasibleActionError(
+        f"Regime '{regime.name}', period {reported_period}, state "
+        f"{state} has no feasible action."
+    )
 
 
 def _first_row_without_candidate(*, value: FloatND, in_regime: BoolND) -> IntND:

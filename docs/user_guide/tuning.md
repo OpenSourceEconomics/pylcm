@@ -608,10 +608,15 @@ full published candidate extent. A smaller inner width does not remove that bank
 storage requirement. Addressed policy copies and their transfer overlap are counted
 alongside retained originals.
 
+NNBEGM with `AdaptiveOuterMesh` also simulates under a budget. Its read of the published
+outer mesh is one compiled program, and its size follows from the number of agents in
+the chunk and the number of mesh points. The solve has fixed that number, so the bound
+is known before the first chunk runs.
+
 Parameterized grids and user entry laws can still allocate eagerly while shared inputs
 are completed. Their resulting arrays are counted, but this entry work is not
-pre-admitted by the chunk profiles. Budgeted host replay routes remain refused until
-their complete stages and owners have profiles.
+pre-admitted by the chunk profiles. A regime with an external replay reader is refused
+under a budget, because the reader's memory use is not known in advance.
 
 The same fixed `seed` gives the same per-agent EV1 taste-shock choices across agent
 chunk widths and repeated calls. Keep the seed, parameters, initial conditions, and

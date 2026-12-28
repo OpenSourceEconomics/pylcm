@@ -34,6 +34,7 @@ from types import SimpleNamespace
 # still run it.
 from typing import TypedDict
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 import pandas as pd
@@ -248,8 +249,9 @@ def _falls_back(
         ),
         states=frozendict({"wealth": jnp.array([2.0]), "illiquid": jnp.array([stock])}),
         flat_params=frozendict({}),
-        period=0,
+        period=jnp.int32(0),
         age=jnp.asarray(40.0),
+        passive_nodes=frozendict({}),
     )
     return bool(fallback[0])
 
@@ -442,11 +444,13 @@ def test_a_simulated_nonnegative_model_admits_every_realized_agent(
         *, image: FloatND, target: FloatND, low: ScalarFloat, high: ScalarFloat
     ) -> BoolND:
         verdict = admissible(image=image, target=target, low=low, high=high)
-        admissions.append(verdict)
+        # The replay is compiled, so the verdicts exist only when it runs.
+        jax.debug.callback(admissions.append, verdict)
         return verdict
 
     monkeypatch.setattr(simulation_module, "outer_candidate_is_admissible", record)
     frame = _simulate(model=_build("adaptive"))
+    jax.effects_barrier()
 
     # An empty recording would mean the predicate under test was never the rule
     # consulted, which the assertions below must not read as agreement.

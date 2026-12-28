@@ -9,6 +9,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from _lcm.dtypes import canonical_float_dtype
+from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import Regime, StateActionSpace
 from _lcm.execution.core_program import CoreArguments, CoreProgram
@@ -62,6 +63,8 @@ from lcm.typing import ActionName, ReferenceName, RegimeName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
+    nested_passive_nodes,
+    nested_replay_operation,
     policy_first_operation,
 )
 
@@ -515,6 +518,53 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             names=base.action_names,
             values=tree_tuple(decoded_info),
         )
+        if wave is None and isinstance(policy, NestedEGMSimPolicy):
+            # Containers mirror `_replay_nested_policy`'s operands, so dispatch
+            # finds this executable under the same producer key.
+            (grid_values,) = tuple_of(
+                value=tree_tuple(prepared_outputs)[1:2],
+                leaf=jax.ShapeDtypeStruct,
+                length=1,
+            )
+            replay_arguments = frozendict(
+                {
+                    "payload": jax.tree.map(
+                        partial(_abstract_policy_leaf, devices=devices),
+                        ReplayPayload.from_policy(policy),
+                    ),
+                    "optimal_actions": _shared_tree(tree=actions, devices=devices),
+                    "grid_values": _placed_abstract(leaf=grid_values, sharding=shared),
+                    "states": _shared_tree(tree=current, devices=devices),
+                    "canonical_states": _shared_tree(tree=states, devices=devices),
+                    "next_regime_to_V_arr": _shared_tree(
+                        tree=decision_values, devices=devices
+                    ),
+                    "flat_params": params,
+                    "period": period_value,
+                    "age": age,
+                    "referenced_value_kwargs": _shared_tree(
+                        tree=references, devices=devices
+                    ),
+                    "passive_nodes": _shared_tree(
+                        tree=nested_passive_nodes(
+                            sim_policy=policy, regime=regime, base=base, period=period
+                        ),
+                        devices=devices,
+                    ),
+                }
+            )
+            nested = runtime.operations.prepare_producer(
+                function=nested_replay_operation(
+                    regime=regime, period=period, action_names=base.action_names
+                ),
+                arguments=replay_arguments,
+                devices=devices,
+            )
+            profiles["nested_replay"] = ForwardProgramProfile(
+                executable=nested.executable,
+                memory=nested.memory,
+                arguments=replay_arguments,
+            )
     for family in ("transition", "route"):
         program = getattr(regime.simulation.programs, family).get(period)
         if program is None:

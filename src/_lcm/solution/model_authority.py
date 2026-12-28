@@ -2566,7 +2566,7 @@ def _replay_model_context_from_state_action_space(
     )
 
 
-def bind_generated_solution_authority[C: _ArrayCopier | None](
+def bind_generated_solution_authority[C: DatedGenerationMaterializer | None](
     *,
     authority: SolutionAuthority,
     internal_result: BackwardInductionResult,
@@ -2584,12 +2584,8 @@ def bind_generated_solution_authority[C: _ArrayCopier | None](
     publishes. The nodes are solution-owned data: a result restored elsewhere
     presents them to its consumer through that descriptor, see
     `bind_declared_adaptive_authority`. The authority comes with the owner that
-    holds the diagnostics template copies.
+    holds the policy and diagnostics templates and their copies.
     """
-    if array_copier is not None and internal_result.generated_replay_authorities:
-        raise ExecutionPlanningError(
-            "Budgeted adaptive replay templates require producer admission."
-        )
     bound = authority
     for (
         period,
@@ -2607,12 +2603,13 @@ def bind_generated_solution_authority[C: _ArrayCopier | None](
                     f"model route at ({period}, {regime_name!r})."
                 )
                 raise TypeError(msg)
-            bound = _bind_adaptive_policy(
+            bound, array_copier = _bind_adaptive_policy(
                 authority=bound,
                 ref=ref,
                 adaptive_outer_nodes=generated.adaptive_outer_nodes,
                 regime=regimes[regime_name],
                 flat_params=flat_params,
+                materializer=array_copier,
             )
     bound_refs = frozenset(
         ArtifactRef(step=period, regime=regime_name, key=SIMULATION_POLICY)
@@ -2756,12 +2753,13 @@ def bind_declared_adaptive_authority(
             policy_read=policy_read,
             ref=ref,
         )
-        bound = _bind_adaptive_policy(
+        bound, _ = _bind_adaptive_policy(
             authority=bound,
             ref=ref,
             adaptive_outer_nodes=adaptive_outer_nodes,
             regime=regime,
             flat_params=flat_params,
+            materializer=None,
         )
     return bound
 
@@ -2820,30 +2818,37 @@ def _admit_adaptive_outer_nodes(
     return nodes
 
 
-def _bind_adaptive_policy(
+def _bind_adaptive_policy[M: DatedGenerationMaterializer | None](
     *,
     authority: SolutionAuthority,
     ref: ArtifactRef,
     adaptive_outer_nodes: tuple[float, ...],
     regime: Regime,
     flat_params: FlatParams,
-) -> SolutionAuthority:
-    """Return `authority` with one nested policy's candidate axis and schema bound."""
+    materializer: M,
+) -> tuple[SolutionAuthority, M]:
+    """Return `authority` with one nested policy's candidate axis and schema bound.
+
+    It comes with the materializer that holds the policy template and its copies.
+    """
     descriptor = authority.replay[ref]
     policy_read = descriptor.route
     if not isinstance(policy_read, NNBEGMPolicyRead):
         raise TypeError("Generated adaptive replay authority has no NNBEGM route.")
     old_authority = authority.artifacts[ref]
-    template = _adaptive_policy_template(
+    template, materializer = _adaptive_policy_template(
         policy_read=policy_read,
         policy_shape=descriptor.shape,
         expected_replay_capability=descriptor.expected_replay_capability,
         adaptive_outer_nodes=adaptive_outer_nodes,
+        materializer=materializer,
     )
-    template_snapshot, template_containers, _ = _snapshot_artifact_template_once(
-        template=template,
-        payload_runtime_type=old_authority.payload_runtime_type,
-        array_copier=None,
+    template_snapshot, template_containers, materializer = (
+        _snapshot_artifact_template_once(
+            template=template,
+            payload_runtime_type=old_authority.payload_runtime_type,
+            array_copier=materializer,
+        )
     )
     policy_layout = _nested_policy_artifact_layout(
         policy_read=policy_read,
@@ -2851,7 +2856,7 @@ def _bind_adaptive_policy(
         period=ref.step,
         adaptive_outer_nodes=adaptive_outer_nodes,
     )
-    generated_authority, _ = _authority_from_observed_template(
+    generated_authority, materializer = _authority_from_observed_template(
         key=old_authority.descriptor.key,
         channel=old_authority.descriptor.channel,
         persistence=old_authority.descriptor.persistence,
@@ -2865,7 +2870,7 @@ def _bind_adaptive_policy(
         consumer_route=old_authority.consumer_route,
         applicable=old_authority.applicable,
         required=old_authority.required,
-        array_copier=None,
+        array_copier=materializer,
     )
     state_action_space = _state_action_space_for_period(
         regime=regime,
@@ -2876,19 +2881,22 @@ def _bind_adaptive_policy(
         ),
         period=ref.step,
     )
-    bound_authority, _ = _bind_model_owned_artifact_facts(
+    bound_authority, materializer = _bind_model_owned_artifact_facts(
         authority=generated_authority,
         regime=regime,
         state_action_space=state_action_space,
-        array_copier=None,
+        array_copier=materializer,
     )
-    return replace(
-        authority,
-        replay=authority.replay
-        | {ref: replace(descriptor, adaptive_outer_nodes=adaptive_outer_nodes)},
-        artifacts=authority.artifacts | {ref: bound_authority},
-        artifact_descriptors=authority.artifact_descriptors
-        | {ref: bound_authority.descriptor},
+    return (
+        replace(
+            authority,
+            replay=authority.replay
+            | {ref: replace(descriptor, adaptive_outer_nodes=adaptive_outer_nodes)},
+            artifacts=authority.artifacts | {ref: bound_authority},
+            artifact_descriptors=authority.artifact_descriptors
+            | {ref: bound_authority.descriptor},
+        ),
+        materializer,
     )
 
 
@@ -2969,16 +2977,34 @@ def _zeros_for_template(*, schema: jax.ShapeDtypeStruct) -> jax.Array:
     return jnp.zeros(schema.shape, dtype=schema.dtype)
 
 
-def _materialize_authority_zeros[M: DatedGenerationMaterializer](
+def _materialize_authority_zeros[M: DatedGenerationMaterializer | None](
     *, schema: jax.ShapeDtypeStruct, materializer: M
 ) -> tuple[jax.Array, M]:
     """Admit the original zero-template factory from its exact metadata schema.
 
-    The zeros come with the materializer that holds them.
+    The zeros come with the materializer that holds them; without one they are
+    allocated directly.
     """
+    if materializer is None:
+        return _zeros_for_template(schema=schema), materializer
     return materializer.with_produced(
         function=functools.partial(_zeros_for_template, schema=schema),
         arguments=frozendict({}),
+    )
+
+
+def _write_authority_values[M: DatedGenerationMaterializer | None](
+    *,
+    values: tuple[float, ...] | tuple[int, ...] | tuple[tuple[int, ...], ...],
+    dtype: str,
+    name: str,
+    materializer: M,
+) -> tuple[jax.Array, M]:
+    """Upload declared template values, admitted when a materializer is given."""
+    if materializer is None:
+        return jnp.asarray(values, dtype=dtype), materializer
+    return materializer.with_written(
+        value=np.asarray(values, dtype=dtype), dtype=np.dtype(dtype), name=name
     )
 
 
@@ -3027,11 +3053,6 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
         )
         return PersistencePolicy.MODEL_VERIFIABLE, nbegm_template, materializer
 
-    if materializer is not None and isinstance(policy_read, NNBEGMPolicyRead):
-        raise ExecutionPlanningError(
-            "Budgeted nested policy authority requires producer admission."
-        )
-
     if isinstance(policy_read, NNBEGMPolicyRead):
         if policy_read.replay_policy_is_nested:
             # The nested policy's numerical template exists only once the solve
@@ -3048,25 +3069,31 @@ def _policy_persistence_and_template[M: DatedGenerationMaterializer | None](
             raise TypeError(
                 "A finite NNBEGM replay route lacks model-verifiable policy facts."
             )
-        bank = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
-        discrete_codes = (
-            None
-            if not policy_read.discrete_action_names
-            else jnp.asarray(
-                policy_read.candidate_discrete_action_codes,
-                dtype=policy_read.integer_dtype,
-            )
+        bank, materializer = _materialize_authority_zeros(
+            schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
+            materializer=materializer,
         )
+        outer_grid_values, materializer = _write_authority_values(
+            values=policy_read.outer_grid_values,
+            dtype=policy_read.float_dtype,
+            name="outer_grid_values",
+            materializer=materializer,
+        )
+        discrete_codes = None
+        if policy_read.discrete_action_names:
+            discrete_codes, materializer = _write_authority_values(
+                values=policy_read.candidate_discrete_action_codes,
+                dtype=policy_read.integer_dtype,
+                name="candidate_discrete_actions",
+                materializer=materializer,
+            )
         return (
             PersistencePolicy.MODEL_VERIFIABLE,
             NNBEGMSimPolicy(
                 candidate_inner_action=bank,
                 candidate_outer_target=bank,
                 candidate_value=bank,
-                outer_grid_values=jnp.asarray(
-                    policy_read.outer_grid_values,
-                    dtype=policy_read.float_dtype,
-                ),
+                outer_grid_values=outer_grid_values,
                 state_names=policy_read.state_names,
                 inner_action_name=policy_read.inner_action_name,
                 outer_action_name=policy_read.outer_action_name,
@@ -3139,14 +3166,18 @@ def _inner_policy_from_array(
     )
 
 
-def _adaptive_policy_template(
+def _adaptive_policy_template[M: DatedGenerationMaterializer | None](
     *,
     policy_read: NNBEGMPolicyRead,
     policy_shape: tuple[int, ...] | None,
     expected_replay_capability: OuterReplayCapability | None,
     adaptive_outer_nodes: tuple[float, ...],
-) -> NestedEGMSimPolicy:
-    """Build a private same-model template from declared facts and generated axes."""
+    materializer: M,
+) -> tuple[NestedEGMSimPolicy, M]:
+    """Build a private same-model template from declared facts and generated axes.
+
+    The template comes with the materializer that holds its arrays.
+    """
     if (
         policy_shape is None
         or expected_replay_capability is None
@@ -3158,19 +3189,27 @@ def _adaptive_policy_template(
         or policy_read.value_rtol is None
     ):
         raise TypeError("An adaptive NNBEGM route lacks model-owned replay facts.")
-    row = jnp.zeros(policy_shape, dtype=policy_read.float_dtype)
-    candidate_row = jnp.zeros(
-        (len(adaptive_outer_nodes), *policy_shape),
+    row, materializer = _materialize_authority_zeros(
+        schema=jax.ShapeDtypeStruct(policy_shape, policy_read.float_dtype),
+        materializer=materializer,
+    )
+    candidate_row, materializer = _materialize_authority_zeros(
+        schema=jax.ShapeDtypeStruct(
+            (len(adaptive_outer_nodes), *policy_shape), policy_read.float_dtype
+        ),
+        materializer=materializer,
+    )
+    outer_nodes, materializer = _write_authority_values(
+        values=adaptive_outer_nodes,
         dtype=policy_read.float_dtype,
+        name="adaptive_outer_nodes",
+        materializer=materializer,
     )
 
-    return NestedEGMSimPolicy(
+    template = NestedEGMSimPolicy(
         keeper=_inner_policy_from_array(policy_read=policy_read, array=row),
         adjuster=OuterPolicyBank(
-            outer_nodes=jnp.asarray(
-                adaptive_outer_nodes,
-                dtype=policy_read.float_dtype,
-            ),
+            outer_nodes=outer_nodes,
             policies=_inner_policy_from_array(
                 policy_read=policy_read, array=candidate_row
             ),
@@ -3188,6 +3227,7 @@ def _adaptive_policy_template(
         value_atol=policy_read.value_atol,
         value_rtol=policy_read.value_rtol,
     )
+    return template, materializer
 
 
 __all__ = [

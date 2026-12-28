@@ -8,6 +8,7 @@ from typing import cast
 import jax
 import jax.numpy as jnp
 
+from _lcm.egm.nested_published_policy import NestedEGMSimPolicy
 from _lcm.egm.published_policy import NNBEGMSimPolicy
 from _lcm.engine import NNBEGMPolicyRead, Regime
 from _lcm.execution.core_program import (
@@ -67,11 +68,12 @@ class ReplayPayload:
     structure: jax.tree_util.PyTreeDef
 
     @classmethod
-    def from_policy(cls, policy: NNBEGMSimPolicy) -> ReplayPayload:
+    def from_policy(cls, policy: NNBEGMSimPolicy | NestedEGMSimPolicy) -> ReplayPayload:
         leaves, structure = jax.tree_util.tree_flatten(policy)
         return cls(arrays=tuple(leaves), structure=structure)
 
     def restore(self) -> NNBEGMSimPolicy:
+        """Rebuild a finite policy."""
         return cast(
             "NNBEGMSimPolicy", jax.tree_util.tree_unflatten(self.structure, self.arrays)
         )

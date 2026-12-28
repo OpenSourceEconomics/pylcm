@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "aeaa40f377024e3c85a3fce19f62656879d168a0fdd2992200123f5de2a7366f",
+  "source_inventory_sha256": "e8cdc521e735934450bf16fd48b2518ffc619e20922c6e9f268bb0f5cef753a8",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -394,7 +394,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_profiles.py",
-      "sha256": "a3f4f9c315797be6e5f2a4395f505a0cd9b657259b6397d6d27016ce85e0eae4"
+      "sha256": "3a9f306eb869298dccef054b113552b0a3f417bcb1ff895899064ce7588f0eea"
     },
     {
       "path": "src/_lcm/simulation/compile.py",
@@ -426,7 +426,7 @@
     },
     {
       "path": "src/_lcm/simulation/forward_program_profiles.py",
-      "sha256": "afc7e1cb9b136c59c3c317db5436adebab879b3d5f1866a457c91aaa6b79efbc"
+      "sha256": "86e59709fd6d24fe4a90b80d182ee0e4283ce15c2fea5bb2479888b5daaa1d41"
     },
     {
       "path": "src/_lcm/simulation/gated_routing.py",
@@ -458,7 +458,7 @@
     },
     {
       "path": "src/_lcm/simulation/policy_programs.py",
-      "sha256": "855ba2164e8d743cd455a4420d180cc3e81384809314d7d590e152791c156040"
+      "sha256": "fb130abf38416cc7f47375a58d2b2d4df6730f2275830e7b9cc2109008c59764"
     },
     {
       "path": "src/_lcm/simulation/population_operations.py",
@@ -478,7 +478,7 @@
     },
     {
       "path": "src/_lcm/simulation/programs.py",
-      "sha256": "977a762ac9d87c7facdf9dbbc49e18bdc58847edfaed1ed3e6bc62e46bc7f42e"
+      "sha256": "7ead7b2bf8f11d110179a23e26f4147a6a6364ed3205d81311b4d77c4a9bbe7e"
     },
     {
       "path": "src/_lcm/simulation/random.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "6a2cdcbe27dffccc7236792661f73d2d927f77aa534c8ae191c993eb717643b4"
+      "sha256": "f1045a4149f4a8ff19fefa14d5fe16365b77d7312ead8c4c58338ce1c1e40b19"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -594,7 +594,7 @@
     },
     {
       "path": "src/_lcm/solution/model_authority.py",
-      "sha256": "da9d54560eb522819ec0953f0a4c5dee37b55be1952141a0d74ee4c1e467d627"
+      "sha256": "b80b583bad72594c52ae07c584afb2942b88a649b8bd11011e523ca3a3da1a61"
     },
     {
       "path": "src/_lcm/solution/native_values.py",

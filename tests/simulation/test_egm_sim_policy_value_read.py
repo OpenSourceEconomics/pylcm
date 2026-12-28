@@ -28,11 +28,13 @@ from _lcm.egm.outer_inversion import DeclaredOuterInverse
 from _lcm.egm.outer_replay_capability import OuterReplayCapability
 from _lcm.egm.published_policy import EGMSimPolicy
 from _lcm.engine import EGMPolicyRead, Regime
+from _lcm.simulation.policy_programs import ReplayPayload
 from _lcm.simulation.simulate import (
     _interp_rows_with_support,
+    _nested_replay_body,
     _read_egm_policy_first,
-    _replace_continuous_action_with_policy_read,
 )
+from _lcm.typing import QAndFArg, QAndFFunction
 from lcm.exceptions import InvalidSimulationInputError
 from lcm.typing import ActionName, BoolND, FloatND, FunctionName, IntND, RegimeName
 from tests.conftest import DECIMAL_PRECISION
@@ -156,28 +158,42 @@ def test_policy_first_reports_the_read_value_of_the_emitted_action(
 
 class _NestedDispatchInputs(TypedDict):
     regime: Regime
-    sim_policy: NestedEGMSimPolicy
+    Q_and_F: QAndFFunction
+    payload: ReplayPayload
     states: frozendict[str, jax.Array]
     flat_params: frozendict[str, jax.Array]
-    period: int
+    period: jax.Array
     age: jax.Array
     canonical_states: frozendict[str, jax.Array]
     action_names: tuple[ActionName, ...]
     next_regime_to_V_arr: frozendict[RegimeName, jax.Array]
+    referenced_value_kwargs: frozendict[str, jax.Array]
+    passive_nodes: frozendict[str, jax.Array]
+
+
+def _unread_q_and_f(
+    next_regime_to_V_arr: frozendict[RegimeName, FloatND],  # noqa: ARG001
+    **kwargs: QAndFArg,  # noqa: ARG001
+) -> tuple[FloatND, BoolND]:
+    """Stand in for the canonical Q, whose evaluation these tests replace."""
+    raise AssertionError("the canonical Q was evaluated")
 
 
 def _nested_dispatch_inputs(*, n_agents: int) -> _NestedDispatchInputs:
-    """Arguments of the nested policy-read dispatch, with stubbed reads."""
+    """Arguments of the nested replay, with stubbed reads."""
     return {
-        "regime": _StubRegime(simulation=SimpleNamespace(post_decision_bounds=())),
-        "sim_policy": object.__new__(NestedEGMSimPolicy),
+        "regime": _StubRegime(simulation=SimpleNamespace(egm_policy_read=None)),
+        "Q_and_F": _unread_q_and_f,
+        "payload": ReplayPayload.from_policy(_nested_payload()),
         "states": frozendict({"wealth": jnp.ones(n_agents)}),
         "flat_params": frozendict({}),
-        "period": 0,
+        "period": jnp.int32(0),
         "age": jnp.asarray(40.0),
         "canonical_states": frozendict({"wealth": jnp.ones(n_agents)}),
         "action_names": ("consumption", "investment"),
         "next_regime_to_V_arr": frozendict({}),
+        "referenced_value_kwargs": frozendict({}),
+        "passive_nodes": frozendict({}),
     }
 
 
@@ -202,14 +218,14 @@ def test_nested_policy_replay_emits_the_read_winner_over_a_better_grid_pair(
     )
     monkeypatch.setattr(
         simulation_module,
-        "_canonical_Q_at_actions",
+        "_evaluate_canonical_Q_at_actions",
         lambda *, candidate_actions, **_kwargs: (
             2.0 - (jnp.asarray(candidate_actions["consumption"]) - 0.7) ** 2,
             jnp.asarray([True]),
         ),
     )
 
-    actions, reported_value, fallback = _replace_continuous_action_with_policy_read(
+    actions, reported_value, fallback, _ = _nested_replay_body(
         optimal_actions=grid_actions,
         grid_values=jnp.asarray([5.0]),
         **_nested_dispatch_inputs(n_agents=1),
@@ -249,11 +265,11 @@ def test_nested_policy_acceptance_truth_table(
     )
     monkeypatch.setattr(
         simulation_module,
-        "_canonical_Q_at_actions",
+        "_evaluate_canonical_Q_at_actions",
         lambda **_kwargs: (jnp.asarray([nested_value]), jnp.asarray([feasible])),
     )
 
-    actions, reported_value, fallback = _replace_continuous_action_with_policy_read(
+    actions, reported_value, fallback, _ = _nested_replay_body(
         optimal_actions=grid_actions,
         grid_values=jnp.asarray([1.0]),
         **_nested_dispatch_inputs(n_agents=1),
@@ -266,7 +282,6 @@ def test_nested_policy_acceptance_truth_table(
             np.asarray(actions[name]), np.asarray(expected[name])
         )
     assert float(reported_value[0]) == (2.0 if accept else 1.0)
-    assert fallback is not None
     assert bool(fallback[0]) == (not accept)
 
 
@@ -360,8 +375,9 @@ def _read_with(
         ),
         states=frozendict({"wealth": jnp.array([2.0]), "illiquid": jnp.array([1.0])}),
         flat_params=frozendict({}),
-        period=0,
+        period=jnp.int32(0),
         age=jnp.asarray(40.0),
+        passive_nodes=frozendict({}),
     )
 
 

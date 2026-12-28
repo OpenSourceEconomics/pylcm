@@ -272,7 +272,7 @@ def build_model(
     second_passive_state: bool = False,
     carried_state: bool = False,
     extra_states: Mapping[str, Grid] | None = None,
-    extra_functions: Mapping[str, UserFunction] | None = None,
+    extra_functions: Mapping[str, UserFunction | AgeSpecializedFunction] | None = None,
     wealth_law: UserFunction | Mapping[str, UserFunction] = next_wealth,
     fixed_params: UserParams | None = None,
     execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008

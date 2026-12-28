@@ -7411,8 +7411,8 @@ def _fail_if_a_budgeted_foreign_solution_needs_unprofiled_copies(
 ) -> None:
     """Refuse every regime whose foreign solution an entry owner cannot admit.
 
-    Built-in EGM and NB-EGM policies admit their templates and copies; the nested
-    NNBEGM template has no admitted producer.
+    Built-in EGM and NB-EGM policies admit their templates and copies. The authority
+    of an NNBEGM policy from another solution has no admitted producer.
     """
     errors = tuple(
         f"Budgeted foreign solution for regime {regime_name!r} "
