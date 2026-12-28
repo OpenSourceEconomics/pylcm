@@ -23,12 +23,14 @@ Re-measuring a whole leg is the manual
 `generate_ci_workloads --refresh-leg` step, which replaces the leg's weights
 and clears its `filled_from`.
 
-Weights come only from CI, never from local timing. A new test file therefore
-fails the gate once, on its first CI run, and the next commit fills its weight
-in from that run. With no open pull request, no completed run, or `gh`
-unavailable or offline, `refresh` leaves the file unchanged and prints why; it
-never fails a commit. Downloaded reports are cached per run under
-`.cache/ci-junit/`, so the same run always gives the same file.
+Unscaled times of another machine are not weights. A weight may be filled in by
+hand from such a run if it is scaled by the median ratio of CI to that machine
+over other files of the same folder, and its `filled_from` entry says so.
+Otherwise a new test file fails the gate once, on its first CI run, and the next
+commit fills its weight in from that run. With no open pull request, no
+completed run, or `gh` unavailable or offline, `refresh` leaves the file
+unchanged and prints why; it never fails a commit. Downloaded reports are cached
+per run under `.cache/ci-junit/`, so the same run always gives the same file.
 """
 
 import json
