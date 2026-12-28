@@ -363,6 +363,7 @@ from lcm.solver_api import (
 )
 from lcm.solvers import (
     DCEGM,
+    EGM,
     NBEGM,
     NNBEGM,
     AdaptiveOuterMesh,
@@ -1758,6 +1759,9 @@ class _CanonicalRegimeBuilder:
             ),
             gated_continuations=gated_continuations,
             invariant_bindings=invariant_bindings,
+            n_published_jumps=_n_published_jumps(
+                template=solution.continuation_template
+            ),
         )
         simulation = simulation_build.phase
 
@@ -5841,6 +5845,13 @@ def _validated_bound_nnbegm(
     return cast("_BoundNNBEGM", solver)
 
 
+def _n_published_jumps(*, template: ContinuationPayload | None) -> int:
+    """Number of liquid-state jumps a regime's continuation publishes per row."""
+    if not isinstance(template, EGMCarry) or template.breakpoints is None:
+        return 0
+    return int(template.breakpoints.shape[-1])
+
+
 def _replay_axis_lengths_by_period(
     *,
     axis_names: tuple[StateOrActionName, ...],
@@ -6015,6 +6026,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     ),
     invariant_bindings: tuple[StateName, ...] = (),
     post_decision_bounds: tuple[PostDecisionBoundSpec, ...] = (),
+    n_published_jumps: int = 0,
 ) -> _SimulationBuild:
     """Build all compiled functions for the forward-simulation phase.
 
@@ -6489,8 +6501,8 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     next_state = next_state_build.by_period
 
     # Simulation reads the solve-phase EGM policy (policy-first) wherever the
-    # published rows sit on the coordinates the agent is read at: standalone
-    # DC-EGM with its default `replay="candidate"`, phase-invariant
+    # published rows sit on the coordinates the agent is read at: plain EGM, or
+    # standalone DC-EGM with its default `replay="candidate"`; phase-invariant
     # declarations, no taste shocks, no passive continuous-state row axes,
     # process row axes only with fixed, unconditioned nodes, a scalar savings
     # floor, and the single-post-state kernel. Every upper-envelope backend
@@ -6502,7 +6514,11 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     )
     own_v_info = regime_to_v_interpolation_info[regime_name]
     egm_policy_read = None
-    bound_solver = cast("_BoundDCEGM", solver) if isinstance(solver, DCEGM) else None
+    bound_solver = (
+        cast("_BoundDCEGM | _BoundEGM", solver)
+        if isinstance(solver, DCEGM | EGM)
+        else None
+    )
     bound_nnbegm = _validated_bound_nnbegm(
         solver=solver,
         regime_name=regime_name,
@@ -6658,7 +6674,15 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         )
     elif (
         bound_solver is not None
-        and bound_solver.replay == "candidate"
+        and (
+            not isinstance(bound_solver, _BoundDCEGM)
+            or (
+                bound_solver.replay == "candidate"
+                and not savings_stage_reads_euler_state(
+                    user_regime=user_regime, law=law, solver=bound_solver
+                )
+            )
+        )
         and external_replay_route is None
         and not replay_unsupported
         # The read checks one scalar savings floor; a state-dependent (DAG)
@@ -6670,9 +6694,6 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         and not _regime_has_passive_state(
             v_interpolation_info=own_v_info,
             euler_state_name=bound_solver.continuous_state,
-        )
-        and not savings_stage_reads_euler_state(
-            user_regime=user_regime, law=law, solver=bound_solver
         )
     ):
         row_discrete_state_names = _get_discrete_state_names(
@@ -6703,6 +6724,10 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
                 grid_schedule=grid_schedule,
             ),
             float_dtype=str(np.dtype(canonical_float_dtype())),
+            # `EGM` publishes its row at the savings nodes, `DCEGM` its carry's rows.
+            n_nodes=int(bound_solver.savings_grid.to_jax().size)
+            if isinstance(bound_solver, _BoundEGM)
+            else None,
         )
     elif (
         isinstance(solver, NBEGM)
@@ -6756,6 +6781,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             else (),
             float_dtype=str(np.dtype(canonical_float_dtype())),
             integer_dtype=str(np.dtype(jnp.int32)),
+            n_jumps=n_published_jumps,
         )
 
     # Inventory the periodized nodes the additional-target guard must reject —

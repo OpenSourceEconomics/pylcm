@@ -1,11 +1,15 @@
 """Behavior of NBEGM's structured case boundaries and formula pieces."""
 
+import functools
+from collections.abc import Callable
+
 import jax.numpy as jnp
 import pytest
 
 import lcm
 from lcm.case_piece import (
     AffineBreakpoint,
+    BoundaryKind,
     CaseBoundary,
     PieceMeta,
     PiecewiseAffineMeta,
@@ -15,7 +19,7 @@ from lcm.case_piece import (
     piecewise_affine,
 )
 from lcm.exceptions import NBEGMCaseError
-from lcm.typing import FloatND
+from lcm.typing import FloatND, UserFunction
 
 medicaid_eligible = case_boundary(
     condition=lcm.ref("assets") < lcm.ref("medicaid_asset_limit"),
@@ -147,6 +151,85 @@ def test_piecewise_affine_returns_the_same_function_object() -> None:
         ),
     )(tax_schedule)
     assert decorated is tax_schedule
+
+
+def _below_limit(kind: BoundaryKind = "jump") -> CaseBoundary:
+    return case_boundary(condition=lcm.ref("liquid") < lcm.ref("limit"), kind=kind)
+
+
+def _schedule(kind: BoundaryKind) -> Callable[[UserFunction], UserFunction]:
+    return piecewise_affine(
+        output="oop",
+        variable="medical_expense",
+        breakpoints=(affine_breakpoint(threshold="cut", kind=kind),),
+    )
+
+
+def _piece_of_kind(kind: BoundaryKind) -> Callable[[UserFunction], UserFunction]:
+    return piece(output="oop", when=_below_limit(kind))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (_schedule("jump"), _schedule("continuous_kink")),
+        (
+            piece(output="oop", when=_below_limit()),
+            piece(output="oop", otherwise=_below_limit()),
+        ),
+        (
+            piece(output="oop", when=_below_limit()),
+            piece(output="oop", when=_below_limit("continuous_kink")),
+        ),
+        (
+            piece(output="oop", when=_below_limit()),
+            piece(output="other", when=_below_limit()),
+        ),
+    ],
+)
+def test_a_second_different_declaration_of_one_function_is_refused(
+    *,
+    first: Callable[[UserFunction], UserFunction],
+    second: Callable[[UserFunction], UserFunction],
+) -> None:
+    """The first declaration stays, and the error names the function."""
+
+    def oop(medical_expense: FloatND) -> FloatND:
+        return medical_expense
+
+    first(oop)
+    declared = dict(vars(oop))
+    with pytest.raises(NBEGMCaseError, match=r"oop.*already declared"):
+        second(oop)
+    assert vars(oop) == declared
+
+
+@pytest.mark.parametrize("build", [_schedule, _piece_of_kind])
+def test_the_same_declaration_may_be_repeated(
+    build: Callable[[BoundaryKind], Callable[[UserFunction], UserFunction]],
+) -> None:
+    """Equal declarations that are built twice, for example in a loop, are accepted."""
+
+    def oop(medical_expense: FloatND) -> FloatND:
+        return medical_expense
+
+    assert build("jump")(build("jump")(oop)) is oop
+
+
+def test_a_wrapper_of_a_declared_function_takes_its_own_declaration() -> None:
+    """`functools.wraps` copies the declaration, which does not bind the wrapper."""
+
+    def oop(medical_expense: FloatND) -> FloatND:
+        return medical_expense
+
+    _schedule("jump")(oop)
+
+    @functools.wraps(oop)
+    def wrapper(medical_expense: FloatND) -> FloatND:
+        return oop(medical_expense=medical_expense)
+
+    _schedule("continuous_kink")(wrapper)
+    assert vars(oop)["__lcm_piecewise_affine__"].breakpoints[0].kind == "jump"
 
 
 def test_case_piece_declarations_are_reexported_from_lcm() -> None:

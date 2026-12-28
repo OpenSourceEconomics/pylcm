@@ -189,6 +189,9 @@ class _TemporalDecorator:
             if p.default is not inspect.Parameter.empty
         )
         passes_period = "period" in original.parameters
+        # Read here: the durable identity refuses a wrapper that uses `func` other than
+        # by calling it.
+        label = getattr(func, "__name__", type(func).__name__)
 
         # Outer instrumentation binds away callable-object metadata; keep a function.
         @no_type_check
@@ -202,13 +205,12 @@ class _TemporalDecorator:
                 if name not in arguments or np.ndim(arguments[name]) == 0:
                     continue
                 if "period" not in arguments:
-                    function = getattr(func, "__name__", func)
                     msg = (
-                        f"{function}() is missing the argument 'period'. It is "
+                        f"{label}() is missing the argument 'period'. It is "
                         "decorated with `time_varying_params` and needs `period` to "
                         f"select the current value of {name!r}. Pass `period` when "
                         "you call the function yourself. In a model, another "
-                        f"function can take `{function}` as an argument instead of "
+                        f"function can take `{label}` as an argument instead of "
                         "calling it."
                     )
                     raise TypeError(msg)
