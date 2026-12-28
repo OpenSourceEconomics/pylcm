@@ -6,7 +6,9 @@ title: Case pieces
 
 Case pieces declare a supported binary split of one economic output into two smooth
 formulas. The decorators attach metadata and return the original functions unchanged, so
-the same regime remains executable under `GridSearch`.
+the same regime remains executable under `GridSearch`. A function carries one
+declaration: declaring it again in a different way raises an `NBEGMCaseError`. Write a
+second function if another model needs the same formula in another role.
 
 (api-boundary-predicate)=
 

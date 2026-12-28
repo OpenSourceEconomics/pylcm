@@ -73,6 +73,7 @@ from lcm.typing import ActionName, ReferenceName, RegimeName, StateName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
+    nested_passive_nodes,
     nested_replay_operation,
     policy_first_operation,
 )
@@ -152,7 +153,9 @@ def compile_forward_programs(
     its later programs follow from the actions that reader returns.
 
     Only a runtime without compiled programs compiles ahead, so a repeated call
-    pays nothing for it. With agents on several devices nothing is compiled ahead:
+    pays nothing for it. A policy lookup for the same number of agents fills the
+    runtime too, and the loop then compiles the rest when it reaches it. With agents
+    on several devices nothing is compiled ahead:
     the loop's uncompiled steps let JAX choose where their outputs are placed, so
     the programs that take them are not known before.
     """
@@ -715,6 +718,12 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                     "age": age,
                     "referenced_value_kwargs": _shared_tree(
                         tree=references, devices=devices
+                    ),
+                    "passive_nodes": _shared_tree(
+                        tree=nested_passive_nodes(
+                            sim_policy=policy, regime=regime, base=base, period=period
+                        ),
+                        devices=devices,
                     ),
                 }
             )

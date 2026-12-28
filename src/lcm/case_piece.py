@@ -136,7 +136,8 @@ def piece[F: UserFunction](
         function unchanged.
 
     Raises:
-        NBEGMCaseError: If neither or both of `when`/`otherwise` are given.
+        NBEGMCaseError: If neither or both of `when`/`otherwise` are given, or if
+            the decorated function was declared before in a different way.
 
     """
     if when is not None and otherwise is None:
@@ -228,6 +229,10 @@ def piecewise_affine[F: UserFunction](
     Returns:
         A decorator that attaches the metadata and returns the function unchanged.
 
+    Raises:
+        NBEGMCaseError: If the decorated function was declared before in a different
+            way.
+
     """
 
     return _ScheduleAttacher(
@@ -269,6 +274,9 @@ class _PieceAttacher:
 
     def __call__[F: UserFunction](self, func: F) -> F:
         """Attach the declaration and return `func` unchanged."""
+        _fail_if_declared_differently(
+            func=func, attribute="__lcm_piece__", meta=self.meta
+        )
         func.__lcm_piece__ = self.meta  # ty: ignore[missing-attribute]
         return func
 
@@ -282,5 +290,36 @@ class _ScheduleAttacher:
 
     def __call__[F: UserFunction](self, func: F) -> F:
         """Attach the declaration and return `func` unchanged."""
+        _fail_if_declared_differently(
+            func=func, attribute="__lcm_piecewise_affine__", meta=self.meta
+        )
         func.__lcm_piecewise_affine__ = self.meta  # ty: ignore[missing-attribute]
         return func
+
+
+def _fail_if_declared_differently(
+    *, func: UserFunction, attribute: str, meta: PieceMeta | PiecewiseAffineMeta
+) -> None:
+    """Refuse a declaration that contradicts the one `func` already carries.
+
+    A function holds one declaration, and every model that uses it reads that one, so
+    a second one would change the models of the first. A declaration that
+    `functools.wraps` copied from the wrapped function does not count.
+
+    Declarations are compared by their representation, which spells out every field.
+    Case boundaries compare by identity, so `==` would tell two equal ones apart.
+    """
+    declared = getattr(func, attribute, None)
+    inherited = getattr(getattr(func, "__wrapped__", None), attribute, None)
+    if declared is None or declared is inherited or repr(declared) == repr(meta):
+        return
+    name = getattr(func, "__name__", repr(func))
+    msg = (
+        f"Function {name!r} is already declared in a different way. A function can "
+        "carry only one declaration, and the second one would also change the models "
+        "that use the first. If the two declarations contradict each other, correct "
+        "the wrong one. If the function has another role in another model, write a "
+        f"second function for it.\nFirst declaration: {declared!r}\n"
+        f"Second declaration: {meta!r}"
+    )
+    raise NBEGMCaseError(msg)

@@ -31,6 +31,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Not changed: agents who choose on the action grid, regimes whose only state is liquid
   wealth, and `NNBEGM`. They can still report a value that is too low next to a jump.
 
+### A function can be declared as a piece or a schedule only once
+
+- `piece` and `piecewise_affine` raise an `NBEGMCaseError` if the same function was
+  declared before in a different way. The second declaration used to replace the first
+  one without a warning, so that models built afterwards with the first declaration were
+  solved with the second. Repeating the same declaration is still allowed. If another
+  model needs the formula in another role, write a second function.
+
 ### `NNBEGM` with `AdaptiveOuterMesh` simulates under a device-memory budget
 
 - `simulate` now accepts a device-memory budget for regimes solved by `NNBEGM` with
@@ -44,6 +52,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   change by rounding, within the accuracy of the search over the outer choice.
 - Two cases stay refused under a budget: an `NNBEGM` solution that comes from another
   model instance or from disk, and a regime with an external replay reader.
+- An agent outside the solved `AdaptiveOuterMesh` policy takes an action from the action
+  grid. If no action on the grid was feasible for this agent, the panel used to hold an
+  infeasible action. `simulate` now stops with `NoFeasibleActionError`, as it does for
+  other solvers.
+- With an `AgeSpecializedGrid` or an `AgeSpecializedFunction`, the simulation of
+  `AdaptiveOuterMesh` policies used the grid and the functions of the first age of the
+  regime at every age. With a grid that varies by age, the choices were wrong; with
+  such a function, `simulate` stopped with an error. It now uses the grid and the
+  functions of the simulated age. Simulate such models again; the solution was right.
 
 ### The first simulation compiles its programs in parallel
 
@@ -60,7 +77,8 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `CompositionAction`s and all programs of their period, the programs that send agents
   through a gated transition, the choices of regimes that read the solved policy of an
   endogenous-grid solver, and everything in regimes with their own policy reader. The
-  same holds for all programs if agents are spread over several devices without a budget.
+  same holds for all programs if agents are spread over several devices without a budget,
+  or if `lookup_policy` was called for the same number of agents before.
 - With a device-memory budget and gates that act in different periods, `simulate` no
   longer compiles the gate programs twice.
 

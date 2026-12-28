@@ -251,6 +251,7 @@ def _falls_back(
         flat_params=frozendict({}),
         period=jnp.int32(0),
         age=jnp.asarray(40.0),
+        passive_nodes=frozendict({}),
     )
     return bool(fallback[0])
 

@@ -6,7 +6,8 @@ title: Piecewise-affine schedules
 
 `piecewise_affine` declares that one output is affine in a named variable between known
 breakpoints. It is the preferred representation for tax brackets, transfer phase-outs,
-floors, and schedules with several kinks or jumps.
+floors, and schedules with several kinks or jumps. A function carries one declaration:
+declaring it again in a different way raises an `NBEGMCaseError`.
 
 ```python
 import lcm
