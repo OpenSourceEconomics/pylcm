@@ -83,6 +83,48 @@ def test_projected_union_matches_independent_byte_oracle(seed: int) -> None:
     assert all(set(f.spans) == set(devices) for f in footprints)
 
 
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_a_few_new_spans_join_a_long_history_exactly(seed: int) -> None:
+    """New, repeated, bridging and touching spans each count every byte once."""
+    rng = np.random.default_rng(seed)
+    device = _device(platform="gpu", index=0)
+    n_history = 1000
+    history = tuple((10 * i, 10 * i + 6) for i in range(n_history))
+    occupied = np.zeros(10 * n_history + 200, dtype=bool)
+    for start, stop in history:
+        occupied[start:stop] = True
+    live = residency.DeviceBufferFootprint(spans=frozendict({device: history}))
+    for _ in range(20):
+        starts = rng.integers(0, 10 * n_history, size=4)
+        lengths = rng.integers(0, 40, size=4)
+        added = tuple(
+            (int(start), int(start + length))
+            for start, length in zip(starts, lengths, strict=True)
+        )
+        live = residency.union_buffer_footprints(
+            footprints=(
+                residency.DeviceBufferFootprint(spans=frozendict({device: added})),
+                live,
+            )
+        )
+        for start, stop in added:
+            occupied[start:stop] = True
+        arguments = np.zeros_like(occupied)
+        arguments[added[0][0] : added[0][0] + 100] = True
+        got = residency.resident_bytes_by_device(
+            live=live,
+            arguments=residency.DeviceBufferFootprint(
+                spans=frozendict({device: ((added[0][0], added[0][0] + 100),)})
+            ),
+            devices=(device,),
+        )
+        assert got == {device: np.count_nonzero(occupied & ~arguments)}
+    edges = np.flatnonzero(np.diff(occupied.astype(np.int8), prepend=0))
+    assert live.spans[device] == tuple(
+        (int(start), int(stop)) for start, stop in edges.reshape(-1, 2)
+    )
+
+
 def test_budget_projection_keeps_foreign_gpu_and_full_cpu_inventory() -> None:
     """The existing budget device set includes retained same-backend sources."""
     cpu = _device(platform="cpu", index=0)
@@ -127,11 +169,10 @@ def test_budget_snapshot_interval_work_excludes_unselected_history(
     for _ in range(3):
         assert scope.budget_snapshot().spans == live.spans
     merged = [len(call.kwargs["spans"]) for call in merge.call_args_list]
-    # The memory carries the budget projection alone: binding the history folds
-    # the one selected interval once, and no snapshot of the unchanged epoch
-    # merges anything. The unselected CPU history is never read, and an empty
-    # history is no change of any span.
-    assert merged == ([1] if history else [])
+    # The memory carries the budget projection alone, and the history has no span
+    # on the budget device. So neither its binding nor a later snapshot merges
+    # anything, and the unselected CPU history is never read.
+    assert sum(merged) == 0
     assert len(scope.outputs.spans[cpu]) == history
 
 

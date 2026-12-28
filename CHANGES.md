@@ -56,6 +56,14 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   default, and through `aggregate_scaled` with `arithmetic="exact"` and in
   `FactoredGridSearch`.
 
+### Simulations with a memory limit run faster
+
+- With `device_memory_bytes`, which is set by default on a GPU, `simulate` adds up the
+  arrays it holds before each step. It read all these arrays and sorted their memory
+  ranges again each time. It now keeps the count of arrays that cannot have changed and
+  adds only new ones. This saves most in models with many regimes and parameters. The
+  counted bytes, the plans and all results stay the same.
+
 ### Models with `shocks=` keep solved values off the device
 
 - `ExecutionConfig(value_storage="host")` or a directory had no effect on the solution of

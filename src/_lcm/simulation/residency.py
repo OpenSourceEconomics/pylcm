@@ -22,7 +22,11 @@ not an owner: the existing owner managers keep the arrays alive for their declar
 lifetime, and no pointer survives the call that measured it.
 """
 
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
+from functools import reduce
+from operator import itemgetter
+from typing import Self
 
 import jax
 
@@ -33,6 +37,33 @@ from _lcm.utils.containers import unique_in_order
 from lcm.exceptions import ExecutionPlanningError
 
 type _Spans = tuple[tuple[int, int], ...]
+
+_START = itemgetter(0)
+_STOP = itemgetter(1)
+
+# Inserting a span moves the spans behind it, so adding many spans one by one is
+# slower than sorting them all again. The two routes give the same spans.
+_INSERTION_FACTOR = 16
+
+
+class _MergedSpans(tuple[tuple[int, int], ...]):  # noqa: SLOT001 - a tuple subclass cannot declare a slot for its total
+    """Ascending, disjoint, non-empty and non-adjacent intervals with their total.
+
+    The type records that the intervals are merged, so nothing merges them again.
+    """
+
+    _total_bytes: int
+
+    def __new__(cls, *, spans: _Spans, total_bytes: int) -> Self:
+        """Wrap intervals the caller has merged and added up."""
+        merged = super().__new__(cls, spans)
+        merged._total_bytes = total_bytes
+        return merged
+
+    @property
+    def total_bytes(self) -> int:
+        """Sum of the interval lengths."""
+        return self._total_bytes
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -59,55 +90,60 @@ class DeviceBufferFootprint:
             "spans",
             frozendict(
                 {
-                    device: _merge_spans(spans=tuple(spans))
+                    device: _as_merged(spans=spans)
                     for device, spans in self.spans.items()
                 }
             ),
         )
 
 
-def measure_buffer_footprint(*, tree: FootprintTree) -> DeviceBufferFootprint:
+def measure_buffer_footprint(
+    *, tree: FootprintTree, measured_ids: frozenset[int] = frozenset()
+) -> DeviceBufferFootprint:
     """Measure every live addressable JAX payload in an explicitly supplied tree.
 
     Plain Python and NumPy leaves occupy no JAX device storage until placed. Opaque
     containers are not introspected: callers supply their actual array-bearing trees.
     A deleted or partly non-addressable array cannot establish a complete inventory.
+    Arrays whose `id` is in `measured_ids` are left out: the caller holds them and
+    adds the footprint it already has of them.
     """
-    spans_by_device: dict[jax.Device, list[tuple[int, int]]] = {}
     # The leaf test asks by class, without a typed parameter a runtime check would
     # sample, since sampling a view copies a value onto the device.
-    for node in jax.tree.leaves(
-        tree, is_leaf=lambda node: isinstance(node, _ViewPeriods)
-    ):
-        # A read-through view of values kept off the device pins only the copies
-        # it keeps; reading every entry would copy each value onto the device.
+    nodes = jax.tree.leaves(tree, is_leaf=lambda node: isinstance(node, _ViewPeriods))
+    # A read-through view of values kept off the device pins only the copies
+    # it keeps; reading every entry would copy each value onto the device.
+    leaves = tuple(
+        leaf
+        for node in nodes
         for leaf in (
             node.copies.device_arrays() if isinstance(node, _ViewPeriods) else (node,)
-        ):
-            for device, span in _leaf_spans(leaf):
-                spans_by_device.setdefault(device, []).append(span)
+        )
+    )
+    spans_by_device: dict[jax.Device, list[tuple[int, int]]] = {}
+    # An array that the tree holds several times is read once.
+    for leaf in {id(leaf): leaf for leaf in leaves}.values():  # noqa: MOR002 - a union of footprints
+        if id(leaf) in measured_ids or not isinstance(leaf, jax.Array):
+            continue
+        if leaf.is_deleted():
+            raise ExecutionPlanningError(
+                "A deleted array has no live payload footprint."
+            )
+        if not leaf.is_fully_addressable:
+            raise ExecutionPlanningError(
+                "Simulation residency requires every stored shard to be addressable."
+            )
+        for shard in leaf.addressable_shards:
+            data = shard.data
+            if size := int(data.nbytes):
+                start = data.unsafe_buffer_pointer()
+                spans_by_device.setdefault(shard.device, []).append(
+                    (start, start + size)
+                )
     return DeviceBufferFootprint(
         spans=frozendict(
             {device: tuple(spans) for device, spans in spans_by_device.items()}
         )
-    )
-
-
-def _leaf_spans(leaf: FootprintTree) -> tuple[tuple[jax.Device, tuple[int, int]], ...]:
-    """Return one leaf's live device spans; anything but a JAX array has none."""
-    if not isinstance(leaf, jax.Array):
-        return ()
-    if leaf.is_deleted():
-        raise ExecutionPlanningError("A deleted array has no live payload footprint.")
-    if not leaf.is_fully_addressable:
-        raise ExecutionPlanningError(
-            "Simulation residency requires every stored shard to be addressable."
-        )
-    return tuple(
-        (shard.device, (start, start + size))
-        for shard in leaf.addressable_shards
-        if (size := int(shard.data.nbytes))
-        for start in (shard.data.unsafe_buffer_pointer(),)
     )
 
 
@@ -143,15 +179,18 @@ def union_buffer_footprints(
     only a device-key lookup. The original footprints remain complete for other
     consumers. Callers must select every device their admission check requires.
     """
-    spans_by_device: dict[jax.Device, list[tuple[int, int]]] = {}
+    spans_by_device: dict[jax.Device, list[_Spans]] = {}
     for footprint in footprints:
         selected = footprint.spans if devices is None else devices
         for device in selected:
             spans = footprint.spans.get(device, ())
-            spans_by_device.setdefault(device, []).extend(spans)
+            spans_by_device.setdefault(device, []).append(spans)
     return DeviceBufferFootprint(
         spans=frozendict(
-            {device: tuple(spans) for device, spans in spans_by_device.items()}
+            {
+                device: reduce(_add_spans, sorted(parts, key=len, reverse=True))
+                for device, parts in spans_by_device.items()
+            }
         )
     )
 
@@ -248,7 +287,7 @@ def require_transfer_headroom(
             )
 
 
-def _merge_spans(*, spans: _Spans) -> _Spans:
+def _merge_spans(*, spans: _Spans) -> _MergedSpans:
     """Merge overlapping or adjacent half-open byte intervals."""
     merged: list[tuple[int, int]] = []
     for start, stop in sorted(spans):
@@ -264,23 +303,61 @@ def _merge_spans(*, spans: _Spans) -> _Spans:
             merged[-1] = (previous_start, max(previous_stop, stop))
         else:
             merged.append((start, stop))
-    return tuple(merged)
+    return _MergedSpans(
+        spans=tuple(merged), total_bytes=sum(stop - start for start, stop in merged)
+    )
+
+
+def _as_merged(*, spans: _Spans) -> _MergedSpans:
+    """Return merged intervals as they are and merge all others."""
+    return spans if isinstance(spans, _MergedSpans) else _merge_spans(spans=spans)
+
+
+# keyword-only-exempt: library-callback=functools.reduce
+def _add_spans(base: _Spans, added: _Spans) -> _MergedSpans:
+    """Return the union of two interval lists.
+
+    Operands are mostly arrays whose owners are counted already, so the spans that
+    `base` covers are dropped first. The others are inserted, if they are few.
+    """
+    base = _as_merged(spans=base)
+    new = tuple(
+        (start, stop)
+        for start, stop in _as_merged(spans=added)
+        if not (index := bisect_right(base, start, key=_START))
+        or base[index - 1][1] < stop
+    )
+    if not new:
+        return base
+    if len(new) * _INSERTION_FACTOR > len(base):
+        return _merge_spans(spans=(*base, *new))
+    merged = list(base)
+    total_bytes = base.total_bytes
+    for start, stop in new:
+        # The spans that overlap or touch the new one.
+        first = bisect_left(merged, start, key=_STOP)
+        last = bisect_right(merged, stop, lo=first, key=_START)
+        touched = merged[first:last]
+        joined = (
+            min((start, *map(_START, touched))),
+            max((stop, *map(_STOP, touched))),
+        )
+        merged[first:last] = [joined]
+        total_bytes += joined[1] - joined[0]
+        total_bytes -= sum(span[1] - span[0] for span in touched)
+    return _MergedSpans(spans=tuple(merged), total_bytes=total_bytes)
 
 
 def _uncovered_bytes(*, live: _Spans, arguments: _Spans) -> int:
-    """Subtract argument intersections by walking two disjoint sorted interval lists."""
-    remaining = sum(stop - start for start, stop in live)
-    live_index = argument_index = 0
-    while live_index < len(live) and argument_index < len(arguments):
-        live_start, live_stop = live[live_index]
-        argument_start, argument_stop = arguments[argument_index]
-        remaining -= max(
-            0, min(live_stop, argument_stop) - max(live_start, argument_start)
-        )
-        if live_stop <= argument_stop:
-            live_index += 1
-        else:
-            argument_index += 1
+    """Subtract argument intersections from the total of the live intervals."""
+    live = _as_merged(spans=live)
+    remaining = live.total_bytes
+    for argument_start, argument_stop in arguments:
+        index = bisect_right(live, argument_start, key=_STOP)
+        while index < len(live) and live[index][0] < argument_stop:
+            live_start, live_stop = live[index]
+            remaining -= min(live_stop, argument_stop) - max(live_start, argument_start)
+            index += 1
     return remaining
 
 
