@@ -131,7 +131,9 @@ def test_flattening_a_target_keeps_the_scale_its_coefficients_need() -> None:
         shifts=shifts,
         has_stochastic_states=True,
         n_members=1,
+        arithmetic="exact",
     )
+    assert node_shifts is not None
     half = jnp.asarray(0.5, dtype=dtype)
     weighted, product_shifts = scaled_joint_weight(
         jnp.stack(jnp.broadcast_arrays(half, node_coefficients))

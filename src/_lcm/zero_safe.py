@@ -66,6 +66,7 @@ already established, so the call site says which is which.
 
 import functools
 import operator
+from typing import Literal
 
 import jax.numpy as jnp
 
@@ -84,6 +85,10 @@ from _lcm.probability import (
     without_derivative,
 )
 from lcm.typing import BoolND, FloatND, IntND
+
+# How expectations and the probabilities in them are computed; the public option
+# `ExecutionConfig.arithmetic` describes both.
+type Arithmetic = Literal["fast", "exact"]
 
 
 def factored_weighted_term(*, factors: FloatND, values: FloatND) -> FloatND:
@@ -145,6 +150,44 @@ def scaled_joint_weight(factors: FloatND) -> tuple[FloatND, IntND]:
 
     """
     return scaled_exact_product(jnp.asarray(factors))
+
+
+def joint_weight(
+    *, factors: FloatND, arithmetic: Arithmetic
+) -> tuple[FloatND, IntND | None]:
+    """Return a node's joint probability in the form the arithmetic reduces.
+
+    The second entry tells every reduction which form it holds:
+
+    - an array of base-two scales (`"exact"`), see `scaled_joint_weight`;
+    - `None` (`"fast"`): the weights are plain probabilities. A product of
+      positive factors below the normal range is returned as the smallest normal
+      number, so the node still counts as one that can occur. A finite value there
+      is weighted with that number, which matters only near the dtype's limits.
+
+    Args:
+        factors: The factors stacked along the leading axis, one entry per
+            stochastic axis of the node. Trailing axes broadcast.
+        arithmetic: The model's arithmetic.
+
+    Returns:
+        Tuple of the weights and their scales, or `None` for plain weights.
+
+    """
+    factors = jnp.asarray(factors)
+    if arithmetic == "exact":
+        return scaled_joint_weight(factors)
+    product = jnp.prod(factors, axis=0)
+    can_occur = jnp.all(~is_represented_zero(factors), axis=0)
+    tiny = jnp.finfo(factors.dtype).tiny
+    return (
+        jnp.where(
+            can_occur & (jnp.abs(product) < tiny),
+            jnp.copysign(tiny, product),
+            product,
+        ),
+        None,
+    )
 
 
 def zero_safe_weighted_term(
@@ -277,6 +320,47 @@ def sum_in_value_order(*, values: FloatND, axis: int = 0) -> FloatND:
     return jnp.sum(jnp.sort(arr, axis=axis), axis=axis)
 
 
+def plain_lottery_mean(
+    *, values: FloatND, weights: FloatND, axis: int | None = -1
+) -> tuple[FloatND, FloatND]:
+    """Return a lottery's mean over plain weights, and its mass.
+
+    Three independent sums over the same axis, which the compiler can merge into
+    one pass: the finite part, the mass, and the values that are not finite.
+
+    - A node of weight zero contributes nothing, whatever its value.
+    - A node of any positive weight keeps an infinite or NaN value, however small
+      the weight; `+inf` beside `-inf` is NaN.
+    - A weight that is negative, infinite or NaN makes the mean NaN.
+    - A sum that overflows although every value that can occur is finite makes the
+      mean NaN, never an infinity. An infinity could be mistaken for the value of
+      an infeasible state; NaN reaches the model's NaN check.
+
+    Args:
+        values: Values of the lottery.
+        weights: Their nonnegative weights, with the same shape.
+        axis: The lottery's axis, or `None` for all of them.
+
+    Returns:
+        Tuple of the mean and the total weight.
+
+    """
+    finite = jnp.isfinite(values)
+    zero = jnp.zeros((), dtype=values.dtype)
+    not_finite = jnp.where(
+        is_live(weights) & jnp.isfinite(weights),
+        jnp.where(finite, zero, values),
+        jnp.where(is_represented_zero(weights), zero, jnp.nan),
+    )
+    mass = jnp.sum(weights, axis=axis)
+    mean = jnp.sum(weights * jnp.where(finite, values, zero), axis=axis) / mass
+    limit = jnp.sum(not_finite, axis=axis)
+    return (
+        jnp.where(limit == 0, jnp.where(jnp.isfinite(mean), mean, jnp.nan), limit),
+        mass,
+    )
+
+
 def center_lottery_shifts(*, coefficients: FloatND, shifts: IntND) -> IntND:
     """Remove a common weight gauge before coefficient exponent arithmetic.
 
@@ -307,15 +391,13 @@ def scaled_lottery_mean(
     uses the mass's anchor: a zero numerator then has zero relative exponent,
     while live infinities and NaNs retain their original products.
 
-    A term that leaves the format on the way down is therefore smaller than
-    the largest term by the whole normal range. Without cancellation it
-    cannot be material to the numerator, whatever the scale of the values,
-    the weights, or the mean.
+    A term that would leave the format on the way down is smaller than the
+    largest term by the whole normal range. It matters only if the larger terms
+    cancel, so the numerator is summed in two windows of the exponent range, each
+    on its own scale. A term below the second window is lost; that takes a spread
+    of about twice the range of normal numbers above one.
 
-    shortcut: cancellation can expose a small term that underflows on the
-    shared scale. Use a wider accumulator if the application needs that case.
-
-    Neither sum can overflow, since every term is
+    No sum can overflow, since every term is
     below four. The two exponents meet once, in the final ratio. Their
     difference is at most the largest finite value exponent when such a value
     contributes, and zero otherwise, so the upward part is a normal power of
@@ -378,25 +460,36 @@ def _scaled_lottery_mean_primal(
     products = zero_safe_weighted_term(
         weight=unit_coefficients, value=unit_values, subnormal_is_accounted_for=True
     )
-    value_terms = scaled_down_by_power_of_two(
-        values=products,
-        shift=jnp.where(contributes, term_exponent - numerator_exponent, 0),
-    )
-
+    below_largest = jnp.where(contributes, term_exponent - numerator_exponent, 0)
+    width = jnp.finfo(values.dtype).maxexp - 2
     weight_terms = scaled_down_by_power_of_two(
         values=unit_coefficients,
         shift=jnp.where(live, weight_exponent - mass_exponent, 0),
     )
 
     mass = jnp.sum(weight_terms, axis=-1)
-    ratio = jnp.sum(value_terms, axis=-1) / mass
     exponent = (numerator_exponent - mass_exponent)[..., 0]
-    upward = scaled_by_power_of_two(
-        values=jnp.ones_like(ratio), shift=jnp.maximum(exponent, 0)
-    )
-    mean = scaled_down_by_power_of_two(
-        values=ratio * upward, shift=jnp.minimum(exponent, 0)
-    )
+
+    def window_mean(*, window: int) -> FloatND:
+        """Return the share of the terms `window * width` binades below the largest."""
+        relative = below_largest + window * width
+        in_window = (relative <= 0) & (relative > -width)
+        terms = scaled_down_by_power_of_two(
+            values=jnp.where(in_window, products, 0.0),
+            shift=jnp.where(in_window, relative, 0),
+        )
+        ratio = jnp.sum(terms, axis=-1) / mass
+        shift = exponent - window * width
+        upward = scaled_by_power_of_two(
+            values=jnp.ones_like(ratio), shift=jnp.maximum(shift, 0)
+        )
+        return scaled_down_by_power_of_two(
+            values=ratio * upward, shift=jnp.minimum(shift, 0)
+        )
+
+    largest_window, lower_window = window_mean(window=0), window_mean(window=1)
+    # Adding zero would flush a subnormal mean on some backends.
+    mean = jnp.where(lower_window == 0.0, largest_window, largest_window + lower_window)
     # A normalized nonnegative mean cannot exceed its live support.
     lower = jnp.min(jnp.where(live, values, jnp.inf), axis=-1)
     upper = jnp.max(jnp.where(live, values, -jnp.inf), axis=-1)
@@ -544,19 +637,81 @@ def sum_terms_in_value_order(*, terms: tuple[FloatND, ...]) -> FloatND:
     return _compensated_fold(ordered=ordered, plain=plain)
 
 
-def _compensated_fold(*, ordered: tuple[FloatND, ...], plain: FloatND) -> FloatND:
-    """Fold `ordered` left to right, adding every rounding error back once."""
-    dtype = jnp.result_type(*ordered)
-    finfo = jnp.finfo(dtype)
+def exactly_rounded_sum(*, terms: tuple[FloatND, ...]) -> FloatND:
+    """Return the float nearest to the exact sum of arrays, cell by cell.
+
+    The running sum is held as non-overlapping floats, smallest first, so no
+    addition loses anything, and the parts are rounded once at the end. The result
+    does not depend on the order of the terms. The work grows with the square of
+    the number of terms.
+
+    A sum with an infinite or NaN term is the plain sum. Where a partial sum could
+    overflow, all terms are first scaled down by one power of two. Parts below the
+    normal range are lost on a backend that flushes subnormals.
+
+    Args:
+        terms: One or more broadcast-compatible arrays.
+
+    Returns:
+        Their sum.
+
+    """
+    plain = functools.reduce(operator.add, terms)
+    if len(terms) <= _MAX_ORDER_FREE_AXIS_LENGTH:
+        return plain
+    down = _headroom_scale(terms=terms)
+    parts: tuple[FloatND, ...] = ()
+    for term in terms:
+        carried = term * down
+        errors: tuple[FloatND, ...] = ()
+        for part in parts:
+            carried, error = _two_sum(left=carried, right=part)
+            errors = (*errors, error)
+        parts = (*errors, carried)
+    exact = _round_parts(parts=parts) / down
+    finite = functools.reduce(operator.and_, (jnp.isfinite(t) for t in terms))
+    return jnp.where(finite, exact, plain)
+
+
+def _round_parts(*, parts: tuple[FloatND, ...]) -> FloatND:
+    """Return non-overlapping parts, smallest first, as one correctly rounded float.
+
+    Adding from the largest part down, the first addition that rounds decides the
+    result, except at a tie: there the sign of the next part breaks it.
+    """
+    total = parts[-1]
+    rest = jnp.zeros_like(total)
+    beyond = jnp.zeros_like(total)
+    for part in reversed(parts[:-1]):
+        beyond = jnp.where((rest != 0) & (beyond == 0), part, beyond)
+        added, error = _two_sum(left=total, right=part)
+        exact_so_far = rest == 0
+        total = jnp.where(exact_so_far, added, total)
+        rest = jnp.where(exact_so_far, error, rest)
+    # `rest` is half a unit in the last place exactly if doubling it is exact.
+    away = total + 2 * rest
+    is_tie = (away - total) == 2 * rest
+    pushes_away = ((rest > 0) & (beyond > 0)) | ((rest < 0) & (beyond < 0))
+    return jnp.where(is_tie & pushes_away, away, total)
+
+
+def _headroom_scale(*, terms: tuple[FloatND, ...]) -> FloatND:
+    """Return one, or a power of two that keeps partial sums of `terms` finite."""
+    dtype = jnp.result_type(*terms)
     # Partial sums are bounded by `K` times the largest term; a margin of four
     # also covers the intermediates of the two-sum.
-    headroom = 2 + (len(ordered) - 1).bit_length()
-    largest = functools.reduce(jnp.maximum, (jnp.abs(t) for t in ordered))
-    down = jnp.where(
-        largest >= jnp.asarray(2.0 ** (finfo.maxexp - headroom), dtype),
+    headroom = 2 + (len(terms) - 1).bit_length()
+    largest = functools.reduce(jnp.maximum, (jnp.abs(t) for t in terms))
+    return jnp.where(
+        largest >= jnp.asarray(2.0 ** (jnp.finfo(dtype).maxexp - headroom), dtype),
         jnp.asarray(2.0**-headroom, dtype),
         jnp.asarray(1.0, dtype),
     )
+
+
+def _compensated_fold(*, ordered: tuple[FloatND, ...], plain: FloatND) -> FloatND:
+    """Fold `ordered` left to right, adding every rounding error back once."""
+    down = _headroom_scale(terms=ordered)
     scaled = tuple(t * down for t in ordered)
     total = scaled[0]
     error = jnp.zeros_like(total)

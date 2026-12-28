@@ -27,10 +27,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+from _lcm.zero_safe import Arithmetic
 from lcm import (
     AdditiveShockTransition,
     AgeGrid,
     DiscreteGrid,
+    ExecutionConfig,
     IrregSpacedGrid,
     LinSpacedGrid,
     LogSpacedGrid,
@@ -91,7 +93,13 @@ def _zero_shock() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _one_step(*, alive: Regime, dead: Regime, enable_jit: bool) -> Model:
+def _one_step(
+    *,
+    alive: Regime,
+    dead: Regime,
+    enable_jit: bool,
+    arithmetic: Arithmetic = "fast",
+) -> Model:
     return Model(
         regimes={"dead": dead, "alive": alive},
         edges={"alive": Transition(targets={"dead": (0,)}, law="dead")},
@@ -99,6 +107,7 @@ def _one_step(*, alive: Regime, dead: Regime, enable_jit: bool) -> Model:
         regime_id_class=_RegimeId,
         initial_nodes={0: "alive"},
         enable_jit=enable_jit,
+        execution_config=ExecutionConfig(arithmetic=arithmetic),
     )
 
 
@@ -505,7 +514,7 @@ def _rare_finite_model(
         states={"wealth": LinSpacedGrid(start=0.0, stop=2.0, n_points=3)},
         functions={"utility": terminal},
     )
-    return _one_step(alive=alive, dead=dead, enable_jit=enable_jit)
+    return _one_step(alive=alive, dead=dead, enable_jit=enable_jit, arithmetic="exact")
 
 
 def _rare_finite_setup(

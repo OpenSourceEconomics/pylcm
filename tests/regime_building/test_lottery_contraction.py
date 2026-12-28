@@ -255,6 +255,7 @@ def _planned_contraction(
         v_interpolation_info=info,
         received_state_names=info.state_names,
         read_draws=read_draws,
+        arithmetic="exact",
         source=LotteryContractionSource(
             state_grids=frozendict(
                 {name: source.grids[name] for name in source.state_names}

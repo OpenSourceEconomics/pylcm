@@ -25,6 +25,7 @@ import pytest
 from lcm import (
     AgeGrid,
     DiscreteGrid,
+    ExecutionConfig,
     LinearExpectation,
     LinSpacedGrid,
     Model,
@@ -851,6 +852,7 @@ def _outer_weighted_model(
         },
         initial_nodes={0: "alive"},
         enable_jit=enable_jit,
+        execution_config=ExecutionConfig(arithmetic="exact"),
     )
 
 

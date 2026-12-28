@@ -332,6 +332,7 @@ from _lcm.variables import (
     get_grids,
     simulate_variables_from_regime,
 )
+from _lcm.zero_safe import Arithmetic
 from lcm.additive_shock_transition import AdditiveShockTransition
 from lcm.collective import ProjectedRegimeValue
 from lcm.exceptions import (
@@ -1111,6 +1112,7 @@ def prepare_regime_builder(
         axis_widths=resolved_execution.axis_widths,
         axis_widths_by_regime=resolved_execution.axis_widths_by_regime,
         device_memory_bytes=resolved_execution.device_memory_bytes,
+        arithmetic=resolved_execution.arithmetic,
         egm_continuation_targets=egm_continuation_targets,
         continuation_demands=continuation_demands,
         enable_jit=enable_jit,
@@ -1400,6 +1402,9 @@ class _CanonicalRegimeBuilder:
     enable_jit: bool
     """Whether to jit the functions of the canonical regimes."""
 
+    arithmetic: Arithmetic
+    """How expectations over next period's values are computed."""
+
     post_decision_order: frozendict[RegimeName, tuple[StateName, ...]]
     """Source-state and shock group order for transition-local draws."""
 
@@ -1617,6 +1622,7 @@ class _CanonicalRegimeBuilder:
             sharded_state_names=self.sharded_state_names_by_regime[regime_name],
             ages=self.ages,
             enable_jit=self.enable_jit,
+            arithmetic=self.arithmetic,
             certainty_equivalent=user_regime._certainty_equivalent,  # noqa: SLF001 - frozen engine view
             solver=user_regime.solver,
             continuation_demanded=regime_name in self.egm_continuation_targets,
@@ -1734,6 +1740,7 @@ class _CanonicalRegimeBuilder:
             state_action_space=self.state_action_spaces[regime_name],
             ages=self.ages,
             enable_jit=self.enable_jit,
+            arithmetic=self.arithmetic,
             # The perceived law a simulated agent prices its continuation with.
             # Age-specialized functions are still unresolved in this pool, so each
             # period resolves them at its own age rather than inheriting the one
@@ -4570,6 +4577,7 @@ def _prepare_solution_phase(
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
+    arithmetic: Arithmetic,
     certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     solver: Solver,
     continuation_demanded: bool,
@@ -4657,6 +4665,7 @@ def _prepare_solution_phase(
         sharded_state_names=sharded_state_names,
         ages=ages,
         enable_jit=enable_jit,
+        arithmetic=arithmetic,
         certainty_equivalent=certainty_equivalent,
         solver=solver,
         continuation_demanded=continuation_demanded,
@@ -4710,6 +4719,7 @@ def _prepare_numerical_solution_phase(
     sharded_state_names: frozenset[StateName],
     ages: TimeAxis,
     enable_jit: bool,
+    arithmetic: Arithmetic,
     certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
     solver: Solver,
     continuation_demanded: bool,
@@ -4944,6 +4954,7 @@ def _prepare_numerical_solution_phase(
             koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
             objective_aggregator=core.objective_aggregator,
             certainty_equivalent=certainty_equivalent,
+            arithmetic=arithmetic,
             members=members,
             grid_schedule=grid_schedule,
             gated_continuations=gated_continuations,
@@ -6006,6 +6017,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
     state_action_space: StateActionSpace,
     ages: TimeAxis,
     enable_jit: bool,
+    arithmetic: Arithmetic,
     solve_functions: EconFunctionsMapping,
     solve_transitions: TransitionFunctionsMapping,
     solve_transition_plans: TargetTransitionPlans,
@@ -6070,6 +6082,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         state_action_space: The state-action space for this regime.
         ages: The AgeGrid for the model.
         enable_jit: Whether to jit the internal functions.
+        arithmetic: How expectations over next period's values are computed.
         solve_functions: The solve phase's function pool — the agent's perceived
             law. Q prices its continuation against this pool: the state laws, the
             stochastic weights, and every helper those read. It also supplies the
@@ -6388,6 +6401,7 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
             koopmans_aggregator=cast("EconFunction", core.koopmans_aggregator),
             objective_aggregator=core.objective_aggregator,
             certainty_equivalent=certainty_equivalent,
+            arithmetic=arithmetic,
             members=members,
             continuation_functions=solve_functions,
             grid_schedule=grid_schedule,
@@ -10570,6 +10584,7 @@ def _build_Q_and_F_per_period(
     koopmans_aggregator: EconFunction,
     objective_aggregator: EconFunction | None = None,
     certainty_equivalent: CertaintyEquivalent | MemberCertaintyEquivalents | None,
+    arithmetic: Arithmetic,
     period_to_regime_v_interp: (
         frozendict[int, frozendict[RegimeName, VInterpolationInfo]] | None
     ) = None,
@@ -10619,6 +10634,7 @@ def _build_Q_and_F_per_period(
             renamed, or `None` when the Bellman aggregator also chooses.
         certainty_equivalent: Certainty equivalent declared by the regime, or
             `None`. In a regime with several members it can be keyed by member.
+        arithmetic: How expectations over next period's values are computed.
         members: Ordered member names of the regime. The per-period closures
             come from `get_Q_and_F_collective` (per-member continuation,
             trailing member axis on Q).
@@ -10718,6 +10734,7 @@ def _build_Q_and_F_per_period(
             koopmans_aggregator=koopmans_aggregator,
             objective_aggregator=objective_aggregator,
             certainty_equivalent=certainty_equivalent,
+            arithmetic=arithmetic,
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(

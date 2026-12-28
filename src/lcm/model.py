@@ -2709,15 +2709,22 @@ class Model:
         process_grid_resolver: ProcessGridResolver | None = None,
     ) -> str:
         """Digest the model facts every lowered solve program depends on."""
-        return fingerprint_model_programs(
-            ages=self._time,
-            regimes=self._regimes,
-            user_regimes=self._user_regimes,
-            laws=self._graph.laws,
-            regime_names_to_ids=self.regime_names_to_ids,
-            flat_params=flat_params,
-            structure=self._model_structure_fingerprint,
-            process_grid_resolver=process_grid_resolver,
+        return _semantic_fingerprint(
+            (
+                fingerprint_model_programs(
+                    ages=self._time,
+                    regimes=self._regimes,
+                    user_regimes=self._user_regimes,
+                    laws=self._graph.laws,
+                    regime_names_to_ids=self.regime_names_to_ids,
+                    flat_params=flat_params,
+                    structure=self._model_structure_fingerprint,
+                    process_grid_resolver=process_grid_resolver,
+                ),
+                # The model's fingerprint leaves it out: a stored solution can be
+                # read under either arithmetic.
+                self._execution.arithmetic,
+            )
         )
 
     def get_params_template(self) -> UserFacingParamsTemplate:

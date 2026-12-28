@@ -259,6 +259,7 @@ def test_get_multiply_weights() -> None:
     multiply_weights = _get_joint_weights_function(
         regime_name="test",
         variables=("next_a", "next_b"),
+        arithmetic="exact",
     )
 
     a = jnp.array([1.0, 2.0])
@@ -272,8 +273,11 @@ def test_get_multiply_weights() -> None:
 
 def test_joint_weight_without_stochastic_axes_is_the_certain_event() -> None:
     """A target with no stochastic next-state axis has weight one at scale zero."""
-    weight, shift = _get_joint_weights_function(regime_name="test", variables=())()
+    weight, shift = _get_joint_weights_function(
+        regime_name="test", variables=(), arithmetic="exact"
+    )()
 
+    assert shift is not None
     assert (weight.dtype, float(weight), shift.dtype, int(shift)) == (
         jnp.zeros(()).dtype,
         1.0,
@@ -289,7 +293,9 @@ def test_joint_weight_without_stochastic_axes_closes_over_no_empty_array() -> No
     `shard_map` that splits agents over devices, and the CPU compiler crashes
     on a zero-size operand of a manual computation.
     """
-    weights = _get_joint_weights_function(regime_name="test", variables=())
+    weights = _get_joint_weights_function(
+        regime_name="test", variables=(), arithmetic="exact"
+    )
     closed = jax.make_jaxpr(weights)()
 
     assert [np.shape(const) for const in closed.consts if np.size(const) == 0] == []
@@ -305,10 +311,10 @@ def test_joint_weights_axes_follow_the_declared_variable_order() -> None:
     b = jnp.array([3.0, 4.0, 5.0])
 
     forward, _ = _get_joint_weights_function(
-        regime_name="test", variables=("next_a", "next_b")
+        regime_name="test", variables=("next_a", "next_b"), arithmetic="exact"
     )(weight_test__next_a=a, weight_test__next_b=b)
     reversed_order, _ = _get_joint_weights_function(
-        regime_name="test", variables=("next_b", "next_a")
+        regime_name="test", variables=("next_b", "next_a"), arithmetic="exact"
     )(weight_test__next_a=a, weight_test__next_b=b)
 
     assert forward.shape == (2, 3)
@@ -622,6 +628,7 @@ def _build_two_target_closure(
     """
     kernel = get_Q_and_F_collective(
         phase_name="solution",
+        arithmetic="exact",
         members=SELF,
         co_map_state_names=(),
         flat_param_names=flat_param_names,
@@ -679,6 +686,7 @@ def test_one_aggregator_for_every_member_is_traced_as_one_call(
         "_CollectiveQAndF",
         get_Q_and_F_collective(
             phase_name="solution",
+            arithmetic="exact",
             members=member_names,
             flat_param_names=frozenset(),
             action_names=(),
@@ -1080,6 +1088,7 @@ def test_as_lottery_gives_a_degenerate_target_no_mass() -> None:
         shifts=jnp.zeros(2, dtype=jnp.int32),
         has_stochastic_states=True,
         n_members=1,
+        arithmetic="exact",
     )
     assert_array_equal(np.asarray(weights), np.zeros(2))
 
@@ -1289,7 +1298,7 @@ def test_joint_weights_of_one_target_keep_each_nodes_own_scale() -> None:
     second = jnp.asarray([1.0, factor], dtype=dtype)
 
     weights, shifts = _get_joint_weights_function(
-        regime_name="test", variables=("next_a", "next_b")
+        regime_name="test", variables=("next_a", "next_b"), arithmetic="exact"
     )(weight_test__next_a=first, weight_test__next_b=second)
 
     def decoded(index: tuple[int, int]) -> np.longdouble:

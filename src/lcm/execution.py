@@ -18,6 +18,7 @@ from _lcm.input_validation import (
     NonEmptyName,
     translate_validation_errors,
 )
+from _lcm.zero_safe import Arithmetic
 from lcm.typing import RegimeName
 
 # The declared width of one execution axis: one width for every regime, or one
@@ -407,6 +408,30 @@ class ExecutionConfig:
 
     The agents mode puts each compiled agent tile loop inside a device shard.
     Its agent width is a per-device upper bound, independent of solve axes.
+    """
+
+    arithmetic: Arithmetic = "fast"
+    """How expectations over next period's values are computed.
+
+    - `"fast"` (the default) forms plain weighted sums. A state that can occur with
+      any positive probability and has the value `-inf` still makes the expectation
+      `-inf`, however small the probability, and a state that cannot occur is
+      ignored. A joint probability below the smallest normal number (about 1e-38
+      for float32) counts as that number. Results can differ from `"exact"` in the
+      last digits, so a choice between two nearly equal actions can differ too. If
+      a sum of finite values exceeds the largest number of the dtype, the solution
+      or simulation raises `InvalidValueFunctionError`, which names this option;
+      with `runtime_checks=False` the value is NaN.
+    - `"exact"` keeps the scale of each probability and value apart from its
+      digits. Sums do not overflow, a very rare state keeps its contribution
+      against a very large value, and a small gain survives large gains and
+      losses that cancel. It takes more time and memory. Use it for values near
+      the limits of the dtype (about 1e38 for float32 and 1e308 for float64).
+
+    `solve` and `simulate` use the same setting. It applies to regimes solved by
+    `GridSearch` and to the simulated choice on an action grid. `FactoredGridSearch`
+    and the endogenous-grid solvers compute their solution in their own way. A
+    solution that was saved can be loaded and simulated under either setting.
     """
 
     donate_buffers: bool = True

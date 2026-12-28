@@ -87,6 +87,7 @@ def _scalar_lottery(
             {"live": _float(live_prob), "dead": _float(dead_prob)}
         ),
         as_lottery=True,
+        arithmetic="exact",
         zero=_float(0.0),
         n_members=1,
     )

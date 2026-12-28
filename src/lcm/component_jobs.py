@@ -757,6 +757,7 @@ def _identity(
                 "covered_axes": sorted(execution.covered_axes),
                 "simulation_sharding": execution.simulation_sharding,
                 "donate_buffers": execution.donate_buffers,
+                "arithmetic": execution.arithmetic,
             },
         }
     )

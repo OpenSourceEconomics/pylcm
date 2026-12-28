@@ -648,6 +648,43 @@ processes that only import the model.
 Runtime environment controls are listed in
 [Runtime, results, and persistence](../reference/runtime_and_results.md).
 
+## Choose between fast and exact expectations
+
+`ExecutionConfig(arithmetic=...)` selects how the expectation over next period's states
+and regimes is computed, in the solution and in the simulation:
+
+```python
+model = Model(..., execution_config=ExecutionConfig(arithmetic="exact"))
+```
+
+- `"fast"`, the default, is a plain weighted sum.
+- `"exact"` keeps the scale of each probability and value apart from its digits. It
+  takes more time and memory.
+
+Both treat special cases alike. A state with value `-inf` that can occur makes the
+expectation `-inf`, however small its probability; a state with probability zero is
+ignored, whatever its value. On ordinary models the two agree up to rounding, so only a
+choice between two almost equal actions can differ.
+
+Use `"exact"` in these cases:
+
+- Values come close to the largest number of the dtype, about 1e38 for float32 and 1e308
+  for float64. This happens with high risk aversion and very low consumption. If a fast
+  sum of finite values overflows, `solve` and `simulate` raise
+  `InvalidValueFunctionError`, which names the option. With `runtime_checks=False` the
+  value is NaN.
+- A joint probability is smaller than the smallest normal number, about 1e-38 for
+  float32 and 1e-308 for float64, and the outcome still matters, for example at a very
+  low value under high risk aversion. The fast sum counts the outcome with that number
+  and so overstates it.
+- Very large gains and losses cancel, and the best action depends on a gain that is
+  smaller than their last digit. The fast sum loses that gain without an error.
+
+The setting applies to regimes solved by `GridSearch` and to every simulated choice on
+the action grid. `FactoredGridSearch` and the endogenous-grid solvers compute their
+solution in their own way. A saved solution can be loaded and simulated under either
+setting.
+
 ## Choose knobs from measurements
 
 The knobs above change how the same program is executed. The measured examples below

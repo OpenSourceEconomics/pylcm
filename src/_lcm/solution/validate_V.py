@@ -173,6 +173,9 @@ def value_function_nan_error[PartialSolution: PeriodToRegimeToVArr](
         "argument).\n"
         "- The regime transition function returned NaN probabilities "
         "(e.g. from a NaN survival probability or a NaN fixed param).\n"
+        "- An expectation of finite values close to the largest number of the "
+        "dtype overflowed. Solve and simulate the model with "
+        '`ExecutionConfig(arithmetic="exact")`, which avoids this.\n'
         f"{_entry_support_cause(entered_process_names)}\n"
         "See the [NOTE] below for the per-intermediate / per-axis "
         "breakdown produced by `compute_intermediates`. When `log_path` "

@@ -64,7 +64,7 @@ from _lcm.typing import (
     TransitionFunctionName,
 )
 from _lcm.utils.functools import get_union_of_args
-from _lcm.zero_safe import scaled_joint_weight
+from _lcm.zero_safe import Arithmetic, joint_weight
 from lcm.additive_shock_transition import AdditiveShockTransition
 from lcm.exceptions import ModelInitializationError
 from lcm.grids import IrregSpacedGrid, LinSpacedGrid
@@ -423,6 +423,7 @@ def _split_shock_draws(
 def get_shock_average_reader(
     *,
     plan: ShockAveragePlan,
+    arithmetic: Arithmetic,
     functions: EconFunctionsMapping,
     target_regime_name: RegimeName,
     transition_plans: TargetTransitionPlans,
@@ -434,6 +435,7 @@ def get_shock_average_reader(
 
     Args:
         plan: How the target averages over its shock.
+        arithmetic: How the average over the draws' nodes is computed.
         functions: Immutable mapping of function names to internal user functions.
         target_regime_name: Regime the continuation leads into.
         transition_plans: Immutable mapping of target regime names to their
@@ -586,6 +588,7 @@ def get_shock_average_reader(
         integrated=integrated,
         shock=_shock_function(functions=functions, law=plan.law),
         shock_param_names=plan.shock_param_names,
+        arithmetic=arithmetic,
         arg_names=tuple(arg_names),
     )
 
@@ -657,6 +660,8 @@ class _ShockAverageReader:
     """The shock as a function of conditioners, draws and parameters."""
     shock_param_names: tuple[QualifiedName, ...]
     """What the shock reads besides its conditioners and the draws."""
+    arithmetic: Arithmetic
+    """How the average over the draws' nodes is computed."""
     arg_names: tuple[ReferenceName, ...]
     """The published argument names."""
 
@@ -740,16 +745,19 @@ class _ShockAverageReader:
                 draw.name: grid.ravel()
                 for draw, grid in zip(self.integrated, node_values, strict=True)
             }
-            # The joint probability keeps its scale beside it: a product of
-            # normal marginals can fall below every representable magnitude.
-            coefficients, shift = scaled_joint_weight(
-                jnp.stack([w.ravel() for w in node_weights])
+            # A product of normal marginals can fall below every representable
+            # magnitude; `joint_weight` keeps such a node possible.
+            coefficients, shift = joint_weight(
+                factors=jnp.stack([w.ravel() for w in node_weights]),
+                arithmetic=self.arithmetic,
             )
-            shifts = jnp.broadcast_to(shift, coefficients.shape)
+            shifts = (
+                None if shift is None else jnp.broadcast_to(shift, coefficients.shape)
+            )
         else:
             draw_values = {}
             coefficients = jnp.ones(1, dtype=values.dtype)
-            shifts = jnp.zeros(1, dtype=jnp.int32)
+            shifts = None
 
         def shock_at(
             *, combo: ScalarInt, kept_combo: ScalarInt, node: ScalarInt

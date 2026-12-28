@@ -47,6 +47,7 @@ def test_a_zero_probability_scalar_target_leaves_the_continuation_intact(
             }
         ),
         as_lottery=False,
+        arithmetic="exact",
         zero=jnp.asarray(0.0),
         n_members=1,
     )
@@ -75,6 +76,7 @@ def test_a_reachable_infeasible_target_still_propagates_its_minus_infinity() -> 
             }
         ),
         as_lottery=False,
+        arithmetic="exact",
         zero=jnp.asarray(0.0),
         n_members=1,
     )

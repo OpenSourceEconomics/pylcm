@@ -27,10 +27,12 @@ from _lcm.typing import (
     StochasticNextFunction,
 )
 from _lcm.utils.logging import LogLevel
+from _lcm.zero_safe import Arithmetic
 from lcm import (
     AgeGrid,
     CertaintyEquivalent,
     DiscreteGrid,
+    ExecutionConfig,
     LinearExpectation,
     LinSpacedGrid,
     Model,
@@ -1008,6 +1010,7 @@ def _fork_model(
     different_laws: bool = False,
     two_coordinates: bool = False,
     process: RouwenhorstAR1Process | None = None,
+    arithmetic: Arithmetic = "fast",
 ) -> Model:
     """Build two mutually exclusive targets with carried process coordinates."""
     if process is None:
@@ -1076,6 +1079,7 @@ def _fork_model(
         },
         regime_id_class=_ForkId,
         fixed_params={"discount_factor": 0.9},
+        execution_config=ExecutionConfig(arithmetic=arithmetic),
     )
 
 
@@ -1473,6 +1477,8 @@ def test_process_edges_retain_the_original_cartesian_corners(
         certainty_equivalent=certainty_equivalent,
         different_laws=different_laws,
         two_coordinates=two_coordinates,
+        # Only the exact reduction refuses to be differentiated.
+        arithmetic="exact",
     )
     assert observations
     assert set(observations) == {2}

@@ -201,8 +201,9 @@ def test_conditioned_model_solves() -> None:
 
 def test_equal_sigma_makes_uncertainty_irrelevant() -> None:
     """Degeneracy: if both regimes share sigma, the conditioning collapses and the value
-    is *exactly* independent of the uncertainty state."""
-    assert _uncertainty_axis_maxdiff(_solve(sigma_low=0.30, sigma_high=0.30)) == 0.0
+    is independent of the uncertainty state, up to the rounding of the sums."""
+    maxdiff = _uncertainty_axis_maxdiff(_solve(sigma_low=0.30, sigma_high=0.30))
+    assert maxdiff <= 10 * 10.0**-DECIMAL_PRECISION
 
 
 def test_higher_uncertainty_changes_value() -> None:
