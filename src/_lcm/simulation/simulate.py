@@ -107,6 +107,7 @@ from _lcm.simulation.dissolution_route import (
     reroute_rows_without_feasible_action,
     rows_of,
 )
+from _lcm.simulation.forward_program_profiles import compile_forward_programs
 from _lcm.simulation.gated_routing import (
     commit_gated_route_delta,
     gated_route_candidates,
@@ -163,6 +164,7 @@ from _lcm.simulation.program_arguments import (
     policy_rank_arguments,
     process_node_arguments,
 )
+from _lcm.simulation.program_types import SimulationProgramExecutor
 from _lcm.simulation.programs import (
     budgeted_simulation_programs_ready,
     forward_regimes_by_period,
@@ -211,6 +213,7 @@ from _lcm.solution.host_values import (
     _ViewPeriods,
     drop_copies_before,
     is_device_read_view,
+    planning_stand_in,
     prefetch_from_view,
 )
 from _lcm.solution.solve_phase_records import CallId, solve_phase
@@ -328,6 +331,7 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
     ] = frozendict({}),
     call_id: CallId | None = None,
     component_values: ComponentValueSource | None = None,
+    max_compilation_workers: int | None = None,
 ) -> tuple[SimulationResult, ComponentProgress]:
     """Simulate the model forward in time given pre-computed value function arrays.
 
@@ -689,6 +693,7 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                             current_iid_overrides=current_iid_overrides,
                             node_axis_inputs=node_axis_inputs,
                             process_code_reads=process_code_reads,
+                            max_compilation_workers=max_compilation_workers,
                         )
                         for window, _ in windows
                     ),
@@ -819,6 +824,7 @@ def simulate_with_progress(  # noqa: C901, PLR0912, PLR0915
                             current_iid_overrides=current_iid_overrides,
                             node_axis_inputs=node_axis_inputs,
                             process_code_reads=process_code_reads,
+                            max_compilation_workers=max_compilation_workers,
                         ),
                         memory=memory,
                     )
@@ -966,6 +972,7 @@ def simulate(
     ] = frozendict({}),
     call_id: CallId | None = None,
     component_values: ComponentValueSource | None = None,
+    max_compilation_workers: int | None = None,
 ) -> SimulationResult:
     """Simulate the model forward in time; see `simulate_with_progress`.
 
@@ -998,6 +1005,7 @@ def simulate(
         process_code_reads=process_code_reads,
         call_id=call_id,
         component_values=component_values,
+        max_compilation_workers=max_compilation_workers,
     )
     return result
 
@@ -1312,6 +1320,7 @@ class AgentChunkInputs:
     process_code_reads: frozendict[
         RegimeName, frozendict[StateName, _ContinuousStochasticProcess]
     ] = frozendict({})
+    max_compilation_workers: int | None = None
 
     @property
     def width(self) -> int:
@@ -1446,6 +1455,43 @@ def _place_chunk_window(
     return (chunk_inputs, carriers), memory
 
 
+def _compile_ahead_without_budget(
+    *,
+    runtime: SimulationProgramExecutor | None,
+    inputs: AgentChunkInputs,
+    chunk_inputs: SimulationChunkInputs,
+    states: StatesPerRegime,
+    key: PRNGKeyND,
+    taste_key: PRNGKeyND | None,
+    memory: SimulationMemory | None,
+) -> None:
+    """Compile the period loop's programs in parallel before it runs.
+
+    A budgeted call holds a memory; it compiled its programs when it planned its
+    chunks.
+    """
+    if memory is not None or not isinstance(runtime, SimulationRuntime):
+        return
+    overrides = inputs.current_iid_overrides
+    compile_forward_programs(
+        runtime=runtime,
+        regimes=inputs.regimes,
+        flat_params=chunk_inputs.flat_params,
+        base_spaces=chunk_inputs.base_state_action_spaces,
+        values=planning_stand_in(inputs.period_to_regime_to_V_arr),
+        ages=inputs.ages,
+        states=states,
+        n_agents=chunk_inputs.initial_regime_ids.shape[0],
+        key=key,
+        taste_key=taste_key,
+        current_iid_override_schema=frozendict()
+        if overrides is None
+        else overrides.schema,
+        logger=inputs.logger,
+        max_compilation_workers=inputs.max_compilation_workers,
+    )
+
+
 def _agent_chunk_periods(  # noqa: PLR0915
     *,
     inputs: AgentChunkInputs,
@@ -1524,6 +1570,19 @@ def _agent_chunk_periods(  # noqa: PLR0915
         seed=taste_shock_seed if taste_addresses else None,
         memory=memory,
         live_inputs=(states, agent_regime_ids, own_member, key),
+    )
+
+    executor = values_by_position(
+        mapping=regimes, position=lambda item: item.regime_id
+    )[0].simulation.programs.executor
+    _compile_ahead_without_budget(
+        runtime=executor,
+        inputs=inputs,
+        chunk_inputs=chunk_inputs,
+        states=states,
+        key=key,
+        taste_key=taste_key,
+        memory=memory,
     )
 
     # Each row's role in the previous period and the source whose gate it
@@ -1619,9 +1678,6 @@ def _agent_chunk_periods(  # noqa: PLR0915
 
         period_policies = (period_to_regime_to_sim_policy or {}).get(step, {})
         period_readers = period_to_regime_to_replay_reader.get(step, {})
-        executor = values_by_position(
-            mapping=regimes, position=lambda item: item.regime_id
-        )[0].simulation.programs.executor
         owner = PeriodSimulationReads.open(
             period=step,
             devices=devices,

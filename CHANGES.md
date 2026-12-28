@@ -19,6 +19,25 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Two cases stay refused under a budget: an `NNBEGM` solution that comes from another
   model instance or from disk, and a regime with an external replay reader.
 
+### The first simulation compiles its programs in parallel
+
+- The first call of `simulate` for a number of agents used to compile the programs of
+  each regime and period one after another, while it ran. It now compiles them together
+  before the first period, on several CPU cores, as `solve` does. Results do not change,
+  and repeated calls take as long as before. With a device-memory budget, `simulate`
+  already compiled in parallel.
+- `max_compilation_workers` now also limits the threads of this step. Give a smaller
+  number if compiling uses too much host memory.
+- An error while a program is compiled names the regime, the period and the program. It
+  is raised before the first period is simulated.
+- Some programs are still compiled when the simulation reaches them: the choices of
+  `CompositionAction`s and all programs of their period, the programs that send agents
+  through a gated transition, the choices of regimes that read the solved policy of an
+  endogenous-grid solver, and everything in regimes with their own policy reader. The
+  same holds for all programs if agents are spread over several devices without a budget.
+- With a device-memory budget and gates that act in different periods, `simulate` no
+  longer compiles the gate programs twice.
+
 ### `NBEGM` values at and next to a jump
 
 - `NBEGM` gave too low a value at a grid point on a declared jump, or close to it, if

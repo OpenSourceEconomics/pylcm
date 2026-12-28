@@ -372,8 +372,9 @@ start at different ages cannot be evaluated and raises `UnsupportedOperationErro
 - `log_path=None`: Directory for diagnostic snapshots; optional at every level.
 - `log_keep_n_latest=3`: Maximum snapshot directories to retain.
 - `max_compilation_workers=None`: Maximum number of threads for parallel XLA
-  compilation. Used only on the automatic-solve path, i.e. when `solution` is omitted.
-  `None` uses the number of physical CPU cores.
+  compilation, in the automatic solve (when `solution` is omitted) and for the programs
+  of the simulation itself. Fewer threads use less host memory while compiling. `None`
+  uses the number of CPU cores.
 
 Typed roots are consumed directly; integer seeds keep their Threefry streams. Raw uint32
 keys from `jax.random.PRNGKey` and batched typed keys are refused. Derive scalar role
