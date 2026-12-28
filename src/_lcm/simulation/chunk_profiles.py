@@ -67,6 +67,7 @@ from _lcm.simulation.forward_program_profiles import (
     ForwardProgramProfile,
     _profile_program,
     gate_age_descriptor,
+    lower_forward_units,
     profile_forward_unit,
 )
 from _lcm.simulation.gated_routing import (
@@ -300,32 +301,25 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
         compile_phase="simulation_compilation",
         admit=inventory.admission(),
     ) as opened:
-        wave: CompilationWave | None = opened
-        for step in range(step_count(ages)):
-            for name, regime in forward_regimes[step]:
-                if step in regime.simulation.composition_queries:
-                    continue
-                _, wave = profile_forward_unit(
-                    runtime=runtime,
-                    regimes=regimes,
-                    regime=regime,
-                    name=name,
-                    period=step,
-                    flat_params=flat_params,
-                    base=base_spaces[name],
-                    base_spaces=base_spaces,
-                    values=values,
-                    ages=ages,
-                    n_agents=n_agents,
-                    widths=widths,
-                    columns=carrier[name],
-                    ordinary_key=key,
-                    taste_key=taste_key,
-                    policy=(policies or {}).get(step, {}).get(name),
-                    wave=wave,
-                    current_iid_override_schema=current_iid_override_schema,
-                )
-        close_lowered_wave(wave=wave)
+        close_lowered_wave(
+            wave=lower_forward_units(
+                wave=opened,
+                units=forward_regimes,
+                runtime=runtime,
+                regimes=regimes,
+                flat_params=flat_params,
+                base_spaces=base_spaces,
+                values=values,
+                ages=ages,
+                n_agents=n_agents,
+                widths=widths,
+                carrier=carrier,
+                ordinary_key=key,
+                taste_key=taste_key,
+                policies=policies,
+                current_iid_override_schema=current_iid_override_schema,
+            )
+        )
     membership, inventory = inventory.operation(
         function=_empty_agent_membership,
         arguments=frozendict(
@@ -920,7 +914,8 @@ def _profile_next_agents(
                     }
                 )
                 for target, edge in regime.gated_edges.items()
-                if target in values.get(period + 1, {})
+                if period + 1 in edge.folds_by_period
+                and target in values.get(period + 1, {})
             }
         )
         gate_profile = _profile_program(

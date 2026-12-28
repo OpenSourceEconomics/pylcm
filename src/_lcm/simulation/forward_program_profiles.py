@@ -1,5 +1,6 @@
 """Lower the actual forward families from retained metadata, without populations."""
 
+import logging
 from dataclasses import dataclass, replace
 from functools import partial
 from typing import TypeIs, cast
@@ -37,7 +38,10 @@ from _lcm.simulation.program_arguments import (
     process_node_arguments,
     transition_arguments,
 )
-from _lcm.simulation.programs import PROFILED_POLICY_ROUTES
+from _lcm.simulation.programs import (
+    PROFILED_POLICY_ROUTES,
+    forward_regimes_by_period,
+)
 from _lcm.simulation.random_address import scalar_draw_axis
 from _lcm.simulation.runtime import SimulationRuntime
 from _lcm.simulation.shock_paths import (
@@ -46,8 +50,14 @@ from _lcm.simulation.shock_paths import (
 )
 from _lcm.simulation.transitions import transition_lottery_names
 from _lcm.simulation.value_placement import simulation_value_sharding
-from _lcm.solution.backward_induction import CompilationWave, _states_for_period
-from _lcm.solution.host_values import DeclaredValues
+from _lcm.solution.backward_induction import (
+    CompilationWave,
+    ExecutableCache,
+    _resolve_compilation_workers,
+    _states_for_period,
+    close_lowered_wave,
+)
+from _lcm.solution.host_values import DeclaredValues, StoredPolicies
 from _lcm.time import TimeAxis, coordinate_at, landing_step, step_count
 from _lcm.transition_plans import supplied_draw_is_discrete
 from _lcm.typing import (
@@ -59,7 +69,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import key_by_names, unique_in_order, values_in_order
 from lcm.exceptions import ExecutionPlanningError
-from lcm.typing import ActionName, ReferenceName, RegimeName
+from lcm.typing import ActionName, ReferenceName, RegimeName, StateName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
@@ -114,6 +124,148 @@ class ForwardProgramProfile(AbstractSimulationProfile):
     action_decoder: AbstractSimulationProfile | None = None
 
 
+def compile_forward_programs(
+    *,
+    runtime: SimulationRuntime,
+    regimes: frozendict[RegimeName, Regime],
+    flat_params: FlatParams,
+    base_spaces: frozendict[RegimeName, StateActionSpace],
+    values: DeclaredValues,
+    ages: TimeAxis,
+    states: frozendict[RegimeName, frozendict[StateName, jax.Array]],
+    n_agents: int,
+    key: jax.Array,
+    taste_key: jax.Array | None,
+    current_iid_override_schema: CurrentIIDOverrideSchema,
+    logger: logging.Logger,
+    max_compilation_workers: int | None,
+) -> None:
+    """Compile an unbudgeted simulation's programs in one wave before it needs them.
+
+    The wave takes the decision, transition, route and gate-fold programs of every
+    regime and period the forward loop runs, at the widths it selects. The programs
+    are found again by the key the loop looks them up with, so one this wave
+    misses is compiled when the loop reaches it.
+
+    The decision of a regime that reads a published policy is left to the loop:
+    whether it also needs its grid search is known only once the policy is read.
+    A regime with an external policy reader is left to the loop entirely, because
+    its later programs follow from the actions that reader returns.
+
+    Only a runtime without compiled programs compiles ahead, so a repeated call
+    pays nothing for it. A policy lookup for the same number of agents fills the
+    runtime too, and the loop then compiles the rest when it reaches it. With agents
+    on several devices nothing is compiled ahead:
+    the loop's uncompiled steps let JAX choose where their outputs are placed, so
+    the programs that take them are not known before.
+    """
+    if not runtime.enable_jit or runtime.cache or len(runtime.agent_devices) > 1:
+        return
+    with runtime.lock:
+        if runtime.cache:
+            # A concurrent first call compiled them.
+            return
+        agent = agent_operand_sharding(devices=runtime.agent_devices)
+        shared = simulation_value_sharding(
+            stored_sharding=agent, devices=runtime.agent_devices
+        )
+        with CompilationWave.open(
+            n_workers=_resolve_compilation_workers(
+                max_compilation_workers=max_compilation_workers
+            ),
+            logger=logger,
+            log_kernel_memory=False,
+            cache=ExecutableCache(),
+            compile_phase="simulation_compilation",
+        ) as wave:
+            close_lowered_wave(
+                wave=lower_forward_units(
+                    wave=wave,
+                    units=tuple(
+                        tuple(
+                            (name, regime)
+                            for name, regime in active
+                            if regime.simulation.external_replay_route is None
+                        )
+                        for active in forward_regimes_by_period(
+                            regimes=regimes, n_steps=step_count(ages)
+                        )
+                    ),
+                    runtime=runtime,
+                    regimes=regimes,
+                    flat_params=flat_params,
+                    base_spaces=base_spaces,
+                    values=values,
+                    ages=ages,
+                    n_agents=n_agents,
+                    widths=None,
+                    carrier=jax.tree.map(
+                        partial(_placed_abstract_leaf, sharding=agent), states
+                    ),
+                    ordinary_key=jax.ShapeDtypeStruct((), key.dtype, sharding=shared),
+                    taste_key=None
+                    if taste_key is None
+                    else jax.ShapeDtypeStruct((), taste_key.dtype, sharding=shared),
+                    policies=None,
+                    current_iid_override_schema=current_iid_override_schema,
+                )
+            )
+
+
+def lower_forward_units(
+    *,
+    wave: CompilationWave,
+    units: tuple[tuple[tuple[RegimeName, Regime], ...], ...],
+    runtime: SimulationRuntime,
+    regimes: frozendict[RegimeName, Regime],
+    flat_params: FlatParams,
+    base_spaces: frozendict[RegimeName, StateActionSpace],
+    values: DeclaredValues,
+    ages: TimeAxis,
+    n_agents: int,
+    widths: frozendict[str, int] | None,
+    carrier: frozendict[RegimeName, frozendict[StateName, jax.ShapeDtypeStruct]],
+    ordinary_key: jax.ShapeDtypeStruct,
+    taste_key: jax.ShapeDtypeStruct | None,
+    policies: StoredPolicies | None,
+    current_iid_override_schema: CurrentIIDOverrideSchema,
+) -> CompilationWave | None:
+    """Lower each period's `units` from the entry carrier into `wave`.
+
+    A unit whose composition decides first is skipped: its inputs follow from
+    that decision's outputs.
+
+    Returns:
+        The wave with the units' programs added.
+    """
+    lowered: CompilationWave | None = wave
+    for step, active in enumerate(units):
+        for name, regime in active:
+            if step in regime.simulation.composition_queries:
+                continue
+            _, lowered = profile_forward_unit(
+                runtime=runtime,
+                regimes=regimes,
+                regime=regime,
+                name=name,
+                period=step,
+                flat_params=flat_params,
+                base=base_spaces[name],
+                base_spaces=base_spaces,
+                values=values,
+                ages=ages,
+                n_agents=n_agents,
+                widths=widths,
+                columns=carrier[name],
+                ordinary_key=ordinary_key,
+                taste_key=taste_key,
+                policy=(policies or {}).get(step, {}).get(name),
+                wave=lowered,
+                current_iid_override_schema=current_iid_override_schema,
+            )
+    return lowered
+
+
 def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     *,
     runtime: SimulationRuntime,
@@ -127,7 +279,7 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     values: DeclaredValues,
     ages: TimeAxis,
     n_agents: int,
-    widths: frozendict[str, int],
+    widths: frozendict[str, int] | None,
     columns: frozendict[str, jax.ShapeDtypeStruct],
     ordinary_key: jax.ShapeDtypeStruct,
     taste_key: jax.ShapeDtypeStruct | None,
@@ -145,7 +297,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
     With a `wave`, every program the cache lacks is lowered into it instead of
     compiled here, each program's inputs following from the lowered outputs of
     the one before; the wave compiles and publishes them to the runtime's cache
-    when its owner closes it, and no profile is returned.
+    when its owner closes it, and no profile is returned. `widths` of `None`, for
+    a wave only, are those an unbudgeted dispatch selects. The action decoder then
+    runs uncompiled and is not lowered, and neither is the decision of a regime
+    that reads a published policy.
 
     Returns:
         The profiles by family, and the wave with the unit's programs added
@@ -160,8 +315,10 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
             raise ExecutionPlanningError(
                 "Forward key profiles require placed scalar PRNG descriptors."
             )
+    reads_policy = regime.simulation.replay_route.policy_applicable
     if (
-        regime.simulation.replay_route.policy_applicable
+        widths is not None
+        and reads_policy
         and regime.simulation.replay_route.consumer_route not in PROFILED_POLICY_ROUTES
     ) or regime.simulation.external_replay_route is not None:
         raise ExecutionPlanningError(
@@ -222,7 +379,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                     }
                 )
                 for target, edge in regime.gated_edges.items()
-                if target in values.get(period + 1, {})
+                if period + 1 in edge.folds_by_period
+                and target in values.get(period + 1, {})
             }
         )
         fold_arguments = frozendict(
@@ -244,7 +402,8 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                                 state_action_space=base_spaces[target],
                                 period=period + 1,
                             )
-                            for target in edge_values
+                            for target in regime.gated_edges
+                            if target in values.get(period + 1, {})
                         }
                     ),
                     devices=devices,
@@ -318,6 +477,16 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
         )
         actions = key_by_names(
             names=base.action_names, values=decoded.executable.out_info
+        )
+    elif widths is None and reads_policy:
+        # The engine's policy reads return actions in their grids' dtypes.
+        actions = frozendict(
+            {
+                action: jax.ShapeDtypeStruct(
+                    (n_agents,), jnp.asarray(grid).dtype, sharding=agent
+                )
+                for action, grid in base.actions.items()
+            }
         )
     elif regime.simulation.replay_route.consumer_route == "nnbegm_finite":
         finite_outputs, added, wave = _profile_finite_decision(
@@ -505,6 +674,11 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                 ),
             )
             decoded_info = decoded.executable.out_info
+        elif widths is None:
+            decoded_info = jax.tree.map(
+                partial(_placed_abstract_leaf, sharding=agent),
+                jax.eval_shape(_lookup_values_from_indices, **decoder_arguments),
+            )
         else:
             wave, decoded_info = runtime.operations.lower_abstract(
                 function=_lookup_values_from_indices,
@@ -639,7 +813,7 @@ def _profile_finite_decision(
     wave: CompilationWave | None,
     period: int,
     n_agents: int,
-    widths: frozendict[str, int],
+    widths: frozendict[str, int] | None,
     policy: SimulationPolicy | None,
     states: frozendict[str, jax.ShapeDtypeStruct],
     canonical_states: frozendict[str, jax.ShapeDtypeStruct],
@@ -748,7 +922,7 @@ def _prepare_program(
     arguments: CoreArguments,
     period: int,
     n_agents: int,
-    widths: frozendict[str, int],
+    widths: frozendict[str, int] | None,
     family: str,
     regime_name: RegimeName,
     wave: CompilationWave | None,
@@ -771,6 +945,8 @@ def _prepare_program(
 
     """
     if wave is None:
+        if widths is None:
+            raise ExecutionPlanningError("A forward profile needs concrete widths.")
         profile = _profile_program(
             runtime=runtime,
             program=program,
@@ -780,9 +956,12 @@ def _prepare_program(
             widths=widths,
         )
         return profile.executable.out_info, frozendict({family: profile}), None
-    concrete_widths = _concrete_widths(
-        program=program, n_agents=n_agents, widths=widths
+    concrete_widths = (
+        None
+        if widths is None
+        else _concrete_widths(program=program, n_agents=n_agents, widths=widths)
     )
+    at_widths = "" if concrete_widths is None else f", widths={dict(concrete_widths)!r}"
     wave, outputs = runtime.lower_abstract(
         program=program,
         arguments=arguments,
@@ -790,10 +969,7 @@ def _prepare_program(
         n_agents=n_agents,
         widths=concrete_widths,
         wave=wave,
-        label=(
-            f"{regime_name} {family} (period {period}, "
-            f"widths={dict(concrete_widths)!r})"
-        ),
+        label=f"{regime_name} {family} (period {period}{at_widths})",
         wait=feeds_forward,
     )
     return outputs, frozendict(), wave
@@ -905,6 +1081,14 @@ def _shared_tree(
 ) -> frozendict[str, ShapeDtypePytree]:
     """Project actual retained metadata to the same shared destination layout."""
     return jax.tree.map(partial(_shared_leaf, devices=devices), tree)
+
+
+# keyword-only-exempt: library-callback=jax.tree.map
+def _placed_abstract_leaf(
+    leaf: jax.Array | jax.ShapeDtypeStruct, *, sharding: jax.sharding.Sharding
+) -> jax.ShapeDtypeStruct:
+    """Describe one tree leaf at the required placement."""
+    return _placed_abstract(leaf=leaf, sharding=sharding)
 
 
 def _placed_abstract(

@@ -26,6 +26,7 @@ from lcm import (
     ByAge,
     CollectiveUtility,
     DiscreteGrid,
+    ExecutionConfig,
     Gate,
     IrregSpacedGrid,
     MemberRoute,
@@ -354,7 +355,9 @@ def _gate_into_fallback(fallback: str) -> Gate:
 
 
 def _gates_landing_in_different_periods_model(
-    *, regime_id_class: type[RouteId | BFirstRouteId]
+    *,
+    regime_id_class: type[RouteId | BFirstRouteId],
+    execution_config: ExecutionConfig = ExecutionConfig(),  # noqa: B008
 ) -> Model:
     """The gate into `a` lands at period 1 only, the gate into `b` at period 2 only.
 
@@ -397,6 +400,7 @@ def _gates_landing_in_different_periods_model(
         ages=AgeGrid(start=0, inclusive_stop=3, step="Y"),
         initial_nodes={0: "source", 1: "source"},
         regime_id_class=regime_id_class,
+        execution_config=execution_config,
     )
 
 

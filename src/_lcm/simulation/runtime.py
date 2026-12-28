@@ -198,7 +198,9 @@ class SimulationRuntime:
     """Protect cache ownership and publication while compilation runs outside it.
 
     It makes a lookup and the registration of a compilation one step; the
-    caches replace their own snapshots, and readers take one without it.
+    caches replace their own snapshots, and readers take one without it. Only
+    `compile_forward_programs` compiles under it, before anything is cached, so
+    concurrent first calls share one wave.
     """
 
     profile_cache_token: ProfileCacheToken = dataclasses.field(
@@ -458,7 +460,7 @@ class SimulationRuntime:
         arguments: CoreArguments,
         period: int,
         n_agents: int,
-        widths: frozendict[str, int],
+        widths: frozendict[str, int] | None,
         wave: CompilationWave,
         label: str,
         wait: bool = False,
@@ -469,7 +471,8 @@ class SimulationRuntime:
         to the shared compiler cache when it closes. A candidate already in the
         cache is not lowered again; the wave's `admit` still sees its memory
         report. With `wait`, the descriptors are the compiled
-        executable's, carrying the shardings the compiler chose.
+        executable's, carrying the shardings the compiler chose. `widths` of
+        `None` are the widths an unbudgeted dispatch selects for the program.
 
         Returns:
             The wave with the candidate added, and its output descriptors.
@@ -481,6 +484,8 @@ class SimulationRuntime:
             period=period,
             n_agents=n_agents,
         )
+        if widths is None:
+            widths = _unbudgeted_widths(program=materialized, execution=self.execution)
         key = _simulation_lowering_key(
             runtime=self, program=materialized, n_agents=n_agents, widths=widths
         )
@@ -866,6 +871,20 @@ def _agent_slice_bytes(*, leaf: jax.Array | HostArray | jax.ShapeDtypeStruct) ->
     else:
         item_bytes = jax.typeof(leaf).dtype.itemsize
     return item_bytes * math.prod(shape[1:])
+
+
+def _unbudgeted_widths(
+    *, program: MaterializedCoreProgram, execution: ResolvedExecution
+) -> frozendict[str, int]:
+    """Return the widths `_prepare_materialized` compiles without a budget."""
+    return plan_workspace(
+        axes=program.requirements.axes,
+        fixed_widths=_dispatch_widths(
+            program=program, configured=execution.axis_widths, residency=None
+        ),
+        width_ceilings=execution.axis_width_ceilings,
+        compile_candidate=same_value,
+    ).widths
 
 
 def _dispatch_widths(

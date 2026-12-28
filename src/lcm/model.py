@@ -4961,10 +4961,9 @@ class Model:
             log_keep_n_latest: Maximum number of snapshots to retain on disk.
             max_compilation_workers: Maximum number of threads for parallel XLA
                 compilation, both in the automatic solve (when ``solution`` is
-                omitted) and in budgeted simulation chunk planning. Scoped JAX
-                trace settings that differ from worker settings keep chunk
-                planning on the caller's serial path. Defaults to the number
-                of physical CPU cores.
+                omitted) and of the simulation's own programs, which are
+                compiled together before the first period. Defaults to the
+                number of CPU cores.
             use_categorical_codes: Whether every discrete state in
                 `initial_conditions`, and every discrete level of a `pd.Series` in
                 `params`, holds integer codes, value-grid states included.
@@ -5603,6 +5602,7 @@ class Model:
                 process_grid_resolver=process_grid_resolver,
                 call_id=call_id,
                 component_values=component_values,
+                max_compilation_workers=max_compilation_workers,
             )
             if (
                 isinstance(component_values, SolvingComponentValues)

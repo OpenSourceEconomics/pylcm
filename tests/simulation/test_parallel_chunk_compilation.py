@@ -1,9 +1,14 @@
-"""Chunk planning lowers forward programs on the caller and compiles them on a pool."""
+"""Simulation lowers its programs on the caller and compiles them on a pool.
+
+With a device-memory budget this happens while the chunks are planned, without one
+before the first period runs.
+"""
 
 import re
 import threading
 from collections import Counter
 from collections.abc import Hashable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Never, TypedDict, Unpack
 from weakref import WeakKeyDictionary
 
@@ -13,7 +18,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import _lcm.simulation.simulate as simulate_module
 import lcm.model as model_module
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.execution.compiler_memory import CompilerMemoryReport
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.simulation.chunk_planning import SimulationChunkPlan
@@ -24,15 +31,19 @@ from _lcm.simulation.runtime import (
     _SimulationCandidateCompiler,
 )
 from _lcm.typing import PytreeValue, ShapeDtypePytree
-from lcm import ExecutionConfig
+from lcm import ExecutionConfig, Model
 from lcm.exceptions import ExecutionPlanningError
 from lcm.solvers import GridSearch
+from lcm.typing import UserInitialConditions, UserParams
 from lcm_examples import collective_household as household
+from lcm_examples import mortality
 from tests.execution._jax_callback_types import (
     CompileOptions,
     CompilerOptions,
     LowerOptions,
 )
+from tests.simulation import test_dissolution_route_scheduling as gate_scheduling
+from tests.simulation import test_egm_policy_first_replay as policy_first
 from tests.simulation._callback_types import (
     ChunkPreparation,
     ChunkPreparationResult,
@@ -601,3 +612,223 @@ def test_composition_action_frontiers_refuse_compile_and_report_failures(  # noq
     assert adopted
     assert f"core:{target.removeprefix('simulate_')}" not in adopted
     assert not dispatched
+
+
+_N_PERIODS = 4
+_N_AGENTS = 5
+
+
+def _unbudgeted_call() -> tuple[Model, UserParams, UserInitialConditions]:
+    """A fresh model with three regimes, two of which act and may end in the third."""
+    initial = {
+        "wealth": jnp.linspace(10.0, 300.0, _N_AGENTS, dtype=canonical_float_dtype()),
+        "age": jnp.full(_N_AGENTS, 40.0),
+        "regime_id": jnp.full(
+            _N_AGENTS, mortality.RegimeId.working_life, dtype=jnp.int32
+        ),
+    }
+    return (
+        mortality.get_model(n_periods=_N_PERIODS, solver=GridSearch()),
+        mortality.get_params(n_periods=_N_PERIODS),
+        initial,
+    )
+
+
+def _raw_bytes(*, model: Model, workers: int | None) -> tuple[tuple[str, bytes], ...]:
+    """Simulate and return every raw result array's dtype and bytes."""
+    _, params, initial = _unbudgeted_call()
+    result = model.simulate(
+        params=params,
+        initial_conditions=initial,
+        seed=3,
+        log_level="off",
+        max_compilation_workers=workers,
+    )
+    return tuple(
+        (array.dtype.str, array.tobytes())
+        for array in map(np.asarray, jax.tree.leaves(result.raw_results))
+    )
+
+
+def _runtime_of(model: Model) -> SimulationRuntime:
+    """Return the one simulation runtime a fresh model built for its agents."""
+    (regimes,) = model._simulate_runtime_regimes.entries.values()
+    runtime = next(iter(regimes.values())).simulation.programs.executor
+    assert isinstance(runtime, SimulationRuntime)
+    return runtime
+
+
+def _record_programs(
+    *, patch: pytest.MonkeyPatch
+) -> tuple[list[tuple[str, bool]], list[str], set[int]]:
+    """Record lowered programs by thread, those compiled on demand, and those run.
+
+    Returns:
+        Each lowered program's name and whether the calling thread lowered it, the
+        names of programs compiled when the period loop reached them, and the
+        identities of the executables the loop ran.
+    """
+    caller = threading.get_ident()
+    lowered: list[tuple[str, bool]] = []
+    on_demand: list[str] = []
+    ran: set[int] = set()
+    lower = _SimulationCandidateCompiler.lower
+    compile_here = _SimulationCandidateCompiler.__call__
+    run = CompiledSimulationProgram.__call__
+
+    # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.lower
+    def record_lower(
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
+    ) -> jax.stages.Lowered:
+        lowered.append((self.program.name, threading.get_ident() == caller))
+        return lower(self, widths)
+
+    # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.__call__
+    def record_on_demand(
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
+    ) -> CompiledSimulationProgram:
+        on_demand.append(self.program.name)
+        return compile_here(self, widths)
+
+    def record_run(
+        self: CompiledSimulationProgram, **arguments: PytreeValue
+    ) -> PytreeValue:
+        ran.add(id(self.executable))
+        return run(self, **arguments)
+
+    patch.setattr(_SimulationCandidateCompiler, "lower", record_lower)
+    patch.setattr(_SimulationCandidateCompiler, "__call__", record_on_demand)
+    patch.setattr(CompiledSimulationProgram, "__call__", record_run)
+    return lowered, on_demand, ran
+
+
+def test_unbudgeted_simulation_compiles_exactly_the_programs_it_runs_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The period loop compiles nothing itself, and runs every program compiled."""
+    model, _, _ = _unbudgeted_call()
+    lowered, on_demand, ran = _record_programs(patch=monkeypatch)
+    _raw_bytes(model=model, workers=2)
+    assert lowered
+    assert all(on_caller for _, on_caller in lowered)
+    assert on_demand == []
+    assert ran == {id(entry.executable) for entry in _runtime_of(model).cache.values()}
+
+
+def test_a_grid_search_no_agent_needs_is_not_compiled_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regimes that read their published policy compile only their transitions."""
+    model = policy_first._model(replay="candidate")
+    lowered, on_demand, ran = _record_programs(patch=monkeypatch)
+    policy_first._simulate(model=model, wealth=policy_first._IN_SUPPORT_WEALTH)
+    assert any(name.startswith("simulate_transition") for name, _ in lowered)
+    assert on_demand == []
+    assert ran == {id(entry.executable) for entry in _runtime_of(model).cache.values()}
+
+
+@pytest.mark.parametrize("budget_bytes", [None, 2**31])
+def test_gates_acting_in_different_periods_compile_only_programs_that_run(
+    *, monkeypatch: pytest.MonkeyPatch, budget_bytes: int | None
+) -> None:
+    """A gate program is described by the gates of its period, not by every gate.
+
+    The gate into `a` acts at period 1 and the one into `b` at period 2, while both
+    regimes are solved in both periods.
+    """
+    model = gate_scheduling._gates_landing_in_different_periods_model(
+        regime_id_class=gate_scheduling.RouteId,
+        execution_config=ExecutionConfig(device_memory_bytes=budget_bytes),
+    )
+    params = {
+        name: {"koopmans_aggregator": {"discount_factor": 1.0}}
+        if name == "source"
+        else {}
+        for name in model.regime_names_to_ids
+    }
+    _, _, ran = _record_programs(patch=monkeypatch)
+    model.simulate(
+        params=params,
+        initial_conditions={
+            "wage": jnp.asarray([2.25]),
+            "age": jnp.zeros(1),
+            "regime_id": jnp.full(1, model.regime_names_to_ids["source"], jnp.int32),
+        },
+        seed=0,
+        log_level="off",
+    )
+    assert ran == {id(entry.executable) for entry in _runtime_of(model).cache.values()}
+
+
+@pytest.mark.parametrize("workers", _WORKERS)
+def test_compiling_ahead_keeps_every_raw_array_of_an_unbudgeted_simulation(
+    *, monkeypatch: pytest.MonkeyPatch, workers: int
+) -> None:
+    """The result is bit for bit that of compiling each program on demand."""
+    ahead, _, _ = _unbudgeted_call()
+    actual = _raw_bytes(model=ahead, workers=workers)
+    on_demand, _, _ = _unbudgeted_call()
+    with monkeypatch.context() as patch:
+        patch.setattr(simulate_module, "compile_forward_programs", _compile_nothing)
+        expected = _raw_bytes(model=on_demand, workers=workers)
+    assert expected
+    assert actual == expected
+
+
+def _compile_nothing(**_: Never) -> None:
+    """Leave every program to the period loop."""
+
+
+class _LoweringError(RuntimeError):
+    """A program's lowering failed."""
+
+
+def test_a_program_that_fails_ahead_is_named_and_leaves_nothing_cached(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model, _, _ = _unbudgeted_call()
+    lower = _SimulationCandidateCompiler.lower
+
+    # keyword-only-exempt: library-callback=_SimulationCandidateCompiler.lower
+    def refuse_transitions(
+        self: _SimulationCandidateCompiler, widths: frozendict[str, int]
+    ) -> jax.stages.Lowered:
+        if self.program.name.startswith("simulate_transition"):
+            raise _LoweringError("refused")
+        return lower(self, widths)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_SimulationCandidateCompiler, "lower", refuse_transitions)
+        with pytest.raises(_LoweringError) as raised:
+            _raw_bytes(model=model, workers=1)
+    assert raised.value.__notes__ == [
+        "while lowering working_life transition (period 0)"
+    ]
+    assert not _runtime_of(model).cache
+    fresh, _, _ = _unbudgeted_call()
+    assert _raw_bytes(model=model, workers=1) == _raw_bytes(model=fresh, workers=1)
+
+
+def test_concurrent_first_simulations_share_one_compilation_of_each_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    model, params, initial = _unbudgeted_call()
+    solution = model.solve(params=params, log_level="off")
+    lowered, on_demand, _ = _record_programs(patch=monkeypatch)
+    start = threading.Barrier(2)
+
+    def simulate_once(_: int) -> pd.DataFrame:
+        start.wait()
+        return model.simulate(
+            params=params,
+            initial_conditions=initial,
+            solution=solution,
+            log_level="off",
+            seed=3,
+        ).to_dataframe()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = pool.map(simulate_once, range(2))
+    assert len(lowered) == len(_runtime_of(model).cache)
+    assert on_demand == []
+    pd.testing.assert_frame_equal(first, second, check_exact=True)
