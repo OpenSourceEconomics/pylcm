@@ -168,6 +168,7 @@ class _NestedDispatchInputs(TypedDict):
     action_names: tuple[ActionName, ...]
     next_regime_to_V_arr: frozendict[RegimeName, jax.Array]
     referenced_value_kwargs: frozendict[str, jax.Array]
+    passive_nodes: frozendict[str, jax.Array]
 
 
 def _unread_q_and_f(
@@ -192,6 +193,7 @@ def _nested_dispatch_inputs(*, n_agents: int) -> _NestedDispatchInputs:
         "action_names": ("consumption", "investment"),
         "next_regime_to_V_arr": frozendict({}),
         "referenced_value_kwargs": frozendict({}),
+        "passive_nodes": frozendict({}),
     }
 
 
@@ -375,6 +377,7 @@ def _read_with(
         flat_params=frozendict({}),
         period=jnp.int32(0),
         age=jnp.asarray(40.0),
+        passive_nodes=frozendict({}),
     )
 
 
