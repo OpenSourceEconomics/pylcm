@@ -12,6 +12,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   every later `solve` compiled all such blocks again, only to fail again. Results do not
   change.
 
+### Repeated policy lookups no longer retry blocks that did not fit
+
+- The same holds for `lookup_policy`: a block whose compilation ran out of device memory
+  is not compiled again in later lookups by the same model. If no block fits, a later
+  lookup tries all of them again. Results do not change.
+
 ### Continuous actions between the points of their grid
 
 - `GridSearch(action_refinement_steps=n)` improves the continuous actions between the
