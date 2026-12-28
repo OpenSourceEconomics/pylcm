@@ -149,6 +149,7 @@ lazy from _lcm.simulation.simulate import (
     _active_agents,
     _current_iid_invalid,
     _first_empty_action_row,
+    _first_empty_fallback_row,
     _first_row_without_candidate,
 )
 
@@ -598,6 +599,17 @@ def profile_simulation_chunk(  # noqa: C901, PLR0912, PLR0915
                     )
                     actions, value, fallback = cast(
                         "_ReplayedDecision", tree_tuple(replayed)[:3]
+                    )
+                    _, inventory = inventory.operation(
+                        function=_first_empty_fallback_row,
+                        arguments=frozendict(
+                            {
+                                "indices": indices,
+                                "fallback": fallback,
+                                "in_regime": mask,
+                            }
+                        ),
+                        agent_arg_names=("indices", "fallback", "in_regime"),
                     )
                 else:
                     fallback, inventory = inventory.operation(

@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "33adfa0094bfda0dbaaec3af2c0c2045256a65092d68cfa57446aa061a623cb4",
+  "source_inventory_sha256": "e8cdc521e735934450bf16fd48b2518ffc619e20922c6e9f268bb0f5cef753a8",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -394,7 +394,7 @@
     },
     {
       "path": "src/_lcm/simulation/chunk_profiles.py",
-      "sha256": "0132f2a687fbadd0ac4f3a7130609ce1e22459f46adee1168b24053e6a27768e"
+      "sha256": "3a9f306eb869298dccef054b113552b0a3f417bcb1ff895899064ce7588f0eea"
     },
     {
       "path": "src/_lcm/simulation/compile.py",
@@ -426,7 +426,7 @@
     },
     {
       "path": "src/_lcm/simulation/forward_program_profiles.py",
-      "sha256": "c7d692c996aeeababea95d6c2efeac30b350ea9a773d6104007935acb8d14a2f"
+      "sha256": "86e59709fd6d24fe4a90b80d182ee0e4283ce15c2fea5bb2479888b5daaa1d41"
     },
     {
       "path": "src/_lcm/simulation/gated_routing.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "105fae816a1b5e99ec3d7e5877b66066e689a377c5f9e0e7dfba08d39e89eaf6"
+      "sha256": "f1045a4149f4a8ff19fefa14d5fe16365b77d7312ead8c4c58338ce1c1e40b19"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",

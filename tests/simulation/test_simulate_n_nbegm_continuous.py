@@ -5,6 +5,7 @@ finite action grid, recover consumption from the conditional inner policies,
 and remain deterministic without taste shocks.
 """
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Unpack
 
@@ -16,24 +17,47 @@ import pytest
 from jax import config as jax_config
 from pandas.testing import assert_frame_equal
 
+from _lcm.grids.base import Grid
 from _lcm.simulation.chunk_admission import PreparedSimulationChunks
 from _lcm.simulation.chunk_planning import SimulationChunkPlan
 from _lcm.simulation.host_operations import ProfiledSimulationOperations
 from _lcm.simulation.memory import SimulationMemory
 from _lcm.simulation.residency import DeviceBufferFootprint
-from _lcm.simulation.simulate import _nested_replay_body
-from lcm import ExecutionConfig, LinSpacedGrid, Model
-from lcm.exceptions import ExecutionPlanningError
+from _lcm.simulation.simulate import (
+    _evaluate_rounding_each_operation,
+    _nested_replay_body,
+)
+from lcm import (
+    AgeGrid,
+    ExecutionConfig,
+    IrregSpacedGrid,
+    LinSpacedGrid,
+    Model,
+    Regime,
+    categorical,
+    fixed_transition,
+)
+from lcm.consumption_savings_regime import (
+    LiquidMargin,
+    NestedConsumptionSavingsRegime,
+    OuterContinuousMargin,
+    outer_unchanged,
+    post_decision_lower_bound,
+)
+from lcm.exceptions import ExecutionPlanningError, NoFeasibleActionError
 from lcm.persistence import load_solution, save_solution
 from lcm.solver_api import SolutionResult
 from lcm.solvers import AdaptiveOuterMesh
+from lcm.transition import AgeSpecializedFunction, AgeSpecializedGrid
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
     FloatND,
+    ScalarInt,
     UserFunction,
     UserInitialConditions,
 )
+from tests.conftest import DECIMAL_PRECISION
 from tests.simulation._callback_types import ProducerAdmission
 from tests.simulation.test_nnbegm_candidate_ranking import _record_canonical_q_batching
 from tests.test_models import n_nbegm_toy as toy
@@ -279,6 +303,7 @@ _COARSE_MESH = AdaptiveOuterMesh(
     fail_closed=False,
 )
 _AMPLE_BUDGET = 2**32
+_ATOL = 10.0**-DECIMAL_PRECISION
 
 
 def _depreciated_stock(
@@ -487,3 +512,306 @@ def test_selling_a_depreciated_stock_completely_is_not_a_fallback() -> None:
     sold_out = next_stock.abs() < 1e-5
     assert sold_out.any()
     assert not alive["nested_policy_fallback"].astype(bool).any()
+
+
+def _solved_panel(
+    *, model: Model, initial_conditions: UserInitialConditions
+) -> pd.DataFrame:
+    return _coarse_panel(
+        model=model,
+        solution=model.solve(params=_PARAMS, log_level="off"),
+        initial_conditions=initial_conditions,
+    )
+
+
+def _stock_by_comparison(
+    *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
+) -> ContinuousAction:
+    """The standard law, written with a comparison."""
+    return jnp.where(illiquid > 0.0, illiquid, 0.0) + illiquid_investment
+
+
+def _stock_by_index(
+    *, illiquid: ContinuousState, illiquid_investment: ContinuousAction
+) -> ContinuousAction:
+    """The standard law, written with an integer index into a table."""
+    bracket = jnp.asarray(illiquid > 10.0, dtype=jnp.int32)
+    return jnp.array([1.0, 1.0])[bracket] * illiquid + illiquid_investment
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+@pytest.mark.parametrize("law", [_stock_by_comparison, _stock_by_index])
+def test_a_law_may_compute_comparisons_and_integers(
+    *, law: UserFunction, budget: int | None
+) -> None:
+    """Two ways to write one law of the outer state give the same panel."""
+    plain, actual = (
+        _solved_panel(
+            model=_coarse_model(
+                budget=budget, agent_width=5, outer_post_decision_function=function
+            ),
+            initial_conditions=_INITIAL,
+        )
+        for function in (toy.new_illiquid, law)
+    )
+
+    alive = actual.query("regime_name == 'alive'")
+    assert not alive["nested_policy_fallback"].astype(bool).all()
+    assert_frame_equal(actual, plain, check_exact=False, atol=_ATOL, rtol=_ATOL)
+
+
+def _constant(illiquid: ContinuousState) -> FloatND:  # noqa: ARG001
+    return jnp.float32(2.0)
+
+
+def test_a_declared_function_with_a_constant_value_returns_an_array() -> None:
+    value = _evaluate_rounding_each_operation(
+        func=_constant, arguments=frozendict({"illiquid": jnp.arange(3.0)})
+    )
+    assert isinstance(value, jax.Array)
+    assert value == 2.0
+
+
+@categorical(ordered=False)
+class _LateRegimeId:
+    waiting: ScalarInt
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+def _no_utility(wealth: ContinuousState) -> FloatND:
+    return 0.0 * wealth
+
+
+def _simulate_after_waiting(
+    *, wealth: tuple[float, ...], least_consumption: float, budget: int | None
+) -> pd.DataFrame:
+    """Return the choices of agents who reach the nested regime with `wealth`.
+
+    They wait for one period without a choice, because initial conditions without a
+    feasible grid action are refused. The action grids allow no sale of the durable
+    stock and no consumption below `least_consumption`. Income is 5, so an agent has
+    a feasible grid action if and only if `wealth + 5 >= least_consumption`.
+    """
+    liquid = LiquidMargin(
+        state="wealth",
+        action="consumption",
+        resources="resources",
+        post_decision_state="liquid_savings",
+    )
+    states = {"wealth": toy.WEALTH_GRID, "illiquid": toy.ILLIQUID_GRID}
+    model = Model(
+        regimes={
+            "waiting": Regime(
+                states=states,
+                state_transitions={name: fixed_transition(name) for name in states},
+                functions={"utility": _no_utility},
+            ),
+            "alive": NestedConsumptionSavingsRegime(
+                states=states,
+                state_transitions={
+                    "wealth": toy.next_wealth,
+                    "illiquid": toy.durable_transition,
+                },
+                actions={
+                    "consumption": LinSpacedGrid(
+                        start=least_consumption, stop=20.0, n_points=30
+                    ),
+                    "illiquid_investment": LinSpacedGrid(
+                        start=0.0, stop=20.0, n_points=21
+                    ),
+                },
+                functions={
+                    "utility": toy.utility,
+                    "new_illiquid": toy.new_illiquid,
+                    "resources": toy.resources,
+                    "liquid_savings": toy.liquid_savings,
+                },
+                constraints={
+                    "borrowing_limit": post_decision_lower_bound(
+                        margin=liquid, lower=0.0
+                    )
+                },
+                solver=toy.build_solver(variant="n_nbegm", outer_search=_COARSE_MESH),
+                liquid=liquid,
+                outer_continuous=OuterContinuousMargin(
+                    state="illiquid",
+                    action="illiquid_investment",
+                    post_decision_state="new_illiquid",
+                    no_adjustment=outer_unchanged,
+                ),
+            ),
+            "dead": Regime(states=states, functions={"utility": toy.terminal_utility}),
+        },
+        regime_id_class=_LateRegimeId,
+        ages=AgeGrid(start=20, inclusive_stop=30, step="5Y"),
+        initial_nodes={20: "waiting"},
+        edges={"waiting": {"alive": 20}, "alive": {"dead": 25}},
+        execution_config=ExecutionConfig(
+            device_memory_bytes=budget, axis_widths={"agent": 2}
+        ),
+    )
+    n_agents = len(wealth)
+    panel = _solved_panel(
+        model=model,
+        initial_conditions={
+            "wealth": jnp.array(wealth),
+            "illiquid": jnp.zeros(n_agents),
+            "age": jnp.full(n_agents, 20.0),
+            "regime_id": jnp.full(n_agents, _LateRegimeId.waiting, dtype=jnp.int32),
+        },
+    )
+    return panel.query("regime_name == 'alive'")
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+def test_a_fallback_without_a_feasible_grid_action_raises(budget: int | None) -> None:
+    """Wealth -6 is outside the solved policy, and no grid action is affordable."""
+    with pytest.raises(NoFeasibleActionError, match=r"'alive', period 1, .*-6\.0"):
+        _simulate_after_waiting(
+            wealth=(10.0, -3.0, -6.0), least_consumption=0.1, budget=budget
+        )
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+def test_a_fallback_with_a_feasible_grid_action_is_kept(budget: int | None) -> None:
+    """Wealth -3 is outside the solved policy, but 2 units can be spent."""
+    alive = _simulate_after_waiting(
+        wealth=(10.0, -3.0), least_consumption=0.1, budget=budget
+    )
+    assert alive["nested_policy_fallback"].astype(bool).tolist() == [False, True]
+    spending = alive["consumption"] + alive["illiquid_investment"]
+    assert (spending <= alive["wealth"] + toy.LABOUR_INCOME + _ATOL).all()
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+def test_the_policy_read_needs_no_feasible_grid_action(budget: int | None) -> None:
+    """Wealth 2 is inside the solved policy; 7 units do not buy the 8 of the grid."""
+    alive = _simulate_after_waiting(
+        wealth=(2.0, 2.5), least_consumption=8.0, budget=budget
+    )
+    assert not alive["nested_policy_fallback"].astype(bool).any()
+    spending = alive["consumption"] + alive["illiquid_investment"]
+    assert (spending <= alive["wealth"] + toy.LABOUR_INCOME + _ATOL).all()
+
+
+_EARLY_STOCKS = IrregSpacedGrid(
+    points=np.array([0.0, 2.0, 5.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0]),
+    off_grid="extrapolate",
+)
+_LATE_STOCKS = IrregSpacedGrid(
+    points=np.array([0.0, 1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 13.0, 16.0, 20.0]),
+    off_grid="extrapolate",
+)
+
+
+def _stocks_at_age(age: float) -> IrregSpacedGrid:
+    return _EARLY_STOCKS if age < 25 else _LATE_STOCKS
+
+
+def _resources_with_transfer(
+    *,
+    wealth: ContinuousState,
+    illiquid: ContinuousState,
+    new_illiquid: ContinuousAction,
+) -> FloatND:
+    return 3.0 + toy.resources(
+        wealth=wealth, illiquid=illiquid, new_illiquid=new_illiquid
+    )
+
+
+def _resources_at_age(age: float) -> UserFunction:
+    return toy.resources if age < 25 else _resources_with_transfer
+
+
+def _stock_law_at_age(age: float) -> UserFunction:
+    return toy.new_illiquid if age < 25 else _depreciated_stock
+
+
+def _is_late(age: float) -> bool:
+    return age >= 25
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+@pytest.mark.parametrize(
+    ("dated_grid", "late_grid", "dated_functions", "late_functions"),
+    [
+        (AgeSpecializedGrid(build=_stocks_at_age), _LATE_STOCKS, {}, {}),
+        (
+            toy.ILLIQUID_GRID,
+            toy.ILLIQUID_GRID,
+            {
+                "resources": AgeSpecializedFunction(
+                    build=_resources_at_age, signature=_is_late
+                )
+            },
+            {"resources": _resources_with_transfer},
+        ),
+        (
+            toy.ILLIQUID_GRID,
+            toy.ILLIQUID_GRID,
+            {
+                "new_illiquid": AgeSpecializedFunction(
+                    build=_stock_law_at_age, signature=_is_late
+                )
+            },
+            {"new_illiquid": _depreciated_stock},
+        ),
+    ],
+    ids=["grid", "resources", "law"],
+)
+def test_the_replay_reads_the_grid_and_the_functions_of_its_period(
+    *,
+    dated_grid: Grid | AgeSpecializedGrid,
+    late_grid: Grid,
+    dated_functions: Mapping[str, AgeSpecializedFunction],
+    late_functions: Mapping[str, UserFunction],
+    budget: int | None,
+) -> None:
+    """At age 25 the replay uses what holds at age 25, not what holds at age 20.
+
+    Age 25 is the last living period. A model that starts there, with one grid and
+    one set of functions, solves the same problem, so agents with the same assets
+    must choose the same actions.
+    """
+    config = ExecutionConfig(device_memory_bytes=budget, axis_widths={"agent": 5})
+    model = toy.build_model(
+        variant="n_nbegm",
+        n_periods=3,
+        outer_search=_COARSE_MESH,
+        illiquid_grid=dated_grid,
+        extra_functions=dated_functions,
+        execution_config=config,
+    )
+    panel = _solved_panel(model=model, initial_conditions=_INITIAL)
+    actual = panel.query("regime_name == 'alive' and period == 1")
+    n_agents = len(actual)
+
+    late_model = toy.build_model(
+        variant="n_nbegm",
+        n_periods=2,
+        outer_search=_COARSE_MESH,
+        illiquid_grid=late_grid,
+        extra_functions=late_functions,
+        execution_config=config,
+    )
+    late_panel = _solved_panel(
+        model=late_model,
+        initial_conditions={
+            "wealth": jnp.asarray(actual["wealth"].to_numpy()),
+            "illiquid": jnp.asarray(actual["illiquid"].to_numpy()),
+            "age": jnp.full(n_agents, 20.0),
+            "regime_id": jnp.zeros(n_agents, dtype=jnp.int32),
+        },
+    )
+    expected = late_panel.query("regime_name == 'alive'")
+
+    assert not expected["nested_policy_fallback"].astype(bool).any()
+    columns = ["consumption", "illiquid_investment", "value", "nested_policy_fallback"]
+    assert_frame_equal(
+        actual[columns].reset_index(drop=True),
+        expected[columns].reset_index(drop=True),
+        check_exact=False,
+        atol=_ATOL,
+        rtol=_ATOL,
+    )
