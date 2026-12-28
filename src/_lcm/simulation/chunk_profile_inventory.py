@@ -16,7 +16,7 @@ import jax
 
 from _lcm.execution.core_program import CoreArguments
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
-from _lcm.simulation.chunk_planning import SimulationStageProfile
+from _lcm.simulation.chunk_planning import SimulationStageProfile, StageBudget
 from _lcm.simulation.host_operations import StaticArgument
 from _lcm.simulation.operand_placement import agent_operand_sharding
 from _lcm.simulation.runtime import SimulationRuntime
@@ -99,6 +99,8 @@ class ChunkProfileInventory:
     maximum_unit: frozendict[jax.Device, int] = frozendict()
     stages: tuple[SimulationStageProfile, ...] = ()
     """The stages profiled so far, in call order."""
+    stage_budget: StageBudget | None = None
+    """Bytes one stage may reserve; the walk stops at the first stage above them."""
 
     def operation(
         self,
@@ -147,13 +149,18 @@ class ChunkProfileInventory:
         arguments: frozendict[ReferenceName, ShapeDtypePytree],
         devices: tuple[jax.Device, ...] | None = None,
     ) -> tuple[ShapeDtypePytree, ChunkProfileInventory]:
-        """Adopt the caller's already-read compiler report; never reread it here."""
+        """Adopt the caller's already-read compiler report; never reread it here.
+
+        Raises:
+            StageOverBudgetError: The stage alone exceeds the inventory's budget.
+
+        """
+        devices = self.runtime.agent_devices if devices is None else devices
         stage = SimulationStageProfile(
-            name=name,
-            executable=executable,
-            memory=memory,
-            devices=self.runtime.agent_devices if devices is None else devices,
+            name=name, executable=executable, memory=memory, devices=devices
         )
+        if self.stage_budget is not None:
+            self.stage_budget.require(name=name, memory=memory, devices=devices)
         # An operation may copy every argument and keep every returned leaf alive
         # through the unit. DCE and abstract pointer equality cannot erase owners.
         unit = add_bytes(target=self.unit, source=payload_bytes(tree=arguments))
@@ -163,6 +170,12 @@ class ChunkProfileInventory:
             stages=(*self.stages, stage),
             unit=add_bytes(target=unit, source=outputs),
         )
+
+    def admission(self) -> Callable[..., None] | None:
+        """Return the check a compilation wave runs on each program it compiles."""
+        if self.stage_budget is None:
+            return None
+        return partial(self.stage_budget.require, devices=self.runtime.agent_devices)
 
     def close_unit(self) -> ChunkProfileInventory:
         """Bound sequential units by their largest temporary inventory."""

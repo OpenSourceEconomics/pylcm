@@ -2556,6 +2556,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         regime_id=regime_names_to_ids[regime_name],
         memory=memory,
     )
+    n_chunk_agents = agent_ids_in_regime.shape[0]
     genuine = _genuine_rows(
         agent_slice=agent_slice,
         n_real=n_agents if original_n_agents is None else original_n_agents,
@@ -2636,7 +2637,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     ),
                 }
             ),
-            n_agents=n_agents,
+            n_agents=n_chunk_agents,
             memory=memory,
         )
         next_regime_to_V_arr = frozendict(
@@ -2691,7 +2692,6 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
     else:
         built_reader = replay_reader
 
-    n_chunk_agents = agent_ids_in_regime.shape[0]
     replay_route = regime.simulation.replay_route
     direct_nnbegm_replay = replay_route.consumer_route == "nnbegm_finite" and (
         isinstance(sim_policy, NNBEGMSimPolicy)
@@ -3390,7 +3390,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                         0.0 if gated_edge_fold_age is None else gated_edge_fold_age
                     ),
                 ),
-                n_agents=n_agents,
+                n_agents=n_chunk_agents,
                 memory=memory,
             )
             route_output = tree_tuple(routed)

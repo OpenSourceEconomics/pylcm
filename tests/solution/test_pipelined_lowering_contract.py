@@ -611,7 +611,8 @@ def test_closing_a_lowered_wave_publishes_each_compiled_program() -> None:
     """`close_lowered_wave` waits for the compile and hands on the executable."""
     published: list[jax.stages.Compiled] = []
 
-    def publish(*, executable: jax.stages.Compiled) -> None:
+    def publish(*, executable: jax.stages.Compiled, memory: None) -> None:
+        del memory
         published.append(executable)
 
     def double(x: jax.Array) -> jax.Array:

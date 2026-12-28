@@ -87,7 +87,7 @@ def test_public_chunk_selection_refuses_the_irreducible_retained_output_floor(
 
     monkeypatch.setattr(_ChunkProfiler, "profile_widths", observe_profile)
     monkeypatch.setattr(simulation, "_simulate_agent_chunk", forbid_chunk)
-    with pytest.raises(ExecutionPlanningError, match="no anchor map fits"):
+    with pytest.raises(ExecutionPlanningError, match="No simulation chunk"):
         budgeted.simulate(
             params=params,
             solution=budgeted_solution,

@@ -2275,11 +2275,9 @@ def _one_agent_per_budgeted_chunk(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the budgeted planner consider one agent per chunk only.
 
     A budget picks the widest admitted chunk, which for these small models is
-    the whole population; only the candidate list forces several chunks.
+    the whole population; fixing the chunk extent forces several chunks.
     """
-    monkeypatch.setattr(
-        chunk_admission, "_independent_outer_candidates", lambda **_: (1,)
-    )
+    monkeypatch.setattr(chunk_admission, "_outer_chunk_agents", lambda **_: 1)
 
 
 def test_budgeted_chunks_copy_the_stored_values_a_single_chunk_copies(

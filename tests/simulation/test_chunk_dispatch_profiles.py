@@ -1,16 +1,20 @@
 """The complete public profile prepares the same stages actual chunks dispatch."""
 
 import importlib
-from typing import cast
+from typing import Literal, Unpack, cast
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import pytest
 
 import _lcm.simulation.simulate as simulation
 from _lcm.params.edges import regime_kernel_params
+from _lcm.simulation import chunk_admission
+from _lcm.simulation.chunk_planning import SimulationChunkPlan
 from _lcm.simulation.memory import SimulationMemory
-from _lcm.simulation.runtime import SimulationRuntime
+from _lcm.simulation.program_types import GATE_FOLD_PROGRAM, GATE_ROUTE_PROGRAM
+from _lcm.simulation.runtime import CompiledSimulationProgram, SimulationRuntime
 from _lcm.simulation.transitions import _advance_states_for_agents
 from _lcm.solution.artifacts import OwnedSolutionView
 from lcm import (
@@ -25,11 +29,14 @@ from lcm.typing import (
     DiscreteState,
     ScalarInt,
 )
+from tests.conftest import PrepareMaterializedKwargs
+from tests.simulation import test_shock_paths as shocks
 from tests.simulation._callback_types import ChunkResults
 from tests.simulation.test_budget_lifecycle import (
     _LifecycleRegimeId,
     _stateful_target_model,
 )
+from tests.solution.test_period_target_value_reads import _gated_model, _GatedRegimeId
 from tests.test_models.initial_nodes import initial_nodes_of
 
 
@@ -229,7 +236,8 @@ def test_profiled_public_chunks_need_no_additional_core_compilation(
         log_level="debug",
     )
     assert result.n_agents == 5
-    assert len(before) == 1
+    # Five agents in chunks of two.
+    assert len(before) == 3
     assert all(count == len(runtime.cache) for runtime, count in before)
 
 
@@ -273,3 +281,115 @@ def test_nongated_chunk_does_not_allocate_an_unused_edge_age(
         log_level="off",
     )
     assert result.n_agents == 2
+
+
+class _Dispatches:
+    """Every budgeted program call of a test, and whether its plan charged it."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.plans: list[SimulationChunkPlan] = []
+        self.calls: list[tuple[str, bool]] = []
+        plan_chunks = chunk_admission._plan_independent_chunks
+        prepare = SimulationRuntime._prepare_materialized
+
+        def record_plan(
+            *, profiler: chunk_admission._ChunkProfiler, alignment: int
+        ) -> SimulationChunkPlan:
+            self.plans.append(plan_chunks(profiler=profiler, alignment=alignment))
+            return self.plans[-1]
+
+        def record_call(
+            runtime: SimulationRuntime, **call: Unpack[PrepareMaterializedKwargs]
+        ) -> CompiledSimulationProgram:
+            compiled = prepare(runtime, **call)
+            if call.get("residency") is not None:
+                self.calls.append(
+                    (
+                        call["program"].name,
+                        any(
+                            stage.executable is compiled.executable
+                            for stage in self.plans[-1].profile.stages
+                        ),
+                    )
+                )
+            return compiled
+
+        monkeypatch.setattr(chunk_admission, "_plan_independent_chunks", record_plan)
+        monkeypatch.setattr(SimulationRuntime, "_prepare_materialized", record_call)
+
+    @property
+    def uncharged(self) -> set[str]:
+        """The programs that ran without a stage in the selected profile."""
+        return {name for name, charged in self.calls if not charged}
+
+
+@pytest.mark.parametrize("axis_widths", [{}, {"agent": 1}, {"agent": 2}])
+def test_the_selected_profile_charges_both_gate_programs(
+    *, monkeypatch: pytest.MonkeyPatch, axis_widths: dict[str, int]
+) -> None:
+    """The fold and the route run at the chunk's extent, a padded chunk included."""
+    model = _gated_model(
+        ExecutionConfig(axis_widths=axis_widths, device_memory_bytes=2**30)
+    )
+    solution = model.solve(params={"discount_factor": 0.95}, log_level="off")
+    dispatches = _Dispatches(monkeypatch)
+    model.simulate(
+        params={"discount_factor": 0.95},
+        solution=solution,
+        initial_conditions={
+            "regime_id": jnp.full(3, _GatedRegimeId.src, dtype=jnp.int32),
+            "age": jnp.zeros(3),
+            "wealth": jnp.array([1.0, 4.5, 2.0]),
+            "health": jnp.array([1, 0, 1]),
+        },
+        seed=3,
+        log_level="off",
+    )
+    assert {GATE_FOLD_PROGRAM, GATE_ROUTE_PROGRAM} <= {
+        name for name, _ in dispatches.calls
+    }
+    assert dispatches.uncharged == set()
+
+
+@pytest.mark.parametrize("first", ["drawn", "supplied"])
+def test_a_kept_profile_is_not_used_for_the_other_kind_of_shock(
+    *, monkeypatch: pytest.MonkeyPatch, first: Literal["drawn", "supplied"]
+) -> None:
+    """A transition that draws its shock and one that reads it are two programs."""
+    model = shocks._model(execution=ExecutionConfig(device_memory_bytes=2**30))
+    params = {"discount_factor": 0.9}
+    solution = model.solve(params=params, log_level="off")
+    paths = {"shock": np.array([1.0, -1.0, 2.0])}
+    dispatches = _Dispatches(monkeypatch)
+    for shock_paths in (None, paths) if first == "drawn" else (paths, None):
+        model.simulate(
+            params=params,
+            solution=solution,
+            initial_conditions=shocks._initial(),
+            shock_paths=shock_paths,
+            seed=3,
+            log_level="off",
+        )
+    assert len(dispatches.plans) == 2
+    assert dispatches.uncharged == set()
+
+
+def test_a_kept_profile_is_not_used_under_another_trace_setting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A trace setting changes the compiled programs, so it changes the profile."""
+    model = shocks._model(execution=ExecutionConfig(device_memory_bytes=2**30))
+    params = {"discount_factor": 0.9}
+    solution = model.solve(params=params, log_level="off")
+    dispatches = _Dispatches(monkeypatch)
+    for precision in ("float32", "highest"):
+        with jax.default_matmul_precision(precision):
+            model.simulate(
+                params=params,
+                solution=solution,
+                initial_conditions=shocks._initial(),
+                seed=3,
+                log_level="off",
+            )
+    assert len(dispatches.plans) == 2
+    assert dispatches.uncharged == set()

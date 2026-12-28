@@ -467,7 +467,8 @@ class SimulationRuntime:
 
         The wave compiles it off the calling thread and publishes the executable
         to the shared compiler cache when it closes. A candidate already in the
-        cache is not lowered again. With `wait`, the descriptors are the compiled
+        cache is not lowered again; the wave's `admit` still sees its memory
+        report. With `wait`, the descriptors are the compiled
         executable's, carrying the shardings the compiler chose.
 
         Returns:
@@ -485,6 +486,8 @@ class SimulationRuntime:
         )
         cached = self._cache.get(key)
         if cached is not None:
+            if wave.admit is not None:
+                wave.admit(name=label, memory=_simulation_memory(cached))
             return wave, cast("jax.stages.Compiled", cached.executable).out_info
         compiler = _SimulationCandidateCompiler(
             program=materialized,
@@ -500,6 +503,7 @@ class SimulationRuntime:
             lowering_key=key,
             label=label,
             lower=partial(compiler.lower, widths),
+            read_memory=partial(compiler_memory_reservation, widths=widths),
             publish=partial(self._publish, key=key, widths=widths),
             wait=wait,
         )
@@ -635,16 +639,16 @@ class SimulationRuntime:
         self,
         *,
         executable: jax.stages.Compiled,
+        memory: CompilerMemoryReservation,
         key: Hashable,
         widths: frozendict[str, int],
     ) -> None:
-        """Cache an executable compiled by a wave under its lowering key."""
-        compiled = _with_compiler_memory(
-            compiled=CompiledSimulationProgram(
-                executable=executable,
-                static_kwargs=frozendict({}),
-                widths=frozendict(widths),
-            )
+        """Cache an executable compiled by a wave, and its report, under its key."""
+        compiled = CompiledSimulationProgram(
+            executable=executable,
+            static_kwargs=frozendict({}),
+            widths=frozendict(widths),
+            memory=memory,
         )
         self._cache.get_or_build(key=key, build=partial(same_value, compiled))
 

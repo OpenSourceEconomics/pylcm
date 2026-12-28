@@ -6,7 +6,7 @@ candidate uses the same actual completed grids and retained solution owners.
 """
 
 import math
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from dataclasses import dataclass, replace
 from functools import partial
 from time import perf_counter
@@ -29,8 +29,11 @@ from _lcm.simulation.chunk_planning import (
     ChunkCandidateReceipt,
     ChunkDeviceReceipt,
     IndependentChunkReceipt,
+    OverBudgetStage,
     SimulationChunkPlan,
     SimulationChunkProfile,
+    StageBudget,
+    StageOverBudgetError,
     _required_bytes,
 )
 from _lcm.simulation.chunk_profile_cache import profile_cache_registry
@@ -51,7 +54,12 @@ from _lcm.simulation.residency import (
     union_buffer_footprints,
 )
 from _lcm.simulation.runtime import SimulationRuntime
-from _lcm.solution.backward_induction import _abstract_value_key, _hashable_metadata
+from _lcm.simulation.shock_paths import supplied_shock_argument_names
+from _lcm.solution.backward_induction import (
+    _abstract_value_key,
+    _hashable_metadata,
+    _trace_settings_key,
+)
 from _lcm.solution.host_values import (
     DeclaredValues,
     StoredPolicies,
@@ -66,7 +74,7 @@ from _lcm.typing import (
     RegimeNamesToIds,
 )
 from _lcm.utils.containers import values_by_position, values_in_order
-from _lcm.utils.logging import LogLevel
+from _lcm.utils.logging import LogLevel, get_logger
 from lcm.exceptions import ExecutionPlanningError
 
 # Narrowest agent tile tried beside the other axes at their starting-map widths
@@ -452,12 +460,22 @@ def _simulation_chunk_profile_key(
       that leaves every covered shape untouched (extremely unlikely given how
       regimes are constructed) would not be distinguished by this key.
     """
-    version = 7  # bump when any component below changes meaning
+    version = 8  # bump when any component below changes meaning
     key_version = ("chunk-profile-key", version)
     program_identity = (
         frozenset(regimes),
         frozendict(
             {name: frozenset(regime.active_periods) for name, regime in regimes.items()}
+        ),
+        # A supplied shock is an argument of the transition, a drawn one is not.
+        frozendict(
+            {
+                (name, period): supplied_shock_argument_names(
+                    regime=regime, period=period
+                )
+                for name, regime in regimes.items()
+                for period in regime.simulation.programs.transition
+            }
         ),
         _hashable_metadata(regime_names_to_ids),
         step_count(ages),
@@ -491,7 +509,7 @@ def _simulation_chunk_profile_key(
         independent_taste,
         prng_impl or jax.config.jax_default_prng_impl,
         taste_prng_impl,
-        jax.config.jax_enable_x64,
+        _trace_settings_key(),
     )
     # Policies are rebuilt per solve, so their Python identity is never stable
     # across calls even for numerically identical content; key their abstract
@@ -541,37 +559,6 @@ class _ChunkProfiler:
             return self.population
         return grouped_extent(sizes=self.group_sizes, alignment=alignment)
 
-    def __call__(self, *, n_agents: int) -> SimulationChunkProfile:
-        """Return a fitting common inner choice, or the smallest required bound."""
-        budget = self.runtime.execution.device_memory_bytes
-        if budget is None:
-            raise ExecutionPlanningError("Chunk profiling requires a device budget.")
-        axes = _common_axes(regimes=self.regimes, n_agents=n_agents)
-        choices = workspace_width_candidates(
-            axes=axes,
-            fixed_widths=self.runtime.execution.axis_widths,
-            width_ceilings=self.runtime.execution.axis_width_ceilings,
-            budget_bytes=self.runtime.execution.device_memory_bytes,
-        )
-        best = None
-        best_peak = math.inf
-        for widths in choices:
-            profile = self.profile_widths(n_agents=n_agents, widths=widths)
-            peak = max(
-                _required_bytes(
-                    profile=profile, resident=self.resident, devices=self.devices
-                ).values()
-            )
-            if peak <= budget:
-                return profile
-            if peak < best_peak:
-                best, best_peak = profile, peak
-        if best is None:
-            raise ExecutionPlanningError(
-                "No compiled simulation chunk candidate was declared."
-            )
-        return best
-
     def profile_widths(
         self, *, n_agents: int, widths: frozendict[str, int]
     ) -> SimulationChunkProfile:
@@ -589,7 +576,20 @@ class _ChunkProfiler:
         reachable from the retained wrapper (see `_lcm/utils/functools.py` and
         the module-level callbacks in `chunk_profile_inventory.py`). The
         partial itself is dropped as soon as `get_or_build` returns.
+
+        Profiling stops at the first program that alone does not fit beside this
+        call's resident bytes. That program is kept as the entry, so a repeated
+        call refuses the candidate without lowering anything; once the residency
+        has fallen enough for the program to fit, the candidate is profiled again.
+
+        Raises:
+            StageOverBudgetError: One program alone exceeds the budget.
+
         """
+        stage_budget = StageBudget.beside(
+            budget_bytes=_device_budget(self.runtime.execution.device_memory_bytes),
+            resident=self.resident,
+        )
         arguments = {
             "runtime": self.runtime,
             "regimes": self.regimes,
@@ -610,86 +610,85 @@ class _ChunkProfiler:
             "group_sizes": self.group_sizes,
             "current_iid_override_schema": self.current_iid_override_schema,
         }
-        return profile_cache_registry().get_or_build(
+        entry = profile_cache_registry().get_or_build(
             runtime_token=self.runtime.profile_cache_token,
             key=_simulation_chunk_profile_key(
                 call_inputs=self.call_inputs, **arguments
             ),
             build=partial(
-                profile_simulation_chunk,
-                flat_params=self.call_inputs.flat_params,
-                base_spaces=self.call_inputs.base_state_action_spaces,
-                max_compilation_workers=self.max_compilation_workers,
-                **arguments,
+                _profile_until_over_budget,
+                profile=partial(
+                    profile_simulation_chunk,
+                    flat_params=self.call_inputs.flat_params,
+                    base_spaces=self.call_inputs.base_state_action_spaces,
+                    max_compilation_workers=self.max_compilation_workers,
+                    stage_budget=stage_budget,
+                    **arguments,
+                ),
             ),
+            accept=partial(_entry_still_holds, stage_budget=stage_budget),
         )
+        if isinstance(entry, OverBudgetStage):
+            raise StageOverBudgetError(entry)
+        return entry
 
 
-def _resolve_agent_anchor_width(
+def _profile_until_over_budget(
+    *, profile: Callable[[], SimulationChunkProfile]
+) -> SimulationChunkProfile | OverBudgetStage:
+    """Profile one candidate, or return the first stage that alone cannot fit."""
+    try:
+        return profile()
+    except StageOverBudgetError as error:
+        return error.stage
+
+
+# keyword-only-exempt: library-callback=SharedCache.get_or_build_outside_lock
+def _entry_still_holds(
+    entry: SimulationChunkProfile | OverBudgetStage, *, stage_budget: StageBudget
+) -> bool:
+    """Accept every complete profile, and a refusal only while it still refuses."""
+    return not isinstance(entry, OverBudgetStage) or stage_budget.refuses(entry)
+
+
+def _device_budget(device_memory_bytes: int | None) -> int:
+    """Return the per-device budget a chunk is admitted against."""
+    if device_memory_bytes is None:
+        raise ExecutionPlanningError("Chunk admission needs a budget.")
+    return device_memory_bytes
+
+
+def _outer_chunk_agents(
     *,
-    configured: frozendict[str, int],
     population: int,
     alignment: int,
-    budget: int,
+    configured: frozendict[str, int],
+    ceilings: frozendict[str, int],
 ) -> int:
-    """Return the pinned agent width, or auto-resolve one (AUTO_ANCHOR).
+    """Return the agents of one outer chunk, padding included.
 
-    A pinned width is clamped to the population and aligned to the device
-    count. Without a pin, the existing single-axis workspace search proposes
-    the widest representable agent width the budget admits as the frontier's
-    starting anchor, exactly as it always has for an unpinned budgeted call.
-    A unit population needs no search. This anchor only seeds the frontier and
-    the fallback width map; the outer-cohort planner still profiles the actual
-    admitted extent before accepting it.
+    A chunk holds the whole population unless `axis_widths` or
+    `axis_width_ceilings` names a smaller agent width; the smallest of these is
+    rounded up to a multiple of the agent-device count.
     """
-    if "agent" in configured:
-        extent = min(configured["agent"], population)
-        return -(-extent // alignment) * alignment
-    if population == 1:
-        return 1
-    outer = TiledOutputAxis(
-        name="agent",
-        state_names=("agent",),
-        extent=population,
-        width_keyword="__lcm_agent_width__",
-        alignment=alignment,
+    extent = min(
+        population,
+        configured.get("agent", population),
+        ceilings.get("agent", population),
     )
-    return workspace_width_candidates(axes=(outer,), budget_bytes=budget)[0]["agent"]
+    return -(-extent // alignment) * alignment
 
 
-def _independent_outer_candidates(
-    *, population: int, alignment: int, agent_width: int
-) -> tuple[int, ...]:
-    """Return the doubling integer frontier, deduplicated in anchor-first order.
-
-    The anchor is the inner agent width; each further candidate doubles the
-    previous one until a candidate covers the whole population, and every
-    candidate is rounded up to the device alignment. The frontier is finite and
-    ordered geometrically; admission chooses the order in which to profile it.
-    """
-    candidates: list[int] = []
-    scale = 1
-    while True:
-        extent = min(scale * agent_width, population)
-        aligned = -(-extent // alignment) * alignment
-        if not candidates or candidates[-1] != aligned:
-            candidates.append(aligned)
-        if extent >= population:
-            return tuple(candidates)
-        scale *= 2
-
-
-def _independent_anchor_widths(
+def _starting_width_maps(
     *,
     axes: tuple[ReducedAxis | TiledOutputAxis, ...],
     configured: frozendict[str, int],
     ceilings: frozendict[str, int],
 ) -> tuple[frozendict[str, int], ...]:
-    """Generate two maps and retain pins absent from a scalar anchor's axes.
+    """Return the full map and, where it differs, the bootstrap map.
 
-    An agent pin remains relevant when the larger candidate introduces that axis.
-    Existing axes keep the enumerator's admissible clamp, without inventing axes
-    for scalar programs or reopening the map at the larger extent.
+    A pin no program's axis declares, such as an agent pin beside one agent, is
+    kept. Declared axes keep the enumerator's admissible clamp.
     """
     full = {axis.name: axis.extent for axis in axes} | dict(configured)
     choices = tuple(
@@ -712,88 +711,104 @@ def _independent_anchor_widths(
 def _plan_independent_chunks(
     *, profiler: _ChunkProfiler, alignment: int
 ) -> SimulationChunkPlan:
-    """Try the largest extent first, with exact profiles and anchor-derived widths.
+    """Admit the outer chunk at the widest inner widths whose exact profile fits.
 
-    A successful first profile avoids compiling the smaller shapes. After refusal
-    without an agent pin, narrow the agent tile at the largest extent while every
-    other axis keeps its starting-map width, its full extent unless pinned or capped
-    (see `_narrow_agent_tile`). Only when no such
-    tile fits, select the existing full/bootstrap map at the anchor, freeze it, and
-    descend through the remaining frontier. No fit or refusal is extrapolated
-    between shapes.
+    The chunk extent is fixed before anything is compiled (see
+    `_outer_chunk_agents`). Every axis is tried at its full extent first, unless
+    pinned or capped. An explicit agent width stops there: a refusal raises.
+    Otherwise the agent tile is narrowed while every other axis keeps its
+    starting-map width (see `_narrow_agent_tile`), and only when no such tile fits
+    is the conservative bootstrap map profiled.
+
+    Raises:
+        ExecutionPlanningError: No profiled width map fits the budget.
+
     """
     started = perf_counter()
-    budget = profiler.runtime.execution.device_memory_bytes
-    if budget is None:
-        raise ExecutionPlanningError("Independent chunk admission needs a budget.")
-    configured = profiler.runtime.execution.axis_widths
-    population = profiler.planning_population(alignment=alignment)
-    agent_width = _resolve_agent_anchor_width(
-        configured=configured,
-        population=population,
+    execution = profiler.runtime.execution
+    budget = _device_budget(execution.device_memory_bytes)
+    fixed_agents = "agent" in execution.axis_widths
+    extent = _outer_chunk_agents(
+        population=profiler.planning_population(alignment=alignment),
         alignment=alignment,
-        budget=budget,
+        configured=execution.axis_widths,
+        ceilings=execution.axis_width_ceilings,
     )
-    candidates = _independent_outer_candidates(
-        population=population, alignment=alignment, agent_width=agent_width
-    )
-    anchor = candidates[0]
-    largest = candidates[-1]
-    axes = _common_axes(regimes=profiler.regimes, n_agents=anchor)
-    choices = _independent_anchor_widths(
+    axes = _common_axes(regimes=profiler.regimes, n_agents=extent)
+    full, *bootstrap = _starting_width_maps(
         axes=axes,
-        configured=configured,
-        ceilings=profiler.runtime.execution.axis_width_ceilings,
+        configured=execution.axis_widths,
+        ceilings=execution.axis_width_ceilings,
     )
-    attempts: list[ChunkCandidateReceipt] = []
     selected, receipt = _profile_independent_candidate(
-        profiler=profiler, n_agents=largest, widths=choices[0]
+        profiler=profiler, n_agents=extent, widths=full
     )
-    attempts.append(receipt)
-    reason = "largest candidate admitted; smaller profiles skipped"
-    map_reason = "preferred anchor-derived map admitted at largest candidate"
-    if selected is None and "agent" not in configured:
+    attempts = (receipt,)
+    reason = "full width map admitted"
+    if selected is None and not fixed_agents:
         selected, receipts = _narrow_agent_tile(
             profiler=profiler,
-            n_agents=largest,
+            n_agents=extent,
             maps=_agent_tile_maps(
-                axes=axes,
-                full=choices[0],
-                ceilings=profiler.runtime.execution.axis_width_ceilings,
+                axes=axes, full=full, ceilings=execution.axis_width_ceilings
             ),
         )
-        attempts.extend(receipts)
-        if selected is not None:
-            reason = "largest candidate admitted with a narrower agent tile"
-            map_reason = (
-                "agent tile narrowed; every other axis kept at its starting-map width"
+        attempts += receipts
+        reason = "agent tile narrowed; every other axis kept at its starting-map width"
+        if selected is None and bootstrap:
+            selected, receipt = _profile_independent_candidate(
+                profiler=profiler, n_agents=extent, widths=bootstrap[0]
             )
+            attempts += (receipt,)
+            reason = "bootstrap width map admitted"
     if selected is None:
-        selected, reason, map_reason, receipts = _admit_anchor_then_descend(
-            profiler=profiler,
-            candidates=candidates,
-            choices=choices,
-            attempts=tuple(attempts),
-            budget=budget,
+        raise ExecutionPlanningError(
+            _refusal_message(
+                attempts=attempts, budget=budget, fixed_agents=fixed_agents
+            )
+            + execution.device_memory_cap_note()
         )
-        attempts.extend(receipts)
     return replace(
         selected,
         receipt=IndependentChunkReceipt(
             original_population=profiler.original_population,
             entry_population=profiler.population,
             alignment=alignment,
-            agent_width=agent_width,
-            candidates=candidates,
-            attempts=tuple(attempts),
-            selected_agents=selected.profile.n_agents,
+            attempts=attempts,
+            selected_agents=extent,
             axis_widths=selected.profile.axis_widths,
             stopping_reason=reason,
-            anchor_map_reason=map_reason,
             planning_seconds=perf_counter() - started,
-            frontier_version=4,
+            frontier_version=5,
         ),
     )
+
+
+def _refusal_message(
+    *, attempts: tuple[ChunkCandidateReceipt, ...], budget: int, fixed_agents: bool
+) -> str:
+    """Name the closest candidate's required bytes and what to change."""
+    closest = min(attempts, key=_required_bytes_of_candidate)
+    device = closest.limiting_device
+    remedy = (
+        "axis_widths['agent'] fixes this width, so no other was tried: fix a "
+        "smaller one, or cap or fix the other axes."
+        if fixed_agents
+        else "Simulate in smaller chunks by setting axis_widths['agent'] or "
+        "axis_width_ceilings['agent']."
+    )
+    return (
+        f"No simulation chunk of {closest.n_agents} agents fits the {budget}-byte "
+        f"device budget ({len(attempts)} candidates profiled). At widths "
+        f"{dict(closest.axis_widths)!r} it needs "
+        f"{'' if closest.complete else 'at least '}{device.required_bytes} bytes, "
+        f"{device.max_stage_bytes} of them for {device.limiting_stage!r}. {remedy}"
+    )
+
+
+def _required_bytes_of_candidate(receipt: ChunkCandidateReceipt) -> int:
+    """Order candidates by the bytes their tightest device needs."""
+    return receipt.limiting_device.required_bytes
 
 
 def _agent_tile_maps(
@@ -881,66 +896,6 @@ def _narrow_agent_tile(
     return admitted, tuple(receipts)
 
 
-def _admit_anchor_then_descend(
-    *,
-    profiler: _ChunkProfiler,
-    candidates: tuple[int, ...],
-    choices: tuple[frozendict[str, int], ...],
-    attempts: tuple[ChunkCandidateReceipt, ...],
-    budget: int,
-) -> tuple[SimulationChunkPlan, str, str, tuple[ChunkCandidateReceipt, ...]]:
-    """Admit an anchor map after a largest-candidate refusal, then descend.
-
-    The full map is tried at the anchor first, then a distinct bootstrap map. The
-    admitted map is frozen while the remaining frontier is profiled largest first;
-    the pair already refused at the top is not repeated. Returns the selected plan
-    with its stopping and anchor-map reasons, and the receipts of the candidates it
-    profiled after the earlier `attempts`, in profiling order.
-    """
-    receipts: list[ChunkCandidateReceipt] = []
-    anchor = candidates[0]
-    largest = candidates[-1]
-    map_reason = "full/bootstrap maps identical; duplicate suppressed"
-    if len(choices) > 1:
-        map_reason = "bootstrap skipped after full anchor admitted"
-    selected = None
-    for index, widths in enumerate(choices):
-        # When alignment collapses the frontier, this exact pair just refused.
-        if largest == anchor and index == 0:
-            continue
-        if index:
-            map_reason = "full anchor rejected; bootstrap profiled"
-        selected, receipt = _profile_independent_candidate(
-            profiler=profiler, n_agents=anchor, widths=widths
-        )
-        receipts.append(receipt)
-        if selected is not None:
-            break
-    if selected is None:
-        raise ExecutionPlanningError(
-            "no anchor map fits after top-first admission in the bounded "
-            f"independent frontier with the {budget}-byte device budget "
-            f"({len(attempts) + len(receipts)} complete profiles; {map_reason});"
-            f"{profiler.runtime.execution.device_memory_cap_note()} "
-            "rejected attempts: " + repr((*attempts, *receipts))
-        )
-    reason = "descending candidates rejected; admitted anchor retained"
-    frozen_widths = selected.profile.axis_widths
-    for extent in reversed(candidates[1:]):
-        # Revisit the top only if anchor fallback changed the entire width map.
-        if extent == largest and dict(frozen_widths) == dict(choices[0]):
-            continue
-        larger, receipt = _profile_independent_candidate(
-            profiler=profiler, n_agents=extent, widths=frozen_widths
-        )
-        receipts.append(receipt)
-        if larger is not None:
-            selected = larger
-            reason = "first fitting descending candidate admitted"
-            break
-    return selected, reason, map_reason, tuple(receipts)
-
-
 def _profile_independent_candidate(
     *,
     profiler: _ChunkProfiler,
@@ -949,25 +904,100 @@ def _profile_independent_candidate(
 ) -> tuple[SimulationChunkPlan | None, ChunkCandidateReceipt]:
     """Profile once, keeping scalar evidence and no rejected executable owners.
 
+    A refusal is logged at `log_level="progress"`.
+
     Returns:
-        The plan when the profile is admitted, else `None`, and the candidate's
-        receipt.
+        The plan when the complete profile is admitted, else `None`, and the
+        candidate's receipt.
 
     """
     started = perf_counter()
-    profile = profiler.profile_widths(n_agents=n_agents, widths=widths)
-    elapsed = perf_counter() - started
-    if profile.n_agents != n_agents or dict(profile.axis_widths) != dict(widths):
-        raise ExecutionPlanningError(
-            "Independent chunk profile changed its extent or widths."
+    budget = _device_budget(profiler.runtime.execution.device_memory_bytes)
+    try:
+        profile = profiler.profile_widths(n_agents=n_agents, widths=widths)
+    except StageOverBudgetError as error:
+        plan = None
+        receipt = ChunkCandidateReceipt(
+            n_agents=n_agents,
+            axis_widths=widths,
+            admitted=False,
+            complete=False,
+            devices=_over_budget_devices(profiler=profiler, stage=error.stage),
+            profile_seconds=perf_counter() - started,
+            stage_entries=1,
         )
-    required = _required_bytes(
-        profile=profile, resident=profiler.resident, devices=profiler.devices
+    else:
+        elapsed = perf_counter() - started
+        if profile.n_agents != n_agents or dict(profile.axis_widths) != dict(widths):
+            raise ExecutionPlanningError(
+                "Independent chunk profile changed its extent or widths."
+            )
+        required = _required_bytes(
+            profile=profile, resident=profiler.resident, devices=profiler.devices
+        )
+        admitted = all(value <= budget for value in required.values())
+        plan = (
+            SimulationChunkPlan(profile=profile, required_bytes=required)
+            if admitted
+            else None
+        )
+        receipt = ChunkCandidateReceipt(
+            n_agents=n_agents,
+            axis_widths=profile.axis_widths,
+            admitted=admitted,
+            complete=True,
+            devices=_profiled_devices(
+                profiler=profiler, profile=profile, required=required
+            ),
+            profile_seconds=elapsed,
+            stage_entries=len(profile.stages) + len(profile.host_stages),
+        )
+    if plan is None:
+        device = receipt.limiting_device
+        get_logger(
+            log_level=profiler.log_level, runtime_checks=profiler.runtime_checks
+        ).info(
+            "Simulation chunk refused: %d agents at widths %s need %s%d bytes per "
+            "device, the budget is %d (%s reserves %d, %d are already in use)",
+            n_agents,
+            dict(widths),
+            "" if receipt.complete else "at least ",
+            device.required_bytes,
+            budget,
+            device.limiting_stage,
+            device.max_stage_bytes,
+            device.resident_bytes,
+        )
+    return plan, receipt
+
+
+def _over_budget_devices(
+    *, profiler: _ChunkProfiler, stage: OverBudgetStage
+) -> tuple[ChunkDeviceReceipt, ...]:
+    """Count the resident bytes and the one stage that already exceeds the budget."""
+    return tuple(
+        ChunkDeviceReceipt(
+            platform=device.platform,
+            device_id=device.id,
+            resident_bytes=profiler.resident[device],
+            fixed_bytes=0,
+            output_bytes=0,
+            max_stage_bytes=stage.reservation_bytes if device in stage.devices else 0,
+            limiting_stage=stage.name if device in stage.devices else None,
+            required_bytes=profiler.resident[device]
+            + (stage.reservation_bytes if device in stage.devices else 0),
+        )
+        for device in profiler.devices
     )
-    budget = profiler.runtime.execution.device_memory_bytes
-    if budget is None:
-        raise ExecutionPlanningError("Independent chunk admission needs a budget.")
-    admitted = all(value <= budget for value in required.values())
+
+
+def _profiled_devices(
+    *,
+    profiler: _ChunkProfiler,
+    profile: SimulationChunkProfile,
+    required: frozendict[jax.Device, int],
+) -> tuple[ChunkDeviceReceipt, ...]:
+    """Decompose a complete profile's required bytes on every budgeted device."""
     devices = []
     for device in profiler.devices:
         limiting = max(
@@ -987,22 +1017,7 @@ def _profile_independent_candidate(
                 required_bytes=required[device],
             )
         )
-    receipt = ChunkCandidateReceipt(
-        n_agents=n_agents,
-        padded_population=profile.padded_population,
-        chunk_count=profile.padded_population // n_agents,
-        axis_widths=profile.axis_widths,
-        admitted=admitted,
-        devices=tuple(devices),
-        profile_seconds=elapsed,
-        stage_entries=len(profile.stages) + len(profile.host_stages),
-    )
-    plan = (
-        SimulationChunkPlan(profile=profile, required_bytes=required)
-        if admitted
-        else None
-    )
-    return plan, receipt
+    return tuple(devices)
 
 
 def _common_axes(
