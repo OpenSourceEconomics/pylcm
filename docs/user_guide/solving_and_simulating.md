@@ -538,7 +538,8 @@ A target must return one number per agent and period. If a function returns an a
 for example a vector of probabilities, `to_dataframe` raises an
 `InvalidAdditionalTargetsError` that names the function, the regime and the shape of the
 array. This also applies to `"all"`: list the targets you want by name instead. To
-report one entry of the array, add a function that returns this entry.
+report one entry of the array, add a function that returns this entry. An array of
+length one counts as its entry.
 
 ### Integer codes instead of labels
 

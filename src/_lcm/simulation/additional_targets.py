@@ -276,10 +276,9 @@ def _compute_targets(
     if not agent_batch_size or n_rows == 0:
         kwargs = {k: jnp.asarray(v) for k, v in inputs.items()}
         result = vectorized_func(**all_params, **kwargs)
-        if n_rows:
-            _fail_if_a_target_is_not_scalar(
-                result=result, has_row_axis=bool(variables), regime=regime
-            )
+        _fail_if_a_target_is_not_scalar(
+            result=result, has_row_axis=bool(variables), regime=regime
+        )
         return frozendict(
             {k: _one_value_per_row(values=v, n_rows=n_rows) for k, v in result.items()}
         )
@@ -363,11 +362,11 @@ def _one_value_per_row(
     a row axis, and a single row's chunk comes back with one of length one that
     a squeeze would remove. Either shape put into a `DataFrame` gives a column
     of array objects rather than numbers, which then compares by identity and
-    carries no dtype.
+    carries no dtype. An array with a single entry counts as that entry.
     """
     arr = jnp.asarray(values)
-    if arr.ndim == 0:
-        return jnp.full((n_rows,), arr)
+    if arr.size == 1:
+        return jnp.full((n_rows,), arr.reshape(()))
     return arr.reshape(n_rows)
 
 

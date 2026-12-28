@@ -3882,12 +3882,24 @@ def _uses_the_constant(*, wealth: ContinuousState) -> FloatND:
     return wealth * _N_WORK
 
 
+class _Payoffs:
+    work = _Work
+
+    def counts_fields(self, *, wealth: ContinuousState) -> FloatND:
+        return wealth * len(dataclasses.fields(self.work))
+
+    def calls_a_counting_method(self, *, wealth: ContinuousState) -> FloatND:
+        return 2.0 * self.counts_fields(wealth=wealth)
+
+
 @pytest.mark.parametrize(
     ("utility", "named"),
     [
         (_counts_fields, "_counts_fields"),
         (_counts_annotations, "_counts_annotations"),
         (_calls_a_counting_helper, "_counts_fields"),
+        (_Payoffs().counts_fields, "_Payoffs.counts_fields"),
+        (_Payoffs().calls_a_counting_method, "_Payoffs.counts_fields"),
     ],
 )
 def test_refused_class_use_names_the_function_and_the_way_out(
@@ -3916,6 +3928,35 @@ def test_refused_declaration_names_every_regime_that_holds_it() -> None:
                 "low": living,
                 "middle": living.replace(functions={"utility": _uses_the_constant}),
                 "high": living,
+            },
+            n_periods=1,
+            regime_id_class=_LowMiddleHigh,
+            initial_nodes=InitialNodes(by_period={0: ("low", "middle", "high")}),
+            edges={},
+        )
+    assert (
+        "In regime 'high', `functions` entry 'utility'; "
+        "regime 'low', `functions` entry 'utility': "
+    ) in str(raised.value)
+
+
+def test_refused_function_is_found_behind_another_refused_function() -> None:
+    """Both regimes hold both functions, in opposite phases; both are named."""
+
+    def living(
+        *, solve: Callable[..., FloatND], simulate: Callable[..., FloatND]
+    ) -> UserRegime:
+        return UserRegime(
+            states={"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+            functions={"utility": Phased(solve=solve, simulate=simulate)},
+        )
+
+    with pytest.raises(ModelInitializationError) as raised:
+        lcm_model.Model(
+            regimes={
+                "low": living(solve=_counts_fields, simulate=_counts_annotations),
+                "middle": living(solve=_uses_the_constant, simulate=_uses_the_constant),
+                "high": living(solve=_counts_annotations, simulate=_counts_fields),
             },
             n_periods=1,
             regime_id_class=_LowMiddleHigh,

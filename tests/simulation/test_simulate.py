@@ -26,6 +26,7 @@ from lcm import (
     DeterministicTransition,
     DiscreteGrid,
     ExecutionConfig,
+    InitialNodes,
     LinearAggregator,
     LinearExpectation,
     LinSpacedGrid,
@@ -1291,8 +1292,16 @@ def _constant_offer_probs() -> FloatND:
     return jnp.array([0.1, 0.2, 0.3, 0.4])
 
 
+def _single_offer(labor_supply: DiscreteAction) -> FloatND:
+    return jnp.array([0.4]) + 0.0 * labor_supply
+
+
+def _constant_single_offer() -> FloatND:
+    return jnp.array([0.4])
+
+
 def _best_offer(offer_probs: FloatND) -> FloatND:
-    return offer_probs[3]
+    return offer_probs[-1]
 
 
 def _result_with_array_function(
@@ -1355,3 +1364,70 @@ def test_array_valued_target_is_refused_by_name(
     assert_array_almost_equal(
         alive["best_offer"], [0.4] * len(alive), decimal=DECIMAL_PRECISION
     )
+
+
+@pytest.mark.parametrize("agent_batch_size", [None, 1, 3])
+@pytest.mark.parametrize("offer_probs", [_single_offer, _constant_single_offer])
+@pytest.mark.parametrize("targets", [("offer_probs",), ("utility", "offer_probs")])
+def test_target_with_one_entry_is_a_number_per_row(
+    *,
+    targets: tuple[FunctionName, ...],
+    offer_probs: UserFunction,
+    agent_batch_size: int | None,
+) -> None:
+    """An array of length one counts as its entry, however the table is computed."""
+    frame = _result_with_array_function(
+        offer_probs=offer_probs, agent_batch_size=agent_batch_size
+    ).to_dataframe(additional_targets=targets)
+    alive = frame.loc[frame["regime_name"] == "working_life"]
+    assert_array_almost_equal(
+        alive["offer_probs"], [0.4] * len(alive), decimal=DECIMAL_PRECISION
+    )
+
+
+@categorical(ordered=False)
+class _VisitedOrEmpty:
+    visited: ScalarInt
+    empty: ScalarInt
+
+
+def _wealth_utility(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _offers_by_wealth(wealth: ContinuousState) -> FloatND:
+    return wealth * jnp.arange(4.0)
+
+
+@pytest.mark.parametrize("offer_probs", [_offers_by_wealth, _constant_offer_probs])
+def test_array_valued_target_is_refused_in_a_regime_without_agents(
+    offer_probs: UserFunction,
+) -> None:
+    """The refusal does not depend on which regimes the simulated agents enter."""
+    states = {"wealth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)}
+    result = Model(
+        n_periods=1,
+        regimes={
+            "visited": UserRegime(
+                states=states, functions={"utility": _wealth_utility}
+            ),
+            "empty": UserRegime(
+                states=states,
+                functions={"utility": _wealth_utility, "offer_probs": offer_probs},
+            ),
+        },
+        output_only_functions=("offer_probs",),
+        regime_id_class=_VisitedOrEmpty,
+        initial_nodes=InitialNodes(by_period={0: ("visited", "empty")}),
+        edges={},
+    ).simulate(
+        log_level="off",
+        params={},
+        initial_conditions={
+            "wealth": jnp.array([0.0, 1.0]),
+            "period": jnp.zeros(2, dtype=jnp.int32),
+            "regime_id": jnp.full(2, _VisitedOrEmpty.visited, dtype=jnp.int32),
+        },
+    )
+    with pytest.raises(InvalidAdditionalTargetsError, match=r"regime 'empty'"):
+        result.to_dataframe(additional_targets=("offer_probs",))

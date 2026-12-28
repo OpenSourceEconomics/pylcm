@@ -48,6 +48,7 @@ from lcm.typing import (
     ScalarInt,
     UserAge,
     RegimeName,
+    StateName,
     UserFunction,
 )
 import numpy as np
@@ -1237,6 +1238,41 @@ def test_native_temporal_contract_keeps_schedule_and_period_inputs(
     assert _dense_reads(original, cell_id=_cell_id(original), statuses={}) == frozenset(
         {"history"}
     )
+
+
+def _reads_a_state_called_zip(zip: float, schedule: float) -> float:  # noqa: A002 - the name under test
+    raise AssertionError("Temporal authored callback must not be evaluated")
+
+
+def _reads_a_state_called_names(names: float, schedule: float) -> float:
+    raise AssertionError("Temporal authored callback must not be evaluated")
+
+
+def _reads_a_state_called_type_error(TypeError: float, schedule: float) -> float:  # noqa: A002, N803 - the name under test
+    raise AssertionError("Temporal authored callback must not be evaluated")
+
+
+@pytest.mark.parametrize(
+    ("func", "state"),
+    [
+        (_reads_a_state_called_zip, "zip"),
+        (_reads_a_state_called_names, "names"),
+        (_reads_a_state_called_type_error, "TypeError"),
+    ],
+)
+def test_temporal_function_reads_a_state_named_like_a_wrapper_variable(
+    func: UserFunction, state: StateName
+) -> None:
+    """A state keeps its row in the layout if the wrapper uses its name itself."""
+    from lcm.temporal import time_varying_params
+
+    original, native = _native_wrapper_source(time_varying_params("schedule")(func))
+    answer = SourceProof(
+        {"temporal": {"original": native}},
+        callable_records=original["callable_records"],
+    ).callback("temporal")
+    assert answer.proved
+    assert answer.reads == frozenset({state, "schedule", "period"})
 
 
 def test_native_value_adapter_accepts_an_authenticated_temporal_free_interface() -> (
