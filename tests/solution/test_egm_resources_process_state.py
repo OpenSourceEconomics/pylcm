@@ -26,6 +26,7 @@ import pytest
 from lcm import (
     AgeGrid,
     DeterministicTransition,
+    DiscreteGrid,
     IrregSpacedGrid,
     LinSpacedGrid,
     Model,
@@ -46,6 +47,7 @@ from lcm.typing import (
     BoolND,
     ContinuousAction,
     ContinuousState,
+    DiscreteAction,
     FloatND,
     ScalarInt,
     UserParams,
@@ -427,3 +429,119 @@ def test_dcegm_with_a_shock_without_risk_matches_certain_income(
         np.testing.assert_array_almost_equal(
             risky_frame[column], certain_frame[column], decimal=DECIMAL_PRECISION - 1
         )
+
+
+@pytest.mark.parametrize("at_runtime", [False, True])
+def test_dcegm_with_one_income_node_matches_certain_income(*, at_runtime: bool) -> None:
+    """An AR(1) income with one node is a certain income at that node."""
+    build = functools.partial(TauchenAR1Process, n_points=1, gauss_hermite=True)
+    parameters = {"mu": 0.1, "rho": 0.5, "sigma": 0.2}
+    values, _ = _solve_and_simulate(
+        model=_income_model(
+            process=build(**({} if at_runtime else parameters)), replay="candidate"
+        ),
+        params={"alive": {"shock": parameters}} if at_runtime else {},
+        shock=0.2,
+    )
+    certain, _ = _solve_and_simulate(
+        model=_income_model(process=None, replay="candidate"),
+        params={"alive": {"resources": {"income": float(np.exp(0.2))}}},
+        shock=None,
+    )
+    np.testing.assert_array_almost_equal(
+        values, np.asarray(certain)[:, None], decimal=DECIMAL_PRECISION - 1
+    )
+
+
+@categorical(ordered=False)
+class Work:
+    no: ScalarInt
+    yes: ScalarInt
+
+
+def utility_with_wage_shock(
+    *, consumption: ContinuousAction, work: DiscreteAction, shock: ContinuousState
+) -> FloatND:
+    """Work pays 0.75 at a positive shock and costs 0.25 otherwise."""
+    return jnp.log(consumption) + work * jnp.where(shock > 0, 0.75, -0.25)
+
+
+def resources_plus_one(wealth: ContinuousState) -> FloatND:
+    return wealth + 1.0
+
+
+@pytest.mark.parametrize("replay", ["candidate", "grid"])
+def test_dcegm_chooses_at_the_simulated_shock_if_all_nodes_coincide(
+    replay: Literal["candidate", "grid"],
+) -> None:
+    """No policy is read for a shock that is not the common node.
+
+    With log utility, a discount factor of 1/2 and the value `log(1 + savings)` of
+    savings, resources of 5 give consumption 4 at either choice of work.
+    """
+    wealth = LinSpacedGrid(start=0.0, stop=12.0, n_points=49)
+    model = Model(
+        regimes={
+            "alive": ConsumptionSavingsRegime(
+                states={
+                    "wealth": wealth,
+                    "shock": NormalIIDProcess(
+                        n_points=3,
+                        gauss_hermite=True,
+                        mu=0.0,
+                        sigma=0.0,
+                        simulated_draws="nodes",
+                    ),
+                },
+                actions={
+                    "consumption": LinSpacedGrid(start=0.25, stop=12.0, n_points=48),
+                    "work": DiscreteGrid(category_class=Work),
+                },
+                state_transitions={"wealth": next_wealth},
+                functions={
+                    "utility": utility_with_wage_shock,
+                    "resources": resources_plus_one,
+                    "savings": savings,
+                    "inverse_marginal_utility": inverse_marginal_utility,
+                },
+                constraints={
+                    "borrowing": post_decision_lower_bound(margin=_MARGIN, lower=0.0)
+                },
+                liquid=_MARGIN,
+                solver=DCEGM(savings_grid=wealth, replay=replay),
+            ),
+            "dead": UserRegime(
+                states={"wealth": wealth}, functions={"utility": bequest}
+            ),
+        },
+        regime_id_class=ProcessResourcesRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+    first = (
+        model.simulate(
+            params={"discount_factor": 0.5},
+            initial_conditions={
+                "age": jnp.zeros(3),
+                "wealth": jnp.full(3, 4.0),
+                "shock": jnp.array([-1.0, 0.0, 1.0]),
+                "regime_id": jnp.full(
+                    3, ProcessResourcesRegimeId.alive, dtype=jnp.int32
+                ),
+            },
+            log_level="off",
+            seed=0,
+        )
+        .to_dataframe(use_categorical_codes=True)
+        .query("period == 0")
+    )
+    np.testing.assert_array_equal(first["work"], [0, 0, 1])
+    np.testing.assert_array_almost_equal(
+        first["consumption"], np.full(3, 4.0), decimal=DECIMAL_PRECISION - 1
+    )
+    np.testing.assert_array_almost_equal(
+        first["value"],
+        np.log(4.0) + 0.5 * np.log(2.0) + np.array([0.0, 0.0, 0.75]),
+        decimal=DECIMAL_PRECISION - 1,
+    )

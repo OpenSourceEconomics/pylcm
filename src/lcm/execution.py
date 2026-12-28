@@ -344,12 +344,18 @@ class ExecutionConfig:
     directory does the same and writes each code's blocks into one archive per
     solve, holding no block in memory. Component jobs take `"device"` only.
 
-    A simulation from a solution that `load_solution` restored never holds all its
-    values on the device: it copies each period's values there when they are read
-    and keeps at most four periods. Under `"device"` and `"host"` the values are
-    read from the archive once, into pinned host memory. Under a directory each
-    simulation reads them from the loaded archive itself, which must stay in place;
-    nothing is written to the directory.
+    A simulation from values kept off the device copies them there when a period
+    reads them. It keeps those the current period reads and, with several chunks
+    of agents, those of the next period.
+
+    A simulation from a solution that `load_solution` restored works the same way
+    under every setting. Under `"device"` and `"host"` the values are read from the
+    archive once, into pinned host memory. Under a directory a simulation reads
+    each value from the loaded archive when it needs it, so the archive must stay
+    in place; nothing is written to the directory.
+
+    A model that declares `shocks=` still holds all its values on the device,
+    after a solve and after `load_solution`, under every setting.
     """
 
     action_partitions: Mapping[NonEmptyName, _PositiveCount] = field(

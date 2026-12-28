@@ -182,10 +182,10 @@ full product of the members.
   laws must be deterministic and read only discrete variables, the period, the age and
   fixed parameters; a law that reads anything else is refused by name. A constraint that
   reads a continuous variable or a free parameter is not used to prune tuples.
-- User functions keep reading the member names. Initial conditions name the members, as
-  code arrays or as labels in a DataFrame; a start tuple the declaration never reaches
-  raises `InvalidInitialConditionsError`. Members reach `to_dataframe` through
-  `additional_targets`.
+- User functions keep reading the member names and their codes, `<member>_code`. Initial
+  conditions name the members, as code arrays or as labels in a DataFrame; a start tuple
+  the declaration never reaches raises `InvalidInitialConditionsError`. Members reach
+  `to_dataframe` through `additional_targets`.
 - The code set holds every tuple reachable at some period. A generated constraint,
   `<name>_is_reachable`, makes each code infeasible at the periods it cannot be reached
   in, so its value there is `-inf` and no reachable cell reads it.

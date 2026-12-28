@@ -34,6 +34,7 @@ from beartype import beartype
 from jax.scipy.stats.norm import cdf
 
 from _lcm.beartype_conf import GRID_CONF
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.entry_validation import check_fields_first
 from _lcm.grids.base import UserVector, fail_if_not_a_numeric_vector
 from _lcm.processes.ar1 import (
@@ -58,6 +59,7 @@ from _lcm.processes.joint_normal import (
     covariance_factor,
 )
 from _lcm.processes.state_conditioned import (
+    _row_from_edge_cdf,
     equal_step_normal_row,
     tauchen_mixture_row,
     tauchen_row,
@@ -301,7 +303,8 @@ class NormalMixtureIIDProcess(_IIDProcess):
         p1, mu1, sigma1 = kwargs["p1"], kwargs["mu1"], kwargs["sigma1"]
         mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
 
-        mean_eps = p1 * mu1 + (1 - p1) * mu2
+        # Exactly the common mean of the components if they have one.
+        mean_eps = mu2 + p1 * (mu1 - mu2)
         std_eps = jnp.sqrt(
             _mixture_variance(p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
         )
@@ -311,26 +314,13 @@ class NormalMixtureIIDProcess(_IIDProcess):
 
     def compute_transition_probs(self, **kwargs: ScalarFloat) -> FloatND:
         n_points = self.n_points
-        n_std = kwargs["n_std"]
-        p1, mu1, sigma1 = kwargs["p1"], kwargs["mu1"], kwargs["sigma1"]
-        mu2, sigma2 = kwargs["mu2"], kwargs["sigma2"]
-
-        mean_eps = p1 * mu1 + (1 - p1) * mu2
-        std_eps = jnp.sqrt(
-            _mixture_variance(p1=p1, mu1=mu1, sigma1=sigma1, mu2=mu2, sigma2=sigma2)
-        )
-        # Distances from the mean, which are exactly zero without any variance.
-        nodes = jnp.linspace(-n_std * std_eps, n_std * std_eps, n_points)
+        law = {name: value for name, value in kwargs.items() if name != "n_std"}
         row = tauchen_mixture_row(
-            nodes=nodes,
+            nodes=self.compute_gridpoints(**kwargs),
             from_value=0.0,
             mu=0.0,
             rho=0.0,
-            p1=p1,
-            mu1=mu1 - mean_eps,
-            sigma1=sigma1,
-            mu2=mu2 - mean_eps,
-            sigma2=sigma2,
+            **law,
         )
         return jnp.full((n_points, n_points), fill_value=row)
 
@@ -488,11 +478,7 @@ class TauchenAR1Process(_AR1Process):
         # Denominator is sigma (innovation std), not std_y (unconditional std),
         # because the conditional distribution y_{t+1} | y_t has variance sigma^2.
         cdf_vals = cdf((midpoints[None, :] - rho * nodes[:, None]) / sigma)
-        first_col = cdf_vals[:, :1]
-        last_col = 1 - cdf_vals[:, -1:]
-        return jnp.concatenate(
-            [first_col, jnp.diff(cdf_vals, axis=1), last_col], axis=1
-        )
+        return jax.vmap(_row_from_edge_cdf)(cdf_vals)
 
     def transition_row_at(
         self, *, from_value: ScalarFloat, **kwargs: ScalarFloat
@@ -643,10 +629,16 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
     def _innovation_is_certain(
         self, law: frozendict[ParameterName, float | FloatND | IntND]
     ) -> bool:
-        """Whether the mixture's parameters are known and give it no variance."""
+        """Whether the mixture's parameters are known and give it no variance.
+
+        The variance is computed in the precision of the nodes, so parameters that
+        are equal there count as equal wherever they come from.
+        """
         names = ("p1", "mu1", "sigma1", "mu2", "sigma2")
+        dtype = canonical_float_dtype()
         return all(name in law for name in names) and bool(
-            _mixture_variance(**{name: float(law[name]) for name in names}) == 0
+            _mixture_variance(**{name: jnp.asarray(law[name], dtype) for name in names})
+            == 0
         )
 
     def compute_gridpoints(self, **kwargs: ScalarFloat) -> Float1D:
@@ -677,8 +669,8 @@ class TauchenNormalMixtureAR1Process(_AR1Process):
     ) -> Float1D:
         """Return the law's transition row from any current value, on the nodes.
 
-        Each node's bin reaches half a step to either side, the first and last
-        bins open, as in `compute_transition_probs`.
+        Each node's bin reaches to the midpoints with its neighbours, the first and
+        last bins open, as in `compute_transition_probs`.
         """
         law = {name: value for name, value in kwargs.items() if name != "n_std"}
         return tauchen_mixture_row(
