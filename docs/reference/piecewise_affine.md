@@ -66,7 +66,9 @@ independent grid-search comparisons and is not the default.
 `NBEGM` solves the threshold of a jump with the budget of the declared side, while a
 simulation evaluates the function as written. If the two disagree, the solution at a
 grid point on the jump is wrong. The solver validation evaluates each schedule at its
-jumps and raises an error that names the side to declare. It runs only when
+jumps and raises an error that names the side to declare. It says nothing if the jump is
+not larger than the change of the schedule from one floating-point number to the next,
+because the sides cannot be told apart then. It runs only when
 `NBEGM(probe_schedule=...)` is `"first_solve"` or `"every_solve"`; the default is
 `"never"`.
 

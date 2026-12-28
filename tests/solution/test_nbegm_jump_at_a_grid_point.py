@@ -170,6 +170,7 @@ def _model(
     probe_failure: Literal["reject", "assume_declared"] = "reject",
     highest_savings: float = 26.0,
     helpers: frozendict[str, UserFunction] = _NO_HELPERS,
+    next_liquid: UserFunction = _next_liquid,
 ) -> Model:
     liquid = LinSpacedGrid(start=start, stop=_STOP, n_points=_N_LIQUID)
     labels = DiscreteGrid(category_class=_Label)
@@ -184,7 +185,7 @@ def _model(
         states={"liquid": liquid} | ({"kind": labels} if has_state else {}),
         actions={"consumption": LinSpacedGrid(start=0.005, stop=26.0, n_points=50)}
         | ({"work": labels} if has_action else {}),
-        state_transitions={"liquid": _next_liquid}
+        state_transitions={"liquid": next_liquid}
         | ({"kind": {"working": lcm.fixed_transition("kind")}} if has_state else {}),
         functions={
             "utility": utilities[further_axis],
@@ -651,3 +652,167 @@ def test_a_node_gets_the_side_that_its_rounded_derived_variable_has(
     np.testing.assert_allclose(
         got, _last_value(cash=liquid + _INCOME + transfer), atol=1e-4
     )
+
+
+def test_the_lowest_node_keeps_the_side_that_its_rounded_derived_variable_has() -> None:
+    """The budget of the narrow interval at the lowest node is read on the node's side.
+
+    The jump lies a few floating-point steps above the lowest node, and the derived
+    variable halfway to it already rounds to the threshold.
+    """
+    dtype = canonical_float_dtype()
+    liquid = _liquid_nodes(start=1.0)
+    step = np.spacing(dtype(16.0))
+    shift = dtype(16.0) + step
+    limit = dtype(17.0) + 2 * step
+    assert liquid[0] + shift < limit
+    assert dtype(1.0) + step / 2 + shift == limit
+    got = _solved(
+        model=_model(
+            budget=_resources_with_transfer,
+            further_axis="state",
+            helpers=frozendict({"gross": _gross, "transfer": _transfer}),
+        ),
+        params={
+            "discount_factor": _DISCOUNT,
+            "working": {
+                "gross": {"rate": 1.0, "shift": float(shift)},
+                "transfer": {"limit": float(limit), "amount": 4.0},
+            },
+        },
+    )
+    transfer = np.where(liquid + shift >= limit, 4.0, 0.0)
+    np.testing.assert_allclose(
+        got, _last_value(cash=liquid + _INCOME + transfer), atol=1e-4
+    )
+
+
+@lcm.piecewise_affine(
+    output="transfer",
+    variable="gross",
+    breakpoints=(lcm.affine_breakpoint(threshold="limit", kind="jump"),),
+)
+def _steep_transfer(*, gross: FloatND, limit: float, steepness: float) -> FloatND:
+    return steepness * (gross - limit) - jnp.where(gross >= limit, 1.0, 0.0)
+
+
+def _resources_with_scaled_transfer(
+    *, liquid: ContinuousState, transfer: FloatND, scale: float
+) -> FloatND:
+    return liquid + _INCOME + scale * transfer
+
+
+def test_the_check_of_the_sides_accepts_a_jump_as_large_as_one_step_of_the_slope() -> (
+    None
+):
+    """The check does not mistake the slope of the schedule for a wrong side.
+
+    The transfer rises by one from one floating-point number to the next and falls by
+    one at the jump, so its value at the threshold equals the one just below.
+    """
+    cut = 2.5
+    step = float(np.spacing(canonical_float_dtype()(cut)))
+    params = {
+        "discount_factor": _DISCOUNT,
+        "working": {
+            "gross": {"rate": 1.0, "shift": 0.0},
+            "transfer": {"limit": cut, "steepness": 1.0 / step},
+            "resources": {"scale": step},
+        },
+    }
+    got = _solved(
+        model=_model(
+            budget=_resources_with_scaled_transfer,
+            further_axis="state",
+            probe_schedule="every_solve",
+            highest_savings=_STOP,
+            helpers=frozendict({"gross": _gross, "transfer": _steep_transfer}),
+        ),
+        params=params,
+    )
+    cash = _liquid_nodes(start=1.0).astype(float) * 2.0 + _INCOME - cut
+    expected = _last_value(cash=cash, highest_savings=_STOP)
+    np.testing.assert_allclose(got, expected, atol=1e-4)
+
+
+def _next_liquid_halved_below_cut(
+    *, savings: ContinuousState, liquid: ContinuousState, return_cut: float
+) -> ContinuousState:
+    return jnp.where(liquid >= return_cut, savings, 0.5 * savings)
+
+
+@pytest.mark.parametrize("position", ["inner node", "last node"])
+def test_a_law_that_changes_at_the_jump_uses_affordable_savings_only(
+    position: str,
+) -> None:
+    """A jump one float below a grid point does not make unaffordable savings a choice.
+
+    The return on savings changes at the jump as well, so each side has a continuation
+    of its own.
+    """
+    liquid = _liquid_nodes(start=1.0)
+    cut = _shifted(node=liquid[_NODE_POSITIONS[position]], shift=-1)
+    got = _solved(
+        model=_model(
+            budget=_budget(kinds=("jump",), sides=("above",)),
+            further_axis="state",
+            next_liquid=_next_liquid_halved_below_cut,
+        ),
+        params={
+            "discount_factor": _DISCOUNT,
+            "working": {
+                "next_liquid": {"return_cut": cut},
+                "resources": {
+                    "cut": cut,
+                    "size": -2.0,
+                    "second_cut": 0.0,
+                    "second_size": 0.0,
+                    "third_cut": 0.0,
+                },
+            },
+        },
+    )
+    cash = _cash(liquid=liquid, kinds=("jump",), sides=("above",), cut=cut, size=-2.0)
+    savings = np.linspace(1.0, 26.0, 25_001)
+    share = np.where(liquid >= cut, 1.0, 0.5)[:, None]
+    consumption = cash[:, None] - savings
+    expected = np.where(
+        consumption > 0.0,
+        np.log(np.maximum(consumption, 1e-300))
+        + _DISCOUNT * _BEQUEST_SLOPE * share * savings,
+        -np.inf,
+    ).max(axis=1)
+    np.testing.assert_allclose(got, expected, atol=1e-4)
+
+
+@pytest.mark.parametrize("cut", [1.75, 2.77, 5.005])
+@pytest.mark.parametrize("size", [1.4, -1.4])
+def test_simulated_savings_up_to_a_jump_end_on_the_side_that_pays(
+    *, size: float, cut: float
+) -> None:
+    """Rounding of consumption does not carry a saver across the jump.
+
+    The simulation computes savings as resources minus consumption. Whoever saves up to
+    the jump has to reach the side with the higher budget.
+    """
+    model = _model(
+        budget=_budget(kinds=("jump",), sides=("above",)), further_axis="state"
+    )
+    n_agents = 400
+    panel = model.simulate(
+        params=_params(cut=cut, size=size),
+        initial_conditions={
+            "liquid": jnp.linspace(1.3, 19.7, n_agents),
+            "kind": jnp.zeros(n_agents, dtype=jnp.int32),
+            "age": jnp.zeros(n_agents),
+            "regime_id": jnp.full(n_agents, RegimeId.working, dtype=jnp.int32),
+        },
+        log_level="off",
+        seed=0,
+        use_categorical_codes=True,
+    ).to_dataframe()
+    reached = panel.loc[panel["period"] == 1, "liquid"].to_numpy()
+    threshold = canonical_float_dtype()(cut)
+    at_the_jump = reached[np.abs(reached - threshold) < 1e-3]
+    assert at_the_jump.size > 0
+    assert np.all(at_the_jump >= threshold if size > 0.0 else at_the_jump < threshold)

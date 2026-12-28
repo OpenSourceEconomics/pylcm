@@ -118,9 +118,11 @@ def probe_selected_threshold(
 
 
 def probe_threshold_and_neighbours(*, threshold: ScalarFloat) -> Float1D:
-    """Stack the last value below a threshold, the threshold, and the first above."""
+    """Stack the two last values below a threshold, itself, and the two first above."""
+    below = -next_liquid_above(-threshold)
+    above = next_liquid_above(threshold)
     return jnp.stack(
-        [-next_liquid_above(-threshold), threshold, next_liquid_above(threshold)]
+        [-next_liquid_above(-below), below, threshold, above, next_liquid_above(above)]
     )
 
 

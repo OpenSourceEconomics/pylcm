@@ -4864,8 +4864,11 @@ def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
 ) -> tuple[tuple[_NBEGMSource, float, float, float] | None, M]:
     """Find a jump whose threshold the schedule puts on the undeclared side.
 
-    The schedule is evaluated at the threshold and at the next value on each side.
-    Its value at the threshold belongs to the side it is closer to.
+    The schedule is evaluated at the threshold and at the next two values on each side.
+    The two values on the declared side tell how much the schedule moves from one
+    floating-point number to the next. Only a value at the threshold that is further
+    from the declared side than that, and closer to the other side, contradicts the
+    declaration.
 
     Returns:
         The jump, its threshold, the schedule's value there and its value on the
@@ -4925,7 +4928,7 @@ def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
                 materializer=materializer,
             )
             thresholds.append(float(threshold))
-            first, _, last = jax.device_get(points).tolist()
+            first, _, _, _, last = jax.device_get(points).tolist()
             neighbours.append((first, last))
             values.append(jax.device_get(at_points).tolist())
         for position, source in enumerate(schedule.jumps):
@@ -4940,18 +4943,19 @@ def _find_jump_on_other_side[M: DatedGenerationMaterializer | None](
                 for other, threshold in zip(schedule.jumps, thresholds, strict=True)
             ):
                 continue
-            below, at_threshold, above = values[position]
+            beyond_below, below, at_threshold, above, beyond_above = values[position]
             if not all(math.isfinite(value) for value in values[position]):
                 raise ValueError("non-finite value next to a threshold")
-            declared, undeclared = (
-                (below, above) if source.equality_owner == "below" else (above, below)
+            declared, beyond_declared, undeclared = (
+                (below, beyond_below, above)
+                if source.equality_owner == "below"
+                else (above, beyond_above, below)
             )
-            is_a_jump = abs(above - below) > tolerance * max(
+            distance = abs(at_threshold - declared)
+            within_side = 2.0 * abs(declared - beyond_declared) + tolerance * max(
                 1.0, abs(above), abs(below)
             )
-            if is_a_jump and abs(at_threshold - undeclared) < abs(
-                at_threshold - declared
-            ):
+            if distance > within_side and distance > abs(at_threshold - undeclared):
                 return (
                     (source, thresholds[position], at_threshold, declared),
                     materializer,
@@ -7744,7 +7748,7 @@ def _cell_breakpoint(
     )
 
 
-# How many units of the liquid law's rounding error to step past a cliff, and the
+# How many units of rounding error to step past a cliff, and the
 # largest share of the distance to a neighbouring cliff's preimage that step may
 # consume.
 _CLIFF_MARGIN_ROUNDINGS = 4.0
@@ -7756,6 +7760,7 @@ def cliff_target_margin(
     s_star: FloatND,
     slope: FloatND,
     intercept: FloatND,
+    highest_savings: FloatND,
     dtype: DTypeLike,
 ) -> tuple[FloatND, FloatND]:
     """Return the savings steps that land just below and just above each cliff.
@@ -7768,6 +7773,10 @@ def cliff_target_margin(
     a margin scaled by `|s_star|` alone is both wrong in scale (it ignores the
     intercept) and precision-dependent in relative size.
 
+    A simulation recovers savings as resources minus consumption, which rounds by about
+    `eps` times resources. The highest savings node stands for their size, so that the
+    step clears this rounding as well.
+
     Each step is also capped at a share of the distance to the next preimage on its
     own side, so it stays inside the interval between two cliffs however narrow that
     is, while the steps out of the interval keep their full size. Preimages that
@@ -7777,14 +7786,16 @@ def cliff_target_margin(
         s_star: Savings preimage of each jump, shape `(n_jumps,)`.
         slope: Slope of the savings-form liquid law.
         intercept: Intercept of the savings-form liquid law.
+        highest_savings: Highest node of the savings grid.
         dtype: Floating dtype the solve runs in.
 
     Returns:
         Per-jump steps down and up, each of the shape of `s_star`.
 
     """
-    rounding = jnp.finfo(dtype).eps * (jnp.abs(slope * s_star) + jnp.abs(intercept))
-    margin = _CLIFF_MARGIN_ROUNDINGS * rounding / jnp.abs(slope)
+    in_law = (jnp.abs(slope * s_star) + jnp.abs(intercept)) / jnp.abs(slope)
+    rounding = jnp.finfo(dtype).eps * (in_law + jnp.abs(highest_savings))
+    margin = _CLIFF_MARGIN_ROUNDINGS * rounding
     distance = s_star[None, :] - s_star[:, None]
     gap_below = jnp.min(jnp.where(distance < 0.0, -distance, jnp.inf), axis=-1)
     gap_above = jnp.min(jnp.where(distance > 0.0, distance, jnp.inf), axis=-1)
@@ -8010,7 +8021,11 @@ def _cliff_targets_at_node(
     )
     s_star = (jumps - intercept) / slope
     step_down, step_up = cliff_target_margin(
-        s_star=s_star, slope=slope, intercept=intercept, dtype=dtype
+        s_star=s_star,
+        slope=slope,
+        intercept=intercept,
+        highest_savings=savings_grid[-1],
+        dtype=dtype,
     )
     candidates = jnp.stack([s_star - step_down, s_star + step_up], axis=-1).reshape(-1)
     valid = (
