@@ -2748,8 +2748,8 @@ _CURRENT_IID_ADAPTER_MUTATIONS = (
     (
         "omit_replay_status",
         "src/_lcm/current_iid.py",
-        "return index, value, physical, ~valid",
-        "return index, value, physical, False",
+        "return *decision, physical, ~valid",
+        "return *decision, physical, False",
     ),
     (
         "omit_publication_status",

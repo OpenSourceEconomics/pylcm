@@ -34,6 +34,13 @@ class FactoredGridSearch(GridSearch):
     """Whether to log each regime's planning and admission (`lcm` logger, INFO)."""
 
     def __post_init__(self) -> None:
+        if self.action_refinement_steps:
+            msg = (
+                "FactoredGridSearch does not take `action_refinement_steps`: its "
+                "plan evaluates the actions on their grids only. Use GridSearch to "
+                "improve continuous actions between the grid's points."
+            )
+            raise ValueError(msg)
         if self.lottery_contraction:
             # the plan takes expectations where the rules allow: GridSearch's
             # contraction has no effect on the solve

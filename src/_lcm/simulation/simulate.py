@@ -165,7 +165,10 @@ from _lcm.simulation.program_arguments import (
     policy_rank_arguments,
     process_node_arguments,
 )
-from _lcm.simulation.program_types import SimulationProgramExecutor
+from _lcm.simulation.program_types import (
+    SimulationProgramExecutor,
+    split_refined_actions,
+)
 from _lcm.simulation.programs import (
     budgeted_simulation_programs_ready,
     forward_regimes_by_period,
@@ -2947,12 +2950,15 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
         ) -> tuple[
             IntND,
             FloatND,
+            frozendict[ActionName, FloatND],
             int,
             frozendict[str, FloatND | IntND],
             SimulationMemory | None,
         ]:
             """Decide on the grid; return the decision, its draws and the memory.
 
+            The decision is the grid action's index, the value and the continuous
+            actions the solver improved between the points of their grids.
             The draws are this decision's physical current IID draws, or `shocks`
             unchanged when the regime draws none.
             """
@@ -3017,6 +3023,11 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 ),
                 memory=memory,
             )
+            decision_outputs, refined = split_refined_actions(
+                outputs=tree_tuple(decision_outputs),
+                program=regime.simulation.programs.decision[period],
+            )
+            refined = mapping_of(value=refined, leaf=jax.Array)
             if regime.simulation.current_iid_draw_plan is not None:
                 # Runtime-bound records, when declared, follow the replay tuple.
                 if not isinstance(decision_outputs, tuple) or len(
@@ -3066,6 +3077,11 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     n_agents=n_chunk_agents,
                     memory=memory,
                 )
+                for name, action in refined.items():
+                    row_actions, memory = chunk_operations.broadcast_value(
+                        value=action, n_agents=n_chunk_agents, memory=memory
+                    )
+                    refined |= {name: row_actions}
             if accepted is not None:
                 # An agent the policy read decided is never an empty grid row.
                 indices = jnp.where(accepted, jnp.maximum(indices, 0), indices)
@@ -3075,7 +3091,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 arguments=frozendict({"indices": indices, "in_regime": in_regime}),
                 agent_arg_names=("indices", "in_regime"),
             )
-            return indices, values, int(first_empty.item()), shocks, memory
+            return indices, values, refined, int(first_empty.item()), shocks, memory
 
         # Policy-first: a plain DC-EGM or NB-EGM regime decides from its
         # published policy, and the dense grid argmax runs only if some
@@ -3131,7 +3147,14 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
             V_arr = _egm_value_with_member_axis(value=V_arr, regime=regime)
             nested_fallback = None
         else:
-            indices_optimal_actions, V_arr, empty_row, current_shocks, memory = decide(
+            (
+                indices_optimal_actions,
+                V_arr,
+                refined_actions,
+                empty_row,
+                current_shocks,
+                memory,
+            ) = decide(
                 space=state_action_space,
                 in_regime=agent_ids_in_regime,
                 accepted=policy_accepted,
@@ -3201,6 +3224,7 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                     (
                         indices_optimal_actions,
                         V_arr,
+                        refined_actions,
                         empty_row,
                         current_shocks,
                         memory,
@@ -3236,8 +3260,11 @@ def _simulate_regime_in_period(  # noqa: C901, PLR0912, PLR0915
                 if indices_optimal_actions.ndim
                 else (),
             )
-            optimal_actions = key_by_names(
-                names=state_action_space.action_names, values=action_values
+            optimal_actions = (
+                key_by_names(
+                    names=state_action_space.action_names, values=action_values
+                )
+                | refined_actions
             )
             if isinstance(sim_policy, NestedEGMSimPolicy):
                 (optimal_actions, V_arr, nested_fallback), memory = (

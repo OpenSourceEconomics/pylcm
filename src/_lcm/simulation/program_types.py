@@ -23,7 +23,9 @@ from _lcm.execution.core_program import (
 )
 from _lcm.execution.output_layout import OutputRoleTree
 from _lcm.simulation.agent_groups import AgentGroupingRoute
-from _lcm.typing import PytreeValue, RegimeName, StateOrActionName
+from _lcm.simulation.output_types import tree_tuple
+from _lcm.typing import ActionName, PytreeValue, RegimeName, StateOrActionName
+from _lcm.utils.containers import key_by_names
 from lcm.typing import ReferenceName
 
 # Planner name of the per-agent axis every simulation program tiles.
@@ -42,6 +44,9 @@ GATE_ROUTE_PROGRAM = "simulate_gate_route"
 # What one leaf of a simulation program's output publishes.
 ACTION_INDEX = "action_index"
 DECISION_VALUE = "decision_value"
+# A continuous action the solver improved between the points of its grid; the role
+# is this prefix and the action's name.
+REFINED_ACTION_PREFIX = "refined_action:"
 ACTION_VALUES = "action_values"
 ACTION_FEASIBILITY = "action_feasibility"
 FLOW_UTILITY = "flow_utility"
@@ -50,6 +55,9 @@ OBJECTIVE_PROFILE = "objective_profile"
 CONDITIONAL_VALUE = "conditional_value"
 CHOICE_PROBABILITIES = "choice_probabilities"
 CONDITIONAL_ACTION_INDEX = "conditional_action_index"
+
+# A decision publishes its index and value first.
+_N_DECISION_LEAVES = 2
 
 # What every policy-lookup program publishes after its own outputs: the kernel's
 # parts over the action product.
@@ -198,6 +206,26 @@ class SimulationPrograms:
         if self.grouping is None or not self.type_local_decision:
             return self.decision
         return frozendict({**self.decision, **self.type_local_decision})
+
+
+def split_refined_actions[Leaf](
+    *, outputs: tuple[Leaf, ...], program: CoreProgram
+) -> tuple[tuple[Leaf, ...], frozendict[ActionName, Leaf]]:
+    """Separate the refined continuous actions from a decision's other outputs.
+
+    They follow the decision's index and value. Without them, `outputs` comes back
+    unchanged beside an empty mapping.
+    """
+    names = tuple(
+        role.removeprefix(REFINED_ACTION_PREFIX)
+        for role in tree_tuple(program.output_roles)
+        if isinstance(role, str) and role.startswith(REFINED_ACTION_PREFIX)
+    )
+    stop = _N_DECISION_LEAVES + len(names)
+    return (
+        (*outputs[:_N_DECISION_LEAVES], *outputs[stop:]),
+        key_by_names(names=names, values=outputs[_N_DECISION_LEAVES:stop]),
+    )
 
 
 def transition_output_roles(

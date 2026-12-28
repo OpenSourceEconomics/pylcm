@@ -24,6 +24,7 @@ from lcm import (
     fixed_transition,
 )
 from lcm.execution import ExecutionConfig
+from lcm.solvers import GridSearch
 from tests.simulation.test_independent_outer_cohorts import (
     _Kind,
     _next_regime,
@@ -33,13 +34,15 @@ from tests.simulation.test_independent_outer_cohorts import (
     _utility_working,
 )
 
+_DEFAULT_SOLVER = GridSearch()
+
 pytestmark = pytest.mark.skipif(
     jax.default_backend() != "cpu" or jax.device_count() != 8,
     reason="Requires an isolated eight-device CPU process",
 )
 
 
-def _model(*, devices: tuple[int, ...]) -> Model:
+def _model(*, devices: tuple[int, ...], solver: GridSearch = _DEFAULT_SOLVER) -> Model:
     """Keep economic grids and state order identical in both placements."""
     return Model(
         regimes={
@@ -48,6 +51,7 @@ def _model(*, devices: tuple[int, ...]) -> Model:
                 actions={"consumption": LinSpacedGrid(start=1, stop=3, n_points=3)},
                 functions={"utility": _utility_working},
                 state_transitions={"wealth": _next_wealth},
+                solver=solver,
             ),
             "retired": Regime(
                 states={"wealth": LinSpacedGrid(start=1, stop=40, n_points=4)},
@@ -184,3 +188,34 @@ def test_three_device_solve_simulates_on_eight_devices(
     for original, snapshot in (*originals.values(), *engine_originals.values()):
         assert not original.is_deleted()
         np.testing.assert_array_equal(np.asarray(original), snapshot)
+
+
+def test_refined_actions_do_not_depend_on_the_devices() -> None:
+    """The search between grid points gives the same panel on one and eight devices."""
+    initial = {
+        "wealth": np.arange(20, 36, dtype=float) / 3,
+        "age": np.zeros(16),
+        "kind": np.arange(16, dtype=np.int32) % 3,
+        "regime_id": np.zeros(16, dtype=np.int32),
+    }
+    frames = [
+        _model(devices=devices, solver=solver)
+        .simulate(
+            params={"discount_factor": 0.5},
+            initial_conditions=initial,
+            log_level="off",
+            seed=0,
+        )
+        .to_dataframe()
+        for devices, solver in (
+            (tuple(range(8)), GridSearch(action_refinement_steps=6)),
+            ((0,), GridSearch(action_refinement_steps=6)),
+            ((0,), _DEFAULT_SOLVER),
+        )
+    ]
+    pd.testing.assert_frame_equal(frames[0], frames[1], rtol=1e-5)
+    # The control: the search moves some action off its three grid points.
+    refined, grid = (
+        frame["consumption"].dropna().to_numpy(dtype=float) for frame in frames[1:]
+    )
+    assert np.any(refined != grid)

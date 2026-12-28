@@ -76,9 +76,17 @@ type CurrentIIDMaxOutput = tuple[FloatND, BoolND, ScalarBool]
 # What a cell reducer returns before the current law wraps it: each member's
 # value with the dissolution flag, or the chosen action's index with the values.
 type CellMaxOutput = tuple[FloatND, BoolND] | BoundedResult[tuple[FloatND, BoolND]]
-type CellArgmaxOutput = tuple[IntND, FloatND] | BoundedResult[tuple[IntND, FloatND]]
+# Refined continuous actions, where the regime declares them, follow the values.
+type CellArgmaxOutput = (
+    tuple[IntND, FloatND, *tuple[FloatND, ...]]
+    | BoundedResult[tuple[IntND, FloatND, *tuple[FloatND, ...]]]
+)
 type CurrentIIDDrawOutput = tuple[
-    IntND, FloatND, frozendict[ShockName, FloatND | IntND], ScalarBool
+    IntND,
+    FloatND,
+    *tuple[FloatND, ...],
+    frozendict[ShockName, FloatND | IntND],
+    ScalarBool,
 ]
 type NodeOperands = frozendict[
     ShockGroupName, frozendict[str, FloatND | frozendict[ShockName, IntND]]
@@ -414,12 +422,11 @@ def _node_codes(
 
 def _replay_output(
     *,
-    decision: tuple[IntND, FloatND],
+    decision: tuple[IntND, FloatND, *tuple[FloatND, ...]],
     physical: frozendict[ShockName, FloatND | IntND],
     valid: ScalarBool,
 ) -> CurrentIIDDrawOutput:
-    index, value = decision
-    return index, value, physical, ~valid
+    return *decision, physical, ~valid
 
 
 def _draw_base_value(*, key: PRNGKeyND, uniform: bool) -> FloatND:

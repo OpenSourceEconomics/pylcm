@@ -40,7 +40,11 @@ import jax
 import jax.numpy as jnp
 from dags import with_signature
 
-from _lcm.current_iid import CURRENT_IID_KEYS_ARGUMENT, CURRENT_IID_OVERRIDES_ARGUMENT
+from _lcm.current_iid import (
+    CURRENT_IID_KEYS_ARGUMENT,
+    CURRENT_IID_OVERRIDES_ARGUMENT,
+    CellArgmaxOutput,
+)
 from _lcm.dtypes import canonical_float_dtype
 from _lcm.engine import Regime
 from _lcm.execution.core_program import (
@@ -93,6 +97,7 @@ from _lcm.simulation.program_types import (
     GATED_ROLE,
     GATED_ROUTE_MASK,
     LOOKUP_PART_ROLES,
+    REFINED_ACTION_PREFIX,
     ROUTE_PROGRAM,
     TRANSITION_PROGRAM,
     SimulationBuildContext,
@@ -108,6 +113,7 @@ from _lcm.solution.action_reduction import (
     COLLECTIVE_HARD_MAX_REDUCTION,
     CollectiveHardMaxResult,
 )
+from _lcm.solution.action_refinement import ActionRefinement, action_refinement
 from _lcm.solution.action_streaming import (
     build_streaming_collective_max_Q_over_a,
 )
@@ -157,8 +163,9 @@ from lcm.typing import (
 )
 lazy from _lcm.regime_building.max_Q_over_a import _get_extra_param_names
 
+# The index and value, the refined continuous actions if any, then Q, F, U and CE.
 type ActionPartsDecisionOutput = tuple[
-    IntND, FloatND, FloatND, BoolND, FloatND, FloatND
+    IntND, *tuple[FloatND, ...], FloatND, BoolND, FloatND, FloatND
 ]
 
 
@@ -272,6 +279,7 @@ def build_simulation_programs(
                 n_discrete_action_axes=len(space.discrete_actions),
                 members=context.members,
                 pareto_weights=context.pareto_weights,
+                refinement=action_refinement(context=context, Q_and_F=kernel),
             )
             lookup = _decision_with_action_parts(
                 Q_and_F=kernel,
@@ -427,6 +435,11 @@ def _decision_programs(
             output_roles=(
                 ACTION_INDEX,
                 DECISION_VALUE,
+                *_refined_action_roles(
+                    refinement=action_refinement(
+                        context=context, Q_and_F=Q_and_F_functions[period]
+                    )
+                ),
                 *(
                     (
                         frozendict(
@@ -1090,6 +1103,15 @@ def _flatten_agent_integrity[Output: PytreeValue](
     )
 
 
+def _refined_action_roles(*, refinement: ActionRefinement | None) -> tuple[str, ...]:
+    """Name the refined continuous actions a decision publishes after its value."""
+    if refinement is None:
+        return ()
+    return tuple(
+        f"{REFINED_ACTION_PREFIX}{name}" for name in refinement.continuous_action_names
+    )
+
+
 def _decision_body(
     *,
     Q_and_F: QAndFFunction,
@@ -1124,6 +1146,7 @@ def _decision_body(
             action_width_keyword=action_width_keyword,
             members=context.members,
             pareto_weights=context.pareto_weights,
+            refinement=action_refinement(context=context, Q_and_F=Q_and_F),
         ),
         args=[
             "next_regime_to_V_arr",
@@ -1144,11 +1167,6 @@ def _decision_body(
     )
 
 
-# What the dense decision with its parts publishes, in the order its body
-# returns them: the decision's own pair, then each part over the action product.
-ACTION_VALUES_OUTPUT_ROLES = (ACTION_INDEX, DECISION_VALUE, *ACTION_PARTS_ROLES)
-
-
 def _lookup_body_and_roles(
     *,
     Q_and_F: QAndFFunction,
@@ -1156,6 +1174,7 @@ def _lookup_body_and_roles(
     n_discrete_action_axes: int,
     members: tuple[str, ...],
     pareto_weights: ParetoWeights,
+    refinement: ActionRefinement | None,
 ) -> tuple[Callable[..., Callable[..., PytreeValue]], tuple[str, ...]]:
     """Return the lookup body for one kernel and the roles it publishes, in order."""
     match has_objective_profile(Q_and_F=Q_and_F), has_taste_shocks:
@@ -1194,8 +1213,14 @@ def _lookup_body_and_roles(
                     _DecisionWithActionParts,
                     members=members,
                     pareto_weights=pareto_weights,
+                    refinement=refinement,
                 ),
-                ACTION_VALUES_OUTPUT_ROLES,
+                (
+                    ACTION_INDEX,
+                    DECISION_VALUE,
+                    *_refined_action_roles(refinement=refinement),
+                    *ACTION_PARTS_ROLES,
+                ),
             )
 
 
@@ -1424,8 +1449,17 @@ class _DecisionWithActionParts:
     pareto_weights: ParetoWeights
     """The regime's Pareto weight evaluator."""
 
+    refinement: ActionRefinement | None = dataclasses.field(
+        default=None, metadata={"fingerprint_omit_if_default": True}
+    )
+    """The search between grid points around the winner, or `None`."""
+
     def __call__(self, **kwargs: PytreeValue) -> ActionPartsDecisionOutput:
-        """Return the chosen flat index, its value, and `Q`, `F`, `U` and `CE`."""
+        """Return the chosen flat index, its value, and `Q`, `F`, `U` and `CE`.
+
+        With a refinement, the value is the one at the refined continuous actions,
+        which follow it.
+        """
         parts = self.parts(**kwargs)
         # The argmax takes the parts' keyword arguments, which arrive as pytrees.
         decision = cast(
@@ -1437,7 +1471,12 @@ class _DecisionWithActionParts:
             ),
         )
         index, value = tuple_of(value=decision(**kwargs), leaf=jax.Array, length=2)
-        return index, value, parts.Q, parts.F, parts.U, parts.CE
+        refined: tuple[FloatND, ...] = ()
+        if self.refinement is not None:
+            value, refined = self.refinement(
+                action_id=index, member_values=value, arguments=frozendict(kwargs)
+            )
+        return index, value, *refined, parts.Q, parts.F, parts.U, parts.CE
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True, eq=False)
@@ -1480,13 +1519,22 @@ class _StreamedArgmaxQOverA:
     pareto_weights: ParetoWeights
     """The regime's Pareto weight evaluator."""
 
+    refinement: ActionRefinement | None = dataclasses.field(
+        default=None, metadata={"fingerprint_omit_if_default": True}
+    )
+    """The search between grid points around the winner, or `None`."""
+
     def __call__(
         self,
         *,
         next_regime_to_V_arr: frozendict[RegimeName, FloatND],
         **states_actions_params: PytreeValue,
-    ) -> tuple[IntND, FloatND] | BoundedResult[tuple[IntND, FloatND]]:
-        """Return the chosen action's flat identity and every member's value."""
+    ) -> CellArgmaxOutput:
+        """Return the chosen action's flat identity and every member's value.
+
+        With a refinement, the values are those at the refined continuous actions,
+        which follow them; the identity stays the grid point the search started at.
+        """
         block_width = cast("int", states_actions_params[self.action_width_keyword])
         q_and_f_params = {
             name: value
@@ -1502,12 +1550,22 @@ class _StreamedArgmaxQOverA:
             "CollectiveHardMaxResult",
             evaluated.output if isinstance(evaluated, BoundedResult) else evaluated,
         )
-        output = (
-            result.best_global_action_id.astype(jnp.int32),
-            result.best_member_values,
-        )
+        action_id = result.best_global_action_id.astype(jnp.int32)
+        member_values, refined = result.best_member_values, ()
+        if self.refinement is not None:
+            member_values, refined = self.refinement(
+                action_id=action_id,
+                member_values=member_values,
+                arguments=frozendict(
+                    {
+                        "next_regime_to_V_arr": next_regime_to_V_arr,
+                        **states_actions_params,
+                    }
+                ),
+            )
+        output = (action_id, member_values, *refined)
         return (
-            BoundedResult[tuple[IntND, FloatND]](
+            BoundedResult[tuple[IntND, FloatND, *tuple[FloatND, ...]]](
                 output=output,
                 bound_status=evaluated.bound_status,
                 query_status=evaluated.query_status,

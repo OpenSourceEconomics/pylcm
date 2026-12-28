@@ -12,7 +12,7 @@ import functools
 import inspect
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import ClassVar, cast
 
 import jax
@@ -42,6 +42,7 @@ from _lcm.regime_building.Q_and_F import (
     has_action_integrity,
 )
 from _lcm.solution.action_reduction import CollectiveHardMaxResult
+from _lcm.solution.action_refinement import ActionRefinement
 from _lcm.solution.action_streaming import (
     build_partitioned_streaming_max_Q_over_a,
     build_streaming_collective_max_Q_over_a,
@@ -68,9 +69,7 @@ from lcm.typing import BoolND, FloatND, IntND, ReferenceName, ScalarFloat
 TASTE_SHOCK_SCALE_PARAM = "taste_shocks__scale"
 
 type ArgmaxOutput = tuple[IntND, FloatND]
-type BoundedArgmaxOutput = (
-    ArgmaxOutput | BoundedResult[ArgmaxOutput] | CurrentIIDDrawOutput
-)
+type BoundedArgmaxOutput = CellArgmaxOutput | CurrentIIDDrawOutput
 type ActionFunction = Callable[
     ..., tuple[FloatND, BoolND] | BoundedResult[BoundedActionOutput]
 ]
@@ -471,6 +470,7 @@ def get_streaming_max_Q_over_a(
     cell_width_keyword: str | None = None,
     untiled_state_names: tuple[StateName, ...] = (),
     broadcast_state_names: tuple[StateName, ...] = (),
+    refinement: ActionRefinement | None = None,
 ) -> MaxQOverAFunction[BoundedMaxOutput]:
     """Build a hard-max V kernel that streams the action product.
 
@@ -480,7 +480,9 @@ def get_streaming_max_Q_over_a(
     binds that width before tracing. For each state cell, the fixed-cell reducer
     evaluates actions in canonical C order and publishes each member's value at
     one shared winner plus the empty-feasible-set flag. Ordinary
-    states use the existing state productmap. Fixed distributed states retain the
+    states use the existing state productmap. With `refinement`, each cell then
+    improves the winner's continuous actions between the grid's points and publishes
+    the values there. Fixed distributed states retain the
     dense route's access pattern. Supply `co_map_target_states` to validate
     the current position of each state on each continuation leaf.
     """
@@ -518,6 +520,7 @@ def get_streaming_max_Q_over_a(
             pareto_weights=pareto_weights,
             q_and_f_arg_names=frozenset(inspect.signature(Q_and_F).parameters),
             action_width_keyword=action_width_keyword,
+            refinement=refinement,
         ),
         args=[
             "next_regime_to_V_arr",
@@ -609,6 +612,11 @@ class _StreamedMaxQOverA:
     action_width_keyword: str
     """Name of the planner-bound static action-block width in the call."""
 
+    refinement: ActionRefinement | None = field(
+        default=None, metadata={"fingerprint_omit_if_default": True}
+    )
+    """The search between grid points around the winner, or `None`."""
+
     def __call__(
         self,
         *,
@@ -621,7 +629,7 @@ class _StreamedMaxQOverA:
             action_names=self.action_names,
             block_width=cast("int", states_actions_params[self.action_width_keyword]),
             members=self.members,
-            publishes_identity=False,
+            publishes_identity=self.refinement is not None,
             weights=_evaluate_pareto_weights(
                 pareto_weights=self.pareto_weights,
                 states_actions_params=frozendict(states_actions_params),
@@ -631,16 +639,25 @@ class _StreamedMaxQOverA:
             next_regime_to_V_arr=next_regime_to_V_arr,
             **_arguments_named(self.q_and_f_arg_names, **states_actions_params),
         )
-        if isinstance(collective_result, BoundedResult):
-            result = collective_result.output
-            return BoundedResult(
-                output=(result.best_member_values, ~result.any_feasible),
-                bound_status=collective_result.bound_status,
-                query_status=collective_result.query_status,
+        result = (
+            collective_result.output
+            if isinstance(collective_result, BoundedResult)
+            else collective_result
+        )
+        member_values = result.best_member_values
+        if self.refinement is not None:
+            member_values, _ = self.refinement(
+                action_id=result.best_global_action_id,
+                member_values=member_values,
+                arguments=frozendict(
+                    {
+                        "next_regime_to_V_arr": next_regime_to_V_arr,
+                        **states_actions_params,
+                    }
+                ),
             )
-        return (
-            collective_result.best_member_values,
-            ~collective_result.any_feasible,
+        return _with_bound_summary(
+            evaluated=collective_result, output=(member_values, ~result.any_feasible)
         )
 
 

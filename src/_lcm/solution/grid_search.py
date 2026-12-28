@@ -22,11 +22,12 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import cast
+from typing import Annotated, cast
 
 import jax
 import jax.numpy as jnp
 from beartype import beartype
+from beartype.vale import Is
 from dags import with_signature
 
 from _lcm.beartype_conf import REGIME_CONF
@@ -108,7 +109,7 @@ from _lcm.typing import (
 )
 from _lcm.utils.containers import by_position
 from lcm._solver_api.capabilities import SolverExecutionCapabilities
-from lcm.exceptions import ExecutionPlanningError
+from lcm.exceptions import ExecutionPlanningError, ModelInitializationError
 from lcm.solver_api import KernelOutput
 from lcm.typing import (
     FloatND,
@@ -129,6 +130,7 @@ lazy from _lcm.regime_building.max_Q_over_a import (
     get_streaming_max_Q_over_a,
 )
 lazy from _lcm.regime_building.Q_and_F import has_objective_profile, runtime_bound_specs
+lazy from _lcm.solution.action_refinement import action_refinement
 lazy from _lcm.solution.landing_counts import (
     LandingCountedGridSearch,
     fail_on_reached_landings,
@@ -215,10 +217,38 @@ def _co_map_target_states(
     return frozendict({name: target_info[name].state_names for name in target_regimes})
 
 
+# `True` is an `int`, but it is not a number of steps.
+type _StepCount = Annotated[
+    int, Is[lambda steps: not isinstance(steps, bool) and steps >= 0]
+]
+
+
 @beartype(conf=REGIME_CONF)
 @dataclass(frozen=True, kw_only=True)
 class GridSearch(Solver):
     """Grid-search solver over the full state-action product (the default)."""
+
+    action_refinement_steps: _StepCount = field(
+        default=0, metadata={"fingerprint_omit_if_default": True}
+    )
+    """How many steps improve the continuous actions between the grid's points.
+
+    `0` chooses every action from its grid. With `n` steps, the search over the grid
+    is followed, at each state, by a search between the chosen point of each
+    continuous action and its two neighbours on the grid; discrete actions stay as
+    chosen. Each step halves the distance between the points around the best one, so
+    the last distance is the grid's divided by `2 ** n`. Solve, simulation and
+    `Model.lookup_policy` run the same search. The refined action satisfies the
+    constraints, and its value is never below the grid's: if the search finds
+    nothing better, the grid point stays.
+
+    The search finds the best action between the neighbours if the action value has
+    one peak there. It costs `(2 * n + 3) ** d` more evaluations of the action value
+    at each state, with `d` continuous actions, which are searched jointly.
+
+    Not available with taste shocks, a `Decoupled` aggregator, composition actions,
+    action partitions, or a next state on a grid with `off_grid="raise"`.
+    """
 
     lottery_contraction: bool = False
     """Whether to sum eligible draws into the next-period value once per call.
@@ -338,6 +368,10 @@ class GridSearch(Solver):
         broadcast_extents: dict[_ProgramKey, int] = {}
         result: dict[int, PeriodKernel] = {}
         action_streaming = _classify_action_streaming(context=context)
+        if self.action_refinement_steps:
+            _fail_if_action_refinement_is_unsupported(
+                context=context, action_streaming=action_streaming
+            )
         stream_actions = action_streaming is _ActionStreamingDisposition.STREAMED
         action_partition_mesh = _action_partition_mesh(
             context=context, action_streaming=action_streaming
@@ -469,6 +503,9 @@ class GridSearch(Solver):
                             co_map_target_states=target_states,
                             current_iid_plan=current_iid_plan,
                             action_width_keyword=action_width_keyword,
+                            refinement=action_refinement(
+                                context=context, Q_and_F=Q_and_F
+                            ),
                         )
                         if stream_actions
                         else get_max_Q_over_a(
@@ -727,6 +764,66 @@ def _fail_if_decoupled_route_is_unsupported(
             + "."
         )
         raise ExecutionPlanningError(msg)
+
+
+_REASONS_AGAINST_REFINEMENT: frozendict[_ActionStreamingDisposition, str] = frozendict(
+    {
+        _ActionStreamingDisposition.DENSE_TRIVIAL_ACTION_PRODUCT: (
+            "its actions have one grid point, so there is nothing to search between"
+        ),
+        _ActionStreamingDisposition.DENSE_EV1_NONCANONICAL: (
+            "it has taste shocks, which need the best continuous action for every "
+            "discrete action, not only for the chosen one"
+        ),
+        _ActionStreamingDisposition.DENSE_DECOUPLED: (
+            "its `Decoupled` aggregator chooses with one value and stores another"
+        ),
+        _ActionStreamingDisposition.DENSE_CO_MAP_REFERENCE_CHANNEL: (
+            "it combines a gated edge with a sharded state that never changes"
+        ),
+    }
+)
+
+
+def _fail_if_action_refinement_is_unsupported(
+    *, context: SolverBuildContext, action_streaming: _ActionStreamingDisposition
+) -> None:
+    """Refuse `action_refinement_steps` in a regime it does not cover.
+
+    The search follows the hard maximum over the streamed action product, so every
+    regime that reduces its actions otherwise is refused.
+
+    Raises:
+        ModelInitializationError: The regime is not covered; the reason is named.
+
+    """
+    if not context.state_action_space.continuous_actions:
+        reason = "it has no continuous action"
+    elif any(
+        grid.off_grid == "raise"
+        for step in context.Q_and_F_functions
+        if step < context.solution_reachability.n_steps - 1
+        for target in context.solution_reachability.targets(
+            step=step, source=context.regime_name
+        )
+        for grid in context.regime_to_v_interpolation_info[
+            target
+        ].continuous_states.values()
+    ):
+        reason = (
+            'a next state\'s grid has `off_grid="raise"`, which the solve checks at '
+            "the points of the action grid only"
+        )
+    elif action_streaming in _REASONS_AGAINST_REFINEMENT:
+        reason = _REASONS_AGAINST_REFINEMENT[action_streaming]
+    else:
+        return
+    msg = (
+        f"Regime {context.regime_name!r} cannot use "
+        f"`GridSearch(action_refinement_steps=...)`: {reason}. Leave "
+        "`action_refinement_steps` at 0 in this regime."
+    )
+    raise ModelInitializationError(msg)
 
 
 def _classify_action_streaming(

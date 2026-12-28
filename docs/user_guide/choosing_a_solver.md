@@ -82,6 +82,10 @@ Use `GridSearch` for genuinely coupled multi-dimensional choices, unsupported
 constraints, or any problem whose required structure cannot be declared honestly. It is
 also the baseline against which specialized solutions should be checked.
 
+If the best continuous action lies between two points of its grid,
+`GridSearch(action_refinement_steps=n)` finds it at a much lower cost than a finer grid;
+see [Grid-search action refinement](../reference/solvers.md#grid-search-action-refinement).
+
 GridSearch work still covers the full represented action support. Eligible
 solve-value routes evaluate bounded C-order action blocks. Gated-target continuations
 and edge-reference mappings are declared as exact target artifacts and source argument
@@ -158,7 +162,7 @@ There is no universal break-even point. Benchmark the actual model and device. S
 
 | Solver       | Represents                                                           | Main numerical configuration                              |
 | ------------ | -------------------------------------------------------------------- | --------------------------------------------------------- |
-| `GridSearch` | Broad discrete-continuous problems                                   | No solver-specific fields                                 |
+| `GridSearch` | Broad discrete-continuous problems                                   | Optional search between the action grid's points          |
 | `EGM`        | Smooth one-margin cash-on-hand problem                               | Savings grid                                              |
 | `DCEGM`      | Genuine resources or supported extra dimensions on one liquid margin | Savings grid, envelope, refinement/batching               |
 | `NEGM`       | `DCEGM` inner solve conditional on a finite outer grid               | Inner solver, outer grid, batch size                      |
