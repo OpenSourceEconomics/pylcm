@@ -63,15 +63,17 @@ _INVARIANCE_ULP = 16
 # Period-0, regime `alive`, shape (N_X, N_Z) brute oracle on the repaired
 # `[-6, 30]` wealth domain (`negm_phase0/kinked_toy_oracle.py`). With the grid
 # starting at -6, cell (0, 0) is the deeply credit-constrained `wealth = -6`.
+# An independent NumPy solution on exact nodes gives the same numbers. Zero investment
+# is optimal at (0, 0); it is feasible only if that node is exactly 0.
 _ORACLE_CELLS = {
-    (0, 0): -0.8572114651,
-    (0, 6): -0.2964398156,
-    (6, 0): -0.2601982804,
+    (0, 0): -0.7406228816,
+    (0, 6): -0.2957570684,
+    (6, 0): -0.2574288208,
     (6, 6): -0.1719988446,
     (11, 11): -0.1329429054,
 }
-_ORACLE_SUM = -31.33077128
-_ORACLE_MIN = -0.85721147
+_ORACLE_SUM = -31.03147252
+_ORACLE_MIN = -0.74062288
 _ORACLE_MAX = -0.13294291
 
 # Matched-model geometry shared by the NEGM and brute analogues. The wealth

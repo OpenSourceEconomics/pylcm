@@ -114,7 +114,7 @@ from _lcm.simulation.gated_routing import (
     gated_route_candidates,
     gated_route_delta,
 )
-from _lcm.simulation.host_operations import _HeldObject
+from _lcm.simulation.host_operations import HeldProducer
 from _lcm.simulation.initial_conditions import (
     _initial_own_member,
     build_initial_states,
@@ -233,9 +233,7 @@ from _lcm.typing import (
     ActionName,
     AgeValue,
     ArrayTree,
-    ConstraintFunctionsMapping,
     EconFunctionArg,
-    EconFunctionsMapping,
     FlatParams,
     FlatRegimeParams,
     FootprintTree,
@@ -3849,10 +3847,11 @@ def _fail_if_a_finite_bank_state_is_off_grid(
     sync per regime-period decides whether any agent is off its grid. Returns
     the memory holding the counts.
     """
+    grids = _regime_at_period(regime=regime, period=period).simulation.grids
     checked = tuple(
         (name, jnp.asarray(grid.to_jax()))
         for name in sim_policy.state_names
-        if isinstance(grid := regime.simulation.grids[name], ContinuousGrid)
+        if isinstance(grid := grids[name], ContinuousGrid)
         and not isinstance(grid, _ContinuousStochasticProcess)
     )
     counts: tuple[jax.Array, ...] = ()
@@ -4045,23 +4044,11 @@ def _replay_nested_policy(
     Returns the emitted actions, their value with the regime's member axis and
     the per-agent fallback flag, with the memory holding them.
     """
-    if memory is None:
-        functions, constraints = regime.simulation.feasibility_pools_by_period[period]
-        function = functools.partial(
-            _nested_replay_program,
-            held_regime=_HeldObject(regime),
-            held_functions=_HeldObject(functions),
-            held_constraints=_HeldObject(constraints),
-            held_Q_and_F=_HeldObject(regime.simulation.Q_and_F[period]),
-            action_names=action_names,
-        )
-    else:
-        function = nested_replay_operation(
-            regime=regime, period=period, action_names=action_names
-        )
-    output, memory = run_simulation_producer(
+    output, memory = _run_policy_read(
         memory=memory,
-        function=function,
+        function=nested_replay_operation(
+            regime=regime, period=period, action_names=action_names
+        ),
         arguments=frozendict(
             {
                 "payload": ReplayPayload.from_policy(sim_policy),
@@ -4077,62 +4064,38 @@ def _replay_nested_policy(
                 "passive_nodes": passive_nodes,
             }
         ),
-        owner=None if memory is None else memory.operations,
     )
     actions, value, fallback, evaluated = cast("_NestedReplayOutput", output)
     _validated_canonical_Q(evaluated=evaluated, regime=regime, period=period)
     return (actions, value, fallback), memory
 
 
-@functools.partial(
-    jax.jit,
-    static_argnames=(
-        "held_regime",
-        "held_functions",
-        "held_constraints",
-        "held_Q_and_F",
-        "action_names",
-    ),
-)
-def _nested_replay_program(
+@functools.partial(jax.jit, static_argnames=("held",))
+def _held_program(
+    *, held: HeldProducer, operands: frozendict[str, PytreeValue]
+) -> PytreeValue:
+    """Run a producer unbudgeted, compiled once per producer and operand shape."""
+    return held.function(**operands)
+
+
+def _run_policy_read(
     *,
-    held_regime: _HeldObject,
-    held_functions: _HeldObject,
-    held_constraints: _HeldObject,
-    held_Q_and_F: _HeldObject,
-    payload: ReplayPayload,
-    optimal_actions: frozendict[ActionName, FloatND | IntND],
-    grid_values: FloatND,
-    states: frozendict[StateOrActionName, FloatND | IntND],
-    canonical_states: frozendict[StateName, FloatND | IntND],
-    action_names: tuple[ActionName, ...],
-    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    flat_params: FlatRegimeParams,
-    period: IntND,
-    age: ScalarFloat | ScalarInt,
-    referenced_value_kwargs: QAndFKwargs,
-    passive_nodes: frozendict[StateName, FloatND],
-) -> _NestedReplayOutput:
-    """Unbudgeted `_nested_replay_body`, jitted per regime, functions and `Q_and_F`."""
-    return _nested_replay_body(
-        regime=_with_functions(
-            regime=cast("Regime", held_regime.value),
-            functions=cast("EconFunctionsMapping", held_functions.value),
-            constraints=cast("ConstraintFunctionsMapping", held_constraints.value),
-        ),
-        Q_and_F=cast("QAndFFunction", held_Q_and_F.value),
-        payload=payload,
-        optimal_actions=optimal_actions,
-        grid_values=grid_values,
-        states=states,
-        canonical_states=canonical_states,
-        action_names=action_names,
-        next_regime_to_V_arr=next_regime_to_V_arr,
-        flat_params=flat_params,
-        period=period,
-        age=age,
-        referenced_value_kwargs=referenced_value_kwargs,
-        passive_nodes=passive_nodes,
+    memory: SimulationMemory | None,
+    function: Callable[..., PytreeValue],
+    arguments: frozendict[str, PytreeValue],
+) -> tuple[PytreeValue, SimulationMemory | None]:
+    """Run a policy read as one compiled program, budgeted or not.
+
+    Under a budget it is admitted against current residency like every producer;
+    chunk admission profiles the same producer for each candidate width.
+    """
+    if memory is None:
+        return _held_program(held=HeldProducer(function), operands=arguments), None
+    return run_simulation_producer(
+        memory=memory,
+        function=function,
+        arguments=arguments,
+        owner=memory.operations,
     )
 
 
@@ -4144,12 +4107,9 @@ def nested_replay_operation(
     Equal bindings resolve to one producer identity, so dispatch reuses the
     executable chunk admission profiled.
     """
-    functions, constraints = regime.simulation.feasibility_pools_by_period[period]
     return functools.partial(
         _nested_replay_body,
-        regime=_with_functions(
-            regime=regime, functions=functions, constraints=constraints
-        ),
+        regime=_regime_at_period(regime=regime, period=period),
         Q_and_F=cast("QAndFFunction", regime.simulation.Q_and_F[period]),
         action_names=action_names,
     )
@@ -4159,21 +4119,26 @@ def nested_replay_operation(
 _NO_FUNCTION_NAMES: frozenset[FunctionName] = frozenset()
 
 
-def _with_functions(
-    *,
-    regime: Regime,
-    functions: EconFunctionsMapping,
-    constraints: ConstraintFunctionsMapping,
-) -> Regime:
-    """Return the regime with one period's functions and constraints published.
+def _regime_at_period(*, regime: Regime, period: int) -> Regime:
+    """Return the regime with the grids and functions that hold at `period`.
 
-    The regime publishes its age-specialized functions as they are at its first
-    active age. The replay evaluates them at the simulated period instead.
+    A regime publishes its age-specialized grids and functions as they are at its
+    first active age. Whatever reads a published policy evaluates them at the
+    simulated period instead. A regime without them is returned as it is.
     """
+    simulation = regime.simulation
+    if not (simulation.grids_by_period or simulation.age_specialized_function_names):
+        return regime
+    functions, constraints = simulation.feasibility_pools_by_period[period]
     return replace(
         regime,
         simulation=replace(
-            regime.simulation,
+            simulation,
+            grids=(
+                simulation.grids_by_period[period]
+                if simulation.grids_by_period
+                else simulation.grids
+            ),
             functions=functions,
             constraints=constraints,
             age_specialized_function_names=_NO_FUNCTION_NAMES,
@@ -4364,28 +4329,16 @@ def _read_egm_policy_first(
             "referenced_value_kwargs": frozendict(referenced_value_kwargs),
         }
     )
-    if memory is None:
-        output = _policy_first_program(
-            held_regime=_HeldObject(regime),
-            held_Q_and_F=_HeldObject(regime.simulation.Q_and_F[period]),
+    output, memory = _run_policy_read(
+        memory=memory,
+        function=policy_first_operation(
+            regime=regime,
+            period=period,
             action_names=action_names,
             action_dtypes=dtypes,
-            **operands,
-        )
-    else:
-        # Budgeted: admitted against current residency like every producer.
-        # Chunk admission profiles the same producer for each candidate width.
-        output, memory = run_simulation_producer(
-            memory=memory,
-            function=policy_first_operation(
-                regime=regime,
-                period=period,
-                action_names=action_names,
-                action_dtypes=dtypes,
-            ),
-            arguments=operands,
-            owner=memory.operations,
-        )
+        ),
+        arguments=operands,
+    )
     actions, winner_value, read_ok, evaluated = cast("_PolicyFirstOutput", output)
     _, feasible = _validated_canonical_Q(
         evaluated=evaluated, regime=regime, period=period
@@ -4403,44 +4356,6 @@ type _PolicyFirstOutput = tuple[
 ]
 
 
-@functools.partial(
-    jax.jit,
-    static_argnames=("held_regime", "held_Q_and_F", "action_names", "action_dtypes"),
-)
-def _policy_first_program(
-    *,
-    held_regime: _HeldObject,
-    held_Q_and_F: _HeldObject,
-    sim_policy: EGMSimPolicy | NBEGMGridPolicy,
-    states: frozendict[StateOrActionName, FloatND | IntND],
-    canonical_states: frozendict[StateName, FloatND | IntND],
-    action_names: tuple[ActionName, ...],
-    action_dtypes: tuple[tuple[ActionName, str], ...],
-    next_regime_to_V_arr: frozendict[RegimeName, FloatND],
-    flat_params: FlatRegimeParams,
-    period: IntND,
-    age: ScalarFloat | ScalarInt,
-    in_regime: BoolND,
-    referenced_value_kwargs: QAndFKwargs,
-) -> _PolicyFirstOutput:
-    """Unbudgeted `_policy_first_body`, jitted per regime and `Q_and_F` kernel."""
-    return _policy_first_body(
-        regime=cast("Regime", held_regime.value),
-        Q_and_F=cast("QAndFFunction", held_Q_and_F.value),
-        sim_policy=sim_policy,
-        states=states,
-        canonical_states=canonical_states,
-        action_names=action_names,
-        action_dtypes=action_dtypes,
-        next_regime_to_V_arr=next_regime_to_V_arr,
-        flat_params=flat_params,
-        period=period,
-        age=age,
-        in_regime=in_regime,
-        referenced_value_kwargs=referenced_value_kwargs,
-    )
-
-
 def policy_first_operation(
     *,
     regime: Regime,
@@ -4455,7 +4370,7 @@ def policy_first_operation(
     """
     return functools.partial(
         _policy_first_body,
-        regime=regime,
+        regime=_regime_at_period(regime=regime, period=period),
         Q_and_F=cast("QAndFFunction", regime.simulation.Q_and_F[period]),
         action_names=action_names,
         action_dtypes=action_dtypes,
@@ -6175,12 +6090,13 @@ def _prepare_nnbegm_candidate_bank(
     state's domain. Support is the grid's extent for an ordinary continuous
     state; a process state's draw is in support wherever it is finite.
     """
+    grids = _regime_at_period(regime=regime, period=period).simulation.grids
     n_agents = states[sim_policy.state_names[0]].shape[0]
     coordinates: tuple[FloatND | IntND, ...] = ()
     in_support = jnp.ones((n_agents,), dtype=bool)
     for name in sim_policy.state_names:
         values = jnp.asarray(states[name])
-        grid = regime.simulation.grids[name]
+        grid = grids[name]
         points = jnp.asarray(grid.to_jax())
         if isinstance(grid, DiscreteGrid):
             coordinate = jnp.clip(

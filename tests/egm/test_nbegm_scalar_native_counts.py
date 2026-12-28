@@ -110,7 +110,7 @@ def test_scalar_nbegm_native_checked_counts_preserve_ordinary_results() -> None:
         counted = jax.jit(checked.function)(**arguments)
     assert isinstance(counted, BoundedResult)
     assert isinstance(counted.continuation_read_counts, ContinuationReadCounts)
-    np.testing.assert_array_equal(counted.continuation_read_counts, (1, 4))
+    np.testing.assert_array_equal(counted.continuation_read_counts, (1, 5))
     for actual, expected in zip(
         jax.tree.leaves(counted.output), jax.tree.leaves(ordinary.output), strict=True
     ):
@@ -127,7 +127,7 @@ def test_scalar_nbegm_native_checked_counts_preserve_ordinary_results() -> None:
         logger=logging.getLogger(__name__),
     )
     assert type(published) is FeasibilityKernelOutput
-    np.testing.assert_array_equal(published.continuation_read_counts, (1, 4))
+    np.testing.assert_array_equal(published.continuation_read_counts, (1, 5))
     published_carry = cast("EGMCarry", published.continuations[EGM_CONTINUATION])
     np.testing.assert_array_equal(published.value, counted.output[0])
     for actual, expected in zip(

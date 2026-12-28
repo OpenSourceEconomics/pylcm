@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "dcbf9daded6c172217a23b74ac78af722355cdd862c02f17d6214ae128b0c64d",
+  "source_inventory_sha256": "8f69f9ee7fa89bb4e1d690fecf99d89ebc89453ad6be14c6c8ce2260a535df1b",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -106,7 +106,7 @@
     },
     {
       "path": "src/_lcm/egm/nbegm_step.py",
-      "sha256": "b6076a79696265eb071642485342ad5efa9a9eccdd70724412af6366be644788"
+      "sha256": "4af1b42760f622938deb88a4bf94a52e642a7b0c3189553516f6ba66c155aa5d"
     },
     {
       "path": "src/_lcm/egm/nested_floor.py",
@@ -178,7 +178,7 @@
     },
     {
       "path": "src/_lcm/engine.py",
-      "sha256": "17ba20c01fe0935c37dcfaaa28f77633a7b82ff92cb132a0e4707a8088da8cc7"
+      "sha256": "1042148a78d795768d5d106e77fa8fabfcac8e61fd2deb00f634a4b6e0e7bee9"
     },
     {
       "path": "src/_lcm/execution/abstract_program_inputs.py",
@@ -342,7 +342,7 @@
     },
     {
       "path": "src/_lcm/regime_building/processing.py",
-      "sha256": "7da869e8f768d0463b7af2b589049fa07435bae00fadebf0443bbca54f69ad0b"
+      "sha256": "7d3e940a67040eb9974fe68e1d4296f7d3852cd335670a27f37fe3260a5b109c"
     },
     {
       "path": "src/_lcm/regime_building/zero_safe.py",
@@ -434,7 +434,7 @@
     },
     {
       "path": "src/_lcm/simulation/host_operations.py",
-      "sha256": "b761a3a27aa8d574067b5c77ac445ba1f4f26601dac2d2afb73514e5d8751811"
+      "sha256": "e6035eb6090058181607912de468527ee6729e66d961cd7130286abf203160cc"
     },
     {
       "path": "src/_lcm/simulation/initial_conditions.py",
@@ -510,7 +510,7 @@
     },
     {
       "path": "src/_lcm/simulation/simulate.py",
-      "sha256": "fcead2a12aa6c0ab6d75f0e18efdf126401b825c200641c00b47703e77fb6660"
+      "sha256": "8c65875efe1bfa303378a65c7df29e9d91be0f9c2abf66ba9528781fb7613392"
     },
     {
       "path": "src/_lcm/simulation/solution_copies.py",
@@ -602,7 +602,7 @@
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
-      "sha256": "1b14f8698a2f7dbff7ba9e4848d1bbb1b66c067589c72adc530348fda98e0eda"
+      "sha256": "142330b447f6aa7816dc2be87203ae82b9ab1313849afbe88f1051cf7a96baa9"
     },
     {
       "path": "src/_lcm/solution/negm.py",
