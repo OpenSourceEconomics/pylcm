@@ -239,7 +239,8 @@ class NBEGMCaseError(PyLCMError):
 
     - Invalid boundary/piece declarations: a case split that is not one ordered
       structured comparison, a piece referencing a boundary absent from the
-      function mapping, or a duplicate/missing `when`/`otherwise` side.
+      function mapping, a duplicate/missing `when`/`otherwise` side, or one
+      function that is declared twice in different ways.
     - The AST/JAXPR smoothness gate: hidden branching (a Python `if`, a bare
       comparison, a piecewise primitive inside a helper) in a case's economic
       nodes.
