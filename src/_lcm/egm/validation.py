@@ -56,13 +56,14 @@ offending piece. The rules, in the order they are checked:
 import functools
 import inspect
 from collections.abc import Mapping
-from typing import cast
+from typing import Literal, cast
 
 import jax
 import jax.numpy as jnp
 from dags import concatenate_functions, get_ancestors
 
 from _lcm.constraints.bounds import lower_bound_declaration
+from _lcm.constraints.dynamic_bound import bound_surface
 from _lcm.constraints.processed import (
     normalize_constraints,
     resolved_constraint_declarations,
@@ -257,12 +258,19 @@ def validate_dcegm_regime(
     _fail_if_resources_depend_on_continuous_action(
         regime_name=regime_name, functions=functions, solver=solver
     )
-    fail_if_off_node_process_enters_utility(
+    fail_if_off_node_process_enters_the_choice(
         regime_name=regime_name,
         user_regime=user_regime,
         resources=solver.resources,
         solver_name="DCEGM",
         shock_node_states=shock_node_states,
+        # Grid replay reads no solved policy: it searches the action grid at the
+        # actual shock, where a constraint holds as declared.
+        constraints=()
+        if solver.replay == "grid"
+        else constraints_besides_the_borrowing_limit(
+            regime_name=regime_name, user_regime=user_regime
+        ),
     )
     _fail_if_passive_state_invalid(
         regime_name=regime_name,
@@ -633,26 +641,102 @@ def _fail_if_utility_depends_on_continuous_state(
         raise ModelInitializationError(msg)
 
 
-def fail_if_off_node_process_enters_utility(
+def processes_read_outside_resources(
+    *,
+    user_regime: UserRegime,
+    resources: FunctionName,
+    simulated_draws: Literal["continuous", "nodes"],
+    targets: tuple[FunctionName, ...],
+) -> tuple[StateName, ...]:
+    """Name the processes with this draw mode that `targets` read but via resources.
+
+    The resources function is removed from the DAG, so a read of a process inside it
+    does not count, while every other path into a target, through any helper, does.
+
+    Args:
+        user_regime: The user-facing regime.
+        resources: Name of the resources function.
+        simulated_draws: Draw mode of the processes to look for.
+        targets: Names of functions or constraints of the regime.
+
+    Returns:
+        Names of the processes, sorted.
+
+    """
+    processes = {
+        name
+        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
+        if isinstance(grid, _ContinuousStochasticProcess)
+        and grid.simulated_draws == simulated_draws
+    }
+    if not processes:
+        return ()
+    functions = _without(
+        functions=_resolve_solve_functions(user_regime=user_regime)
+        | {
+            name: cast("UserFunction", constraint)
+            for name, constraint in user_regime.decomposed_constraints.items()
+        },
+        names=frozenset({resources}),
+    )
+    return tuple(
+        sorted(
+            processes
+            & get_ancestors(functions, targets=list(targets), include_targets=False)
+        )
+    )
+
+
+def constraints_besides_the_borrowing_limit(
+    *, regime_name: RegimeName, user_regime: UserRegime
+) -> tuple[FunctionName, ...]:
+    """Name the constraints that do not state a lower bound on savings.
+
+    The solver enforces the bound on its savings grid. If the bound is a function, the
+    regime publishes no policy for simulation, which then searches the action grid at
+    the actual value of each process. No policy is mixed, so a bound may read a process.
+    """
+    normalized = normalize_constraints(
+        constraints=resolved_constraint_declarations(
+            constraints=user_regime.decomposed_constraints
+        )
+    )
+    return tuple(
+        name
+        for name in in_message_order(normalized)
+        if bound_surface(
+            user_regime=user_regime,
+            regime_name=regime_name,
+            name=name,
+            constraint=normalized[name],
+        )
+        is None
+    )
+
+
+def fail_if_off_node_process_enters_the_choice(
     *,
     regime_name: RegimeName,
     user_regime: UserRegime,
     resources: FunctionName,
     solver_name: str,
     shock_node_states: frozenset[StateName],
+    constraints: tuple[FunctionName, ...] = (),
 ) -> None:
-    """Refuse a process drawn off its nodes that `utility` reads but via resources.
+    """Refuse a process drawn off its nodes that enters the choice but via resources.
+
+    The choice reads a process through `utility` or through one of `constraints`.
 
     Simulation reads an EGM policy at an off-node process value by blending the
     policy rows of the two bracketing nodes. That is exact for a process that
     only shifts resources, since every node row is then one policy of
     resources, but only an approximation for a process that changes
-    preferences. A process declared with `simulated_draws="nodes"` is only ever
-    drawn at its nodes, so its read takes a single node row and is admitted.
-    The check removes the resources function from the DAG, so a read of the
-    process inside it is admitted while every other path into `utility`,
-    through any helper, is refused. It covers IID and AR(1) processes, with
-    fixed or runtime laws, and the node states of `shocks=` alike.
+    preferences, and wrong for one that decides which actions are allowed. A
+    process declared with `simulated_draws="nodes"` is admitted: its draws lie
+    at its nodes, where the read takes a single node row, and the simulation
+    searches the action grid for an agent who holds another value
+    (`_row_selections`). The check covers IID and AR(1) processes, with fixed or
+    runtime laws, and the node states of `shocks=` alike.
 
     Args:
         regime_name: Name of the regime being validated.
@@ -663,34 +747,27 @@ def fail_if_off_node_process_enters_utility(
         shock_node_states: Node states that solve the shocks of `shocks=`
             groups. A group has no draw mode of its own, so the message points
             its shocks to an IID process state that simulates on its nodes.
+        constraints: Names of the constraints to check in addition to `utility`. A
+            solver whose simulation does not mix node policies passes none.
 
     Raises:
-        ModelInitializationError: If `utility` reads a process state drawn off
-            its nodes other than through `resources`.
+        ModelInitializationError: If `utility` or a constraint reads a process state
+            drawn off its nodes other than through `resources`.
 
     """
-    off_node_states = {
-        name
-        for name, grid in _solve_grids(slot=frozendict(user_regime.states)).items()
-        if isinstance(grid, _ContinuousStochasticProcess)
-        and grid.simulated_draws != "nodes"
-    }
-    if not off_node_states:
-        return
-    functions = _without(
-        functions=_resolve_solve_functions(user_regime=user_regime),
-        names=frozenset({resources}),
-    )
-    readers = sorted(
-        off_node_states
-        & get_ancestors(
-            functions,
-            targets=[one_member_utility_name(members=user_regime.members)],
-            include_targets=False,
+    utility = one_member_utility_name(members=user_regime.members)
+    for target in (utility, *constraints):
+        readers = processes_read_outside_resources(
+            user_regime=user_regime,
+            resources=resources,
+            simulated_draws="continuous",
+            targets=(target,),
         )
-    )
-    if not readers:
+        if readers:
+            break
+    else:
         return
+    subject = "utility function" if target == utility else f"constraint '{target}'"
     # A liquid state declared as its own resources has no user-named function.
     named = "" if resources == _DIRECT_RESOURCES_FUNCTION else f" ('{resources}')"
     processes = [name for name in readers if name not in shock_node_states]
@@ -712,8 +789,10 @@ def fail_if_off_node_process_enters_utility(
             f"Move them into resources{named}, declare the process states with "
             f"{on_nodes} and the shocks as IID process states with it"
         )
+    if target != utility and solver_name == "DCEGM":
+        remedy += ', solve the regime with `DCEGM(replay="grid")`'
     msg = (
-        f"The utility function of {solver_name} regime '{regime_name}' reads "
+        f"The {subject} of {solver_name} regime '{regime_name}' reads "
         f"{read} other than through resources{named}. An EGM regime solves a "
         "process on its nodes and simulates a draw between them from the "
         "bracketing node policies, which is exact only for a process that enters "

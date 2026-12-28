@@ -232,7 +232,7 @@ from _lcm.solution.periodization import (
     restrict_solver_build_context_to_period_group,
     solver_period_group_key,
 )
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin, draws_transition_local_lottery
 from _lcm.typing import (
     AnnotationForm,
@@ -342,9 +342,10 @@ lazy from _lcm.egm.preferences import (
 )
 lazy from _lcm.egm.regime_introspection import _IdentityResources
 lazy from _lcm.egm.validation import (
+    constraints_besides_the_borrowing_limit,
     fail_if_declared_lower_bound_disagrees_with_the_grid,
     fail_if_kernel_grids_withhold_their_points,
-    fail_if_off_node_process_enters_utility,
+    fail_if_off_node_process_enters_the_choice,
 )
 lazy from _lcm.regime_building.age_normalization import periodized_tree_signature
 lazy from _lcm.regime_building.max_Q_over_a import continuation_in_axes
@@ -836,12 +837,15 @@ class NBEGM(OneMarginSolver):
         """Validate grids the kernel reads and the declared borrowing limit."""
         user_regime = context.user_regimes[context.regime_name]
         bound = cast("_BoundNBEGM", self)
-        fail_if_off_node_process_enters_utility(
+        fail_if_off_node_process_enters_the_choice(
             regime_name=context.regime_name,
             user_regime=user_regime,
             resources=bound.budget_target,
             solver_name="NBEGM",
             shock_node_states=context.shock_node_states,
+            constraints=constraints_besides_the_borrowing_limit(
+                regime_name=context.regime_name, user_regime=user_regime
+            ),
         )
         liquid = bound.continuous_state
         fail_if_kernel_grids_withhold_their_points(
@@ -1183,7 +1187,11 @@ class NBEGM(OneMarginSolver):
                                         tree=_required_nbegm_child_query(
                                             plan=plans[period], target=child
                                         ).model.functions,
-                                        period=period + 1,
+                                        period=landing_step(
+                                            ages=context.ages,
+                                            step=period,
+                                            target=child,
+                                        ),
                                     ),
                                     periodized_tree_signature(
                                         tree=frozendict(
@@ -1195,7 +1203,11 @@ class NBEGM(OneMarginSolver):
                                                 )
                                             }
                                         ),
-                                        period=period + 1,
+                                        period=landing_step(
+                                            ages=context.ages,
+                                            step=period,
+                                            target=child,
+                                        ),
                                     ),
                                 )
                                 for child in plans[period].query_targets
@@ -1243,7 +1255,7 @@ class NBEGM(OneMarginSolver):
             )
             plan = plans.get(period)
             child_slots, child_capabilities = _record_nbegm_scalar_child_slots(
-                plan=plan, period=period
+                plan=plan, period=period, ages=context.ages
             )
             if child_slots:
                 query_slots_by_period[period] = child_slots
@@ -1559,7 +1571,11 @@ class NBEGM(OneMarginSolver):
                                         tree=_required_nbegm_child_query(
                                             plan=plan, target=target
                                         ).model.functions,
-                                        period=period + 1,
+                                        period=landing_step(
+                                            ages=context.ages,
+                                            step=period,
+                                            target=target,
+                                        ),
                                     ),
                                     periodized_tree_signature(
                                         tree=frozendict(
@@ -1571,7 +1587,11 @@ class NBEGM(OneMarginSolver):
                                                 )
                                             }
                                         ),
-                                        period=period + 1,
+                                        period=landing_step(
+                                            ages=context.ages,
+                                            step=period,
+                                            target=target,
+                                        ),
                                     ),
                                 )
                                 for target in plan.query_targets
@@ -1600,7 +1620,7 @@ class NBEGM(OneMarginSolver):
             child_slots = tuple(
                 (
                     target,
-                    period + 1,
+                    landing_step(ages=context.ages, step=period, target=target),
                     _required_nbegm_child_query(
                         plan=plan, target=target
                     ).model.authority.bound,
@@ -7116,7 +7136,7 @@ def _build_nbegm_continuation_plan(
         post_decision_name=post_decision_name,
         source_euler_state_name=source_euler_state_name,
         regime_to_v_interpolation_info=v_interpolation_info,
-        age_values=context.ages.values,
+        ages=context.ages,
         risk_aversion_param_name=risk_aversion_param_name,
         dcegm_query_models=context.dcegm_query_models,
         nbegm_query_models=context.nbegm_query_models,
@@ -12804,6 +12824,7 @@ def _record_nbegm_scalar_child_slots(
     *,
     plan: ContinuationPlan | None,
     period: int,
+    ages: TimeAxis,
 ) -> tuple[
     tuple[tuple[RegimeName, int, PostDecisionBoundSpec], ...],
     frozendict[RegimeName, ContinuationCapabilities],
@@ -12815,7 +12836,7 @@ def _record_nbegm_scalar_child_slots(
         else tuple(
             (
                 child,
-                period + 1,
+                landing_step(ages=ages, step=period, target=child),
                 _required_nbegm_child_query(
                     plan=_required_nbegm_plan(plan=plan), target=child
                 ).model.authority.bound,

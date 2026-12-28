@@ -89,7 +89,7 @@ class _StepKwargs(TypedDict):
     period_to_user_regimes: NotRequired[
         frozendict[int, frozendict[RegimeName, step.UserRegime]] | None
     ]
-    age_values: FloatND | step.IntND
+    ages: step.TimeAxis
 
 
 @categorical(ordered=False)

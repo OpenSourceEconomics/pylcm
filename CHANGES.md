@@ -5,6 +5,45 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Endogenous-grid solvers work in regimes that skip a stage
+
+- **Some values were wrong.** This concerns models with `stages` in which a regime
+  decides in an early stage of each period and its next decision is in a `DCEGM` or
+  `NEGM` regime whose function for resources reads `age` or `period`. If the regime
+  itself uses `EGM`, `DCEGM`, `NBEGM` or `NEGM`, these resources were computed at the
+  current age, not at the age of the next decision. `solve` gave wrong values without an
+  error. Solve such models again.
+- With a `lower` function in `post_decision_lower_bound`, `solve` or `Model(...)`
+  stopped with an error if a regime skipped a stage. It now gives the values and choices
+  of the model without the skipped stage.
+- A simulation of an `NNBEGM` regime with a `FiniteOuterGrid` and an age-specialized
+  function or grid stopped with a `KeyError` in a model with `stages`, or compared the
+  states with the grid of another period.
+- Models without `stages` do not change.
+
+### Correct choices for shocks between the nodes
+
+- Utility in a `DCEGM` or `NBEGM` regime may read a process with
+  `simulated_draws="nodes"`. If an agent started with a shock between two nodes,
+  `simulate` mixed the solutions of these nodes. The value was wrong, and the discrete
+  choice could be wrong. The agent now takes the best action on the action grid at the
+  actual shock. The same holds for values in `shock_paths` and for `lookup_policy`.
+- **Some constraints that read a shock are refused (breaking).** `Model(...)` stops with
+  an error if a constraint in a `DCEGM` or `NBEGM` regime reads a process with
+  continuous draws, or a draw of a `ShockGroup`, other than through resources. Before,
+  `simulate` mixed the solutions of two nodes, although an action can be allowed at one
+  node and forbidden at the next. The discrete choice could be wrong. Declare the process
+  with `simulated_draws="nodes"`, or solve the regime with `GridSearch`. The `lower`
+  function of `post_decision_lower_bound` may still read a process, and so may every
+  constraint with `DCEGM(replay="grid")`, which simulates on the action grid.
+- With `simulated_draws="nodes"`, a shock between two nodes that enters a constraint is
+  treated like one that enters utility: the agent takes the best action on the action
+  grid.
+- The solver reference now says that a process in the discount factor or in the law of
+  next wealth is read with an approximation between the nodes, and when it is poor.
+- Shocks on a node, and processes that enter only resources, give the same results as
+  before.
+
 ### Clearer error messages
 
 - Several errors about shocks, composition actions, gates and the edges between regimes

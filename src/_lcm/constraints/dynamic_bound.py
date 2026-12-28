@@ -124,7 +124,7 @@ def get_floor_source(*, function: UserFunction | None) -> UserFunction | None:
     return function
 
 
-def _bound_surface(
+def bound_surface(
     *,
     user_regime: UserRegime,
     regime_name: RegimeName,
@@ -210,7 +210,7 @@ def validate_declared_bounds(
     specs = []
     for name in user_regime.constraint_order:
         constraint = normalized[name]
-        recognized = _bound_surface(
+        recognized = bound_surface(
             user_regime=user_regime,
             regime_name=regime_name,
             name=name,

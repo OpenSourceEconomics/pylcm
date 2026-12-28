@@ -99,6 +99,7 @@ from _lcm.solution.feasibility import (
     reduce_continuation_read_counts,
     reduce_query_input_status,
 )
+from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import LotteryLifetime, TargetTransitionPlans
 from _lcm.typing import (
     ActionName,
@@ -239,10 +240,16 @@ class _ChildRead:
     """
 
     age_values: FloatND | IntND
-    """The model's age grid, indexed by period.
+    """The model's age grid, indexed by step.
 
-    The child is next period's regime, so the `age` and `period` its resources
-    function reads are the child's: period `period + 1` and its age.
+    The `age` and `period` the child's resources function reads are those of the
+    step at which the child decides next, `steps_ahead` steps from the source's.
+    """
+
+    steps_ahead: int
+    """Steps from the source's decision to the child's next one.
+
+    One without stages. The same at every period, as a regime decides in one stage.
     """
 
     resources_is_simple: bool
@@ -769,11 +776,11 @@ def build_continuation_plan(
     post_decision_name: FunctionName,
     source_euler_state_name: StateName,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
-    age_values: FloatND | IntND,
+    ages: TimeAxis,
+    source_period: int,
     risk_aversion_param_name: QualifiedName | None = None,
     dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
-    source_period: int | None = None,
     certainty_equivalent: CertaintyEquivalent | None = None,
 ) -> ContinuationPlan:
     """Assemble a `ContinuationPlan` from the regime's continuation statics.
@@ -799,7 +806,7 @@ def build_continuation_plan(
         post_decision_name=post_decision_name,
         source_euler_state_name=source_euler_state_name,
         regime_to_v_interpolation_info=regime_to_v_interpolation_info,
-        age_values=age_values,
+        ages=ages,
         dcegm_query_models=dcegm_query_models,
         nbegm_query_models=nbegm_query_models,
         source_period=source_period,
@@ -1234,7 +1241,7 @@ class _ActualChildQuery:
             )
         )
         states[read.euler_state_name] = liquid
-        period = cast("ScalarInt", self.combo_pool["period"]) + 1
+        period = cast("ScalarInt", self.combo_pool["period"]) + read.steps_ahead
         time = {"period": period, "age": read.age_values[period]}
         internal = {*states, *time, *read.query_action_names}
         params = {
@@ -2076,12 +2083,14 @@ def child_resources_params(
 ) -> frozendict[ReferenceName, EconFunctionArg]:
     """The params, `age` and `period` the child's resources function reads.
 
-    Params are the combo pool's. The child is next period's regime, and its carry
-    rows were built in resources evaluated at its own period and age, so `period`
-    is the source's plus one and `age` is the age grid at that period.
+    Params are the combo pool's. The child's carry rows were built in resources
+    evaluated at its own step, so `period` is the step of its next decision and
+    `age` is the age grid at that step.
     """
     child_period = (
-        cast("ScalarInt", combo_pool["period"]) + 1 if "period" in combo_pool else None
+        cast("ScalarInt", combo_pool["period"]) + read.steps_ahead
+        if "period" in combo_pool
+        else None
     )
     child_time = (
         {"period": child_period, "age": read.age_values[child_period]}
@@ -2951,10 +2960,10 @@ def _build_child_reads(
     post_decision_name: FunctionName,
     source_euler_state_name: StateName,
     regime_to_v_interpolation_info: frozendict[RegimeName, VInterpolationInfo],
-    age_values: FloatND | IntND,
+    ages: TimeAxis,
+    source_period: int,
     dcegm_query_models: frozendict[RegimeName, DCEGMQueryModel] | None = None,
     nbegm_query_models: frozendict[RegimeName, NBEGMQueryModel] | None = None,
-    source_period: int | None = None,
 ) -> frozendict[RegimeName, _ChildRead]:
     """Build the per-carry-target statics of the EGM kernel's child reads.
 
@@ -2976,8 +2985,11 @@ def _build_child_reads(
     for target in stateful_targets:
         query_model = (dcegm_query_models or {}).get(target)
         nb_model = (nbegm_query_models or {}).get(target)
+        target_period = landing_step(ages=ages, step=source_period, target=target)
         query = _build_feature_child_query(
-            query_model=query_model, nb_model=nb_model, source_period=source_period
+            query_model=query_model,
+            nb_model=nb_model,
+            target_period=target_period,
         )
         target_info = regime_to_v_interpolation_info[target]
         target_regime = user_regimes[target]
@@ -3146,7 +3158,8 @@ def _build_child_reads(
             resources_func=resources_func,
             resources_arg_names=resources_arg_names,
             resources_param_names=resources_param_names,
-            age_values=age_values,
+            age_values=ages.values,
+            steps_ahead=target_period - source_period,
             resources_is_simple=(resources_arg_names - resources_param_names)
             <= {euler_state_name},
             discrete_state_names=discrete_state_names,
@@ -3175,7 +3188,7 @@ def _build_feature_child_query(
     *,
     query_model: DCEGMQueryModel | None,
     nb_model: NBEGMQueryModel | None,
-    source_period: int | None,
+    target_period: int,
 ) -> DCEGMQuery | NBEGMQuery | None:
     """Bind one independently declared child authority to its canonical period."""
     if query_model is not None and nb_model is not None:
@@ -3184,47 +3197,41 @@ def _build_feature_child_query(
         )
     query = None
     if query_model is not None:
-        if (
-            source_period is None
-            or source_period + 1 not in query_model.authority.target_periods
-        ):
+        if target_period not in query_model.authority.target_periods:
             raise TypeError("DC child query lacks its canonical target-period binding.")
         query = build_dcegm_query(
             model=query_model,
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(
-                    mapping=query_model.functions, period=source_period + 1
+                    mapping=query_model.functions, period=target_period
                 ),
             ),
             koopmans_aggregator=cast(
                 "EconFunction",
                 resolve_periodized_node(
-                    node=query_model.koopmans_aggregator, period=source_period + 1
+                    node=query_model.koopmans_aggregator, period=target_period
                 ),
             ),
         )
     elif nb_model is not None:
-        if (
-            source_period is None
-            or source_period + 1 not in nb_model.authority.target_periods
-        ):
+        if target_period not in nb_model.authority.target_periods:
             raise TypeError(
                 "An NB child query lacks its canonical target-period binding."
             )
         query = build_nbegm_query(
             model=nb_model,
-            target_period=source_period + 1,
+            target_period=target_period,
             functions=cast(
                 "EconFunctionsMapping",
                 resolve_periodized_nodes(
-                    mapping=nb_model.functions, period=source_period + 1
+                    mapping=nb_model.functions, period=target_period
                 ),
             ),
             koopmans_aggregator=cast(
                 "EconFunction",
                 resolve_periodized_node(
-                    node=nb_model.koopmans_aggregator, period=source_period + 1
+                    node=nb_model.koopmans_aggregator, period=target_period
                 ),
             ),
         )

@@ -807,6 +807,12 @@ _SOLVERS = (
 )
 
 
+def _work_needs_low_costs(
+    *, work: DiscreteAction, hcc_transitory: ContinuousState
+) -> BoolND:
+    return (work == _Work.no) | (hcc_transitory < 0)
+
+
 def _aca_shaped_model(
     *,
     solver: str,
@@ -826,6 +832,8 @@ def _aca_shaped_model(
     - `discrete_action`: a work choice;
     - `utility_shock`: the draw enters utility, beside the carried health state,
       which an EGM regime refuses;
+    - `constraint_shock`: the draw decides whether work is allowed, which an EGM
+      regime refuses;
     - `aca`: the carried health state, the work choice and a literal savings floor
       at the savings grid's origin together.
 
@@ -858,7 +866,7 @@ def _aca_shaped_model(
     }
     if shape in {"passive_state", "aca"}:
         functions["total_costs"] = _health_costs
-    if shape in {"discrete_action", "aca"}:
+    if shape in {"discrete_action", "constraint_shock", "aca"}:
         actions["work"] = DiscreteGrid(category_class=_Work)
         functions["utility"] = _work_utility
         functions["resources"] = _working_resources
@@ -892,6 +900,8 @@ def _aca_shaped_model(
                 )
             }
             if shape == "aca"
+            else {"work_allowed": _work_needs_low_costs}
+            if shape == "constraint_shock"
             else {},
             liquid=_MARGIN,
             solver=(DCEGM if solver == "dcegm" else NBEGM)(savings_grid=_SAVINGS_GRID),
@@ -1152,18 +1162,25 @@ _SHOCK_UTILITY_REFUSAL = (
 
 
 @pytest.mark.parametrize("declared", [False, True], ids=["node_state", "shocks"])
+@pytest.mark.parametrize("shape", ["utility_shock", "constraint_shock"])
 @pytest.mark.parametrize("solver", ["dcegm", "nbegm"])
-def test_egm_source_refuses_a_shock_entering_utility(
-    *, solver: str, declared: bool
+def test_egm_source_refuses_a_shock_entering_utility_or_a_constraint(
+    *, solver: str, shape: str, declared: bool
 ) -> None:
-    """An EGM source whose utility reads an IID shock is refused at build.
+    """An EGM source whose utility or constraint reads an IID shock is refused at build.
 
     The refusal offers only the remedies that apply: move the shock into
     resources, simulate it on its nodes, or solve the regime with GridSearch. A
     `shocks=` group has no draw mode of its own, so its shock is pointed to an IID
-    process state that simulates on its nodes.
+    process state that simulates on its nodes. For a constraint, `DCEGM` can also
+    search the action grid.
     """
     refusal = _SHOCK_UTILITY_REFUSAL if declared else _PROCESS_UTILITY_REFUSAL
+    if shape == "constraint_shock" and solver == "dcegm":
+        refusal = refusal.replace(
+            ", or use GridSearch",
+            r", solve the regime with `DCEGM\(replay=\"grid\"\)`, or use GridSearch",
+        )
     with pytest.raises(
         ModelInitializationError,
         match=refusal.format(
@@ -1173,7 +1190,7 @@ def test_egm_source_refuses_a_shock_entering_utility(
             resources="resources",
         ),
     ):
-        _aca_shaped_model(solver=solver, declared=declared, shape="utility_shock")
+        _aca_shaped_model(solver=solver, declared=declared, shape=shape)
 
 
 def _taste_utility(*, consumption: ContinuousAction, eps: FloatND) -> FloatND:

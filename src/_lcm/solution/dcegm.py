@@ -97,7 +97,7 @@ from _lcm.solution.feasibility import (
     output_channels,
 )
 from _lcm.solution.member_axis import publish_member_axis
-from _lcm.time import TimeAxis
+from _lcm.time import TimeAxis, landing_step
 from _lcm.transition_plans import SupportOrigin
 from _lcm.typing import (
     EGMStepFunction,
@@ -565,7 +565,7 @@ class DCEGM(OneMarginSolver):
             regime_to_flat_param_names=context.regime_to_flat_param_names,
             state_action_space=context.state_action_space,
             has_taste_shocks=context.has_taste_shocks,
-            age_values=context.ages.values,
+            ages=context.ages,
             query_model=query_model,
             dcegm_query_models=context.dcegm_query_models,
             nbegm_query_models=context.nbegm_query_models,
@@ -620,6 +620,7 @@ class DCEGM(OneMarginSolver):
                 core=core,
                 regime_name=context.regime_name,
                 period=period,
+                ages=context.ages,
                 own_bound_specs=own_bound_specs,
             )
             if capabilities is not None:
@@ -859,6 +860,7 @@ def _dcegm_query_slots_and_capabilities(
     core: EGMStepFunction[_DCEGMStepOutput],
     regime_name: RegimeName,
     period: int,
+    ages: TimeAxis,
     own_bound_specs: tuple[PostDecisionBoundSpec, ...],
 ) -> tuple[
     _DCEGMQuerySlots | None, frozendict[RegimeName, ContinuationCapabilities] | None
@@ -873,7 +875,11 @@ def _dcegm_query_slots_and_capabilities(
     if len(child_queries) != len(plan.query_targets):
         raise TypeError("DC child slots require actual installed query readers.")
     child_slots = tuple(
-        (target, period + 1, child_queries[target].model.authority.bound)
+        (
+            target,
+            landing_step(ages=ages, step=period, target=target),
+            child_queries[target].model.authority.bound,
+        )
         for target in plan.query_targets
     )
     own_slot = tuple((regime_name, period, bound) for bound in own_bound_specs)
