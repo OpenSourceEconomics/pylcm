@@ -357,8 +357,8 @@ Its fields:
   nothing is written to the directory. The simulation policies of the EGM family are
   still loaded onto the device.
 
-  A model that declares `shocks=` still holds all its values on the device, after a
-  solve and after `load_solution`, under every setting.
+  All of this also holds for a model that declares `shocks=`. The expectation over the
+  shock is taken on the device each time such a value is read.
 
   Off the device, reading a value or a policy returns a device copy. A NaN is diagnosed
   at the end of its period, while that period's values are still on the device, so the

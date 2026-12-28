@@ -363,7 +363,6 @@ def test_chunk_planning_publishes_one_executable_per_forward_program(
     *, observed: dict[int, _Observation], workers: int
 ) -> None:
     """The small model's four forward programs, each at three agents."""
-    step = ("age", "koopmans_aggregator__discount_factor", "period", "saving", "wealth")
     keys = sorted(map(_readable_key, observed[workers]["published"]), key=repr)
     assert keys == [
         # The alive decision, over its two-point action product.
@@ -379,11 +378,12 @@ def test_chunk_planning_publishes_one_executable_per_forward_program(
             3,
             (("action_product", 2), ("agent", 3)),
         ),
-        # The alive transition and route, which read the same operands.
-        (step, 3, (("agent", 3),)),
-        (step, 3, (("agent", 3),)),
         # The terminal done decision.
         (("age", "next_regime_to_V_arr", "period", "wealth"), 3, (("agent", 3),)),
+        # The alive transition, which takes what the law of motion reads.
+        (("saving", "wealth"), 3, (("agent", 3),)),
+        # The alive route, mapped over the regime's states and actions.
+        (("saving", "wealth"), 3, (("agent", 3),)),
     ]
 
 

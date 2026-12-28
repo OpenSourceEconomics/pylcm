@@ -275,7 +275,8 @@ class SimulationResult:
         """Value function arrays from the solution, keyed by step then regime.
 
         A block-major simulation holds the solution's `ValueStore`, which
-        assembles each value when it is read.
+        assembles each value when it is read. Values kept off the device are
+        copied there when they are read.
         """
         return self._step_to_regime_to_V_arr
 

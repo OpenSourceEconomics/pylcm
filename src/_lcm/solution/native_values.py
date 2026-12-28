@@ -4,6 +4,7 @@ Public store code receives only lazy entries. This engine boundary recognizes th
 exact built-in archive handle and never dispatches an arbitrary lazy decoder.
 """
 
+import dataclasses
 from functools import partial
 from typing import cast
 
@@ -11,6 +12,8 @@ import jax
 
 from _lcm.solution.host_values import (
     HOST_MEMORY_KIND,
+    DerivedValueEntry,
+    HostValueEntry,
     StoredValues,
     copy_values_to_host,
     device_read_view,
@@ -22,7 +25,12 @@ lazy from _lcm.persistence.solution import LoadedValueEntry, _LazyHdf5Entry
 
 
 def is_native_value_entry(*, entry: _LazyEntry) -> bool:
-    """Whether `entry` is an exact built-in single-array archive handle."""
+    """Whether `entry` is an exact built-in single-array archive handle.
+
+    A value the engine computes from such a handle on every read counts as well.
+    """
+    if type(entry) is DerivedValueEntry:
+        entry = entry.source
     return (
         type(entry) is _LazyHdf5Entry
         and entry.payload_kind == "array"
@@ -74,20 +82,34 @@ def native_read_view(
     on_device = jax.sharding.make_single_device_sharding(device, memory_kind="device")
     pinned = on_device.with_memory_kind(HOST_MEMORY_KIND)
 
-    def stored(*, step: int, regime: RegimeName) -> jax.Array | LoadedValueEntry:
+    def stored(
+        *, step: int, regime: RegimeName
+    ) -> jax.Array | LoadedValueEntry | DerivedValueEntry:
         entry = entries[step, regime]
         if (step, regime) not in native:
             value = cast("jax.Array", cast("_CanonicalValueEntry", entry).value)
             return copy_values_to_host(period=step, values=frozendict({regime: value}))[
                 regime
             ]
+        source = entry.source if type(entry) is DerivedValueEntry else entry
         loaded = LoadedValueEntry(
-            source=cast("_LazyHdf5Entry", entry), sharding=on_device
+            source=cast("_LazyHdf5Entry", source), sharding=on_device
         )
-        if read_from_archive:
-            return loaded
-        return loaded.source.host_copies.get_or_build(
-            key=pinned, build=partial(loaded.placed, sharding=pinned)
+        kept = (
+            loaded
+            if read_from_archive
+            else loaded.source.host_copies.get_or_build(
+                key=pinned, build=partial(loaded.placed, sharding=pinned)
+            )
+        )
+        if type(entry) is not DerivedValueEntry:
+            return kept
+        return dataclasses.replace(
+            entry,
+            source=HostValueEntry(value=kept) if isinstance(kept, jax.Array) else kept,
+            layout=jax.ShapeDtypeStruct(
+                entry.layout.shape, entry.layout.dtype, sharding=on_device
+            ),
         )
 
     return device_read_view(

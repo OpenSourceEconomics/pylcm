@@ -11,6 +11,7 @@ role names what that position publishes.
 """
 
 import dataclasses
+import inspect
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
@@ -109,6 +110,11 @@ class _PerAgentFunction:
 
     output_roles: OutputRoleTree
     """Role tree of the same structure as the body's output, one role per leaf."""
+
+    @property
+    def arg_names(self) -> frozenset[ReferenceName]:
+        """Every argument the body takes, per agent or shared."""
+        return frozenset(inspect.signature(self.function).parameters)
 
 
 @dataclasses.dataclass(frozen=True, kw_only=True)

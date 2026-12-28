@@ -3134,10 +3134,10 @@ class _PolicyQueryKernel:
     """Label of each stored outside read to its destination's bound Raw graph and
     that graph's root."""
     shared_functions: (
-        SharedCache[tuple[str, int, int], Callable[..., PytreeValue]] | None
+        SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]] | None
     ) = None
-    """Program functions by name, chunk width and support rows per step, one cache
-    per group of periods.
+    """Program functions by name, source cells, chunk width and support rows per
+    step, one cache per group of periods.
 
     Periods that trace the same programs hold the same cache and run its
     functions, so one lowering serves the group. A narrowed period adds its
@@ -3155,9 +3155,12 @@ class _PolicyQueryKernel:
     def sharing(
         self,
         *,
-        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
+        functions: SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]],
     ) -> Self:
         """Run the functions of the first period that entered `functions`."""
+        cells = math.prod(
+            grid.size for grid in self.root_context.state_action_space.states.values()
+        )
         row_batch = _row_batch(chunk_size=self.chunk_size, halvings=self.halvings)
         return replace(
             self,
@@ -3167,7 +3170,7 @@ class _PolicyQueryKernel:
                     name: replace(
                         program,
                         function=functions.get_or_build(
-                            key=(name, self.chunk_size, row_batch),
+                            key=(name, cells, self.chunk_size, row_batch),
                             build=functools.partial(_identity, program.function),
                         ),
                     )
@@ -3187,14 +3190,44 @@ class _PolicyQueryKernel:
             and _row_batch(chunk_size=1, halvings=self.halvings) == _ROW_BATCH
         ):
             return None
-        candidate = build_policy_query_kernel(
+        return self._rebuilt(
             root_context=self.root_context,
+            chunk_size=max(1, self.chunk_size >> halvings),
+            halvings=self.halvings + halvings,
+        )
+
+    def for_component(self, *, state_name: StateName) -> PeriodKernel:
+        """Return the kernel that solves one code of `state_name` at a time.
+
+        The code is an operand, so one kernel serves every code. The queries keep
+        every code of the problems they read: a projection may set any of them.
+        """
+        space = self.root_context.state_action_space
+        return self._rebuilt(
+            root_context=replace(
+                self.root_context,
+                state_action_space=space.replace(
+                    states=frozendict(
+                        {**space.states, state_name: space.states[state_name][:1]}
+                    )
+                ),
+            ),
+            chunk_size=self.chunk_size,
+            halvings=self.halvings,
+        )
+
+    def _rebuilt(
+        self, *, root_context: SolverBuildContext, chunk_size: int, halvings: int
+    ) -> _PolicyQueryKernel:
+        """Build the kernel for other source cells or widths, bound as this one."""
+        candidate = build_policy_query_kernel(
+            root_context=root_context,
             period=self.period,
             definitions=self.definitions,
             root=self.root,
-            chunk_size=max(1, self.chunk_size >> halvings),
+            chunk_size=chunk_size,
             outside_tables=self.outside_tables,
-            halvings=self.halvings + halvings,
+            halvings=halvings,
         )
         candidate = candidate.with_fixed_params(
             fixed_flat_params=self.fixed_flat_params
