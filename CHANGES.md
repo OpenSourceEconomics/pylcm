@@ -5,6 +5,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Repeated solves no longer retry blocks that did not fit
+
+- Under a memory budget, a model remembers the block widths of its last solves. It now
+  does so also when the compilation of a wider block ran out of device memory. Before,
+  every later `solve` compiled all such blocks again, only to fail again. Results do not
+  change.
+
 ### Continuous actions between the points of their grid
 
 - `GridSearch(action_refinement_steps=n)` improves the continuous actions between the
