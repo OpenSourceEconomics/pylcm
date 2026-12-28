@@ -6938,14 +6938,19 @@ class Model:
     def _validate_regime_selection(self, *, flat_params: FlatParams) -> None:
         """Validate regime selection once per distinct canonical params.
 
-        Serves only the unadmitted route. Entry admission validates on every
-        call, because its law producers are admitted against that call's memory.
+        A device-memory budget admits the law producers. Serves only the route
+        without entry admission, which validates on every call, because its law
+        producers are admitted against that call's memory.
         """
 
         def validate() -> bool:
             with naming_cells_without_edges(self._cells_without_edges):
                 validate_regime_selection(
-                    regimes=self._regimes, flat_params=flat_params, ages=self._time
+                    regimes=self._regimes,
+                    flat_params=flat_params,
+                    ages=self._time,
+                    memory=self._transition_memory(flat_params=flat_params),
+                    producers=self._simulate_entry_operations,
                 )
             return True
 

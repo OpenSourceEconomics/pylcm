@@ -318,8 +318,9 @@ def _regime_transition_admission_errors(  # noqa: C901, PLR0912, PLR0915
         errors.append("feasible-row regime law must receive current memory")
     if (
         len(shared_evaluations) != 1
-        or _keyword(call=shared_evaluations[0], name="grid_names")
-        != "unique_in_order(tuple((name for function in (law, feasibility) for name in inspect.signature(function).parameters if name in grids)))"
+        or _keyword(call=shared_evaluations[0], name="grid_names") != "grid_names"
+        or "grid_names = _grid_names_read(functions=(law, feasibility), grids=grids)"
+        not in ast.unparse(_definition(tree=tree, name="_evaluate_on_feasible_rows"))
     ):
         errors.append("feasibility axes must follow law and constraint signatures")
     feasible_outputs = {
@@ -402,8 +403,8 @@ def test_regime_transition_admission_contract_is_complete() -> None:
     [
         (
             "_evaluate_on_feasible_rows",
-            "for function in (law, feasibility)",
-            "for function in (feasibility, law)",
+            "functions=(law, feasibility)",
+            "functions=(feasibility, law)",
             "feasibility axes must follow law and constraint signatures",
         ),
         (
@@ -528,8 +529,8 @@ def test_regime_transition_admission_contract_is_complete() -> None:
         ),
         (
             "_validate_regime_transition_single",
-            "            ages=ages,\n            memory=memory,\n        )",
-            "            ages=ages,\n            memory=None,\n        )",
+            "        ages=ages,\n        memory=memory,\n    )",
+            "        ages=ages,\n        memory=None,\n    )",
             "feasible-row regime check must receive current memory",
         ),
         (

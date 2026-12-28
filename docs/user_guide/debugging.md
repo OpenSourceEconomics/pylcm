@@ -78,7 +78,10 @@ model.validate_transitions(params=params)
 This returns `None` on success and raises the first failing law's solve diagnostic. It
 checks regime probabilities, stochastic state probabilities and joint supports and
 weights across active periods and phase grids. It does not evaluate utilities or run
-backward induction, and does not check general deterministic next-state finiteness.
+backward induction, and does not check general deterministic next-state finiteness. A
+law that reads many grid points is checked in blocks of them, so the check needs little
+memory also on large grids. The message then describes the first block with a failure. A
+device-memory budget holds for the check as well.
 
 ### Diagnose with checks enabled
 

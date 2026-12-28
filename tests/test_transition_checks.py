@@ -9,6 +9,8 @@ import inspect
 import json
 import logging
 import math
+import re
+import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, NotRequired, Unpack
@@ -35,6 +37,7 @@ from _lcm.simulation.residency import (
 from _lcm.solution import backward_induction as backward_induction_module
 from _lcm.time import TimeAxis
 from _lcm.typing import (
+    EconFunctionKwargs,
     EconFunctionsMapping,
     FlatParams,
     FlatRegimeParams,
@@ -55,10 +58,13 @@ from lcm import (
     Model,
     Phased,
     StochasticTransition,
+    Transition,
     categorical,
     fixed_transition,
 )
 from lcm.exceptions import (
+    ExecutionPlanningError,
+    InvalidRegimeTransitionProbabilitiesError,
     InvalidStateTransitionProbabilitiesError,
     InvalidValueFunctionError,
 )
@@ -70,6 +76,7 @@ from lcm.typing import (
     ContinuousState,
     DiscreteState,
     FloatND,
+    IntND,
     RegimeName,
     ScalarInt,
 )
@@ -1638,6 +1645,7 @@ def test_validate_transitions_reports_an_unvalidated_law(
         functions: EconFunctionsMapping,
         function_params: FlatRegimeParams,
         inputs: frozenset[StateOrActionName],
+        owner: ProfiledSimulationOperations | None,
     ) -> tuple[_StochasticStateTransition, FlatRegimeParams]:
         transition, regime_params = through_functions(
             transition=transition,
@@ -1645,6 +1653,7 @@ def test_validate_transitions_reports_an_unvalidated_law(
             functions=functions,
             function_params=function_params,
             inputs=inputs,
+            owner=owner,
         )
         return transition, frozendict(
             {
@@ -1726,4 +1735,579 @@ def test_a_speculative_failure_the_serial_pass_does_not_reproduce_surfaces(
     model = _model_with_state_probs(valid_probs)
 
     with pytest.raises(RuntimeError, match="speculative sentinel"):
+        model.validate_transitions(params={"discount_factor": 0.95})
+
+
+# Laws whose product of grids does not fit one block of source cells. The grids
+# have 3 x 4 x 5 = 60 cells, by consumption, kind and wealth in a regime or joint
+# law; the tests narrow the block below that.
+_BLOCK_WEALTH = LinSpacedGrid(start=1.0, stop=5.0, n_points=5)
+_BLOCK_CONSUMPTION = LinSpacedGrid(start=1.0, stop=3.0, n_points=3)
+
+
+@categorical(ordered=False)
+class _FourKinds:
+    a: ScalarInt
+    b: ScalarInt
+    c: ScalarInt
+    d: ScalarInt
+
+
+def _block_utility(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    return wealth + kind + consumption
+
+
+def _block_terminal_utility(kind: DiscreteState) -> FloatND:
+    return 1.0 * kind
+
+
+def _block_affordable(
+    *, wealth: ContinuousState, consumption: ContinuousAction
+) -> BoolND:
+    return consumption <= wealth
+
+
+def _kind_uniform(kind: DiscreteState) -> FloatND:
+    return jnp.full(4, 0.25) + 0.0 * kind
+
+
+def _kind_mass_early_bounds_late(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    """Rows sum to 1.2 at the first wealth node; a value is -1 in the last cell."""
+    last = (wealth == 5.0) & (kind == 3) & (consumption == 3.0)
+    first = jnp.where(last, -1.0, jnp.where(wealth == 1.0, 0.45, 0.25))
+    return jnp.stack([first, *([jnp.asarray(0.25)] * 3)])
+
+
+def _kind_mass_late(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    last = (wealth == 5.0) & (kind == 3) & (consumption == 3.0)
+    return jnp.where(last, 0.2, 0.25) * jnp.ones(4)
+
+
+def _kind_wrong_size(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    return jnp.full(3, 1 / 3) + 0.0 * (wealth + kind + consumption)
+
+
+def _kind_leaks(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    """Codes 0, 1 and codes 2, 3 are groups; code 1 leaks to 3 at high wealth."""
+    own_group = jnp.arange(4) // 2 == kind // 2
+    leaks = (wealth >= 4.0) & (kind == 1) & (consumption >= 2.0)
+    return jnp.where(
+        leaks, jnp.asarray([0.5, 0.0, 0.0, 0.5]), jnp.where(own_group, 0.5, 0.0)
+    )
+
+
+def _draw_nan_late(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    last = (wealth == 5.0) & (kind == 3) & (consumption == 3.0)
+    return jnp.where(last, jnp.nan, 0.5) * jnp.ones(2)
+
+
+def _draw_wrong_size(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    return jnp.full(3, 1 / 3) + 0.0 * (wealth + kind + consumption)
+
+
+def _draw_valid(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    share = (wealth + kind + consumption) / 20.0
+    return jnp.stack([share, 1.0 - share])
+
+
+def _kind_of_draw(draw: IntND) -> IntND:
+    return draw
+
+
+def _regime_sums_to_more(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    """Rows sum to 1.5 where wealth is at least 3 and kind is 2."""
+    failing = (wealth >= 3.0) & (kind == 2) & (consumption > 0.0)
+    return jnp.stack([jnp.where(failing, 1.0, 0.5), jnp.asarray(0.5)])
+
+
+def _regime_fails_where_unaffordable(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    share = jnp.where(consumption > wealth, 0.9, 0.5) + 0.0 * kind
+    return jnp.stack([share, jnp.asarray(0.5)])
+
+
+def _regime_nan_late(
+    *, wealth: ContinuousState, kind: DiscreteState, consumption: ContinuousAction
+) -> FloatND:
+    last = (wealth == 5.0) & (kind == 3) & (consumption == 3.0)
+    return jnp.where(last, jnp.nan, 0.5) * jnp.ones(2)
+
+
+def _model_for_blocks(
+    *,
+    kind_law: Callable[..., FloatND] = _kind_uniform,
+    fixed_component: tuple[int, ...] | None = None,
+    draw_law: Callable[..., FloatND] | None = None,
+    regime_law: Callable[..., FloatND] | None = None,
+    constrained: bool = False,
+    constraint: Callable[..., BoolND] = _block_affordable,
+    budget: int | None = None,
+) -> Model:
+    """Build a model with one law of interest that reads all 60 cells."""
+    kinds = DiscreteGrid(category_class=_FourKinds)
+    draw = (
+        None
+        if draw_law is None
+        else JointTransition(
+            support_size=2,
+            support=jnp.asarray([0, 1], dtype=jnp.int32),
+            probabilities=draw_law,
+            outputs={"kind": _kind_of_draw},
+        )
+    )
+    alive = UserRegime(
+        states={"wealth": _BLOCK_WEALTH, "kind": kinds},
+        actions={"consumption": _BLOCK_CONSUMPTION},
+        functions={"utility": _block_utility},
+        constraints={"affordable": constraint} if constrained else {},
+        state_transitions={
+            "wealth": fixed_transition("wealth"),
+            **(
+                {
+                    "kind": StochasticTransition(
+                        func=kind_law, fixed_component=fixed_component
+                    )
+                }
+                if draw is None
+                else {}
+            ),
+        },
+        joint_transitions=(
+            {}
+            if draw is None
+            else {"alive": {"draw": draw}, "terminal": {"draw": draw}}
+        ),
+    )
+    return Model(
+        regimes={
+            "alive": alive,
+            "terminal": UserRegime(
+                states={"kind": kinds}, functions={"utility": _block_terminal_utility}
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "alive"},
+        edges={
+            "alive": (
+                {"alive": 0, "terminal": 1}
+                if regime_law is None
+                else Transition(
+                    targets={"alive": 0, "terminal": (0, 1)},
+                    law=StochasticTransition(func=regime_law),
+                )
+            )
+        },
+        execution_config=ExecutionConfig(device_memory_bytes=budget),
+    )
+
+
+def _regime_law_at_age(*, period: ScalarInt, probabilities: FloatND) -> FloatND:
+    """Send everybody to the terminal regime from the second age on."""
+    return jnp.where(period == 0, probabilities, jnp.asarray([0.0, 1.0]))
+
+
+def _dated_regime_law(law: Callable[..., FloatND]) -> Callable[..., FloatND]:
+    def dated(
+        *,
+        wealth: ContinuousState,
+        kind: DiscreteState,
+        consumption: ContinuousAction,
+        period: ScalarInt,
+    ) -> FloatND:
+        return _regime_law_at_age(
+            period=period,
+            probabilities=law(wealth=wealth, kind=kind, consumption=consumption),
+        )
+
+    return dated
+
+
+def _validation_message(model: Model) -> str | None:
+    """The message with which the transition checks refuse `model`, if they do."""
+    try:
+        model.validate_transitions(params={"discount_factor": 0.95})
+    except (
+        InvalidRegimeTransitionProbabilitiesError,
+        InvalidStateTransitionProbabilitiesError,
+    ) as error:
+        return str(error)
+    return None
+
+
+def _use_blocks_of(*, monkeypatch: pytest.MonkeyPatch, rows: int) -> None:
+    monkeypatch.setattr(transition_checks_module, "_OFF_GRID_BLOCK_ROWS", rows)
+    monkeypatch.setattr(transition_checks_module, "_OFF_GRID_MAX_BLOCK_ROWS", rows)
+
+
+class _BlockCase(TypedDict, closed=True):
+    kind_law: NotRequired[Callable[..., FloatND]]
+    fixed_component: NotRequired[tuple[int, ...]]
+    draw_law: NotRequired[Callable[..., FloatND]]
+    regime_law: NotRequired[Callable[..., FloatND]]
+    constrained: NotRequired[bool]
+
+
+_BLOCK_CASES: tuple[tuple[str, _BlockCase, str | None], ...] = (
+    ("valid", {}, None),
+    ("valid-draw", {"draw_law": _draw_valid}, None),
+    (
+        "bounds-before-mass",
+        {"kind_law": _kind_mass_early_bounds_late},
+        "values outside [0, 1]",
+    ),
+    ("state-mass", {"kind_law": _kind_mass_late}, "do not sum to 1"),
+    ("state-size", {"kind_law": _kind_wrong_size}, "outcome axis of size 3; expected"),
+    (
+        "state-leak",
+        {"kind_law": _kind_leaks, "fixed_component": (0, 0, 1, 1)},
+        "moves mass from code 1 (group 0) to code 3 (group 1)",
+    ),
+    ("draw-nan", {"draw_law": _draw_nan_late}, "draw.probabilities contains nonfinite"),
+    (
+        "draw-size",
+        {"draw_law": _draw_wrong_size},
+        "returned shape (cells, 3); expected",
+    ),
+    (
+        "regime-mass",
+        {"regime_law": _dated_regime_law(_regime_sums_to_more)},
+        "between ages 0 and 1 do not sum to 1.0",
+    ),
+    (
+        "regime-nan",
+        {"regime_law": _dated_regime_law(_regime_nan_late)},
+        "Non-finite values",
+    ),
+    (
+        "regime-infeasible-rows",
+        {
+            "regime_law": _dated_regime_law(_regime_fails_where_unaffordable),
+            "constrained": True,
+        },
+        None,
+    ),
+    (
+        "regime-feasible-rows",
+        {
+            "regime_law": _dated_regime_law(_regime_sums_to_more),
+            "constrained": True,
+        },
+        "between ages 0 and 1 do not sum to 1.0",
+    ),
+)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+@pytest.mark.parametrize("rows", [1, 20], ids=["single-cells", "two-axes"])
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [(case, expected) for _, case, expected in _BLOCK_CASES],
+    ids=[name for name, _, _ in _BLOCK_CASES],
+)
+def test_transition_checks_in_blocks_decide_as_on_the_whole_product(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    case: _BlockCase,
+    expected: str | None,
+    rows: int,
+    budget: int | None,
+) -> None:
+    """A law read in blocks of cells violates the check it violates as a whole.
+
+    The first sentence names the law, regime, age and check; the number of cells
+    in the shape of a law's output is the one of a block.
+    """
+    whole = _validation_message(_model_for_blocks(**case))
+    assert (whole is None) == (expected is None)
+    _use_blocks_of(monkeypatch=monkeypatch, rows=rows)
+    message = _validation_message(_model_for_blocks(**case, budget=budget))
+    assert (message is None) == (expected is None)
+    if message is not None and whole is not None and expected is not None:
+        first, first_of_whole = (
+            re.sub(r"\(\d+, ", "(cells, ", text.split(". ")[0])
+            for text in (message, whole)
+        )
+        assert expected in first
+        assert first == first_of_whole
+
+
+def test_failing_sums_list_the_rows_of_the_first_failing_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rows are those of the first block with a failure, by their coordinates.
+
+    Kind 2 fails at wealth 3, 4 and 5. A block holds the five wealth levels at one
+    kind and consumption, so the first failing block is kind 2 at consumption 1.
+    """
+    _use_blocks_of(monkeypatch=monkeypatch, rows=5)
+    message = _validation_message(
+        _model_for_blocks(regime_law=_dated_regime_law(_regime_sums_to_more))
+    )
+    assert message is not None
+    table = message.split("First failing entries:\n")[1].splitlines()[:4]
+    assert table[0].split() == ["agent", "consumption", "kind", "wealth", "sum"]
+    assert "3 of 5 probability vectors do not sum to 1.0" in message
+    assert "first failing block of the law's 60 cells" in message
+    assert [[float(entry) for entry in line.split()] for line in table[1:]] == [
+        [node, 1, 2, node + 1, 1.5] for node in (2, 3, 4)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("case", "block_cells"),
+    [
+        # The axes of a state law follow its signature: 5 blocks of 4 x 3 cells.
+        ({"kind_law": _kind_mass_late}, 12),
+        # The others have 3 blocks of 4 x 5 cells.
+        ({"draw_law": _draw_nan_late}, 20),
+        ({"regime_law": _dated_regime_law(_regime_sums_to_more)}, 20),
+        (
+            {
+                "regime_law": _dated_regime_law(_regime_sums_to_more),
+                "constrained": True,
+            },
+            20,
+        ),
+    ],
+    ids=["state", "draw", "regime", "regime-feasible-rows"],
+)
+def test_transition_checks_hold_one_block_of_probabilities(
+    *, monkeypatch: pytest.MonkeyPatch, case: _BlockCase, block_cells: int
+) -> None:
+    """No check receives the probabilities of more cells than one block has."""
+    cells: list[int] = []
+    for name in ("_state_probability_flags", "_joint_probability_flags"):
+        original = getattr(transition_checks_module, name)
+
+        def observe(
+            *,
+            probabilities: FloatND,
+            original: Callable[..., BoolND] = original,
+        ) -> BoolND:
+            cells.append(probabilities.shape[0] if probabilities.ndim > 1 else 1)
+            return original(probabilities=probabilities)
+
+        monkeypatch.setattr(transition_checks_module, name, observe)
+    original_regime = transition_checks_module.regime_probability_flags
+
+    def observe_regime(
+        *,
+        probabilities: tuple[FloatND, ...],
+        inactive_indices: tuple[int, ...],
+        rows: BoolND | None = None,
+    ) -> BoolND:
+        cells.append(probabilities[0].size)
+        return original_regime(
+            probabilities=probabilities, inactive_indices=inactive_indices, rows=rows
+        )
+
+    monkeypatch.setattr(
+        transition_checks_module, "regime_probability_flags", observe_regime
+    )
+    _use_blocks_of(monkeypatch=monkeypatch, rows=20)
+    assert _validation_message(_model_for_blocks(**case)) is not None
+    assert max(cells) == block_cells
+
+
+def _draw_over_many_cells(
+    *, wealth: ContinuousState, assets: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    share = (wealth + assets + consumption) / 4.0
+    return jnp.stack([share, 1.0 - share])
+
+
+def _many_cells_utility(
+    *, wealth: ContinuousState, assets: ContinuousState, consumption: ContinuousAction
+) -> FloatND:
+    return wealth + assets + consumption
+
+
+def _model_with_many_cells(*, n_points: int, budget: int | None) -> Model:
+    """Build a model with one joint law over three axes of `n_points` nodes."""
+    nodes = LinSpacedGrid(start=0.0, stop=1.0, n_points=n_points)
+    draw = JointTransition(
+        support_size=2,
+        support=jnp.asarray([0, 1], dtype=jnp.int32),
+        probabilities=_draw_over_many_cells,
+        outputs={"kind": _kind_of_draw},
+    )
+    return Model(
+        regimes={
+            "alive": UserRegime(
+                states={"wealth": nodes, "assets": nodes},
+                actions={"consumption": nodes},
+                functions={"utility": _many_cells_utility},
+                state_transitions={
+                    "wealth": fixed_transition("wealth"),
+                    "assets": fixed_transition("assets"),
+                },
+                joint_transitions={"terminal": {"draw": draw}},
+            ),
+            "terminal": UserRegime(
+                states={"kind": DiscreteGrid(category_class=_FourKinds)},
+                functions={"utility": _block_terminal_utility},
+            ),
+        },
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        regime_id_class=_RegimeId,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"terminal": 0}},
+        execution_config=ExecutionConfig(device_memory_bytes=budget),
+    )
+
+
+def test_a_budget_below_the_whole_product_admits_the_transition_checks() -> None:
+    """A budget that cannot hold a law's whole product checks it in blocks.
+
+    The law has 100 x 100 x 100 cells with two probabilities each, at least 8 MB
+    in single precision, and the budget is 4 MB.
+    """
+    model = _model_with_many_cells(n_points=100, budget=4_000_000)
+    model.validate_transitions(params={"discount_factor": 0.95})
+
+
+def _kind_scalar_by_wealth(*, wealth: ContinuousState, kind: DiscreteState) -> FloatND:
+    """Return one number per cell; the four kinds of one wealth level sum to one."""
+    return 0.25 + 0.0 * (wealth + kind)
+
+
+def _kind_scalar(kind: DiscreteState) -> FloatND:
+    return 0.25 + 0.0 * kind
+
+
+def _kind_constant_scalar() -> FloatND:
+    return jnp.asarray(0.25)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+@pytest.mark.parametrize(
+    ("kind_law", "rows"),
+    [(_kind_scalar_by_wealth, 4), (_kind_scalar, 20), (_kind_constant_scalar, 20)],
+    ids=["blocks-of-four-cells", "four-cells", "no-grid"],
+)
+def test_a_state_law_without_an_outcome_axis_is_refused(
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    kind_law: Callable[..., FloatND],
+    rows: int,
+    budget: int | None,
+) -> None:
+    """Numbers of four cells are not the distribution over four outcomes."""
+    _use_blocks_of(monkeypatch=monkeypatch, rows=rows)
+    message = _validation_message(_model_for_blocks(kind_law=kind_law, budget=budget))
+    assert message is not None
+    assert "state 'kind'" in message
+    assert "in regime 'alive' at age 0" in message
+    assert "without an outcome axis; expected 4 probabilities" in message
+
+
+def test_every_regime_probability_is_admitted_under_a_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No evaluation of a regime law runs outside the device-memory budget."""
+    admitted: list[bool] = []
+    evaluate = transition_checks_module._evaluate_regime_probability_law
+
+    def observe(
+        *,
+        func: Callable[..., frozendict[RegimeName, FloatND]],
+        grid_args: frozendict[StateOrActionName, FloatND | IntND],
+        scalar_kwargs: EconFunctionKwargs,
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, FloatND],
+        frozendict[StateOrActionName, FloatND | IntND],
+    ]:
+        admitted.append(memory is not None)
+        return evaluate(
+            func=func, grid_args=grid_args, scalar_kwargs=scalar_kwargs, memory=memory
+        )
+
+    monkeypatch.setattr(
+        transition_checks_module, "_evaluate_regime_probability_law", observe
+    )
+    model = _model_for_blocks(
+        regime_law=_dated_regime_law(_regime_fails_where_unaffordable),
+        constrained=True,
+        budget=2**27,
+    )
+    assert _validation_message(model) is None
+    assert admitted
+    assert all(admitted)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+def test_the_retry_on_feasible_rows_holds_no_earlier_probabilities(
+    *, monkeypatch: pytest.MonkeyPatch, budget: int | None
+) -> None:
+    """The block that failed on all rows is gone before the feasible rows start."""
+    failed: list[weakref.ref[FloatND]] = []
+    alive: list[int] = []
+    evaluate = transition_checks_module._evaluate_regime_probability_law
+
+    def observe(
+        *,
+        func: Callable[..., frozendict[RegimeName, FloatND]],
+        grid_args: frozendict[StateOrActionName, FloatND | IntND],
+        scalar_kwargs: EconFunctionKwargs,
+        memory: SimulationMemory | None,
+    ) -> tuple[
+        frozendict[RegimeName, FloatND],
+        frozendict[StateOrActionName, FloatND | IntND],
+    ]:
+        probabilities, point = evaluate(
+            func=func, grid_args=grid_args, scalar_kwargs=scalar_kwargs, memory=memory
+        )
+        failed[:] = [
+            weakref.ref(array) for array in (*probabilities.values(), *point.values())
+        ]
+        return probabilities, point
+
+    def affordable(*, wealth: ContinuousState, consumption: ContinuousAction) -> BoolND:
+        if failed:
+            alive.append(sum(reference() is not None for reference in failed))
+        return consumption <= wealth
+
+    monkeypatch.setattr(
+        transition_checks_module, "_evaluate_regime_probability_law", observe
+    )
+    model = _model_for_blocks(
+        regime_law=_dated_regime_law(_regime_fails_where_unaffordable),
+        constrained=True,
+        constraint=affordable,
+        budget=budget,
+    )
+    assert _validation_message(model) is None
+    assert alive
+    assert not any(alive)
+
+
+@pytest.mark.parametrize("budget", [None, 2**27], ids=["unbudgeted", "budgeted"])
+def test_a_law_with_more_blocks_than_int32_counts_is_refused(
+    *, monkeypatch: pytest.MonkeyPatch, budget: int | None
+) -> None:
+    """The check refuses 1300 x 1300 x 1300 blocks of one cell, more than 2^31 - 1."""
+    _use_blocks_of(monkeypatch=monkeypatch, rows=1)
+    model = _model_with_many_cells(n_points=1300, budget=budget)
+    with pytest.raises(ExecutionPlanningError, match="needs 2197000000 blocks"):
         model.validate_transitions(params={"discount_factor": 0.95})
