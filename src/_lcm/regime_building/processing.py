@@ -6868,6 +6868,12 @@ def _build_simulation_phase(  # noqa: C901, PLR0912, PLR0915
         current_iid_draw_plan=draw_plan,
         _variables=simulation_variables,
         grids=simulate_grids,
+        grids_by_period=_grids_by_period(
+            regime_name=regime_name,
+            grids=simulate_grids,
+            grid_schedule=grid_schedule,
+            periods=tuple(simulation_active_periods),
+        ),
         carried_only_state_names=frozenset(carried_grids),
         functions=published_simulate_functions,
         constraints=published_simulate_constraints,
@@ -10508,6 +10514,41 @@ def _build_period_state_axes(
             for period in active_periods
         }
     )
+
+
+def _grids_by_period(
+    *,
+    regime_name: RegimeName,
+    grids: frozendict[StateOrActionName, Grid],
+    grid_schedule: AgeGridSchedule | None,
+    periods: tuple[int, ...],
+) -> frozendict[int, frozendict[StateOrActionName, Grid]]:
+    """Return `grids` with the age-specialized states' grids built at each period.
+
+    Empty for a regime without such a state. Periods with the same signatures and
+    nodes share one mapping, so the programs that read it are shared as well.
+    """
+    if grid_schedule is None or not grid_schedule.specialized_states_by_regime.get(
+        regime_name
+    ):
+        return frozendict({})
+    resolved = {
+        period: grid_schedule.by_period[period][regime_name] for period in periods
+    }
+    keys = {
+        period: frozenset(
+            (name, entry.signature, np.asarray(entry.nodes).tobytes())
+            for name, entry in at_period.items()
+        )
+        for period, at_period in resolved.items()
+    }
+    by_key = {
+        keys[period]: frozendict(
+            {**grids, **{name: entry.grid for name, entry in at_period.items()}}
+        )
+        for period, at_period in resolved.items()
+    }
+    return frozendict({period: by_key[keys[period]] for period in periods})
 
 
 @dataclass(frozen=True, kw_only=True)

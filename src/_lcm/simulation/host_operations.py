@@ -686,6 +686,27 @@ def _program_identity(function: Callable[..., PytreeValue]) -> Hashable:
     )
 
 
+@dataclasses.dataclass(frozen=True, eq=False)
+class HeldProducer:
+    """Compare a producer by its program identity while holding it alive.
+
+    A jitted function takes it as a static argument, so a partial rebuilt per call
+    from the same function and values reuses one executable.
+    """
+
+    function: Callable[..., PytreeValue]
+
+    def __eq__(self, other: object) -> bool:
+        """Equal to a holder of a producer with the same program identity."""
+        return type(other) is HeldProducer and _program_identity(
+            other.function
+        ) == _program_identity(self.function)
+
+    def __hash__(self) -> int:
+        """Hash the producer's program identity."""
+        return hash(_program_identity(self.function))
+
+
 def _bound_identity(value: object) -> Hashable:  # noqa: PAN001 - any value a dispatched partial binds; one without a typed value is held by identity
     """Identify a bound value by typed value, else by the object it is.
 

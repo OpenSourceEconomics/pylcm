@@ -23,15 +23,19 @@ from lcm import (
     DiscreteGrid,
     ExecutionConfig,
     InitialNodes,
+    IrregSpacedGrid,
     LinSpacedGrid,
     LiquidMargin,
     Model,
     Periods,
+    PeriodSpecializedFunction,
+    PeriodSpecializedGrid,
     Regime,
     affine_breakpoint,
     categorical,
     fixed_transition,
     piecewise_affine,
+    post_decision_lower_bound,
 )
 from lcm.persistence import load_solution, save_solution
 from lcm.solver_api import (
@@ -40,7 +44,7 @@ from lcm.solver_api import (
     ResultRetention,
     SolutionResult,
 )
-from lcm.solvers import NBEGM
+from lcm.solvers import DCEGM, EGM, NBEGM
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
@@ -48,6 +52,7 @@ from lcm.typing import (
     DiscreteState,
     FloatND,
     ScalarInt,
+    UserFunction,
 )
 from tests.conftest import DECIMAL_PRECISION, invariance_tolerances
 from tests.simulation.test_egm_policy_first_replay import (
@@ -55,6 +60,7 @@ from tests.simulation.test_egm_policy_first_replay import (
     _SHOCK,
     _cost_resources,
     _decision_program_owners,
+    _egm_next_wealth_with_income,
     _health_bequest,
     _health_resources,
     _inverse_log_marginal,
@@ -708,3 +714,246 @@ def test_the_jump_policy_replays_alike_from_every_store(
         reference = expected[column].to_numpy(dtype=float)
         rtol, atol = invariance_tolerances(reference)
         np.testing.assert_allclose(actual[column], reference, rtol=rtol, atol=atol)
+
+
+# Two decision periods with another wealth grid, or another income, in each. The
+# last one is also a model of its own that starts there.
+_FIRST_WEALTH = IrregSpacedGrid(
+    points=np.array([0.0, 4.0, 7.0, 9.0, 11.0, 13.0, 15.0, 18.0, 25.0]),
+    off_grid="extrapolate",
+)
+_LAST_WEALTH = IrregSpacedGrid(
+    points=np.array([0.0, 1.0, 2.0, 3.0, 5.0, 8.0, 11.0, 15.0, 25.0]),
+    off_grid="extrapolate",
+)
+_PERIOD_SAVINGS_GRID = LinSpacedGrid(start=0.0, stop=25.0, n_points=51)
+_PERIOD_LIMIT = 6.0
+_AMPLE_BUDGET = 2**30
+
+
+def _wealth_at(period: int) -> IrregSpacedGrid:
+    return _FIRST_WEALTH if period < 1 else _LAST_WEALTH
+
+
+def _low_income_resources(*, wealth: ContinuousState) -> FloatND:
+    return wealth + 1.0
+
+
+def _wealth_resources(*, wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _high_income_resources(*, wealth: ContinuousState) -> FloatND:
+    return wealth + 4.0
+
+
+def _low_income_jump_resources(
+    *, wealth: ContinuousState, transfer: FloatND
+) -> FloatND:
+    return wealth + 1.0 + transfer
+
+
+def _high_income_jump_resources(
+    *, wealth: ContinuousState, transfer: FloatND
+) -> FloatND:
+    return wealth + 4.0 + transfer
+
+
+def _resources_at(period: int) -> UserFunction:
+    return _low_income_resources if period < 1 else _high_income_resources
+
+
+def _jump_resources_at(period: int) -> UserFunction:
+    return _low_income_jump_resources if period < 1 else _high_income_jump_resources
+
+
+def _is_last_decision(period: int) -> bool:
+    return period >= 1
+
+
+def _log_bequest(*, wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth + 1.0)
+
+
+def _solver(*, name: str) -> NBEGM | DCEGM | EGM:
+    return {"nbegm": NBEGM, "nbegm_jump": NBEGM, "dcegm": DCEGM, "egm": EGM}[name](
+        savings_grid=_PERIOD_SAVINGS_GRID
+    )
+
+
+def _period_model(
+    *,
+    solver: str,
+    wealth: IrregSpacedGrid | PeriodSpecializedGrid,
+    resources: UserFunction | PeriodSpecializedFunction,
+    n_decisions: int,
+    budget: int | None,
+) -> Model:
+    """Consumption--saving model, with a health state unless `EGM` solves it."""
+    has_health = solver != "egm"
+    has_jump = solver == "nbegm_jump"
+    liquid = LiquidMargin(
+        state="wealth",
+        action="consumption",
+        resources="resources",
+        post_decision_state="savings",
+    )
+    alive = ConsumptionSavingsRegime(
+        states={
+            "wealth": wealth,
+            **(
+                {"health": DiscreteGrid(category_class=_NodeHealth)}
+                if has_health
+                else {}
+            ),
+        },
+        actions={"consumption": LinSpacedGrid(start=0.1, stop=30.0, n_points=12)},
+        functions={
+            "utility": _jump_utility if has_health else _log_utility,
+            "resources": resources,
+            "inverse_marginal_utility": _inverse_log_marginal,
+            "savings": _node_savings,
+            **({"transfer": _transfer} if has_jump else {}),
+        },
+        state_transitions={
+            "wealth": _node_next_wealth if has_health else _egm_next_wealth_with_income,
+            **({"health": {"alive": fixed_transition("health")}} if has_health else {}),
+        },
+        constraints={"borrowing": post_decision_lower_bound(margin=liquid, lower=0.0)},
+        liquid=liquid,
+        solver=_solver(name=solver),
+    )
+    return Model(
+        regimes={
+            "done": Regime(
+                states={"wealth": _FIRST_WEALTH}, functions={"utility": _log_bequest}
+            ),
+            "alive": alive,
+        },
+        n_periods=n_decisions + 1,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={
+            "alive": {
+                "done": Periods(values=(n_decisions - 1,)),
+                **({"alive": Periods(values=(0,))} if n_decisions > 1 else {}),
+            }
+        },
+        regime_id_class=_NodeRegimeId,
+        fixed_params={
+            "discount_factor": 0.95,
+            **({"limit": _PERIOD_LIMIT} if has_jump else {}),
+        },
+        execution_config=ExecutionConfig(
+            device_memory_bytes=budget, axis_widths={"agent": 3}
+        ),
+    )
+
+
+def _last_decision(
+    *, model: Model, solution: SolutionResult, solver: str, wealth: np.ndarray
+) -> pd.DataFrame:
+    """Rows of the last period in which a decision is made, one per agent."""
+    frame = model.simulate(
+        params={},
+        initial_conditions={
+            "wealth": jnp.asarray(wealth),
+            "period": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            "regime_id": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            **(
+                {}
+                if solver == "egm"
+                else {"health": jnp.zeros(wealth.shape, dtype=jnp.int32)}
+            ),
+        },
+        solution=solution,
+        seed=0,
+        log_level="off",
+    ).to_dataframe(use_categorical_codes=True)
+    alive = frame[frame["regime_name"] == "alive"]
+    last = alive[alive["period"] == alive["period"].max()]
+    return last.sort_values("agent_id").reset_index(drop=True)
+
+
+@pytest.mark.parametrize("budget", [None, _AMPLE_BUDGET])
+@pytest.mark.parametrize(
+    ("solver", "dated"),
+    [
+        ("nbegm", "grid"),
+        ("nbegm", "resources"),
+        ("nbegm_jump", "grid"),
+        ("nbegm_jump", "resources"),
+        ("dcegm", "grid"),
+        ("dcegm", "resources"),
+        # `EGM` requires that resources are the liquid state itself.
+        ("egm", "grid"),
+    ],
+)
+def test_the_policy_read_uses_the_grid_and_the_functions_of_its_period(
+    *, solver: str, dated: str, budget: int | None
+) -> None:
+    """The last decision uses what holds in its period, not in the first period.
+
+    A model that starts in that period, with one grid and one budget, solves the
+    same problem, so agents with the same wealth must decide alike, in `simulate`
+    and in `lookup_policy`.
+    """
+    early, late, at_period = (
+        (_low_income_jump_resources, _high_income_jump_resources, _jump_resources_at)
+        if solver == "nbegm_jump"
+        else (
+            _wealth_resources if solver == "egm" else _low_income_resources,
+            _high_income_resources,
+            _resources_at,
+        )
+    )
+    dated_grid = dated == "grid"
+    model = _period_model(
+        solver=solver,
+        wealth=PeriodSpecializedGrid(build=_wealth_at) if dated_grid else _FIRST_WEALTH,
+        resources=early
+        if dated_grid
+        else PeriodSpecializedFunction(build=at_period, signature=_is_last_decision),
+        n_decisions=2,
+        budget=budget,
+    )
+    solution = model.solve(params={}, log_level="off")
+    actual = _last_decision(
+        model=model,
+        solution=solution,
+        solver=solver,
+        wealth=np.array([3.3, 6.2, 9.1, 12.7, 17.7, 21.4]),
+    )
+    late_model = _period_model(
+        solver=solver,
+        wealth=_LAST_WEALTH if dated_grid else _FIRST_WEALTH,
+        resources=early if dated_grid else late,
+        n_decisions=1,
+        budget=budget,
+    )
+    expected = _last_decision(
+        model=late_model,
+        solution=late_model.solve(params={}, log_level="off"),
+        solver=solver,
+        wealth=actual["wealth"].to_numpy(),
+    )
+    lookup = model.lookup_policy(
+        params={},
+        solution=solution,
+        period=1,
+        regime_name="alive",
+        states={
+            name: jnp.asarray(actual[name].to_numpy())
+            for name in (("wealth",) if solver == "egm" else ("wealth", "health"))
+        },
+        use_categorical_codes=True,
+    )
+
+    assert lookup.actions is not None
+    for name, looked_up in (
+        ("consumption", lookup.actions["consumption"]),
+        ("value", lookup.value[..., 0]),
+    ):
+        reference = expected[name].to_numpy(dtype=float)
+        rtol, atol = invariance_tolerances(reference)
+        for got in (actual[name].to_numpy(dtype=float), np.asarray(looked_up)):
+            np.testing.assert_allclose(got, reference, rtol=rtol, atol=atol)
