@@ -255,16 +255,15 @@ def mahler_gpu_model(*, request: pytest.FixtureRequest) -> Model:
 
 
 # Sum of the solved value function over all state nodes, by (period, regime).
-# Computed on CPU at float64 under jax 0.11.1 (Marvin jobs 27963541 and
-# 27963372), where every value array the pull request's base commit and its head
-# both solve agrees bit for bit.
+# Computed on the CI GPU at float64 (run 52255172158, commit 02e0ef8d0), the first
+# solution with uniform adjustment costs at the midpoints of equal cells.
 _EXPECTED_V_SUMS = {
-    (0, "working"): 265404544.8688668,
-    (10, "working"): 211638140.41507253,
-    (19, "working"): 143963708.5204066,
-    (20, "retirement"): 13507992.7483361,
-    (30, "retirement"): 6106725.67137574,
-    (37, "retirement"): 1869762.1062872498,
+    (0, "working"): 265404387.449056,
+    (10, "working"): 211637900.85991925,
+    (19, "working"): 143963358.97368848,
+    (20, "retirement"): 13507957.187711902,
+    (30, "retirement"): 6106684.186290739,
+    (37, "retirement"): 1869747.653360526,
 }
 
 

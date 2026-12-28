@@ -83,6 +83,7 @@ from _lcm.solution.solve_inputs import SolveInputMappings
 from _lcm.solution.v_topology import _get_regime_V_shapes_and_shardings
 from _lcm.typing import ArgumentTree, PytreeValue, RegimeName
 from _lcm.utils.logging import LogLevel
+from _lcm.zero_safe import Arithmetic
 from lcm import (
     ByAge,
     DeterministicTransition,
@@ -756,6 +757,7 @@ def _make_three_type_model(
     budget_bytes: int | None = None,
     enable_jit: bool = True,
     constant_retired: bool = False,
+    arithmetic: Arithmetic = "fast",
 ) -> Model:
     """A working regime over a three-valued type beside a single-device terminal one.
 
@@ -795,6 +797,7 @@ def _make_three_type_model(
                 dict.fromkeys((*sharded, *(("type1",) if distributed else ())))
             ),
             devices=devices,
+            arithmetic=arithmetic,
         ),
         initial_nodes={0: "working"},
         edges={
@@ -1126,21 +1129,24 @@ def test_the_single_device_regime_takes_the_idle_device() -> None:
 
 
 @_skip_pytest_parallel
+@pytest.mark.parametrize("arithmetic", ["fast", "exact"])
 @pytest.mark.parametrize("regime", ["working", "retired"])
 def test_two_placements_of_one_model_publish_the_same_values(
-    *, regime: RegimeName
+    *, regime: RegimeName, arithmetic: Arithmetic
 ) -> None:
     """Placement partitions a solve without changing what it computes.
 
     Sharding the type axis over three devices and keeping the whole regime on
     one are the same arithmetic in a different partition, and XLA vectorizes
     each at its own width, so the two runs name the same real number rather
-    than the same bit pattern.
+    than the same bit pattern. Under the fast arithmetic a value that is zero up to
+    rounding can be a different tiny number, so the bound is relative to the
+    largest value of the period.
     """
-    placed = _make_three_type_model(distributed=True).solve(
+    placed = _make_three_type_model(distributed=True, arithmetic=arithmetic).solve(
         params=_PARAMS, log_level="off"
     )
-    canonical = _make_three_type_model(distributed=False).solve(
+    canonical = _make_three_type_model(distributed=False, arithmetic=arithmetic).solve(
         params=_PARAMS, log_level="off"
     )
 
@@ -1157,12 +1163,19 @@ def test_two_placements_of_one_model_publish_the_same_values(
     for period, active in expected_roster.items():
         if regime not in active:
             continue
-        assert_values_agree(
-            got=np.asarray(placed.values[period][regime]),
-            expected=np.asarray(canonical.values[period][regime]),
-            n_ulp=8,
-            err_msg=f"regime {regime!r}, period {period}",
-        )
+        got = np.asarray(placed.values[period][regime])
+        expected = np.asarray(canonical.values[period][regime])
+        err_msg = f"regime {regime!r}, period {period}"
+        if arithmetic == "exact":
+            assert_values_agree(got=got, expected=expected, n_ulp=8, err_msg=err_msg)
+        else:
+            np.testing.assert_allclose(
+                got,
+                expected,
+                rtol=0,
+                atol=8 * np.finfo(expected.dtype).eps * np.max(np.abs(expected)),
+                err_msg=err_msg,
+            )
 
 
 @_skip_pytest_parallel
@@ -2094,7 +2107,9 @@ def test_uniform_entry_grid_uses_selected_device_and_keeps_source_owners(
     )
     assert len(grids) == 1
     assert len(solve_calls) == (0 if supplied else 1)
-    np.testing.assert_array_equal(grids[0], [1.0, 1.5, 2.0, 2.5, 3.0])
+    np.testing.assert_array_equal(
+        grids[0], np.asarray([1.2, 1.6, 2.0, 2.4, 2.8], dtype=grids[0].dtype)
+    )
     assert result.raw_results["alive"][0].V_arr.sharding.device_set == {
         jax.devices()[device] for device in selected
     }
