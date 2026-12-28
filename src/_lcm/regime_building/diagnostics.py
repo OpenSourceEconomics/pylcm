@@ -3,24 +3,33 @@
 Cold-path machinery used only when `validate_V` detects NaN in a solved
 value-function array. `_build_compute_intermediates_per_period` produces
 one JIT-compiled closure per period that productmaps the intermediates of the
-period's action kernel (`get_intermediates`) over the full state-action space
-and fuses the compute step with on-device reductions (`_wrap_with_reduction`).
-The fused output is consumed by `_enrich_with_diagnostics` in
-`_lcm.utils.error_handling`.
+period's action kernel (`get_intermediates`) over the full state-action space,
+one block of cells at a time, and reduces each block to counts on the device
+(`_wrap_with_reduction`). The output is consumed by `_enrich_with_diagnostics` in
+`_lcm.solution.validate_V`.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
+from math import prod
 from typing import no_type_check
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from _lcm.engine import StateActionSpace
 from _lcm.regime_building.Q_and_F import Intermediates, get_intermediates
+from _lcm.transition_checks import (
+    _OFF_GRID_BLOCK_ROWS,
+    _grid_block,
+    _n_looped_axes,
+)
 from _lcm.typing import ActionName, QAndFFunction, RegimeName, StateName
 from _lcm.utils.dispatchers import productmap
-from lcm.typing import BoolND, FloatND, IntND
+from lcm.exceptions import ExecutionPlanningError
+from lcm.typing import BoolND, FloatND, IntND, ScalarInt
 
 # The NaN and feasibility reductions of one period's intermediates:
 # `{Y}_overall` scalars and `{Y}_by_{name}` vectors, plus `regime_probs`, the mean
@@ -81,9 +90,9 @@ def _wrap_with_reduction(
     """Fuse a productmap'd intermediates function with on-device reductions.
 
     The wrapped function returns a flat pytree of scalars and per-dimension
-    vectors instead of full state-action-shaped arrays. When JIT-compiled,
-    XLA can often fuse the compute and reduce steps so the full-shape
-    intermediates never materialise.
+    vectors instead of full state-action-shaped arrays. It evaluates the product
+    in blocks of cells and reduces each block to counts before the next one, so
+    memory does not grow with the number of cells.
 
     Args:
         func: Productmap'd closure returning
@@ -128,40 +137,118 @@ class _ReducedIntermediates:
         self,
         **kwargs: frozendict[RegimeName, FloatND] | FloatND | IntND | BoolND,
     ) -> DiagnosticReductions:
-        U_arr, F_arr, CE, Q_arr, regime_probs = self.func(**kwargs)
+        sizes = tuple(kwargs[name].shape[0] for name in self.variable_names)
+        n_blocks = prod(
+            sizes[: _n_looped_axes(sizes=sizes, block_rows=_OFF_GRID_BLOCK_ROWS)]
+        )
+        if n_blocks > np.iinfo(np.int32).max:
+            raise ExecutionPlanningError(
+                f"The NaN diagnostics need {n_blocks} blocks, more than one int32 "
+                "loop can address."
+            )
+        count_block = partial(self._count_block, kwargs=frozendict(kwargs), sizes=sizes)
+        # The barrier hides the trip count for the reason given in
+        # `_off_grid_counts_law`.
+        # ponytail: counts add up as canonical floats, so in single precision they
+        # round beyond 2**24 cells; use integer pairs if a digit ever matters.
+        counts, mean_probs = jax.lax.fori_loop(
+            jnp.int32(0),
+            jax.lax.optimization_barrier(jnp.int32(n_blocks)),
+            lambda index, total: jax.tree.map(
+                jnp.add, total, count_block(index=jnp.asarray(index, dtype=jnp.int32))
+            ),
+            jax.tree.map(
+                lambda leaf: jnp.zeros(leaf.shape, dtype=leaf.dtype),
+                jax.eval_shape(count_block, index=jnp.int32(0)),
+            ),
+        )
+
+        # The NaN fractions are conditional on feasibility. F itself is a plain
+        # mean over all cells — it is their denominator's source.
+        n_cells = prod(sizes)
+        feasible = counts["F_feasible"]
+        out: dict[str, FloatND | frozendict[RegimeName, FloatND]] = {}
+        for metric, count in counts.items():
+            conditional = metric != "F_feasible"
+            out[f"{metric}_overall"] = count["overall"] / (
+                jnp.maximum(feasible["overall"], 1.0) if conditional else n_cells
+            )
+            for name, size in zip(self.variable_names, sizes, strict=True):
+                out[f"{metric}_by_{name}"] = count["by"][name] / (
+                    jnp.maximum(feasible["by"][name], 1.0)
+                    if conditional
+                    else n_cells // size
+                )
+        out["regime_probs"] = frozendict(
+            {name: total / n_blocks for name, total in mean_probs.items()}
+        )
+        return frozendict(out)
+
+    @no_type_check
+    def _count_block(
+        self,
+        *,
+        index: ScalarInt | int,
+        kwargs: frozendict[
+            str, frozendict[RegimeName, FloatND] | FloatND | IntND | BoolND
+        ],
+        sizes: tuple[int, ...],
+    ) -> tuple[
+        frozendict[str, frozendict[str, FloatND | frozendict[str, FloatND]]],
+        frozendict[RegimeName, FloatND],
+    ]:
+        """Count one block's feasible and NaN cells, overall and along each variable.
+
+        A vector along a variable has the length of the whole grid and is zero
+        outside the block, so the counts of all blocks add up. The second output
+        is the block's mean transition probability of each target regime.
+        """
+        names = self.variable_names
+        block = _grid_block(
+            grid_args=frozendict({name: kwargs[name] for name in names}),
+            grid_names=names,
+            block_rows=_OFF_GRID_BLOCK_ROWS,
+            index=index,
+        )
+        U_arr, F_arr, CE, Q_arr, regime_probs = self.func(**(kwargs | block))
         F_float = jnp.asarray(F_arr, dtype=float)
         # NaN-count arrays are masked by feasibility: only feasible cells
         # contribute to numerators. Infeasible cells are zeroed out because
         # the solver masks them before the max, so a NaN there never
         # propagates to V_arr — reporting it would conflate causes.
-        nan_arrays: dict[str, FloatND] = {
+        cells = {
             "U_nan": _nan_at_cell(values=U_arr, mask=F_float) * F_float,
             "CE_nan": _nan_at_cell(values=CE, mask=F_float) * F_float,
             "Q_nan": _nan_at_cell(values=Q_arr, mask=F_float) * F_float,
+            "F_feasible": F_float,
         }
+        split = _n_looped_axes(sizes=sizes, block_rows=_OFF_GRID_BLOCK_ROWS)
+        looped = jnp.unravel_index(jnp.int32(index), sizes[:split]) if split else ()
+        starts = (*looped, *(0 for _ in sizes[split:]))
 
-        out: dict[str, FloatND | frozendict[RegimeName, FloatND]] = {}
-        F_total = jnp.maximum(jnp.sum(F_float), 1.0)
-        for key, arr in nan_arrays.items():
-            out[f"{key}_overall"] = jnp.sum(arr) / F_total
-            for i, name in enumerate(self.variable_names):
-                if i < arr.ndim:
-                    axes = tuple(j for j in range(arr.ndim) if j != i)
-                    F_slice = jnp.maximum(jnp.sum(F_float, axis=axes), 1.0)
-                    out[f"{key}_by_{name}"] = jnp.sum(arr, axis=axes) / F_slice
+        def along(*, arr: FloatND, axis: int) -> FloatND:
+            counts = jnp.sum(arr, axis=tuple(j for j in range(arr.ndim) if j != axis))
+            return jax.lax.dynamic_update_slice_in_dim(
+                jnp.zeros(sizes[axis], dtype=counts.dtype), counts, starts[axis], 0
+            )
 
-        # F itself is a plain mean over all cells — it is the denominator's
-        # source, not a conditional metric.
-        out["F_feasible_overall"] = jnp.mean(F_float)
-        for i, name in enumerate(self.variable_names):
-            if i < F_float.ndim:
-                axes = tuple(j for j in range(F_float.ndim) if j != i)
-                out[f"F_feasible_by_{name}"] = jnp.mean(F_float, axis=axes)
-
-        out["regime_probs"] = frozendict(
-            {k: jnp.mean(v) for k, v in regime_probs.items()}
+        counts = {
+            metric: frozendict(
+                {
+                    "overall": jnp.sum(arr),
+                    "by": frozendict(
+                        {
+                            name: along(arr=arr, axis=axis)
+                            for axis, name in enumerate(names)
+                        }
+                    ),
+                }
+            )
+            for metric, arr in cells.items()
+        }
+        return frozendict(counts), frozendict(
+            {name: jnp.mean(probs) for name, probs in regime_probs.items()}
         )
-        return frozendict(out)
 
 
 def _nan_at_cell(*, values: FloatND, mask: FloatND) -> FloatND:

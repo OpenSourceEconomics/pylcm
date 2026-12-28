@@ -18,6 +18,7 @@ import jax.numpy as jnp
 from beartype.roar import BeartypeException
 
 from _lcm.engine import StateActionSpace
+from _lcm.execution.compiler_memory import is_device_out_of_memory
 from _lcm.time import format_age
 from _lcm.typing import (
     FlatRegimeParams,
@@ -136,7 +137,8 @@ def validate_V[PartialSolution: PeriodToRegimeToVArr](
             )
         except BeartypeException:
             raise
-        except Exception:
+        except Exception as error:
+            exc.add_note(_missing_breakdown_note(error=error))
             diagnostic_logger = (
                 logger if logger is not None else logging.getLogger("lcm")
             )
@@ -146,6 +148,20 @@ def validate_V[PartialSolution: PeriodToRegimeToVArr](
             )
 
     raise exc
+
+
+def _missing_breakdown_note(*, error: Exception) -> str:
+    """Say on the NaN error why its breakdown by intermediate is missing."""
+    detail = next(iter(str(error).splitlines()), "")
+    reason = (
+        "it did not fit into the device memory"
+        if isinstance(error, MemoryError) or is_device_out_of_memory(error=error)
+        else "its computation failed"
+    )
+    return (
+        f"\nThe breakdown of the NaN values by U, F, CE and Q is missing because "
+        f"{reason} ({type(error).__name__}: {detail})."
+    )
 
 
 def value_function_nan_error[PartialSolution: PeriodToRegimeToVArr](
@@ -203,11 +219,9 @@ def _enrich_with_diagnostics(
 ) -> None:
     """Run diagnostic intermediates and attach summary to exception.
 
-    `compute_intermediates` is productmap-wrapped over the full state-action
-    space (same structure as `max_Q_over_a`) and fused with an on-device
-    reduction step in a single JIT region — so the full-shape U/F/E/Q
-    arrays never materialise in host-visible memory. It returns a flat
-    dict of scalars + per-dimension vectors.
+    `compute_intermediates` evaluates the full state-action space in blocks of
+    cells and reduces each block on the device, so the full-shape U/F/E/Q arrays
+    never exist. It returns a flat dict of scalars + per-dimension vectors.
 
     Args:
         exc: The `InvalidValueFunctionError` to enrich with a diagnostic
