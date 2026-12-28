@@ -294,7 +294,9 @@ class ExecutionConfig:
     `BLOCK_MAJOR` requires a blocked state in `invariant_block_widths` that
     every non-terminal regime carries; model construction refuses it otherwise.
     A terminal regime without the state is solved again with each code, and its
-    value is published once. Simulating from the schedule requires the grouped
+    value is published once. Construction also refuses a composition action that
+    reads a stored value with the state, since it can need another code's value.
+    Simulating from the schedule requires the grouped
     forward route; `simulate` refuses it otherwise. A device budget covers the solve of
     one code and the simulation of its agents beside that code's values. The
     published values and simulated panels are those of the period-major route.

@@ -21,10 +21,10 @@ from _lcm.bellman_compiler.frontend.support import unsupported
 from _lcm.bellman_compiler.ir.graph import VarName, read_only_grid
 from _lcm.bellman_compiler.ir.params import FlatParamsView
 from _lcm.bellman_compiler.solver.composition import (
-    reached_regimes,
     unsupported_composition,
 )
 from _lcm.certainty_equivalent import CertaintyEquivalent, MemberCertaintyEquivalents
+from _lcm.composition_actions import reached_regimes
 from _lcm.grids import Grid
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.regime_building.age_normalization import PeriodizedEconFunction

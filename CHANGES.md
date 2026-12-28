@@ -13,6 +13,13 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   it. The result holds one value of such a regime for all types. Values and simulated
   panels equal those of the default schedule. Every non-terminal regime must still carry
   the state.
+- The schedule is refused at construction when a composition action reads a stored value
+  that carries the state: that of a destination in a later stage, or that of the next
+  regimes of a destination in the same stage. Example: a regime in which the agent may
+  leave for a later stage, where the projection sets the preference type to `low`. The
+  value of type `low` is then needed while another type is solved. The default schedule
+  solves such a model, and its simulation no longer stops with "Too many indices".
+- A state that is named `member` can be blocked.
 
 ### A standard deviation of zero or below in a process
 
