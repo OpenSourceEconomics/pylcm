@@ -947,13 +947,15 @@ def test_coincident_breakpoints_publish_no_value_above_the_feasible_maximum(
         merged_cuts, merged_kinds, merged_slopes, merged_intercepts = _merged(
             cuts=cuts, kinds=kinds, groups=groups, slopes=slopes, intercepts=intercepts
         )
+        # As many rows as above: the compiled arithmetic rounds by batch size.
+        n_solved = len(value)
+        merged_positions = [j for j, kind in enumerate(merged_kinds) if kind == "jump"]
         merged = _solve_savings_rows(
             cuts=merged_cuts,
-            slopes=merged_slopes[None, :],
-            intercepts=merged_intercepts[None, :],
-            positions=np.asarray(
-                [[j for j, kind in enumerate(merged_kinds) if kind == "jump"]],
-                dtype=np.int32,
+            slopes=np.tile(merged_slopes, (n_solved, 1)),
+            intercepts=np.tile(merged_intercepts, (n_solved, 1)),
+            positions=np.tile(
+                np.asarray(merged_positions, dtype=np.int32), (n_solved, 1)
             ),
         )
         for tied, single in zip((value, marginal, policy), merged, strict=True):

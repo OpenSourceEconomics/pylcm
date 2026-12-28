@@ -60,12 +60,16 @@ class _Manifest(TypedDict, total=False):
 
 
 def row_arrays() -> dict[str, _ArrayRecord]:
-    """Describe this fixture's actual 120/150/two-interval row contract."""
+    """Describe this fixture's actual 120/151/two-interval row contract.
+
+    The 151 nodes are the 150 of the savings grid and the savings that lead to the
+    last liquid node of the next regime.
+    """
     shapes = {
-        "continuation_V": [150],
-        "continuation_M": [150],
+        "continuation_V": [151],
+        "continuation_M": [151],
         "liquid": [120],
-        "savings_nodes": [150],
+        "savings_nodes": [151],
         "discount": [],
         "coh_slopes": [2],
         "coh_intercepts": [2],

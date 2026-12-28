@@ -32,8 +32,12 @@ from _lcm.execution.core_program import (
     core_program_graph,
     materialize_core_program,
 )
-from _lcm.solution.nbegm import _cliff_savings_targets, _RideAlongNBEGMPeriodKernel
-from _lcm.typing import ArgumentTree
+from _lcm.solution.nbegm import (
+    _cliff_savings_targets,
+    _last_node_savings_targets,
+    _RideAlongNBEGMPeriodKernel,
+)
+from _lcm.typing import ArgumentTree, EconFunctionArg
 from lcm import DiscreteGrid, LinSpacedGrid, Model
 from lcm.typing import (
     ContinuousState,
@@ -218,6 +222,18 @@ def _kind(code: int) -> dict[str, jax.Array]:
     return {"kind": jnp.asarray(code, dtype=jnp.int32)}
 
 
+def _param_pool(
+    *, kernel: _RideAlongNBEGMPeriodKernel, kwargs: Mapping[str, ArgumentTree]
+) -> dict[str, EconFunctionArg]:
+    """The arguments of the kernel that are neither states nor continuations."""
+    return {
+        key: _economic_argument(value)
+        for key, value in kwargs.items()
+        if key not in kernel.statics.state_names
+        and key != "next_regime_to_continuation"
+    }
+
+
 def _targets(
     *,
     seam: _Seam,
@@ -237,11 +253,7 @@ def _targets(
     child_carry = seam["child_carry"]
     if child_breakpoints is not None:
         child_carry = dataclasses.replace(child_carry, breakpoints=child_breakpoints)
-    param_pool = {
-        key: _economic_argument(value)
-        for key, value in kwargs.items()
-        if key not in statics.state_names and key != "next_regime_to_continuation"
-    }
+    param_pool = _param_pool(kernel=kernel, kwargs=kwargs)
     dtype = jnp.asarray(kwargs[statics.liquid_name]).dtype
 
     def evaluate() -> FloatND:
@@ -791,3 +803,27 @@ def test_sibling_draw_kernel_agrees_with_the_oracle() -> None:
         context=context,
         child=child_period_context(model=model, context=context),
     )
+
+
+def test_each_draw_of_the_law_has_its_own_savings_to_the_last_node(
+    *, reading_draw_seam: _Seam
+) -> None:
+    """The law `1.2 * savings + offset` reaches the last node 30 once per offset."""
+    kernel, child_carry = reading_draw_seam["kernel"], reading_draw_seam["child_carry"]
+    kwargs = {
+        **reading_draw_seam["kwargs"],
+        **_overrides(seam=reading_draw_seam, law_slope=jnp.asarray(1.2)),
+    }
+    got = _last_node_savings_targets(
+        continuation_plan=kernel.continuation_plan,
+        liquid_name="liquid",
+        carry=frozendict(dict.fromkeys(kernel.stateful_targets, child_carry)),
+        combo_pool=frozendict(
+            {**_param_pool(kernel=kernel, kwargs=kwargs), **_kind(0)}
+        ),
+        savings_grid=jnp.asarray(kernel.savings_grid),
+        dtype=child_carry.endog_grid.dtype,
+        midpoints=None,
+    )
+    expected = np.asarray([30.0 / 1.2, 29.9 / 1.2] * len(kernel.stateful_targets))
+    np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-6)

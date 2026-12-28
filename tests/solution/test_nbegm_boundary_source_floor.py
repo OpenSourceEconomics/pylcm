@@ -120,17 +120,18 @@ def test_boundary_corner_reads_the_effective_source_floor() -> None:
     )
     read = _TerminalLogRead(source_floor=floor, calls=[], returned=[])
     actual, reads = nbegm_multi_interval_step(**arguments, continuation_read=read)
-    assert len(read.calls) == 2
+    # The savings that lead to the last liquid node, then the boundary targets.
+    assert len(read.calls) == 3
     # The step hands back each read's record, in the order the reads were made.
-    assert len(reads) == 2
+    assert len(reads) == 3
     assert all(
         record is made for record, made in zip(reads, read.returned, strict=True)
     )
     np.testing.assert_array_equal(
-        jnp.stack(tuple(call[0] for call in read.calls)), targets
+        jnp.stack(tuple(call[0] for call in read.calls)), [savings[-1], *targets]
     )
     np.testing.assert_array_equal(
-        jnp.stack(tuple(call[1] for call in read.calls)), [True, False]
+        jnp.stack(tuple(call[1] for call in read.calls)), [True, True, False]
     )
     for channel, reference in zip(actual, baseline, strict=True):
         np.testing.assert_array_almost_equal(
@@ -152,7 +153,7 @@ def test_the_scalar_child_reader_holds_no_record_of_its_reads() -> None:
 
 
 def test_discrete_schedule_returns_the_reads_of_each_branch_in_order() -> None:
-    """Each choice reads both sides of the jump under each budget segment."""
+    """Each choice reads the last node and both sides of the jump per segment."""
     savings = jnp.asarray([0.0, 0.5, 1.0, 1.5, 2.0])
     landings = 3.0 * savings + 4.0
     read = _TerminalLogRead(source_floor=savings[0], calls=[], returned=[])
@@ -195,6 +196,6 @@ def test_discrete_schedule_returns_the_reads_of_each_branch_in_order() -> None:
         koopmans_aggregator__discount_factor=jnp.asarray(1.0),
     )
 
-    assert branch_starts == [(0, 0), (1, 4)]
-    assert len(read.returned) == 8
+    assert branch_starts == [(0, 0), (1, 6)]
+    assert len(read.returned) == 12
     assert tuple(map(id, reads)) == tuple(map(id, read.returned))
