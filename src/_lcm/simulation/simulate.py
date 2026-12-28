@@ -5172,12 +5172,16 @@ def _node_bracket(*, nodes: Float1D, values: FloatND) -> tuple[IntND, FloatND]:
 
     Mirrors `get_irreg_coordinate`: the lower node is clipped to the first or
     last segment, so the weight extrapolates beyond the outer nodes, and a node
-    value has weight exactly 0 (or exactly 1 at the last node).
+    value has weight exactly 0 (or exactly 1 at the last node). The nodes of a
+    process without risk coincide; a value elsewhere then has no finite weight, so
+    no policy is read for it.
     """
     lo = jnp.clip(
         jnp.searchsorted(nodes, values, side="right") - 1, 0, nodes.shape[0] - 2
     )
-    return lo, (values - nodes[lo]) / (nodes[lo + 1] - nodes[lo])
+    distance = values - nodes[lo]
+    weight = distance / (nodes[lo + 1] - nodes[lo])
+    return lo, jnp.where(distance == 0, 0.0, weight)
 
 
 def _blended_row_read(

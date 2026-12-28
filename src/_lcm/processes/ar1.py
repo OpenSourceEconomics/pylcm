@@ -28,6 +28,7 @@ from lcm.typing import (
     Float1D,
     FloatND,
     IntND,
+    ParameterName,
     ScalarFloat,
 )
 
@@ -58,6 +59,42 @@ class _AR1Process(_ContinuousStochasticProcess):
                 "a process on user-supplied nodes."
             )
             raise GridInitializationError(msg)
+
+    def _fail_if_invalid_values(
+        self,
+        *,
+        label: str,
+        law: frozendict[ParameterName, float | FloatND | IntND],
+    ) -> None:
+        """Also refuse an innovation that is certain, if the grid cannot hold it."""
+        super()._fail_if_invalid_values(label=label, law=law)
+        if self._innovation_is_certain(law):
+            self._fail_with_certain_innovation(label=label)
+
+    def _innovation_is_certain(
+        self, law: frozendict[ParameterName, float | FloatND | IntND]
+    ) -> bool:
+        """Whether the parameters known so far give an innovation without variance."""
+        return "sigma" in law and bool(np.any(np.asarray(law["sigma"]) == 0))
+
+    def _fail_with_certain_innovation(self, *, label: str) -> None:
+        """Raise, because every node of a stationary grid lies at the long-run mean."""
+        msg = (
+            f"{label}: the innovation has a standard deviation of zero "
+            f"({self._scale_names}). All nodes then lie at the long-run mean, and no "
+            "other value of the process can be represented. Use a small positive "
+            "standard deviation, or `TauchenAR1Process.on_nodes(...)` with "
+            '`transition_rule="innovation_quadrature"`, whose nodes do not depend '
+            "on it."
+        )
+        raise GridInitializationError(msg)
+
+    @property
+    def _scale_names(self) -> str:
+        """The standard deviations of the law, for error messages."""
+        return ", ".join(
+            f"`{name}`" for name in self._param_field_names if name.startswith("sigma")
+        )
 
     @abstractmethod
     def draw_shock(

@@ -5,6 +5,33 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### A standard deviation of zero or below in a process
+
+- Every process refuses a negative or non-finite standard deviation, in the model and in
+  `params`, with a message that names the process and the parameter. Most processes used
+  a negative value like a positive one, or had negative probabilities.
+- IID processes accept a standard deviation of zero with every kind of nodes, and give
+  the solution of the model in which the shock is certain. The solve used to stop with
+  "all values are NaN" unless the nodes were Gauss-Hermite nodes.
+- A stationary AR(1) process refuses a standard deviation of zero, because all its nodes
+  would lie at the long-run mean. `TauchenAR1Process.on_nodes` accepts it, except with
+  `transition_rule="density"`.
+- Mixture processes compute each probability from the stored nodes, as `TauchenAR1Process`
+  does. If the intercept is so large that neighbouring nodes are adjacent floating-point
+  numbers, no bin loses its probability any more.
+- `TauchenAR1Process` with `n_points=1` has the transition probability one. The table
+  used to be empty.
+
+### `DCEGM` accepts income shocks with parameters given at run time
+
+- A regime solved with `DCEGM` may have resources that depend on a process whose `mu`,
+  `sigma` or `rho` is given in `params`. `Model(...)` used to refuse it with a message
+  about the budget equation. The checks of the budget equation and of marginal utility
+  are skipped for functions that read such a process, as they are for functions that
+  read a parameter. The solve gives the values of the model with fixed parameters. As
+  the reference for solvers says, `simulate` then chooses from the regime's action grid
+  instead of the solved policy.
+
 ### Simulating from a loaded solution needs less device memory
 
 - `simulate` with a solution from `load_solution` used to place all values on the device,

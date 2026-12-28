@@ -1652,15 +1652,15 @@ def _combo_contexts(
 
     Context `j` binds each non-varied argument to the `j`-th point of its
     grid's small sample (clamped to the sample length), so the contexts span
-    different discrete-combo regions. Returns no contexts when an argument
-    is neither varied nor a state/action — a free model parameter whose
-    value is unknown at build time, so the numeric check cannot run.
+    different discrete-combo regions. Returns no contexts when the value of an
+    argument is unknown at build time, so the numeric check cannot run: a free
+    model parameter, or a process with parameters supplied at run time.
     """
     samples: dict[str, Float1D | Int1D] = {}
     for arg_name in inspect.signature(func).parameters:
         if arg_name in varied:
             continue
-        if arg_name in grids:
+        if arg_name in grids and not _nodes_are_unknown(grids[arg_name]):
             samples[arg_name] = _grid_sample(grid=grids[arg_name])
         else:
             return ()
@@ -1818,19 +1818,26 @@ def _fixed_kwargs(
 ) -> frozendict[ReferenceName, ScalarFloat | ScalarInt] | None:
     """Fixed inputs (first grid point) for every non-varied argument of `func`.
 
-    Returns `None` when an argument is neither varied nor a state/action —
-    a free model parameter whose value is unknown at build time, so the
-    numeric check cannot run.
+    Returns `None` when the value of an argument is unknown at build time, so the
+    numeric check cannot run: a free model parameter, or a process with parameters
+    supplied at run time.
     """
     fixed: dict[ReferenceName, ScalarFloat | ScalarInt] = {}
     for arg_name in inspect.signature(func).parameters:
         if arg_name in varied:
             continue
-        if arg_name in grids:
+        if arg_name in grids and not _nodes_are_unknown(grids[arg_name]):
             fixed[arg_name] = grids[arg_name].to_jax()[0]
         else:
             return None
     return frozendict(fixed)
+
+
+def _nodes_are_unknown(grid: Grid) -> bool:
+    """Whether the grid's points depend on parameters supplied at run time."""
+    return isinstance(grid, _ContinuousStochasticProcess) and bool(
+        jnp.any(jnp.isnan(grid.to_jax()))
+    )
 
 
 def _call_with_varied(

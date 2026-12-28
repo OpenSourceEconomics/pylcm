@@ -394,6 +394,26 @@ params = {
 `n_points` and `gauss_hermite` are structural, not distribution parameters — they must
 always be given at construction.
 
+(switching-risk-off)=
+
+## Switching Risk Off
+
+A standard deviation is refused if it is negative or not finite, in the model and in
+`params`. The message names the process and the parameter. Zero has these effects:
+
+- An IID process puts all probability on its mean (`exp(mu)` for `LogNormalIIDProcess`).
+  The solution is that of a model in which the shock is certain. If only one component
+  of a mixture has a standard deviation of zero, that component is a point, and its
+  probability belongs to the node next to it.
+- A stationary AR(1) process is refused. All its nodes would lie at the long-run mean,
+  and an agent who starts elsewhere could not be placed. Use a small positive value, or
+  supplied nodes.
+- `TauchenAR1Process.on_nodes` keeps its nodes. With
+  `transition_rule="innovation_quadrature"` the next value is `mu + rho * y`, split
+  between the two nodes around it. The default rule moves to the nearest node, and
+  `"density"` refuses zero.
+- The values of a `StateConditioned` standard deviation must be positive.
+
 ## Shock timing is read off the model
 
 Every stochastic process follows one rule, and nothing about timing is declared:
