@@ -415,12 +415,13 @@ def test_model_refuses_an_inactive_node_whose_value_repeats() -> None:
     inactive node is then not identified by its value, and the model refuses it."""
     grid = LogSpacedGrid(start=1.0, stop=1.0000002, n_points=50)
     nodes = np.asarray(grid.to_jax())
+    # Node k is 1 + 2e-7 * k / 49, which rounds to 1 below 1 + 2**-24: k = 0, ..., 14.
     repeats = int((nodes == nodes[0]).sum()) > 1
     declaration = ConditionalAction(
         grid=grid, active_when={"labor": Labor.yes}, inactive_value=1.0
     )
     if repeats:
-        with pytest.raises(ModelInitializationError, match="occurs 13 times"):
+        with pytest.raises(ModelInitializationError, match="occurs 15 times"):
             _model_with_hours(hours=declaration)
     else:
         _model_with_hours(hours=declaration)

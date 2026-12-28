@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 import lcm.model as model_module
+import lcm.processes as lcm_processes
 from _lcm.execution.workspace_planning import CompilerMemoryReservation
 from _lcm.processes.base import _ContinuousStochasticProcess
 from _lcm.simulation import host_operations, process_grids
@@ -161,7 +162,7 @@ def _inputs(
     )
     params = {
         "alive": {
-            "income": {"start": 1.0, "stop": 3.0},
+            "income": {"start": 0.75, "stop": 3.25},
             "koopmans_aggregator": {"discount_factor": 0.9},
         },
         "done": {},
@@ -239,9 +240,9 @@ def test_mixed_processes_preserve_saved_support_with_a_uniform_admission_profile
     )
     observations: list[bool] = []
     monkeypatch.setattr(
-        jnp,
-        "linspace",
-        _guard_process_grid(original=jnp.linspace, observations=observations),
+        lcm_processes,
+        "sealed",
+        _guard_process_grid(original=lcm_processes.sealed, observations=observations),
     )
     result = consumer.simulate(
         params=params, initial_conditions=initial, solution=restored, log_level="debug"
@@ -261,7 +262,7 @@ def _guard_process_grid[**P, Result](
             sys._getframe(1).f_code
             is inspect.unwrap(UniformIIDProcess.compute_gridpoints).__code__
         ):
-            traced = isinstance(kwargs["start"], jax.core.Tracer)
+            traced = isinstance(args[0], jax.core.Tracer)
             observations.append(traced)
             if not traced:
                 raise AssertionError("Process grid allocated before compiler admission")
@@ -308,9 +309,9 @@ def test_automatic_simulation_refuses_process_grid_before_allocation(
     observations: list[bool] = []
     profiled: list[jax.stages.Compiled] = []
     monkeypatch.setattr(
-        jnp,
-        "linspace",
-        _guard_process_grid(original=jnp.linspace, observations=observations),
+        lcm_processes,
+        "sealed",
+        _guard_process_grid(original=lcm_processes.sealed, observations=observations),
     )
     monkeypatch.setattr(
         host_operations,
@@ -356,9 +357,11 @@ def test_process_support_preserves_simulated_value_and_action(
     observations: list[bool] = []
     if budget is not None:
         monkeypatch.setattr(
-            jnp,
-            "linspace",
-            _guard_process_grid(original=jnp.linspace, observations=observations),
+            lcm_processes,
+            "sealed",
+            _guard_process_grid(
+                original=lcm_processes.sealed, observations=observations
+            ),
         )
     result = model.simulate(
         params=params,
@@ -408,7 +411,7 @@ def test_fixed_uniform_parameters_enter_through_admitted_placement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fixed lower endpoint reaches its grid without an eager scalar upload."""
-    model, params, initial = _inputs(budget=2**28, fixed_start=1.0)
+    model, params, initial = _inputs(budget=2**28, fixed_start=0.75)
     monkeypatch.setattr(
         UniformIIDProcess, "params", property(_forbid_fixed_parameter_upload)
     )
@@ -629,7 +632,7 @@ def test_uniform_grids_remain_owned_during_later_production_and_automatic_solve(
     model, params, initial = _inputs(
         budget=2**28,
         companion=UniformIIDProcess(n_points=3),
-        companion_params={"start": 1.0, "stop": 3.0},
+        companion_params={"start": 0.5, "stop": 3.5},
     )
     produced: list[FloatND] = []
     monkeypatch.setattr(
@@ -691,9 +694,9 @@ def test_uniform_binding_reuse_avoids_repeated_host_reads_and_warm_grid_compilat
         ),
     )
     monkeypatch.setattr(
-        jnp,
-        "linspace",
-        _guard_process_grid(original=jnp.linspace, observations=observations),
+        lcm_processes,
+        "sealed",
+        _guard_process_grid(original=lcm_processes.sealed, observations=observations),
     )
     for _ in range(2):
         result = model.simulate(

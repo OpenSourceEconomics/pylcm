@@ -662,9 +662,9 @@ This lets even an inapplicable omitted cell carry an exact descriptor. The solve
 compiles and runs only the programs selected for that period/regime cell. Each replay
 program explicitly names the values-only program it replaces, so selecting one replay
 artifact cannot suppress an unrelated values program in the same multi-core graph.
-`VALUES` runs the values-only programs everywhere, so DCEGM and NB-EGM publish their
-values and carries without assembling a policy, and a nested NNBEGM solve folds its
-candidates without building replay banks or the adaptive nested policy. A
+`VALUES` runs the values-only programs everywhere, so EGM, DCEGM and NB-EGM publish
+their values and carries without assembling a policy, and a nested NNBEGM solve folds
+its candidates without building replay banks or the adaptive nested policy. A
 replay-retaining solve runs replay programs only where a declared replay route consumes
 them. `ALL_PERSISTABLE_ARTIFACTS` selects replay alternatives and additive artifact-only
 programs per exact model-authoritative artifact address; it does not widen a
@@ -689,8 +689,8 @@ V_alive = values_only.value(step=0, regime="alive")
 ```
 
 Such a result simulates only where every decision is recoverable from values; a model
-whose simulation reads an NB-EGM or NNBEGM policy needs the default retention before it
-can be simulated.
+whose simulation reads an EGM, DCEGM, NB-EGM or NNBEGM policy needs the default
+retention before it can be simulated.
 
 `ALL_PERSISTABLE_ARTIFACTS` keeps only artifacts whose model-built authority declares
 `PersistencePolicy.MODEL_VERIFIABLE`. The `NNBEGM` replay policy of an

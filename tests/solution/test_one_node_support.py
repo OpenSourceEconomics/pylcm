@@ -24,7 +24,7 @@ from lcm.typing import (
     UserFunction,
 )
 
-_ONE_NODE = UniformIIDProcess(n_points=1, start=0.0, stop=2.0)
+_ONE_NODE = UniformIIDProcess(n_points=1, start=-1.0, stop=1.0)
 
 
 @categorical(ordered=False)

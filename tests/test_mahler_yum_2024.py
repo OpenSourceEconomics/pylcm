@@ -304,6 +304,7 @@ def test_value_function_sums(
         value_function_sums[(period, regime)],
         _EXPECTED_V_SUMS[(period, regime)],
         rtol=1e-9,
+        err_msg=f"All sums in full precision: {value_function_sums!r}",
     )
 
 

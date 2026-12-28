@@ -5,8 +5,9 @@ import math
 import pickle
 from collections.abc import Callable
 from dataclasses import make_dataclass
+from decimal import Decimal
 from fractions import Fraction
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 
 import jax
 import jax.numpy as jnp
@@ -19,8 +20,10 @@ from _lcm.grids import categorical, validate_category_class
 from _lcm.grids.categorical import _validate_discrete_grid, get_category_codes
 from _lcm.grids.continuous import ContinuousGrid, _validate_continuous_grid
 from _lcm.grids.discrete import MISSING_CAT_CODE
+from _lcm.regime_building.ndimage import map_coordinates
 from _lcm.simulation import initial_conditions
 from _lcm.typing import DataclassInstance
+from lcm import AgeGrid, Model, Regime, fixed_transition
 from lcm.exceptions import CategoricalDefinitionError, GridInitializationError
 from lcm.grids import (
     DiscreteGrid,
@@ -31,7 +34,13 @@ from lcm.grids import (
     PiecewiseLinSpacedGrid,
     PiecewiseLogSpacedGrid,
 )
-from lcm.typing import ScalarInt
+from lcm.typing import (
+    BoolND,
+    ContinuousAction,
+    ContinuousState,
+    FloatND,
+    ScalarInt,
+)
 from tests.conftest import DECIMAL_PRECISION, X64_ENABLED
 
 
@@ -1403,3 +1412,235 @@ def test_grid_survives_a_pickle_round_trip(kind: str) -> None:
         True,
         grid.to_jax().tolist(),
     )
+
+
+_DECIMAL_GRIDS = [
+    (start, step, n_points)
+    for start in ("-1.5", "-0.2", "0", "0.1", "2", "1000")
+    for step in ("0.05", "0.1", "0.15", "0.25", "0.3", "7")
+    for n_points in (2, 5, 9, 13, 51, 200)
+]
+
+
+def _decimal_nodes(*, start: str, step: str, n_points: int) -> list[float]:
+    """Return the numbers a user would write for the nodes, as decimal literals."""
+    return [float(Decimal(start) + i * Decimal(step)) for i in range(n_points)]
+
+
+@pytest.mark.parametrize(("start", "step", "n_points"), _DECIMAL_GRIDS)
+def test_lin_spaced_nodes_are_the_numbers_a_user_writes(
+    *, start: str, step: str, n_points: int
+) -> None:
+    expected = _decimal_nodes(start=start, step=step, n_points=n_points)
+    grid = LinSpacedGrid(start=expected[0], stop=expected[-1], n_points=n_points)
+    np.testing.assert_array_equal(
+        np.asarray(grid.to_jax()), np.asarray(expected, dtype=canonical_float_dtype())
+    )
+
+
+def test_log_spaced_nodes_are_powers_of_ten() -> None:
+    grid = LogSpacedGrid(start=0.001, stop=1000.0, n_points=7)
+    np.testing.assert_array_equal(
+        np.asarray(grid.to_jax()),
+        np.asarray([0.001, 0.01, 0.1, 1, 10, 100, 1000], dtype=canonical_float_dtype()),
+    )
+
+
+@pytest.mark.parametrize("owner", ["left", "right"])
+def test_piecewise_nodes_are_round_and_the_open_end_moves_by_one_float(
+    owner: Literal["left", "right"],
+) -> None:
+    grid = PiecewiseLinSpacedGrid(
+        start=0.0,
+        stop=5.8,
+        breakpoints=(GridBreakpoint(value=1.8, owner=owner),),
+        points_per_segment=(13, 5),
+    )
+    dtype = np.dtype(canonical_float_dtype())
+    expected = np.asarray(
+        _decimal_nodes(start="0", step="0.15", n_points=13)
+        + _decimal_nodes(start="1.8", step="1", n_points=5),
+        dtype=dtype,
+    )
+    if owner == "right":
+        expected[12] = np.nextafter(expected[12], dtype.type(-np.inf))
+    else:
+        expected[13] = np.nextafter(expected[13], dtype.type(np.inf))
+    np.testing.assert_array_equal(np.asarray(grid.to_jax()), expected)
+
+
+_READ_GRIDS: list[
+    LinSpacedGrid | LogSpacedGrid | PiecewiseLinSpacedGrid | PiecewiseLogSpacedGrid
+] = [
+    *(
+        LinSpacedGrid(start=start, stop=stop, n_points=n_points)
+        for start, stop in (
+            (0.0, 1.8),
+            (-0.2, 0.6),
+            (-3.3, 0.7),
+            (0.1, 1e6),
+            (1e3, 1.1e3),
+            (1e-7, 3e-7),
+            (-1.0, 1 / 3),
+        )
+        for n_points in (2, 9, 13, 50, 777)
+    ),
+    *(
+        LogSpacedGrid(start=start, stop=stop, n_points=n_points)
+        for start, stop in ((1.0, 100.0), (1e-3, 1e6), (0.3, 0.7), (50.0, 5000.0))
+        for n_points in (2, 7, 50, 300)
+    ),
+    *(
+        grid_class(
+            start=0.1,
+            stop=1e4,
+            breakpoints=(
+                GridBreakpoint(value=0.9, owner="left"),
+                GridBreakpoint(value=70.3, owner="right"),
+            ),
+            points_per_segment=(9, 20, 113),
+        )
+        for grid_class in (PiecewiseLinSpacedGrid, PiecewiseLogSpacedGrid)
+    ),
+]
+
+
+@pytest.mark.parametrize("grid", _READ_GRIDS, ids=str)
+def test_a_read_at_a_node_ignores_infeasible_neighbours(
+    grid: LinSpacedGrid
+    | LogSpacedGrid
+    | PiecewiseLinSpacedGrid
+    | PiecewiseLogSpacedGrid,
+) -> None:
+    """With `-inf` at every other node, the read at a node is that node's value."""
+    nodes = grid.to_jax()
+    n_points = len(nodes)
+    values = jnp.where(jnp.eye(n_points, dtype=bool), 1.5, -jnp.inf)
+
+    def read(*, node: FloatND, row: FloatND) -> FloatND:
+        return map_coordinates(input=row, coordinates=(grid.get_coordinate(node),))
+
+    read_all = jax.vmap(lambda node, row: read(node=node, row=row))
+    np.testing.assert_array_equal(np.asarray(jax.jit(read_all)(nodes, values)), 1.5)
+    np.testing.assert_array_equal(np.asarray(read_all(nodes, values)), 1.5)
+
+
+def test_a_read_between_nodes_keeps_its_weights_and_slope() -> None:
+    """Only rounding is removed: a value a thousandth of a step off a node stays off."""
+    grid = LinSpacedGrid(start=0.0, stop=1.8, n_points=13)
+    offsets = np.asarray([-1e-3, 0.0, 1e-3, 0.5])
+    coordinates = jax.vmap(grid.get_coordinate)(jnp.asarray((6 + offsets) * 0.15))
+    np.testing.assert_allclose(
+        np.asarray(coordinates), 6 + offsets, rtol=10 * jnp.finfo(coordinates.dtype).eps
+    )
+    slopes = jax.vmap(jax.grad(grid.get_coordinate))(grid.to_jax())
+    np.testing.assert_allclose(np.asarray(slopes), 1 / 0.15, rtol=1e-6)
+
+
+@categorical(ordered=False)
+class _LimitRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+def _log_consumption(*, wealth: ContinuousState, savings: ContinuousAction) -> FloatND:
+    return jnp.log(wealth - savings)
+
+
+def _bequest(assets: ContinuousState) -> FloatND:
+    return assets
+
+
+def _next_assets(savings: ContinuousAction) -> ContinuousState:
+    return savings
+
+
+def _minimum_savings(*, savings: ContinuousAction, limit: FloatND) -> BoolND:
+    return savings >= limit
+
+
+@pytest.mark.parametrize(
+    ("start", "stop", "n_points", "limit"),
+    [(0.0, 1.8, 13, 0.9), (-0.2, 0.6, 9, 0.0)],
+)
+def test_a_constraint_at_a_grid_point_keeps_that_grid_point(
+    *, start: float, stop: float, n_points: int, limit: float
+) -> None:
+    """The choice and value equal the maximum over the exact grid points."""
+    model = Model(
+        regimes={
+            "alive": Regime(
+                states={"wealth": LinSpacedGrid(start=2.0, stop=4.0, n_points=3)},
+                actions={
+                    "savings": LinSpacedGrid(start=start, stop=stop, n_points=n_points)
+                },
+                state_transitions={
+                    "wealth": fixed_transition("wealth"),
+                    "assets": {"dead": _next_assets},
+                },
+                functions={"utility": _log_consumption},
+                constraints={"minimum": _minimum_savings},
+            ),
+            "dead": Regime(
+                states={"assets": LinSpacedGrid(start=-1.0, stop=2.0, n_points=4)},
+                functions={"utility": _bequest},
+            ),
+        },
+        regime_id_class=_LimitRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+    result = model.simulate(
+        params={"discount_factor": 0.3, "limit": limit},
+        initial_conditions={
+            "age": jnp.zeros(1),
+            "wealth": jnp.array([2.0]),
+            "regime_id": jnp.zeros(1, dtype=jnp.int32),
+        },
+        log_level="off",
+    ).to_dataframe()
+
+    points = np.round(np.linspace(start, stop, n_points), 10)
+    allowed = points[points >= limit]
+    values = np.log(2.0 - allowed) + 0.3 * allowed
+    assert result["savings"].iloc[0] == pytest.approx(allowed[values.argmax()])
+    assert result["value"].iloc[0] == pytest.approx(values.max(), rel=1e-6)
+
+
+def _keep_assets(assets: ContinuousState) -> ContinuousState:
+    return assets
+
+
+def _utility_of_assets(assets: ContinuousState) -> FloatND:
+    return assets
+
+
+def _no_debt(assets: ContinuousState) -> BoolND:
+    return assets >= 0
+
+
+def test_a_state_at_a_constraint_is_feasible_and_read_between_nodes() -> None:
+    """With `assets >= 0`, the node at zero and every value above it are finite."""
+    assets = LinSpacedGrid(start=-0.2, stop=0.6, n_points=9)
+    model = Model(
+        regimes={
+            "alive": Regime(
+                states={"assets": assets},
+                state_transitions={"assets": _keep_assets},
+                functions={"utility": _utility_of_assets},
+                constraints={"no_debt": _no_debt},
+            ),
+            "dead": Regime(states={"assets": assets}, functions={"utility": _bequest}),
+        },
+        regime_id_class=_LimitRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=1, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"dead": 0}},
+    )
+    value = model.solve(params={"discount_factor": 0.5}, log_level="off").values[0][
+        "alive"
+    ]
+    nodes = np.round(np.linspace(-0.2, 0.6, 9), 10)
+    expected = np.where(nodes >= 0, 1.5 * nodes, -np.inf)
+    np.testing.assert_allclose(np.asarray(value)[:, 0], expected, atol=1e-6)

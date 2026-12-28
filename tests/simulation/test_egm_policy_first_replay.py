@@ -26,6 +26,7 @@ import pytest
 
 import _lcm.simulation.simulate as simulation
 import lcm_examples.iskhakov_et_al_2017 as iskhakov
+from _lcm.egm.published_policy import EGMSimPolicy
 from _lcm.engine import PeriodRegimeSimulationData
 from _lcm.simulation import host_operations
 from _lcm.simulation.dissolution_route import DissolutionFallback
@@ -47,8 +48,11 @@ from lcm import (
     Regime,
     categorical,
     fixed_transition,
+    post_decision_lower_bound,
 )
-from lcm.solvers import DCEGM, RFCEnvelope
+from lcm.persistence import load_solution, save_solution
+from lcm.solver_api import SolutionResult
+from lcm.solvers import DCEGM, EGM, RFCEnvelope
 from lcm.typing import (
     ContinuousAction,
     ContinuousState,
@@ -810,3 +814,254 @@ def test_budgeted_reader_of_target_params_on_another_device_matches_one_device(
     assert placed.keys() == reference.keys()
     for key, expected in reference.items():
         np.testing.assert_array_equal(placed[key], expected, err_msg=key)
+
+
+# Plain EGM: log utility without discounting or interest. With `n` periods left,
+# the terminal bequest period included, optimal consumption is `wealth / n` and the
+# value is `n * log(wealth / n)`. An income received with the last transition makes
+# the borrowing limit bind below `wealth = income` in the last decision period.
+_EGM_WEALTH_GRID = LinSpacedGrid(start=0.5, stop=30.0, n_points=300)
+_EGM_SAVINGS_GRID = LinSpacedGrid(start=0.0, stop=30.0, n_points=400)
+_EGM_N_PERIODS = 5
+_EGM_INCOME = 4.0
+
+
+def _egm_next_wealth_with_income(*, savings: FloatND) -> ContinuousState:
+    return savings + _EGM_INCOME
+
+
+def _egm_savings(*, wealth: ContinuousState, consumption: ContinuousAction) -> FloatND:
+    return wealth - consumption
+
+
+def _egm_model(
+    *,
+    n_periods: int = _EGM_N_PERIODS,
+    has_income: bool = False,
+    execution_config: ExecutionConfig | None = None,
+) -> Model:
+    """Consumption--saving model solved by plain `EGM` on a coarse action grid."""
+    liquid = LiquidMargin(
+        state="wealth",
+        action="consumption",
+        resources="wealth",
+        post_decision_state="savings",
+    )
+    return Model(
+        regimes={
+            "done": Regime(
+                states={"wealth": LinSpacedGrid(start=0.05, stop=35.0, n_points=700)},
+                functions={"utility": _node_bequest},
+            ),
+            "alive": ConsumptionSavingsRegime(
+                states={"wealth": _EGM_WEALTH_GRID},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.25, stop=30.0, n_points=12)
+                },
+                functions={"utility": _log_utility, "savings": _egm_savings},
+                state_transitions={
+                    "wealth": _egm_next_wealth_with_income
+                    if has_income
+                    else _node_next_wealth
+                },
+                constraints={
+                    "borrowing": post_decision_lower_bound(margin=liquid, lower=0.0)
+                },
+                liquid=liquid,
+                solver=EGM(savings_grid=_EGM_SAVINGS_GRID),
+            ),
+        },
+        n_periods=n_periods,
+        initial_nodes=InitialNodes(by_period={0: "alive"}),
+        edges={
+            "alive": {
+                "done": Periods(values=(n_periods - 2,)),
+                **(
+                    {"alive": Periods(values=tuple(range(n_periods - 2)))}
+                    if n_periods > 2
+                    else {}
+                ),
+            }
+        },
+        regime_id_class=_NodeRegimeId,
+        fixed_params={"discount_factor": 1.0},
+        execution_config=ExecutionConfig()
+        if execution_config is None
+        else execution_config,
+    )
+
+
+def _simulate_egm(
+    *, model: Model, wealth: np.ndarray, solution: SolutionResult | None = None
+) -> pd.DataFrame:
+    """Living periods of a panel, sorted by agent and period."""
+    frame = model.simulate(
+        params={},
+        initial_conditions={
+            "wealth": jnp.asarray(wealth),
+            "period": jnp.zeros(wealth.shape, dtype=jnp.int32),
+            "regime_id": jnp.zeros(wealth.shape, dtype=jnp.int32),
+        },
+        solution=solution,
+        seed=0,
+        log_level="off",
+    ).to_dataframe(use_categorical_codes=True)
+    alive = frame[frame["regime_name"] == "alive"]
+    return alive.sort_values(["agent_id", "period"]).reset_index(drop=True)
+
+
+_EGM_WEALTH = np.linspace(10.0, 11.0, 101)
+
+
+def test_egm_simulates_the_consumption_function_it_solved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consumption and value are the closed form in every period, off every grid.
+
+    The action grid has steps of 2.7, so its best point is far from the optimum
+    and does not move with small differences in wealth.
+    """
+    executed = _decision_program_owners(monkeypatch=monkeypatch)
+
+    frame = _simulate_egm(model=_egm_model(), wealth=_EGM_WEALTH)
+
+    remaining = _EGM_N_PERIODS - frame["period"].to_numpy()
+    optimum = frame["wealth"].to_numpy(dtype=float) / remaining
+    np.testing.assert_allclose(frame["consumption"], optimum, rtol=2e-3)
+    np.testing.assert_allclose(frame["value"], remaining * np.log(optimum), rtol=2e-3)
+    first = frame.loc[frame["period"] == 0, "consumption"].to_numpy(dtype=float)
+    slope = np.polyfit(_EGM_WEALTH, first, 1)[0]
+    np.testing.assert_allclose(slope, 1.0 / _EGM_N_PERIODS, rtol=1e-2)
+    assert "alive" not in executed, executed
+
+
+def test_egm_consumes_all_wealth_where_the_borrowing_limit_binds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consumption is `min(wealth, (wealth + income) / 2)`, the kink included.
+
+    The first agent starts below the wealth grid and the kink lies between two
+    wealth nodes.
+    """
+    executed = _decision_program_owners(monkeypatch=monkeypatch)
+    wealth = np.array([0.3, 0.5, 2.2, 3.9, 3.99, 4.0, 4.01, 4.1, 7.7, 25.0])
+
+    frame = _simulate_egm(model=_egm_model(n_periods=2, has_income=True), wealth=wealth)
+
+    consumption = np.minimum(wealth, (wealth + _EGM_INCOME) / 2.0)
+    value = np.log(consumption) + np.log(wealth - consumption + _EGM_INCOME)
+    np.testing.assert_allclose(frame["consumption"], consumption, rtol=2e-3)
+    binding = wealth < _EGM_INCOME - 0.05
+    np.testing.assert_array_equal(
+        frame["consumption"].to_numpy()[binding], frame["wealth"].to_numpy()[binding]
+    )
+    np.testing.assert_allclose(frame["value"], value, atol=2e-3)
+    assert "alive" not in executed, executed
+
+
+def test_egm_agent_above_the_solved_wealth_takes_the_action_grid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Wealth above the last solved point has no consumption to read."""
+    executed = _decision_program_owners(monkeypatch=monkeypatch)
+    model = _egm_model(n_periods=2)
+
+    frame = _simulate_egm(model=model, wealth=np.array([10.0, 500.0]))
+
+    nodes = np.linspace(0.25, 30.0, 12)
+    np.testing.assert_allclose(frame["consumption"].iloc[0], 5.0, rtol=2e-3)
+    np.testing.assert_allclose(
+        np.min(np.abs(nodes - frame["consumption"].iloc[1])), 0.0, atol=1e-5
+    )
+    assert "alive" in executed
+
+
+def test_egm_publishes_one_policy_row_per_decision_period() -> None:
+    """The terminal regime, solved without `EGM`, publishes no policy."""
+    solution = _egm_model().solve(params={}, log_level="off")
+
+    rows = {
+        (ref.step, ref.regime): payload
+        for ref, payload in solution.replay_artifacts.items()
+    }
+
+    assert set(rows) == {(period, "alive") for period in range(_EGM_N_PERIODS - 1)}
+    for payload in rows.values():
+        assert isinstance(payload, EGMSimPolicy)
+        for leaf in jax.tree.leaves(payload):
+            assert leaf.shape == (400,)
+        np.testing.assert_allclose(
+            payload.endog_grid - payload.policy,
+            np.asarray(_EGM_SAVINGS_GRID.to_jax()),
+            atol=1e-4,
+        )
+
+
+@pytest.mark.parametrize("variant", ["budget", "host", "disk"])
+def test_egm_simulates_alike_under_a_budget_and_every_storage(
+    *, variant: str, tmp_path: Path
+) -> None:
+    """A device-memory budget or another value storage changes no result.
+
+    The last agent has no policy to read, so the action-grid search runs too.
+    """
+    wealth = np.append(_EGM_WEALTH, 500.0)
+    config = {
+        "budget": ExecutionConfig(device_memory_bytes=2**30),
+        "host": ExecutionConfig(value_storage="host"),
+        "disk": ExecutionConfig(value_storage=tmp_path),
+    }[variant]
+    expected = _simulate_egm(
+        model=_egm_model(execution_config=ExecutionConfig(device_memory_bytes=None)),
+        wealth=wealth,
+    )
+
+    actual = _simulate_egm(model=_egm_model(execution_config=config), wealth=wealth)
+
+    for column in ("wealth", "consumption", "value"):
+        reference = expected[column].to_numpy(dtype=float)
+        rtol, atol = invariance_tolerances(reference)
+        np.testing.assert_allclose(actual[column], reference, rtol=rtol, atol=atol)
+
+
+def test_a_saved_egm_policy_simulates_in_a_fresh_model(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model that loads the archive has never solved."""
+    source = _egm_model()
+    solution = source.solve(params={}, log_level="off")
+    expected = _simulate_egm(model=source, wealth=_EGM_WEALTH, solution=solution)
+    restored = load_solution(
+        path=save_solution(solution=solution, path=tmp_path / "egm.lcm")
+    )
+    executed = _decision_program_owners(monkeypatch=monkeypatch)
+
+    actual = _simulate_egm(model=_egm_model(), wealth=_EGM_WEALTH, solution=restored)
+
+    pd.testing.assert_frame_equal(actual, expected)
+    assert "alive" not in executed, executed
+
+
+def test_lookup_policy_on_egm_returns_the_simulated_decision() -> None:
+    """`lookup_policy` answers at simulated states with `simulate`'s decision."""
+    model = _egm_model()
+    solution = model.solve(params={}, log_level="off")
+    frame = _simulate_egm(model=model, wealth=_EGM_WEALTH, solution=solution)
+    rows = frame[frame["period"] == 1]
+
+    lookup = model.lookup_policy(
+        params={},
+        solution=solution,
+        period=1,
+        regime_name="alive",
+        states={"wealth": jnp.asarray(rows["wealth"].to_numpy())},
+    )
+
+    assert lookup.actions is not None
+    for got, expected in (
+        (lookup.actions["consumption"], rows["consumption"]),
+        (lookup.value[..., 0], rows["value"]),
+    ):
+        reference = expected.to_numpy(dtype=float)
+        rtol, atol = invariance_tolerances(reference)
+        np.testing.assert_allclose(np.asarray(got), reference, rtol=rtol, atol=atol)

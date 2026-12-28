@@ -15,7 +15,9 @@ from typing import ClassVar, Literal, Self
 import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 
+from _lcm.dtypes import canonical_float_dtype
 from _lcm.grids import ContinuousGrid
 from _lcm.grids import coordinates as grid_coordinates
 from _lcm.grids.continuous import _validate_off_grid
@@ -339,6 +341,16 @@ class _ContinuousStochasticProcess(ContinuousGrid):
     def compute_transition_probs(self, **kwargs: ScalarFloat) -> FloatND:
         """Compute transition probability matrix for the process."""
 
+    def fixed_nodes(self) -> npt.NDArray[np.float64] | None:
+        """Return the nodes of a fixed law that are exact in its declared numbers.
+
+        A law with equally spaced nodes between bounds that are sums and products of
+        its parameters returns them, each rounded once, to float64. Other laws, and
+        laws with parameters supplied at run time, return `None`; their nodes come
+        from `compute_gridpoints`.
+        """
+        return None
+
     def get_gridpoints(self) -> Float1D:
         """Get the gridpoints used for discretization.
 
@@ -348,6 +360,8 @@ class _ContinuousStochasticProcess(ContinuousGrid):
         """
         if not self.is_fully_specified:
             return jnp.full(self.n_points, jnp.nan)
+        if (nodes := self.fixed_nodes()) is not None:
+            return jnp.asarray(nodes, dtype=canonical_float_dtype())
         if self.state_conditioned is None:
             return self.compute_gridpoints(**self.params)
         # ponytail: every call rebuilds each category's law; cache the nodes if

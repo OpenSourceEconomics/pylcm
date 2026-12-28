@@ -1,4 +1,7 @@
-"""Published continuous-action policy for off-grid DC-EGM forward simulation.
+"""Published continuous-action policy for off-grid EGM forward simulation.
+
+A plain EGM regime publishes one row, its solved points over liquid wealth. The text
+below describes the DC-EGM rows, which carry further axes and conditions.
 
 The DC-EGM solve recovers the optimal continuous action off the action grid:
 Euler inversion plus the upper envelope give it exactly at each node of the
@@ -232,9 +235,9 @@ class NBEGMGridPolicy:
     A standalone ride-along NB-EGM regime retains it as its simulation policy,
     read at each agent's realized state (`NBEGMPolicyRead`). A nested outer
     solver stacks one instance per candidate before publishing the joint replay
-    payload. A discrete inner envelope additionally retains every branch's
-    conditional action and value; smooth solves leave those optional banks
-    absent so their hot path and storage stay unchanged.
+    payload. The solved value goes with the action: a smooth solve retains `value`,
+    and a discrete inner envelope retains every branch's conditional action and
+    value instead.
     """
 
     action: FloatND
@@ -254,6 +257,18 @@ class NBEGMGridPolicy:
 
     discrete_action_names: tuple[ActionName, ...] = ()
     """Columns of ``branch_discrete_actions`` in declared product order."""
+
+    value: FloatND | None = None
+    """The period's solved value, shape ``(*state_shape, 1)`` with its member axis.
+
+    Absent with discrete actions, whose ``branch_value`` holds the values."""
+
+    jumps: FloatND | None = None
+    """Liquid positions of the declared jumps, shape ``(*other_state_shape, n_jumps)``.
+
+    A state at or above a position lies above that jump. Absent if the solver
+    publishes no jump. Action and value are smooth in the liquid state only between
+    two positions, so a read must not use nodes on both sides of one."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -327,6 +342,8 @@ def _flatten_grid_policy(
         policy.branch_inner_action,
         policy.branch_value,
         policy.branch_discrete_actions,
+        policy.value,
+        policy.jumps,
     ), aux
 
 
@@ -341,6 +358,8 @@ def _unflatten_grid_policy(
     object.__setattr__(policy, "branch_inner_action", children[1])
     object.__setattr__(policy, "branch_value", children[2])
     object.__setattr__(policy, "branch_discrete_actions", children[3])
+    object.__setattr__(policy, "value", children[4])
+    object.__setattr__(policy, "jumps", children[5])
     object.__setattr__(policy, "state_names", state_names)
     object.__setattr__(policy, "discrete_action_names", discrete_action_names)
     return policy

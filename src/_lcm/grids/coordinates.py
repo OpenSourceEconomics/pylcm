@@ -3,30 +3,77 @@
 The `get_*_coordinate` helpers take JAX arrays of any rank: a `Grid`
 method passes a 0-d value, while a piecewise dispatch selects segments
 via `searchsorted` and passes `start` / `stop` / `n_points` indexed by
-an N-d `segment_idx`. `linspace` / `logspace` build a grid from JAX scalar
-bounds and a host node count.
+an N-d `segment_idx`. `linspace`, `midpoints` and `logspace` build nodes on the
+host from bounds known before tracing.
 """
 
+from decimal import Decimal, localcontext
+from fractions import Fraction
+
+import jax
 import jax.numpy as jnp
 import numpy as np
+import numpy.typing as npt
 from jax.core import Tracer
 
-from lcm.typing import Float1D, FloatND, IntND, ScalarFloat
+from lcm.typing import Float1D, FloatND, IntND
+
+# Decimal digits of the log-spaced nodes before their single rounding.
+_LOG_NODE_DIGITS = 40
+
+
+def as_written(value: float) -> Fraction:
+    """Return the decimal number a float was written as, e.g. 1/10 for `0.1`.
+
+    This is the shortest decimal that names the float.
+    """
+    return Fraction(repr(float(value)))
 
 
 def linspace(
-    *,
-    start: ScalarFloat,
-    stop: ScalarFloat,
-    n_points: int,
-) -> Float1D:
-    """Wrapper around jnp.linspace.
+    *, start: Fraction, stop: Fraction, n_points: int
+) -> npt.NDArray[np.float64]:
+    """Return equally spaced nodes from `start` to `stop`, both included.
 
-    Returns a linearly spaced grid between start and stop with n_points, including both
-    endpoints.
-
+    Every node is computed exactly and rounded once, to float64. A node that is a
+    round number is therefore the float a user gets by writing that number, and a
+    constraint such as `savings >= 0.9` keeps a node at 0.9.
     """
-    return jnp.linspace(start, stop, n_points)
+    if n_points == 1:
+        return np.array([float(start)])
+    return _equal_steps(
+        start=start, stop=stop, positions=range(n_points), n_steps=n_points - 1
+    )
+
+
+def midpoints(
+    *, start: Fraction, stop: Fraction, n_points: int
+) -> npt.NDArray[np.float64]:
+    """Return the midpoints of `n_points` equal cells, each rounded once."""
+    return _equal_steps(
+        start=start,
+        stop=stop,
+        positions=range(1, 2 * n_points, 2),
+        n_steps=2 * n_points,
+    )
+
+
+def _equal_steps(
+    *, start: Fraction, stop: Fraction, positions: range, n_steps: int
+) -> npt.NDArray[np.float64]:
+    """Return `start + position / n_steps * (stop - start)`, rounded once.
+
+    Python rounds the quotient of two integers correctly.
+    """
+    lower = start.numerator * stop.denominator
+    upper = stop.numerator * start.denominator
+    denominator = start.denominator * stop.denominator * n_steps
+    return np.array(
+        [
+            (lower * (n_steps - position) + upper * position) / denominator
+            for position in positions
+        ]
+    )
 
 
 def get_linspace_coordinate(
@@ -46,8 +93,10 @@ def get_linspace_coordinate(
     the program, it is folded by the compiler, which may replace the division by a
     multiplication with the reciprocal depending on the order it folds the
     operands in; two programs reading the same grid then disagree in the last
-    place. A traced grid (a piecewise segment, a log-space bound) keeps the
-    in-program spacing.
+    place. A traced grid (a piecewise segment) keeps the in-program
+    spacing.
+
+    A value on a node gets that node's index exactly (`_snap_to_node`).
     """
     if not any(isinstance(arg, Tracer) for arg in (start, stop, n_points)):
         start_host = np.asarray(start)
@@ -55,36 +104,79 @@ def get_linspace_coordinate(
         step_length_host = (np.asarray(stop) - start_host) / np.where(
             n_steps_host > 0, n_steps_host, 1
         ).astype(start_host.dtype)
-        return jnp.where(n_steps_host > 0, (value - start) / step_length_host, 0.0)
+        largest_host = np.maximum(np.abs(start_host), np.abs(np.asarray(stop)))
+        return jnp.where(
+            n_steps_host > 0,
+            _snap_to_node(
+                coordinate=(value - start) / step_length_host,
+                rounding=jnp.asarray(
+                    _ROUNDING_STEPS
+                    * np.finfo(start_host.dtype).eps
+                    * (largest_host / step_length_host + n_steps_host),
+                    dtype=start_host.dtype,
+                ),
+            ),
+            0.0,
+        )
     n_steps = n_points - 1
     step_length = (stop - start) / jnp.where(n_steps > 0, n_steps, 1)
-    return jnp.where(n_steps > 0, (value - start) / step_length, 0.0)
+    largest = jnp.maximum(jnp.abs(start), jnp.abs(stop))
+    return jnp.where(
+        n_steps > 0,
+        _snap_to_node(
+            coordinate=(value - start) / step_length,
+            rounding=_ROUNDING_STEPS
+            * jnp.finfo(step_length.dtype).eps
+            * (largest / step_length + n_steps),
+        ),
+        0.0,
+    )
+
+
+# Bound on the rounding of a node's linear coordinate, see `_snap_to_node`. With
+# `u = eps / 2`, a node, `start` and `stop` are each off by at most `u` times the
+# largest bound, and `start` and `stop` of a piecewise segment by one more float. That
+# moves the coordinate of a node by at most `4 * eps * largest / step`. The
+# subtractions and divisions add less than `4 * eps * n_steps`.
+_ROUNDING_STEPS = 4
+
+# The same bound for a logarithmic coordinate, where `log` and `exp` round too.
+_LOG_ROUNDING_STEPS = 8
+
+
+def _snap_to_node(*, coordinate: FloatND, rounding: FloatND) -> FloatND:
+    """Return the node's index for a coordinate that differs from it by rounding only.
+
+    A node is the rounded exact number, so its coordinate computed from `start` and
+    the step can miss the index by a few floating-point steps. The read would then
+    put a tiny weight on the neighbouring node, and a neighbour with the value `-inf`
+    would make it `-inf`. The derivative with respect to the value is unchanged.
+    """
+    distance = jnp.round(coordinate) - coordinate
+    return coordinate + jax.lax.stop_gradient(
+        jnp.where(jnp.abs(distance) <= rounding, distance, 0.0)
+    )
 
 
 def logspace(
-    *,
-    start: ScalarFloat,
-    stop: ScalarFloat,
-    n_points: int,
-) -> Float1D:
-    """Wrapper around jnp.logspace.
+    *, start: Fraction, stop: Fraction, n_points: int
+) -> npt.NDArray[np.float64]:
+    """Return logarithmically spaced nodes from `start` to `stop`, both included.
 
-    Returns a logarithmically spaced grid between start and stop with n_points,
-    including both endpoints.
-
-    From the JAX documentation:
-
-        In linear space, the sequence starts at base ** start (base to the power of
-        start) and ends with base ** stop [...].
-
-    Note: Due to numerical precision in exp/log operations, we explicitly set the
-    first and last points to exactly start and stop.
-
+    The nodes are computed with `_LOG_NODE_DIGITS` decimal digits and rounded once,
+    to float64, so the middle node between 1 and 100 is 10.
     """
-    start_linear = jnp.log(start)
-    stop_linear = jnp.log(stop)
-    grid = jnp.logspace(start_linear, stop_linear, n_points, base=jnp.e)
-    return grid.at[0].set(start).at[-1].set(stop)
+    if n_points == 1:
+        return np.array([float(start)])
+    with localcontext(prec=_LOG_NODE_DIGITS):
+        first = Decimal(start.numerator) / Decimal(start.denominator)
+        last = Decimal(stop.numerator) / Decimal(stop.denominator)
+        log_ratio = (last / first).ln()
+        nodes = [
+            float(first * (log_ratio * position / (n_points - 1)).exp())
+            for position in range(n_points)
+        ]
+    return np.array([float(start), *nodes[1:-1], float(stop)])
 
 
 def get_logspace_coordinate(
@@ -112,19 +204,14 @@ def get_logspace_coordinate(
     value_linear = jnp.log(value)
 
     # Calculate coordinate in linear space
-    coordinate_in_linear_space = get_linspace_coordinate(
-        value=value_linear,
-        start=start_linear,
-        stop=stop_linear,
-        n_points=n_points,
-    )
+    step_length_linear = (stop_linear - start_linear) / jnp.where(has_steps, n_steps, 1)
+    coordinate_in_linear_space = (value_linear - start_linear) / step_length_linear
 
     # Calculate rank of lower and upper point in logarithmic space
     rank_lower_gridpoint = jnp.floor(coordinate_in_linear_space)
     rank_upper_gridpoint = rank_lower_gridpoint + 1
 
     # Calculate lower and upper point in logarithmic space
-    step_length_linear = (stop_linear - start_linear) / jnp.where(has_steps, n_steps, 1)
     lower_gridpoint = jnp.exp(start_linear + step_length_linear * rank_lower_gridpoint)
     upper_gridpoint = jnp.exp(start_linear + step_length_linear * rank_upper_gridpoint)
 
@@ -139,7 +226,14 @@ def get_logspace_coordinate(
     # coordinate lies on a linear scale between the ranks of the lower and upper
     # gridpoints.
     decimal_part = distance_from_lower_gridpoint / logarithmic_step_size_at_coordinate
-    return jnp.where(has_steps, rank_lower_gridpoint + decimal_part, 0.0)
+    largest = 1 + jnp.maximum(jnp.abs(start_linear), jnp.abs(stop_linear))
+    coordinate = _snap_to_node(
+        coordinate=rank_lower_gridpoint + decimal_part,
+        rounding=_LOG_ROUNDING_STEPS
+        * jnp.finfo(step_length_linear.dtype).eps
+        * (largest / step_length_linear + n_steps),
+    )
+    return jnp.where(has_steps, coordinate, 0.0)
 
 
 def get_process_coordinate(*, value: FloatND, nodes: Float1D) -> FloatND:

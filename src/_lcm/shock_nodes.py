@@ -12,6 +12,7 @@ import scipy
 from scipy.special import ndtr, ndtri
 from scipy.stats import qmc
 
+from _lcm.grids.coordinates import as_written, linspace, midpoints
 from _lcm.utils.containers import values_in_order
 from lcm.exceptions import ShockDeclarationError
 from lcm.grids import DiscreteGrid
@@ -150,14 +151,16 @@ def _scalar_rule(*, rule: ScalarRule) -> tuple[HostArray, HostArray]:
         nodes, weights = np.polynomial.hermite.hermgauss(rule.n)
         return nodes * math.sqrt(2.0), weights / math.sqrt(math.pi)
     if isinstance(rule, EqualSpaced):
-        nodes = np.linspace(-rule.n_std, rule.n_std, rule.n)
+        bound = as_written(rule.n_std)
+        nodes = linspace(start=-bound, stop=bound, n_points=rule.n)
         edges = (nodes[:-1] + nodes[1:]) * 0.5
         weights = np.diff(np.concatenate(([0.0], ndtr(edges), [1.0])))
         return nodes, weights
     if isinstance(rule, EqualSpacedUniform):
         return (
-            np.asarray([0.5]) if rule.n == 1 else np.linspace(0.0, 1.0, rule.n)
-        ), np.full(rule.n, 1.0 / rule.n)
+            midpoints(start=Fraction(0), stop=Fraction(1), n_points=rule.n),
+            np.full(rule.n, 1.0 / rule.n),
+        )
     raise ShockDeclarationError("Unsupported scalar rule.")
 
 

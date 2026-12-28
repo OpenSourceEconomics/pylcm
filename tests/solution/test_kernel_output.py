@@ -229,7 +229,7 @@ def test_raw_egm_kernel_publishes_the_exact_public_continuation_key(
 
     assert seen
     assert all(tuple(output.continuations) == (EGM_CONTINUATION,) for output in seen)
-    assert all(not output.replay for output in seen)
+    assert all(tuple(output.replay) == (SIMULATION_POLICY,) for output in seen)
 
 
 def test_the_consumer_reads_the_declared_continuation() -> None:
@@ -483,7 +483,7 @@ _SHIPPED_KERNELS: dict[
     "egm": (
         _solve_egm,
         "saving",
-        {"continuations": {EGM_CONTINUATION}, "replay": set()},
+        {"continuations": {EGM_CONTINUATION}, "replay": {SIMULATION_POLICY}},
     ),
     "terminal_carry": (
         _solve_egm,
