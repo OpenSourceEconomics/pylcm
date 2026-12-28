@@ -7148,16 +7148,28 @@ def _savings_endpoint_corners(
     first_segment: ScalarFloat,
     retain_saving: bool = False,
 ) -> _CandidateParts:
-    """Offer the lower and upper savings-grid endpoint candidates.
+    """Offer the best end of a feasible stretch of savings and the highest savings node.
 
-    The lower endpoint is the lowest node with a feasible continuation. Any lower
-    node is worth `-inf`, so this one is where the savings choice binds.
+    The savings choice binds where a stretch of savings nodes with a feasible
+    continuation begins or ends (`_best_feasible_end`). Without infeasible nodes the
+    first corner is the lowest savings node at every point.
 
-    The record reserves one segment identifier per endpoint, `len(segment)`.
+    The record reserves one segment identifier per corner, `len(segment)`. The first
+    corner adds a fraction to its identifier, so that points with different savings
+    are not linked.
     """
     parts = _CandidateParts()
     lowest_feasible = _lowest_feasible_node(continuation_at_savings)
-    for offset, index in enumerate((lowest_feasible, -1)):
+    best_end = _best_feasible_end(
+        coh=coh,
+        savings_grid=savings_grid,
+        continuation=continuation_at_savings,
+        preferences=preferences,
+        discount_factor=discount_factor,
+    )
+    segment_of_end = (best_end - lowest_feasible) / savings_grid.shape[0]
+    corners = ((best_end, segment_of_end), (-1, 1.0))
+    for index, offset in corners:
         corner = _fixed_savings_corner(
             endog_grid=endog_grid,
             coh=coh,
@@ -7182,18 +7194,70 @@ def _savings_endpoint_corners(
                 jnp.where(
                     jnp.isnan(corner[0]),
                     jnp.nan,
-                    jnp.asarray(first_segment + float(offset), dtype=corner[0].dtype),
+                    jnp.asarray(first_segment + offset, dtype=corner[0].dtype),
                 ),
             ),
         )
     return parts
 
 
+def _best_feasible_end(
+    *,
+    coh: Float1D,
+    savings_grid: Float1D,
+    continuation: Float1D,
+    preferences: Preferences,
+    discount_factor: ScalarFloat,
+) -> Int1D:
+    """Index of the best end of a feasible stretch of savings nodes, per point.
+
+    Infeasible (`-inf`) nodes split the savings grid into stretches with a feasible
+    continuation. The Euler path does not cross from one stretch to the next, so the
+    choice can bind at the lowest and at the highest node of each. The highest node of
+    the grid is left out, because it is a corner of its own. The loop visits only the
+    ends above the lowest feasible node, so it does nothing without infeasible nodes.
+    """
+    n_nodes = savings_grid.shape[0]
+    feasible = ~jnp.isneginf(continuation)
+    edge = jnp.ones((1,), dtype=bool)
+    begins = feasible & ~jnp.concatenate([~edge, feasible[:-1]])
+    ends = feasible & ~jnp.concatenate([feasible[1:], edge])
+    end_nodes = jnp.nonzero(begins | ends, size=n_nodes, fill_value=n_nodes)[0]
+    end_nodes = end_nodes.astype(jnp.int32)
+    n_ends = jnp.sum(begins | ends)
+
+    def value_at(node: IntND) -> Float1D:
+        consumption = coh - savings_grid[node]
+        affords = affords_an_action(consumption)
+        utility = preferences.utility(jnp.where(affords, consumption, 1.0))
+        return jnp.where(
+            affords, utility + discount_factor * continuation[node], -jnp.inf
+        )
+
+    def visit(state: tuple[IntND, Float1D, Int1D]) -> tuple[IntND, Float1D, Int1D]:
+        k, best_value, best_node = state
+        value = value_at(end_nodes[k])
+        is_better = value > best_value
+        return (
+            k + 1,
+            jnp.where(is_better, value, best_value),
+            jnp.where(is_better, end_nodes[k], best_node),
+        )
+
+    lowest = _lowest_feasible_node(continuation)
+    _, _, best_node = jax.lax.while_loop(
+        lambda state: state[0] < n_ends,
+        visit,
+        (jnp.int32(1), value_at(lowest), jnp.full(coh.shape, lowest)),
+    )
+    return best_node
+
+
 def _fixed_savings_corner(
     *,
     endog_grid: Float1D,
     coh: Float1D,
-    savings: ScalarFloat,
+    savings: FloatND,
     preferences: Preferences,
     discount_factor: ScalarFloat,
     continuation: FloatND,
@@ -7219,6 +7283,7 @@ def _fixed_savings_corner(
     Args:
         endog_grid: Liquid points the corner is defined on.
         coh: Cash-on-hand at each of those points.
+        savings: Savings at the corner, one for all points or one per point.
         preferences: The regime's felicity, its marginal, and its inverse
             marginal, each a callable of one array.
         discount_factor: Discount factor.
@@ -7270,7 +7335,7 @@ def _publish_no_action_carry(
     - marginal zero.
 
     A node that affords the lowest savings node, but none with a feasible
-    continuation, has a consumption to choose but only choices worth `-inf`. It
+    continuation, has a consumption to choose but only savings nodes worth `-inf`. It
     publishes the same carry, unless a candidate between the savings nodes gives it
     a value.
 

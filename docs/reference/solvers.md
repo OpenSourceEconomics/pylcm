@@ -559,6 +559,16 @@ segment across the jump. Above the last grid point the last value is held. Start
 liquid grid at or below the lowest wealth that the borrowing limit allows next period;
 see [Values outside a state grid](../user_guide/grids.md#values-outside-a-state-grid).
 
+Some grid points of the next period can have no feasible choice, so that their value is
+`-inf`. The value is also `-inf` between such a point and the next one, unless a declared
+jump lies between them. NBEGM finds these regions only at the points of `savings_grid`.
+This has two consequences. First, an agent who can pay for a feasible amount between two
+savings points, but for no savings point with a finite value, gets the value `-inf`, as
+with `GridSearch` on the same savings points. Second, if an infeasible region lies between
+two neighbouring savings points, NBEGM can choose savings inside it, and the value is too
+high. Choose `savings_grid` so that neighbouring points lead to liquid wealth at most one
+step of the next period's liquid grid apart.
+
 Named current-IID shocks in an NB-EGM regime are solved on the node-state axis; see
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
 

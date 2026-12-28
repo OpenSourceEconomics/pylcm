@@ -45,7 +45,7 @@ type _Budget = Literal[
     "smooth", "kink", "jump", "two jumps", "jump and kink", "kink and jump"
 ]
 type _FurtherAxis = Literal["none", "state", "action", "bonus"]
-type _Bequest = Literal["log1p", "log"]
+type _Bequest = Literal["log1p", "log", "gap", "cap"]
 
 _DISCOUNT = 0.95
 _BONUS_CUT = 10.1
@@ -93,6 +93,23 @@ def _bequest_log1p(liquid: ContinuousState) -> FloatND:
 
 def _bequest_log(liquid: ContinuousState) -> FloatND:
     return jnp.log(liquid)
+
+
+def _bequest_with_gap(liquid: ContinuousState) -> FloatND:
+    is_infeasible = (liquid > 5.0) & (liquid < 8.0)
+    return jnp.where(is_infeasible, -jnp.inf, 3.0 * jnp.log1p(liquid))
+
+
+def _bequest_with_cap(liquid: ContinuousState) -> FloatND:
+    return jnp.where(liquid > 12.0, -jnp.inf, 3.0 * jnp.log1p(liquid))
+
+
+_BEQUESTS: dict[_Bequest, UserFunction] = {
+    "log1p": _bequest_log1p,
+    "log": _bequest_log,
+    "gap": _bequest_with_gap,
+    "cap": _bequest_with_cap,
+}
 
 
 def _savings(*, resources: FloatND, consumption: ContinuousAction) -> ContinuousState:
@@ -182,7 +199,6 @@ def _budget(*, name: _Budget, has_bonus: bool) -> UserFunction:
     )(budget)
 
 
-@functools.cache
 def _model(
     *,
     budget: _Budget,
@@ -235,9 +251,7 @@ def _model(
             "working": working,
             "dead": Regime(
                 states={"liquid": liquid},
-                functions={
-                    "utility": _bequest_log1p if bequest == "log1p" else _bequest_log
-                },
+                functions={"utility": _BEQUESTS[bequest]},
             ),
         },
         regime_id_class=RegimeId,
@@ -299,8 +313,7 @@ def _dense_reference(
     """Values of both decisions from a maximisation over a dense savings grid."""
     liquid = np.linspace(0.0, _STOP, _N_LIQUID)
     savings = np.unique(np.concatenate([np.linspace(0.0, _STOP, 80_001), liquid]))
-    with np.errstate(divide="ignore"):
-        value = np.log1p(liquid) if bequest == "log1p" else np.log(liquid)
+    value = np.asarray(_BEQUESTS[bequest](liquid=jnp.asarray(liquid)), dtype=float)
     out = []
     for _decision in range(2):
         nodes = np.full(_N_LIQUID, -np.inf)
@@ -352,6 +365,29 @@ def test_values_next_to_infeasible_nodes_equal_a_dense_maximisation(
     _assert_equal_next_to_infeasible_nodes(
         got=got,
         expected=_dense_reference(expense=expense, bequest=bequest, has_bonus=False),
+    )
+
+
+@pytest.mark.parametrize("further_axis", ["none", "state"])
+@pytest.mark.parametrize(
+    "budget", ["smooth", "kink", "jump", "two jumps", "jump and kink", "kink and jump"]
+)
+@pytest.mark.parametrize("bequest", ["gap", "cap"])
+def test_choice_binds_at_the_ends_of_every_feasible_stretch_of_savings(
+    *, budget: _Budget, further_axis: _FurtherAxis, bequest: _Bequest
+) -> None:
+    """Values equal the reference if infeasible points lie above feasible ones.
+
+    Agents who would like to save an infeasible amount choose the feasible amount just
+    below or just above.
+    """
+    got = _solved(
+        model=_model(budget=budget, further_axis=further_axis, bequest=bequest),
+        expense=0.0,
+    )
+    _assert_equal_next_to_infeasible_nodes(
+        got=got,
+        expected=_dense_reference(expense=0.0, bequest=bequest, has_bonus=False),
     )
 
 
