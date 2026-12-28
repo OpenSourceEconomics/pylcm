@@ -73,6 +73,7 @@ from lcm.typing import ActionName, ReferenceName, RegimeName, StateName
 lazy from _lcm.simulation.simulate import (
     _lookup_values_from_indices,
     _reads_egm_policy_first,
+    nested_passive_nodes,
     nested_replay_operation,
     policy_first_operation,
 )
@@ -717,6 +718,12 @@ def profile_forward_unit(  # noqa: C901, PLR0912, PLR0915
                     "age": age,
                     "referenced_value_kwargs": _shared_tree(
                         tree=references, devices=devices
+                    ),
+                    "passive_nodes": _shared_tree(
+                        tree=nested_passive_nodes(
+                            sim_policy=policy, regime=regime, base=base, period=period
+                        ),
+                        devices=devices,
                     ),
                 }
             )

@@ -18,6 +18,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   change by rounding, within the accuracy of the search over the outer choice.
 - Two cases stay refused under a budget: an `NNBEGM` solution that comes from another
   model instance or from disk, and a regime with an external replay reader.
+- An agent outside the solved `AdaptiveOuterMesh` policy takes an action from the action
+  grid. If no action on the grid was feasible for this agent, the panel used to hold an
+  infeasible action. `simulate` now stops with `NoFeasibleActionError`, as it does for
+  other solvers.
+- With an `AgeSpecializedGrid` or an `AgeSpecializedFunction`, the simulation of
+  `AdaptiveOuterMesh` policies used the grid and the functions of the first age of the
+  regime at every age. With a grid that varies by age, the choices were wrong; with
+  such a function, `simulate` stopped with an error. It now uses the grid and the
+  functions of the simulated age. Simulate such models again; the solution was right.
 
 ### The first simulation compiles its programs in parallel
 
