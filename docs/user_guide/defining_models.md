@@ -301,11 +301,13 @@ The `Model` constructor validates:
   with `_`. `edges` is reserved: it names the root of the edge parameters, so no regime,
   function or function argument may take it. No state, action or function may be named
   `self`.
-- pylcm uses some names in its own results. No state, action, function or constraint may
-  be named `age`, `agent_id`, `nested_policy_fallback`, `own_member`, `period`,
-  `regime_name` or `value`, and in a model with stages none may be named `stage`. A
-  model declared with `n_periods` has no `age` column, so there a function may be named
-  `age`. No state may be named `V`, `member` or `regime_id`.
+- pylcm uses some names in its own results. No state, action, function, constraint or
+  shock may be named `age`, `agent_id`, `nested_policy_fallback`, `own_member`,
+  `period`, `regime_name` or `value`, and in a model with stages none may be named
+  `stage`. A model declared with `n_periods` has no `age` column, so there a function
+  may be named `age`. No state may be named `V`, `member` or `regime_id`. If a regime
+  has several members, no state, action, function, constraint or shock may be named
+  `value_<member>`.
 - `regime_id_class` fields must exactly match the `regimes` dict keys.
 - Every argument that reads a state or action carries its role alias (see
   [Annotating States and Actions](#annotating-states-and-actions)).

@@ -18,12 +18,14 @@ from _lcm.params.numeric_roles import (
     merge_roles,
 )
 from _lcm.processes.iid import _IIDProcess
+from _lcm.regime_building.collective import member_name
 from _lcm.regime_building.value_adapter import (
     StageClock,
     adapt_user_function,
     encoding_grid,
 )
 from _lcm.regime_law import RegimeLaw, RegimeLaws
+from _lcm.user_regime_validation import _RESERVED_NAMES
 from _lcm.utils.containers import in_message_order
 from _lcm.utils.error_messages import format_messages, path_segment_name_errors
 from lcm.exceptions import (
@@ -284,12 +286,25 @@ def create_shock_registry(
     model_states: frozendict[StateName, StateEntry],
     laws: RegimeLaws = frozendict({}),
     clock_grids: frozendict[str, StageClock] = frozendict({}),
+    has_stages: bool = False,
 ) -> ShockRegistry:
     """Validate explicit identity and bind merged, unpruned consumer dependencies.
 
-    A law or helper that reads `period` reads it through `clock_grids`.
+    A law or helper that reads `period` reads it through `clock_grids`. A shock has a
+    column of its own name in the simulated panel, so it cannot have the name of a
+    column of pylcm; `stage` is one only in a model with stages, and `value_<member>`
+    only in a model with a regime that has this member.
     """
     groups = frozendict(shocks)
+    reserved = (
+        _RESERVED_NAMES
+        | ({"stage"} if has_stages else set())
+        | {
+            member_name(base="value", member=member)
+            for regime in regimes.values()
+            for member in regime.members
+        }
+    )
     names = (
         frozenset(
             name
@@ -304,7 +319,7 @@ def create_shock_registry(
             )
         )
         | frozenset(regimes)
-        | {"edges", "age", "period", "CE", "V", "D", "Q", "policy"}
+        | {"edges", "CE", "V", "D", "Q", "policy"}
     )
     declared_shocks = tuple(
         name
@@ -326,6 +341,11 @@ def create_shock_registry(
             or name in names
             or name.endswith("_code")
             or path_segment_name_errors(kind="Shock", names=(name,))
+        )
+        + tuple(
+            f"Shock {name!r}: the name is reserved, because pylcm uses it for a column "
+            "or an axis of its own results. Rename the shock."
+            for name in sorted(reserved & set(declared_shocks))
         )
         + tuple(
             error

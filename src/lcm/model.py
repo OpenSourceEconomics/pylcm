@@ -1775,6 +1775,7 @@ class Model:
             model_states=frozendict(states),
             laws=laws,
             clock_grids=clock_grids,
+            has_stages=bool(self._time.stages),
         )
         fixed_params, shock_consumed_params = bind_fixed_shock_params(
             registry=self._shock_registry, fixed_params=self.fixed_params

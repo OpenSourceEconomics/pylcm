@@ -5,7 +5,7 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
-### Functions cannot replace pylcm's own columns
+### Functions and shocks cannot replace pylcm's own columns
 
 - **Some names of functions and constraints are refused (breaking).** A function or a
   constraint cannot have the name `age`, `agent_id`, `nested_policy_fallback`,
@@ -13,6 +13,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `stage`. Before, `to_dataframe(additional_targets=["value"])` replaced the value
   function by the numbers of the function `value`, without an error. A model declared
   with `n_periods` has no `age` column and may still have a function `age`.
+- The same names are refused for the shocks of a `ShockGroup`, because each shock has a
+  column of its own name. If a regime has several members, `value_<member>` is refused for
+  shocks, too, as it already is for states, actions and functions.
 - `nested_policy_fallback` is now refused for states and actions, too.
 
 ### `RouwenhorstAR1Process` works with many points
