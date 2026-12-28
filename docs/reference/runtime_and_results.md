@@ -346,13 +346,19 @@ Its fields:
     does `solution-<id>.incomplete` hold the complete solution, which `load_solution`
     reads, verifying every payload's checksum.
 
-  A simulation from a solution restored with `load_solution` never holds all its values
-  on the device, under any setting. It copies a period's values there when they are read
-  and keeps at most four periods. Under `"device"` and `"host"` it first reads all
-  values from the archive into pinned host memory, once per loaded solution. Under a
-  directory every simulation reads them from the loaded archive, so that file must stay
-  in place; nothing is written to the directory. The simulation policies of the EGM
-  family are still loaded onto the device.
+  A simulation from values kept off the device copies them there when a period reads
+  them. It keeps the values that the current period reads and, with several chunks of
+  agents, those of the next period, and drops the others. A memory budget counts them.
+
+  A simulation from a solution restored with `load_solution` works the same way under
+  every setting. Under `"device"` and `"host"` the values are read from the archive into
+  pinned host memory, once per loaded solution. Under a directory a simulation reads
+  each value from the loaded archive when it needs it, so that file must stay in place;
+  nothing is written to the directory. The simulation policies of the EGM family are
+  still loaded onto the device.
+
+  A model that declares `shocks=` still holds all its values on the device, after a
+  solve and after `load_solution`, under every setting.
 
   Off the device, reading a value or a policy returns a device copy. A NaN is diagnosed
   at the end of its period, while that period's values are still on the device, so the

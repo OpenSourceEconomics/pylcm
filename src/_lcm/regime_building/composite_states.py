@@ -748,6 +748,11 @@ def _rewrite_regime(
         states={name: grid}
         | {state: g for state, g in regime.states.items() if state not in members},
         functions=functions,
+        # A decoder returns its member's code, so `<member>_code` still reads it.
+        derived_categoricals={
+            **regime.derived_categoricals,
+            **lowering.member_grids[regime_name],
+        },
         state_transitions=transitions,
         constraints=constraints,
     )

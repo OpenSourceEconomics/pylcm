@@ -40,7 +40,6 @@ from _lcm.bellman_compiler.solver.admission import (
 from _lcm.bellman_compiler.solver.composition import (
     Built,
     SolveGrids,
-    reached_regimes,
     root_weights,
 )
 from _lcm.bellman_compiler.solver.composition import build as build_composition
@@ -53,6 +52,7 @@ from _lcm.bellman_compiler.solver.model_context import (
     target_grid_values,
     targets_of_period,
 )
+from _lcm.composition_actions import reached_regimes
 from _lcm.solution.contract import (
     SolverBuildContext,
 )

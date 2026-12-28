@@ -15,7 +15,6 @@ from typing import ClassVar, Literal, Self
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax.scipy.stats.norm import cdf
 
 from _lcm.grids import ContinuousGrid
 from _lcm.grids import coordinates as grid_coordinates
@@ -400,7 +399,7 @@ class _ContinuousStochasticProcess(ContinuousGrid):
                 "without all "
                 "distribution params."
             )
-        return grid_coordinates.get_irreg_coordinate(value=value, points=self.to_jax())
+        return grid_coordinates.get_process_coordinate(value=value, nodes=self.to_jax())
 
 
 def _validate_gauss_hermite_grid(
@@ -433,26 +432,6 @@ def _mixture_variance(
     """
     within = p1 * sigma1**2 + (1 - p1) * sigma2**2
     return within + p1 * (1 - p1) * (mu1 - mu2) ** 2
-
-
-def _mixture_cdf(
-    *,
-    x: FloatND,
-    p1: float | ScalarFloat,
-    mu1: float | ScalarFloat,
-    sigma1: float | ScalarFloat,
-    mu2: float | ScalarFloat,
-    sigma2: float | ScalarFloat,
-) -> FloatND:
-    """Evaluate the CDF of a two-component normal mixture.
-
-    $F(x) = p_1 \\, \\Phi\\!\\left(\\frac{x - \\mu_1}{\\sigma_1}\\right)
-           + (1 - p_1) \\, \\Phi\\!\\left(\\frac{x - \\mu_2}{\\sigma_2}\\right)$
-
-    """
-    return p1 * cdf(_standardized(distance=x - mu1, sigma=sigma1)) + (1 - p1) * cdf(
-        _standardized(distance=x - mu2, sigma=sigma2)
-    )
 
 
 def _standardized(*, distance: FloatND, sigma: float | ScalarFloat) -> FloatND:

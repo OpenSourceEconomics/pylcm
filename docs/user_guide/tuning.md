@@ -248,8 +248,9 @@ it, joins the first code's group; an empty group dispatches nothing.
 Simulation falls back to the ungrouped route when the simulate phase can change the
 state, for example through a `Phased` law whose `simulate` branch moves it, or when a
 regime has taste shocks, has gated edges (a `Gate` in its `Transition` in
-`Model(edges=...)`), or replays a stored policy. The plan summary's `agent_grouping`
-names the grouping state, or is `None` on the ungrouped route.
+`Model(edges=...)`), or replays a stored policy, or when a composition action reads a
+stored value that carries the state. The plan summary's `agent_grouping` names the
+grouping state, or is `None` on the ungrouped route.
 
 ### Solve, simulate and release one code at a time
 
@@ -312,10 +313,13 @@ The schedule is refused at model construction unless a state is named in
 terminal regime may do without the state, for example death with a value that does not
 depend on the type. It is solved again with each code, which gives the same value each
 time, and the result holds that value once, without an axis for the state. While the
-result is in memory, the host keeps one copy per code. Simulating a block-major solution
-is refused when the simulate phase does not group agents by the state, or when
-`log_path` asks for snapshots that would hold every value at once. A solution loaded
-from an archive is read whole, as on any other model.
+result is in memory, the host keeps one copy per code. The schedule is also refused when
+a composition action reads a stored value that carries the state: that of a destination
+in a later stage, or that of the next regimes of a destination in the same stage. The
+projection can set any code there, and only one code is solved at a time. Simulating a
+block-major solution is refused when the simulate phase does not group agents by the
+state, or when `log_path` asks for snapshots that would hold every value at once. A
+solution loaded from an archive is read whole, as on any other model.
 
 ## Share a large action product over devices
 

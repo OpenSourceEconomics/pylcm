@@ -4,6 +4,7 @@ Public store code receives only lazy entries. This engine boundary recognizes th
 exact built-in archive handle and never dispatches an arbitrary lazy decoder.
 """
 
+from functools import partial
 from typing import cast
 
 import jax
@@ -51,7 +52,8 @@ def native_read_view(
     """Return a loaded archive's values as a view that hands out device copies.
 
     With `read_from_archive` every read goes to the archive file; otherwise each
-    value is read once, now, into pinned host memory. Either way a value's checksum
+    value is read into pinned host memory, once for every model that simulates the
+    loaded solution. Either way a value's checksum
     is verified whenever it is read from the file, and the device holds only the
     periods the view keeps. An eager value stored beside archive values goes to
     pinned host memory.
@@ -70,6 +72,7 @@ def native_read_view(
     ):
         return None
     on_device = jax.sharding.make_single_device_sharding(device, memory_kind="device")
+    pinned = on_device.with_memory_kind(HOST_MEMORY_KIND)
 
     def stored(*, step: int, regime: RegimeName) -> jax.Array | LoadedValueEntry:
         entry = entries[step, regime]
@@ -83,7 +86,9 @@ def native_read_view(
         )
         if read_from_archive:
             return loaded
-        return loaded.placed(sharding=on_device.with_memory_kind(HOST_MEMORY_KIND))
+        return loaded.source.host_copies.get_or_build(
+            key=pinned, build=partial(loaded.placed, sharding=pinned)
+        )
 
     return device_read_view(
         values=frozendict(
