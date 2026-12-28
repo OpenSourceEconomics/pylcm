@@ -898,10 +898,11 @@ class AgeSpecializedGrid[Coordinate: (int, float) = float](_AgeSpecialized[Coord
 
     **Shape-invariance contract (validated at construction):** across the owning
     regime's active ages, every `build(age)` must return the *same grid class*, with
-    the same `batch_size`, the same points mode (concrete vs supplied at runtime), and —
-    for concrete grids — the same resolved **node-array shape and dtype**. Only the
-    bounds (start/stop) or node *values* may vary with age. This keeps every period's
-    value array the same shape *and* keeps one compiled kernel valid for every period:
+    the same `off_grid` rule, the same points mode (concrete vs supplied at runtime),
+    and — for concrete grids — the same resolved **node-array shape and dtype**. Only
+    the bounds (start/stop) or node *values* may vary with age. This keeps every
+    period's value array the same shape *and* keeps one compiled kernel valid for
+    every period:
     pylcm lowers a shared kernel against a representative axis and then feeds it each
     period's axis, so a differing shape or dtype would be rejected by the compiled
     executable. Concrete grids are validated on their resolved `to_jax()` array (the

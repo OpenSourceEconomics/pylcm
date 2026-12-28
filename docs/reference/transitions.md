@@ -358,8 +358,8 @@ Exact function placement:
 
 `AgeSpecializedGrid` is accepted only as a top-level continuous-state grid. It is not an
 action, discrete/process grid, runtime-points grid, or a member of a carried
-`Phased(solve=callable, simulate=Grid)` state. Grid class, node count, shape, and dtype
-remain constant across ages.
+`Phased(solve=callable, simulate=Grid)` state. Grid class, node count, shape, dtype and
+`off_grid` rule remain constant across ages.
 
 Factories run while the model is built. Solve, simulation, compilation, and diagnostics
 select the already-resolved period objects and never call `build(age)`.

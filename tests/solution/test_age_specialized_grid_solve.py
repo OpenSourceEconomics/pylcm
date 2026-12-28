@@ -330,6 +330,57 @@ def test_non_shape_invariant_grid_is_rejected() -> None:
         _model(bad).solve(params=_PARAMS, log_level="debug")
 
 
+def _grid_that_clips_from_23(age: float) -> LinSpacedGrid:
+    return LinSpacedGrid(
+        start=0.5,
+        stop=25.0,
+        n_points=12,
+        off_grid="extrapolate" if age < 23 else "clip_state",
+    )
+
+
+def test_off_grid_rule_that_changes_with_age_is_rejected() -> None:
+    """The refusal names the regime, the state, both rules and both periods."""
+    with pytest.raises(
+        RegimeInitializationError,
+        match=r"'wealth' in regime 'alive'.*off_grid rule extrapolate -> clip_state"
+        r".*period 0.*period 3",
+    ):
+        _model(AgeSpecializedGrid(build=_grid_that_clips_from_23))
+
+
+def _clipped_moving_grid(age: float) -> LinSpacedGrid:
+    return LinSpacedGrid(
+        start=3 * (age - 20) + 1, stop=25.0, n_points=13, off_grid="clip_state"
+    )
+
+
+def test_one_off_grid_rule_at_all_ages_is_applied() -> None:
+    """Under `"clip_state"` wealth below the first grid point is raised to it."""
+    frame = (
+        _model(AgeSpecializedGrid(build=_clipped_moving_grid))
+        .simulate(
+            params=_PARAMS,
+            initial_conditions={
+                "age": jnp.full(1, 20.0),
+                "regime_id": jnp.zeros(1, dtype=jnp.int32),
+                "wealth": jnp.full(1, 1.0),
+            },
+            solution=None,
+            seed=0,
+            log_level="off",
+        )
+        .to_dataframe()
+    )
+    # The first grid point rises by 3 each year. Income of 1 and interest of 5 percent
+    # on at most 10 are less, so every next wealth lies below the grid of the next age.
+    aaae(
+        frame.query("regime_name == 'alive'")["wealth"],
+        [1.0, 4.0, 7.0, 10.0, 13.0],
+        decimal=DECIMAL_PRECISION,
+    )
+
+
 def test_weak_type_change_across_ages_is_rejected() -> None:
     """JAX `weak_type` steers promotion but is erased by `np.asarray`.
 

@@ -38,6 +38,7 @@ from lcm.exceptions import (
     InvalidInitialConditionsError,
     InvalidSimulationInputError,
 )
+from lcm.persistence import load_solution, save_solution
 from lcm.regime import Regime
 from lcm.result import PolicyLookup
 from lcm.solver_api import SolutionResult
@@ -669,6 +670,37 @@ def test_value_array_coordinates_with_categorical_codes_are_codes(
     """`use_categorical_codes=True` gives every discrete coordinate as codes."""
     array = solution.value_array(step=0, regime="alive", use_categorical_codes=True)
     assert array[name].to_numpy().tolist() == list(range(len(array[name])))
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("experience", _EXPERIENCE),
+        ("level", _LEVEL),
+        ("rank", (0, 1, 2)),
+        ("health", None),
+    ],
+)
+def test_solution_schema_carries_the_numbers_of_a_value_grid(
+    *,
+    solution: SolutionResult,
+    name: str,
+    expected: tuple[int, ...] | tuple[float, ...] | None,
+) -> None:
+    """The schema of a solution holds a value grid's numbers beside its labels."""
+    domain = solution.metadata.value_schemas[0, "alive"].categorical_domains[name]
+    assert domain.values == expected
+
+
+def test_loaded_solution_keeps_the_numbers_of_a_value_grid(
+    *, solution: SolutionResult, tmp_path: Path
+) -> None:
+    """Saving and loading a solution keeps the coordinates of its value grids."""
+    loaded = load_solution(
+        path=save_solution(solution=solution, path=tmp_path / "solution.lcm")
+    )
+    array = loaded.value_array(step=0, regime="alive")
+    assert array["level"].to_numpy().tolist() == list(_LEVEL)
 
 
 def test_value_array_selects_by_value(solution: SolutionResult) -> None:

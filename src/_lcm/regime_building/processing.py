@@ -9027,10 +9027,6 @@ def _validate_conditioning_codes_agree_across_regimes(
         raise ModelInitializationError(msg)
 
 
-#: A CDF row bins on node midpoints, so it needs at least one interior edge.
-_MIN_CONDITIONED_NODES = 2
-
-
 def _validate_conditioned_grid_is_fixed(
     *, name: ProcessName, grid: _ContinuousStochasticProcess
 ) -> None:
@@ -9055,19 +9051,12 @@ def _validate_conditioned_grid_is_fixed(
         )
         raise ModelInitializationError(msg)
     # Finiteness is not enough. The direct-CDF row bins on the MIDPOINTS of these nodes,
-    # so a strictly increasing axis of >= 2 points is what makes the CDF differences
-    # probabilities at all. All of this is reachable from the
-    # public API: `n_std=-3.0` yields a DESCENDING axis, and a large `mu` in float32
+    # so a strictly increasing axis is what makes the CDF differences probabilities
+    # at all; the process itself refuses a single node. Other axes are reachable from
+    # the public API: `n_std=-3.0` yields a DESCENDING axis, and a large `mu` in float32
     # rounds the nodes together. The descending case is the dangerous one — the row
     # still sums to 1.0, so a row-sum check passes while masses go negative and a
     # continuation decision flips sign.
-    if nodes.ndim != 1 or nodes.shape[0] < _MIN_CONDITIONED_NODES:
-        msg = (
-            f"state-conditioned process '{name}' needs a 1-D axis of at least "
-            f"{_MIN_CONDITIONED_NODES} nodes; got shape {nodes.shape}. A single node "
-            f"leaves the CDF row no bin edges."
-        )
-        raise ModelInitializationError(msg)
     if not bool(jnp.all(jnp.diff(nodes) > 0)):
         msg = (
             f"state-conditioned process '{name}' resolved to a node axis that is not "

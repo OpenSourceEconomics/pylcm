@@ -59,8 +59,8 @@ def _zero_utility() -> FloatND:
     return jnp.asarray(0.0)
 
 
-def _value_utility(value: ContinuousState) -> FloatND:
-    return value
+def _value_utility(worth: ContinuousState) -> FloatND:
+    return worth
 
 
 def _value_a_utility(value_a: ContinuousState) -> FloatND:
@@ -238,13 +238,13 @@ def test_nontransition_consumers_cannot_read_a_joint_node(
                     support_size=1,
                     support=jnp.asarray([1.0]),
                     probabilities=_one_node_probabilities,
-                    outputs={"value": _next_value},
+                    outputs={"worth": _next_value},
                 )
             }
         },
     )
     target = Regime(
-        states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+        states={"worth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         functions={"utility": _value_utility},
     )
 
@@ -276,13 +276,13 @@ def test_joint_probabilities_cannot_read_a_joint_node() -> None:
                     support_size=1,
                     support=jnp.asarray([1.0]),
                     probabilities=_probabilities_reading_match,
-                    outputs={"value": _next_value},
+                    outputs={"worth": _next_value},
                 )
             }
         },
     )
     target = Regime(
-        states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+        states={"worth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         functions={"utility": _value_utility},
     )
 
@@ -372,7 +372,7 @@ def _phase_kernel(probabilities: Callable[..., FloatND]) -> JointTransition:
         support_size=1,
         support=jnp.asarray([1.0]),
         probabilities=probabilities,
-        outputs={"value": _next_value},
+        outputs={"worth": _next_value},
     )
 
 
@@ -414,8 +414,8 @@ def _support_reading_wealth(wealth: ContinuousState) -> FloatND:
     return jnp.asarray([wealth])
 
 
-def _support_reading_next_value(next_value: FloatND) -> FloatND:
-    return jnp.asarray([next_value])
+def _support_reading_next_value(next_worth: FloatND) -> FloatND:
+    return jnp.asarray([next_worth])
 
 
 @pytest.mark.parametrize(
@@ -424,7 +424,7 @@ def _support_reading_next_value(next_value: FloatND) -> FloatND:
         (_support_reading_wealth, r"support.*wealth.*state|support.*runtime.*wealth"),
         (
             _support_reading_next_value,
-            r"support.*next_value|next_value.*support",
+            r"support.*next_worth|next_worth.*support",
         ),
     ],
     ids=["source-state", "next-output"],
@@ -443,13 +443,13 @@ def test_joint_support_cannot_read_runtime_transition_values(
                     support_size=1,
                     support=support,
                     probabilities=_one_node_probabilities,
-                    outputs={"value": _next_value},
+                    outputs={"worth": _next_value},
                 )
             }
         },
     )
     target = Regime(
-        states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+        states={"worth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         functions={"utility": _value_utility},
     )
 
@@ -465,8 +465,8 @@ def test_joint_support_cannot_read_runtime_transition_values(
         )
 
 
-def _probabilities_reading_next_value(next_value: FloatND) -> FloatND:
-    return jnp.asarray([1.0 + 0.0 * next_value])
+def _probabilities_reading_next_value(next_worth: FloatND) -> FloatND:
+    return jnp.asarray([1.0 + 0.0 * next_worth])
 
 
 def test_joint_probabilities_cannot_read_a_next_output() -> None:
@@ -479,20 +479,20 @@ def test_joint_probabilities_cannot_read_a_next_output() -> None:
                     support_size=1,
                     support=jnp.asarray([1.0]),
                     probabilities=_probabilities_reading_next_value,
-                    outputs={"value": _next_value},
+                    outputs={"worth": _next_value},
                 )
             }
         },
     )
     target = Regime(
-        states={"value": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
+        states={"worth": LinSpacedGrid(start=0.0, stop=1.0, n_points=2)},
         functions={"utility": _value_utility},
     )
 
     with pytest.raises(
         (InvalidNameError, ModelInitializationError),
-        match=r"probabilit.*(next_value|match).*(draw|transition)"  # codespell:ignore
-        r"|next_value.*probabilit",  # codespell:ignore
+        match=r"probabilit.*(next_worth|match).*(draw|transition)"  # codespell:ignore
+        r"|next_worth.*probabilit",  # codespell:ignore
     ):
         Model(
             edges={"source": {"target": 0}},

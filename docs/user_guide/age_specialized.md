@@ -90,10 +90,10 @@ states = {
 }
 ```
 
-The grid class, number of nodes, shape, and dtype remain fixed; bounds or node values
-may change. Ages whose built grids are equal share one compiled program. An optional
-`signature=lambda age: ...` replaces that key; equal signatures must then resolve to
-identical grids, which pylcm checks at build time.
+The grid class, number of nodes, shape, dtype and `off_grid` rule remain fixed; bounds
+or node values may change. Ages whose built grids are equal share one compiled program.
+An optional `signature=lambda age: ...` replaces that key; equal signatures must then
+resolve to identical grids, which pylcm checks at build time.
 
 Use an age-specialized grid only for a continuous state whose points are known at model
 construction. Runtime-supplied points use `IrregSpacedGrid(n_points=...)` instead.

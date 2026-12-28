@@ -894,18 +894,58 @@ def test_outer_nodes_without_risk_equal_the_simulated_draw(
         np.testing.assert_array_equal(nodes[[0, -1]], np.asarray(draw))
 
 
-@pytest.mark.parametrize("gauss_hermite", [False, True])
-def test_tauchen_with_one_node_stays_on_it(*, gauss_hermite: bool) -> None:
+def test_tauchen_with_one_node_stays_on_it() -> None:
     """The only node takes all probability."""
     process = TauchenAR1Process(
-        n_points=1,
-        gauss_hermite=gauss_hermite,
-        n_std=None if gauss_hermite else 2.0,
-        rho=0.5,
-        mu=0.0,
-        sigma=0.2,
+        n_points=1, gauss_hermite=True, rho=0.5, mu=0.0, sigma=0.2
     )
     np.testing.assert_array_equal(process.get_transition_probs(), [[1.0]])
+
+
+@pytest.mark.parametrize(
+    ("grid_cls", "kwargs", "remedy"),
+    [
+        (NormalIIDProcess, {"gauss_hermite": False}, "gauss_hermite=True"),
+        (LogNormalIIDProcess, {"gauss_hermite": False}, "gauss_hermite=True"),
+        (TauchenAR1Process, {"gauss_hermite": False}, "gauss_hermite=True"),
+        (NormalMixtureIIDProcess, {}, "at least two nodes"),
+        (TauchenNormalMixtureAR1Process, {}, "at least two nodes"),
+    ],
+)
+def test_one_equally_spaced_node_is_refused(
+    *, grid_cls: Callable[..., _Process], kwargs: Mapping[str, bool], remedy: str
+) -> None:
+    """The only node would lie at the lower end of the grid, far from the mean."""
+    with pytest.raises(
+        GridInitializationError, match=rf"{remedy}.*replace the shock by a constant"
+    ):
+        grid_cls(n_points=1, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("process", "center"),
+    [
+        (NormalIIDProcess(n_points=1, gauss_hermite=True, mu=0.7, sigma=0.2), 0.7),
+        (
+            LogNormalIIDProcess(n_points=1, gauss_hermite=True, mu=0.7, sigma=0.2),
+            np.exp(0.7),
+        ),
+        (
+            TauchenAR1Process(
+                n_points=1, gauss_hermite=True, rho=0.5, mu=0.7, sigma=0.2
+            ),
+            0.7 / (1 - 0.5),
+        ),
+        (RouwenhorstAR1Process(n_points=1, rho=0.5, mu=0.7, sigma=0.2), 0.7 / 0.5),
+        (UniformIIDProcess(n_points=1, start=1.0, stop=2.0), 1.5),
+    ],
+    ids=["normal", "lognormal", "tauchen", "rouwenhorst", "uniform"],
+)
+def test_one_node_of_another_rule_lies_at_the_center(
+    *, process: _Process, center: float
+) -> None:
+    """One node stands for the center of the distribution."""
+    aaae(process.get_gridpoints(), [center], decimal=DECIMAL_PRECISION)
 
 
 def test_mixture_with_equal_means_at_solve_time_is_certain() -> None:

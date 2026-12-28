@@ -33,7 +33,7 @@ from lcm import (
     categorical,
     fixed_transition,
 )
-from lcm.exceptions import ModelInitializationError
+from lcm.exceptions import GridInitializationError, ModelInitializationError
 from lcm.processes import StateConditioned
 from lcm.typing import (
     ContinuousAction,
@@ -737,14 +737,9 @@ def test_non_increasing_node_axis_rejected(n_std: float) -> None:
 
 
 def test_singleton_node_axis_rejected() -> None:
-    """One node leaves no midpoint edges, so a singleton axis is rejected.
-
-    The row assembler would return an empty (shape `(0,)`) vector rather than the only
-    coherent one-state row `[1.0]`.
-    """
-    income = _conditioned_income(n_points=1, n_std=3.0)
-    with pytest.raises(ModelInitializationError, match="at least 2 nodes"):
-        _model_with_income(income).solve(params=_params(), log_level="debug")
+    """One equally spaced node is refused when the process is declared."""
+    with pytest.raises(GridInitializationError, match="one equally spaced node"):
+        _conditioned_income(n_points=1, n_std=3.0)
 
 
 # --- Cross-regime conditioning ---------------------------------------------------- #

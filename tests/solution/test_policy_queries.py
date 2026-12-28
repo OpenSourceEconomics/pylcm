@@ -50,6 +50,7 @@ from lcm import (
     Regime,
     categorical,
 )
+from lcm.persistence import replay_period, replay_period_on_recorded_layout
 from lcm.shocks import Normal, ShockGroup, UserNodes
 from lcm.solvers import EGM, GridSearch
 from lcm.typing import (
@@ -1223,7 +1224,8 @@ def test_each_budget_narrowing_names_its_refused_cell(
     for attempt, message in enumerate(narrowings, start=1):
         assert message.startswith(f"Workspace narrowing {attempt}: ")
         assert " at 'root' period 0 refused; " in message
-        assert "cannot select a workspace width" in message
+        assert "smallest compiled workspace: " in message
+        assert "cannot select a workspace width" not in message
 
 
 def test_one_planning_pass_narrows_every_refused_cell(
@@ -1961,6 +1963,48 @@ def test_budget_refusal_logs_the_resident_split_of_its_busiest_device(
     ]
     total, *components = (int(value) for value in re.findall(r"=(\d+)", splits[-1]))
     assert (total, sum(components)) == (resident, resident)
+    assert "Planning and compilation had taken" in "".join(error.value.__notes__)
+
+
+def test_a_narrow_query_width_warns_of_a_long_device_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The warning names the kernel, the iterations and the width to raise."""
+    model = _native_model(enable_jit=True)
+    monkeypatch.setattr(queries, "_LONG_QUERY_LOOP", 2)
+    with pytest.warns(
+        UserWarning, match=r"_chunks.*'root'.*3 iterations.*`query_cell` width is 1"
+    ):
+        _fanout_kernel(model=model, chunk_size=1)
+
+
+@pytest.mark.filterwarnings("error:The composition-action kernel")
+def test_a_wide_query_width_does_not_warn(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A loop at the limit is not long."""
+    model = _native_model(enable_jit=True)
+    monkeypatch.setattr(queries, "_LONG_QUERY_LOOP", 2)
+    _fanout_kernel(model=model, chunk_size=2)
+
+
+def test_a_captured_composition_period_replays_on_the_default_layout(
+    *, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The recorded layout is refused, and the route it names runs the period."""
+    monkeypatch.setenv("LCM_CAPTURE_PERIOD", "root@0")
+    monkeypatch.setenv("LCM_CAPTURE_DIR", str(tmp_path))
+    model = _native_model(enable_jit=True)
+    solution = model.solve(params={}, log_level="off")
+    capture = tmp_path / "root@0"
+    with pytest.raises(
+        ValueError, match=r"_PolicyQueryKernel.*`lcm.persistence.replay_period`"
+    ):
+        replay_period_on_recorded_layout(
+            directory=capture, devices=tuple(jax.devices())
+        )
+    replay = replay_period(directory=capture)
+    np.testing.assert_array_equal(
+        replay.output.value, solution.value(step=0, regime="root")
+    )
 
 
 def test_resident_split_aggregates_owners_and_bounds_the_listing(

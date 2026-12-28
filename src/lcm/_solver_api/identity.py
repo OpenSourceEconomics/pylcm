@@ -68,7 +68,7 @@ SOLVER_API_VERSION = 6
 # `core_program_order()`, and the mappings a solver hands the engine are
 # `frozendict`s.
 
-SOLUTION_SCHEMA_VERSION = 4
+SOLUTION_SCHEMA_VERSION = 5
 # Version of the labelled in-memory solution schema.
 
 SOLUTION_FORMAT_VERSION = 4
@@ -239,6 +239,8 @@ class CategoryDomain:
     """Integer code of each label, in the same order."""
     ordered: bool
     """Whether the categories carry a meaningful order."""
+    values: tuple[int, ...] | tuple[float, ...] | None = None
+    """The number each code stands for, or `None` for named categories."""
 
     def __post_init__(self) -> None:
         labels = tuple(self.labels)
@@ -256,6 +258,15 @@ class CategoryDomain:
             raise TypeError("CategoryDomain.ordered must be an exact bool.")
         if len(set(labels)) != len(labels) or len(set(codes)) != len(codes):
             raise ValueError("CategoryDomain labels and codes must each be unique.")
+        if self.values is not None and (
+            type(self.values) is not tuple
+            or len(self.values) != len(codes)
+            or any(type(value) not in (int, float) for value in self.values)
+        ):
+            raise TypeError(
+                "CategoryDomain.values must be None or a tuple of exact ints or "
+                "floats, one per code."
+            )
         object.__setattr__(self, "labels", labels)
         object.__setattr__(self, "codes", codes)
 

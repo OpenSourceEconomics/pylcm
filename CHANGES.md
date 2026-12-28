@@ -5,6 +5,46 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Clear errors in place of late or wrong results
+
+- **A process with one equally spaced node is refused.** The node was at the lower end
+  of the range, `n_std` standard deviations below the mean, so the model was solved with
+  a wrong shock. This applies to `NormalIIDProcess`, `LogNormalIIDProcess` and
+  `TauchenAR1Process` with `gauss_hermite=False`, and to the two processes with a normal
+  mixture. Use `gauss_hermite=True`, which puts one node at the center, or replace the
+  shock by a constant.
+- **Some names of states and actions are refused (breaking).** A state or an action
+  cannot have the name `age`, `agent_id`, `own_member`, `period`, `regime_name` or
+  `value`. A state cannot have the name `V`, `member` or `regime_id` either. In a model
+  with stages, `stage` is refused for both. pylcm uses these names in its own results,
+  and such a model failed only after it was solved. The error names the regime and the
+  variable.
+- **An `AgeSpecializedGrid` or `PeriodSpecializedGrid` whose `off_grid` rule changes
+  with age or period is refused.** The rule of the first age was applied at every age.
+- pylcm needs the CPU backend of JAX also on a GPU. If `JAX_PLATFORMS` leaves it out,
+  `solve` says so before it compiles. Set for example `JAX_PLATFORMS=cuda,cpu`.
+- `ExecutionConfig(axis_widths={"query_cell": ...})` with a very small width on a large
+  grid makes a loop that can take hours to compile. pylcm now warns and gives the number
+  of iterations.
+- If a solve does not fit the memory budget, the log has one line for each narrower
+  attempt, and the final error says how long planning and compilation had taken.
+- `replay_period_on_recorded_layout` names the kernel that it cannot replay and points
+  to `replay_period`.
+- `replay_period` works for a model whose functions read a `DiscreteGrid(values=...)`.
+  It stopped with a JAX error.
+
+### A solution stores the numbers of a value grid
+
+- `CategoryDomain.values` holds the numbers of a `DiscreteGrid(values=...)`, and `None`
+  for named categories. Before, the numbers were read back from the labels.
+- The version of the solution schema is now 5. A solution saved with an earlier version
+  is refused with an error. Solve and save the model again.
+
+### The regime finder accepts a new link to a source file
+
+- The finder stopped with `Source file changed` if an installation linked the files of
+  the environment again while it ran. It now compares the content of the file.
+
 ### Simulated choices with an `AgeSpecializedGrid`
 
 - **Results change** for a regime with an `AgeSpecializedGrid` in two cases: the solver
