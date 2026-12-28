@@ -603,8 +603,8 @@ agent who saves up to a jump can therefore get a value that is too low, and poss
 another action. This concerns agents whose read was rejected and `NBEGM` regimes whose
 only state is liquid. An `NNBEGM` regime reports a value computed the same way.
 
-Regimes reading named current-IID shocks are node-state regimes and simulate by the
-action-grid argmax at the realized draw; see
+A named current-IID shock is a process state with continuous draws, and simulation reads
+the solved policy at the realized draw under the same rules; see
 [Named current-IID shocks in endogenous-grid regimes](#current-iid-egm).
 
 `DCEGM(replay="grid")` restores the action-grid argmax for plain DC-EGM regimes.
