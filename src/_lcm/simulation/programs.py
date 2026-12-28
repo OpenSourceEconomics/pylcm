@@ -320,6 +320,7 @@ def build_simulation_programs(
             argument_builder=_ArgumentsBoundAtDispatch(
                 program_name=TRANSITION_PROGRAM,
                 agent_arg_names=built.agent_arg_names,
+                read_arg_names=built.arg_names,
             ),
             requirements=CoreExecutionRequirements(
                 tiled_axes=(agent_axis(state_names=simulation_state_names),)
@@ -342,6 +343,7 @@ def build_simulation_programs(
                 argument_builder=_ArgumentsBoundAtDispatch(
                     program_name=ROUTE_PROGRAM,
                     agent_arg_names=per_agent_route.agent_arg_names,
+                    read_arg_names=per_agent_route.arg_names,
                 ),
                 requirements=CoreExecutionRequirements(
                     tiled_axes=(agent_axis(state_names=simulation_state_names),),
@@ -1692,10 +1694,21 @@ class _ArgumentsBoundAtDispatch:
     agent_arg_names: tuple[ReferenceName, ...] = ()
     """Arguments partitioned across agents; every other operand is shared."""
 
+    read_arg_names: frozenset[ReferenceName] | None = None
+    """Arguments the program reads; `None` passes every argument of the call."""
+
     def __call__(self, context: CoreBuildContext) -> CoreArguments:
-        """Bind complete forward arguments, refusing a model-build context."""
+        """Bind the forward arguments the program reads, refusing a model build."""
         if isinstance(context, SimulationBuildContext):
-            return context.call_arguments
+            if self.read_arg_names is None:
+                return context.call_arguments
+            return frozendict(
+                {
+                    name: value
+                    for name, value in context.call_arguments.items()
+                    if name in self.read_arg_names
+                }
+            )
         msg = (
             f"Simulation program {self.program_name!r} binds its arguments at "
             f"dispatch, from the simulated population of step {context.period}, "

@@ -403,7 +403,7 @@ def _narrowed_step(
     def narrowed(
         self: policy_queries._PolicyQueryKernel,
         *,
-        functions: SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
+        functions: SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]],
     ) -> policy_queries._PolicyQueryKernel:
         kernel = self
         for _ in range(halvings):

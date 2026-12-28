@@ -14,7 +14,7 @@
   },
   "generation_rule": "unique sorted literal _parse(<repo-relative path>) call arguments in the certificate AST",
   "schema_version": "2",
-  "source_inventory_sha256": "ecde77e04d1478015556288240f0f301e73aa6eba0750904610ed4835a92e800",
+  "source_inventory_sha256": "d94994b757fb472d4a4b689171d360f1484ebe456f94751f49449d12ee545a9c",
   "sources": [
     {
       "path": "src/_lcm/constraints/bounds.py",
@@ -474,11 +474,11 @@
     },
     {
       "path": "src/_lcm/simulation/program_types.py",
-      "sha256": "e5158812b14e7a14043e04634d1ecc6a47671f284a033e09cee1c418a2285b75"
+      "sha256": "d4b167c3797e6c86a5f1896d00fd08bdd7f7295d2a4a4cdf0b44db711d3713e2"
     },
     {
       "path": "src/_lcm/simulation/programs.py",
-      "sha256": "7ead7b2bf8f11d110179a23e26f4147a6a6364ed3205d81311b4d77c4a9bbe7e"
+      "sha256": "2c180c024663206c9310a3e60b13573c7907d6edce9ce0ddad0a522b3c6957c1"
     },
     {
       "path": "src/_lcm/simulation/random.py",
@@ -598,7 +598,7 @@
     },
     {
       "path": "src/_lcm/solution/native_values.py",
-      "sha256": "bf775552c1fc64cebc0274967e805dc9047cb645266a383029f12f8bdba06ec9"
+      "sha256": "aedd09008b6858838cfb9f0a9eae717f2a9692539ae66d734bbd1e6537a5dcd2"
     },
     {
       "path": "src/_lcm/solution/nbegm.py",
@@ -626,7 +626,7 @@
     },
     {
       "path": "src/_lcm/solution/retained_buffers.py",
-      "sha256": "7e7e1d8947aaf2783bac3b75dadb655d82727ca8a246b344169873a826a689da"
+      "sha256": "ea8217e51b353b01ad217a490cb6b633293e3ddab90a5c9e2bb14a3e503750d1"
     },
     {
       "path": "src/_lcm/solution/structural_blueprints.py",

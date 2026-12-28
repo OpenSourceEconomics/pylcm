@@ -35,6 +35,7 @@ from _lcm.solution.artifacts import OwnedSolutionView
 from _lcm.solution.block_major import _ComponentValueEntry
 from _lcm.solution.generation import CanonicalModelGeneration
 from _lcm.solution.host_values import (
+    DerivedValueEntry,
     HostValueEntry,
     _LazyReadMapping,
     _ViewPeriods,
@@ -242,8 +243,11 @@ def _lazy_children(entry: _LazyEntry) -> tuple[_RetainedValue, ...]:
     A block-major value entry pins nothing: its retention holds host NumPy
     blocks, and nothing of the value is on a device until it is read. Nor
     does a value or policy host or disk storage kept: it is in pinned host
-    memory or in an archive until it is read.
+    memory or in an archive until it is read. A value computed when it is read
+    pins what its source pins.
     """
+    if type(entry) is DerivedValueEntry:
+        return (entry.source,)
     if type(entry) in (_ComponentValueEntry, HostValueEntry):
         return ()
     if type(entry) in (persistence.DiskValueEntry, persistence.DiskPolicyEntry):

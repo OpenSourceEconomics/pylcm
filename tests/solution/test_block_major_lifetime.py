@@ -18,7 +18,7 @@ import dataclasses
 import gc
 import logging
 import weakref
-from collections.abc import Hashable, Mapping
+from collections.abc import Callable, Hashable, Mapping
 from pathlib import Path
 from typing import Literal, Unpack
 
@@ -2180,6 +2180,122 @@ def test_a_type_free_terminal_regime_prices_the_projected_type(
     frame = got.to_dataframe()
     last = frame[frame["regime_name"] == "choice"]
     assert last["value"].tolist() == [1.5, 1.5]
+
+
+@categorical(ordered=False)
+class _TypedLandingRegimeId:
+    work: ScalarInt
+    choice: ScalarInt
+    outside: ScalarInt
+
+
+def _typed_stay_payoff(*, pref_type: DiscreteState) -> FloatND:
+    return 1.5 + 0.25 * pref_type
+
+
+def _project_same(*, pref_type: DiscreteState) -> ScalarInt:
+    return pref_type
+
+
+def _project_other(*, pref_type: DiscreteState) -> ScalarInt:
+    return 1 - pref_type
+
+
+def _typed_choice_model(
+    *,
+    schedule: InvariantBlockSchedule,
+    project: Callable[..., ScalarInt] = _project_same,
+    budget: int | None = None,
+) -> Model:
+    """Work, then a choice that carries the type to stay or to leave.
+
+    `choice` compares `1.5 + 0.25 k` with the value `1 + k'` of `outside`, where
+    the projection sets the type `k'`. Both are terminal.
+    """
+    pref_type = {"pref_type": DiscreteGrid(category_class=_TwoTypes)}
+    return Model(
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        stages=(("early", ("choice", "outside")), ("late", ("work",))),
+        regimes={
+            "work": Regime(
+                states=pref_type,
+                state_transitions={"pref_type": fixed_transition("pref_type")},
+                functions={"utility": _type_flow},
+            ),
+            "choice": Regime(
+                states=pref_type,
+                functions={"utility": _typed_stay_payoff},
+                composition_action=CompositionAction(
+                    destinations={
+                        "self": Destination(
+                            regime="outside", projection={"pref_type": project}
+                        )
+                    },
+                    rule=PCOnActions(),
+                ),
+            ),
+            "outside": Regime(states=pref_type, functions={"utility": _outside_payoff}),
+        },
+        regime_id_class=_TypedLandingRegimeId,
+        initial_nodes={0: "work"},
+        edges={"work": {"work": 0, "choice": 1}},
+        execution_config=_config(schedule=schedule, budget=budget),
+    )
+
+
+@pytest.mark.parametrize("budget", [None, 10**8], ids=["unbudgeted", "budgeted"])
+@pytest.mark.parametrize(
+    ("project", "want"),
+    [
+        (_project_same, [1.5, 2.0]),
+        (_project_low, [1.5, 1.75]),
+        (_project_other, [2.0, 1.75]),
+    ],
+)
+def test_a_terminal_composition_action_that_carries_the_type(
+    *, project: Callable[..., ScalarInt], want: list[float], budget: int | None
+) -> None:
+    """The value is the larger of `1.5 + 0.25 k` and `1 + k'`, by hand.
+
+    With discount factor 0.5, type `k` has value `k + 0.5 * choice` in the second
+    period of work. Values and panel equal the default schedule's bytes.
+    """
+    got, default = (
+        _simulate(
+            model=_typed_choice_model(
+                schedule=schedule, project=project, budget=budget
+            ),
+            params={"discount_factor": 0.5},
+            initial=_LANDING_INITIAL,
+            solution=None,
+        )
+        for schedule in (_BLOCK_MAJOR, _PERIOD_MAJOR)
+    )
+
+    assert isinstance(got.solution, SolutionResult)
+    values = got.solution.values
+    assert np.asarray(values[4]["choice"]).ravel().tolist() == want
+    assert np.asarray(values[3]["work"]).ravel().tolist() == [
+        0.5 * want[0],
+        1.0 + 0.5 * want[1],
+    ]
+    _assert_same_result(got=got, want=default)
+
+
+def test_a_terminal_composition_action_compiles_no_program_per_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every code reuses the composition programs the first code compiled."""
+    block, period = (
+        _count_compiles(
+            monkeypatch=monkeypatch,
+            model=_typed_choice_model(schedule=schedule),
+            params={"discount_factor": 0.5},
+        )
+        for schedule in (_BLOCK_MAJOR, _PERIOD_MAJOR)
+    )
+
+    assert block == period
 
 
 def _member_flow(*, consumption: ContinuousAction, member: DiscreteState) -> FloatND:

@@ -2473,7 +2473,7 @@ def install_composition_policy_queries(
             tuple[
                 _Structure,
                 int,
-                SharedCache[tuple[str, int, int], Callable[..., PytreeValue]],
+                SharedCache[tuple[str, int, int, int], Callable[..., PytreeValue]],
             ]
         ] = []
         traced_at: dict[int, int] = {}

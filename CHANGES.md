@@ -5,6 +5,34 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 
 ## Unreleased
 
+### Models with `shocks=` keep solved values off the device
+
+- `ExecutionConfig(value_storage="host")` or a directory had no effect on the solution of
+  a model in which a regime with an endogenous-grid solver reads a shock group from
+  `shocks=`. `solve` returned all values on the device, and `simulate` with a solution
+  from `load_solution` placed all of them there, repeated for every shock node. The
+  values now stay in host memory or on disk and are copied to the device when they are
+  read, as in models without `shocks=`. Values and simulated panels do not change.
+- For such models `SimulationResult.step_to_regime_to_V_arr` also reads a value onto the
+  device only when you ask for it.
+
+### The memory plan of a simulation on several devices covers every program
+
+- With `simulation_sharding="agents"` and `device_memory_bytes`, a simulation could
+  compile a program for the next states or the next regime that its memory plan did not
+  contain. This happened if the program did not read all states and actions of the
+  regime. It compiled the program twice, and a program that did not fit stopped the
+  simulation in the middle. Every program is now planned before the simulation starts.
+- States and actions that such a program does not read are no longer copied to all
+  devices.
+
+### Terminal regimes with the blocked state may have a composition action
+
+- With `InvariantBlockSchedule.BLOCK_MAJOR`, `solve` stopped with "value output shape
+  mismatch" if a regime without outgoing edges carried the blocked state and had a
+  composition action with a destination in the same stage. It now gives the values of the
+  default schedule.
+
 ### Grid points are the round numbers you write
 
 - **Results change slightly.** The points of `LinSpacedGrid`, `LogSpacedGrid`,
@@ -271,7 +299,6 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   simulation reads each value from the archive when it needs it. The archive must then
   stay in place, and a damaged value stops the simulation when it is read.
 - Simulating no longer marks the values of the loaded solution as loaded.
-- Models with `shocks=` still place all values on the device.
 
 ### Simulating from values kept off the device
 

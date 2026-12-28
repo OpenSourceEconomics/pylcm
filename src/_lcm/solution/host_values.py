@@ -190,6 +190,10 @@ class HostValueEntry(_LazyEntry):
         """Return the value as a host array without placing it on a device."""
         return np.asarray(self.value)
 
+    def device_stand_in(self) -> jax.ShapeDtypeStruct:
+        """Describe the value as the array a read places on its devices."""
+        return cast("jax.ShapeDtypeStruct", _device_stand_in(stored=self.value))
+
     @classmethod
     def _admit_joint_materialization(cls, *, entries: tuple[_LazyEntry, ...]) -> None:
         """Refuse to place host-stored values on the devices together above budget."""
@@ -201,6 +205,82 @@ class HostValueEntry(_LazyEntry):
             ),
             where="host-stored",
         )
+
+
+@dataclass(frozen=True, kw_only=True, eq=False)
+class DerivedValueEntry(_LazyEntry):
+    """A value computed from a stored one whenever it is read, one at a time."""
+
+    source: _LazyEntry
+    """The stored value; it stays where it is stored."""
+
+    derive: Callable[..., FloatND]
+    """Computes the value on the device from the source, passed as `value`."""
+
+    layout: jax.ShapeDtypeStruct
+    """Shape, dtype and placement of the computed value."""
+
+    budget_bytes: int | None = None
+    """Per-device budget of the solve that stored the source; `None` unbudgeted."""
+
+    @property
+    def load_state(self) -> LoadState:
+        """Nothing of the computed value is kept by this entry."""
+        return LoadState.UNLOADED
+
+    def device_stand_in(self) -> jax.ShapeDtypeStruct:
+        """Describe the value as the array a read places on its devices."""
+        return self.layout
+
+    def materialize(self, *, template: ArtifactPayload | None = None) -> FloatND:
+        """Read the source onto its devices and compute the value there."""
+        del template
+        return self.derive(value=self.source.materialize())
+
+    def fresh_value(self) -> FloatND:
+        """Compute the value into a device buffer owned by this reader alone."""
+        return self.materialize()
+
+    @classmethod
+    def _admit_joint_materialization(cls, *, entries: tuple[_LazyEntry, ...]) -> None:
+        """Refuse to place computed values on the devices together above budget."""
+        admit_values_on_devices(
+            layouts=tuple(
+                (entry.layout, entry.budget_bytes)
+                for entry in entries
+                if isinstance(entry, DerivedValueEntry)
+            ),
+            where="stored",
+        )
+
+
+def derived_read_view(
+    *,
+    view: StoredValues,
+    derive: Callable[[tuple[int, RegimeName], _LazyEntry], _LazyEntry],
+) -> StoredValues:
+    """Return a read-through view whose values are computed from those of `view`."""
+    copies = _copies_of(view)
+    if copies is None:
+        raise TypeError("Only a read-through view stores entries to derive from.")
+    return device_read_view(
+        values=frozendict(
+            {
+                period: frozendict(
+                    {
+                        regime: derive(
+                            (period, regime),
+                            stored
+                            if isinstance(stored, _LazyEntry)
+                            else HostValueEntry(value=cast("jax.Array", stored)),
+                        )
+                        for regime, stored in regimes.items()
+                    }
+                )
+                for period, regimes in copies.stored.items()
+            }
+        )
+    )
 
 
 def admit_values_on_devices(
