@@ -31,6 +31,7 @@ from _lcm.dtypes import name_of
 from _lcm.gated_edge import GatedEdge
 from _lcm.grids import Grid
 from _lcm.identity_transition import _IdentityTransition
+from _lcm.post_decision_bound import _PostDecisionLowerBound
 from _lcm.processes import _ContinuousStochasticProcess
 from _lcm.regime_building.schedules import RegimeTransitionLaw
 from _lcm.regime_law import RegimeLaw, RegimeLaws
@@ -826,7 +827,7 @@ def _adapt_reference(
     return dataclasses.replace(reference, projection=projection)
 
 
-def adapt_entry(  # noqa: PLR0911
+def adapt_entry(  # noqa: C901, PLR0911 - one case per kind of declaration
     *,
     entry: AdaptableEntry,
     value_grids: frozendict[StateOrActionName, AdapterGrid],
@@ -838,36 +839,39 @@ def adapt_entry(  # noqa: PLR0911
     Walks `Phased` sides, per-target mappings, both functions of a `Decoupled` Koopmans
     aggregator, the function of a `DeterministicTransition`, the callables of a
     `JointTransition`, the probability function of a `StochasticTransition`, which is
-    decoded only: it returns probabilities over codes, and every function an
-    `AgeSpecializedFunction` builds. With `adapters`, one authored function gets one
-    adapter wherever it appears, so a function shared by both phases stays one function.
+    decoded only: it returns probabilities over codes, every function an
+    `AgeSpecializedFunction` builds, and the producer of a post-decision lower bound,
+    which the regime publishes as a function of its own. With `adapters`, one authored
+    function gets one adapter wherever it appears, so a function shared by both phases
+    stays one function.
     """
-    # Without value grids nothing changes. A grid declares no function. A
-    # condition is a tree of names, not a function; the model refuses one that
-    # reads a value or a code, and one that reads the period of a staged model
-    # reads it through the clock as a function does, offering a solver no
-    # structure. In a regime with several members, the member bodies are
+    # A regime finalized for another model holds that model's adapters, so every
+    # entry is walked, also where this model has no grid to read through. A grid
+    # declares no function. A condition is a tree of names, not a function; the
+    # model refuses one that reads a value or a code, and one that reads the period
+    # of a staged model reads it through the clock as a function does, offering a
+    # solver no structure. In a regime with several members, the member bodies are
     # adapted as the regime's `utility_<s>` functions. An identity law maps
     # codes to codes exactly as it maps values to values.
-    clock = value_grids.get("period")
-    if (
-        isinstance(entry, Condition)
-        and isinstance(clock, StageClock)
-        and "period" in entry.dependencies
-    ):
+    if isinstance(entry, Condition):
         expression = entry.expression
-        return Condition.from_callable(
-            adapt_user_function(
-                func=expression.func if isinstance(expression, Opaque) else entry,
-                value_grids=frozendict({"period": clock}),
-                encode=None,
-                adapters=adapters,
-            )
+        func = expression.func if isinstance(expression, Opaque) else entry
+        adapted_condition = adapt_user_function(
+            func=func,
+            value_grids=clock_grids(value_grids),
+            encode=None,
+            adapters=adapters,
         )
-    if not value_grids or isinstance(
+        if adapted_condition is func:
+            return entry
+        return (
+            adapted_condition
+            if isinstance(adapted_condition, Condition)
+            else Condition.from_callable(adapted_condition)
+        )
+    if isinstance(
         entry,
-        Condition
-        | CollectiveUtility
+        CollectiveUtility
         | _IdentityTransition
         | AgeSpecializedGrid
         | Grid
@@ -883,6 +887,10 @@ def adapt_entry(  # noqa: PLR0911
     if isinstance(entry, Phased):
         return _adapt_phased(
             entry=entry, value_grids=value_grids, encode=encode, adapters=adapters
+        )
+    if isinstance(entry, _PostDecisionLowerBound):
+        return _adapt_lower_bound(
+            entry=entry, value_grids=value_grids, adapters=adapters
         )
     if isinstance(entry, Mapping):
         adapted = {
@@ -938,6 +946,29 @@ def _adapt_phased(
     return Phased(solve=solve, simulate=simulate)
 
 
+def _adapt_lower_bound(
+    *,
+    entry: _PostDecisionLowerBound,
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
+    adapters: AdapterMemo,
+) -> _PostDecisionLowerBound:
+    """Adapt the producer of a lower bound, keeping the entry if nothing changes."""
+    if not callable(entry.lower_bound):
+        return entry
+    lower_bound = cast(
+        "UserFunction",
+        adapt_entry(
+            entry=cast("UserFunction", entry.lower_bound),
+            value_grids=value_grids,
+            encode=None,
+            adapters=adapters,
+        ),
+    )
+    if lower_bound is entry.lower_bound:
+        return entry
+    return dataclasses.replace(entry, lower_bound=lower_bound)
+
+
 def _adapt_age_specialized(
     *,
     entry: AgeSpecializedFunction,
@@ -953,6 +984,10 @@ def _adapt_age_specialized(
     shared by both phases stays one and a marker read in two regimes binds each
     regime's own grids.
     """
+    # As for a function, re-adapting starts from the factory the user wrote.
+    build = entry.build.build if isinstance(entry.build, AdaptedBuild) else entry.build
+    if not value_grids and build is entry.build:
+        return entry
     key = (
         id(entry),
         id(encode),
@@ -964,10 +999,10 @@ def _adapt_age_specialized(
     adapted = dataclasses.replace(
         entry,
         build=AdaptedBuild(
-            build=entry.build,
-            value_grids=frozendict(value_grids),
-            encode=encode,
-        ),
+            build=build, value_grids=frozendict(value_grids), encode=encode
+        )
+        if value_grids
+        else build,
     )
     # The marker is kept with its adapted twin, which holds every keyed grid, so
     # no keyed id can be reused while the memo lives.
@@ -1236,6 +1271,14 @@ def _value_grid_name(
         if isinstance(grid, DiscreteGrid) and grid.values is not None:
             return grid_name
     return None
+
+
+def clock_grids(
+    value_grids: frozendict[StateOrActionName, AdapterGrid],
+) -> frozendict[StateOrActionName, AdapterGrid]:
+    """Return only the clock of a staged model, or nothing in an unstaged one."""
+    clock = value_grids.get("period")
+    return frozendict({"period": clock} if isinstance(clock, StageClock) else {})
 
 
 def encoding_grid(

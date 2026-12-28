@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping
 
 import jax.numpy as jnp
 import numpy as np
+import pandas as pd
 import pytest
 from numpy.testing import assert_array_almost_equal as aaae
 
@@ -19,20 +20,29 @@ from _lcm.utils.logging import LogLevel
 from lcm import (
     AgeGrid,
     AgeRange,
+    CollectiveUtility,
+    ConsumptionSavingsRegime,
     DeterministicTransition,
     DiscreteGrid,
+    IrregSpacedGrid,
     LinSpacedGrid,
+    LiquidMargin,
     Model,
+    Phased,
     SimulationResult,
     Transition,
     categorical,
     fixed_transition,
+    post_decision_lower_bound,
 )
+from lcm.condition import ref
 from lcm.exceptions import (
     InvalidAdditionalTargetsError,
     InvalidInitialConditionsError,
 )
+from lcm.regime import ConstraintEntry, FunctionEntry
 from lcm.regime import Regime as UserRegime
+from lcm.solvers import DCEGM, LTMEnvelope
 from lcm.transition import AgeSpecializedFunction
 from lcm.typing import (
     BoolND,
@@ -41,6 +51,7 @@ from lcm.typing import (
     DiscreteAction,
     DiscreteState,
     FloatND,
+    FunctionName,
     IntND,
     Period,
     RegimeName,
@@ -625,3 +636,513 @@ def test_regime_views_by_start_pool_groups_in_first_appearance_order(
         (0, [2, 5]),
         (1, [4]),
     ]
+
+
+@categorical(ordered=False)
+class _SaverRegimeId:
+    alive: ScalarInt
+    dead: ScalarInt
+
+
+_LIQUID = LiquidMargin(
+    state="wealth",
+    action="consumption",
+    resources="resources",
+    post_decision_state="savings",
+)
+
+_HEALTH_GRIDS = {
+    "category class": DiscreteGrid(category_class=Health),
+    "values": DiscreteGrid(values=jnp.array([0.0, 0.2])),
+}
+
+
+def _log_utility(consumption: ContinuousAction) -> FloatND:
+    return jnp.log(consumption)
+
+
+def _log_utility_with_health(
+    *, consumption: ContinuousAction, health: DiscreteState
+) -> FloatND:
+    return (1.0 + health) * jnp.log(consumption)
+
+
+def _resources(wealth: ContinuousState) -> FloatND:
+    return wealth
+
+
+def _savings(*, resources: FloatND, consumption: ContinuousAction) -> FloatND:
+    return resources - consumption
+
+
+def _next_wealth_from_savings(savings: FloatND) -> ContinuousState:
+    return savings + 0.5
+
+
+def _next_wealth_plus_one(savings: FloatND) -> ContinuousState:
+    return savings + 1.0
+
+
+def _bequest(wealth: ContinuousState) -> FloatND:
+    return jnp.log(wealth)
+
+
+def _saver_model(
+    *,
+    functions: Mapping[FunctionName, FunctionEntry],
+    constraints: Mapping[FunctionName, ConstraintEntry] | None = None,
+    bequest: FunctionEntry = _bequest,
+    health: DiscreteGrid | None = None,
+) -> Model:
+    """A consumption-savings model alive at ages 0 and 1 and dead at age 2."""
+    wealth = LinSpacedGrid(start=1, stop=5, n_points=9)
+    return Model(
+        regimes={
+            "alive": UserRegime(
+                states={"wealth": wealth},
+                actions={"consumption": LinSpacedGrid(start=0.2, stop=0.8, n_points=7)},
+                state_transitions={"wealth": _next_wealth_from_savings},
+                functions={"resources": _resources, "savings": _savings, **functions},
+                constraints=constraints or {},
+            ),
+            "dead": UserRegime(
+                states={"wealth": wealth}, functions={"utility": bequest}
+            ),
+        },
+        states={} if health is None else {"health": health},
+        state_transitions={}
+        if health is None
+        else {"health": fixed_transition("health")},
+        regime_id_class=_SaverRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "dead": 1}},
+        fixed_params={"discount_factor": 0.95},
+    )
+
+
+def _assert_same_values_and_simulation(
+    *, model: Model, reference: Model, health: FloatND | None = None
+) -> None:
+    """Both models have the same value functions and simulate the same panel."""
+    values = model.solve(params={}, log_level="off").values
+    reference_values = reference.solve(params={}, log_level="off").values
+    assert values.keys() == reference_values.keys()
+    for period, by_regime in reference_values.items():
+        assert values[period].keys() == by_regime.keys()
+        for regime_name, V_arr in by_regime.items():
+            np.testing.assert_allclose(
+                values[period][regime_name], V_arr, rtol=1e-5, atol=1e-6
+            )
+
+    initial_conditions = {
+        "age": jnp.zeros(4),
+        "wealth": jnp.array([1.0, 1.0, 1.5, 4.0]),
+        "regime_id": jnp.full(4, _SaverRegimeId.alive),
+        **({} if health is None else {"health": health}),
+    }
+    panel, reference_panel = (
+        m.simulate(
+            params={}, initial_conditions=initial_conditions, log_level="off"
+        ).to_dataframe()
+        for m in (model, reference)
+    )
+    pd.testing.assert_frame_equal(panel, reference_panel, rtol=1e-5, atol=1e-6)
+
+
+def _utility_of_age(age: float) -> UserFunction:
+    """Return the member's utility at `age`."""
+
+    def utility(consumption: ContinuousAction) -> FloatND:
+        return (1.0 + age) * jnp.log(consumption)
+
+    return utility
+
+
+def _weight_of_age(age: float) -> UserFunction:
+    """Return the weight on log consumption at `age`."""
+
+    def weight() -> FloatND:
+        return jnp.asarray(1.0 + age)
+
+    return weight
+
+
+def _weighted_utility(*, consumption: ContinuousAction, weight: FloatND) -> FloatND:
+    return weight * jnp.log(consumption)
+
+
+@pytest.mark.parametrize("phased", [False, True])
+def test_age_specialized_member_utility_matches_plain_reader(*, phased: bool) -> None:
+    """A member's utility built per age equals a plain one that reads a helper."""
+
+    def couple(first: UserFunction) -> CollectiveUtility:
+        return CollectiveUtility(
+            utilities={
+                "f": Phased(solve=_log_utility, simulate=first) if phased else first,
+                "m": _log_utility,
+            },
+            tie_order=("f", "m"),
+        )
+
+    bequest = CollectiveUtility(
+        utilities={"f": _bequest, "m": _bequest}, tie_order=("f", "m")
+    )
+    _assert_same_values_and_simulation(
+        model=_saver_model(
+            functions={
+                "utility": couple(
+                    AgeSpecializedFunction(
+                        build=_utility_of_age, signature=_age_signature
+                    )
+                )
+            },
+            bequest=bequest,
+        ),
+        reference=_saver_model(
+            functions={
+                "utility": couple(_weighted_utility),
+                "weight": AgeSpecializedFunction(
+                    build=_weight_of_age, signature=_age_signature
+                ),
+            },
+            bequest=bequest,
+        ),
+    )
+
+
+def _level_of_age(age: float) -> UserFunction:
+    """Return the lowest savings at `age`."""
+
+    def level() -> FloatND:
+        return jnp.asarray(0.3 * (1.0 + age))
+
+    return level
+
+
+def _level_of_age_and_health(age: float) -> UserFunction:
+    """Return the lowest savings at `age`, which health lowers."""
+
+    def level(health: DiscreteState) -> FloatND:
+        return 0.3 * (1.0 + age) - 0.1 * health
+
+    return level
+
+
+def _floor_at_level(level: FloatND) -> FloatND:
+    return level
+
+
+@pytest.mark.parametrize("build", [_level_of_age, _level_of_age_and_health])
+@pytest.mark.parametrize("grid", list(_HEALTH_GRIDS))
+def test_age_specialized_floor_beside_a_discrete_state_matches_plain_reader(
+    *, grid: str, build: Callable[[float], UserFunction]
+) -> None:
+    """A lower bound built per age equals a plain one that reads a helper."""
+    health = _HEALTH_GRIDS[grid]
+    level = AgeSpecializedFunction(build=build, signature=_age_signature)
+
+    def floor(lower: UserFunction) -> dict[FunctionName, ConstraintEntry]:
+        return {"borrowing": post_decision_lower_bound(margin=_LIQUID, lower=lower)}
+
+    _assert_same_values_and_simulation(
+        model=_saver_model(
+            functions={"utility": _log_utility_with_health},
+            constraints=floor(level),
+            health=health,
+        ),
+        reference=_saver_model(
+            functions={"utility": _log_utility_with_health, "level": level},
+            constraints=floor(_floor_at_level),
+            health=health,
+        ),
+        health=(
+            health.to_jax() if health.values is None else jnp.asarray(health.values)
+        )[jnp.array([0, 1, 0, 1])],
+    )
+
+
+def _floor_of_health(health: DiscreteState) -> FloatND:
+    return 0.3 + health
+
+
+def _saves_floor_of_health(*, savings: FloatND, health: DiscreteState) -> BoolND:
+    return savings >= 0.3 + health
+
+
+def _floor_of_health_code(health_code: DiscreteState) -> FloatND:
+    return 0.3 + 0.2 * health_code
+
+
+def _saves_floor_of_health_code(
+    *, savings: FloatND, health_code: DiscreteState
+) -> BoolND:
+    return savings >= 0.3 + 0.2 * health_code
+
+
+@pytest.mark.parametrize(
+    ("lower", "constraint"),
+    [
+        (_floor_of_health, _saves_floor_of_health),
+        (_floor_of_health_code, _saves_floor_of_health_code),
+    ],
+)
+def test_floor_reads_the_values_and_codes_of_a_value_grid(
+    *, lower: UserFunction, constraint: UserFunction
+) -> None:
+    """A lower bound reading a value grid equals the constraint written by hand."""
+    health = _HEALTH_GRIDS["values"]
+    model, reference = (
+        _saver_model(
+            functions={"utility": _log_utility_with_health},
+            constraints={"borrowing": entry},
+            health=health,
+        )
+        for entry in (
+            post_decision_lower_bound(margin=_LIQUID, lower=lower),
+            constraint,
+        )
+    )
+    _assert_same_values_and_simulation(
+        model=model, reference=reference, health=jnp.array([0.0, 0.2, 0.0, 0.2])
+    )
+
+
+def _low_floor_of_health(health: DiscreteState) -> FloatND:
+    return 0.35 + 0.2 * health
+
+
+def _saves_low_floor_of_health(*, savings: FloatND, health: DiscreteState) -> BoolND:
+    return savings >= 0.35 + 0.2 * health
+
+
+@pytest.mark.parametrize("grid", list(_HEALTH_GRIDS))
+def test_floor_of_a_couple_whose_member_utilities_are_adapted(*, grid: str) -> None:
+    """A couple's lower bound equals the constraint written by hand.
+
+    Finalization rewrites both the members' utilities, one of them built per age
+    and the other a reader of health, and the bound.
+    """
+    health = _HEALTH_GRIDS[grid]
+    specialized = AgeSpecializedFunction(
+        build=_utility_of_age, signature=_age_signature
+    )
+    couple = CollectiveUtility(
+        utilities={"f": specialized, "m": _log_utility_with_health},
+        tie_order=("f", "m"),
+    )
+    model, reference = (
+        _saver_model(
+            functions={"utility": couple},
+            constraints={"borrowing": entry},
+            bequest=CollectiveUtility(
+                utilities={"f": _bequest, "m": _bequest}, tie_order=("f", "m")
+            ),
+            health=health,
+        )
+        for entry in (
+            post_decision_lower_bound(margin=_LIQUID, lower=_low_floor_of_health),
+            _saves_low_floor_of_health,
+        )
+    )
+    _assert_same_values_and_simulation(
+        model=model,
+        reference=reference,
+        health=(
+            health.to_jax() if health.values is None else jnp.asarray(health.values)
+        )[jnp.array([0, 1, 0, 1])],
+    )
+
+
+def _utility_of_period(*, consumption: ContinuousAction, period: Period) -> FloatND:
+    return (1.0 + period) * consumption
+
+
+def _utility_of_period_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _utility_of_period
+
+
+def _linear_utility(consumption: ContinuousAction) -> FloatND:
+    return consumption
+
+
+def _next_wealth_of_period(*, savings: FloatND, period: Period) -> ContinuousState:
+    return 1.0 + 0.5 * savings * period
+
+
+def _next_wealth_plain(savings: FloatND) -> ContinuousState:
+    return 1.0 + 0.5 * savings
+
+
+def _floor_of_period(period: Period) -> FloatND:
+    return 0.25 + 0.5 * period
+
+
+def _floor_of_period_at_age(age: float) -> UserFunction:  # noqa: ARG001
+    return _floor_of_period
+
+
+def _saves_floor_of_period(*, savings: FloatND, period: Period) -> BoolND:
+    return savings >= 0.25 + 0.5 * period
+
+
+def _saver_regimes(
+    *,
+    utility: FunctionEntry = _linear_utility,
+    next_wealth: UserFunction = _next_wealth_plain,
+    constraint: ConstraintEntry | None = None,
+) -> frozendict[RegimeName, UserRegime]:
+    wealth = LinSpacedGrid(start=1, stop=2, n_points=2)
+    return frozendict(
+        {
+            "alive": UserRegime(
+                states={"wealth": wealth},
+                actions={
+                    "consumption": LinSpacedGrid(start=0.25, stop=0.75, n_points=2)
+                },
+                state_transitions={"wealth": next_wealth},
+                functions={
+                    "utility": utility,
+                    "resources": _resources,
+                    "savings": _savings,
+                },
+                constraints={} if constraint is None else {"limit": constraint},
+            ),
+            "dead": UserRegime(
+                states={"wealth": wealth}, functions={"utility": _resources}
+            ),
+        }
+    )
+
+
+def _bind_savers(
+    *, regimes: Mapping[RegimeName, UserRegime], staged: bool = False
+) -> Model:
+    return Model(
+        regimes=regimes,
+        regime_id_class=_SaverRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        stages=(("finish", ("dead",)), ("spend", ("alive",))) if staged else None,
+        initial_nodes={0: "alive"},
+        edges={"alive": {"alive": 0, "dead": 1}},
+        fixed_params={"discount_factor": 0.5},
+    )
+
+
+@pytest.mark.parametrize(
+    "regimes",
+    [
+        _saver_regimes(utility=_utility_of_period),
+        _saver_regimes(
+            utility=AgeSpecializedFunction(
+                build=_utility_of_period_at_age, signature=_age_signature
+            )
+        ),
+        _saver_regimes(next_wealth=_next_wealth_of_period),
+        _saver_regimes(constraint=_saves_floor_of_period),
+        _saver_regimes(constraint=(ref("period") < 1) | (ref("savings") >= 0.75)),
+        _saver_regimes(
+            constraint=post_decision_lower_bound(margin=_LIQUID, lower=_floor_of_period)
+        ),
+        _saver_regimes(
+            constraint=post_decision_lower_bound(
+                margin=_LIQUID,
+                lower=AgeSpecializedFunction(
+                    build=_floor_of_period_at_age, signature=_age_signature
+                ),
+            )
+        ),
+    ],
+    ids=[
+        "function",
+        "age-specialized function",
+        "state law",
+        "constraint",
+        "condition",
+        "lower bound",
+        "age-specialized lower bound",
+    ],
+)
+def test_regimes_of_a_staged_model_read_the_clock_of_the_model_they_enter(
+    regimes: frozendict[RegimeName, UserRegime],
+) -> None:
+    """Regimes taken from a model with stages solve as the declared ones do.
+
+    A model with two stages per period hands its functions half of its step. A model
+    without stages that takes these regimes counts whole periods.
+    """
+    taken = _bind_savers(regimes=regimes, staged=True).user_regimes
+    _assert_same_values_and_simulation(
+        model=_bind_savers(regimes=taken), reference=_bind_savers(regimes=regimes)
+    )
+
+
+def _half_log_utility(consumption: ContinuousAction) -> FloatND:
+    return 0.5 * jnp.log(consumption)
+
+
+def _halved_after_age_zero(age: float) -> UserFunction:
+    """Return the solved utility at age 0 and half of it later."""
+    return _log_utility if age == 0 else _half_log_utility
+
+
+@pytest.mark.parametrize("of_member", [False, True])
+def test_simulated_utility_that_differs_at_a_later_age_only_is_used_there(
+    *, of_member: bool
+) -> None:
+    """Agents maximize their own utility at an age at which it departs from the solve.
+
+    With `a * log(c) + 0.5 * (5 - c)`, the best consumption out of 4 is `2 * a`: 2 at
+    age 0 with `a = 1`, and 1 at age 1 with `a = 0.5`. Both are grid points.
+    """
+    utility = Phased(
+        solve=_log_utility,
+        simulate=AgeSpecializedFunction(
+            build=_halved_after_age_zero, signature=_age_signature
+        ),
+    )
+    model = Model(
+        regimes={
+            "alive": ConsumptionSavingsRegime(
+                liquid=_LIQUID,
+                solver=DCEGM(
+                    savings_grid=IrregSpacedGrid(points=np.arange(25) / 4.0),
+                    envelope=LTMEnvelope(),
+                ),
+                states={"wealth": LinSpacedGrid(start=1, stop=6, n_points=21)},
+                actions={"consumption": IrregSpacedGrid(points=np.arange(1, 9) / 2.0)},
+                functions={
+                    "resources": _resources,
+                    "savings": _savings,
+                    "utility": CollectiveUtility(utilities={"f": utility})
+                    if of_member
+                    else utility,
+                },
+                state_transitions={"wealth": _next_wealth_plus_one},
+            ),
+            "dead": UserRegime(
+                states={"wealth": LinSpacedGrid(start=1, stop=7, n_points=25)},
+                functions={
+                    "utility": CollectiveUtility(utilities={"f": _resources})
+                    if of_member
+                    else _resources
+                },
+            ),
+        },
+        regime_id_class=_SaverRegimeId,
+        ages=AgeGrid(start=0, inclusive_stop=2, step="Y"),
+        initial_nodes={0: "alive", 1: "alive"},
+        edges={"alive": {"dead": (0, 1)}},
+        fixed_params={"discount_factor": 0.5},
+    )
+    panel = model.simulate(
+        params={},
+        initial_conditions={
+            "age": jnp.array([0.0, 1.0]),
+            "wealth": jnp.array([4.0, 4.0]),
+            "regime_id": jnp.full(2, _SaverRegimeId.alive),
+        },
+        log_level="off",
+    ).to_dataframe()
+    alive = panel.query("regime_name == 'alive'").sort_values("age")
+    np.testing.assert_array_equal(alive["consumption"], [2.0, 1.0])

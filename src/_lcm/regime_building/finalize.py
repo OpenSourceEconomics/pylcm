@@ -35,12 +35,12 @@ from _lcm.regime_building.value_adapter import (
     AdapterGrid,
     AdapterMemo,
     DeclaredDerivedCategoricals,
-    StageClock,
     ValueAdapter,
     adapt_collective_utility,
     adapt_entry,
     adapt_user_function,
     bind_reading_regimes,
+    clock_grids,
     collect_adapter_grids,
     encoding_grid,
 )
@@ -69,6 +69,7 @@ from lcm.grids import DiscreteGrid
 from lcm.koopmans_aggregation import LinearAggregator
 from lcm.phased import Phased
 from lcm.regime import Regime as UserRegime
+from lcm.regime import generated_floor_names
 from lcm.transition import _AgeSpecialized
 from lcm.typing import (
     FloatND,
@@ -293,18 +294,34 @@ def finalize_regimes(
         # The engine composed these from `decomposed_functions`, so writing
         # them straight into `functions` would put the decomposition where the
         # declaration was. The write-back goes by provenance instead.
+        bounded = user_regime.rebuild(
+            constraints=_adapt_slot(
+                slot=frozendict(user_regime.constraints),
+                value_grids=value_grids,
+                encoded=frozenset(),
+                adapters=adapters,
+            )
+        )
+        floor_names = generated_floor_names(bounded.constraints)
         engine_functions = _adapt_slot(
-            slot=frozendict(functions),
+            slot=frozendict(
+                {name: f for name, f in functions.items() if name not in floor_names}
+            ),
             value_grids=value_grids,
             encoded=frozenset(merged),
             adapters=adapters,
         )
         declaring = _with_adapted_household(
-            user_regime=user_regime,
+            user_regime=bounded,
             engine_functions=engine_functions,
             value_grids=value_grids,
             adapters=adapters,
         )
+        # A lower bound owns the function that publishes it, and every rebuilt
+        # regime publishes its own, so read it off the regime written back below.
+        engine_functions |= {
+            name: declaring.decomposed_functions[name] for name in floor_names
+        }
         finalized = declaring.with_engine_functions(
             engine_functions=engine_functions,
             # A carried state's imputation returns the state's value.
@@ -327,12 +344,6 @@ def finalize_regimes(
                         for target, kernels in declaring.joint_transitions.items()
                     }
                 ),
-                value_grids=value_grids,
-                encoded=frozenset(),
-                adapters=adapters,
-            ),
-            constraints=_adapt_slot(
-                slot=frozendict(user_regime.constraints),
                 value_grids=value_grids,
                 encoded=frozenset(),
                 adapters=adapters,
@@ -438,8 +449,7 @@ def _adapt_composition_action(
                 ),
             ),
         )
-    clock = source_grids.get("period")
-    if isinstance(rule, MutualConsent) and isinstance(clock, StageClock):
+    if isinstance(rule, MutualConsent):
         # The transfer default reads codes, and the period through the clock.
         rule = replace(
             rule,
@@ -447,7 +457,7 @@ def _adapt_composition_action(
                 rule.transfer,
                 default=adapt_user_function(
                     func=rule.transfer.default,
-                    value_grids=frozendict({"period": clock}),
+                    value_grids=clock_grids(source_grids),
                     encode=None,
                     adapters=adapters,
                 ),

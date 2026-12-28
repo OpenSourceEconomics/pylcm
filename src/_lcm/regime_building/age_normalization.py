@@ -77,6 +77,7 @@ from _lcm.typing import (
     TransitionFunction,
 )
 from _lcm.utils.containers import unique_in_order
+from lcm.collective import CollectiveUtility
 from lcm.exceptions import RegimeInitializationError
 from lcm.phased import Phased
 from lcm.regime import ConstraintEntry, FunctionEntry, StateEntry
@@ -843,11 +844,12 @@ def _representative_function(
     function_cache: frozendict[int, _ResolvedFunctionMarker],
     period: int | None = None,
 ) -> _RegimeEntry:
-    """Replace an age-function marker (bare or inside `Phased`) by its concrete.
+    """Replace every age-function marker in an entry by its concrete callable.
 
     Returns the marker's concrete callable for `period` — the first-active-period
-    one when `period` is `None` — a `Phased` with its variants likewise replaced,
-    or the value unchanged. Periods that share a signature share one callable:
+    one when `period` is `None` — a `Phased` with its variants or a
+    `CollectiveUtility` with its members' utilities likewise replaced, or the
+    value unchanged. Periods that share a signature share one callable:
     the one built at the earliest period of that signature group, the same rule
     `PeriodizedEconFunction` resolves by. A marker only the simulate slice reads
     is resolved only at the periods an agent can occupy; elsewhere no solve
@@ -879,6 +881,18 @@ def _representative_function(
                 _representative_function(
                     value=value.simulate, function_cache=function_cache, period=period
                 ),
+            ),
+        )
+    if isinstance(value, CollectiveUtility):
+        return dataclasses.replace(
+            value,
+            utilities=frozendict(
+                {
+                    member: _representative_function(
+                        value=utility, function_cache=function_cache, period=period
+                    )
+                    for member, utility in value.utilities.items()
+                }
             ),
         )
     return value
