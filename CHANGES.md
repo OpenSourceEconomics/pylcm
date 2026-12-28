@@ -23,6 +23,11 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - If the jump is declared in a variable that is computed from liquid wealth, a grid point
   next to the threshold could be solved on the wrong side because of rounding. The side
   now follows from the variable at the grid point, as in a simulation.
+- With a state besides liquid wealth, a simulated agent who saves just enough to reach a
+  jump, or to stay below it, could end on the wrong side of it because consumption is
+  rounded. The solver now keeps a distance from the jump that covers this rounding.
+- One case is still not solved: a range between two jumps that is only a few
+  floating-point steps wide can be missed.
 - With a state besides liquid wealth and a jump at exactly zero, `NBEGM` stopped because
   all values were NaN. It now solves such models. Two jumps at the same threshold no
   longer give wrong values in earlier periods, and two such jumps with different sides
@@ -34,7 +39,9 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - `NBEGM` can now find a budget that contradicts the declared side of a jump, for example
   `liquid <= limit` without `equality="below"`, and stops with an error that names the
   side to declare. The check belongs to the checks that `probe_schedule` selects, so it
-  is off by default. Set `probe_schedule="first_solve"` to run it once per model.
+  is off by default. Set `probe_schedule="first_solve"` to run it once per model. The
+  check stays silent if the jump is not larger than the change of the budget from one
+  floating-point number to the next.
 
 ### `NBEGM` next to grid points without a feasible choice
 
@@ -107,7 +114,15 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   regime had rows: each row got one entry.
 - A function decorated with `time_varying_params` raises a `TypeError` that names the
   function and the missing argument. It used to raise a `KeyError`. A direct call needs no
-  `period` if all its temporal parameters are constants.
+  `period` if all its temporal parameters are constants. The fingerprint of a model that
+  uses such a function changes; like every saved solution, one of such a model loads only
+  in the version of pylcm that saved it.
+- An additional target that returns an array of length one is reported as its entry. If it
+  depended on no state, action, age or period, `to_dataframe` used to stop, depending on
+  the number of rows and on the other targets.
+- The regime finder counts a state correctly that is read by a function decorated with
+  `time_varying_params` and has the name of a variable of that decorator, such as `zip`
+  or `names`. It used to report too few grid points for it.
 - If `Model(...)` refuses a function because of an object that it uses, the message names
   the regime, the function and the way out. An example is `len(fields(Work))` for a
   categorical class `Work`: compute the number outside the function.

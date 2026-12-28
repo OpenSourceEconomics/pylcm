@@ -1185,7 +1185,7 @@ def _places_of_failure(
     user_regimes: UserRegimesMapping,
     laws: RegimeLaws,
 ) -> tuple[str, ...]:
-    """Name the regime entries whose own walk stops with the same error."""
+    """Name the regime entries in which a function stops with the same error."""
     places: tuple[str, ...] = ()
     for regime_name in in_message_order(regimes):
         fields = _semantic_regime_fields(
@@ -1202,12 +1202,31 @@ def _places_of_failure(
                 else ((f"`{slot}`", value),)
             )
             for label, entry in entries:
-                try:
-                    _SemanticHasher().visit(value=entry)
-                except (TypeError, ValueError) as own_error:
-                    if str(own_error) == str(error):
-                        places = (*places, f"regime {regime_name!r}, {label}")
+                if _walk_meets_error(value=entry, error=error):
+                    places = (*places, f"regime {regime_name!r}, {label}")
     return places
+
+
+def _walk_meets_error(*, value: _Reachable, error: Exception) -> bool:
+    """Whether the walk of `value` or of one of its parts stops with `error`.
+
+    A walk stops at its first error, so another function of the same entry can
+    hide the one that is looked for.
+    """
+    try:
+        _SemanticHasher().visit(value=value)
+    except (TypeError, ValueError) as own_error:
+        if str(own_error) == str(error):
+            return True
+    else:
+        return False
+    if type(value) is Phased:
+        parts = (value.solve, value.simulate)
+    elif isinstance(value, Mapping):
+        parts = tuple(value[name] for name in in_message_order(frozenset(value)))
+    else:
+        return False
+    return any(_walk_meets_error(value=part, error=error) for part in parts)
 
 
 def _project_user_regime_declaration(
@@ -2672,6 +2691,11 @@ class _SemanticHasher:
                     attribute_paths=reads.paths,
                 )
             self.frame(label="referenced-bound-method-end")
+        except _FunctionFingerprintError, _IdentityMemberError:
+            # The innermost function is named already.
+            raise
+        except TypeError as error:
+            raise _FunctionFingerprintError(error=error, function=function) from error
         finally:
             self._active_bound_methods = without_key(  # noqa: IMM007 - hasher being fed: the semantic hasher's own visit bookkeeping
                 mapping=self._active_bound_methods, key=identity

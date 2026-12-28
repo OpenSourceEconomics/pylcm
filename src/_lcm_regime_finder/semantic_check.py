@@ -1052,7 +1052,9 @@ class SourceProof:
         try:
             for name in input_names:
                 if name in provided: env[name] = provided[name]
-                elif name not in env:
+                # An input of a native forwarder is never one of its own variables,
+                # even if a state has the name of one.
+                elif native_inputs is not None or name not in env:
                     if supplied is not None and name in meta.get("defaults", {}):
                         env[name] = self._binding(meta["defaults"][name])
                     else:

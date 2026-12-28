@@ -9,9 +9,11 @@ from collections.abc import Callable
 
 import jax.numpy as jnp
 import numpy as np
+import pytest
 
 from _lcm.egm.nbegm_breakpoints import (
     affine_coefficients,
+    align_cut_with_grid_sides,
     clamp_breakpoints_to_grid,
     interval_midpoints,
     interval_segment_coefficients,
@@ -183,3 +185,32 @@ def test_interval_segment_coefficients_recover_the_active_affine_segment() -> No
     )
     np.testing.assert_allclose(np.asarray(slopes), [0.1, 0.2, 0.3], atol=1e-6)
     np.testing.assert_allclose(np.asarray(intercepts), [0.0, -0.8, -2.8], atol=1e-5)
+
+
+def test_the_last_interval_reads_the_slope_above_its_kink_at_the_highest_node() -> None:
+    """The highest grid point belongs to the last interval, however narrow that is."""
+    dtype = jnp.zeros(()).dtype
+    top = 2.0 ** jnp.finfo(dtype).nmant + 32.0
+    assert np.spacing(np.asarray(top, dtype=dtype)) == 1.0
+    grid = jnp.asarray([top - 6.0, top], dtype=dtype)
+    midpoints = interval_midpoints(
+        liquid_grid=grid, breakpoints=jnp.asarray([top - 1.0], dtype=dtype)
+    )
+    assert float(midpoints[-1]) == top
+
+
+def _doubled(liquid: FloatND) -> FloatND:
+    return 2.0 * liquid
+
+
+@pytest.mark.parametrize("threshold", [-jnp.inf, jnp.inf])
+def test_a_threshold_out_of_reach_leaves_its_cut_out_of_reach(threshold: float) -> None:
+    """An infinite threshold is not moved next to the grid."""
+    cut = align_cut_with_grid_sides(
+        cut=jnp.asarray(0.5 * threshold),
+        z_of_liquid=_doubled,
+        threshold=jnp.asarray(threshold),
+        equality_owner="above",
+        liquid_grid=jnp.linspace(1.0, 20.0, 5),
+    )
+    assert float(cut) == threshold
