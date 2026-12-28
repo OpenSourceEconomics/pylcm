@@ -35,13 +35,27 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 ### Simulating from a loaded solution needs less device memory
 
 - `simulate` with a solution from `load_solution` used to place all values on the device,
-  twice, whatever `ExecutionConfig(value_storage=...)` said. It now holds the values of at
-  most four periods there, as after a solve with `value_storage="host"`. A solution whose
+  twice, whatever `ExecutionConfig(value_storage=...)` said. It now copies them there
+  period by period, as after a solve with `value_storage="host"`. A solution whose
   values are larger than the device can be simulated. Simulated panels do not change.
-- The values are read from the archive once, into pinned host memory. If `value_storage`
-  is a directory, each simulation reads them from the archive instead. The archive must
-  then stay in place, and a damaged value stops the simulation when it is read.
+- The values are read from the archive once, into pinned host memory, also if several
+  models simulate the same loaded solution. If `value_storage` is a directory, a
+  simulation reads each value from the archive when it needs it. The archive must then
+  stay in place, and a damaged value stops the simulation when it is read.
 - Simulating no longer marks the values of the loaded solution as loaded.
+- Models with `shocks=` still place all values on the device.
+
+### Simulating from values kept off the device
+
+This concerns `value_storage="host"`, a directory, and solutions from `load_solution`.
+
+- `simulate` stopped with "The source array changed for value artifact" if two regimes
+  had transitions into the same five or more later stages. It now works.
+- A simulation used to keep the values of four periods on the device, and the memory
+  budget did not count all of them. It could therefore use more than
+  `ExecutionConfig.device_memory_bytes`. It now keeps the values that the current period
+  reads and, with several chunks of agents, those of the next period. All of them count,
+  so the smallest budget that suffices can be larger or smaller than before.
 
 ### An explicit agent width is the only one a simulation tries under a memory budget (breaking)
 
@@ -58,6 +72,12 @@ chronological order. We follow [semantic versioning](https://semver.org/).
 - Without either, the same widths are chosen as before, but a candidate that does not fit
   is given up at its first program over the budget. The refusal is logged at
   `log_level="progress"` with the widths, the program, its bytes and the budget.
+- The memory plan of a chunk now includes the program that evaluates the gates of a gated
+  transition, and describes the gate programs exactly as they run. They used to be
+  compiled a second time during the simulation.
+- A model that is simulated first with drawn and then with supplied `shock_paths`, or the
+  other way round, gets a memory plan for each. The second call used to reuse the first
+  plan, although another transition program runs.
 
 ### Age-specialized member utilities and borrowing limits
 
@@ -69,6 +89,16 @@ chronological order. We follow [semantic versioning](https://semver.org/).
   `Model(...)` used to stop with an error about "a different producer". The same error
   is gone for an ordinary `lower` function that reads a state declared with
   `DiscreteGrid(values=...)` or the code `<name>_code` of a state.
+- `simulate` now uses the `simulate` side of a `Phased` function at every age. If one
+  side was an `AgeSpecializedFunction` that returned the function of the other side at
+  the regime's first age, a regime solved with `DCEGM` or `NBEGM` could simulate the
+  solved policy at the later ages as well, without a message.
+- Regimes taken from `model.user_regimes` of a model with `stages` and passed to a model
+  without `stages` now read the period of the new model. Their age-specialized functions,
+  state laws, constraints and borrowing limits kept the period of the old model and gave
+  wrong values without a message.
+- A function can read the code `<member>_code` of a member of a `CompositeState`, as it
+  can without the composite state. The code used to become a parameter of the function.
 
 ### `NBEGM` solves regimes that lead to a terminal regime without states
 

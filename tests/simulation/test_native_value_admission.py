@@ -281,6 +281,57 @@ def test_a_changed_archive_value_is_refused_under_every_storage(
     )
 
 
+def test_a_second_simulation_reads_the_archive_again_under_a_directory(
+    tmp_path: Path,
+) -> None:
+    """A value damaged between two simulations is refused by the second one."""
+    model, params, initial = _small_grid_search_inputs(
+        execution_config=ExecutionConfig(value_storage=tmp_path)
+    )
+    original = model.solve(params=params, log_level="off")
+    path = original.save(path=tmp_path / "values.h5")
+    loaded = load_solution(path=path)
+    simulate = partial(
+        model.simulate,
+        params=params,
+        initial_conditions=initial,
+        solution=loaded,
+        log_level="off",
+    )
+    simulate()
+    last = _native_entries(loaded)[max(_native_entries(loaded))]
+    with h5py.File(path, "r+") as handle:
+        dataset = handle[last.leaves[0].dataset]
+        dataset[...] = np.asarray(dataset[()]) + 1
+    with pytest.raises(SolutionIntegrityError, match="checksum"):
+        simulate()
+
+
+def test_models_share_the_host_copies_of_a_loaded_solution(
+    *, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each value is read from the archive once, however many models simulate it."""
+    models = [_small_grid_search_inputs()[0] for _ in range(2)]
+    _, params, initial = _small_grid_search_inputs()
+    original = models[0].solve(params=params, log_level="off")
+    loaded = load_solution(path=original.save(path=tmp_path / "values.h5"))
+    read = archive._read_and_verify_leaves
+    addresses: list[str] = []
+
+    def record(**kwargs: Unpack[_NativeReadInputs]) -> tuple[np.ndarray, ...]:
+        addresses.append(kwargs["address"])
+        return read(**kwargs)
+
+    monkeypatch.setattr(archive, "_read_and_verify_leaves", record)
+    for model in (*models, *models):
+        model.simulate(
+            params=params, initial_conditions=initial, solution=loaded, log_level="off"
+        )
+    assert sorted(addresses) == sorted(
+        entry.address for entry in _native_entries(loaded).values()
+    )
+
+
 @pytest.mark.parametrize("same_entry", [False, True])
 def test_concurrent_native_materialization_observes_unlocked_cache_bank(
     *, tmp_path: Path, same_entry: bool
